@@ -789,8 +789,7 @@ impl GameSnapshot {
     /// Put the saved manager tables into the stores and rebuild every entity
     /// cache from them. Repeated calls are idempotent.
     fn install_manager_stores(&mut self) {
-        self.manager_stores.install(&mut self.sim);
-        ManagerStores::mirror_caches(&mut self.sim);
+        self.manager_stores.install_decoded(&mut self.sim);
     }
 
     /// Compatibility alias for existing unit fixtures that intentionally use

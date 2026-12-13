@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { closeColorPickerMenu } from '../features/colorPicker';
+import {
+  captureOpenCustomSelect,
+  closeCustomSelectMenu,
+  installCustomSelects,
+  restoreOrCloseCustomSelect,
+} from '../features/customSelect';
 
 const mocks = vi.hoisted(() => ({
   DEFAULT_AUDIO_CUE_EVENTS: {
@@ -149,6 +156,8 @@ beforeEach(() => {
   mocks.isTauriRuntime.mockReturnValue(true);
   mocks.isSimulatedLobby.mockReturnValue(false);
   document.body.innerHTML = BODY_HTML;
+  closeCustomSelectMenu();
+  closeColorPickerMenu();
   app.closeModal();
   app.stopQuickMatchSearchTimer();
   app.cleanupQuickMatchObservers();
@@ -735,5 +744,385 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
     app.setTopSection('skirmish', 'skirmish');
     expect(stage.scrollTop).toBe(0);
     expect(stage.querySelector<HTMLElement>('[data-scroll-key="sk-roster-scroll"]')!.scrollTop).toBe(0);
+  });
+
+  it('keeps Quick Team Setup and color picker open across background lobby snapshots, public member churn, streamMode flaps, unrelated scroll, and same-view room refreshes', () => {
+    installCustomSelects();
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.streamMode = 'ws';
+    app.state.online.nickname = 'Halvor';
+    app.state.online.playerId = 'p-halvor';
+    app.state.online.account = true;
+    app.state.online.members = [{ player_id: 'p-halvor', name: 'Halvor', flags: 0 }];
+    const makeStats = (online: number, inGame: number, games24h: number, gamesTotal: number, rttMs: number) => ({
+      ok: true,
+      lobbyUrl: app.state.online.lobbyUrl,
+      protocol: 4,
+      workerVersion: '1.0.0',
+      rttMs,
+      online,
+      inGame,
+      openGames: 1,
+      games24h,
+      gamesTotal,
+    });
+    app.state.online.room.inRoom = true;
+    app.state.online.room.isHost = true;
+    app.state.online.room.channelName = 'Test Room';
+    app.state.online.room.hostName = 'Halvor';
+    app.state.activeRoom.joined = true;
+    app.state.activeRoom.teamsCount = 2;
+    app.state.activeRoom.seats = [
+      {
+        id: 'human-Halvor',
+        name: 'Halvor',
+        isHost: true,
+        isMe: true,
+        isAi: false,
+        os: 24,
+        badge: 'Major',
+        team: 0,
+        country: 'America',
+        colorIdx: 0,
+        start: 1,
+        ready: true,
+      },
+      {
+        id: 'ai-1',
+        name: 'VERA AI (#1)',
+        isHost: false,
+        isMe: false,
+        isAi: true,
+        os: 20,
+        badge: 'AI',
+        team: 1,
+        country: 'Random',
+        colorIdx: 1,
+        start: 0,
+        ready: true,
+        aiDifficulty: 1,
+      },
+    ];
+    app.setTopSection('multiplayer', 'room');
+
+    const stage = document.getElementById('main-stage')!;
+    const roomTeamMenuBefore = document.getElementById('room-team-menu') as HTMLSelectElement;
+    expect(roomTeamMenuBefore).not.toBeNull();
+    roomTeamMenuBefore.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    const selectMenu = document.getElementById('vera-select-menu')!;
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    expect(document.activeElement).toBe(roomTeamMenuBefore);
+
+    // 1. Periodic 5s lobby-snapshot updates chrome telemetry without tearing down Room Studio or closing Quick Team Setup
+    app.applyLobbySnapshot({
+      channels: [],
+      matches: [
+        {
+          match_id: 'watch-live-1',
+          name: 'Showmatch',
+          map: 'Heck',
+          players: 2,
+          names: ['A', 'B'],
+          watchers: 3,
+        },
+      ],
+      running: [],
+      stats: makeStats(88, 14, 210, 9999, 22),
+    });
+    expect(document.getElementById('room-team-menu')).toBe(roomTeamMenuBefore);
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    expect(document.querySelector('#sub-nav [data-sub="watch"]')?.textContent).toContain('(1)');
+
+    // 2. Public lobby member_joined / member_left / buddies / visit-joined and streamMode-only lobby-status flaps
+    // patch chrome + social drawer without tearing down #main-stage or closing Quick Team Setup
+    app.togglePlayersDrawer(true);
+    app.applyLobbyEvents({
+      cursor: 10,
+      events: [
+        { sequence: 101, kind: 'joined', payload: { channel: { name: 'Lob_41_2', kind: 40 }, visit: true, members: [{ player_id: 'p-halvor', name: 'Halvor', flags: 0 }, { player_id: 'p2', name: 'Tanya', flags: 0 }] } },
+        { sequence: 102, kind: 'member_joined', payload: { visit: true, member: { player_id: 'p3', name: 'Boris', flags: 0 } } },
+        { sequence: 103, kind: 'buddies', payload: { names: ['Tanya'] } },
+        { sequence: 104, kind: 'member_left', payload: { visit: true, name: 'Boris' } },
+      ],
+    });
+    app.applyLobbyStatus({
+      connected: true,
+      streamMode: 'poll',
+      lobbyUrl: app.state.online.lobbyUrl,
+      playerId: 'p-halvor',
+      nickname: 'Halvor',
+      account: true,
+      features: app.state.online.features,
+      motd: app.state.online.motd,
+      error: app.state.online.error,
+    });
+    expect(document.getElementById('room-team-menu')).toBe(roomTeamMenuBefore);
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    expect(document.querySelector('[data-chrome-online-count]')?.textContent).toBe('(2)');
+    expect(document.querySelector('#social-list [data-social-player="Tanya"]')).not.toBeNull();
+    expect(document.querySelector('#social-list [data-social-player="Boris"]')).toBeNull();
+
+    // 3. Unrelated scroll (chat auto-scroll or sibling roster list behind Quick Team Setup) keeps the dropdown open
+    document.getElementById('chat-messages')!.dispatchEvent(new Event('scroll', { bubbles: false }));
+    stage.querySelector<HTMLElement>('[data-scroll-key="room-roster-scroll"]')!.dispatchEvent(new Event('scroll', { bubbles: false }));
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+
+    // Wheel boundary, horizontal drift, and single-tick overshoot clamping prevent scroll chaining into #main-stage
+    Object.defineProperty(selectMenu, 'scrollHeight', { value: 320, configurable: true });
+    Object.defineProperty(selectMenu, 'clientHeight', { value: 280, configurable: true });
+    selectMenu.scrollTop = 0;
+    const wheelUpAtTop = new WheelEvent('wheel', { deltaY: -40, bubbles: true, cancelable: true });
+    selectMenu.dispatchEvent(wheelUpAtTop);
+    expect(wheelUpAtTop.defaultPrevented).toBe(true);
+    const wheelHoriz = new WheelEvent('wheel', { deltaX: 15, deltaY: 0, bubbles: true, cancelable: true });
+    selectMenu.dispatchEvent(wheelHoriz);
+    expect(wheelHoriz.defaultPrevented).toBe(true);
+    const wheelDownMid = new WheelEvent('wheel', { deltaY: 20, bubbles: true, cancelable: true });
+    selectMenu.dispatchEvent(wheelDownMid);
+    expect(wheelDownMid.defaultPrevented).toBe(false);
+    const wheelOvershoot = new WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true });
+    selectMenu.dispatchEvent(wheelOvershoot);
+    expect(wheelOvershoot.defaultPrevented).toBe(true);
+    expect(selectMenu.scrollTop).toBe(40);
+    const wheelDownAtBottom = new WheelEvent('wheel', { deltaY: 20, bubbles: true, cancelable: true });
+    selectMenu.dispatchEvent(wheelDownAtBottom);
+    expect(wheelDownAtBottom.defaultPrevented).toBe(true);
+
+    // 4. Same-view renderAll with identical options preserves exact menu button nodes, scrollTop, focus, and suppresses deferred scroll-restore close (including subpixel & clamp-to-0)
+    const playersVsAiBtnBefore = Array.from(selectMenu.querySelectorAll<HTMLButtonElement>('[data-select-opt-idx]')).find(
+      (b) => b.textContent?.includes('Players vs AI')
+    )!;
+    expect(playersVsAiBtnBefore).not.toBeNull();
+    playersVsAiBtnBefore.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    selectMenu.scrollTop = 18;
+    stage.scrollTop = 48;
+    expect(document.activeElement).toBe(roomTeamMenuBefore);
+    app.renderAll();
+    const roomTeamMenuAfter = document.getElementById('room-team-menu') as HTMLSelectElement;
+    expect(roomTeamMenuAfter).not.toBe(roomTeamMenuBefore);
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    expect(roomTeamMenuAfter.getAttribute('data-dropdown-open')).toBe('true');
+    expect(document.activeElement).toBe(roomTeamMenuAfter);
+    expect(selectMenu.scrollTop).toBe(18);
+    expect(selectMenu.contains(playersVsAiBtnBefore)).toBe(true);
+    // Deferred scroll event matching the restored stage.scrollTop (within 1px) does NOT dismiss the restored menu
+    stage.scrollTop = 48.5;
+    stage.dispatchEvent(new Event('scroll', { bubbles: false }));
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    // Clicking a preserved fast-path button commits cleanly onto the replacement <select>
+    app.state.activeRoom.seats[1].team = 0; // put AI on team 0 first so Players vs AI makes a visible change
+    playersVsAiBtnBefore.click();
+    expect(selectMenu.classList.contains('hidden')).toBe(true);
+    expect(app.state.activeRoom.seats[0].team).toBe(0);
+    expect(app.state.activeRoom.seats[1].team).toBe(1);
+
+    // Ancestor scroll clamping to 0 across same-view renderAll still suppresses its deferred scroll event, while a real scroll closes the menu
+    const teamMenuForClamp = document.getElementById('room-team-menu') as HTMLSelectElement;
+    teamMenuForClamp.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    stage.scrollTop = 48;
+    const clampSnap = captureOpenCustomSelect(stage);
+    expect(clampSnap?.ancestorScrolls.get(stage)).toEqual({ top: 48, left: 0 });
+    // Simulate shorter re-rendered content clamping stage.scrollTop down to 0
+    const replacementClone = teamMenuForClamp.cloneNode(true) as HTMLSelectElement;
+    teamMenuForClamp.replaceWith(replacementClone);
+    stage.scrollTop = 0;
+    restoreOrCloseCustomSelect(stage, clampSnap);
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    // Deferred scroll event at clamped 0 is suppressed; a real subsequent scroll closes the menu
+    stage.dispatchEvent(new Event('scroll', { bubbles: false }));
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    stage.scrollTop = 24;
+    stage.dispatchEvent(new Event('scroll', { bubbles: false }));
+    expect(selectMenu.classList.contains('hidden')).toBe(true);
+    app.renderAll();
+
+    // 4b. data-*-matched selects (no id, e.g. data-seat-country) stay open across same-view renderAll and commit cleanly
+    const countrySelBefore = stage.querySelector<HTMLSelectElement>('[data-seat-country="human-Halvor"]')!;
+    countrySelBefore.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    app.renderAll();
+    const countrySelAfter = stage.querySelector<HTMLSelectElement>('[data-seat-country="human-Halvor"]')!;
+    expect(countrySelAfter).not.toBe(countrySelBefore);
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    expect(countrySelAfter.getAttribute('data-dropdown-open')).toBe('true');
+    expect(document.activeElement).toBe(countrySelAfter);
+    const koreaBtn = Array.from(selectMenu.querySelectorAll<HTMLButtonElement>('[data-select-opt-idx]')).find(
+      (b) => b.textContent?.trim() === 'Korea'
+    )!;
+    koreaBtn.click();
+    expect(selectMenu.classList.contains('hidden')).toBe(true);
+    expect(app.state.activeRoom.seats[0].country).toBe('Korea');
+
+    // 5. Same-view renderAll when options change (adding a 2nd AI enables "2 AI Teams") preserves scrollTop & highlight while refreshing items live
+    const teamMenuForSlow = document.getElementById('room-team-menu') as HTMLSelectElement;
+    teamMenuForSlow.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    const pvaSlowBtn = Array.from(selectMenu.querySelectorAll<HTMLButtonElement>('[data-select-opt-idx]')).find((b) =>
+      b.textContent?.includes('Players vs AI')
+    )!;
+    pvaSlowBtn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    selectMenu.scrollTop = 14;
+    const twoAiBefore = Array.from(selectMenu.querySelectorAll<HTMLButtonElement>('[data-select-opt-idx]')).find((b) =>
+      b.textContent?.includes('2 AI Teams')
+    )!;
+    expect(twoAiBefore.disabled).toBe(true);
+    app.state.activeRoom.seats.push({
+      id: 'ai-2',
+      name: 'VERA AI (#2)',
+      isHost: false,
+      isMe: false,
+      isAi: true,
+      os: 20,
+      badge: 'AI',
+      team: 0,
+      country: 'Random',
+      colorIdx: 2,
+      start: 0,
+      ready: true,
+      aiDifficulty: 1,
+    });
+    app.renderAll();
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    expect(selectMenu.scrollTop).toBe(14);
+    expect(
+      selectMenu.querySelector<HTMLButtonElement>('.vera-select-item.is-highlighted')?.textContent
+    ).toContain('Players vs AI');
+    const twoAiAfter = Array.from(selectMenu.querySelectorAll<HTMLButtonElement>('[data-select-opt-idx]')).find((b) =>
+      b.textContent?.includes('2 AI Teams')
+    )!;
+    expect(twoAiAfter.disabled).toBe(false);
+    twoAiAfter.click();
+    expect(selectMenu.classList.contains('hidden')).toBe(true);
+    const aiTeams = app.state.activeRoom.seats.filter((s) => s.isAi).map((s) => s.team);
+    expect(new Set(aiTeams).size).toBe(2);
+
+    // 5b. Color picker stays open across 5s snapshot, wheel boundaries, and same-view renderAll (even when seat objects are replaced) and commits onto live seat
+    const colorBtnBefore = stage.querySelector<HTMLButtonElement>('[data-seat-color="human-Halvor"]')!;
+    colorBtnBefore.click();
+    const colorMenu = document.getElementById('vera-color-menu')!;
+    expect(colorMenu.classList.contains('hidden')).toBe(false);
+    Object.defineProperty(colorMenu, 'scrollHeight', { value: 420, configurable: true });
+    Object.defineProperty(colorMenu, 'clientHeight', { value: 300, configurable: true });
+    colorMenu.scrollTop = 0;
+    const colorWheelUp = new WheelEvent('wheel', { deltaY: -30, bubbles: true, cancelable: true });
+    colorMenu.dispatchEvent(colorWheelUp);
+    expect(colorWheelUp.defaultPrevented).toBe(true);
+    const colorWheelHoriz = new WheelEvent('wheel', { deltaX: 20, deltaY: 0, bubbles: true, cancelable: true });
+    colorMenu.dispatchEvent(colorWheelHoriz);
+    expect(colorWheelHoriz.defaultPrevented).toBe(true);
+    colorMenu.scrollTop = 32;
+    app.applyLobbySnapshot({
+      channels: [],
+      matches: [],
+      running: [],
+      stats: makeStats(90, 15, 215, 10005, 21),
+    });
+    expect(stage.querySelector('[data-seat-color="human-Halvor"]')).toBe(colorBtnBefore);
+    expect(colorMenu.classList.contains('hidden')).toBe(false);
+    // Replace seats array with cloned seat objects (as options hydration does) and trigger same-view renderAll
+    app.state.activeRoom.seats = app.state.activeRoom.seats.map((seat) => ({ ...seat }));
+    app.renderAll();
+    const colorBtnAfter = stage.querySelector<HTMLButtonElement>('[data-seat-color="human-Halvor"]')!;
+    expect(colorBtnAfter).not.toBe(colorBtnBefore);
+    expect(colorMenu.classList.contains('hidden')).toBe(false);
+    expect(colorBtnAfter.getAttribute('data-color-menu-open')).toBe('true');
+    expect(colorMenu.scrollTop).toBe(32);
+    colorMenu.querySelector<HTMLButtonElement>('[data-color-pick="5"]')!.click();
+    expect(colorMenu.classList.contains('hidden')).toBe(true);
+    expect(app.state.activeRoom.seats[0].colorIdx).toBe(5);
+
+    // 5c. Host handover removing/disabling a select or switching to another room closes the open dropdown cleanly
+    const teamMenuBeforeHandover = document.getElementById('room-team-menu') as HTMLSelectElement;
+    teamMenuBeforeHandover.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    app.state.online.room.isHost = false;
+    app.renderAll();
+    expect(document.getElementById('room-team-menu')).toBeNull();
+    expect(selectMenu.classList.contains('hidden')).toBe(true);
+
+    app.state.online.room.isHost = true;
+    app.state.activeRoom.id = 'room-alpha';
+    app.renderAll();
+    (document.getElementById('room-team-menu') as HTMLSelectElement).dispatchEvent(
+      new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true })
+    );
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    app.state.activeRoom.id = 'room-beta';
+    app.renderAll();
+    expect(selectMenu.classList.contains('hidden')).toBe(true);
+
+    // 6. Skirmish view stays intact on 5s lobby-snapshot and non-visit public lobby churn (!inRoom), while switching views closes an open menu
+    app.state.online.room.inRoom = false;
+    app.setTopSection('skirmish', 'skirmish');
+    const skTeamMenu = document.getElementById('sk-team-menu') as HTMLSelectElement;
+    skTeamMenu.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+    app.applyLobbySnapshot({
+      channels: [],
+      matches: [],
+      running: [],
+      stats: makeStats(95, 18, 225, 10050, 20),
+    });
+    app.applyLobbyEvents({
+      cursor: 11,
+      events: [
+        { sequence: 105, kind: 'member_joined', payload: { member: { player_id: 'p4', name: 'Yuri', flags: 0 } } },
+        { sequence: 106, kind: 'member_left', payload: { name: 'Yuri' } },
+      ],
+    });
+    expect(document.getElementById('sk-team-menu')).toBe(skTeamMenu);
+    expect(selectMenu.classList.contains('hidden')).toBe(false);
+
+    // Navigating away closes the dropdown cleanly; Leaderboard patches stats in-place; Open Lobbies refreshes on snapshot
+    app.setTopSection('multiplayer', 'leaderboard');
+    expect(selectMenu.classList.contains('hidden')).toBe(true);
+    const lbSearch = document.getElementById('lb-search') as HTMLInputElement;
+    app.applyLobbySnapshot({
+      channels: [],
+      matches: [],
+      running: [],
+      stats: makeStats(101, 22, 312, 12345, 19),
+    });
+    expect(document.getElementById('lb-search')).toBe(lbSearch);
+    expect(document.querySelector('[data-lb-stats-summary]')?.textContent).toContain('312');
+
+    // Profile view DOES re-render on streamMode change (since profile displays ws vs poll)
+    app.setTopSection('multiplayer', 'profile');
+    app.applyLobbyStatus({
+      connected: true,
+      streamMode: 'ws',
+      lobbyUrl: app.state.online.lobbyUrl,
+      playerId: 'p-halvor',
+      nickname: 'Halvor',
+      account: true,
+      features: app.state.online.features,
+      motd: app.state.online.motd,
+      error: app.state.online.error,
+    });
+    expect(stage.textContent).toContain('WS');
+
+    // Open Lobbies DOES refresh its channel list on lobby-snapshot
+    app.setTopSection('multiplayer', 'lobbies');
+    app.applyLobbySnapshot({
+      channels: [
+        {
+          id: 'chan-live-99',
+          kind: 41,
+          max_users: 4,
+          users: 1,
+          tournament: 0,
+          flags: 0,
+          game_flags: 0,
+          ping: 15,
+          name: 'Snapshot Room 99',
+          ex_info: '25,0,0,0,0,',
+        },
+      ],
+      matches: [],
+      running: [],
+      stats: makeStats(102, 23, 315, 12348, 18),
+    });
+    expect(stage.textContent).toContain('Snapshot Room 99');
   });
 });

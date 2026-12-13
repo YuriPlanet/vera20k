@@ -3,8 +3,6 @@
 //! carries. build.rs includes this file; the game compiles it only for its
 //! tests.
 
-use std::io::BufRead;
-
 /// Appends the enabled Cargo features to the build hash's input and returns
 /// them, sorted. `variables` are the names of build.rs's environment
 /// variables, where Cargo sets `CARGO_FEATURE_<NAME>` for each enabled
@@ -23,7 +21,7 @@ use std::io::BufRead;
 ///   the fallback fonts whatever its features
 ///   (docs/en/android.md#hd-map-previews), so an APK meets a desktop build.
 pub fn add_features(
-    input: &mut Vec<u8>,
+    mut add: impl FnMut(&[u8]),
     variables: impl IntoIterator<Item = String>,
 ) -> Vec<String> {
     let mut features: Vec<_> = variables
@@ -40,8 +38,8 @@ pub fn add_features(
         .collect();
     features.sort();
     for feature in &features {
-        input.extend_from_slice(feature.as_bytes());
-        input.push(0);
+        add(feature.as_bytes());
+        add(&[0]);
     }
     features
 }
@@ -50,24 +48,38 @@ pub fn add_features(
 /// build hash's input, so that one source gives one hash on every platform:
 /// the path with '/' between its parts, and the bytes with each CRLF as LF,
 /// since Git for Windows checks text files out with CRLF line endings.
-pub fn add_source(input: &mut Vec<u8>, path: &str, bytes: &[u8]) {
-    input.extend_from_slice(path.replace('\\', "/").as_bytes());
-    input.push(0);
-    // `read_until` finds each CR with std's optimized search. Release-based
-    // profiles compile build.rs unoptimized (dev and test builds optimize it,
-    // Cargo.toml), where a loop over every byte of the ~100 MB of sources took
-    // 0.7 s on each rerun and this under 0.1 s (measured on 2026-11-18).
-    let mut lf = Vec::with_capacity(bytes.len());
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        rest.read_until(b'\r', &mut lf)
-            .expect("reading a byte slice cannot fail");
-        if lf.last() == Some(&b'\r') && rest.first() == Some(&b'\n') {
-            lf.pop();
+pub fn add_source(mut add: impl FnMut(&[u8]), path: &str, bytes: &[u8]) {
+    add(path.replace('\\', "/").as_bytes());
+    add(&[0]);
+    // The length comes first. Count the CR bytes to omit, then feed the
+    // original slices, keeping each LF. This also applies to binary tables.
+    let pairs = memchr::memmem::find_iter(bytes, b"\r\n");
+    let omitted = pairs.clone().count();
+    add(&((bytes.len() - omitted) as u64).to_le_bytes());
+    let mut start = 0;
+    if omitted != 0 {
+        for cr in pairs {
+            add(&bytes[start..cr]);
+            start = cr + 1;
         }
     }
-    input.extend_from_slice(&(lf.len() as u64).to_le_bytes());
-    input.extend_from_slice(&lf);
+    add(&bytes[start..]);
+}
+
+#[test]
+fn v1_frames_source_bytes_and_sorted_features_without_losing_binary_data() {
+    let mut input = Vec::new();
+    let mut add = |bytes: &[u8]| input.extend_from_slice(bytes);
+    add_source(&mut add, "src\\table.bin", b"\0\xff\r\r\n\r");
+    add_source(&mut add, "src/empty", b"");
+    let features = ["CARGO_FEATURE_Z", "PATH", "CARGO_FEATURE_A"].map(String::from);
+    let watched = add_features(add, features);
+    assert_eq!(watched, ["CARGO_FEATURE_A", "CARGO_FEATURE_Z"]);
+    assert_eq!(
+        input,
+        b"src/table.bin\0\x05\0\0\0\0\0\0\0\0\xff\r\n\r\
+          src/empty\0\0\0\0\0\0\0\0\0CARGO_FEATURE_A\0CARGO_FEATURE_Z\0"
+    );
 }
 
 /// A Windows checkout, with '\' between path parts and CRLF line endings,
@@ -76,7 +88,7 @@ pub fn add_source(input: &mut Vec<u8>, path: &str, bytes: &[u8]) {
 fn a_windows_checkout_adds_what_an_lf_checkout_does() {
     let add = |path, bytes: &[u8]| {
         let mut input = Vec::new();
-        add_source(&mut input, path, bytes);
+        add_source(|part| input.extend_from_slice(part), path, bytes);
         input
     };
     assert_eq!(
@@ -94,7 +106,10 @@ fn a_windows_checkout_adds_what_an_lf_checkout_does() {
 fn the_thread_pool_and_the_test_groups_add_no_feature() {
     let add = |variables: &[&str]| {
         let mut input = Vec::new();
-        add_features(&mut input, variables.iter().map(|name| name.to_string()));
+        add_features(
+            |part| input.extend_from_slice(part),
+            variables.iter().map(|name| name.to_string()),
+        );
         input
     };
     let desktop = add(&["CARGO_FEATURE_WASM", "CARGO_FEATURE_WASM_NET", "PATH"]);
@@ -125,7 +140,10 @@ fn the_thread_pool_and_the_test_groups_add_no_feature() {
 fn the_android_librarys_fonts_add_no_feature() {
     let add = |variables: &[&str]| {
         let mut input = Vec::new();
-        add_features(&mut input, variables.iter().map(|name| name.to_string()));
+        add_features(
+            |part| input.extend_from_slice(part),
+            variables.iter().map(|name| name.to_string()),
+        );
         input
     };
     let android = add(&["CARGO_FEATURE_UI_FONTS"]);

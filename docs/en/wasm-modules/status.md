@@ -47,7 +47,7 @@ content as work lands; do not append a diary.
 | House orders: `order` checks and queues per module slot; `take_due_orders` turns them into player commands | `src/sim/ext_modules/orders.rs`; executed by `Simulation::run_ext_module_orders` (`src/sim/world/command_schedule.rs`) from `run_network_command_tail` in `master_frame.rs` |
 | Cell and global properties, `find` over cells | `src/sim/ext_modules/cells.rs` |
 | House domain claims (RFC 6i): `ControlDomains`, the claim store, "mod AI" seats, `Simulation::module_claims` that the native AI asks | `src/sim/ext_state/claims.rs` (gates listed in its module doc); seats from `SkirmishLaunchSession::mod_ai_slots` in `initialize_skirmish_launch_houses`; tests `ext_modules_claim_tests.rs` |
-| Bot seats (RFC 6j): `ModuleSource::Bot(seat)`, the bot's permissions (`Host::set`, `order`, `trigger_create`, `order_mission`), `SeatHouse`, a stopped bot keeping its claims | `src/sim/ext_modules/mod.rs`; seats in the claim store (`HouseClaim::bot_seat`, `seat_bot_houses`) in `src/sim/ext_state/claims.rs`, called from `initialize_skirmish_launch_houses`; files and digests `src/skirmish_launch/bot_files.rs`, read by `PreparedExtModules::add_launch_bots`; launch `SkirmishLaunchSession::bot_seats` (`src/skirmish_launch/mod.rs`); spawn.ini `[HouseBots]` in `src/app/frontend/cncnet_spawn.rs`; Skirmish `SkirmishAiRowType::Bot` and `BotChoices` (`src/ui/skirmish_shell/state`); tests `src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs` |
+| Bot seats (RFC 6j): `ModuleSource::Bot(seat)`, the bot's permissions (`Host::set`, `Host::action`, `order`, `trigger_create`, `order_mission`), `SeatHouse`, a stopped bot's house going to the native AI | `src/sim/ext_modules/mod.rs`; seats in the claim store (`HouseClaim::bot_seat`, `seat_bot_houses`) in `src/sim/ext_state/claims.rs`, called from `initialize_skirmish_launch_houses`; files and digests `src/skirmish_launch/bot_files.rs`, read by `PreparedExtModules::add_launch_bots`; launch `SkirmishLaunchSession::bot_seats` (`src/skirmish_launch/mod.rs`); spawn.ini `[HouseBots]` in `src/app/frontend/cncnet_spawn.rs`; Skirmish `SkirmishAiRowType::Bot` and `BotChoices` (`src/ui/skirmish_shell/state`); tests `src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs` |
 | Superweapon references, properties and `find` over superweapons | `src/sim/ext_modules/supers.rs` |
 | 6i reads: `Visible` (`Simulation::object_seen_by`, `techno_ai/common_body.rs`), `Engage` (`Simulation::engage_check`, `techno_ai/target_scan.rs`), factories (`FactoryRegistry::owner_view`, `production/factory.rs`); tests | `src/sim/ext_modules/props.rs`; `ext_modules_drive_tests.rs` |
 | Rules stage: `[VeraWasm]` policy, `VeraMinVersion`, `PreparedExtModules` (the `ExtRulesHook`), `RulesHost` for `vera_init`/`on_rules`, `rules_get`/`rules_set` | `src/sim/ext_modules/rules.rs`; hook trait `ExtRulesHook` and the extra pass in `src/rules/native_processing.rs`; entry `NativeRulesProcessOwner::load_scenario_with_ext_rules` (`process_owner.rs`) |
@@ -849,14 +849,22 @@ each other while people watch.
   publishes as an `ExtModuleNotice`. A bot claims only on its own house, and no other
   module claims on a bot's house.
 - Permissions in the host: a bot reads everything; `order` reaches only its own house;
-  `set` only `ControlDomains` on its own house, `Mission` on its own objects and `Enabled`
-  on its own triggers; `trigger_create` only `Module` actions with no decide key; the
-  trigger calls only its own triggers; `action`, `modify`, `unmodify`, `var_set`,
+  `set` only `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own
+  house, `Mission` on its own objects and `Enabled` on its own triggers; `action` only
+  `AddMoney` on its own house; `trigger_create` only `Module` actions with no decide key; the
+  trigger calls only its own triggers; any other `action`, `modify`, `unmodify`, `var_set`,
   `rules_set`, `ini_register` and `send_notify` are `Refused`. `order_mission` refuses
   another module's mission on a bot's object; `queue_order` refuses another module's
   order to a bot's house.
-- A stopped bot keeps its claims (`disable_ext_module` skips the release), so its house
-  idles. Its stop reason and its shown log lines name its file and seat.
+- A stopped bot releases its claims as any module does (`ExtModules::retire_source`), so
+  the native AI takes over its house in the same frame: the module phase runs before the
+  house and object AI (RFC 0.5.3). The house keeps `HouseClaim::bot_seat`, so no other
+  module claims or orders it. At the end of every module phase, a stopped bot's house whose
+  `Production` nobody claims loses, refunded, each house queue whose product its commander
+  did not order (`clear_stopped_bot_house_queues`,
+  `production::abandon_uncommanded_house_queues`): the VERA AI commander delivers only
+  what it ordered (`PendingObject::commander_order`) and would wait behind them. Its stop
+  reason and its shown log lines name its file and seat.
 - The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
   module bytes, not saved); a match without bots hashes as before. Saves carry
   `SavedSlot::name` and the claims (layout `0xDFF2CD6E`, migrations and the frozen
@@ -868,7 +876,8 @@ each other while people watch.
   `bot_seats` play, `SpawnRoom::apply`); `--probe` `house_bots` and `bots`;
   Skirmish's computer rows list `BotChoices`; `vera20k-play --bot`; `tools/spawn` `BOTS=`.
 - Tests: `ext_modules_bot_tests.rs` (two bots seated on the retail Battle, refusals,
-  save/load, a trapped bot), `house_bots_seat_a_bot_with_its_digest`
+  save/load, a trapped bot; the native AI taking over stopped bots on Normal, Brutal and
+  VERA AI seats), `house_bots_seat_a_bot_with_its_digest`
   (`cncnet_spawn_tests.rs`), the probe key list. Docs: RFC 6j, the
   [bot tutorial](bot-tutorial.md), the SDK references' Bots sections, `spawn.md`.
 

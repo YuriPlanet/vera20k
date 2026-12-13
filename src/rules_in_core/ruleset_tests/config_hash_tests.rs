@@ -1671,6 +1671,46 @@ fn simulation_config_hash_covers_building_radio_link_sync_owner() {
 }
 
 #[test]
+fn simulation_config_hash_covers_phobos_grinding_extras() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=GRINDER\n\
+             [GRINDER]\nStrength=1000\nGrinding=yes\n",
+        ))
+        .expect("grinder rules")
+    };
+    let base = make();
+    let mut extras = make();
+    let object = extras.object_mut_for_test("GRINDER").expect("GRINDER");
+    object.grinding_allow_allies = true;
+    object.grinding_allow_owner = false;
+    object.grinding_allow_types = vec!["CIV".into()];
+    object.grinding_disallow_types = vec!["TANK".into()];
+    object.grinding_play_die_sound = false;
+    object.grinding_sound = Some("CustomGrind".into());
+    object.grinding_weapon = Some("SelfW".into());
+    object.grinding_weapon_required_credits = 10;
+    assert_eq!(base.source_ini_hash(), extras.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        extras.simulation_config_hash(),
+        "the grinder permission and extras keys enter the Phobos identity"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let before = off.simulation_config_hash();
+    let object = off.object_mut_for_test("GRINDER").expect("GRINDER");
+    object.grinding_allow_allies = true;
+    object.grinding_weapon = Some("SelfW".into());
+    assert_eq!(
+        before,
+        off.simulation_config_hash(),
+        "with Phobos off the stock grinding path ignores the keys"
+    );
+}
+
+#[test]
 fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
     let make = |art: &str| {
         let ini = IniFile::from_str(

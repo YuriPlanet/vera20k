@@ -52,7 +52,6 @@ Die anderen Gameplay-Reste der Kette dokumentieren. Sie benötigen einen Mod-Key
 | Expired Flamer/Scorch anims make no SmallFire/LargeFire anims (needs `MapClass::GetRandomCoordsNear`); retail sets neither key | `0x4250C9`, `0x42511B`, `0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
 | In den Retail-Daten ruhend: Doggie, der `DeathAnims=`-Besitzer, das Superwaffentor von Mission_Guard, der Ares-Nuke-Typ der Interkontinentalraketenkiste, der MakeInfantryOwner einer Kugelschadensanimation außerhalb von Phobos | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
 | Superwaffengeld: Charge-Drain-Aktivierung mit `Money.Amount` | keine | [ares-superweapon-money.md](ares-superweapon-money.md) |
-| AttachEffect: `TemporalHidesAnim` und die Airborne-Halbstreckenkollektion | keine | [ares-attach-effect.md](ares-attach-effect.md) |
 | Landkraftwerke: Ein Haus ohne Kandidaten ist von Natur aus ein fataler Fehler (`0x1001DEF6`); VERA verbindet nichts | keine | [ares-country-powerplants.md](ares-country-powerplants.md) |
 | Auch bei Phobos: Phobos `SuperWeaponSidebar.*Houses` behält den 0x80-Puffer | `0x4750EC`, `0x475107` | [ares-bugfixes.md](ares-bugfixes.md) |
 

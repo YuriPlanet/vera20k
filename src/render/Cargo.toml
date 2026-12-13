@@ -112,6 +112,9 @@ objc2 = "0.6"
 version = "0.62"
 features = ["Win32_Foundation", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi"]
 
+[build-dependencies]
+sha2 = { workspace = true }
+
 [dev-dependencies]
 vera20k-util = { path = "../util", features = ["test-support"] }
 vera20k-rules = { path = "../rules", features = ["test-support"] }

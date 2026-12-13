@@ -92,7 +92,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # 运行前，编辑 VERA.INI，将 GameDir 设为你的游戏文件夹：
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 现在游戏应该会启动。祝你开发和测试愉快！

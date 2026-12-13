@@ -808,6 +808,22 @@ pub struct ObjectType {
     /// (`BunkerDamageMultiplier=`); `None` inherits
     /// `[CombatDamage] BunkerDamageMultiplier=`.
     bunker_damage_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingOccupyROFMult`
+    /// (`OccupyROFMultiplier=`); `None` inherits
+    /// `[CombatDamage] OccupyROFMultiplier=`.
+    occupy_rof_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingBunkerROFMult`
+    /// (`BunkerROFMultMultiplier=`); `None` inherits
+    /// `[CombatDamage] BunkerROFMultiplier=`.
+    bunker_rof_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BunkerWallsUpSound`
+    /// (`BunkerWallsUpSound=`); `None` inherits
+    /// `[AudioVisual] BunkerWallsUpSound=`.
+    bunker_walls_up_sound: Option<Option<String>>,
+    /// Phobos `BuildingTypeExt::BunkerWallsDownSound`
+    /// (`BunkerWallsDownSound=`); `None` inherits
+    /// `[AudioVisual] BunkerWallsDownSound=`.
+    bunker_walls_down_sound: Option<Option<String>>,
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`
     /// (`OpenTopped.DamageMultiplier=` on the transport); `None` inherits
     /// `[CombatDamage] OpenToppedDamageMultiplier=`.
@@ -2686,6 +2702,29 @@ pub struct ObjectType {
     /// gamemd 0x45E0D8 defaults false; 0x460968..0x460982 reads `Grinding=`.
     /// The Unit cell-entry receiver tests this separately from UnitAbsorb.
     pub grinding: bool,
+    /// Phobos `Grinding.AllowAllies=` (default false): an allied unit may
+    /// enter this grinder.
+    pub grinding_allow_allies: bool,
+    /// Phobos `Grinding.AllowOwner=` (default true): the building's own
+    /// units may enter this grinder.
+    pub grinding_allow_owner: bool,
+    /// Phobos `Grinding.AllowTypes=`: when non-empty, only these unit types
+    /// may enter. Names are matched case-insensitively against `ObjectType::id`.
+    pub grinding_allow_types: Vec<String>,
+    /// Phobos `Grinding.DisallowTypes=`: these unit types may not enter.
+    pub grinding_disallow_types: Vec<String>,
+    /// Phobos `Grinding.PlayDieSound=` (default true): play the victim's
+    /// `VoiceDie` and `DieSound` while it is ground.
+    pub grinding_play_die_sound: bool,
+    /// Phobos `Grinding.Sound=`: a custom sound at the victim's coordinates.
+    /// `None` keeps gamemd's `[AudioVisual] EnterGrinderSound=`.
+    pub grinding_sound: Option<String>,
+    /// Phobos `Grinding.Weapon=`: a weapon the building detonates on itself
+    /// after a grind, subject to its ROF and the accumulated credits.
+    pub grinding_weapon: Option<String>,
+    /// Phobos `Grinding.Weapon.RequiredCredits=` (default 0): refunded
+    /// credits that must accumulate before `Grinding.Weapon` fires.
+    pub grinding_weapon_required_credits: i32,
     /// BuildingType+16C1, ctor45E151=false; ReadBool460AD4..460AFD
     /// exact Hospital key. The treatment lifecycle is a separate mechanism.
     pub hospital: bool,

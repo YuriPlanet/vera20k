@@ -499,9 +499,8 @@ impl NativeDisplayOrder {
         let display = sim.display_layers();
         let capacity = (0..5)
             .filter_map(DisplayLayer::from_index)
-            .map(|layer| display.members(layer).len())
-            .sum::<usize>()
-            + display.local_ground().len();
+            .map(|layer| display.members(layer).len() + display.local_members(layer).len())
+            .sum::<usize>();
         let mut order = Self {
             positions: LookupMap::with_capacity_and_hasher(capacity, Default::default()),
             ordered: Vec::with_capacity(capacity),

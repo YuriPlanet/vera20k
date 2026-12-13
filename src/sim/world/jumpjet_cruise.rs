@@ -332,6 +332,27 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             self.rules,
             &self.sim.interner,
         );
+        // Fix Original Gameplay Bugs: a Jumpjet that unlimboed outside the
+        // playfield keeps `+0x3D5` clear until PerCell's writer
+        // (`0x006F5139`) runs at touchdown, so until then no defense
+        // targets it (`0x006F7DF1`). Under the switch its own flight sets
+        // it on entering a playfield cell, through the same promote-only
+        // writer, as Fly's latch (`0x004CD5F0`) does for an aircraft. A
+        // BalloonHover Jumpjet is left to FootAI, which admits it natively
+        // the next frame (`0x004DA670`), and an object a Magnetron lifts is
+        // flown by the lift, not by its own Jumpjet, and is left alone.
+        if cell_changed
+            && self.rules.jumpjet_flight_enters_playfield()
+            && !self.balloon_hover()
+            && !self.piggyback_active()
+        {
+            super::playfield_membership::promote_entity_playfield_membership_after_move(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate.entities,
+                self.sim.map.resolved_terrain.as_ref(),
+                self.stable_id,
+            );
+        }
         // A Jumpjet runs PerCell only at touchdown, so in gamemd its
         // `SensorsSight=` circle stays where it last unlimboed or landed.
         // VERA moves a Jumpjet unit's as it crosses cells; an object a
@@ -1614,6 +1635,82 @@ mod tests {
         assert_ne!((position.rx(), position.ry()), (10, 10), "it flew on");
         assert!(!sim.substrate.occupancy.contains_entity(10, 10, 1));
         assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(10, 10), 0);
+    }
+
+    /// Fix Original Gameplay Bugs: a Jumpjet whose `+0x3D5` is clear, as
+    /// Unlimbo leaves one outside the playfield (`0x006F6CFE`), sets it on
+    /// its first flight step into a playfield cell
+    /// ([`RuleSet::jumpjet_flight_enters_playfield`]). With the switch off
+    /// it stays clear in flight, as in gamemd, where only touchdown's PerCell
+    /// writer (`0x006F5139`) sets it. A BalloonHover Jumpjet is left to
+    /// FootAI's admission (`0x004DA670`) either way.
+    #[test]
+    fn fix_original_bugs_a_jumpjet_flying_into_the_playfield_enters_it() {
+        let inside = |sim: &Simulation, cell: (i32, i32)| {
+            crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                cell,
+                sim.playfield_bounds(),
+                sim.map.resolved_terrain.as_ref(),
+            )
+        };
+        for (fix, balloon_hover) in [(false, false), (true, false), (true, true)] {
+            let mut sim = hovering_jumpjet(0x40);
+            sim.substrate
+                .entities
+                .get_mut(1)
+                .and_then(|entity| entity.locomotor.as_mut())
+                .expect("locomotor")
+                .set_balloon_hover_for_test(balloon_hover);
+            order_east(&mut sim);
+            // Raise the playfield's lower x+y bound from 12 to 20
+            // (2 * off_100): the start cell (10,10) is then outside, the
+            // corridor east of it inside.
+            sim.playfield_bounds.as_mut().unwrap().off_100 = 4;
+            assert!(!inside(&sim, (10, 10)));
+            assert!((11..=16).all(|x| inside(&sim, (x, 10))));
+            sim.substrate
+                .entities
+                .status_mut_for_test(1)
+                .unwrap()
+                .set_in_playfield_for_test(false);
+            let mut rules = RuleSet::empty_for_test().clone();
+            rules.general.fix_original_bugs = fix;
+            assert_eq!(rules.jumpjet_flight_enters_playfield(), fix);
+
+            let mut entered = false;
+            for frame in 0..80 {
+                sim.session.set_binary_frame_for_test(1001 + frame);
+                sim.tick_air_movement_with_cell_lists_one(
+                    1,
+                    &rules,
+                    None,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .unwrap();
+                let (entity, hot) = sim.substrate.entities.get_with_hot(1).expect("jumpjet");
+                assert!(
+                    crate::sim::movement::air_movement::current_fly_height(
+                        entity,
+                        hot.status().on_bridge(),
+                        sim.map.resolved_terrain.as_ref()
+                    ) > 0,
+                    "still in flight"
+                );
+                let cell = (
+                    i32::from(entity.position.rx()),
+                    i32::from(entity.position.ry()),
+                );
+                entered |= inside(&sim, cell);
+                // A BalloonHover Jumpjet is left to FootAI's admission,
+                // which this tick does not run.
+                assert_eq!(
+                    hot.status().in_playfield(),
+                    fix && !balloon_hover && entered,
+                    "fix={fix} balloon_hover={balloon_hover} frame={frame} cell={cell:?}"
+                );
+            }
+            assert!(entered, "the cruise reached a playfield cell");
+        }
     }
 
     /// Before the locomotor owned this tick, VERA's air adapter cycled an idle

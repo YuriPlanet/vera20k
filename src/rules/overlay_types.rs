@@ -10,7 +10,7 @@
 //! ## Dependency rules
 //! - Part of rules/ and depends only on rules siblings plus std.
 
-use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::terrain_rules::{LandType, SpeedCostProfile, TerrainRules};
 use crate::rules::tiberium_type::{TiberiumType, TiberiumTypeId, TiberiumTypeRegistry};
 use std::hash::{Hash, Hasher};
@@ -338,9 +338,13 @@ impl OverlayTypeRegistry {
     ) -> Self {
         let states = processed.overlay_type_states().collect::<Vec<_>>();
         let names = states.iter().map(|state| state.0.to_owned()).collect();
-        let mut registry =
-            Self::from_projected_ini(processed.ini(), processed.terrain_rules(), names);
-        for (flags, (_, damage_levels, explodes, cell_anim, image, crush_sound)) in
+        let mut registry = Self::from_overlay_sections(
+            processed.ini(),
+            processed.terrain_rules(),
+            names,
+            states.iter().map(|state| state.1),
+        );
+        for (flags, (_, _, damage_levels, explodes, cell_anim, image, crush_sound)) in
             registry.flags.iter_mut().zip(states)
         {
             flags.damage_levels = damage_levels;
@@ -356,7 +360,12 @@ impl OverlayTypeRegistry {
     /// array a map's overlay byte indexes. The raw `[OverlayTypes]` entries
     /// are not that list: a repeated name, or a map pass, allocates
     /// differently from the merged text.
-    fn from_projected_ini(ini: &IniFile, terrain_rules: &TerrainRules, names: Vec<String>) -> Self {
+    fn from_overlay_sections<'a>(
+        ini: &IniFile,
+        terrain_rules: &TerrainRules,
+        names: Vec<String>,
+        sections: impl Iterator<Item = &'a IniSection>,
+    ) -> Self {
         let cliff_back_impassability =
             crate::rules::ruleset::read_cliff_back_impassability(ini.section("General"));
         if names.is_empty() {
@@ -375,11 +384,13 @@ impl OverlayTypeRegistry {
             clear_semantics.is_some_and(|semantics| semantics.ground_blocked);
         let mut flags: Vec<OverlayTypeFlags> = Vec::with_capacity(names.len());
         let mut alpha_images: Vec<String> = Vec::with_capacity(names.len());
-        for (idx, name) in names.iter().enumerate() {
+        for (idx, type_section) in sections.enumerate() {
             // Bridge overlays are identified by hardcoded index position in
             // [OverlayTypes], matching the original engine's direct index checks.
             let bridge_deck = is_bridge_overlay_index(idx as u8);
-            if let Some(type_section) = ini.section(name) {
+            // The overlay can predate a building with the same name.
+            // Use the overlay's own accumulated keys at this map index.
+            if type_section.entry_count() != 0 {
                 alpha_images.push(type_section.read_object_alpha_image(""));
                 let tiberium = type_section.read_bool("Tiberium", false);
                 // `0x005FE7AC`: ReadString 0x80 ahead of the land-name lookup.

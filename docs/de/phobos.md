@@ -90,6 +90,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Abwurf-Intervalle im Fallschirmabwurf](phobos-paradrop-delays.md) (`ParadropDelay` und `ParadropEndDelay` zwischen den Abwürfen eines Fallschirmflugzeugs)
 - [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
 - [Optionale aktive Animationen der Raffinerie](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` verwendet die gewöhnlichen Gebäudeanimations-Slots)
+- [Schreddererweiterungen](phobos-grinder-extras.md) (Aufnahme, Ton, die Waffe aus gesammelten Rückerstattungen und die in Build #36 entfernte Rückerstattungsanzeige)
+- [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Digital display](phobos-digital-display.md) (numerische Werte für Gesundheit/Munition/Ladung/Timer in der Nähe der Gesundheitsleiste)
 - [Placement preview](phobos-placement-preview.md) (Aufbau von Kunstwerken und Rastertransluzenz beim Platzieren)
 - [Benutzerdefinierte Insignien](phobos-custom-insignia.md) (`[InsigniaTypes]`, Formen und Frames pro Typ, Turm-/Passagiervarianten und Zeichnungsversätze)

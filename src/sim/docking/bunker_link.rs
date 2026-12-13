@@ -262,7 +262,15 @@ pub(crate) fn install_bunker_link(
         now,
         &LiveReadyInputProvider { rules },
     );
-    emit_bunker_wall_sound(&*substrate, terrain, &mut *sounds, building_id, true);
+    emit_bunker_wall_sound(
+        &*substrate,
+        terrain,
+        &mut *sounds,
+        building_id,
+        true,
+        rules,
+        interner,
+    );
 }
 
 /// Clear BOTH sides of the link and send the radio BREAK. Returns the unit id
@@ -308,8 +316,9 @@ pub(crate) fn break_bunker_link(
 }
 
 /// Emit the positional wall sound event (`up` = walls rising on install,
-/// `false` = walls falling on a teardown). The app layer resolves the actual
-/// sound id and skips it when the rules key is empty.
+/// `false` = walls falling on a teardown). The building type's own
+/// `BunkerWallsUpSound=` / `BunkerWallsDownSound=` wins when set; otherwise
+/// the `[AudioVisual]` cue applies. An explicit silent override suppresses it.
 /// Played by `BuildingClass::UpdateBunker` (`0x00458E50`) state 5 (`0x0045936F`), and on
 /// teardown by `EmptyBunker` (`0x004595C0`) and `ClearBunker` (`0x00459470`).
 /// Every site plays at the bunker building's Location (`0x0045934A..0x0045936F`,
@@ -320,16 +329,40 @@ pub(crate) fn emit_bunker_wall_sound(
     sound_events: &mut FrameChannel<SimSoundEvent>,
     building_id: u64,
     up: bool,
+    rules: &RuleSet,
+    interner: &StringInterner,
 ) {
     let Some((b, b_status)) = substrate.entities.get_with_status(building_id) else {
         return;
     };
-    let world = crate::sim::movement::ground_pose::object_location(b, b_status.on_bridge(), terrain)
-        .into();
-    sound_events.emit(if up {
-        SimSoundEvent::BunkerWallsUp { world }
+    let world =
+        crate::sim::movement::ground_pose::object_location(b, b_status.on_bridge(), terrain).into();
+    let type_sound = if rules.phobos() {
+        interner
+            .object_type(b.type_ref(), rules)
+            .and_then(|object| {
+                if up {
+                    object.bunker_walls_up_sound()
+                } else {
+                    object.bunker_walls_down_sound()
+                }
+            })
     } else {
-        SimSoundEvent::BunkerWallsDown { world }
+        None
+    };
+    let global_sound = if up {
+        rules.general.bunker_walls_up_sound.as_deref()
+    } else {
+        rules.general.bunker_walls_down_sound.as_deref()
+    };
+    let sound = type_sound
+        .unwrap_or(global_sound)
+        .filter(|name| !name.is_empty())
+        .map(|name| rules.sound_name(name));
+    sound_events.emit(if up {
+        SimSoundEvent::BunkerWallsUp { world, sound }
+    } else {
+        SimSoundEvent::BunkerWallsDown { world, sound }
     });
 }
 
@@ -407,6 +440,8 @@ pub(crate) fn release_normal(
         &mut sim.sound_events,
         building_id,
         false,
+        rules,
+        &sim.interner,
     );
     let Some(unit_id) = sim
         .substrate
@@ -1046,6 +1081,8 @@ pub(crate) fn clear_bunker(
         &mut *sounds,
         building_id,
         false,
+        rules,
+        &*interner,
     );
     break_first_contact(
         &mut *substrate,
@@ -1286,8 +1323,13 @@ mod tests {
     }
 
     fn rules_with(extra: &str) -> RuleSet {
+        rules_with_general("", extra)
+    }
+
+    fn rules_with_general(general: &str, extra: &str) -> RuleSet {
         RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[VehicleTypes]\n0=TANK\n1=NOGUN\n2=NOTURRET\n3=HOVER\n4=NOBUNKER\n\n\
+            "[General]\n{general}\
+             [VehicleTypes]\n0=TANK\n1=NOGUN\n2=NOTURRET\n3=HOVER\n4=NOBUNKER\n\n\
              [InfantryTypes]\n0=GI\n\n[AircraftTypes]\n\n\
              [BuildingTypes]\n0=NATBNK\n\n\
              [TANK]\nStrength=400\nArmor=heavy\nSpeed=6\nTurret=yes\nPrimary=120mm\n\n\
@@ -1586,7 +1628,7 @@ mod tests {
             .sound_events
             .iter()
             .filter_map(|e| match e {
-                SimSoundEvent::BunkerWallsUp { world } => Some(*world),
+                SimSoundEvent::BunkerWallsUp { world, .. } => Some(*world),
                 _ => None,
             })
             .collect();
@@ -1601,6 +1643,135 @@ mod tests {
             }],
             "exactly one walls-up sound on install, at the bunker's Location"
         );
+    }
+
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn building_type_bunker_wall_sounds_override_the_global_cues() {
+        let rules =
+            rules_with("BunkerWallsUpSound=TypeBunkerUp\nBunkerWallsDownSound=TypeBunkerDown\n");
+        let mut sim = Simulation::new();
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+
+        emit_bunker_wall_sound(
+            &sim.substrate,
+            None,
+            &mut sim.sound_events,
+            2,
+            true,
+            &rules,
+            &sim.interner,
+        );
+        emit_bunker_wall_sound(
+            &sim.substrate,
+            None,
+            &mut sim.sound_events,
+            2,
+            false,
+            &rules,
+            &sim.interner,
+        );
+
+        let up = sim.sound_events.iter().find_map(|event| match event {
+            SimSoundEvent::BunkerWallsUp { sound, .. } => sound.clone(),
+            _ => None,
+        });
+        let down = sim.sound_events.iter().find_map(|event| match event {
+            SimSoundEvent::BunkerWallsDown { sound, .. } => sound.clone(),
+            _ => None,
+        });
+        assert_eq!(up, Some(rules.sound_name("TypeBunkerUp")));
+        assert_eq!(down, Some(rules.sound_name("TypeBunkerDown")));
+    }
+
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn building_type_bunker_wall_silence_suppresses_only_the_selected_global_cue() {
+        let mut rules = rules_with_general("Phobos=yes\n", "BunkerWallsUpSound=<none>\n");
+        rules.general.bunker_walls_up_sound = Some("GlobalUp".into());
+        rules.general.bunker_walls_down_sound = Some("GlobalDown".into());
+        let mut sim = Simulation::new();
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+        for up in [true, false] {
+            emit_bunker_wall_sound(
+                &sim.substrate,
+                None,
+                &mut sim.sound_events,
+                2,
+                up,
+                &rules,
+                &sim.interner,
+            );
+        }
+        let mut events = sim.sound_events.iter();
+        assert!(matches!(
+            events.next(),
+            Some(SimSoundEvent::BunkerWallsUp { sound: None, .. })
+        ));
+        assert!(matches!(
+            events.next(),
+            Some(SimSoundEvent::BunkerWallsDown { sound: Some(name), .. })
+                if name == &rules.sound_name("GlobalDown")
+        ));
+    }
+
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn building_type_bunker_wall_sounds_require_the_phobos_switch() {
+        let rules = rules_with_general(
+            "Phobos=no\n",
+            "BunkerWallsUpSound=TypeBunkerUp\nBunkerWallsDownSound=TypeBunkerDown\n",
+        );
+        assert!(!rules.phobos());
+        let mut sim = Simulation::new();
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+
+        emit_bunker_wall_sound(
+            &sim.substrate,
+            None,
+            &mut sim.sound_events,
+            2,
+            true,
+            &rules,
+            &sim.interner,
+        );
+        emit_bunker_wall_sound(
+            &sim.substrate,
+            None,
+            &mut sim.sound_events,
+            2,
+            false,
+            &rules,
+            &sim.interner,
+        );
+
+        let up = sim.sound_events.iter().find_map(|event| match event {
+            SimSoundEvent::BunkerWallsUp { sound, .. } => sound.clone(),
+            _ => None,
+        });
+        let down = sim.sound_events.iter().find_map(|event| match event {
+            SimSoundEvent::BunkerWallsDown { sound, .. } => sound.clone(),
+            _ => None,
+        });
+        // No [AudioVisual] cue is set: with Phobos off, the type-side keys
+        // stay dormant and both events carry no sound.
+        assert_eq!(up, None);
+        assert_eq!(down, None);
     }
 
     #[cfg(tests_sim_c_g)]
@@ -1797,7 +1968,10 @@ mod tests {
             "the bunker dies to the splash"
         );
         let (tank, tank_core) = sim.substrate.entities.get_with_core(1).unwrap();
-        assert!(tank_core.status().is_object_alive(), "the installed tank survives");
+        assert!(
+            tank_core.status().is_object_alive(),
+            "the installed tank survives"
+        );
         assert_eq!(
             tank_core.health().current(),
             400,
@@ -2199,6 +2373,60 @@ mod tests {
             sim.bunker_wall_events.is_empty(),
             "sell/destroy teardown emits no wall anim (UndockUnit)"
         );
+    }
+
+    /// A Magnetron's beam that lands on a tank in a Tank Bunker. Assign_Target
+    /// turns an IsLocomotor weapon's bunkered target into its bunker
+    /// (`0x006FCE4B..0x006FCEB5`), but the detonation's locomotor arm refuses
+    /// only a unit still in its war factory (`0x0046953E..0x004695E6`), so a
+    /// tank that entered the bunker while a Magnetron aimed at it is lifted
+    /// out with its bunker link kept. Under Fix Original
+    /// Gameplay Bugs (`RuleSet::refuses_lift_from_bunker`) the arm refuses a
+    /// bunkered unit as it does one in its factory, as Phobos's fix (hook
+    /// `0x46954C`).
+    #[test]
+    fn fix_original_bugs_keeps_a_bunkered_tank_from_a_magnetron_lift() {
+        use crate::sim::locomotor_lift::LocomotorShotTarget;
+        for fix in [false, true] {
+            let mut sim = installed_sim();
+            let mut rules = rules();
+            rules.general.fix_original_bugs = fix;
+            spawn_tank(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                4,
+                "Russians",
+                "TANK",
+            );
+            sim.locomotor_detonation(
+                4,
+                LocomotorShotTarget::Object(1),
+                1000,
+                crate::rules::locomotor_type::LocomotorKind::Jumpjet,
+                &crate::rules::jumpjet_params::JumpjetOverride::default(),
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            );
+            let held = sim.substrate.entities.get(4).unwrap().lift.target();
+            if fix {
+                assert_eq!(held, None, "on: the bunkered tank is not lifted");
+                assert_eq!(
+                    sim.substrate.entities.get(1).unwrap().bunker.link(),
+                    BunkerLink::Installed(2)
+                );
+                assert_eq!(
+                    sim.substrate.entities.get(2).unwrap().bunker.occupant(),
+                    Some(1)
+                );
+            } else {
+                assert_eq!(
+                    held,
+                    Some(1),
+                    "off: the original lifts it out of its bunker"
+                );
+            }
+        }
     }
 }
 

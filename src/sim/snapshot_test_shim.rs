@@ -126,8 +126,7 @@ pub(crate) mod snapshot_shim {
         pub fn load_unchecked(bytes: &[u8]) -> Result<Self, SnapshotError> {
             let mut snapshot: Self = save_codec::deserialize(bytes)?;
             snapshot.sim.reseed_rngs_for_stock_load();
-            snapshot.manager_stores.install(&mut snapshot.sim);
-            ManagerStores::mirror_caches(&mut snapshot.sim);
+            snapshot.manager_stores.install_decoded(&mut snapshot.sim);
             Ok(snapshot)
         }
 

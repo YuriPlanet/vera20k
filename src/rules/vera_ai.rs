@@ -154,6 +154,18 @@ pub struct BrainTuning {
     /// The worth it keeps home while it attacks, in percent of the biggest
     /// raid on its base in the last `GUARD_FRAMES`.
     pub guard_percent: i32,
+    /// With `guard`, while it attacks, the least worth of ground units it
+    /// keeps home, in percent of the attack's ground units, raided lately
+    /// or not; with `guard_percent`'s guard at most a third of the attack.
+    /// 0: only that guard. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub home_guard_percent: i32,
+    /// While it remembers enemy aircraft it last saw near its buildings,
+    /// the anti-aircraft worth it keeps in its base, in percent of theirs,
+    /// by the building nearest where it last saw one, at most a third of
+    /// its army and none taken from an attack under way. 0: none. Off in
+    /// the stable profile; on for the selectable VERA AI.
+    pub air_guard_percent: i32,
     /// The frame from which a base with its first refineries and a war
     /// factory wants a radar, and the frame from which it wants a battle
     /// lab, while it has money to spare.
@@ -247,6 +259,12 @@ pub struct BrainTuning {
     /// island starts, expands with a second MCV to rich remote ore fields, and
     /// places new Refineries and Naval Yards at the best Construction Yard.
     pub expand_bases: bool,
+    /// A new refinery goes where the most ore that no refinery of its house
+    /// serves lies within reach of its construction yards
+    /// (`sim::ai_ore_sites`); with no such site, where the base's own search
+    /// puts it. Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub refinery_at_ore: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -257,6 +275,13 @@ pub struct BrainTuning {
     /// deposits (each adds `PurifierBonus=`), stacking with real Ore
     /// Purifiers; `0` means no virtual purifiers.
     pub virtual_purifiers: i32,
+    /// It drops its paratroopers the moment a drop is ready, by a clear
+    /// chance in the enemy's base (the target of an attack under way, or a
+    /// refinery without anti-aircraft or guards it knows of), else at
+    /// home: by a raid on its base, else where its army gathers. Off: the
+    /// House AI drops them on the enemy's base. Off in the stable profile;
+    /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub para_drops: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -302,6 +327,8 @@ impl Default for BrainTuning {
             keep_scouting: true,
             guard: true,
             guard_percent: 100,
+            home_guard_percent: 0,
+            air_guard_percent: 0,
             radar_frames: 4500,
             lab_frames: 9000,
             ferry_odds: true,
@@ -328,8 +355,10 @@ impl Default for BrainTuning {
             next_gen: false,
             smart_macro: true,
             expand_bases: true,
+            refinery_at_ore: false,
             multi_tactics: false,
             virtual_purifiers: 0,
+            para_drops: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -377,6 +406,8 @@ impl BrainTuning {
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
             guard: section.read_bool("Guard", default.guard),
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
+            home_guard_percent: int("HomeGuardPercent", default.home_guard_percent).max(0),
+            air_guard_percent: int("AirGuardPercent", default.air_guard_percent).max(0),
             radar_frames: int("RadarFrames", default.radar_frames).max(0),
             lab_frames: int("LabFrames", default.lab_frames).max(0),
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
@@ -403,8 +434,10 @@ impl BrainTuning {
             next_gen: section.read_bool("NextGen", default.next_gen),
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
+            refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
+            para_drops: section.read_bool("ParaDrops", default.para_drops),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -731,6 +764,63 @@ mod tests {
         assert_ne!(vera(&rules), vec![1, 2, 3]);
         rules.set_ra2_for_test(true);
         assert_eq!(vera(&rules), vec![1, 2, 3]);
+    }
+
+    /// The home guard floor and the anti-aircraft guard are VERA AI's: the
+    /// historical commanders keep playing without them, so their replays
+    /// and saves stay as they were.
+    #[test]
+    fn home_and_air_guards_are_on_for_vera_ai_only() {
+        let default = BrainTuning::default();
+        assert_eq!(
+            (default.home_guard_percent, default.air_guard_percent),
+            (0, 0)
+        );
+        let built_in = VeraAiRules::built_in();
+        let stable = built_in.brain_tuning();
+        assert_eq!(
+            (stable.home_guard_percent, stable.air_guard_percent),
+            (0, 0)
+        );
+        let adaptive = VeraAiRules::adaptive_settings(None);
+        let tuning = adaptive.brain_tuning();
+        assert_eq!(
+            (tuning.home_guard_percent, tuning.air_guard_percent),
+            (15, 100)
+        );
+        let negative =
+            VeraAiRules::from_text("[VeraAIBrain]\nHomeGuardPercent=-5\nAirGuardPercent=-1\n");
+        let clamped = negative.brain_tuning();
+        assert_eq!(
+            (clamped.home_guard_percent, clamped.air_guard_percent),
+            (0, 0)
+        );
+    }
+
+    /// Ore-side refineries are VERA AI's: the historical commanders keep
+    /// placing them as before, so their replays and saves stay as they were.
+    #[test]
+    fn refinery_at_ore_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().refinery_at_ore);
+        assert!(!VeraAiRules::built_in().brain_tuning().refinery_at_ore);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .refinery_at_ore
+        );
+    }
+
+    /// Paradrops are VERA AI's: the historical commanders keep playing
+    /// without them, so their replays and saves stay as they were.
+    #[test]
+    fn para_drops_are_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().para_drops);
+        assert!(!VeraAiRules::built_in().brain_tuning().para_drops);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .para_drops
+        );
     }
 
     #[test]

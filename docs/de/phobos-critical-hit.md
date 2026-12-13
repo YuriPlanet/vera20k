@@ -24,7 +24,7 @@ Crit.AnimOnAffectedTargets=no       ; play on each affected target instead
 Crit.ActiveChanceAnims=             ; anims shown while the chance is armed
 Crit.ApplyChancePerTarget=no        ; [CombatDamage]
 Crit.SuppressWhenIntercepted=no     ; [CombatDamage]
-ApplyPerTargetEffectsOnDetonate=no  ; [CombatDamage]
+ApplyPerTargetEffectsOnDetonate=yes  ; [CombatDamage]
 
 [TANK]
 ImmuneToCrit=no                     ; TechnoType never takes a critical
@@ -45,8 +45,9 @@ VeteranCritChance=0.05              ; the rank ability's per-rank bonus
 - `sim/combat/crit.rs`: `GetCritChance`/`ApplyCrit` (`Detonate.cpp:525..608, 735..778`) innerhalb des Gefechtskopfdurchgangs pro Ziel, aufgerufen von `BulletClass_Detonate 0x46920B` und `MapClass_DamageArea 0x489286`. Der Durchgang verläuft vor dem Schaden im ursprünglichen Gebiet, sodass ein von ihm getötetes Ziel verschwunden ist, wenn der Hauptsprengkopf abfeuert.
 - `rules/object_type.rs`: `ImmuneToCrit`.
 
+Mit `ApplyPerTargetEffectsOnDetonate=yes` wirken Effekte auf einzelne Ziele vor der Hauptwirkung, etwa der Gedankenkontrolle. Bei positivem `CellSpread` wird jedes Boden- und Luftziel in Reichweite einmal geprüft.
+
 ## Reste
 
-- Der Pro-Ziel-Pass läuft nur im normalen Schadenszweig der Kugeldetonation und in `DamageArea`; Phobos lässt es vor dem gesamten Kugelarm laufen, sodass ein Sprengkopf an einem speziellen Zweig (Ivan-Bombe, Gedankenkontrolle, Temporal, Locomotor, ...) seinen kritischen Wurf und das Präfix-Ziehen überspringt.
 - Von den Mitgliedern von `PossibleCellSpreadDetonate` liest VERA nur die AttachEffect-Listen; ein Sprengkopf, der nur ein ungelesenes Mitglied einstellt, überspringt die beiden Pufferentnahmen, die das System pro Detonation durchführt, und verschiebt so den RNG-Strom des Szenarios.
-- Die Liste pro Ziel verwendet die Bereichsempfängersammlung anstelle von Phobos‘ `getCellSpreadItemsExt`-Walk, sodass Mitgliedschaft und Befehl unterschiedlich sein können (keine Luftphase, unterschiedliche Zellfilter).
+- Normaler Schaden verwendet weiterhin die bisherige Zielliste. Die Reihenfolge und die Erfassung von Luftzielen können abweichen.

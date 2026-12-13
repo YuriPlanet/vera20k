@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.5.1 |
+| RFC version | 0.5.3 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -279,7 +279,7 @@ Clients use the same operation-based meter, which also works on a browser's main
 - Projectiles on its module-controlled trajectories switch to a straight line toward their targets.
 - Preserve completed effects, including modifiers (which expire normally), variables and properties written, rules, triggers it created (disabled), and work already completed by the failing call.
 - Keep the INI names it registered. INI references to them do not become errors. No module raises its module events any more, though other sources still can (section 6h).
-- Release every house domain it claimed. Native AI resumes from the next frame (section 6i). A bot module keeps its seat's claims instead, so its house stands idle (section 6j).
+- Release every house domain it claimed. Native AI resumes at once (section 6i), on a bot's house too (section 6j).
 - Keep its memory frozen at the point it stopped, in snapshots and the state hash, so saves and reconnects reproduce it.
 
 **Error model.** Normal gameplay failures return a status and leave the module running.
@@ -742,7 +742,7 @@ A module can operate a house as a player would: a simulation module takes over a
 
 - Writes are accepted only for an undefeated house no player controls (the same condition as `order`). For a human house they are `Refused`. A value of 0 leaves stock behavior unchanged (goal 5).
 - Units' own reactions belong to no domain and run as usual: target acquisition, retaliation, the harvest cycle, automatic deployment under the unit's rules and idle behavior. MCV deployment belongs to `Production`. A computer arm a claim yields still makes its random draws and discards the result (such as the mind-controlled unit's fate roll), so the random stream does not shift. Unit-level decisions (`IdleMission`, `MissionStep`, `HarvestCell`, appendix 4.5) belong to no domain and are asked by binding.
-- A claim belongs to the module that wrote it. At any time one domain of a house can be claimed by only one module. Another module writing a claimed bit gets `Refused`. When a module is disabled, every bit it claimed is cleared and native AI resumes from the next frame (section 3).
+- A claim belongs to the module that wrote it. At any time one domain of a house can be claimed by only one module. Another module writing a claimed bit gets `Refused`. When a module is disabled, every bit it claimed is cleared and native AI resumes at once (section 3): the module phase runs before the house and object AI of its frame.
 - Claim state is saved and included in the state hash and the multiplayer sync check.
 
 **Lobby seats.** When a mod writes `Controller=yes` in `[VeraWasm]`, the lobby offers a "mod AI" option for every computer seat. A house given that option starts the scenario with all four `ControlDomains` bits, owned by the mod module, so native AI never runs. Map modules cannot be controllers. In 0.1.0 the engine seats "mod AI" houses from the launch settings, but the lobby does not offer the option yet. To seat a module that the players choose per seat, rather than the mod's, use a bot seat (section 6j).
@@ -774,21 +774,22 @@ A bot module is a simulation module (`vera:sim@1.0`, the same ABI and SDKs as `r
 - Its budget is 500,000 operations per frame (section 15.4), whatever the mod's `[VeraWasm]` or the player's `WasmBudget` says. Every bot gets the same budget, so a match measures the bots and not their budgets. Its memory limit is 32 MiB.
 - `vera_init` runs when the match's modules are installed, and `on_scenario_start` on its first frame, after its seat's house exists. A bot never runs at the rules stage. A bot that exports `on_rules` or declares `vera.vars` variables cannot be seated, and the match does not start.
 
-**The seat.** When the houses exist, the bot's house gets all four `ControlDomains` bits, owned by the bot, so native AI never runs for it. The global property `SeatHouse` gives a bot its house reference. Mod and map modules read 0. A bot may write `ControlDomains` on its own house only, for example to leave `Production` to native AI. No other module may claim a domain on a bot's house or send it orders.
+**The seat.** When the houses exist, the bot's house gets all four `ControlDomains` bits, owned by the bot, so native AI does not run for it while the bot plays. The global property `SeatHouse` gives a bot its house reference. Mod and map modules read 0. A bot may write `ControlDomains` on its own house only, for example to leave `Production` to native AI. No other module may claim a domain on a bot's house or send it orders.
 
-**What a bot may do.** A bot plays as a player does and changes nothing else:
+**What a bot may do.** A bot plays as a player does. Past that it may only help its own house, with money and the two production controls a developer trainer gives (`IgnorePrerequisites`, `InstantProduction`):
 
 | Allowed | Refused (`Refused`) |
 | --- | --- |
-| Every read: `get`, `find`, `var_get`, `rules_get`, names, `has_kind` | `action`, `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` |
+| Every read: `get`, `find`, `var_get`, `rules_get`, names, `has_kind` | `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` |
+| `action` `AddMoney` on its own house | Every other `action`, and `AddMoney` on any other house |
 | `order` for its own house | `order` for any other house |
-| `set` of `ControlDomains` on its own house and `Mission` on its own objects | Every other `set` |
+| `set` of `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own objects and `Enabled` on its own triggers | Every other `set` |
 | Triggers whose actions are all `Module` deliveries and that decide nothing (`decide_key` −1), with their bindings | Any other trigger: one with another action, or a decision handler |
 | `random`, `log` | |
 
 A bot reads the whole simulation, as section 6i describes. The engine does not hide what the bot's seat cannot see. A fair bot limits itself with `Visible` and `Revealed` for its own viewpoint, which the seat's sight map answers (section 6i, "Seat sight"). Two bots playing for a prize should agree on that in their rules.
 
-**A bot that stops.** A trap, exceeded budget or other fault (section 3) stops that bot alone on every machine in the same frame. Players are told the seat, the bot's file and the reason. Its house keeps its claims and stands idle. Units still defend themselves, but native AI does not take over, so the result counts against the bot. The other bots and modules play on.
+**A bot that stops.** A trap, exceeded budget or other fault (section 3) stops that bot alone on every machine in the same frame. Players are told the seat, the bot's file and the reason. The bot releases its claims (section 3). Native AI takes over in the same frame with the base, units and money the bot left. Any `InstantProduction` and `IgnorePrerequisites` settings stay in effect after the handoff. When a bot order reaches the front of a house queue, the game cancels the queue and applies the usual refund. The commander's active orders stay in place. The seat remains reserved for that bot, so no other module may claim its domains or send it orders. A tournament that counts a stop as a loss reads it from the stop notice, which every machine gives in the same frame. The other bots and modules play on.
 
 **Agreeing on the bytes.** Every machine must run the same bot bytes.
 
@@ -1193,6 +1194,8 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.5.3** (2026-12-13): Native AI takes over the house of a bot that stops (sections 3 and 6j). The stopped bot's claims are released as any stopped module's are, and the house stays its seat, so no other module claims it. What the bot left in the house's production queues is cancelled and refunded, so a VERA AI commander, which delivers only what it ordered, is not held behind it. In a match between bots, a seat whose bot traps or runs past its budget is played to the end by native AI instead of standing idle. Sections 3 and 6i now say native AI resumes at once after a module stops, not from the next frame: the module phase runs before the house and object AI.
+- **0.5.2** (2026-12-13): A bot may help its own house (section 6j): `action` `AddMoney` on its own house, and `set` of `IgnorePrerequisites` and `InstantProduction` on it. Every other action and every write to another house still refuse.
 - **0.5.1** (2026-12-11): Trigger and modifier handles leave the objects' creation counter: each is bit 45 over (frame << 16) \| n ([appendix, References](0001-wasm-extension-modules-api.md#references)). A handle drawn from the counter renumbered every object made after it, and serials steer play (an object's random draws in its turn come from a stream its serial keys), so a module that only watched played a different match: a bot whose `Killed` trigger did nothing on its records ended its matches otherwise than without the trigger. Making a trigger or modifier no longer renumbers later objects, and a trigger whose actions are all `Module` deliveries no longer counts toward, or waits at, the chain caps (section 5, "Chains"), so a trigger that only delivers records leaves the match as it plays without it. Saves keep the handles they hold. The count of a frame's handles is not saved: after a load, a handle drawn in the save's frame and already gone can be drawn again.
 - **0.5.0** (2026-12-09): Bot seats (section 6j). Players can seat a bot module on any computer seat. It is a simulation module of its own, with its own slot, random stream, 500,000-operation budget and 32 MiB of memory. It holds all four `ControlDomains` bits of its seat and may only read, order its own house and claim its own house's domains. A bot that stops keeps its claims, so its house stands idle. New global property `SeatHouse` (240). Launches, saves and replays carry each bot seat's file name and SHA-256, and a missing or different file refuses the match. Skirmish offers bots in the `Bots` folder, and `spawn.ini` seats them with `[HouseBots]`.
 - **0.4.3** (2026-12-06): New object property `OnMap` (239): the object stands on the map, alive and not in limbo. `find` over objects also lists objects in their factory, in a transport or in a garrison; an `OnMap=1` clause leaves them out.

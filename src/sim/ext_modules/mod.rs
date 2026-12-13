@@ -611,6 +611,12 @@ impl Host<'_, '_> {
         }
     }
 
+    /// Compare the full reference so a high house index cannot alias the
+    /// bot's seat when a 32-bit host decodes it into a `usize`.
+    fn is_seat_house(&self, reference: i64) -> bool {
+        self.seat_house().map(house_ref) == Some(reference)
+    }
+
     /// Whether object `id` belongs to the calling bot's house.
     fn owns_object(&self, id: u64) -> bool {
         let house = self
@@ -1025,11 +1031,15 @@ impl SimHost for Host<'_, '_> {
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
         let name = property_name(prop).unwrap_or_default();
-        // A bot writes its own house's `ControlDomains` and its own
-        // objects' `Mission`, and nothing else (RFC 0001 6j).
+        // A bot writes its own house's `ControlDomains`, `InstantProduction`
+        // and `IgnorePrerequisites`, its objects' `Mission` and its triggers'
+        // `Enabled` (RFC 0001 6j).
         if self.source.is_bot() {
             let own = match (decode_ref(reference)?, name) {
-                (Some(Ref::House(index)), "ControlDomains") => self.seat_house() == Some(index),
+                (
+                    Some(Ref::House(_)),
+                    "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
+                ) => self.is_seat_house(reference),
                 (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
                 (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
                 _ => false,
@@ -1208,7 +1218,8 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
-        if self.source.is_bot() {
+        // A bot runs one action: `AddMoney` on its own house (RFC 0001 6j).
+        if self.source.is_bot() && (kind != ACTION_ADD_MONEY || !self.is_seat_house(target)) {
             return Ok((0, Status::Refused));
         }
         let context = ActionContext {
@@ -2399,6 +2410,7 @@ impl SimExtRuntime for Simulation {
                 Err(fault) => disable_ext_module(self, index, Export::Frame, fault),
             }
         }
+        clear_stopped_bot_house_queues(self, rules, frame_effects);
         // This frame's share of every module's memory digests, a stopped
         // module's frozen memory included (RFC 15.1, item 7).
         for slot in ext_slots_mut(self.ext_modules_mut()) {
@@ -2594,12 +2606,42 @@ fn stop_reason(reason: String, last_log: Option<&str>) -> String {
     format!("{reason}; its last log line: {cut:?}")
 }
 
+/// The native AI plays a stopped bot's house (RFC 0001 6j). Each frame, a
+/// house queue there whose product its commander did not order goes,
+/// refunded as a cancel refunds it
+/// (`production::abandon_uncommanded_house_queues`): the VERA AI commander
+/// delivers only what it ordered and would wait behind it. A bot stops only
+/// in the module phase, as it decides nothing, so what it left goes the frame
+/// it stops; a build it queued behind one of the commander's goes once it
+/// leads its queue. A house whose `Production` is still claimed is left
+/// alone: a save from before 0.5.3 keeps a stopped bot's claims.
+fn clear_stopped_bot_house_queues(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    let claims = sim.ext_modules().claims();
+    let houses: Vec<_> = ext_slots(sim.ext_modules())
+        .iter()
+        .filter(|slot| slot.disabled.is_some())
+        .filter_map(|slot| match slot.source {
+            ModuleSource::Bot(seat) => claims.bot_house(seat),
+            _ => None,
+        })
+        .filter(|&index| claims.mask(index) & vera20k_wasm_ext::DOMAIN_PRODUCTION == 0)
+        .filter_map(|index| sim.houses().order().get(index).copied())
+        .collect();
+    for owner in houses {
+        crate::sim::production::abandon_uncommanded_house_queues(sim, rules, owner, frame_effects);
+    }
+}
+
 /// Stops a module for good. Its completed effects stay (RFC section 3).
 pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fault: Fault) {
     let slot = &mut ext_slots_mut(sim.ext_modules_mut())[index];
     let reason = match slot.source {
         ModuleSource::Bot(_) => format!(
-            "{} stopped in {}: {fault}; its house stands idle",
+            "{} stopped in {}: {fault}; the native AI takes over its house",
             module_label(slot.source, slot.name.as_deref()),
             export.name()
         ),
@@ -2615,8 +2657,9 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
     // not change here; a house claimed earlier in this object pass is
     // seated, with its sight, at the pass's end (`settle_module_seats`).
-    // A bot keeps its seat's claims: its house stands idle, so a match
-    // between bots never hands a stopped bot's seat to the native AI
-    // (RFC 0001 6j).
+    // A bot's too: the native AI plays on for its seat, so a match between
+    // bots ends even when one stops; the house stays the bot seat's, so no
+    // other module claims it, and the phase's end clears the house queues
+    // the bot left (`clear_stopped_bot_house_queues`, RFC 0001 6j).
     sim.retire_ext_module_source(source, reason);
 }

@@ -31,7 +31,10 @@ controller to the other choices in offline skirmish as well. A VERA AI seat
 then plays Original AI at Hard difficulty.
 
 Campaign missions, human houses and map-defined houses keep the original
-game's rules. Mods that provide their own `rulesmd.ini` use the original AI
+game's rules. [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
+fixes code bugs in the original AI for every computer house, Original AI and
+map-defined houses included: code that does not do what it plainly means,
+not the AI's choices themselves. Mods that provide their own `rulesmd.ini` use the original AI
 unless they opt in with `[General] VeraAI=yes`. A mod that only supplies maps
 or artwork keeps the usual computer opponents.
 
@@ -162,7 +165,9 @@ only around itself, so one parked far from that ore stops again and the
 computer stops building harvesters until its next look. It does not destroy
 walls or expand to other islands to reach ore: ore behind a wall or across
 water counts once a way leads to it. Original AI keeps the original game's
-behavior.
+behavior, unless [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
+is on: then every computer, Brutal and the Original AI box's included, ignores
+the factory miss and looks for ore again in the same way.
 
 ## How VERA AI plays
 
@@ -258,7 +263,16 @@ fall between two of those think together on the next one.
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
-  battle lab. An engineer goes for a tech building near its base, and mends
+  battle lab. VERA AI (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
+  historical commanders keep it off) puts a new refinery by the ore: at the
+  site off the ore, its middle within 20 cells across and down of the middle
+  of one of its construction yards and within 10 of one of its buildings,
+  where it may build, with the most ore within 7 cells of its middle that no
+  refinery of it already serves (ore within 6 cells of a refinery's middle);
+  the ore's worth as it lies now and each ore mine or gem drill there counted
+  as 2000. With no site worth 1500, the original search places it. Yuri's
+  slave miners deploy where they dig, as before. An engineer goes for a tech
+  building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
   bridge may be a shorter way in (`MendWays=`). An engineer that comes no
@@ -316,7 +330,16 @@ fall between two of those think together on the next one.
   longer. Its army gathers toward the first, a cheap unit keeps watch at
   each way the army does not watch, and an enemy at one counts as a raid.
   When it attacks, it keeps a guard at home worth as much as the biggest
-  raid lately (`Guard=`, `GuardPercent=`). Where a broken bridge cuts its
+  raid lately (`Guard=`, `GuardPercent=`). VERA AI (`vera_ai_adaptive.ini`;
+  the historical commanders keep both off) also leaves ground units worth at
+  least 15% of the attack's own at home, raided lately or not, those nearest
+  the base, and with the raid guard at most a third of the attack
+  (`HomeGuardPercent=`). While it remembers enemy aircraft it last saw within
+  20 cells of its buildings, it keeps anti-aircraft units at home worth as
+  much as them, at most a third of its army, by the building nearest where
+  it last saw one, and takes none from an attack under way: a Harrier or
+  Black Eagle flies home before anyone sent after it arrives, so they meet
+  the next strike there (`AirGuardPercent=`). Where a broken bridge cuts its
   army off and the enemy guards the bridge's repair hut, the army clears the
   ground there for its engineer first. Each raid is answered apart, by the
   nearest units that beat it by `DefendPercent=`; only the raiders at its
@@ -455,6 +478,20 @@ refinery or factory while the others fight its defenders. They can do
 this even when the building is a target of opportunity. The main attack
 keeps its destination. After a breakthrough the army looks for its next
 objective nearby.
+
+### VERA AI drops its paratroopers
+
+VERA AI (`ParaDrops=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) drops a free paradrop the moment it is ready: a drop
+held back wastes its recharge. With `MultiTactics=` or `AirDrops=` it drops
+on a clear chance in the enemy's base: the target of an attack under way
+whose army is within 20 cells of it, or an enemy refinery with no base
+defense it knows of in reach and enemy units worth less than 1,000 near it;
+either with no anti-aircraft it knows of within 10 cells. The paratroopers
+that land there go for that building and the ones near it, then rejoin the
+army. Otherwise it drops them at home, by the building nearest an enemy
+raiding its base, else where its army gathers. A paid or draining paradrop,
+or one Ares aims with its own AI targeting, stays with the House AI.
 
 ### VERA AI’s last stand
 
@@ -653,13 +690,16 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   its first team check and `RepairDelay` from VERA AI's values.
 - The consumers: team creation (`ai_team_creation.rs`), base plans
   (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
-  `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
+  `ai_base_building.rs`), refinery sites by the ore (`refinery_ore_site` in
+  `ai_base_building.rs`, with `ai_ore_sites.rs`), superweapon defense
+  (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
   (`techno_ai/mission_handlers.rs`), the VERA AI commander's virtual ore purifier
   (`effective_purifier_count` in `miner/miner_system.rs`), the war factory
-  harvester's no-ore miss (`vera_ai_ignores_factory_miss` in
+  harvester's no-ore miss (`ignores_factory_miss` in
   `miner/miner_system.rs`) and the no-ore rescan (`miner/no_ore_rescan.rs`, run
-  from the house update in `world/house_defeat.rs`).
+  from the house update in `world/house_defeat.rs`); `takes_no_ore_fixes` there
+  also gives both to Original AI under Fix Original Gameplay Bugs.
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
   box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
   composed into the scenario's rules root.
@@ -667,9 +707,12 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
   `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,
-  `army/tactics.rs`, and `army/superweapons.rs`) leads the
+  `army/tactics.rs`, `army/superweapons.rs`, and `army/home_guard.rs`) leads the
   army, fliers, ships, engineers, superweapons, spies, and MCV expansion/coastal relocation,
   `groups.rs` follows the enemy groups it sees and leads its hunts, and
   `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
   save keeps it. The thinks share one table of every type's profile
   (`ProfilesCache`), kept until the rules or the interned types change. `BrainTuning` in `vera_ai.rs` reads `[VeraAIBrain]`.
+- `src/sim/vera_commander/paradrop.rs`: where VERA AI drops its paratroopers
+  (`ParaDrops=`); `commander_bridge::commander_drops_paradrops` keeps the
+  House AI from dropping them too.

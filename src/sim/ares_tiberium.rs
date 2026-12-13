@@ -75,8 +75,8 @@ use crate::sim::world::publish_tiberium_cells;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation};
 use crate::util::native_x87::MaskedX87Chop53 as X87;
 
-/// The bales of a techno's Storage (`TechnoClass+0x33C`): a harvester's
-/// hold or a slave's load.
+/// A spill or explosion includes the whole load, even the extra ore
+/// retained for deposit from an old save with two nonempty holds.
 fn stored_bales<'a>(
     entity: &'a GameEntity,
     miner: Option<&'a crate::sim::miner::Miner>,

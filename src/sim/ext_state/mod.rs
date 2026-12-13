@@ -727,9 +727,9 @@ impl ExtModules {
 
     /// What a stopped module leaves (RFC section 3; its completed effects
     /// stay): its house domain claims go back to the native AI (RFC 6i),
-    /// unless it is a seat's bot, whose house stands idle with them (RFC
-    /// 6j); its waiting client messages and its triggers go; `reason` is
-    /// kept in the log and shown to the players (`ExtModuleStopped`).
+    /// a seat's bot's too, so the native AI plays on its house (RFC 6j);
+    /// its waiting client messages and its triggers go; `reason` is kept in
+    /// the log and shown to the players (`ExtModuleStopped`).
     pub fn retire_source(
         &mut self,
         triggers: &mut TriggerRuntime,
@@ -739,9 +739,7 @@ impl ExtModules {
         source: ModuleSource,
         reason: String,
     ) {
-        if !source.is_bot() {
-            self.claims.release(source);
-        }
+        self.claims.release(source);
         self.messages.clear(source);
         self.keep_log(reason.clone());
         triggers.module_triggers_mut().remove_source(source);

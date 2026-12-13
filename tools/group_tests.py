@@ -37,10 +37,12 @@ SHARED_MARK = '// shared by test groups'
 _ATTRIBUTE = re.compile(r'#\[cfg\(')
 _MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
 _TOP_MOD = re.compile(r'^(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]', re.M)
-_MOD_DECL_IN_ROOT = re.compile(
-    r'((?:^[ \t]*#\[[^\]]*\][ \t]*\n)*)[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])',
-    re.M,
-)
+_ATTR_LINE = r'^[ \t]*#\[[^\]]*\][ \t]*\n'
+_MOD_ITEM = r'[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*'
+_MOD_HEAD = f'((?:{_ATTR_LINE})*){_MOD_ITEM}'
+_MOD_DECL_IN_ROOT = re.compile(_MOD_HEAD + r'([;{])', re.M)
+_ATTRIBUTED_MOD = re.compile(f'((?:{_ATTR_LINE})+){_MOD_ITEM};', re.M)
+_SCOPE_TOKEN = re.compile(r'//[^\n]*|"(?:[^"\\]|\\[\s\S])*(?:"|\Z)|' + _MOD_HEAD + r'\{|[{}]', re.M)
 _PATH_STRING = re.compile(r'\bpath\s*=\s*"([^"]+)"')
 _GROUP_TERM = re.compile(r'tests_\w+|any\(\s*tests_\w+(?:\s*,\s*tests_\w+)*\s*,?\s*\)')
 # rustfmt's defaults: max_width and attr_fn_like_width.
@@ -147,44 +149,32 @@ def manifests(root: Path) -> dict[str, tuple[str, str, dict]]:
     return found
 
 
-def _enclosing_inline_mods_with_paths(text: str, offset: int) -> list[tuple[str, str | None]]:
-    """(name, explicit_path) of open inline `mod <name> {` blocks containing OFFSET."""
-    stack: list[tuple[int, str, str | None]] = []
-    depth = 0
-    pos = 0
-    mod_open = re.compile(r'((?:^[ \t]*#\[[^\]]*\][ \t]*\n)*)[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{', re.M)
-    while pos < offset:
-        ch = text[pos]
-        if ch == '/' and pos + 1 < offset and text[pos + 1] == '/':
-            nl = text.find('\n', pos)
-            pos = offset if nl < 0 else nl + 1
-            continue
-        if ch == '"':
-            pos += 1
-            while pos < offset and text[pos] != '"':
-                pos += 2 if text[pos] == '\\' else 1
-            pos += 1
-            continue
-        match = mod_open.match(text, pos)
-        if match and match.end() <= offset:
-            depth += 1
-            paths = _PATH_STRING.findall(match.group(1))
-            stack.append((depth, match.group(2), paths[-1] if paths else None))
-            pos = match.end()
-            continue
-        if ch == '{':
-            depth += 1
-        elif ch == '}':
-            if stack and stack[-1][0] == depth:
-                stack.pop()
-            depth = max(0, depth - 1)
-        pos += 1
-    return [(name, explicit) for _, name, explicit in stack]
+class InlineModules:
+    """Track enclosing modules in a single pass over a crate root, in source order."""
 
+    def __init__(self, text: str):
+        self.tokens = _SCOPE_TOKEN.finditer(text)
+        self.token = next(self.tokens, None)
+        self.stack: list[tuple[int, str, str | None]] = []
+        self.depth = self.offset = 0
 
-def _enclosing_inline_mods(text: str, offset: int) -> list[str]:
-    """Names of open inline `mod <name> {` blocks containing byte/char OFFSET."""
-    return [name for name, _ in _enclosing_inline_mods_with_paths(text, offset)]
+    def at(self, offset: int) -> list[tuple[str, str | None]]:
+        if offset < self.offset:
+            raise ValueError('Module offsets must be in source order')
+        self.offset = offset
+        while (token := self.token) is not None and token.end() <= offset:
+            if token[2]:
+                self.depth += 1
+                paths = _PATH_STRING.findall(token[1])
+                self.stack.append((self.depth, token[2], paths[-1] if paths else None))
+            elif token[0] == '{':
+                self.depth += 1
+            elif token[0] == '}':
+                if self.stack and self.stack[-1][0] == self.depth:
+                    self.stack.pop()
+                self.depth = max(0, self.depth - 1)
+            self.token = next(self.tokens, None)
+        return [(name, path) for _, name, path in self.stack]
 
 
 def _inline_base_dir(root_dir: Path, enclosing: list[tuple[str, str | None]]) -> Path:
@@ -207,11 +197,12 @@ def _root_ownership(root: Path, crate_root: str, text: str) -> tuple[frozenset[s
         except ValueError:
             return None
 
+    scope = InlineModules(text)
     for match in _MOD_DECL_IN_ROOT.finditer(text):
         attrs, name, kind = match.group(1), match.group(2), match.group(3)
         if kind != ';':
             continue
-        enclosing = _enclosing_inline_mods_with_paths(text, match.start(2))
+        enclosing = scope.at(match.start(2))
         base_dir = _inline_base_dir(root_dir, enclosing)
         paths = _PATH_STRING.findall(attrs)
         if paths:
@@ -249,14 +240,11 @@ def _root_ownership(root: Path, crate_root: str, text: str) -> tuple[frozenset[s
         if not file_path.is_file():
             continue
         file_text = file_path.read_text(encoding='utf-8')
-        if not _PATH_STRING.search(file_text):
+        if 'path' not in file_text or '#[' not in file_text:
             continue
         parent_dir = Path(rel_file).parent
-        for match in _MOD_DECL_IN_ROOT.finditer(file_text):
-            attrs, kind = match.group(1), match.group(3)
-            if kind != ';':
-                continue
-            for rel_target in _PATH_STRING.findall(attrs):
+        for match in _ATTRIBUTED_MOD.finditer(file_text):
+            for rel_target in _PATH_STRING.findall(match[1]):
                 rel_posix = norm_rel(root / parent_dir / rel_target)
                 if rel_posix and rel_posix not in seen:
                     seen.add(rel_posix)
@@ -477,6 +465,7 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
                 continue
             package, base = crate.package, module_path(relative)
         text = path.read_bytes().decode('utf-8')
+        scope = InlineModules(text) if is_root else None
         for match in _ATTRIBUTE.finditer(text):
             start = match.start()
             indent = text[text.rfind('\n', 0, start) + 1:start]
@@ -501,7 +490,7 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
             name = _MOD.match(text, position)
             if not name:
                 continue
-            mod_base = '::'.join(_enclosing_inline_mods(text, start)) if is_root else base
+            mod_base = '::'.join(name for name, _ in scope.at(start)) if scope else base
             found.append(TestMod(path, start, end, text.count('\n', 0, start) + 1, indent, terms,
                                  SHARED_MARK in trailer,
                                  f'{mod_base}::{name.group(1)}' if mod_base else name.group(1), package))

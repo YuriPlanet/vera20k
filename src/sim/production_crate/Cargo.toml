@@ -33,8 +33,6 @@ wasm-threads = [
     "vera20k-sim-base/wasm-threads",
     "vera20k-sim-world/wasm-threads",
 ]
-phobos = ["vera20k-sim-world/phobos"]
-verax = ["vera20k-sim-world/verax"]
 telemetry = [
     "vera20k-util/telemetry",
     "vera20k-sim-base/telemetry",

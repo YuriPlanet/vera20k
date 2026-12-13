@@ -862,10 +862,10 @@ pub(super) fn apply_infantry_do_action(
     // Steam gamemd51D739..51D773: SlaveOwner, nonzero Storage and
     //Tiberium_Load exactly1 remap Walk before the later water/fear arms.
     //The original requested sequence was checked above; do not recheck
-    //Carry's count after remapping. The slave owner retains the only cargo.
+    //Carry's count after remapping.
     let mut requested = if requested == DO_WALK
         && actor.seldom.slave.owner().is_some()
-        && slave_is_full(&substrate.entities, &*interner, id, rules)
+        && slave_is_full(substrate, &*interner, id, rules)
     {
         DO_CARRY
     } else {

@@ -377,9 +377,10 @@ Multi3=5bcd353ba5c6d65a8f5d31705c642f820c346e943f69894705144ba68994273d
   `bot_seats` play. `spawn.ini` may leave `[HouseBots]` out; when it names bots, they must be the
   room's, on its computer players in order, or the launch is refused and says which differ.
   VERA's own room pages do not offer bot seats yet.
-- A bot that stops during the match (a trap or its budget run out) leaves its house idle. Every
-  player is told the seat, the file and the reason. Its units still defend themselves, but the
-  game's AI does not take over.
+- A bot that stops during the match (a trap or its budget run out) hands its house to the game's
+  AI, which plays it to the end of the match. Every player is told the seat, the file and the
+  reason, and the `ext_module` log has the same line. A headless run that scores a match by its
+  result should read that line: after a stop, the game's AI plays the bot's house.
 
 ## Random maps
 

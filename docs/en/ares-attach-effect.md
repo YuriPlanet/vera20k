@@ -177,13 +177,15 @@ DiscardOnEntry restore the baseline through the shared attachment lifecycle.
 Both baseline and effective armor are saved, hashed and validated on restore;
 the added saved field is Ares-only. A game Ares does not play in keeps its state and hashes.
 
-The current chain admits effects with TemporalHidesAnim disabled. Temporal
-hide behavior and airborne half-distance collection remain later mechanisms, not silently visual-only
-effects. Their active callers keep the wider compatibility goal open. The
-shared collector retains its documented fractional-distance rounding residual.
-No explicit RNG draw or timer is added beyond actual positive-duration visits;
-the existing Anim constructor owns its own RNG, and synchronous UnInit owns
-detach/expiry work. Manual game acceptance remains pending.
+`AttachEffect.TemporalHidesAnim=yes` hides the attached animation while
+a Chrono Legionnaire or another temporal attacker is erasing the target.
+The effect and its stat modifiers remain attached. If the attack stops,
+the target recreates its animations when it resumes its normal updates.
+This applies to both type and warhead effects.
+
+The range check counts half the distance for airborne aircraft. Rounding at
+fractional distances may still differ at the edge of the effect.
+The animation constructor owns any random draws. Manual playtesting is pending.
 
 ## Self effects and temporary cloakability
 

@@ -711,25 +711,21 @@ pub fn dispatch_sim_sound_events(
                     source: Some(anim_world_sound_source(world)),
                 }
             }
-            SimSoundEvent::BunkerWallsUp { world } => {
-                // Walls-up cue on install; skip when the rules key is empty.
-                let sound_id =
-                    match Some(rules).and_then(|r| r.general.bunker_walls_up_sound.as_deref()) {
-                        Some(s) if !s.is_empty() => rules.sound_name(s),
-                        _ => continue,
-                    };
+            SimSoundEvent::BunkerWallsUp { world, sound } => {
+                // Building-type cue wins; the type reader falls back to the
+                // [AudioVisual] global before this event is built.
+                let Some(sound_id) = sound else {
+                    continue;
+                };
                 GameSoundEvent::BunkerWalls {
                     sound_id,
                     source: Some(anim_world_sound_source(world)),
                 }
             }
-            SimSoundEvent::BunkerWallsDown { world } => {
-                // Walls-down cue on normal exit / clear teardown.
-                let sound_id =
-                    match Some(rules).and_then(|r| r.general.bunker_walls_down_sound.as_deref()) {
-                        Some(s) if !s.is_empty() => rules.sound_name(s),
-                        _ => continue,
-                    };
+            SimSoundEvent::BunkerWallsDown { world, sound } => {
+                let Some(sound_id) = sound else {
+                    continue;
+                };
                 GameSoundEvent::BunkerWalls {
                     sound_id,
                     source: Some(anim_world_sound_source(world)),
