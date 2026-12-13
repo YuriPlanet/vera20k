@@ -745,7 +745,7 @@ impl Simulation {
         // 73AFD4..73B06E is common to reasons0/2 and precedes the fresh
         // +1B8/full-cell crush query73B074 and the Foot continuation.
         if let (Some(cell), Some(registry)) = (entry_cell, registry) {
-            unit_per_cell_overlay_crush(
+            let crushed_walls = unit_per_cell_overlay_crush(
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
@@ -769,6 +769,18 @@ impl Simulation {
                 registry,
                 effects,
             );
+            // Fix Original Gameplay Bugs: the crush (480CB0 at 73B056) has
+            // no detach sweep, so whoever force-fires a crushed wall keeps
+            // firing at the ground (Phobos 0x480EF6, 0x4808A9).
+            if rules.detaches_destroyed_wall_targets() {
+                for (rx, ry) in crushed_walls {
+                    self.stop_all_targeting_target(
+                        crate::sim::combat::TargetKind::Cell(rx, ry),
+                        rules,
+                        effects,
+                    );
+                }
+            }
         }
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
@@ -991,6 +1003,7 @@ fn ares_crush_damage(
 /// Unit73AFD4..73B06E. The Cell is selected from the entry sample;
 /// Sound73B04D separately samples the actor's current raw XYZ (+48).
 /// Controls: unit_per_cell_overlay.json and anytown_damage/fence_driveover.json.
+/// Returns the wall cells the crush destroyed.
 fn unit_per_cell_overlay_crush(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
@@ -1014,31 +1027,31 @@ fn unit_per_cell_overlay_crush(
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     effects: &mut FrameEffects<'_>,
-) {
+) -> Vec<(u16, u16)> {
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::overlay_grid::WallPointerTarget;
 
     let Some(terrain) = resolved_terrain.as_ref() else {
-        return;
+        return Vec::new();
     };
     let cell = terrain.native_cell_identity(entry_cell);
     let Some(actor) = entities.get(id) else {
-        return;
+        return Vec::new();
     };
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
-        return;
+        return Vec::new();
     };
     if !crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object) {
-        return;
+        return Vec::new();
     }
     let Some(flags) = cell_overlay(resolved_terrain.as_ref(), overlay_grid.as_ref(), cell)
         .overlay_id
         .and_then(|id| registry.flags(id))
     else {
-        return;
+        return Vec::new();
     };
     if !(flags.crushable || (flags.wall && object.movement_zone == MovementZone::CrusherAll)) {
-        return;
+        return Vec::new();
     }
     let target = WallPointerTarget::from_cell(terrain, cell);
     if let Some(sound) = flags.crush_sound.as_ref() {
@@ -1066,7 +1079,7 @@ fn unit_per_cell_overlay_crush(
             rules,
         );
     }
-    apply_wall_damage(
+    let destroyed = apply_wall_damage(
         playfield_bounds,
         crate::sim::cell_kernel::WallBuildings {
             occupancy,
@@ -1102,6 +1115,7 @@ fn unit_per_cell_overlay_crush(
         //Cell refuses a non-Wall overlay. TiltsWhenCrushes is not a gate.
         actor.foot_speed.clear_crush_slowdown();
     }
+    destroyed
 }
 
 impl Simulation {

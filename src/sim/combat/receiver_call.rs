@@ -186,11 +186,23 @@ pub(super) enum BuildingReceivePrelude {
 /// (`0x004422BC`); `Respond` asks the caller for the last two. All of it
 /// precedes the LaserFence/hut gates, the already-dead gate, and
 /// `TechnoClass__ReceiveDamage @ 0x00442425`.
+///
+/// Under [`RuleSet::fixes_original_ai_friendly_base_attack`] an attacker of
+/// the victim's own house or one the victim's house counts an ally skips the
+/// two writes and the call. The writes are the house's record of an attack
+/// on its base, and its one consumer in this block, RespondToBaseAttack,
+/// refuses such an attacker as the first of its gates (`0x007080DF..
+/// 0x007080ED`, `HouseClass::IsAlliedWith` on the attacker), but the writes
+/// before it take every attacker. The attacker's house is the live
+/// attacker's owner, else the call's source house. An attack that deals no
+/// damage keeps its writes: nothing before `TechnoClass__ReceiveDamage`
+/// knows the damage.
 pub(super) fn apply_building_receive_prelude(
     event: &EntityDamageEvent,
     entities: &EntityStore,
     rules: &RuleSet,
     interner: &StringInterner,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
     houses: &mut crate::sim::houses::Houses,
     current_tick: u64,
 ) -> BuildingReceivePrelude {
@@ -216,6 +228,15 @@ pub(super) fn apply_building_receive_prelude(
         return BuildingReceivePrelude::ReturnZero;
     }
     if event.attacker_id == RAD_NO_ATTACKER || target_type.is_1x1_with_undeploy() {
+        return BuildingReceivePrelude::Continue;
+    }
+    if rules.fixes_original_ai_friendly_base_attack()
+        && entities
+            .get(event.attacker_id)
+            .map(|attacker| attacker.owner())
+            .or(event.source_house)
+            .is_some_and(|attacker| alliances.is_allied(interner, target.owner(), attacker))
+    {
         return BuildingReceivePrelude::Continue;
     }
     if let Some(owner) = houses.get_mut(&target.owner()) {

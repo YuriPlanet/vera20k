@@ -19,7 +19,10 @@ use crate::sim::intern::StringInterner;
 ///   (`0x00443C81`), whatever the exit's outcome; Fly's playfield latch
 ///   (`0x004CD5F0`); FootAI's BalloonHover admission (`0x004DA63B..0x004DA670`);
 ///   ordinary cell movement (`0x006F511A..0x006F5139`, the Teleport warp's
-///   PerCell(2) included). These writers only promote.
+///   PerCell(2) included); and, under Fix Original Gameplay Bugs only, a
+///   Jumpjet's flight into a playfield cell
+///   ([`RuleSet::jumpjet_flight_enters_playfield`](crate::rules::ruleset::RuleSet::jumpjet_flight_enters_playfield)).
+///   These writers only promote.
 /// - [`Self::store`]: the exact mode-one result of `TechnoClass::Unlimbo`
 ///   (`0x006F6CFE`) and of `MapClass::Set_Clipped_LocalSize @ 0x00567230`
 ///   (`0x0056730E`), which may demote as well as promote.

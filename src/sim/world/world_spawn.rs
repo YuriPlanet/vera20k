@@ -3943,18 +3943,19 @@ impl Simulation {
 
         // Native73992B..953 scales actual HP by live source/destination type
         // Strength and resets Object+70; signed storage retains the full result.
-        let Some(converted_health) = self
-            .substrate
-            .entities
-            .get_with_core(stable_id)
-            .and_then(|(source, core)| {
-                Some(crate::sim::conversion_health::ConversionHealth::capture(
-                    core.health(),
-                    self.object_type(source.type_ref(), rules)?,
-                    rules.object(&yard_type)?,
-                    crate::sim::conversion_health::ConversionKind::Unit,
-                ))
-            })
+        let Some(converted_health) =
+            self.substrate
+                .entities
+                .get_with_core(stable_id)
+                .and_then(|(source, core)| {
+                    Some(crate::sim::conversion_health::ConversionHealth::capture(
+                        core.health(),
+                        self.object_type(source.type_ref(), rules)?,
+                        rules.object(&yard_type)?,
+                        crate::sim::conversion_health::ConversionKind::Unit,
+                        rules.rounds_deploy_health(),
+                    ))
+                })
         else {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
@@ -4476,6 +4477,7 @@ impl Simulation {
                     self.object_type(building.type_ref(), rules)?,
                     self.interner.object_type(unit_type_id, rules)?,
                     crate::sim::conversion_health::ConversionKind::Building,
+                    rules.rounds_deploy_health(),
                 );
                 Some((
                     health,

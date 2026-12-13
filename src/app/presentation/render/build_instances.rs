@@ -661,6 +661,38 @@ pub(super) fn build_world_instances(
         sw,
         sh,
     );
+    // The upgrade symbols' pop-ups: the gains since the last simulation
+    // frame, for the units whose symbols show (a gain out of sight never
+    // pops). Before the draw borrows the presentation's atlases.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if settings.upgrade_symbols()
+        && let (Some(sim), Some(frame)) = (
+            match_state
+                .sim_runtime
+                .presentation()
+                .map(|rt| &rt.simulation),
+            cached_frame.as_deref(),
+        )
+    {
+        let full_visibility = match_state.sandbox_full_visibility();
+        let shows = |object: &crate::app::presentation::frame::ObjectRecord| {
+            object.category() != crate::map::entities::EntityCategory::Structure
+                && object.upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
+                && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
+                    sim,
+                    object,
+                    local_owner.as_deref(),
+                    full_visibility,
+                )
+        };
+        match_state.match_presentation.upgrade_gains_mut().note(
+            sim.session().binary_frame(),
+            frame
+                .objects()
+                .map(|object| (object.stable_id(), object.upgrades, shows(object))),
+            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+        );
+    }
     if let (Some(sim), Some(frame), Some(overlay)) = (
         match_state
             .sim_runtime
@@ -670,6 +702,24 @@ pub(super) fn build_world_instances(
         match_state.match_presentation.atlases().selection_overlay(),
     ) {
         let speech_wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+        // The tactical view in world pixels, for the upgrade symbols' clip.
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        let upgrade_clip = {
+            let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
+                platform,
+                renderer,
+                screen,
+                match_state.match_presentation.sidebar_layout_spec(),
+                settings,
+            );
+            let zoom = match_state.input.zoom_level();
+            [
+                (x as f32 / zoom).round() as i32,
+                (y as f32 / zoom).round() as i32,
+                (w as f32 / zoom).round() as i32,
+                (h as f32 / zoom).round() as i32,
+            ]
+        };
         // The original's families the mod's or map's status templates hide
         // (`ui_modules::status`).
         let hidden_native = match_state
@@ -706,6 +756,41 @@ pub(super) fn build_world_instances(
                     settings.health_bars(),
                 );
                 status.group = group_labels.remove(&parent.parent.id).unwrap_or_default();
+                // Upgrade symbols under the unit and the pop-up of a fresh
+                // gain over it (`[VERA] UpgradeSymbols=`).
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                if settings.upgrade_symbols()
+                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && entity.upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
+                    && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
+                        sim,
+                        entity,
+                        local_owner.as_deref(),
+                        match_state.sandbox_full_visibility(),
+                    )
+                {
+                    let coord = entity.hud.get_coords;
+                    let (x, y) =
+                        crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+                    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+                    status.group.rectangles.extend(
+                        crate::app::presentation::upgrade_icons::object_instances(
+                            entity.upgrades,
+                            match_state
+                                .match_presentation
+                                .upgrade_gains()
+                                .popup(entity.stable_id(), speech_wall_ms),
+                            [x, y],
+                            [
+                                upgrade_clip[0] as f32 + camera[0],
+                                upgrade_clip[1] as f32 + camera[1],
+                                upgrade_clip[2] as f32,
+                                upgrade_clip[3] as f32,
+                            ],
+                            speech_wall_ms,
+                        ),
+                    );
+                }
                 // VERA convenience status rows (reload / unit repair): built
                 // here because the GAME.FNT atlas lives on the renderer. The
                 // texts are formatted here from facts captured with the frame,

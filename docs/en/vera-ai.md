@@ -500,6 +500,20 @@ this even when the building is a target of opportunity. The main attack
 keeps its destination. After a breakthrough the army looks for its next
 objective nearby.
 
+### VERA AI drops its paratroopers
+
+VERA AI (`ParaDrops=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) drops a free paradrop the moment it is ready: a drop
+held back wastes its recharge. With `MultiTactics=` or `AirDrops=` it drops
+on a clear chance in the enemy's base: the target of an attack under way
+whose army is within 20 cells of it, or an enemy refinery with no base
+defense it knows of in reach and enemy units worth less than 1,000 near it;
+either with no anti-aircraft it knows of within 10 cells. The paratroopers
+that land there go for that building and the ones near it, then rejoin the
+army. Otherwise it drops them at home, by the building nearest an enemy
+raiding its base, else where its army gathers. A paid or draining paradrop,
+or one Ares aims with its own AI targeting, stays with the House AI.
+
 ### VERA AI’s last stand
 
 After losing buildings, VERA AI weighs the forces it can still field
@@ -719,3 +733,6 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
   save keeps it. The thinks share one table of every type's profile
   (`ProfilesCache`), kept until the rules or the interned types change. `BrainTuning` in `vera_ai.rs` reads `[VeraAIBrain]`.
+- `src/sim/vera_commander/paradrop.rs`: where VERA AI drops its paratroopers
+  (`ParaDrops=`); `commander_bridge::commander_drops_paradrops` keeps the
+  House AI from dropping them too.
