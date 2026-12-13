@@ -669,7 +669,7 @@ pub(crate) fn ext_module_forbids(
     let house = houses
         .index_of(owner)
         .and_then(|index| u32::try_from(index).ok());
-    match (house, rules.type_handle(&obj.id)) {
+    match (house, rules.type_handle_in_category(obj.category, &obj.id)) {
         (Some(house), Some(handle)) => forbidden.contains(&(house, handle.0)),
         _ => false,
     }

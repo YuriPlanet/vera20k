@@ -860,6 +860,7 @@ fn build_limit(
                 .holders_insertion_ordered()
                 .any(|(_, factory)| {
                     factory.owner() == owner
+                        && factory.category().object_category() == obj.category
                         && factory.object().is_some_and(|object| {
                             object.type_id == type_id && object.entity_id.is_some()
                         })

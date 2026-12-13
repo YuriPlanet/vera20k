@@ -470,7 +470,7 @@ fn the_adding_factory_and_the_live_strip_keep_the_same_named_classes_apart() {
          [BuildingTypes]\n0=Yard\n1=Works\n2=Shared\n[VehicleTypes]\n0=Shared\n\
          [Yard]\nStrength=1000\nTechLevel=-1\nFactory=BuildingType\nOwner=C0\n\
          [Works]\nStrength=1000\nTechLevel=-1\nFactory=UnitType\nOwner=C0\n\
-         [Shared]\nStrength=100\nTechLevel=1\nOwner=C0\nCost=100\nSpeed=5\n",
+         [Shared]\nStrength=100\nTechLevel=1\nOwner=C0\nCost=100\nSpeed=5\nBuildLimit=1\n",
     ))
     .unwrap();
     let mut sim = Simulation::new();
@@ -501,6 +501,34 @@ fn the_adding_factory_and_the_live_strip_keep_the_same_named_classes_apart() {
             assert!(item.visible_in_sidebar());
             assert!(all.contains(item));
             assert_eq!(key.category, item.queue_category.object_category());
+        }
+    }
+    let demand = crate::sim::production::Demand::new(owner, ProductionCategory::Vehicle, name, &[], 1);
+    sim.production.demand_mut().push(demand);
+    assert_eq!(sim.production.count_total(owner, ProductionCategory::Vehicle, name), 1);
+    assert_eq!(sim.production.count_total(owner, ProductionCategory::Building, name), 0);
+    let options = build_options_for_types(&sim, &rules, "H", [vehicle, building]);
+    let limited = |key| options.iter().find(|opt| opt.build_type() == key).unwrap().at_build_limit;
+    assert!(limited(vehicle));
+    assert!(!limited(building));
+
+    use crate::sim::command::{Command, ProductionEvent};
+    for key in [vehicle, building] {
+        let handle = rules.type_handle_in_category(key.category, "Shared").unwrap();
+        for event in [ProductionEvent::Produce, ProductionEvent::Abandon] {
+            let record = sim.encode_cameo_record(owner, event, key, &rules).unwrap();
+            let request = crate::sim::ext_state::order_types::command_request(
+                None,
+                None,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                None,
+                &rules,
+                &Command::SynchronizedRecord { record },
+            )
+            .unwrap();
+            assert_eq!(request.id, handle.0 as i32);
         }
     }
 }

@@ -681,19 +681,18 @@ pub(crate) fn house_record_command(
             type_index: event.type_index,
             naval: event.naval != 0,
         };
-        return Some(match event.event {
-            ProductionEvent::Produce => Command::QueueProduction {
-                type_id: type_of(selection)?,
-            },
-            ProductionEvent::Suspend => Command::SuspendProduction {
-                category: selection.category(rules)?,
-            },
-            ProductionEvent::Abandon | ProductionEvent::AbandonAll => {
-                Command::CancelProductionByType {
-                    type_id: type_of(selection)?,
-                    all: event.event == ProductionEvent::AbandonAll,
-                }
-            }
+        let category = selection.category(rules)?;
+        // Project the record's exact class for module decisions. Suspend
+        // addresses a queue and does not require an object selection.
+        if event.event == ProductionEvent::Suspend {
+            return Some(Command::SuspendProduction { category });
+        }
+        return Some(Command::CameoAtFactory {
+            type_id: type_of(selection)?,
+            category,
+            event: event.event,
+            scope_buildings: Vec::new(),
+            repeat: false,
         });
     }
     let event = PlaceRecord::decode(record)?;

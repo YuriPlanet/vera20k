@@ -327,6 +327,7 @@ fn shared_name_keeps_each_class_on_its_tab_through_click_flash_and_load() {
         .model
         .flash_cameo(vehicle, 0, 40, 123, sim.interner(), &rules);
     projection.model.set_cameo_frame(123);
+    let mut touch_ids = std::collections::BTreeSet::new();
     for (category, tab, rtti, index) in [
         (ProductionCategory::Building, SidebarTab::Building, 7, 1),
         (vehicle, SidebarTab::Vehicle, 40, 0),
@@ -338,6 +339,13 @@ fn shared_name_keeps_each_class_on_its_tab_through_click_flash_and_load() {
             .iter()
             .find(|item| item.queue_category == category)
             .unwrap();
+        let touch_id = crate::render::sidebar_cameo_atlas::touch_cameo_id(
+            &rules,
+            item.queue_category.object_category(),
+            &item.type_id,
+        )
+        .unwrap();
+        assert!(touch_ids.insert(touch_id.into_owned()));
         assert_eq!(item.type_id, "SHARED");
         assert_eq!(item.flash_darkened, category == vehicle);
         let SidebarAction::CameoPress {
