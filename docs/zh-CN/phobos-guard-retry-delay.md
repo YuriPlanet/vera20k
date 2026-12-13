@@ -15,7 +15,7 @@ BuildingGuardRetryDelay=10,20  ; 帧，默认未设置（沿用原版 AARate 延
 GuardRetryDelay=7              ; 帧，默认未设置（沿用 [General]）
 ```
 
-两个键都未设置时，武装建筑保持 `[Guard] AARate` 的原版延迟：`AARate * 900` 加上一次 Scenario `Random(0, 2)` 抽取。这条规则适用于普通武装建筑和驻军建筑：建筑拥有武器、不是 EMP 炮、不是空驻军，且其 `Mission_Guard` 没有可交给 `Mission_Attack` 的目标时，会进入武装分支。类型键优先于全局键。单值直接返回该帧数，不抽取随机数；双值范围会用一次包含两端的 Scenario RNG 抽取。无法解析的写法保留之前的值；`<default>`、`none` 或 `<none>` 会把键清除，回到继承值。该键只对 BuildingType 生效。
+两个键都未设置时，武装建筑保持 `[Guard] AARate` 的原版延迟：`AARate * 900` 加上一次 Scenario `Random(0, 2)` 抽取。这条规则适用于普通武装建筑和驻军建筑：建筑拥有武器、不是 EMP 炮、不是空驻军，且其 `Mission_Guard` 没有可交给 `Mission_Attack` 的目标时，会进入武装分支。类型键优先于全局键。单值直接返回该帧数，不抽取随机数；双值范围会用一次包含两端的 Scenario RNG 抽取。空值或 `<default>` 会把键清除，回到继承值；其它无法解析的写法保留之前的值。该键只对 BuildingType 生效。
 
 `Phobos=no` 时两个键都不生效：武装分支保留 `AARate` 与其 `Random(0, 2)` 抽取。开启 Phobos 但两个键都未设置时，也保持原版路径。
 

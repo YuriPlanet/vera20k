@@ -9,11 +9,11 @@ fn guard_retry_delay_reads_a_buildings_single_or_range() {
     use crate::rules::ini_parser::ini_value::PartialIntPair;
     use crate::rules::ruleset::RuleSet;
 
-    let read = |value: &str| {
+    let read = |type_key: &str| {
         RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
             "[BuildingTypes]\n0=DEF\n\
              [VehicleTypes]\n0=TANK\n\
-             [DEF]\nStrength=100\nGuardRetryDelay={value}\n\
+             [DEF]\nStrength=100\n{type_key}\
              [TANK]\nStrength=100\nGuardRetryDelay=7\n"
         )))
         .unwrap()
@@ -30,7 +30,10 @@ fn guard_retry_delay_reads_a_buildings_single_or_range() {
         "the key is BuildingType-only"
     );
     assert_eq!(
-        read("10,20").object("DEF").unwrap().guard_retry_delay(),
+        read("GuardRetryDelay=10,20\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
         Some(PartialIntPair {
             low: 10,
             high: 20,
@@ -38,7 +41,10 @@ fn guard_retry_delay_reads_a_buildings_single_or_range() {
         })
     );
     assert_eq!(
-        read("7").object("DEF").unwrap().guard_retry_delay(),
+        read("GuardRetryDelay=7\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
         Some(PartialIntPair {
             low: 7,
             high: 0,
@@ -47,12 +53,23 @@ fn guard_retry_delay_reads_a_buildings_single_or_range() {
         "one token is a single value"
     );
     assert_eq!(
-        read("<default>").object("DEF").unwrap().guard_retry_delay(),
+        read("GuardRetryDelay=\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        None,
+        "a blank value clears the key"
+    );
+    assert_eq!(
+        read("GuardRetryDelay=<default>\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
         None,
         "the nullable clear token returns the inherited value"
     );
     assert_eq!(
-        read("7,<default>")
+        read("GuardRetryDelay=7,<default>\n")
             .object("DEF")
             .unwrap()
             .guard_retry_delay(),

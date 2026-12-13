@@ -451,6 +451,11 @@ fn guard_retry_delay_replaces_the_aarate_delay() {
         "[General] answers for a type that leaves the key unset"
     );
     assert_eq!(no_draw, 0, "the fallback also skips the stock draw");
+    let (type_wins, _) = run(&retry_rules(
+        "GuardRetryDelay=7\n",
+        "BuildingGuardRetryDelay=5\n",
+    ));
+    assert_eq!(type_wins, 7, "the BuildingType key wins over [General]");
 
     let (stock, drew) = run(&retry_rules(
         "GuardRetryDelay=7\n",
