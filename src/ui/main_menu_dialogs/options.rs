@@ -1168,7 +1168,8 @@ pub enum LauncherCheckboxId {
     OriginalShape,
     /// The startup splash, the menu movie, the offline Skirmish background
     /// and the LAN/WOL lobby backgrounds use Yuri's Revenge's art instead of
-    /// Red Alert 2's.
+    /// Red Alert 2's. The music also plays only Yuri's Revenge's own songs,
+    /// without VERA's appended RA2 ones.
     ///
     /// User-set scope: this box switches only those surfaces. Every other
     /// shell screen follows gamemd's ordinary asset lookup (see
