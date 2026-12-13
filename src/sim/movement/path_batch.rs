@@ -1464,7 +1464,40 @@ pub fn path_batch_stats(
     Some(path_batch?.stats.stats())
 }
 
+/// A read-only view of movement decisions for the replay inspector.
+/// No events are stored or collected during a normal match.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MovementWait {
+    Merge,
+    EmptyPath,
+    Traffic { urgency: u8 },
+    RefusedStep,
+    Reentry,
+}
+
 impl Simulation {
+    /// The last request of each waiting unit wins at the next search pass.
+    /// Report a scheduled merge hold only while the original order is live.
+    pub fn movement_waits(&self) -> impl Iterator<Item = (u64, MovementWait)> + '_ {
+        self.path_batch.iter().flat_map(|batch| {
+            let merging = batch.files.keys().copied().filter_map(|id| {
+                let actor = self.substrate.entities.get(id)?;
+                batch
+                    .file_waiting(actor, self.session.binary_frame())
+                    .then_some((id, MovementWait::Merge))
+            });
+            merging.chain(batch.pending.iter().map(|&(id, request)| {
+                let reason = match request {
+                    WaitingRequest::NoQueue => MovementWait::EmptyPath,
+                    WaitingRequest::Code2Ladder { urgency } => MovementWait::Traffic { urgency },
+                    WaitingRequest::RetryRecursion => MovementWait::RefusedStep,
+                    WaitingRequest::StraightReentry { .. } => MovementWait::Reentry,
+                };
+                (id, reason)
+            }))
+        })
+    }
+
     /// Actor ids whose requests are waiting for the next live object pass.
     /// A Foot can register more than once in a pass; callers needing a set
     /// deduplicate this read-only projection of the existing pending queue.
