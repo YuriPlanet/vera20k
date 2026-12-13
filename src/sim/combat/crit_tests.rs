@@ -539,3 +539,95 @@ fn an_ordinary_impact_applies_a_cumulative_effect_once_in_either_mode() {
         assert_eq!(health(&sim, target), 460);
     }
 }
+
+#[test]
+fn an_immediate_critical_hit_cannot_trade_a_live_captive_for_a_dead_unit() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=GRAB\n\
+         [Warheads]\n0=GRAB\n1=LETHAL\n\
+         [GRAB]\nMindControl=yes\nCellSpread=0\nCrit.Chance=1\nCrit.ExtraDamage=30\n\
+         [LETHAL]\nMindControl=yes\nCellSpread=0\nCrit.Chance=1\nCrit.ExtraDamage=700\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 3529);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .unwrap();
+    let first = sim
+        .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+        .unwrap();
+    let second = sim
+        .spawn_object("TARGET", "Russians", 23, 20, 0, &rules)
+        .unwrap();
+    let captives = |sim: &Simulation| {
+        sim.entities()
+            .get(firer)
+            .unwrap()
+            .capture_manager()
+            .unwrap()
+            .victims()
+            .collect::<Vec<_>>()
+    };
+    for (name, id) in [("GRAB", first), ("LETHAL", second)] {
+        let mut shot = detonation(&mut sim, name, firer, id, 1);
+        shot.reason = if id == first {
+            ProjectileDetonationReason::AttachEffectShot
+        } else {
+            ProjectileDetonationReason::CritWarhead
+        };
+        let mut run = ReceiverRun::default();
+        commit_projectiles(&mut sim, &mut run, &[shot], &rules, None);
+        run.finish();
+        if id == first {
+            assert_eq!(sim.entities().health(id).unwrap().current(), 470);
+        } else {
+            assert!(
+                !sim.entities()
+                    .status(id)
+                    .is_some_and(|s| s.is_object_alive())
+            );
+        }
+        assert_eq!(
+            captives(&sim),
+            [first],
+            "{name} must preserve the live captive"
+        );
+    }
+}
+
+#[test]
+fn special_impacts_check_the_rank_of_each_neighbor() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "IvanBomb=yes\nCellSpread=2\nAffectsVeterancy=rookie\nAttachEffect.AttachTypes=MARK\n",
+        "",
+        "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n",
+        "Russians",
+    );
+    let veteran = sim
+        .spawn_object("TARGET", "Russians", 23, 20, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(veteran)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    shoot(&mut sim, &rules, "WH", firer, target, 40);
+    let power = |id| {
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower
+    };
+    assert_eq!(power(target), 2.0);
+    assert_eq!(power(veteran), 1.0);
+}

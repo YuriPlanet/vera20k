@@ -4139,6 +4139,19 @@ fn emit_detonation_receivers<'r>(
                 // Special actions skip ordinary damage. Their effects run
                 // against the live target or the objects around the impact.
                 current = world.projectiles.current_detonation(current);
+                // Immediate effect shots have no projectile listening for
+                // expiry. Only clear references retired during this pass.
+                let immediate = world.projectiles.get(current.projectile_id).is_none();
+                let live = |world: &Simulation, id| {
+                    world
+                        .substrate
+                        .entities
+                        .status(id)
+                        .is_some_and(|status| status.is_object_alive())
+                };
+                let source_live = immediate && live(world, current.source_id);
+                let target_live = immediate
+                    && matches!(current.target, ProjectileTarget::Entity(id) if live(world, id));
                 let source_house = detonation_source_house(
                     &world.substrate.entities,
                     &world.projectiles,
@@ -4162,8 +4175,20 @@ fn emit_detonation_receivers<'r>(
                     None,
                     &mut out.effects,
                 );
-                // An effect can kill or detach the target.
-                current = world.projectiles.current_detonation(current);
+                if immediate {
+                    if source_live && !live(world, current.source_id) {
+                        current.source_id = RAD_NO_ATTACKER;
+                    }
+                    if target_live
+                        && let ProjectileTarget::Entity(id) = current.target
+                        && !live(world, id)
+                    {
+                        current.target = ProjectileTarget::None;
+                    }
+                } else {
+                    // Stored projectiles may now point to a replacement cell.
+                    current = world.projectiles.current_detonation(current);
+                }
             }
             run_special_detonation_arm(
                 world,

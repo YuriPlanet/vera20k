@@ -22,8 +22,9 @@
 //!   `TransactMoney`, `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW`) and
 //!   `InterceptBullets` are not ported; a warhead with `SpawnsCrate.Types`
 //!   misses one draw before this prefix.
-//! - `CanAffectTarget`'s `AffectsAbovePercent`/`AffectsBelowPercent`,
-//!   `AffectsVeterancy` and `AffectsInvokerOnly` gates are unread and pass.
+//! - The separate scan for special impacts checks health, rank and
+//!   invoker restrictions on each candidate. Ordinary damage still
+//!   relies on the existing damage receiver filters.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
@@ -59,7 +60,6 @@ use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::combat::veterancy::{VeterancyRank, has_weapon_ability};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -205,16 +205,13 @@ pub(crate) fn detonate(
     let mut active = false;
     for target_id in detonation_targets(world, rules, warhead, impact, intended_target, receivers) {
         if !can_detonate_on(
-            &world.substrate.entities,
-            &world.interner,
-            &world.session,
-            &world.house_alliances,
-            &world.houses,
-            world.map.resolved_terrain.as_ref(),
+            world,
             rules,
             warhead,
             house,
             target_id,
+            invoker,
+            receivers.is_none(),
         ) {
             continue;
         }
@@ -303,18 +300,15 @@ pub(crate) fn detonate(
 /// placed, non-sinking target not being warped out, then
 /// `WarheadTypeExt::CanTargetHouse` and `CanAffectTarget`.
 fn can_detonate_on(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    alliances: &HouseAlliances,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
+    world: &Simulation,
     rules: &RuleSet,
     warhead: &WarheadType,
     house: Option<InternedId>,
     target_id: u64,
+    invoker: Option<u64>,
+    special_impact: bool,
 ) -> bool {
-    let Some((target, core)) = entities.get_with_core(target_id) else {
+    let Some((target, core)) = world.substrate.entities.get_with_core(target_id) else {
         return false;
     };
     let status = core.status();
@@ -330,17 +324,38 @@ fn can_detonate_on(
         warhead,
         house,
         target.owner(),
-        interner,
-        alliances,
-        houses,
+        &world.interner,
+        &world.house_alliances,
+        &world.houses,
     ) {
         return false;
     }
-    can_affect_target(interner, session, terrain, rules, warhead, target, status)
+    // A special action only checked its direct target before the scan.
+    if special_impact
+        && !super::warhead_triggers_allow(
+            warhead,
+            target,
+            core.health(),
+            world.interner.object_type(target.type_ref(), rules),
+            invoker,
+            rules.phobos_globals.ignore_invoker_state,
+        )
+    {
+        return false;
+    }
+    can_affect_target(
+        &world.interner,
+        &world.session,
+        world.map.resolved_terrain.as_ref(),
+        rules,
+        warhead,
+        target,
+        status,
+    )
 }
 
 /// `WarheadTypeExt::CanAffectTarget` (`WarheadType/Body.cpp:37..57`) past
-/// its unread threshold gates: with `EffectsRequireVerses`, the
+/// the trigger checks. With `EffectsRequireVerses`, the
 /// `AffectsAir`/`AffectsGround` split on `IsInAir` (`0x005F6B90`) and a
 /// non-zero `GetWarheadVersusArmor`. Under Ares that is the raw Verses;
 /// without it `GetTotalDamage(100, WH, armor, 0) / 100`.
