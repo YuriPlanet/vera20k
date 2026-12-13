@@ -492,8 +492,8 @@ impl SimTeamReinforcements for Simulation {
                     // Test only (test/dropship-online): what each delivery carries.
                     log::info!(
                         "Dropship delivery: house={} frame={} cargo={:?}",
-                        self.interner.resolve(owner),
-                        self.session.binary_frame(),
+                        self.interner().resolve(owner),
+                        self.session().binary_frame(),
                         cargo.iter().map(|ty| ty.id.as_str()).collect::<Vec<_>>()
                     );
                     dropship_cargo = cargo;
