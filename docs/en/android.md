@@ -179,6 +179,9 @@ Both routes need the same free space and copy into a new
 (`AssetImportJob.run`). The card counts the copied megabytes, reported in
 16 MB steps; Cancel waits until the partial copy is removed. Only a complete
 copy is renamed to `files/ra2-import-*` and then named in `VERA.INI`.
+On success the card asks the player to restart. **Quit** exits
+the app so the next launch reads the new installation. A failed copy
+keeps the picker available for another attempt.
 A process killed mid-import never removes its staging folder, so each import
 first deletes any `ra2-staging-*` folder (`removeAbandoned`), before it
 checks the free space; an installation never has that name. A folder a kill

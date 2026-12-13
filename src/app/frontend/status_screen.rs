@@ -43,7 +43,6 @@ fn action_label(action: Action, strings: &Strings) -> Cow<'_, str> {
         Action::Choose(Pick::Folder) => return crate::i18n::tr("VERA:ChooseFolder").into(),
         Action::Choose(Pick::Zip) => return crate::i18n::tr("VERA:ChooseZip").into(),
         Action::CancelImport => return crate::i18n::tr("VERA:Cancel").into(),
-        Action::CloseImport => return crate::i18n::tr("VERA:Close").into(),
         Action::OpenGameFolder => return crate::i18n::tr("VERA:OpenGameFolder").into(),
         Action::TryAgain => return crate::i18n::tr("VERA:TryAgain").into(),
         // The game's own labels, on the in-game cards.
@@ -101,7 +100,7 @@ impl Buttons {
             ]),
             ImportStep::Copying { .. } => Self(&[Action::CancelImport]),
             ImportStep::Cancelling => Self::NONE,
-            ImportStep::Done => Self(&[Action::CloseImport]),
+            ImportStep::Done => Self::QUIT,
         }
     }
 }
@@ -124,15 +123,15 @@ fn sync_card(card: &mut CardUi, actions: &[Action], layout: &CardLayout, cursor:
 /// Move the importing thread's progress and outcome into the dialog.
 ///
 /// The copy belongs to the platform thread that can read the chosen tree, so it
-/// reports through `util::import_status` and the card drains it here, on the
-/// frame it draws.
-fn apply_import_events(asset_import: &mut AssetImport) {
+/// reports through `util::import_status`. Drain before choosing the message
+/// and buttons so they reflect the same step as the input handler.
+pub fn apply_import_events(asset_import: &mut AssetImport) {
     use crate::util::import_status::ImportEvent;
     for event in crate::util::import_status::drain() {
         match event {
             ImportEvent::Started => asset_import.start_copy(None),
             ImportEvent::Progress(bytes) => asset_import.advance_copy(bytes),
-            ImportEvent::Done(path) => asset_import.finish_copy(path),
+            ImportEvent::Done => asset_import.finish_copy(),
             ImportEvent::Failed(reason) => asset_import.fail(reason),
             ImportEvent::Cancelled => asset_import.close(),
         }
@@ -416,7 +415,6 @@ pub fn render(
     detail: &str,
     buttons: Buttons,
 ) {
-    apply_import_events(startup.asset_import_mut());
     startup.mark_status_drawn();
     // The heading and the buttons are set in capitals, as the Red Alert 2
     // front end sets its own; the message keeps its case to stay readable.
@@ -650,6 +648,44 @@ pub fn render(
 mod tests {
     use super::*;
     use vera20k_gui::Key;
+
+    #[test]
+    fn finished_import_leaves_the_stale_startup_screen() {
+        use crate::app::startup::StartupFiles;
+        use crate::assets::asset_manager::MediaArchiveMode;
+
+        let assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        let mut startup = Startup::new(StartupFiles::default(), None);
+        let dialog = startup.asset_import_mut();
+        dialog.open();
+        dialog.start_copy(None);
+        crate::util::import_status::note(crate::util::import_status::ImportEvent::Done);
+        apply_import_events(dialog);
+        assert_eq!(
+            dialog.body("/old-install", "/settings"),
+            crate::i18n::tr("VERA:ImportCopied")
+        );
+        let actions = shell_error_buttons(&startup, &assets).actions();
+        assert_eq!(actions, [Action::Quit]);
+        for (width, height) in [(640, 480), (2340, 1080)] {
+            let layout = CardLayout::new(width, height);
+            let rect = layout.button_rects(1)[0];
+            let (x, y) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
+            let mut card = CardUi::default();
+            sync_card(&mut card, &actions, &layout, (x, y));
+            assert_eq!(card.input(InputEvent::Key(Key::Escape)), [Action::Quit]);
+            assert_eq!(card.input(InputEvent::Key(Key::Enter)), [Action::Quit]);
+            let button = vera20k_gui::MouseButton::Left;
+            assert!(
+                card.input(InputEvent::PointerDown { x, y, button })
+                    .is_empty()
+            );
+            assert_eq!(
+                card.input(InputEvent::PointerUp { x, y, button }),
+                [Action::Quit]
+            );
+        }
+    }
 
     #[test]
     fn buttons_are_centred_and_never_overlap() {
