@@ -513,11 +513,10 @@ impl Simulation {
         let cell = (entity.position.rx(), entity.position.ry());
         let hover_pad = object.hover_pad;
         let pad_aircraft_type = rules.general.pad_aircraft_types.first().cloned();
-        // Phobos `Refinery.UseNormalActiveAnim=`: its `Place` hook 0x445FE4
-        // jumps to 0x446183, the ordinary opening fill, so a refinery with the
-        // key takes no storage-tier slot here.
-        let refinery =
-            object.refinery && !(rules.phobos() && object.refinery_use_normal_active_anim(rules));
+        // Phobos `0x445FE4` jumps to `0x446183`, the ordinary opening fill, for
+        // a refinery with the ART `Refinery.UseNormalActiveAnim` key. The same
+        // per-type key owns the storage update skip.
+        let refinery = object.refinery && !object.refinery_use_normal_active_anim(rules);
         let powered = Self::anim_power_policy(object, entity, rules);
         let damaged = requested_damage_state(
             entity.health,
@@ -873,8 +872,9 @@ impl Simulation {
         }
         // 446EE2..446FAA: a HoverPad building's bundled PadAircraft, spawned
         // at the dock when SeparateAircraft is off and this is not a capture.
-        // Phobos replaces only the 446F67 PoseDir call with PoseDir.Production;
-        // a stock game uses stock PoseDir.
+        // Phobos replaces the 446F67 PoseDir call with GetLandingDir, so the
+        // building's AircraftDockingDir wins, then PoseDir.Production; a stock
+        // game uses stock PoseDir.
         if !captured
             && !rules.general.separate_aircraft
             && hover_pad
@@ -894,20 +894,35 @@ impl Simulation {
         {
             let z = u8::try_from(dock.z / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
                 .unwrap_or(0);
-            let facing = rules.pose_dir_production();
-            if let Some(spawned) = self.construct_object_limbo_at_height(
-                type_id, owner, rx, ry, facing, z, rules, effects,
-            ) && self
-                .reveal_constructed_object_at_coord_with_overlay_context(
-                    spawned,
-                    dock,
-                    facing,
-                    crate::sim::world::PlacementEvidence::EvaluateMark,
-                    rules,
-                    registry,
-                    effects,
-                )
-                .is_some()
+            let facing = if rules.phobos() {
+                self.substrate
+                    .entities
+                    .get(id)
+                    .and_then(|building| {
+                        crate::sim::aircraft::landing_base::phobos_dock_direction(
+                            building,
+                            None,
+                            rules,
+                            &self.interner,
+                        )
+                    })
+                    .unwrap_or_else(|| rules.pose_dir_production())
+            } else {
+                rules.pose_dir_production()
+            };
+            if let Some(spawned) = self
+                .construct_object_limbo_at_height(type_id, owner, rx, ry, facing, z, rules, effects)
+                && self
+                    .reveal_constructed_object_at_coord_with_overlay_context(
+                        spawned,
+                        dock,
+                        facing,
+                        crate::sim::world::PlacementEvidence::EvaluateMark,
+                        rules,
+                        registry,
+                        effects,
+                    )
+                    .is_some()
             {
                 let frame = self.session.binary_frame();
                 let _ = self.mission_queue_exact(

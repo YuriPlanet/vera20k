@@ -72,6 +72,7 @@ Unterstützte Erweiterungen:
 - [Eigene Fallschirm-Missionen](phobos-paradrop-missions.md) (`ParadropMission` und `AIParadropMission` für Infanterie und Fahrzeuge)
 - [Abwurf-Intervalle im Fallschirmabwurf](phobos-paradrop-delays.md) (`ParadropDelay` und `ParadropEndDelay` zwischen den Abwürfen eines Fallschirmflugzeugs)
 - [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
+- [Optionale aktive Animationen der Raffinerie](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` verwendet die gewöhnlichen Gebäudeanimations-Slots)
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Digital display](phobos-digital-display.md) (numerische Werte für Gesundheit/Munition/Ladung/Timer in der Nähe der Gesundheitsleiste)
 - [Placement preview](phobos-placement-preview.md) (Aufbau von Kunstwerken und Rastertransluzenz beim Platzieren)

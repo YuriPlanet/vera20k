@@ -74,9 +74,16 @@ eight-way heading shifted by 13, and `PoseDir` is shifted the same way.
 - `src/rules/object_type/queries.rs` — `phobos_aircraft_docking_dir`, including
   the slot-0 fallback.
 - `src/sim/aircraft/landing_base.rs` — the stock and Phobos branches of
-  `landing_direction`.
+  `landing_direction`, and `phobos_dock_direction`, the shared building-side
+  query used by a flight update, production exit and Grand Opening.
+- `src/sim/production/production_queue.rs` — factory exit uses the building
+  direction for both Unlimbo and `PoseDir.Production` fallback.
+- `src/sim/building_art.rs` — HoverPad Grand Opening uses the same building
+  direction before `PoseDir.Production` fallback.
 - `src/sim/world/fly_process.rs` — both callers use the returned 16-bit heading
   directly.
+- `src/rules/ruleset/config_hash.rs` — `phobos-landing-direction-v1` covers
+  the resolved `LandingDir` and per-building docking directions.
 
 Regression tests: `phobos_reads_landing_and_docking_directions`,
 `nonpositive_docks_leave_no_docking_direction`,
@@ -86,18 +93,19 @@ Regression tests: `phobos_reads_landing_and_docking_directions`,
 `positive_landing_dir_applies_to_non_airport_bound_aircraft`,
 `negative_landing_dir_on_a_non_airport_bound_aircraft_keeps_current_heading`,
 `phobos_dock_default_is_pose_dir_as_a_256_way_byte`,
-`phobos_field_default_scales_pose_dir_by_32`, and
-`stock_landing_direction_keeps_the_eight_way_pose_shift`.
+`phobos_field_default_scales_pose_dir_by_32`,
+`stock_landing_direction_keeps_the_eight_way_pose_shift`,
+`an_airfield_puts_each_aircraft_it_builds_on_its_own_pad` and
+`a_hover_pad_grand_opening_spawns_its_pad_aircraft`.
 
 ## Residuals
 
-- The building production-exit and GrandOpening hooks
-  (`0x446F57`, `0x443FC7`, `0x44402E`) are not ported here; this change covers
-  aircraft landing, not the orientation of a unit leaving a factory.
-- `AircraftDockingDir.DefaultToPoseDir` and the separate production `PoseDir`
-  default from newer Phobos builds are not ported. `PoseDir.Field` itself is not
-  read; its default (32 × PoseDir) is used for field landings.
+- `AircraftDockingDir.DefaultToPoseDir` is not read; its `true` default (fall
+  through to the aircraft or PoseDir) is the implemented behavior.
 - The spawner-owner branch of `AircraftExt::GetLandingDir` is not ported.
+- Production exit and Grand Opening run before HELLO links the new aircraft, so
+  they see the slot-0 fallback; per-slot `AircraftDockingDirN` applies once the
+  aircraft has a dock slot.
 - For a valid dock slot without its own `AircraftDockingDirN`, VERA follows the
   requested slot-0 fallback. Phobos `GetLandingDir` itself falls through to the
   building/aircraft defaults in that case; the requested fallback is intentional.
