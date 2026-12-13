@@ -2116,6 +2116,16 @@
       "source": "en/phobos-zshape-point-move-buildup.md",
       "sourceHash": "262c9189eba0b1a5351fa730f0d0d3893c166c93b82f101b70009dc6b34b96f9",
       "translationHash": "eab11dfb8d27073a79be0925c86c96cbe291755bf210afbd00c46fa2a0354ca2"
+    },
+    "de/phobos-sell-buildup-length.md": {
+      "source": "en/phobos-sell-buildup-length.md",
+      "sourceHash": "68e8e71afdafb22fe5418e317470dec9e9ff48664bf61daa36591c10bf70f17e",
+      "translationHash": "2422cb5d2ddaa95ae5f23cdd1fe9e515d62d8f2506b40e37d75894dd42791eb5"
+    },
+    "zh-CN/phobos-sell-buildup-length.md": {
+      "source": "en/phobos-sell-buildup-length.md",
+      "sourceHash": "68e8e71afdafb22fe5418e317470dec9e9ff48664bf61daa36591c10bf70f17e",
+      "translationHash": "8a2a9a6ac973f95717c7719eb56042ecf118e3509edad3c8eb60a5f71519c10e"
     }
   }
 }

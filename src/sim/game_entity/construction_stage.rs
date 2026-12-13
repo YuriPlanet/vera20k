@@ -134,17 +134,14 @@ impl GameEntity {
         &mut self,
         stage: &mut StageClass,
         now: i32,
-        archive_less_sale: bool,
+        archive_less_sale_length: Option<i32>,
         has_turret: bool,
         options: &GameOptions,
     ) {
         let ready_allowed = self.building_ready_allowed(has_turret);
-        if self
-            .building
-            .building_body
-            .as_ref()
-            .is_some_and(|body| body.update(stage, now, archive_less_sale, ready_allowed, options))
-        {
+        if self.building.building_body.as_ref().is_some_and(|body| {
+            body.update(stage, now, archive_less_sale_length, ready_allowed, options)
+        }) {
             self.mission_leaf.set_building_ready_latch(1);
         }
     }

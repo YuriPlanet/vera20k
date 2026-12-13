@@ -329,8 +329,8 @@ pub fn update_animation(
     let has_turret = entity
         .building_upgrades()
         .has_turret(object, rules, &*interner);
-    let archive_less_sale =
-        crate::sim::production::archive_less_sale(rules.into(), &object.id, entity);
+    let archive_less_sale_length =
+        crate::sim::production::archive_less_sale_length(rules.into(), &object.id, entity);
     let now = session.binary_frame() as i32;
     let options = session.game_options();
     if let Some((entity, stage)) = substrate
@@ -339,7 +339,7 @@ pub fn update_animation(
             entity.building_body_advances(stage, now, has_turret)
         })
     {
-        entity.advance_building_body(stage, now, archive_less_sale, has_turret, options);
+        entity.advance_building_body(stage, now, archive_less_sale_length, has_turret, options);
     }
     // 450F9E..451145, between the step and the ready admission, which it
     // does not touch.
