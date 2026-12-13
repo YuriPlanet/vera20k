@@ -50,7 +50,7 @@ fn structural_fallout_retires_effect_only_ground_victim() {
         &[(4, 3), (4, 4), (4, 5)],
         0xD4,
     );
-    assert!(!sim.substrate.entities.get(victim).unwrap().on_bridge());
+    assert!(!sim.substrate.entities.on_bridge(victim));
     sim.substrate
         .entities
         .get_mut(victim)
@@ -68,9 +68,9 @@ fn structural_fallout_retires_effect_only_ground_victim() {
         None,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let object = sim.substrate.entities.get(victim).unwrap();
-    assert!(!object.lifecycle.object_alive());
-    assert!(object.death.is_dying() && !object.seldom.selection.is_selected());
+    let (object, object_status) = sim.substrate.entities.get_with_status(victim).unwrap();
+    assert!(!object_status.is_object_alive());
+    assert!(object_status.is_dying() && !object.seldom.selection.is_selected());
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, victim));
     assert!(!sim.live_object_order_snapshot().contains(&victim));
     assert_eq!(
@@ -145,7 +145,11 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
             )
             .unwrap();
         {
-            let actor = sim.substrate.entities.get_mut(id).unwrap();
+            let (actor, actor_status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
             actor.position.put_location(DriveCoord {
                 x: i32::from(x) * 256 + 128,
                 y: 1152,
@@ -154,7 +158,7 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
             // The unmarked twin retains the supplied legacy level as well as
             // exact Location; it deliberately never enters Unlimbo below.
             actor.position.set_z_for_test(4);
-            actor.set_on_bridge(true);
+            actor_status.set_on_bridge_for_test(true);
         }
         if marked {
             sim.reveal(id);
@@ -168,9 +172,8 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
     assert!(
         sim.substrate
             .entities
-            .get(building)
+            .status(building)
             .unwrap()
-            .lifecycle
             .cell_marked()
     );
     assert_eq!(
@@ -230,8 +233,8 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
         assert_eq!(cell.snapshot_layer(MovementLayer::Ground), expected);
     }
     for id in [newer, older, building] {
-        let object = sim.substrate.entities.get(id).unwrap();
-        assert!(!object.on_bridge() && object.lifecycle.cell_marked());
+        let (object, object_status) = sim.substrate.entities.get_with_status(id).unwrap();
+        assert!(!object_status.on_bridge() && object_status.cell_marked());
         assert_eq!(
             object.position.z(),
             4,
@@ -244,8 +247,8 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
         assert!(object.was_dropped_as_bomb() && object.is_falling_down());
     }
     assert_eq!(sim.substrate.next_air_tracker_order.current(), next_order);
-    let twin = sim.substrate.entities.get(unmarked).unwrap();
-    assert!(twin.on_bridge() && twin.lifecycle.in_limbo() && !twin.lifecycle.cell_marked());
+    let (twin, twin_status) = sim.substrate.entities.get_with_status(unmarked).unwrap();
+    assert!(twin_status.on_bridge() && twin_status.in_limbo() && !twin_status.cell_marked());
     assert_eq!(twin.position.z(), 4);
     assert_ne!(
         sim.substrate.raw_cell_occupation, raw_before,
@@ -426,7 +429,7 @@ fn a_bombed_bridge_hut_drops_its_bridge() {
                 &mut crate::sim::world::FrameEffects::default(),
             );
             assert_eq!(
-                sim.substrate.entities.get(hut).unwrap().health.current(),
+                sim.substrate.entities.health(hut).unwrap().current(),
                 1000 - 450,
                 "the hut takes the blast"
             );

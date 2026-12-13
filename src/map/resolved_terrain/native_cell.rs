@@ -54,6 +54,10 @@ pub struct CellClassProjectionView {
 ///   that can miss runs inside [`Self::detached`] (or
 ///   [`Self::detached_stamps`]), which keeps its stamps on its own thread, or
 ///   queries through [`NativeCellQuery::isolated`], which stamps a fork.
+/// - The game draw (`render_game`) holds the process's Dummy detached on its
+///   thread for the whole draw, a backstop for a draw lookup of the live
+///   world that misses. Its pooled tasks still keep the rule above, and no
+///   simulation frame runs inside it.
 /// - Only stamps are private to a detached run. Every other word (flags,
 ///   anchor, overlay, smudge, tube, neighbour count, level) is written by
 ///   code that holds `&mut` of the grid, an overlay, smudge or occupation
@@ -848,6 +852,14 @@ impl SharedCellDummy {
     #[inline]
     fn address(&self) -> usize {
         Arc::as_ptr(&self.state) as usize
+    }
+
+    /// Whether this thread's open detached run ([`Self::detach`]) is this
+    /// Dummy's, so a stamp made here writes the run's word, not the Dummy.
+    pub fn detached_on_this_thread(&self) -> bool {
+        DETACHED_CELL
+            .get()
+            .is_some_and(|run| run.address == self.address())
     }
 
     #[inline]

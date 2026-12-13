@@ -638,11 +638,11 @@ fn status_text_precedes_clock(item: &crate::ui::sidebar::SidebarItem) -> bool {
 /// is at most the held copy; a Defense entry never counts. The de-hard-coded
 /// lookup (Phobos' `StripClass_DrawStrip_FindFactoryDehardCode @ 0x006A9C54`,
 /// `src/Ext/Building/Hooks.cpp`) uses the building type's own Factory. It is
-/// unconditional under the `phobos` feature; a default build takes it with
+/// unconditional in a Phobos game, and a default game takes it with
 /// `[General] BuildingProductionQueue=`, the switch that lets structure strips
-/// stack copies, so gamemd's single-count badge stays without it.
+/// stack copies, so gamemd's single-count badge stays without either.
 fn structure_queue_badges(rules: Option<&crate::rules::ruleset::RuleSet>) -> bool {
-    cfg!(feature = "phobos") || rules.is_some_and(|rules| rules.general.building_production_queue)
+    rules.is_some_and(|rules| rules.phobos() || rules.general.building_production_queue)
 }
 
 fn shows_queue_badge(item: &crate::ui::sidebar::SidebarItem, structure_badges: bool) -> bool {
@@ -669,7 +669,11 @@ fn queue_badge_text(
     item: &crate::ui::sidebar::SidebarItem,
     has_queue_badge: bool,
 ) -> Option<String> {
-    if !item.is_superweapon && input.build_repeat().is_repeating(&item.type_id) {
+    if !item.is_superweapon
+        && input
+            .build_repeat()
+            .is_repeating(&item.type_id, item.queue_category)
+    {
         return Some(format!("{}{}", item.queued_count, ENDLESS_BUILD_MARK));
     }
     has_queue_badge.then(|| item.queued_count.to_string())
@@ -1521,6 +1525,27 @@ mod tests {
         let mobile = badge_item(Vehicle, 2, true, true);
         assert!(shows_queue_badge(&mobile, false));
         assert!(shows_queue_badge(&mobile, true));
+    }
+
+    /// The badge gate follows runtime rules, not the `phobos` build feature:
+    /// a default game opens it only with the queue switch, and a Phobos game
+    /// opens it through `rules.phobos()`.
+    #[test]
+    fn structure_queue_badges_follows_the_runtime_switches() {
+        use super::structure_queue_badges;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        assert!(!structure_queue_badges(None));
+        let stock = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+        assert!(!structure_queue_badges(Some(&stock)));
+        let queued = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nBuildingProductionQueue=yes\n",
+        ))
+        .unwrap();
+        assert!(structure_queue_badges(Some(&queued)));
+        let phobos = RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).unwrap();
+        assert!(structure_queue_badges(Some(&phobos)));
     }
 
     /// A count of one is the held product rather than a queued copy whenever the

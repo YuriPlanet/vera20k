@@ -19,12 +19,20 @@ from tools.cargo_run import build_store, git
 
 TEST = 'test'
 GAME = 'game'
+MOTION = 'motion'
+REFILL = 'refill'
+MOTION_CASE = 'air_motion_matches_original_queries_independently_of_orders_and_restore'
+MOTION_HEAD = 'pub fn is_moving(entity: &GameEntity) -> Option<bool> {'
 COMMANDS = {
+    MOTION: ['test', '--locked', '--lib', '-p', 'vera20k-sim-runtime', MOTION_CASE, '--', '--nocapture'],
     TEST: ['test', '--locked', '--lib', '-p', 'vera20k-sim-pathfinding',
            'sim::pathfinding::zone_map::history_hash_tests'],
     GAME: ['build', '--locked', '--profile', 'fast', '-p', 'vera20k', '--bin', 'vera20k'],
 }
 EDITS = {
+    MOTION: ('src/sim/movement/motion_query.rs', MOTION_HEAD,
+             MOTION_HEAD + '\n    #[cfg(test)] { static MARK: std::sync::Once = std::sync::Once::new();'
+             ' MARK.call_once(|| eprintln!("motion-TAG")); }'),
     TEST: ('src/sim/pathfinding/zone_history_hash_tests.rs',
            'fn fingerprint_tracks_original_edge_order_and_native_threat_seed()',
            'fn fingerprint_tracks_original_edge_order_and_native_threat_seed_TAG()'),
@@ -72,7 +80,15 @@ def measure(root: Path, job: str, runner: Path, started: threading.Event) -> dic
         times = TIMES.search(output)
         if result or not times:
             raise RuntimeError(output[-3000:])
-        if job == TEST:
+        details = {}
+        if job == MOTION:
+            summary = re.search(r'test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; (\d+) filtered out',
+                                output)
+            if (not summary or f'motion-{tag}' not in output.splitlines()
+                    or f'sim::movement::motion_query::tests::{MOTION_CASE} ... ok' not in output):
+                raise RuntimeError(f'The motion edit did not run: {output[-1500:]}')
+            details['registered'] = int(summary[1]) + 1
+        elif job == TEST:
             if not any(tag in line and ' ... ok' in line for line in lines):
                 raise RuntimeError(f'The edited test did not pass: {output[-1500:]}')
         else:
@@ -83,7 +99,7 @@ def measure(root: Path, job: str, runner: Path, started: threading.Event) -> dic
                 raise RuntimeError('The verified executable did not contain the edit')
         wait, retention, cargo = map(float, times.groups())
         return dict(job=job, seconds=round(elapsed, 3), wait=wait, retention=retention, cargo=cargo,
-                    shared='Sharing the build lock' in output,
+                    shared='Sharing the build lock' in output, **details,
                     compiled=[line.split()[1] for line in lines if line.lstrip().startswith('Compiling ')])
 
 
@@ -93,7 +109,7 @@ def summarize(rows: list[dict]):
         if row['round'] == 0:
             continue
         for index, run in enumerate(row['runs']):
-            position = 'solo' if len(row['runs']) == 1 else ('first', 'second')[index]
+            position = 'solo' if len(row['runs']) == 1 else ('first', 'second', 'third')[index]
             samples[run['job'], position].append(run)
     for (job, position), runs in sorted(samples.items()):
         elapsed = median(run['seconds'] for run in runs)
@@ -109,32 +125,43 @@ def main():
     parser.add_argument('game_tree', type=Path)
     parser.add_argument('--runner', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--rounds', type=int, default=3)
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument('--refill-tree', type=Path, help='Third worktree for a test, game, test sequence')
+    workload.add_argument('--motion', action='store_true',
+                         help='Edit a movement query and run its test by short name')
     args = parser.parse_args()
-    roots = {TEST: args.test_tree.resolve(), GAME: args.game_tree.resolve()}
+    test = MOTION if args.motion else TEST
+    roots = {test: args.test_tree.resolve(), GAME: args.game_tree.resolve()}
+    if args.refill_tree:
+        roots[REFILL] = args.refill_tree.resolve()
     runner = args.runner.resolve()
-    if (len(set(roots.values())) != 2 or len({build_store(root)[0] for root in roots.values()}) != 1
+    if (len(set(roots.values())) != len(roots) or len({build_store(root)[0] for root in roots.values()}) != 1
             or len({git(root, 'rev-parse', 'HEAD') for root in roots.values()}) != 1
             or any(Path(git(root, 'rev-parse', '--show-toplevel')).resolve() != root
                    or git(root, 'rev-parse', '--abbrev-ref', 'HEAD') != 'HEAD'
                    or git(root, 'status', '--porcelain') for root in roots.values())):
-        parser.error('Supply two clean, detached worktrees of the same repository and commit')
+        parser.error('Supply distinct clean, detached worktrees of the same repository and commit')
     if not (runner / 'tools/cargo_run.py').is_file() or args.rounds < 1:
         parser.error('Expected a runner checkout and a positive round count')
-    print(json.dumps(dict(source=git(roots[TEST], 'rev-parse', 'HEAD'),
-                          runner=git(runner, 'rev-parse', 'HEAD'), commands=COMMANDS)), flush=True)
+    commands = {job: COMMANDS[TEST if job == REFILL else job] for job in roots}
+    print(json.dumps(dict(source=git(roots[test], 'rev-parse', 'HEAD'),
+                          runner=git(runner, 'rev-parse', 'HEAD'), commands=commands)), flush=True)
     rows = []
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(len(roots)) as pool:
         for iteration in range(args.rounds + 1):
-            pairs = [(TEST,), (GAME,), (TEST, GAME), (GAME, TEST)]
+            pairs = [(test,), (GAME,), (test, GAME), (GAME, test)]
             if iteration == 0:
-                pairs = pairs[:2]  # Warm both profiles. Exclude round zero.
+                pairs = [(job,) for job in roots]  # Warm each worktree. Exclude round zero.
+            elif args.refill_tree:
+                pairs = [(TEST, GAME, REFILL)]
             elif iteration % 2 == 0:
                 pairs.reverse()
             for order in pairs:
                 jobs = []
                 for job in order:
                     started = threading.Event()
-                    jobs.append(pool.submit(measure, roots[job], job, runner, started))
+                    work = TEST if job == REFILL else job
+                    jobs.append(pool.submit(measure, roots[job], work, runner, started))
                     # The next edit arrives just as the first runner starts Cargo.
                     jobs[-1].add_done_callback(lambda _, event=started: event.set())
                     started.wait()

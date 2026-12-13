@@ -219,7 +219,7 @@ pub mod test_fixture {
                 } else {
                     EntityCategory::Structure
                 };
-                let entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                let (entity, hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                     id,
                     0,
                     0,
@@ -233,7 +233,7 @@ pub mod test_fixture {
                     0,
                     false,
                 );
-                sim.substrate.entities.insert(entity);
+                sim.substrate.entities.insert_pair((entity, hot));
                 sim.occupancy_mut().add(
                     0,
                     0,

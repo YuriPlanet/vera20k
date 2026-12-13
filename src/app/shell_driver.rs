@@ -381,6 +381,7 @@ impl App {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
     ) -> Result<()> {
+        crate::app::frontend::status_screen::apply_import_events(startup.asset_import_mut());
         let error = frontend
             .main_menu
             .ensure_shell_error(|| crate::i18n::tr("VERA:MenuResourcesMissing"))
@@ -610,10 +611,6 @@ impl App {
                 if crate::util::folder_picker::cancel_import() {
                     state.startup.asset_import_mut().cancel_copy();
                 }
-                state.platform.window.request_redraw();
-            }
-            Action::CloseImport => {
-                state.startup.asset_import_mut().close();
                 state.platform.window.request_redraw();
             }
             Action::OpenGameFolder => {
@@ -1722,20 +1719,18 @@ impl App {
     }
 
     pub(crate) fn close_replays(state: &mut AppState) {
-        Self::begin_leaving_shell_dialog(
-            state,
-            ShellSlideKind::Replays,
-            false,
-            Box::new(|state| {
-                super::shell_movies_credits::destroy_current_shell_dialog(
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                );
-                state.frontend.replays.close();
-                state.frontend.chrome.set_shell_route(ShellRoute::MainMenu);
-            }),
-        );
+        Self::leave_shell_dialog(state, ShellSlideKind::Replays, |state| {
+            super::shell_movies_credits::commit_replays_back(
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.dialogs,
+                &mut state.frontend.replays,
+                &state.saved_games,
+            );
+            if state.frontend.chrome.shell_route() == ShellRoute::LoadSavedGame {
+                Self::screen_pointer(state, ScreenPage::LoadSavedGame, None);
+            }
+        });
     }
 
     pub(crate) fn watch_replay(state: &mut AppState, from: ShellSlideKind) {
@@ -2017,14 +2012,6 @@ impl App {
                 &mut state.frontend.main_menu,
                 &mut state.dialogs,
                 &state.persistence.repository,
-            ),
-            Action::Replays => super::shell_movies_credits::open_replays(
-                &state.renderer,
-                &state.shell_layout,
-                &mut state.frontend.chrome,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.replays,
-                &mut state.dialogs,
             ),
             Action::Options => super::shell_main_menu::open_launcher_options_dialog(
                 &state.platform,

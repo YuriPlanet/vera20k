@@ -239,7 +239,7 @@ pub(crate) fn update_depot_raise_anim(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -248,14 +248,14 @@ pub(crate) fn update_depot_raise_anim(
     let slots = entity.building_art.anim_slots();
     if entity.category() != crate::map::entities::EntityCategory::Structure
         || !object.unit_repair
-        || entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Repair)
+        || hot.mission().effective().known() == Some(crate::sim::mission::MissionType::Repair)
         || (slots[8].is_none() && slots[11].is_none())
         || object.naval
     {
         return;
     }
     let damaged = requested_damage_state(
-        entity.health,
+        hot.health(),
         object.strength,
         rules.general.condition_yellow,
     );
@@ -385,9 +385,9 @@ pub(crate) fn update_building_absorb_anim(
         // 450BCC/450C66 read true Occupants+694 after clearing the old
         // slot; both native arms supply it to CreateAnim451890. Damage
         // takes precedence over the garrison variant in that shared owner.
-        let entity = substrate.entities.get(id).unwrap();
+        let (entity, core) = substrate.entities.get_with_core(id).unwrap();
         let damaged = requested_damage_state(
-            entity.health,
+            core.health(),
             object.strength,
             rules.general.condition_yellow,
         );
@@ -594,9 +594,8 @@ mod tests {
         assert!(sim.anim(old).unwrap().runtime().paused);
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(25);
         refresh_building_damage_state(
             sim.object_placement_scope_depth(),
@@ -660,9 +659,8 @@ mod tests {
         stock_sim
             .substrate
             .entities
-            .get_mut(stock_id)
+            .health_mut_for_test(stock_id)
             .unwrap()
-            .health
             .set_for_test(25);
         refresh_building_damage_state(
             stock_sim.object_placement_scope_depth(),
@@ -750,9 +748,8 @@ mod tests {
         );
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(25);
         refresh_building_damage_state(
             sim.object_placement_scope_depth(),

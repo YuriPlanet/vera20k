@@ -4,9 +4,9 @@ In the original game every campaign mission starts at Fast, and the in-game
 menu hides Game Speed during one unless the game was started with
 `-SPEEDCONTROL`. Even then, Restart and the next mission start at Fast again.
 
-In VERA, Game Controls, the page Escape opens during a match, always shows
-Game Speed in a campaign mission. The speed you pick there applies when you
-close the menu, as in a skirmish.
+In VERA, press **Esc** and choose **Game Controls** to adjust **Game Speed**
+during a campaign mission. Your choice takes effect when you leave Game
+Controls, as in a skirmish.
 
 ## What it does
 
@@ -26,5 +26,5 @@ close the menu, as in a skirmish.
 
 `PreparedCampaignStartup::launch_options_at` in `src/app/match_bootstrap.rs`
 carries the speed into Restart and the next mission, and
-`input::in_game_options::init` in `src/app/input/in_game_options.rs` decides
+`input::in_game_options::on_open` in `src/app/input/in_game_options.rs` decides
 when Game Controls shows Game Speed.

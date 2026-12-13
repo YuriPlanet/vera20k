@@ -223,10 +223,10 @@ fn foot_mark_remove_with(
     registry: Option<&OverlayTypeRegistry>,
     recalc: bool,
 ) -> bool {
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some(status) = substrate.entities.status_mut(id) else {
         return false;
     };
-    if !entity.lifecycle.admit_mark_up() {
+    if !status.lifecycle_mut().admit_mark_up() {
         return false;
     }
     techno_mark_after_object(&*substrate, interner, id, rules);
@@ -472,10 +472,10 @@ fn foot_mark_put_with(
     registry: Option<&OverlayTypeRegistry>,
     recalc: bool,
 ) -> bool {
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some(status) = substrate.entities.status_mut(id) else {
         return false;
     };
-    if !entity.lifecycle.admit_mark_down() {
+    if !status.lifecycle_mut().admit_mark_down() {
         return false;
     }
     techno_mark_after_object(&*substrate, interner, id, rules);
@@ -613,8 +613,9 @@ pub(crate) fn foot_mark_cell(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> Option<((u16, u16), MovementLayer)> {
-    let entity = entities.get(id)?;
-    let layer = crate::sim::occupancy::cell_list_layer_for_entity(entity, resolved_terrain)?;
+    let (entity, status) = entities.get_with_status(id)?;
+    let layer =
+        crate::sim::occupancy::cell_list_layer_for_entity(entity, status, resolved_terrain)?;
     let cell = (entity.position.rx(), entity.position.ry());
     if resolved_terrain.is_some_and(|terrain| {
         terrain
@@ -641,9 +642,10 @@ pub(crate) fn unit_mark_up_raw_cleared(
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return Vec::new();
     };
+    let status = entities.status_at(slot);
     if entity.category() != EntityCategory::Unit
-        || entity.lifecycle.in_limbo()
-        || !entity.lifecycle.cell_marked()
+        || status.in_limbo()
+        || !status.cell_marked()
         || !entities.foot_occupation_enabled_at(slot)
         || foot_mark_cell(entities, terrain, id).is_none()
     {
@@ -775,8 +777,8 @@ impl crate::sim::world::ObjectSubstrate {
     /// This is distinct from Mark4D3780, whose pickup/place callbacks run
     /// only when the native caller actually invokes Mark.
     pub(crate) fn replace_foot_marked_byte(&mut self, id: u64, marked: bool) -> bool {
-        let entity = self.entities.get_mut(id).expect("marked Foot exists");
-        entity.lifecycle.replace_cell_marked(marked)
+        let status = self.entities.status_mut(id).expect("marked Foot exists");
+        status.lifecycle_mut().replace_cell_marked(marked)
     }
 }
 

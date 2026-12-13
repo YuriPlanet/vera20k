@@ -123,7 +123,11 @@ pub(super) fn retask_observation(entity: &crate::sim::game_entity::GameEntity) -
     })
 }
 
-pub(super) fn prism_observation(entity: &crate::sim::game_entity::GameEntity, frame: i32) -> Value {
+pub(super) fn prism_observation(
+    entities: &crate::sim::entity_store::EntityStore,
+    entity: &crate::sim::game_entity::GameEntity,
+    frame: i32,
+) -> Value {
     use crate::sim::world::DelayedFire;
     if entity.category() != crate::map::entities::EntityCategory::Structure {
         return Value::Null;
@@ -138,10 +142,13 @@ pub(super) fn prism_observation(entity: &crate::sim::game_entity::GameEntity, fr
             DelayedFire::SupportBeam { to } => json!({"mode": 2,
             "payload": {"to": [to.x, to.y, to.z]}, "remaining": pending.remaining_ticks()}),
         });
+    let rearm_timer = entities
+        .rearm_timer(entity.stable_id())
+        .unwrap_or_default();
     json!({"support_count": entity.building.prism_support_count, "pending": pending,
-        "rearm": {"start": entity.seldom.rearm_timer.start_frame(),
-                  "duration": entity.seldom.rearm_timer.duration(),
-                  "remaining": entity.seldom.rearm_timer.remaining(frame)}})
+        "rearm": {"start": rearm_timer.start_frame(),
+                  "duration": rearm_timer.duration(),
+                  "remaining": rearm_timer.remaining(frame)}})
 }
 
 pub(super) fn fire_observation(
@@ -155,7 +162,7 @@ pub(super) fn fire_observation(
     json!({"last_fire_frame": hot.last_fire_frame().frame(),
         "body_counter": hot.body_frame_counter(),
         "stage_value": hot.stage().value(),
-        "rearm": timer_observation(entity.seldom.rearm_timer.timer(), frame)})
+        "rearm": timer_observation(hot.rearm_timer().timer(), frame)})
 }
 
 fn timer_observation(timer: crate::sim::timer::CdTimer, frame: i32) -> Value {

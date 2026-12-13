@@ -60,7 +60,7 @@ fn insert(
         EntityCategory::Structure
     };
     let ty = sim.interner.intern(name);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
         id,
         x,
         y,
@@ -74,9 +74,6 @@ fn insert(
         3,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(false);
-    entity.set_in_playfield(true);
     if name == "SIGHT" {
         let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
         loco.set_layer_for_test(MovementLayer::Air);
@@ -91,7 +88,15 @@ fn insert(
         entity.locomotor = Some(loco);
     }
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(id + 1));
-    sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(entity, entity_hot);
+    {
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
+        status.set_in_playfield_for_test(true);
+    }
     // Building Unlimbo's House+0x68 append, which the SpySat scan walks.
     if kind == EntityCategory::Structure {
         append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
@@ -193,6 +198,7 @@ fn defeat_local_viewer(
     assert!(sim.fog.whole_map_revealed_for_owner(defeated));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn defeated_gap_viewer_keeps_old_counter_and_suppresses_new_hostile_gaps() {
     let (mut sim, rules, defeated, alive, gap_owner) = fixture();
@@ -242,6 +248,7 @@ fn defeated_gap_viewer_keeps_old_counter_and_suppresses_new_hostile_gaps() {
     assert!(!sim.fog.has_ground_bits(alive, 20, 20));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn defeated_gap_viewer_does_not_reenter_hostile_gap_after_shroud_reset() {
     let (mut sim, rules, defeated, alive, gap_owner) = fixture();
@@ -320,6 +327,7 @@ fn reveal_inserted_sight(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn explicit_power_off_removes_gap_before_the_operational_visit_and_on_defers_add() {
     let (mut sim, rules, a, b, _) = fixture();
@@ -348,6 +356,7 @@ fn explicit_power_off_removes_gap_before_the_operational_visit_and_on_defers_add
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gap_operational_original_gate_and_native_order_corpus() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -368,12 +377,10 @@ fn gap_operational_original_gate_and_native_order_corpus() {
         {
             continue;
         }
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .health
+        let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+        hot.health_mut()
             .set_for_test(i32::try_from(v["health"].as_i64().unwrap()).unwrap());
-        entity
-            .mission
+        hot.mission_mut()
             .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                 current: crate::sim::mission::MissionId::from_raw(
                     v["current_mission"].as_i64().unwrap() as i32,
@@ -457,7 +464,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
     );
     refresh(&mut sim, &rules); // real return, not a raw counter assignment
     damage(&mut sim, &rules, 40, 75);
-    assert_eq!(sim.substrate.entities.get(40).unwrap().health.current(), 25);
+    assert_eq!(sim.substrate.entities.health(40).unwrap().current(), 25);
     power(&mut sim, &rules);
     sim.visit_building_operational_for_test(
         20,
@@ -614,6 +621,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
     views
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gap_operational_spy_sat_rechecks_live_candidates_per_viewer() {
     let (mut sim, rules, a, owner, b) = fixture();
@@ -714,6 +722,7 @@ fn gap_operational_spy_sat_rechecks_live_candidates_per_viewer() {
     assert_eq!(sim.fog.gap_sources()[&a].len(), 1);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn spy_sat_gap_reentry_and_removal_publish_the_native_ground_bits() {
     let (mut sim, rules, viewer, owner, _) = fixture();
@@ -757,6 +766,7 @@ fn spy_sat_gap_reentry_and_removal_publish_the_native_ground_bits() {
     assert_eq!(ground(&sim), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gap_operational_owner_change_reveals_sight_before_new_gap_and_death_removes() {
     let (mut sim, rules, a, owner, _) = fixture();
@@ -922,6 +932,7 @@ pub fn nontransitive_source_gap_views() -> Vec<(vision::FogState, InternedId, In
 /// sits two Cells north of the generator's own Cell. The view rebuild keeps
 /// that disc for the hostile viewer and the owner's friendly gap fog alike,
 /// and taking the generator offline removes it.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn a_raised_gap_generator_centres_its_circle_by_its_height() {
     let (mut sim, rules, a, b, _) = fixture();
@@ -962,6 +973,7 @@ fn a_raised_gap_generator_centres_its_circle_by_its_height() {
     assert_eq!(disc(&sim), (false, false, false, false));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn alliance_callbacks_skip_only_the_allied_map_between_gap_maps() {
     // House order a, b, c. c's gap generator takes the Map4ADEE0/4ADCD0 gap

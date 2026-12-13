@@ -53,9 +53,14 @@ impl Simulation {
             self.grand_opening(placed, false, false, rules, overlay_registry, frame_effects);
         }
         if let Some(mission) = mission
-            && let Some(entity) = self.substrate.entities.get_mut(placed)
+            && let Some((entity, entity_mission)) =
+                self.substrate.entities.get_mut_with_mission(placed)
         {
-            crate::sim::mission::authority::queue_entity_mission_deferred(entity, mission);
+            crate::sim::mission::authority::queue_entity_mission_deferred(
+                entity,
+                entity_mission,
+                mission,
+            );
         }
         Some(placed)
     }

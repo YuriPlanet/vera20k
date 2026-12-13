@@ -612,20 +612,26 @@ pub enum SimSoundEvent {
         owner: InternedId,
         world: crate::sim::anim_class::AnimWorldCoord,
     },
-    /// Tank-bunker walls-up cue — emitted on install. App resolves to
+    /// Tank-bunker walls-up cue — emitted on install. The app plays the
+    /// building type's `BunkerWallsUpSound=` when set, otherwise
     /// [AudioVisual] BunkerWallsUpSound (retail "TankBunkerUp"), at the
     /// bunker's Location (`BuildingClass::UpdateBunker @ 0x00458E50` state 5,
     /// `0x0045934A..0x0045936F`).
     BunkerWallsUp {
         world: crate::sim::anim_class::AnimWorldCoord,
+        /// The resolved cue; `None` when no key names a sound.
+        sound: Option<SoundName>,
     },
     /// Tank-bunker walls-down cue — emitted on normal exit / clear teardown.
-    /// App resolves to [AudioVisual] BunkerWallsDownSound (retail "TankBunkerDown"),
+    /// The app plays the building type's `BunkerWallsDownSound=` when set,
+    /// otherwise [AudioVisual] BunkerWallsDownSound (retail "TankBunkerDown"),
     /// at the bunker's Location (`ClearBunker @ 0x00459470`,
     /// `0x004594A2..0x004594C8`; `EmptyBunker @ 0x004595C0`,
     /// `0x004595E7..0x0045960D`).
     BunkerWallsDown {
         world: crate::sim::anim_class::AnimWorldCoord,
+        /// The resolved cue; `None` when no key names a sound.
+        sound: Option<SoundName>,
     },
     /// A paratrooper left the paradrop plane (`AircraftClass::Drop_Payload`
     /// plays `[AudioVisual] ChuteSound=` at the plane's Location,
@@ -735,6 +741,7 @@ impl SimSoundEvent {
     pub(crate) fn voc_at_location(
         sound_id: SoundName,
         entity: &crate::sim::game_entity::GameEntity,
+        on_bridge: bool,
         terrain: Option<&ResolvedTerrainGrid>,
     ) -> Self {
         Self::VocAt {
@@ -744,7 +751,10 @@ impl SimSoundEvent {
             ry: entity.position.ry(),
             sub_x: entity.position.sub_x(),
             sub_y: entity.position.sub_y(),
-            world_z_leptons: crate::sim::movement::ground_pose::object_location(entity, terrain).z,
+            world_z_leptons: crate::sim::movement::ground_pose::object_location(
+                entity, on_bridge, terrain,
+            )
+            .z,
         }
     }
 

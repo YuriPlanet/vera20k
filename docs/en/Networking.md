@@ -29,10 +29,12 @@ password or delete it ([Accounts](lobby-protocol.md#accounts)). Players then cre
 or join a game. A host can select Easy, Normal or Hard AI from an open player slot in
 Battle or Free For All.
 
-In a desktop online room, **Choose Map → Online Maps** lets the host browse the
-same categories as the website. A map may appear in several categories, including
-after the host downloads it. A public, optional [category feed](lobby-protocol.md#map-library)
-only filters the host's picker. Mixed rooms, releases without category support and
+In Skirmish or as host of an online room, **Choose Map → Online Maps** shows
+the website's categories on native builds. Skirmish fetches the library only
+when you select Online Maps. Choose **Use Map**, then **Download** to save
+a map without signing in. A standard installation lists saved maps for offline
+play. Imported clients use their own map lists on restart.
+The optional [category feed](lobby-protocol.md#map-library) only filters the picker. Mixed rooms, releases without category support and
 rollbacks use the existing room map selection and transfer messages.
 
 The HTTPS service supplies match-specific relay credentials before the same loading
@@ -134,7 +136,7 @@ checks, even when it comes from a language archive. Selected mods retain that
 layer and compare it. Translated `.csf` text still loads. Mixed builds are refused
 by the existing build check; a rollback restores that build's LANGRULE selection.
 The agreement also covers each theater's INI (`map::theater::theater_ini_names`: the file
-[`theater_suffix`](ini-roots.md) selects, else the stock name such as `snowmd.ini`),
+[`TheaterSuffix`](ini-roots.md) selects, else the stock name such as `snowmd.ini`),
 whose tilesets decide each cell's land and height. With a mod in use it is the INI the
 theater loader reads, and the agreement also covers the theater tiles the
 game folder changes (`map::theater::changed_tiles`, found once per process): by name and
@@ -181,7 +183,7 @@ select what a match plays and the modes and maps a game offers also take part in
 agreement: the Rules, Art, AI, mode roster and map catalog files
 (`IniRoots::agreed_files`), every archive name and the Ares requirement. Its display
 metadata does not, and neither do the names of the sound, EVA, theme, campaign, mission
-and map-selection files, in `mod.ini` or in config.toml's `[ini]`: they name what a game
+and map-selection files, in `mod.ini` or in VERA.INI's `[INI]`: they name what a game
 plays aloud or shows, and two games that differ only in those names play together. An
 archive name stays whatever the archive is for, since it mounts into the search order
 and can supply any file. A classic RA2 folder mod's detected rules, art, AI, mode and
@@ -915,9 +917,10 @@ start play for its leader's team, and Team Starts seats the rest around them. Wh
 picks would leave a team no start, a team that picked several gives up the one the fewest
 people picked, until every team has one: the players there move together to another of
 their team's starts, so people who share a start still share one. An AI keeps a start it
-shares only with its own team. Turning Teams Off, or picking a map or mode with fewer
-seats, makes the people past the seats watch rather than leave the room, and the AI there
-leave.
+shares only with its own team. Turning Teams Off keeps people who share a
+numbered start together. A map change keeps that group if the new map has
+the same numbered start. Each shared army leaves room for another opponent.
+Any players who no longer fit watch, and AI without a start leave.
 Anyone who comes to watch holds no start. Nothing new travels: the
 host's options carry each player's row and start as before, and a room of mixed versions
 cannot start. Online the lobby checks the map's starts against the bases the room needs,
@@ -1132,7 +1135,9 @@ Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
 [Building Production Queue](phobos-building-queue.md) and
 [Fix Original Gameplay Bugs](original-bug-fixes.md). They open as the
 host's skirmish Game Options and Options page have them, and the host can change them in
-the room's Game Options. They travel with the host's options, online as
+the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
+Each room starts on VERA20K, independent of the last skirmish.
+These choices travel with the host's options, online as
 `launch.options.host_rules` ([lobby protocol](lobby-protocol.md)) and on LAN as
 `body.room.options.host_rules`. Every player's game, the host's too, plays
 them in place of its own from the next scenario (`ProcessAssets::use_personal_rules`).
@@ -1174,7 +1179,7 @@ A legacy admission check can refuse a player for a changed unused mode file.
 Official online rooms compare the pinned files after loading. The effective
 start comparison also covers the map and its required assets. When the door
 still refuses a join because the rules files differ, or the digest a start, each game
-says what it changes from the original game, its mod, `config.toml`'s INI roots, its
+says what it changes from the original game, its mod, `VERA.INI`'s INI roots, its
 Ares setting where it decides which game opens, changed game files, and a missing patch
 1.001 or retail archives that hold other rules, with what to do about those two
 (`agreement::original_game_changes`),
@@ -1206,8 +1211,15 @@ game handles the same way.
 `host_rules.fix_original_bugs` (`true`, left out while off). Its rules data fixes and its
 `[General] FixOriginalBugs=yes` land in the scenario root, so the network rules digest
 covers it. An older guest cannot read options that carry it, and an older LAN guest is
-refused at the build check. The host's game turns it off first whenever the lobby refuses
-options that carry it, says so and sends its options again with its other rules.
+refused at the build check. The host's game drops this switch first on refusal,
+so a lobby that supports Retail can keep the selected pathfinder.
+
+Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
+`[General] AStarCorridor=no` to the scenario root and includes the override in the
+rules digest. The room choice takes precedence over map and mode settings. Changing it
+clears guest readiness. Replays record the match choice. A lobby that refuses the
+option triggers a notice and a retry with VERA20K. Retail games do not count toward
+the ladder or survival scores. Quick Match uses VERA20K.
 
 [No Harvester Auto-Attack](no-harvester-auto-attack.md) is a match option beside
 Harvester Truce, not one of these rules: the host ticks it on the first page of the
@@ -1421,15 +1433,19 @@ by the room agreement before either side can enter a continuation.
 
 ### Multiplayer Campaign rooms
 
-Choose an installed series and stage in the room’s mode and map controls. The
-host sets the difficulty and assigns a distinct role to every playing
-connection. Clients check the stage’s minimum and effective maximum player
-counts, then compile the same House bindings, rule policy and control grants.
-The effective maximum also respects the number of roles and the room
-capacity. With no roles, the map’s `[Basic] Player` supplies one playing House.
-The game numbers playing sources in canonical player-name order. Roles that
-share a House keep separate source numbers and grants. A watcher has no role
-and does not occupy a House. [Campaign authoring, local checks and setup](campaign-manifest.md)
+In a regular multiplayer room, choose another player's numbered start
+(marked `+`) to share their army and credits. This also works for both
+partners in Cooperative. Choosing the same country alone leaves two armies.
+
+The campaign picker lists installed game and mod campaigns alongside
+custom series. Choose the campaign, stage and difficulty. Without roles,
+all players control the House named by the map’s `[Basic] Player`. On stages
+with roles, the host can assign the same role to several players. They
+share the role’s House and grants. Every player keeps a separate command
+source, numbered in canonical player-name order. Empty seats and watchers
+get no command source. Clients check the stage limits, available roles and
+room capacity before building the same House bindings, rules and grants.
+[Campaign authoring, local checks and setup](campaign-manifest.md)
 
 #### Options and admission
 
@@ -1450,14 +1466,14 @@ The campaign room carries `series`, `stage`, `manifest_sha256`, `map_sha256`,
 `effective_map_digest`, `attempt`, `player_limit`, `difficulty`,
 `playing_sources` and `carry_over`. A playing row contains `player` and `role`.
 Players and watchers reconstruct from installed content. The manifest digest
-covers the exact `campaign.ini` bytes, the map digest covers the exact map
+covers the exact `campaign.ini` bytes or the mission list and routes built
+locally for an installed series. The map digest covers the exact map
 file, and the effective map digest covers the parsed map after INI includes.
 The launcher compares those proofs before admitting the start.
 
 Online, a campaign room needs a lobby that offers `campaign_rooms` (HostOptions
-`campaign` in [the lobby protocol](lobby-protocol.md)). VERA's lobby does not, so the
-game says there that online campaign rooms are unavailable. LAN remains available for
-the same installed series and matching builds.
+`campaign` in [the lobby protocol](lobby-protocol.md)). If the lobby does not advertise
+this feature, host on LAN with the same installed series and matching builds.
 
 #### Cutscenes and stage changes
 
@@ -1600,14 +1616,14 @@ App processes through the ordinary LAN service and gameplay frame boundary.
 They require isolated mutable copies of the retail game directory, each with a
 `.vera20k-lan-capture-root` containing `VERA20k isolated shell capture fixture`
 followed by a newline. Set each process's `RA2_DIR` to its own copy and keep its
-own `config.toml`.
+own `VERA.INI`.
 
 The single-process `lan-*` targets (listed in
 `src/app/diagnostics/shell_capture/movies/lan.rs`) enter Main Menu Network and the
 real BB/BC/BD handlers; declared service events stand in for the remote side:
 discovery, admission, host options, readiness, map reports and completion. They
 write LAN and MultiPlayer preferences, so give them an isolated `RA2_DIR` and a
-`[paths] settings_dir` outside it, never a player's profile. The WOL persona
+`[Paths] SettingsDir` outside it, never a player's profile. The WOL persona
 targets (`wolinfoMD.ini`) write into that settings directory only when it holds the
 same marker. The `lan-*-loading-first` targets stop at the network
 loading boundary, while `lan-host-abort-return` and `lan-guest-abort-return` go on

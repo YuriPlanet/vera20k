@@ -26,9 +26,9 @@ fn starts(scene: &HeadlessScenario) -> (i64, (u16, u16), i64) {
         .find(|id| !sim.houses()[id].is_human() && sim.houses()[id].base_center().is_some())
         .expect("a computer house");
     let within = |cell: (u16, u16), owner, cells: i32| {
-        sim.entities().iter_sorted().any(|(_, e)| {
+        sim.entities().iter_sorted().any(|(id, e)| {
             e.owner() == owner
-                && e.lifecycle.object_alive()
+                && sim.entities().is_object_alive(id)
                 && (i32::from(e.position.rx()) - i32::from(cell.0)).abs() <= cells
                 && (i32::from(e.position.ry()) - i32::from(cell.1)).abs() <= cells
         })

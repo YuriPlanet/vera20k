@@ -2,7 +2,8 @@
 //! latch set, the house clears it once ore lies in reach of a refinery or a
 //! harvester, then chooses harvesters and sends its parked ones back to the
 //! ore. Ore across water, under a tree or beyond the long scan leaves the
-//! latch set, and Original AI keeps it for good, as gamemd does.
+//! latch set, and Original AI keeps it for good, as gamemd does, unless Fix
+//! Original Gameplay Bugs is on (`no_ore_rescan::takes_no_ore_fixes`).
 
 use super::ResourceType;
 use super::no_ore_rescan::RESCAN_FRAMES;
@@ -131,7 +132,7 @@ impl Scene {
         let frame = self.sim.session.binary_frame();
         let due = frame + (RESCAN_FRAMES - (frame + index as u32) % RESCAN_FRAMES) % RESCAN_FRAMES;
         self.sim.session.set_binary_frame_for_test(due);
-        self.sim.rescan_vera_ai_no_ore(
+        self.sim.rescan_no_ore(
             &self.rules,
             Some(overlay_registry_with_land()),
             self.russians,
@@ -209,6 +210,81 @@ fn original_ai_keeps_no_ore_with_ore_in_reach() {
     assert_ne!(Some(scene.unit_choice()), scene.harv());
 }
 
+/// Fix Original Gameplay Bugs: an Original AI computer rescans as VERA AI
+/// does, so ore in reach of its refinery clears the latch and it chooses a
+/// harvester again.
+#[test]
+fn original_ai_clears_no_ore_under_fix_original_bugs() {
+    let Some(mut scene) = rescan_scene(AiProfile::Original, 40, &[], false) else {
+        return;
+    };
+    scene.rules.general.fix_original_bugs = true;
+    scene.latch();
+    scene.period();
+    assert!(scene.latched(), "no ore anywhere");
+    scene.ore(&NEAR_ORE);
+    scene.period();
+    assert!(!scene.latched(), "the rescan finds the ore");
+    assert_eq!(Some(scene.unit_choice()), scene.harv());
+}
+
+/// Which houses take the no-ore fixes, the factory miss and the rescan
+/// alike: every computer under Fix Original Gameplay Bugs, else only VERA
+/// AI's; never a human house. The rescan is due only for such a house with
+/// its latch set, alive, once every period.
+#[test]
+fn the_no_ore_fixes_follow_the_profile_and_fix_original_bugs() {
+    use super::no_ore_rescan::{rescan_due, takes_no_ore_fixes};
+    use crate::rules::rule_policy::RulePolicy;
+    use crate::sim::house_state::HouseState;
+    let policy = RulePolicy::stock_multiplayer();
+    let mut interner = crate::sim::intern::StringInterner::default();
+    let name = interner.intern("H0");
+    for fix in [false, true] {
+        let mut rules =
+            RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
+        rules.general.fix_original_bugs = fix;
+        for profile in [AiProfile::Original, AiProfile::Vera, AiProfile::Adaptive] {
+            for human in [false, true] {
+                let mut house = HouseState::new(name, 0, None, human, 0, 10);
+                house.play_ai_profile(profile, &rules, 0, 0);
+                let expected = !human && (fix || profile != AiProfile::Original);
+                let case = format!("fix {fix}, {profile:?}, human {human}");
+                assert_eq!(takes_no_ore_fixes(&house, &rules, policy), expected, "{case}");
+                assert!(!rescan_due(&house, 0, 0, &rules, policy), "{case}: no latch");
+                house.set_harvester_no_ore_for_test(true);
+                assert_eq!(rescan_due(&house, 0, 0, &rules, policy), expected, "{case}");
+                assert!(!rescan_due(&house, 0, 1, &rules, policy), "{case}: off period");
+                house.set_is_defeated_for_test(true);
+                assert!(!rescan_due(&house, 0, 0, &rules, policy), "{case}: defeated");
+            }
+        }
+    }
+}
+
+#[test]
+fn original_ai_ore_fixes_respect_campaign_player_control() {
+    use super::no_ore_rescan::{rescan_due, takes_no_ore_fixes};
+    use crate::rules::rule_policy::RulePolicy;
+    use crate::sim::house_state::HouseState;
+
+    let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
+    rules.general.fix_original_bugs = true;
+    let mut interner = crate::sim::intern::StringInterner::default();
+    let mut house = HouseState::new(interner.intern("H0"), 0, None, false, 0, 10);
+    house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
+    house.set_player_control_for_test(true);
+    house.set_harvester_no_ore_for_test(true);
+
+    let campaign = RulePolicy::stock_campaign();
+    let multiplayer = RulePolicy::stock_multiplayer();
+    assert!(!takes_no_ore_fixes(&house, &rules, campaign));
+    assert!(!rescan_due(&house, 0, 0, &rules, campaign));
+    assert!(rescan_due(&house, 0, 0, &rules, multiplayer));
+    house.set_player_control_for_test(false);
+    assert!(rescan_due(&house, 0, 0, &rules, campaign));
+}
+
 /// Ore across water lies in another zone: the latch holds. Ore on the
 /// refinery's side clears it.
 #[test]
@@ -278,9 +354,8 @@ fn vera_ai_parked_harvester_goes_back_to_the_ore_after_the_rescan() {
             .sim
             .substrate
             .entities
-            .get(miner)
+            .mission(miner)
             .unwrap()
-            .mission
             .current(),
         guard
     );

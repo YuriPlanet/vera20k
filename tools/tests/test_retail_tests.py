@@ -16,7 +16,7 @@ class RetailTestsTests(unittest.TestCase):
     def test_ignore_reasons_select_only_what_the_retail_install_satisfies(self):
         for reason, expected in {
             'slow; run when changing what it covers': 'run',
-            'requires a retail RA2/YR install (RA2_DIR or config.toml)': 'run',
+            'requires a retail RA2/YR install (RA2_DIR or VERA.INI)': 'run',
             'physical stock audio device/IDX/BAG; real gameplay sample preparation, '
             'not audible/native timing parity': 'run',
             'requires retail assets and GPU; original MTNK health strip A/Z and Display replay': 'gpu',
@@ -44,7 +44,7 @@ class RetailTestsTests(unittest.TestCase):
     def test_a_failed_or_silent_selected_test_fails_the_run(self):
         inventory = {name: [('src/a.rs', reason)] for name, reason in {
             'passes': 'slow; run when changing what it covers',
-            'fails': 'requires a retail RA2/YR install (RA2_DIR or config.toml)',
+            'fails': 'requires a retail RA2/YR install (RA2_DIR or VERA.INI)',
             'silent': 'requires RA2_DIR with installed retail RA2/YR assets',
             'draws': 'requires retail assets and GPU',
         }.items()}
@@ -74,7 +74,7 @@ class RetailTestsTests(unittest.TestCase):
             'skips': retail_tests.CI_REASON,
             'fails': retail_tests.CI_REASON,
             'slow': 'slow; run when changing what it covers',
-            'retail': 'requires a retail RA2/YR install (RA2_DIR or config.toml)',
+            'retail': 'requires a retail RA2/YR install (RA2_DIR or VERA.INI)',
         }.items()}
         artifacts = ['not a message\n', *(json.dumps({
             'reason': 'compiler-artifact', 'executable': f'/target/{name}-1', 'profile': {'test': True},

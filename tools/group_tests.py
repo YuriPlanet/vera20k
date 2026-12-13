@@ -23,6 +23,7 @@ from functools import cached_property
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tomllib
 
@@ -36,10 +37,12 @@ SHARED_MARK = '// shared by test groups'
 _ATTRIBUTE = re.compile(r'#\[cfg\(')
 _MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
 _TOP_MOD = re.compile(r'^(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]', re.M)
-_MOD_DECL_IN_ROOT = re.compile(
-    r'((?:^[ \t]*#\[[^\]]*\][ \t]*\n)*)[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])',
-    re.M,
-)
+_ATTR_LINE = r'^[ \t]*#\[[^\]]*\][ \t]*\n'
+_MOD_ITEM = r'[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*'
+_MOD_HEAD = f'((?:{_ATTR_LINE})*){_MOD_ITEM}'
+_MOD_DECL_IN_ROOT = re.compile(_MOD_HEAD + r'([;{])', re.M)
+_ATTRIBUTED_MOD = re.compile(f'((?:{_ATTR_LINE})+){_MOD_ITEM};', re.M)
+_SCOPE_TOKEN = re.compile(r'//[^\n]*|"(?:[^"\\]|\\[\s\S])*(?:"|\Z)|' + _MOD_HEAD + r'\{|[{}]', re.M)
 _PATH_STRING = re.compile(r'\bpath\s*=\s*"([^"]+)"')
 _GROUP_TERM = re.compile(r'tests_\w+|any\(\s*tests_\w+(?:\s*,\s*tests_\w+)*\s*,?\s*\)')
 # rustfmt's defaults: max_width and attr_fn_like_width.
@@ -65,6 +68,7 @@ class Crate:
     package: str
     prefixes: tuple[tuple[str, str], ...]  # (module path prefix, group), longest first
     features: frozenset[str]
+    includes: dict[str, set[str]]  # test groups enabled by another group feature
     root: Path
     manifest: str      # relative to the checkout
     crate_root: str    # the library's root file, relative to the checkout
@@ -95,6 +99,14 @@ class Crate:
     def groups(self) -> list[str]:
         return sorted({group for _, group in self.prefixes})
 
+    def required_groups(self, groups: set[str]) -> list[str]:
+        """Cargo already enables subgroup features with their parent."""
+        needed = set(groups)
+        for group in sorted(groups):
+            if group in needed:
+                needed.difference_update(self.includes.get(group, set()) - {group})
+        return sorted(needed)
+
     def group_of(self, module_path: str) -> str | None:
         """The group owning a module path: its longest listed prefix (plain text)."""
         return next((group for prefix, group in self.prefixes if module_path.startswith(prefix)), None)
@@ -105,6 +117,12 @@ class Crate:
         Empty when the filter names no group: libtest matches a filter anywhere
         in a test's path, so one counts only when it starts with a listed prefix.
         """
+        # Prefixes inside a module may be partial (sim::a), but the crate's
+        # first segment must be complete. A bare simulation_* test can live
+        # anywhere, including outside the group whose prefix is "sim".
+        first, separator, _ = text.partition('::')
+        if not separator or not any(prefix.partition('::')[0] == first for prefix, _ in self.prefixes):
+            return []
         own = self.group_of(text)
         if own is None:
             return []
@@ -131,44 +149,32 @@ def manifests(root: Path) -> dict[str, tuple[str, str, dict]]:
     return found
 
 
-def _enclosing_inline_mods_with_paths(text: str, offset: int) -> list[tuple[str, str | None]]:
-    """(name, explicit_path) of open inline `mod <name> {` blocks containing OFFSET."""
-    stack: list[tuple[int, str, str | None]] = []
-    depth = 0
-    pos = 0
-    mod_open = re.compile(r'((?:^[ \t]*#\[[^\]]*\][ \t]*\n)*)[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{', re.M)
-    while pos < offset:
-        ch = text[pos]
-        if ch == '/' and pos + 1 < offset and text[pos + 1] == '/':
-            nl = text.find('\n', pos)
-            pos = offset if nl < 0 else nl + 1
-            continue
-        if ch == '"':
-            pos += 1
-            while pos < offset and text[pos] != '"':
-                pos += 2 if text[pos] == '\\' else 1
-            pos += 1
-            continue
-        match = mod_open.match(text, pos)
-        if match and match.end() <= offset:
-            depth += 1
-            paths = _PATH_STRING.findall(match.group(1))
-            stack.append((depth, match.group(2), paths[-1] if paths else None))
-            pos = match.end()
-            continue
-        if ch == '{':
-            depth += 1
-        elif ch == '}':
-            if stack and stack[-1][0] == depth:
-                stack.pop()
-            depth = max(0, depth - 1)
-        pos += 1
-    return [(name, explicit) for _, name, explicit in stack]
+class InlineModules:
+    """Track enclosing modules in a single pass over a crate root, in source order."""
 
+    def __init__(self, text: str):
+        self.tokens = _SCOPE_TOKEN.finditer(text)
+        self.token = next(self.tokens, None)
+        self.stack: list[tuple[int, str, str | None]] = []
+        self.depth = self.offset = 0
 
-def _enclosing_inline_mods(text: str, offset: int) -> list[str]:
-    """Names of open inline `mod <name> {` blocks containing byte/char OFFSET."""
-    return [name for name, _ in _enclosing_inline_mods_with_paths(text, offset)]
+    def at(self, offset: int) -> list[tuple[str, str | None]]:
+        if offset < self.offset:
+            raise ValueError('Module offsets must be in source order')
+        self.offset = offset
+        while (token := self.token) is not None and token.end() <= offset:
+            if token[2]:
+                self.depth += 1
+                paths = _PATH_STRING.findall(token[1])
+                self.stack.append((self.depth, token[2], paths[-1] if paths else None))
+            elif token[0] == '{':
+                self.depth += 1
+            elif token[0] == '}':
+                if self.stack and self.stack[-1][0] == self.depth:
+                    self.stack.pop()
+                self.depth = max(0, self.depth - 1)
+            self.token = next(self.tokens, None)
+        return [(name, path) for _, name, path in self.stack]
 
 
 def _inline_base_dir(root_dir: Path, enclosing: list[tuple[str, str | None]]) -> Path:
@@ -191,11 +197,12 @@ def _root_ownership(root: Path, crate_root: str, text: str) -> tuple[frozenset[s
         except ValueError:
             return None
 
+    scope = InlineModules(text)
     for match in _MOD_DECL_IN_ROOT.finditer(text):
         attrs, name, kind = match.group(1), match.group(2), match.group(3)
         if kind != ';':
             continue
-        enclosing = _enclosing_inline_mods_with_paths(text, match.start(2))
+        enclosing = scope.at(match.start(2))
         base_dir = _inline_base_dir(root_dir, enclosing)
         paths = _PATH_STRING.findall(attrs)
         if paths:
@@ -233,14 +240,11 @@ def _root_ownership(root: Path, crate_root: str, text: str) -> tuple[frozenset[s
         if not file_path.is_file():
             continue
         file_text = file_path.read_text(encoding='utf-8')
-        if not _PATH_STRING.search(file_text):
+        if 'path' not in file_text or '#[' not in file_text:
             continue
         parent_dir = Path(rel_file).parent
-        for match in _MOD_DECL_IN_ROOT.finditer(file_text):
-            attrs, kind = match.group(1), match.group(3)
-            if kind != ';':
-                continue
-            for rel_target in _PATH_STRING.findall(attrs):
+        for match in _ATTRIBUTED_MOD.finditer(file_text):
+            for rel_target in _PATH_STRING.findall(match[1]):
                 rel_posix = norm_rel(root / parent_dir / rel_target)
                 if rel_posix and rel_posix not in seen:
                     seen.add(rel_posix)
@@ -291,6 +295,8 @@ def load(root: Path) -> dict[str, Crate]:
         build = data['package'].get('build', 'build.rs' if (root / member / 'build.rs').is_file() else '')
         crates[package] = Crate(
             package=package, prefixes=tuple(prefixes), features=frozenset(data.get('features', {})),
+            includes={group: {item.removeprefix('tests-') for item in data.get('features', {}).get(feature(group), [])
+                              if item.startswith('tests-')} for group in table},
             root=root, manifest=manifest, crate_root=crate_root,
             build_script=os.path.normpath(member / build).replace(os.sep, '/') if build else '',
             library=data.get('lib', {}).get('name', package.replace('-', '_')),
@@ -319,6 +325,64 @@ def module_path(relative: Path) -> str:
     if parts and parts[-1] == 'mod':
         parts.pop()
     return '::'.join(parts)
+
+
+def _matching_sources(root: Path, text: str) -> list[Path]:
+    result = subprocess.run(
+        ['git', '-C', str(root), 'grep', '-z', '-l', '-F', '--untracked', '--exclude-standard',
+         '--no-textconv', '-e', text, '--', '*.rs'], capture_output=True)
+    if result.returncode not in (0, 1) or result.stderr:
+        raise ValueError('incomplete test name lookup')
+    return [Path(os.fsdecode(path)) for path in result.stdout.split(b'\0') if path]
+
+
+def unique_test_group(crate: Crate, name: str) -> str | None:
+    """Infer a group for a single directly declared test in the working tree.
+
+    Libtest matches substrings anywhere, including in module names. Require
+    a single occurrence even counting comments, other crates and untracked
+    Rust files. Never trust a previous binary's list after an edit.
+    """
+    if not re.fullmatch(r'[a-zA-Z_]\w*', name, re.ASCII):
+        return None
+    try:
+        sources = _matching_sources(crate.root, name)
+        if len(sources) != 1 or sources[0].parts[:1] != ('src',):
+            return None
+        relative, = sources
+        path = crate.root / relative
+        text = path.read_text(encoding='utf-8')
+        test = re.search(rf'(?m)^\s*#\[test\]\s*(?:#\[ignore[^\n]*\]\s*)?fn\s+{name}\s*\(\s*\)', text)
+        if text.count(name) != 1 or not test:
+            return None
+
+        # A #[path] module can live in another group's directory. Follow the
+        # declaring cfg instead of guessing its ownership from the file name.
+        if path.name != 'mod.rs':
+            declarations = []
+            for source in _matching_sources(crate.root, path.name):
+                parent = crate.root / source
+                body = parent.read_text(encoding='utf-8')
+                for attr in _PATH_STRING.finditer(body):
+                    if (attr[1].endswith(path.name)
+                            and (parent.parent / attr[1]).resolve() == path.resolve()):
+                        declarations.append(body[:attr.start()])
+            if len(declarations) > 1:
+                return None
+            if declarations:
+                guard = re.search(r'#\[cfg\(all\(\s*test,\s*(?:any\(\s*)?(tests_\w+)[^\]]*\)\]\s*#\[\s*$',
+                                  declarations[0])
+                # An unguarded #[path] may be nested inside a differently
+                # gated parent. The physical filename cannot prove its group.
+                if not guard:
+                    return None
+                return next((g for g in crate.groups if cfg_name(g) == guard[1]), None)
+
+        # Conventional module paths, or shared helpers with individually
+        # gated tests. An inferred run with no match retries the full crate.
+        return crate.group_of(module_path(relative))
+    except (OSError, ValueError):
+        return None
 
 
 def _split(arguments: str) -> list[str]:
@@ -401,6 +465,7 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
                 continue
             package, base = crate.package, module_path(relative)
         text = path.read_bytes().decode('utf-8')
+        scope = InlineModules(text) if is_root else None
         for match in _ATTRIBUTE.finditer(text):
             start = match.start()
             indent = text[text.rfind('\n', 0, start) + 1:start]
@@ -425,7 +490,7 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
             name = _MOD.match(text, position)
             if not name:
                 continue
-            mod_base = '::'.join(_enclosing_inline_mods(text, start)) if is_root else base
+            mod_base = '::'.join(name for name, _ in scope.at(start)) if scope else base
             found.append(TestMod(path, start, end, text.count('\n', 0, start) + 1, indent, terms,
                                  SHARED_MARK in trailer,
                                  f'{mod_base}::{name.group(1)}' if mod_base else name.group(1), package))

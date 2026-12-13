@@ -122,9 +122,10 @@ impl Simulation {
         owner: u64,
         victim: u64,
     ) -> bool {
-        let facing = substrate.entities.get(victim).map_or(0, |entity| {
-            entity.body_facing_current(session.binary_frame())
-        });
+        let facing = substrate
+            .entities
+            .body_facing_current(victim, session.binary_frame())
+            .unwrap_or(0);
         let Some(state) = substrate
             .entities
             .get_mut(owner)
@@ -564,15 +565,14 @@ fn grapple_wakes(
     // Phobos 0x629FA3 keeps the victim (`pThis` saved at 0x629E9B) and reads
     // `Wake_Grapple`, else `[General] Wake.Grapple`, else its `Wake`, else
     // `[General] Wake`.
+    let (victim_slot, victim_entity) = substrate.entities.get_in_hot_slot(victim).unwrap();
     let wake_name = interner
-        .object_type(substrate.entities.get(victim).unwrap().type_ref(), rules)
+        .object_type(victim_entity.type_ref(), rules)
         .map(|object| object.grapple_wake_name(rules).to_owned())
         .unwrap_or_else(|| rules.general.wake.name.clone());
     let facing = substrate
         .entities
-        .get(victim)
-        .unwrap()
-        .body_facing_current(session.binary_frame());
+        .body_facing_current_at(victim_slot, session.binary_frame());
     for _ in 0..3 {
         let offset = [
             rng.next_range_i32_inclusive(-180, 180),
@@ -639,9 +639,8 @@ fn grapple_splashes(
 ) {
     let facing = substrate
         .entities
-        .get(victim)
-        .unwrap()
-        .body_facing_current(session.binary_frame());
+        .body_facing_current(victim, session.binary_frame())
+        .unwrap();
     for index in 0..3 {
         let lateral = if rng.next_range_i32_inclusive(0, 1) == 0 {
             64
@@ -758,16 +757,17 @@ fn grapple_cull_admitted(
     warhead: &crate::rules::warhead_type::WarheadType,
     rules: &RuleSet,
 ) -> bool {
-    let Some(target) = entities.get(victim) else {
+    let Some((target, target_core)) = entities.get_with_core(victim) else {
         return false;
     };
+    let target_health = target_core.health();
     let Some(kind) = interner.object_type(target.type_ref(), rules) else {
         return false;
     };
     // Ares ParasiteClass_UpdateSquiddy_Culling (10053AC0, hook 0x629BC0)
     // replaces the red/elite-at-yellow test with CanCull 10052590.
     let admitted = if rules.ares() {
-        let (health, strength) = (target.health, kind.strength);
+        let (health, strength) = (target_health, kind.strength);
         let Some(veterancy) = entities.get(owner).map(|source| source.veterancy.raw()) else {
             return false;
         };
@@ -782,7 +782,7 @@ fn grapple_cull_admitted(
         )
     } else {
         match crate::sim::combat::health_category(
-            target.health.current(),
+            target_health.current(),
             kind.strength,
             rules.general.condition_red,
             rules.general.condition_yellow,

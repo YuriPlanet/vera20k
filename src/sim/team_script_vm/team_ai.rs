@@ -36,7 +36,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::in_range::techno_can_fire_at_target;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntityStore, HotStatus};
 use crate::sim::ext_modules::module_claims;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::world::house_threat_at_cell;
@@ -80,20 +80,26 @@ mod cadence_tests;
 /// The team code's live-member test (`0x006EF9E0`, inlined throughout):
 /// active (`+0x90`), with Health (`+0x6C`), out of limbo (`+0x81`;
 /// the shared ScenarioInit/placement scope admits limbo members).
-pub(super) fn member_is_live(entity: &GameEntity, placement_scope_active: bool) -> bool {
-    entity.lifecycle.object_alive()
-        && entity.health.current() != 0
-        && (placement_scope_active || !entity.lifecycle.in_limbo())
+pub(super) fn member_is_live(
+    status: HotStatus,
+    health: crate::sim::combat::Health,
+    placement_scope_active: bool,
+) -> bool {
+    status.is_object_alive()
+        && health.current() != 0
+        && (placement_scope_active || !status.in_limbo())
 }
 
-/// A live member that has joined up (`+0x689`) or is an aircraft, which
+/// A live member that has joined up or is an aircraft, which
 /// team code treats as joined wherever it is.
 pub(super) fn member_is_live_joined(
     entity: &GameEntity,
+    status: HotStatus,
+    health: crate::sim::combat::Health,
     initiated: bool,
     placement_scope_active: bool,
 ) -> bool {
-    member_is_live(entity, placement_scope_active)
+    member_is_live(status, health, placement_scope_active)
         && (initiated || entity.category() == EntityCategory::Aircraft)
 }
 
@@ -113,13 +119,16 @@ pub(super) struct CenterSample {
 /// member (or aircraft) in the playfield (`+0x3D5`) counts.
 pub(super) fn center_sample(
     entity: &GameEntity,
+    status: HotStatus,
+    health: crate::sim::combat::Health,
     initiated: bool,
     doubled: bool,
     naval_transport: bool,
     placement_scope_active: bool,
 ) -> Option<CenterSample> {
-    (member_is_live_joined(entity, initiated, placement_scope_active) && entity.in_playfield())
-        .then(|| CenterSample {
+    (member_is_live_joined(entity, status, health, initiated, placement_scope_active)
+        && status.in_playfield())
+    .then(|| CenterSample {
             id: entity.stable_id(),
             xy: crate::sim::movement::ground_pose::position_world_xy(&entity.position),
             doubled,
@@ -187,11 +196,12 @@ fn first_weapon_armed(interner: &StringInterner, entity: &GameEntity, rules: &Ru
 /// asks first, and keeps what it has read of the member and the team when
 /// the step would change nothing.
 pub(super) fn member_awaits_join_up(
-    entity: &GameEntity,
+    status: HotStatus,
+    health: crate::sim::combat::Health,
     initiated: bool,
     placement_scope_active: bool,
 ) -> bool {
-    member_is_live(entity, placement_scope_active) && !initiated
+    member_is_live(status, health, placement_scope_active) && !initiated
 }
 
 impl TeamScriptState {
@@ -244,6 +254,7 @@ pub(crate) trait SimTeamAi {
 
     fn team_ai(
         &mut self,
+        at: usize,
         team_id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
@@ -343,27 +354,25 @@ impl SimTeamAi for Simulation {
             .session()
             .rule_policy()
             .unfilled_team_timeout(rules.general.dissolve_unfilled_team_delay);
-        let teams: Vec<u64> = self.team_script_vm().vm().teams.keys().copied().collect();
         let dummy = self.effective_shared_cell_dummy();
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
-        if self.target_scans_batched() {
-            let leaders = due_patrol_leaders(
-                self.object_placement_scope_depth(),
-                self.entities(),
-                self.interner(),
-                self.team_script_vm().vm(),
-                self.target_scans_batched(),
-                self.session().binary_frame(),
-                patrol_period,
-                rules,
-            );
-            self.answer_team_patrol_scans(&leaders, rules, registry);
-        }
-        let mut prep =
-            super::parallel_team::prepare_team_pass(&self.team_prep_view(rules, &dummy), &teams);
-        for (at, &team_id) in teams.iter().enumerate() {
+        let mut prep = self.plan_team_patrols(rules, registry, |world, reads| {
+            super::parallel_team::prepare_live_teams(&world.team_prep_view(rules, &dummy), reads)
+        });
+        self.team_script_vm_mut().vm_mut().teams.watch_turns();
+        let mut first = 0;
+        while let Some(at) = prep.next(first, self.team_script_vm().vm()) {
+            first = at + 1;
+            let Some(team_id) = prep.team_at(at) else {
+                continue;
+            };
+            // A stable team which is waiting takes no world access at all.
+            let answer = prep.turn(at, self.team_script_vm().vm());
+            if answer == Some(false) && !crate::sim::live_read_check_enabled() {
+                continue;
+            }
             let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
                 continue;
             };
@@ -381,7 +390,7 @@ impl SimTeamAi for Simulation {
             };
             // The answer the precompute's walk found, while the team is as
             // it was then.
-            let runs = match prep.turn(at, self.team_script_vm().vm()) {
+            let runs = match answer {
                 Some(runs) => {
                     debug_assert!(
                         !crate::sim::live_read_check_enabled() || runs == runs_now(),
@@ -393,6 +402,7 @@ impl SimTeamAi for Simulation {
             };
             if runs {
                 self.team_ai(
+                    at,
                     team_id,
                     rules,
                     registry,
@@ -403,6 +413,7 @@ impl SimTeamAi for Simulation {
                 );
             }
         }
+        self.team_script_vm_mut().vm_mut().teams.finish_turns();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
     }
 
@@ -442,6 +453,7 @@ impl SimTeamAi for Simulation {
     /// `TeamClass::AI @ 0x006E9140` up to its action dispatch.
     fn team_ai(
         &mut self,
+        at: usize,
         team_id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
@@ -454,19 +466,32 @@ impl SimTeamAi for Simulation {
         // VERA: the teams of a house whose `Forces` a Wasm module claimed
         // stand as they are until the claim goes (RFC 0001 6i,
         // `sim::ext_modules::claims`).
-        if let Some(team) = self.team_script_vm().vm().teams.get(&team_id)
-            && module_claims(
-                self.houses(),
-                self.ext_modules(),
-                team.owner,
-                vera20k_wasm_ext_abi::DOMAIN_FORCES,
-            )
-        {
-            return;
-        }
         let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
             return;
         };
+        if module_claims(
+            self.houses(),
+            self.ext_modules(),
+            team.owner,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
+        ) {
+            return;
+        }
+        if let Some(plan) = prep.continuing_patrol(
+            at,
+            team_id,
+            self.team_script_vm().vm(),
+            self.entities(),
+            self.occupancy(),
+            self.raw_cell_occupation(),
+        ) {
+            self.team_script_vm_mut().vm_mut().teams.publish_center(
+                team_id,
+                plan.zone,
+                plan.closest,
+            );
+            return;
+        }
         // `0x006E9149..0x006E9174`: a suspended team waits out its timer.
         if team.waits_out_suspension(current_frame) {
             return;
@@ -534,7 +559,8 @@ impl SimTeamAi for Simulation {
         if team.reforming || team.formed || team.zone.is_none() || team.closest_member.is_none() {
             let is_action_10 = team.current_action(self.team_script_vm().vm()) == 10;
             if center_eligible
-                && let Some((zone, closest)) = prep.take_precomputed_center(
+                && let Some(plan) = prep.take_precomputed_center(
+                    at,
                     team_id,
                     is_action_10,
                     self.team_script_vm().vm(),
@@ -543,9 +569,13 @@ impl SimTeamAi for Simulation {
                     self.raw_cell_occupation(),
                 )
             {
-                if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
-                    team.zone = zone;
-                    team.closest_member = closest;
+                self.team_script_vm_mut().vm_mut().teams.publish_center(
+                    team_id,
+                    plan.zone,
+                    plan.closest,
+                );
+                if plan.patrol_continues {
+                    return;
                 }
             } else {
                 self.team_calc_center(team_id, rules);
@@ -564,18 +594,17 @@ impl SimTeamAi for Simulation {
             let was_leaving_map = team.leaving_map;
             // TeamClass::AI @0x006E9140, retail gamemd.exe:6E92D0..6E9320
             // raises23 while the empty Team still exists for HasOccurred23.
-            if was_leaving_map {
-                self.raise_team_left_map_tags(
+            let tag_effects = was_leaving_map
+                && self.raise_team_left_map_tags(
                     TeamTagOrder::Forward,
                     rules,
                     registry,
                     frame_effects,
                 );
-            }
             self.destroy_team(team_id, rules);
             let had_follow_ups = self.has_call_follow_ups();
             self.apply_call_follow_ups(rules, frame_effects);
-            if !was_empty || was_leaving_map || had_follow_ups {
+            if !was_empty || tag_effects || had_follow_ups {
                 prep.invalidate();
             }
             return;
@@ -693,20 +722,19 @@ impl SimTeamAi for Simulation {
             team.zone = None;
             if team.has_been_full {
                 let was_leaving_map = team.leaving_map;
-                if was_leaving_map {
-                    //6EA49F..6EA4D2 raises23 while this empty Team still
-                    //exists. Callbacks can destroy Teams or create new Tags.
-                    self.raise_team_left_map_tags(
+                // Broadcast before destruction. Listeners can change the
+                // world even when the departing team has no members.
+                let tag_effects = was_leaving_map
+                    && self.raise_team_left_map_tags(
                         TeamTagOrder::Reverse,
                         rules,
                         registry,
                         frame_effects,
                     );
-                }
                 self.destroy_team(team_id, rules);
                 let had_follow_ups = self.has_call_follow_ups();
                 self.apply_call_follow_ups(rules, frame_effects);
-                return if !was_leaving_map && !had_follow_ups {
+                return if !tag_effects && !had_follow_ups {
                     TeamRecalcOutcome::DestroyedCleanEmpty
                 } else {
                     TeamRecalcOutcome::DestroyedWithEffects
@@ -765,26 +793,30 @@ impl SimTeamAi for Simulation {
             else {
                 break;
             };
-            let Some(entity) = self.entities().get(member) else {
-                continue;
-            };
-            if !entity.lifecycle.object_alive() {
+            if !self.entities().is_object_alive(member) {
                 continue;
             }
             self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, core, mission)) = self.entities().get_with_core_and_mission(member)
+            else {
                 continue;
             };
             let initiated =
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member);
-            if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
+            if !member_is_live_joined(
+                entity,
+                core.status(),
+                core.health(),
+                initiated,
+                self.object_placement_scope_active(),
+            ) {
                 continue;
             }
             let stray = team_stray(self.team_script_vm().vm(), team_id, rules);
-            let mission = entity.mission.effective().known();
-            let area_guarding_target =
-                mission == Some(MissionType::AreaGuard) && entity.attack_target.target().is_some();
+            let mission = mission.effective().known();
+            let area_guarding_target = mission == Some(MissionType::AreaGuard)
+                && core.attack_target().target().is_some();
             if team_member_distance(
                 self.entities(),
                 self.voxel_anims(),
@@ -870,10 +902,11 @@ impl SimTeamAi for Simulation {
         if let Some(house) = self.houses().get(&owner) {
             // 6EA173 iterates the retained House Building array, in order.
             for &building_id in house.base_projection().buildings() {
-                let Some(building) = self.entities().get(building_id) else {
+                let Some((building, building_status)) = self.entities().get_with_status(building_id)
+                else {
                     continue;
                 };
-                if building.lifecycle.in_limbo() {
+                if building_status.in_limbo() {
                     continue;
                 }
                 let Some(object) = self.object_type(building.type_ref(), rules) else {
@@ -984,13 +1017,18 @@ impl SimTeamAi for Simulation {
         rules: &RuleSet,
     ) -> bool {
         use crate::sim::mission::MissionType;
-        let Some(entity) = self.entities().get(member) else {
+        let Some((entity, core)) = self.entities().get_with_core(member) else {
             return false;
         };
         let vm = self.team_script_vm().vm();
         let team = vm.teams.get(&team_id);
         let initiated = team.is_some_and(|team| team.member_initiated(position, member));
-        if !member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
+        if !member_awaits_join_up(
+            core.status(),
+            core.health(),
+            initiated,
+            self.object_placement_scope_active(),
+        ) {
             return false;
         }
         let zone = team.and_then(|team| team.zone);
@@ -1140,31 +1178,43 @@ pub fn due_patrol_leaders(
     patrol_period: i32,
     rules: &RuleSet,
 ) -> Vec<u64> {
-    let frame = binary_frame as i32;
-    let vm = teams;
-    vm.teams
+    teams
+        .teams
         .iter()
-        .filter(|&(&id, team)| {
-            team.formed
-                && !team.reforming
-                && !team.under_strength
-                && !team.waits_out_suspension(frame)
-                && !team.advance_pending
-                // The frame test first: it is due for few teams.
-                && patrol_scan_due(patrol_period, scans_batched, binary_frame, id) == Some(true)
-                && team.current_action(vm) == 16
-        })
-        .filter_map(|(&id, _)| {
-            team_leader(
-                object_placement_scope_depth,
-                entities,
-                interner,
-                teams,
-                id,
-                rules,
-            )
+        .filter_map(|(&id, team)| {
+            patrol_leader_due(team, teams, scans_batched, binary_frame, patrol_period, id)
+                .then(|| {
+                    team_leader(
+                        object_placement_scope_depth,
+                        entities,
+                        interner,
+                        teams,
+                        id,
+                        rules,
+                    )
+                })
+                .flatten()
         })
         .collect()
+}
+
+/// This test uses the team at the beginning of the pass. It also runs
+/// before the script owner, suspension and recruitment gates on a worker.
+pub(super) fn patrol_leader_due(
+    team: &TeamScriptState,
+    teams: &super::TeamScriptVm,
+    scans_batched: bool,
+    binary_frame: u32,
+    patrol_period: i32,
+    id: u64,
+) -> bool {
+    team.formed
+        && !team.reforming
+        && !team.under_strength
+        && !team.waits_out_suspension(binary_frame as i32)
+        && !team.advance_pending
+        && patrol_scan_due(patrol_period, scans_batched, binary_frame, id) == Some(true)
+        && team.current_action(teams) == 16
 }
 
 /// Outcome of [`Simulation::team_recalc`], distinguishing an empty-team
@@ -1263,12 +1313,14 @@ pub(super) fn compute_team_center_readonly(
         )
     });
     let samples = team.members.iter().filter_map(|member| {
-        let entity = entities.get(member.id)?;
+        let (entity, core) = entities.get_with_core(member.id)?;
         let naval_transport = interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.passengers > 0 && object.naval);
         center_sample(
             entity,
+            core.status(),
+            core.health(),
             member.initiated,
             guard_slower && guard_slower_weight(interner, type_tech_levels, entity, rules),
             naval_transport,
@@ -1636,7 +1688,7 @@ fn ares_team_retaliate(
             return;
         }
     }
-    let Some(attacker_entity) = entities.get(attacker) else {
+    let Some((attacker_entity, attacker_status)) = entities.get_with_status(attacker) else {
         return;
     };
     if attacker_entity.category() == EntityCategory::Aircraft
@@ -1647,7 +1699,7 @@ fn ares_team_retaliate(
             attacker_entity.owner(),
         )
         || (attacker_entity.category().is_foot()
-            && (attacker_entity.lifecycle.in_limbo()
+            && (attacker_status.in_limbo()
                 || interner
                     .object_type(attacker_entity.type_ref(), rules)
                     .is_some_and(|object| object.considered_aircraft)))

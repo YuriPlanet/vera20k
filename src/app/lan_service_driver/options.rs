@@ -31,8 +31,11 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         }
         service.build_version().to_owned()
     };
-    let campaign =
-        campaign_room::publication(state.config.game_config(), &state.match_state.session)?;
+    let campaign = campaign_room::publication(
+        state.config.game_config(),
+        &state.process_assets,
+        &state.match_state.session,
+    )?;
     if let Some(room) = &campaign {
         campaign_room::verify_current(state.config.game_config(), &state.process_assets, room)?;
     }

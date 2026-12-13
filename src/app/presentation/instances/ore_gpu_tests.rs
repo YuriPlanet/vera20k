@@ -1085,7 +1085,8 @@ fn retail_ore_harvest_publication_matches_original_cell_raster() {
         entries.remove_cells(&output.overlay_removals);
         entries.upsert_occupied(output.overlay_updates);
     }
-    let last = scene.sim().entities().get(miner).unwrap();
+    let (last, last_hot) = scene.sim().entities().get_with_hot(miner).unwrap();
+    let last_mission = last_hot.mission();
     assert!(
         seen.contains("density_4")
             && seen.contains("density_1")
@@ -1094,12 +1095,12 @@ fn retail_ore_harvest_publication_matches_original_cell_raster() {
         "native-backed states {seen:?}; tick {} nativeframe {} current {:?} queued {:?} pos ({},{}) nav {:?} miner {:?} cargo {}",
         scene.sim().session().tick(),
         scene.sim().session().binary_frame(),
-        last.mission.current(),
-        last.mission.queued(),
+        last_mission.current(),
+        last_mission.queued(),
         last.position.rx(),
         last.position.ry(),
         last.navigation.nav_com(),
-        last.miner_state(scene.sim().miner_of(last)),
+        last.miner_state(scene.sim().miner_of(last), last_mission),
         scene.sim().miner_of(last).unwrap().cargo().len()
     );
 }

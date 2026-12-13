@@ -140,7 +140,7 @@ impl NetworkAiOptions {
     /// writes them.
     pub fn of(ai: &crate::skirmish_launch::SkirmishAiSlot) -> Self {
         Self {
-            difficulty: ai.difficulty.as_i32(),
+            difficulty: ai.difficulty.seat_code(),
             country: ai.country_shell_value(),
             color: ai.color_shell_value(),
             start: ai.start_position.shell_value(),

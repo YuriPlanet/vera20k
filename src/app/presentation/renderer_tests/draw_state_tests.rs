@@ -24,6 +24,7 @@ fn entity() -> GameEntity {
         1,
         true,
     )
+    .0
 }
 
 /// The record of `entity`, an enemy's, captured for a local player whose

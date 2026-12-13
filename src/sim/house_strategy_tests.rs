@@ -99,7 +99,7 @@ fn spawn(
 ) -> u64 {
     let id = sim.next_stable_object_id();
     let type_ref = sim.interner.intern(type_id);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let entity = GameEntity::new_at_frame_zero_for_test(
         id,
         10,
         10,
@@ -113,9 +113,10 @@ fn spawn(
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(entity);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, id + 1);
     id
 }
@@ -131,16 +132,17 @@ fn spawn_building(
     let id = spawn(sim, owner, type_id, EntityCategory::Structure, health);
     sim.substrate
         .entities
-        .get_mut(id)
+        .status_mut_for_test(id)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(limbo);
     append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     id
 }
 
 fn selling(sim: &Simulation, id: u64) -> bool {
-    sim.substrate.entities.get(id).unwrap().building_down()
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    entity.building_down(hot.mission())
 }
 
 /// A computer house past the attack-suppression window, with one live
@@ -271,6 +273,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         rules.ares_form(),
         None,
         false,
+        None,
     );
     assert_eq!(
         custom.houses[&custom_owner].enemy_house(),
@@ -290,6 +293,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         rules.ares_form(),
         None,
         false,
+        None,
     );
     assert_eq!(sim.houses[&owner].enemy_house(), None);
 
@@ -311,6 +315,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         rules.ares_form(),
         None,
         false,
+        None,
     );
     assert_eq!(restored.houses[&owner].enemy_house(), Some(names[1]));
 }
@@ -862,6 +867,7 @@ fn ra2_enemy_search_matches_native_execution() {
             false,
             None,
             true,
+            None,
         );
         let native = row["enemy"].as_i64().map(|index| names[index as usize]);
         assert_eq!(sim.houses[&owner].enemy_house(), native, "{}", row["name"]);
@@ -885,6 +891,7 @@ fn ra2_enemy_search_matches_native_execution() {
             false,
             Some(RA2_NEAREST),
             true,
+            None,
         );
         assert_eq!(
             option[&owner].enemy_house(),
@@ -933,6 +940,7 @@ fn ra2_enemy_search_passes_allies_with_lobby_teams() {
             false,
             None,
             true,
+            None,
         );
         let house = &sim.houses[&owner];
         if teams {
@@ -973,6 +981,7 @@ fn ra2_nearest_enemy_falls_back_to_the_modes_search_when_all_are_allies() {
             false,
             Some(RA2_NEAREST),
             true,
+            None,
         );
         let house = &sim.houses[&owner];
         assert_eq!(house.enemy_house(), None);
@@ -1061,6 +1070,7 @@ fn ai_nearest_enemy_distances_match_the_intended_native_search() {
             false,
             Some(nearest),
             false,
+            None,
         );
         assert_eq!(searched[&owner].enemy_house(), native, "{name}: search");
 
@@ -1144,6 +1154,7 @@ fn ra2_ai_nearest_enemy_measures_game_exe_centres() {
         false,
         Some(RA2_NEAREST),
         true,
+        None,
     );
     assert_eq!(searched[&owner].enemy_house(), Some(names[2]), "search");
 
@@ -1182,6 +1193,7 @@ fn ra2_ai_nearest_enemy_measures_game_exe_centres() {
         false,
         Some(RA2_NEAREST),
         true,
+        None,
     );
     assert_eq!(alone[&owner].enemy_house(), None, "no centre");
 }
@@ -1351,7 +1363,7 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         let kind = sim.interner.intern(name);
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 rx,
                 ry,
@@ -1367,9 +1379,9 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
             ));
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
     }
 
@@ -1377,7 +1389,7 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
     // `ConYards` holds no units, so this must not count or become the centre.
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             3,
             5,
             5,
@@ -1393,9 +1405,9 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         ));
     sim.substrate
         .entities
-        .get_mut(3)
+        .status_mut_for_test(3)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
 
     bias_base_center_to_spawn(&mut sim, &rules, owner);
@@ -1405,4 +1417,328 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         Some((22, 22)),
         "the living yard takes the centre, not the nearer zero-health yard or unit"
     );
+}
+
+#[test]
+fn next_gen_holds_off_the_native_fire_sale_while_assessing_a_setback() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let (mut sim, rules, owner, building) = last_legs_fixture("VeraAI=yes");
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    assert!(house.plays_commander());
+    sim.session.set_binary_frame_for_test(4000);
+    building_strategy(
+        &mut sim,
+        &rules,
+        owner,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(!selling(&sim, building));
+    assert!(!sim.houses[&owner].strategy_emergency().all_to_hunt_bias());
+}
+
+/// gamemd's enemy search on the native oracle's houses, with and without
+/// Fix Original Gameplay Bugs' measure. Without it the search keeps the
+/// shipped reads (`0x004FD63A`, `0x004FD649`, `0x004FD651`), which take the
+/// searching house's own centre: every distance is zero, so the first house
+/// that is not the house, not passive and not defeated takes the point.
+/// With it the search angers the house the oracle's search, run with those
+/// reads taking the candidate, angers.
+#[test]
+fn the_fixed_enemy_search_angers_the_house_the_intended_native_search_angers() {
+    let mut differ = 0;
+    for row in nearest_oracle()["cases"].as_array().unwrap() {
+        let name = &row["name"];
+        let entries = row["houses"].as_array().unwrap();
+        let grid = nearest_grid(row["ground"].as_array().unwrap());
+        let own = int(&row["own"]) as usize;
+        let centred = |entry: &Value| !entry[0].is_null() || !entry[1].is_null();
+        let shipped = centred(&entries[own])
+            .then(|| {
+                (0..entries.len()).find(|&index| {
+                    index != own && !flag(&entries[index][2]) && !flag(&entries[index][3])
+                })
+            })
+            .flatten();
+        let fixed = row["enemy"].as_i64().map(|index| index as usize);
+        differ += usize::from(shipped != fixed);
+        for (measure, expected) in [
+            (None, shipped),
+            (
+                Some(NearestEnemy {
+                    terrain: Some(&grid),
+                    ra2: false,
+                }),
+                fixed,
+            ),
+        ] {
+            let (mut sim, names) = houses(true, entries.len());
+            for (&id, entry) in names.iter().zip(entries) {
+                let house = sim.houses.get_mut(&id).unwrap();
+                house.set_base_center_for_test(optional_cell(&entry[0]));
+                house
+                    .set_alternate_base_center_for_test(optional_cell(&entry[1]).unwrap_or((0, 0)));
+                house.set_multiplay_passive_for_test(flag(&entry[2]));
+                house.set_is_defeated_for_test(flag(&entry[3]));
+            }
+            let owner = names[own];
+            pick_enemy(
+                &sim.interner,
+                &sim.session,
+                &sim.house_alliances,
+                &mut sim.houses,
+                owner,
+                false,
+                None,
+                false,
+                measure,
+            );
+            assert_eq!(
+                sim.houses[&owner].enemy_house(),
+                expected.map(|index| names[index]),
+                "{name}: fixed {}",
+                measure.is_some()
+            );
+        }
+    }
+    assert_eq!(differ, 7, "cases where the fix changes the choice");
+}
+
+/// Fix Original Gameplay Bugs' search exists only with the switch on; in RA2
+/// mode it measures game.exe's centres, as RA2's search (`0x004E8990`)
+/// already reads each candidate's.
+#[test]
+fn the_fixed_enemy_search_follows_fix_original_bugs() {
+    for (fix, ra2) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut rules = rules();
+        rules.general.fix_original_bugs = fix;
+        rules.set_ra2_for_test(ra2);
+        let search = NearestEnemy::fixed_search(&rules, None);
+        assert_eq!(search.is_some(), fix, "fix {fix}, ra2 {ra2}");
+        assert!(
+            search.is_none_or(|search| search.ra2 == ra2),
+            "fix {fix}, ra2 {ra2}"
+        );
+    }
+}
+
+/// Houses `H0..` with these base centres, `owner`'s allies on its side
+/// alone (the rescan reads the owner's view).
+fn allied_houses(
+    centres: &[(u16, u16)],
+    owner: usize,
+    allies: &[usize],
+) -> (Simulation, Vec<InternedId>) {
+    let (mut sim, names) = houses(true, centres.len());
+    for (&id, &centre) in names.iter().zip(centres) {
+        sim.houses
+            .get_mut(&id)
+            .unwrap()
+            .set_base_center_for_test(Some(centre));
+    }
+    let key = |index: usize| sim.interner.resolve(names[index]).to_owned();
+    let owner_key = key(owner);
+    let ally_keys: BTreeSet<String> = allies.iter().map(|&index| key(index)).collect();
+    sim.house_alliances_mut_for_test()
+        .insert(owner_key, ally_keys);
+    (sim, names)
+}
+
+/// The fixed search passes a nearest ally, in both modes: the anger rescan
+/// never takes an ally as the enemy, so the point goes to the nearest house
+/// that is no ally, which becomes the enemy.
+#[test]
+fn the_fixed_enemy_search_passes_a_nearest_ally() {
+    for ra2 in [false, true] {
+        let (mut sim, names) = allied_houses(&[(10, 10), (40, 40), (10, 12)], 0, &[2]);
+        let [owner, far, near] = names[..] else {
+            panic!("three houses")
+        };
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            None,
+            ra2,
+            Some(NearestEnemy { terrain: None, ra2 }),
+        );
+        let house = &sim.houses[&owner];
+        assert_eq!(house.grudge_scores().get(&near), None, "ra2 {ra2}");
+        assert_eq!(house.grudge_scores().get(&far), Some(&1), "ra2 {ra2}");
+        assert_eq!(house.enemy_house(), Some(far), "ra2 {ra2}");
+    }
+}
+
+/// When every candidate is an ally, the fixed search finds none and the
+/// original's choice stands: gamemd's first house, not the nearest ally;
+/// game.exe's nearest house, or, with VERA's RA2 Mode lobby teams, none.
+/// The house has no enemy either way, as without the fix.
+#[test]
+fn the_fixed_enemy_search_keeps_the_original_choice_when_every_candidate_is_an_ally() {
+    for (ra2, teams) in [(false, false), (true, false), (true, true)] {
+        let (mut sim, names) = allied_houses(&[(10, 10), (40, 40), (10, 12)], 0, &[1, 2]);
+        let [owner, far, near] = names[..] else {
+            panic!("three houses")
+        };
+        if teams {
+            sim.session.set_computer_slot_has_team();
+        }
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            None,
+            ra2,
+            Some(NearestEnemy { terrain: None, ra2 }),
+        );
+        let angered = if teams {
+            None
+        } else if ra2 {
+            Some(near)
+        } else {
+            Some(far)
+        };
+        let house = &sim.houses[&owner];
+        for peer in [far, near] {
+            assert_eq!(
+                house.grudge_scores().get(&peer),
+                (Some(peer) == angered).then_some(&1),
+                "ra2 {ra2}, teams {teams}"
+            );
+        }
+        assert_eq!(house.enemy_house(), None, "ra2 {ra2}, teams {teams}");
+    }
+}
+
+/// `AINearestEnemy=` keeps its own package under the fixed search too: when
+/// every candidate is an ally its fallback gives the anger point to the
+/// first house, not to the nearest.
+#[test]
+fn ai_nearest_enemy_falls_back_to_the_first_house_under_the_fixed_search() {
+    let measure = NearestEnemy {
+        terrain: None,
+        ra2: false,
+    };
+    let (mut sim, names) = houses(true, 3);
+    let [owner, far, near] = names[..] else {
+        panic!("three houses")
+    };
+    for (&id, centre) in names.iter().zip([(10, 10), (40, 40), (10, 12)]) {
+        sim.houses
+            .get_mut(&id)
+            .unwrap()
+            .set_base_center_for_test(Some(centre));
+    }
+    let owner_name = sim.interner.resolve(owner).to_owned();
+    let allies = [far, near].map(|id| sim.interner.resolve(id).to_owned());
+    sim.house_alliances_mut_for_test()
+        .insert(owner_name, BTreeSet::from(allies));
+    pick_enemy(
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.houses,
+        owner,
+        false,
+        Some(measure),
+        false,
+        Some(measure),
+    );
+    let house = &sim.houses[&owner];
+    assert_eq!(house.grudge_scores().get(&far), Some(&1));
+    assert_eq!(house.grudge_scores().get(&near), None);
+    assert_eq!(house.enemy_house(), None);
+}
+
+/// The strategy tick of a computer house on each AI, with and without Fix
+/// Original Gameplay Bugs: the house's own base lies by the third house's,
+/// far from the second's. The original's search angers the second house
+/// (the first after its own); the fixed one the nearest, the third, for
+/// Original AI, VERA AI and the adaptive commander alike.
+#[test]
+fn every_computer_takes_the_fixed_enemy_search_only_with_fix_original_bugs() {
+    use crate::rules::vera_ai::AiProfile;
+    for fix in [false, true] {
+        for profile in [AiProfile::Original, AiProfile::Vera, AiProfile::Adaptive] {
+            let mut rules = rules();
+            rules.general.fix_original_bugs = fix;
+            let (mut sim, names) = houses(true, 3);
+            let [owner, far, near] = names[..] else {
+                panic!("three houses")
+            };
+            for (&id, centre) in names.iter().zip([(10, 10), (40, 40), (10, 12)]) {
+                sim.houses
+                    .get_mut(&id)
+                    .unwrap()
+                    .set_base_center_for_test(Some(centre));
+            }
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .play_ai_profile(profile, &rules, 0, 0);
+            update_strategy(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+            assert_eq!(
+                sim.houses[&owner].enemy_house(),
+                Some(if fix { near } else { far }),
+                "fix {fix}, {profile:?}"
+            );
+        }
+    }
+}
+
+/// A computer's strategy tick in a team game whose nearest house is its
+/// teammate (`H2`), with the first house (`H0`) far away and the nearest
+/// opponent (`H3`) between. Without Fix Original Gameplay Bugs the original
+/// stands: gamemd angers the first house; game.exe the teammate, leaving the
+/// computer without an enemy, unless VERA's RA2 Mode lobby teams pass it.
+/// With the fix the computer takes the nearest opponent in every case.
+#[test]
+fn a_computer_whose_nearest_house_is_a_teammate_takes_the_nearest_opponent_with_fix_original_bugs()
+{
+    for (ra2, teams) in [(false, true), (false, false), (true, true), (true, false)] {
+        for fix in [false, true] {
+            let mut rules = rules();
+            rules.general.fix_original_bugs = fix;
+            rules.set_ra2_for_test(ra2);
+            let (mut sim, names) =
+                allied_houses(&[(60, 60), (10, 10), (10, 12), (20, 20)], 1, &[2]);
+            let [first, owner, mate, foe] = names[..] else {
+                panic!("four houses")
+            };
+            // The teammate's side of the alliance, as the lobby makes it.
+            let (owner_key, mate_key) = (
+                sim.interner.resolve(owner).to_owned(),
+                sim.interner.resolve(mate).to_owned(),
+            );
+            sim.house_alliances_mut_for_test()
+                .insert(mate_key, BTreeSet::from([owner_key]));
+            if teams {
+                sim.session.set_computer_slot_has_team();
+            }
+            update_strategy(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+            let expected = match (fix, ra2, teams) {
+                (true, ..) | (false, true, true) => Some(foe),
+                (false, false, _) => Some(first),
+                (false, true, false) => None,
+            };
+            let house = &sim.houses[&owner];
+            let case = format!("ra2 {ra2}, teams {teams}, fix {fix}");
+            assert_eq!(house.enemy_house(), expected, "{case}");
+            assert_eq!(
+                house.grudge_scores().get(&mate),
+                (!fix && ra2 && !teams).then_some(&1),
+                "{case}"
+            );
+        }
+    }
 }

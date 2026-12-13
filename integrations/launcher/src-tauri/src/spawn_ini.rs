@@ -246,7 +246,12 @@ pub fn write_relay_section(ini: &mut SpawnIniBuilder, relay: &SpawnRelaySection<
 }
 
 /// Build a single-player Campaign `spawn.ini` per VERA20k's external launch contract.
-pub fn write_campaign_spawn_ini(scenario: &str, difficulty: u32, game_speed: Option<u32>) -> String {
+pub fn write_campaign_spawn_ini(
+    scenario: &str,
+    difficulty: u32,
+    game_speed: Option<u32>,
+    offline_cheats: Option<bool>,
+) -> String {
     let diff = difficulty.min(2);
     let mut ini = SpawnIniBuilder::new();
     ini.section("Settings");
@@ -255,7 +260,10 @@ pub fn write_campaign_spawn_ini(scenario: &str, difficulty: u32, game_speed: Opt
     ini.kv("DifficultyModeHuman", diff);
     ini.kv("DifficultyModeComputer", 2u32.saturating_sub(diff));
     if let Some(speed) = game_speed {
-        ini.kv("GameSpeed", speed.min(6));
+        ini.kv("GameSpeed", if speed == 8 { 8 } else { speed.min(6) });
+    }
+    if let Some(enabled) = offline_cheats {
+        ini.kv_bool("OfflineCheats", enabled);
     }
     ini.end_section();
     ini.finish()
@@ -334,10 +342,20 @@ mod tests {
 
     #[test]
     fn campaign_spawn_ini_clamps_difficulty_and_speed() {
-        let ini = write_campaign_spawn_ini(" all01t.map ", 9, Some(10));
+        let ini = write_campaign_spawn_ini(" all01t.map ", 9, Some(10), None);
         assert_eq!(
             ini,
             "[Settings]\nScenario=all01t.map\nIsSinglePlayer=Yes\nDifficultyModeHuman=2\nDifficultyModeComputer=0\nGameSpeed=6\n"
         );
+    }
+
+    #[test]
+    fn campaign_speed_preserves_every_selectable_code() {
+        for speed in [0, 1, 2, 3, 4, 5, 6, 8] {
+            let ini = write_campaign_spawn_ini("a.map", 1, Some(speed), Some(false));
+            assert!(ini.contains("OfflineCheats=No"));
+            assert!(ini.lines().any(|line| line == format!("GameSpeed={speed}")));
+        }
+        assert!(!write_campaign_spawn_ini("a.map", 1, None, None).contains("GameSpeed="));
     }
 }

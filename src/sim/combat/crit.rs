@@ -9,31 +9,22 @@
 //! it kills is already gone when the main warhead dispatches.
 //!
 //! RESIDUALS:
-//! - The pass runs only in the ordinary-damage arm of the bullet detonation
-//!   and in `MapClass::DamageArea`; Phobos runs it before the whole bullet arm
-//!   chain (`0x46920B`). A warhead with a special arm (IvanBomb, MindControl,
-//!   Temporal, Locomotor, ...) therefore skips its per-target effects and the
-//!   prefix draws.
+//! - Ordinary impacts still use the damage receiver order after shrapnel.
+//!   The air and cell filters can therefore differ from special impacts.
+//! - Special impacts use the default distance rules. The optional
+//!   `CellSpread.Cylinder` setting is still unsupported.
 //! - Of `PossibleCellSpreadDetonate`'s members VERA reads only the
-//!   AttachEffect lists. A warhead that sets only an unread member
-//!   (`RemoveDisguise`, `Shield.*`, `Convert.*`, `ReturnWarhead`, `Taunt`, ...)
+//!   AttachEffect lists and shield modifiers. A warhead that sets only an unread member
+//!   (`RemoveDisguise`, `Convert.*`, `ReturnWarhead`, `Taunt`, ...)
 //!   skips the two buffer draws native makes per detonation, shifting the
 //!   scenario stream; the members' own effects are not ported.
 //! - `Detonate`'s earlier per-house arms (`CreateGap`, `Reveal`,
 //!   `TransactMoney`, `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW`) and
 //!   `InterceptBullets` are not ported; a warhead with `SpawnsCrate.Types`
 //!   misses one draw before this prefix.
-//! - The per-target list reuses the area receiver collection instead of
-//!   Phobos' own `getCellSpreadItemsExt` walk, which also reads the
-//!   `AircraftTracker` for airborne items; membership and order can differ
-//!   (no airborne phase, different cell-list filters). During a Harvester
-//!   Truce the receiver collection leaves out `HarvesterUnit=` units
-//!   (`0x00489710`), which Phobos' walk keeps, so they miss crits and
-//!   AttachEffects. Because that collection
-//!   happens after SpawnShrapnel, the pass also runs after the shrapnel
-//!   draws, where native runs it first.
-//! - `CanAffectTarget`'s `AffectsAbovePercent`/`AffectsBelowPercent`,
-//!   `AffectsVeterancy` and `AffectsInvokerOnly` gates are unread and pass.
+//! - The separate scan for special impacts checks health, rank and
+//!   invoker restrictions on each candidate. Ordinary damage still
+//!   relies on the existing damage receiver filters.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
@@ -103,6 +94,12 @@ pub(crate) struct CritRoll {
     per_target: bool,
 }
 
+pub(super) fn at_impact(rules: &RuleSet, warhead: &WarheadType) -> bool {
+    warhead
+        .apply_per_target_effects_on_detonate
+        .unwrap_or_else(|| rules.crit_globals().apply_per_target_effects_on_detonate())
+}
+
 /// `WarheadTypeExt::Detonate`'s per-target prefix and pass
 /// (`Detonate.cpp:156..199`): `Crit_CurrentChance = GetCritChance(owner)`;
 /// when the warhead has a per-target effect or a chance, the crit and
@@ -123,7 +120,7 @@ pub(crate) fn detonate(
     source_house: Option<InternedId>,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
-    receivers: &[AreaDamageReceiver],
+    receivers: Option<&[AreaDamageReceiver]>,
     effects: &mut DeathEffects,
 ) -> bool {
     if !rules.phobos() {
@@ -153,9 +150,7 @@ pub(crate) fn detonate(
     if !(attach || chance > 0.0 || shield_modifiers) {
         return false;
     }
-    let on_detonate = warhead
-        .apply_per_target_effects_on_detonate
-        .unwrap_or(globals.apply_per_target_effects_on_detonate());
+    let on_detonate = at_impact(rules, warhead);
     let mut roll = CritRoll {
         chance,
         buffer: 0.0,
@@ -209,14 +204,32 @@ pub(crate) fn detonate(
     }
     let invoker = (source_id != 0).then_some(source_id);
     let mut active = false;
-    for target_id in detonation_targets(
-        &world.substrate.entities,
-        world.map.resolved_terrain.as_ref(),
-        warhead,
-        impact,
-        intended_target,
-        receivers,
-    ) {
+    // A special impact has no ordinary damage receivers. Collect its
+    // spread independently, keeping the ordinary hit order unchanged.
+    let targets = if receivers.is_none() && warhead.cell_spread_f64 > 0.0 {
+        super::phobos_airburst::cell_spread_technos(
+            &world.substrate.occupancy,
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            &world.session,
+            world.map.resolved_terrain.as_ref(),
+            rules,
+            impact,
+            warhead.cell_spread_f64,
+            false,
+        )
+    } else {
+        detonation_targets(
+            &world.substrate.entities,
+            world.map.resolved_terrain.as_ref(),
+            warhead,
+            impact,
+            intended_target,
+            receivers.unwrap_or_default(),
+        )
+    };
+    for target_id in targets {
         if !can_detonate_on(
             &world.substrate.entities,
             &world.interner,
@@ -228,6 +241,8 @@ pub(crate) fn detonate(
             warhead,
             house,
             target_id,
+            invoker,
+            receivers.is_none(),
         ) {
             continue;
         }
@@ -326,15 +341,18 @@ fn can_detonate_on(
     warhead: &WarheadType,
     house: Option<InternedId>,
     target_id: u64,
+    invoker: Option<u64>,
+    special_impact: bool,
 ) -> bool {
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, core)) = entities.get_with_core(target_id) else {
         return false;
     };
-    if target.lifecycle.in_limbo()
-        || !target.lifecycle.object_alive()
-        || target.health.current() <= 0
+    let status = core.status();
+    if status.in_limbo()
+        || !status.is_object_alive()
+        || !core.is_alive()
         || target.sinking.is_active()
-        || target.is_warped_out()
+        || status.is_warped_out()
     {
         return false;
     }
@@ -348,11 +366,24 @@ fn can_detonate_on(
     ) {
         return false;
     }
-    can_affect_target(interner, session, terrain, rules, warhead, target)
+    // A special action only checked its direct target before the scan.
+    if special_impact
+        && !super::warhead_triggers_allow(
+            warhead,
+            target,
+            core.health(),
+            interner.object_type(target.type_ref(), rules),
+            invoker,
+            rules.phobos_globals.ignore_invoker_state,
+        )
+    {
+        return false;
+    }
+    can_affect_target(interner, session, terrain, rules, warhead, target, status)
 }
 
 /// `WarheadTypeExt::CanAffectTarget` (`WarheadType/Body.cpp:37..57`) past
-/// its unread threshold gates: with `EffectsRequireVerses`, the
+/// the trigger checks. With `EffectsRequireVerses`, the
 /// `AffectsAir`/`AffectsGround` split on `IsInAir` (`0x005F6B90`) and a
 /// non-zero `GetWarheadVersusArmor`. Under Ares that is the raw Verses;
 /// without it `GetTotalDamage(100, WH, armor, 0) / 100`.
@@ -363,12 +394,14 @@ fn can_affect_target(
     rules: &RuleSet,
     warhead: &WarheadType,
     target: &crate::sim::game_entity::GameEntity,
+    target_status: crate::sim::entity_store::HotStatus,
 ) -> bool {
     if !warhead.effects_require_verses {
         return true;
     }
     let in_air = crate::sim::movement::air_movement::is_high_flying(
         target,
+        target_status,
         terrain,
         Some((rules, interner)),
     );
@@ -507,7 +540,7 @@ fn apply_one(
     if roll.chance < dice {
         return false;
     }
-    let Some(target) = world.substrate.entities.get(target_id) else {
+    let Some((target, target_core)) = world.substrate.entities.get_with_core(target_id) else {
         return false;
     };
     let target_object = world.interner.object_type(target.type_ref(), rules);
@@ -533,7 +566,7 @@ fn apply_one(
     }
     let strength = target_object.map_or(0, |object| object.strength);
     if !super::health_in_threshold(
-        target.health.current(),
+        target_core.health().current(),
         strength,
         crit.affects_above_percent(),
         crit.affects_below_percent(),
@@ -597,11 +630,12 @@ fn crit_effects(
 ) -> bool {
     let crit = &warhead.crit;
     let globals = rules.crit_globals();
-    let Some(target) = world.substrate.entities.get(target_id) else {
+    let Some((target, target_status)) = world.substrate.entities.get_with_status(target_id) else {
         return false;
     };
     let coord = crate::sim::movement::ground_pose::object_get_coords(
         target,
+        target_status.on_bridge(),
         world.map.resolved_terrain.as_ref(),
     );
     let anim_coord = crate::sim::anim_class::AnimWorldCoord {
@@ -1022,9 +1056,8 @@ fn spawn_anim_at_coord(
     }
 }
 
-/// The targets `DetonateOnOneUnit` visits for this detonation: every collected
-/// entity receiver in order for a cell-spread warhead, else the intended target
-/// within 64 leptons of the impact (Ares' quarter-cell tolerance).
+/// Use the ordinary receiver order for spread damage. A direct hit
+/// requires the intended target to be within 64 leptons of the impact.
 fn detonation_targets(
     entities: &EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1044,8 +1077,12 @@ fn detonation_targets(
     }
     intended_target
         .filter(|&id| {
-            entities.get(id).is_some_and(|target| {
-                let coords = crate::sim::movement::ground_pose::object_get_coords(target, terrain);
+            entities.get_with_status(id).is_some_and(|(target, status)| {
+                let coords = crate::sim::movement::ground_pose::object_get_coords(
+                    target,
+                    status.on_bridge(),
+                    terrain,
+                );
                 let dx = i64::from(impact.x) - i64::from(coords.x);
                 let dy = i64::from(impact.y) - i64::from(coords.y);
                 let dz = i64::from(impact.z) - i64::from(coords.z);

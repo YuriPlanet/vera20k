@@ -279,6 +279,43 @@ impl Simulation {
                 .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
     }
 
+    fn cameo_at_factory<'k>(
+        &mut self,
+        rules: &RuleSet,
+        owner: impl Into<crate::sim::intern::InternKey<'k>>,
+        object: &crate::rules::object_type::ObjectType,
+        event: ProductionEvent,
+        scope: &[u64],
+        repeat: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<(), CommandRefusal> {
+        match event {
+            ProductionEvent::Produce => {
+                production::queue_object_demand(self, rules, owner, object, scope, repeat, effects)
+            }
+            ProductionEvent::Suspend => {
+                CommandRefusal::Other.unless(production::suspend_at_factory(
+                    self,
+                    owner,
+                    production::category_for_object(object),
+                    scope,
+                    None,
+                ))
+            }
+            ProductionEvent::Abandon | ProductionEvent::AbandonAll => {
+                CommandRefusal::Other.unless(production::cancel_object_demand(
+                    self,
+                    rules,
+                    owner,
+                    object,
+                    scope,
+                    event == ProductionEvent::AbandonAll,
+                    effects,
+                ))
+            }
+        }
+    }
+
     /// Execute4C70E1..4C718A hands the packet selector to the existing House
     /// production owners. Keep it intact until this call; neither the issuing
     /// client's type interner nor its then-current Factory head is authority.
@@ -322,31 +359,15 @@ impl Simulation {
             if self.plays_per_factory(rules, owner)
                 && let Some(object) = selection.object_type(rules)
             {
-                let type_id = object.id.as_str();
-                return match event.event {
-                    ProductionEvent::Produce => {
-                        production::queue_demand(self, rules, owner, type_id, &[], false, effects)
-                    }
-                    ProductionEvent::Suspend => {
-                        CommandRefusal::Other.unless(production::suspend_at_factory(
-                            self,
-                            owner,
-                            production::category_for_object(object),
-                            &[],
-                            None,
-                        ))
-                    }
-                    ProductionEvent::Abandon | ProductionEvent::AbandonAll => CommandRefusal::Other
-                        .unless(production::cancel_demand(
-                            self,
-                            rules,
-                            owner,
-                            type_id,
-                            &[],
-                            event.event == ProductionEvent::AbandonAll,
-                            effects,
-                        )),
-                };
+                return self.cameo_at_factory(
+                    rules,
+                    owner,
+                    object,
+                    event.event,
+                    &[],
+                    false,
+                    effects,
+                );
             }
             return match event.event {
                 ProductionEvent::Produce => {
@@ -469,7 +490,22 @@ impl Simulation {
             }
             _ => None,
         };
-        let cmd = if let Some(record) = native_mission {
+        let together = match cmd {
+            Command::SynchronizedRecord { record } => {
+                crate::sim::command::MoveTogetherRecord::decode(record)
+            }
+            _ => None,
+        };
+        let cmd = if let Some(order) = together {
+            // Use the ordinary Move receiver for ownership, eligibility,
+            // planning cancellation and the destination itself.
+            decoded_native = Command::Move {
+                entity_id: u64::from(order.actor),
+                target_rx: order.destination.0,
+                target_ry: order.destination.1,
+            };
+            &decoded_native
+        } else if let Some(record) = native_mission {
             let Some((typed, _)) = MegaMissionRecord::decode_planned(record) else {
                 return Err(CommandRefusal::Other);
             };
@@ -617,7 +653,7 @@ impl Simulation {
                 actor,
             );
         }
-        match cmd {
+        let result = match cmd {
             Command::OpenOptions => {
                 // Execute_DoList64C8D8..64C911 dispatches OPTIONS only for
                 // the current House. Event4C7929 suppresses playback, then
@@ -812,11 +848,11 @@ impl Simulation {
                 let admitted = self
                     .substrate
                     .entities
-                    .get(*entity_id)
-                    .is_some_and(|actor| {
+                    .get_with_status(*entity_id)
+                    .is_some_and(|(actor, status)| {
                         actor.category().is_foot()
-                            && actor.lifecycle.object_alive()
-                            && !actor.lifecycle.in_limbo()
+                            && status.is_object_alive()
+                            && !status.in_limbo()
                             && actor.seldom.tether.partner().is_none()
                     });
                 if !admitted {
@@ -891,8 +927,8 @@ impl Simulation {
                 if !self
                     .substrate
                     .entities
-                    .get(*entity_id)
-                    .is_some_and(|e| e.is_active() && !e.lifecycle.in_limbo())
+                    .status(*entity_id)
+                    .is_some_and(|status| status.is_active() && !status.in_limbo())
                 {
                     return Err(CommandRefusal::Other);
                 }
@@ -905,10 +941,13 @@ impl Simulation {
                 if self
                     .substrate
                     .entities
-                    .get(*entity_id)
-                    .is_some_and(|entity| {
+                    .get_in_hot_slot(*entity_id)
+                    .is_some_and(|(slot, entity)| {
                         entity.seldom.tether.partner().is_some()
-                            || matches!(entity.mission.current().raw(), 0x12 | 0x13)
+                            || matches!(
+                                self.substrate.entities.mission_at(slot).current().raw(),
+                                0x12 | 0x13
+                            )
                     })
                 {
                     return Ok(());
@@ -944,20 +983,32 @@ impl Simulation {
                 // Event6 sends BREAK to every sparse contact (vt28065ACE0
                 // at4C75E0), before NULL destination4C75ED/target4C75F8.
                 // Unlike MEGAMISSION it never clears Foot pending-entry+500.
-                crate::sim::radio::broadcast_object_message(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
-                    *entity_id,
-                    crate::sim::radio::RadioMessage::Break,
-                    rules,
-                );
+                // Fix Original Gameplay Bugs: an aircraft on its pad keeps it,
+                // or another lands on top of it (Phobos 0x4C75DA). One still
+                // coming down loses it anyway to the Fly Stop below and lands
+                // as natively.
+                let keeps_pad = rules.stop_keeps_aircraft_pad()
+                    && self
+                        .substrate
+                        .entities
+                        .get_with_hot(*entity_id)
+                        .is_some_and(|(entity, hot)| aircraft_holds_its_pad(entity, hot.mission()));
+                if !keeps_pad {
+                    crate::sim::radio::broadcast_object_message(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.houses,
+                        &self.ares_tunnels,
+                        &self.terrain_objects,
+                        self.map.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        &mut self.lifecycle_test_events,
+                        *entity_id,
+                        crate::sim::radio::RadioMessage::Break,
+                        rules,
+                    );
+                }
                 // `0x004C75ED`: the class setter's null destination, which
                 // reaches the active locomotor's Stop_Moving (a Teleport's
                 // drops only an armed warp, a moving Jumpjet's re-targets the
@@ -1305,6 +1356,31 @@ impl Simulation {
             )),
             // Production events act on the event's own house (the
             // EventClass header's house id); the payload names no owner.
+            Command::CameoAtFactory {
+                type_id,
+                category,
+                scope_buildings,
+                event,
+                repeat,
+            } => {
+                let object = self
+                    .interner
+                    .object_type_in_category(*type_id, category.object_category(), rules)
+                    .filter(|object| production::category_for_object(object) == *category)
+                    .ok_or(CommandRefusal::Other)?;
+                if !self.plays_per_factory(rules, command_owner) {
+                    return Err(CommandRefusal::Other);
+                }
+                self.cameo_at_factory(
+                    rules,
+                    command_owner,
+                    object,
+                    *event,
+                    scope_buildings,
+                    *repeat,
+                    frame_effects,
+                )
+            }
             Command::QueueProduction { type_id }
             | Command::QueueProductionAtFactory { type_id, .. } => {
                 // VERA: a Wasm module's house order passes the checks its
@@ -1395,10 +1471,15 @@ impl Simulation {
                 // Event17 4C718F resolves a Building, then6386E0 receives
                 // that pointer (NULL is a no-op). Only afterward4C71A7 tests
                 // +90. A failed cast must not detach an unrelated Foot plan.
-                let Some(alive) = self.substrate.entities.get(*entity_id).and_then(|entity| {
-                    (entity.category() == EntityCategory::Structure)
-                        .then_some(entity.lifecycle.object_alive())
-                }) else {
+                let Some(alive) =
+                    self.substrate
+                        .entities
+                        .get_with_status(*entity_id)
+                        .and_then(|(entity, status)| {
+                            (entity.category() == EntityCategory::Structure)
+                                .then_some(status.is_object_alive())
+                        })
+                else {
                     return Err(CommandRefusal::Other);
                 };
                 planning_detach_actor(
@@ -1518,10 +1599,11 @@ impl Simulation {
             // Depot Unit/Aircraft sales at4C6F5A..4C6F96 run only when Ares
             // plays (below); otherwise buildings alone are sold.
             Command::SellBuilding { entity_id } => {
-                let Some(entity) = self.substrate.entities.get(*entity_id) else {
+                let Some((entity, status)) = self.substrate.entities.get_with_status(*entity_id)
+                else {
                     return Err(CommandRefusal::Other);
                 };
-                if !entity.lifecycle.object_alive()
+                if !status.is_object_alive()
                     || !command_house_allowed(
                         &self.interner,
                         &self.session,
@@ -1549,6 +1631,7 @@ impl Simulation {
                 {
                     let at = crate::sim::movement::ground_pose::object_get_coords(
                         entity,
+                        status.on_bridge(),
                         self.map.resolved_terrain.as_ref(),
                     );
                     let building = u16::try_from(at.x.div_euclid(256))
@@ -1668,10 +1751,11 @@ impl Simulation {
                 // object's cells (Limbo), `0x00543805` clears it (Unlimbo), and
                 // the create path at `0x0044EC68`/`0x0044ECC4` brackets object
                 // construction with a save/set/restore of the same byte.
-                let Some(entity) = self.substrate.entities.get(*entity_id) else {
+                let Some((entity, status)) = self.substrate.entities.get_with_status(*entity_id)
+                else {
                     return Err(CommandRefusal::Other);
                 };
-                if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+                if !status.is_object_alive() || status.in_limbo() {
                     return Err(CommandRefusal::Other);
                 }
                 let type_ref = entity.type_ref();
@@ -2013,11 +2097,7 @@ impl Simulation {
             // full-health building still takes an event; `player_repair_type_admits`
             // owns the shared decision, `can_repair_building` adds damage.
             Command::ToggleRepair { entity_id } => {
-                if !self
-                    .substrate
-                    .entities
-                    .get(*entity_id)
-                    .is_some_and(|entity| entity.lifecycle.object_alive())
+                if !self.substrate.entities.is_object_alive(*entity_id)
                     || !production::player_repair_type_admits(
                         &self.substrate.entities,
                         &self.interner,
@@ -2237,12 +2317,12 @@ impl Simulation {
                 let target_info = self
                     .substrate
                     .entities
-                    .get(*target_building_id)
-                    .and_then(|b| {
+                    .get_with_status(*target_building_id)
+                    .and_then(|(b, b_status)| {
                         if b.category() != crate::map::entities::EntityCategory::Structure {
                             return None;
                         }
-                        if b.death.is_dying() {
+                        if b_status.is_dying() {
                             return None;
                         }
                         let obj = self.object_type(b.type_ref(), rules)?;
@@ -2399,7 +2479,52 @@ impl Simulation {
                     frame_effects,
                 ))
             }
+        };
+        if result.is_ok()
+            && let Some(actor) = ordinary_actor
+            && let Some(batch) = self.path_batch.as_mut()
+        {
+            batch.cancel_arrival(actor);
+            batch.cancel_pace(actor);
+            if let Some(order) = together
+                && !house_order
+                && let Some((unit, core)) = self.substrate.entities.get_with_core(actor)
+                && core.status().is_live_on_map(core.is_alive())
+            {
+                batch.join_move(
+                    unit,
+                    order,
+                    self.session.binary_frame(),
+                    &self.interner,
+                    rules,
+                );
+            }
+            if rules.general.astar_corridor
+                && !planned
+                && !house_order
+                && matches!(
+                    cmd,
+                    Command::Move { .. }
+                        | Command::MegaMission {
+                            mission: MissionType::Move,
+                            target: None,
+                            destination: Some(combat::TargetKind::Cell(..)),
+                            ..
+                        }
+                )
+                && let Some(unit) = self.substrate.entities.get(actor)
+            {
+                batch.prepare_move(
+                    &self.substrate.entities,
+                    unit,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &self.interner,
+                    rules,
+                );
+            }
         }
+        result
     }
 
     /// A superweapon command for `owner`. A refusal is `Prerequisite` when
@@ -2592,19 +2717,16 @@ fn execute_archive_event(
     planning_detach_actor(&*entities, session, houses, planning, entity_id);
     // The target resolves only for a live object (`0x004C6DCD` precedes
     // `0x006E6E20`), so a dead one stamps no fallback Cell.
-    if !entities
-        .get(entity_id)
-        .is_some_and(|object| object.lifecycle.object_alive())
-    {
+    if !entities.is_object_alive(entity_id) {
         return false;
     }
     let target = resolve_event_token(&*entities, terrain_objects, terrain, target);
-    if let Some(object) = entities.get_mut(entity_id) {
+    if let Some((object, mission)) = entities.get_mut_with_mission(entity_id) {
         // Ares 3.0 Networking_RespondToEvent_Selling (1005CE40, hook
         // 0x4C6DDB): an object on Selling (0x13) that has no archive
         // yet keeps none. Fix Original Gameplay Bugs plays the same.
         if refuse_selling
-            && object.mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
+            && mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
             && object.archive_target().is_none()
         {
             return true;
@@ -2692,8 +2814,9 @@ impl Simulation {
 ///   aircraft Unload arm bypass that prefix and keep a team member in
 ///   its team.
 pub(crate) fn order_actor_admits(entities: &EntityStore, stable_id: u64) -> bool {
-    entities.get(stable_id).is_some_and(|e| {
-        e.lifecycle.object_alive() && e.health.current() > 0 && !e.lifecycle.in_limbo()
+    entities.core_of(stable_id).is_some_and(|core| {
+        let status = core.status();
+        status.is_object_alive() && core.health().current() > 0 && !status.in_limbo()
     })
 }
 
@@ -2711,8 +2834,9 @@ pub(crate) fn order_object_token_admits(
     terrain_objects: &TerrainObjectStore,
     stable_id: u64,
 ) -> bool {
-    if let Some(e) = entities.get(stable_id) {
-        e.lifecycle.object_alive() && e.health.current() != 0 && !e.lifecycle.in_limbo()
+    if let Some(core) = entities.core_of(stable_id) {
+        let status = core.status();
+        status.is_object_alive() && core.health().current() != 0 && !status.in_limbo()
     } else {
         // Event4C7225..725D reads Object lifetime/Health, not Techno RTTI.
         terrain_objects
@@ -2744,13 +2868,14 @@ pub(crate) fn duplicate_enter_is_noop(
     receiver_id: u64,
     destination: Option<combat::TargetKind>,
 ) -> bool {
-    let Some(receiver) = entities.get(receiver_id) else {
+    let Some((slot, receiver)) = entities.get_in_hot_slot(receiver_id) else {
         return false;
     };
     if receiver.category() == crate::map::entities::EntityCategory::Structure {
         return false;
     }
-    if receiver.mission.current() != crate::sim::mission::MissionId::from_known(MissionType::Enter)
+    if entities.mission_at(slot).current()
+        != crate::sim::mission::MissionId::from_known(MissionType::Enter)
     {
         return false;
     }
@@ -3135,3 +3260,25 @@ mod battle_opening_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 mod tests;
+
+/// Phobos's Stop exception (`EventClass_RespondToEvent_Stop`, hook
+/// `0x4C75DA`): an aircraft on Sleep, Guard or Enter whose dock (`+0x6CC`)
+/// is its first radio contact. Phobos's Airstrike and IsALoaner tests are
+/// left out, as those planes never get a dock; leaving out a spawner's
+/// aircraft is VERA's own choice.
+fn aircraft_holds_its_pad(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) -> bool {
+    use crate::sim::mission::MissionType;
+    entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && entity.seldom.spawn_owner_id.owner().is_none()
+        && matches!(
+            mission.current().known(),
+            Some(MissionType::Sleep | MissionType::Guard | MissionType::Enter)
+        )
+        && entity
+            .ammo()
+            .and_then(|ammo| ammo.dock())
+            .is_some_and(|dock| entity.seldom.radio_contacts.slot(0) == Some(dock))
+}

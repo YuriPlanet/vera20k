@@ -83,6 +83,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{
     AresParaDropOwner, AresParaDropPlane, SuperWeaponType, TechnoTypeReference,
 };
+use crate::sim::aircraft::reinforcement_spawn::phobos_reinforcement_spawn;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
@@ -105,7 +106,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::WorldMap;
-use crate::sim::world::edge_cell::{Edge, find_paradrop_edge_cell};
+use crate::sim::world::edge_cell::{Edge, find_aircraft_edge_cell};
 use crate::sim::world::{PlacementEvidence, SimSoundEvent, Simulation};
 
 /// The paradrop plane. gamemd holds the literal (`0x00839708`, looked up at
@@ -723,52 +724,97 @@ pub(crate) fn send_planes(
         (house.authored_edge(), house.waypoint_edge())
     });
     let edge = Edge::authored_or_waypoint(authored, waypoint);
-    let Some(cell) = find_paradrop_edge_cell(
+    let edge_mode = rules.aircraft_edge_mode(plane_type, false);
+    let target_cell = Some((target.0 as i16, target.1 as i16));
+    let Some(cell) = find_aircraft_edge_cell(
         sim.playfield_bounds(),
         sim.map.resolved_terrain.as_ref(),
         edge,
+        edge_mode,
+        target_cell,
         &mut sim.scenario_rng,
     ) else {
         // No MapClass authority (headless fixtures): no edge to pick.
         let _ = sim.discard_constructed_limbo(plane, rules, frame_effects);
         return false;
     };
-    let (entity, passive_scan) = sim
+    let (entity, mission_com) = sim
         .substrate
         .entities
-        .get_mut_with_passive_scan(plane)
+        .get_mut_with_mission(plane)
         .expect("constructed plane");
     crate::sim::mission::authority::queue_entity_mission_deferred(
         entity,
+        mission_com,
         MissionId::from_known(mission),
     );
+    let plane_mission = sim.substrate.entities.mission(plane).expect("constructed plane");
+    let (entity, attack_target, passive_scan) = sim
+        .substrate
+        .entities
+        .get_mut_with_target_and_passive_scan(plane)
+        .expect("constructed plane");
     crate::sim::mission::concrete_effects::represented_assign_target(
         entity,
+        plane_mission,
+        attack_target,
         passive_scan,
         Some(TargetKind::Cell(target.0, target.1)),
         rules.ares_form(),
         rules.keeps_interrupted_burst(),
     );
-    let facing = if payload.is_ares() {
-        (((edge as i32) - 2) & 3) << 6
+    let spawn = phobos_reinforcement_spawn(
+        rules,
+        plane_type,
+        cell,
+        Some(TargetKind::Cell(target.0, target.1)),
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        &sim.map,
+    );
+    let stock_facing = if payload.is_ares() {
+        ((((edge as i32) - 2) & 3) << 6) as u8
     } else {
         0
     };
+    let facing = spawn.facing.unwrap_or(stock_facing);
     let bracket = sim.object_placement_scope.open();
-    let placed = sim.reveal_constructed_object_at_height(
-        plane,
-        cell.0,
-        cell.1,
-        facing as u8,
-        0,
-        PlacementEvidence::MarkSucceeded,
-        rules,
-        frame_effects,
-    );
+    let placed = if let Some(coord) = spawn.coord {
+        sim.reveal_constructed_object_at_coord_with_overlay_context(
+            plane,
+            coord,
+            facing,
+            PlacementEvidence::MarkSucceeded,
+            rules,
+            Some(rules.overlay_registry()),
+            frame_effects,
+        )
+    } else {
+        sim.reveal_constructed_object_at_height(
+            plane,
+            cell.0,
+            cell.1,
+            facing,
+            0,
+            PlacementEvidence::MarkSucceeded,
+            rules,
+            frame_effects,
+        )
+    };
     sim.object_placement_scope.close(bracket);
     if placed.is_none() && !payload.is_ares() {
         let _ = sim.discard_constructed_limbo(plane, rules, frame_effects);
         return false;
+    }
+    if placed.is_some() {
+        if let Some(height) = spawn.height {
+            sim.set_object_height(plane, height, rules, frame_effects);
+        }
+        if let Some(desired) = spawn.desired_facing
+            && let Some(facing) = sim.substrate.entities.body_facing_mut(plane)
+        {
+            facing.set(desired, sim.session.binary_frame());
+        }
     }
     match payload {
         Payload::None => {}
@@ -804,8 +850,8 @@ pub(crate) fn send_planes(
         }
     }
     let now = sim.session.binary_frame();
-    if let Some(entity) = sim.substrate.entities.get_mut(plane) {
-        crate::sim::mission::authority::commence_entity_mission(entity, now);
+    if let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(plane) {
+        crate::sim::mission::authority::commence_entity_mission(entity, mission, now);
     }
     placed.is_some()
 }

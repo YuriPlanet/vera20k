@@ -59,7 +59,7 @@ fn native_click_shroud_controls_match_cursor_and_both_object_pickers() {
                 .collect();
             sim.fog_mut_for_test()
                 .reveal_cells_for_owner(player, mapped);
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                 1,
                 20,
                 20,
@@ -73,13 +73,16 @@ fn native_click_shroud_controls_match_cursor_and_both_object_pickers() {
                 5,
                 false,
             );
-            entity.set_on_bridge(on_bridge);
-            entity.lifecycle.set_object_alive_for_test(true);
-            entity.lifecycle.set_in_limbo_for_test(false);
             assert!(!entity.seldom.discovery.discovered_by_current_house());
             let (sx, sy) =
                 crate::render::locomotor_visual::ground_screen_position(&entity.position);
-            sim.entities_mut_for_test().insert(entity);
+            let status = hot.status_mut_for_test();
+            status.set_on_bridge_for_test(on_bridge);
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(true);
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            sim.entities_mut_for_test().insert_pair((entity, hot));
             sim.resubmit_entity_display_for_test(1);
             // Use the same retained Display owner as the production Click arm.
             // The bounded ScreenSelection list wrongly removes projected-only

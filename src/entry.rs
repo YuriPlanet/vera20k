@@ -63,10 +63,7 @@ pub fn log_banner(log_path: Option<&Path>) {
     // downloads.yml reads this line from its Linux program for latest.json,
     // and the release's Linux test checks it (docs/en/Networking.md, "Build
     // check").
-    log::info!(
-        "Multiplayer build: {}",
-        crate::app::network_build_version()
-    );
+    log::info!("Multiplayer build: {}", crate::app::network_build_version());
     log::info!(
         "Phobos support compiled in: {}",
         crate::rules::PHOBOS_ENABLED
@@ -83,7 +80,7 @@ pub fn log_banner(log_path: Option<&Path>) {
 ///
 /// Android starts every process in `/` with no writable home, so its cdylib
 /// calls this before logging opens `logs/`. Everything below that resolves a
-/// relative or per-user path — the log directory, `config.toml`, `VERA.INI`,
+/// relative or per-user path — the log directory, `VERA.INI`,
 /// saves and replays — then lands somewhere writable, and the settings folder
 /// resolves to this same directory rather than to a `HOME` that does not exist.
 #[cfg(target_os = "android")]
@@ -100,7 +97,7 @@ pub fn adopt_android_data_dir(dir: &Path) -> Result<()> {
 /// `--generate-map ...`; docs/en/spawn.md) inside an Android process that never
 /// ran `android_main`, such as a launcher shell. `args` are the desktop
 /// command line without the program name and `work_dir` is the directory the
-/// desktop command would run in: `config.toml` and `VERA.INI` are read from it.
+/// desktop command would run in: `VERA.INI` is read from it.
 ///
 /// Returns the JSON line the desktop command prints on stdout, or the message
 /// it prints on stderr. No window, event loop, logger or `process::exit`.
@@ -152,7 +149,7 @@ pub fn run(app_bundle: bool) -> Result<RunEnd> {
     run_with_args(app_bundle, std::env::args_os().skip(1))
 }
 
-fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> Result<RunEnd> {
+pub fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> Result<RunEnd> {
     let (mod_switch, args) = crate::app::mods::take_switch(args.into_iter().collect())?;
     let launch_mode = parse_launch_args(args)?;
 
@@ -185,6 +182,13 @@ fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> 
         builder.with_activation_policy(ActivationPolicy::Prohibited);
     }
     let event_loop: EventLoop<()> = builder.build()?;
+    // No desktop code reads device events (raw input: `DeviceEvent::MouseMotion` and the
+    // like; only the browser's Lock Cursor does, src/web.rs). winit's default delivers them
+    // while focused, and on Windows that registers raw mouse input: a mouse polling at 1000 Hz
+    // then keeps the message queue from ever draining, and the event loop never reaches
+    // `about_to_wait`, where frames and ticks run. Moving the mouse over a match dropped it
+    // from 62 FPS and 63 ticks a second to 9 and 0. Without raw input it stays at 62 and 63.
+    event_loop.listen_device_events(winit::event_loop::DeviceEvents::Never);
 
     run_with(launch_mode, app_bundle, event_loop, mod_switch)
 }
@@ -332,6 +336,7 @@ fn run_with(
         Ok(result) => result?,
         Err(panic) => {
             app.save_replay_after_panic();
+            log::logger().flush();
             // resume_unwind skips the hook: a worker's panic gets its box here.
             crate::app::system_dialog::report_reraised_panic(&*panic);
             std::panic::resume_unwind(panic);

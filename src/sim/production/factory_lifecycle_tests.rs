@@ -150,7 +150,7 @@ fn captured_derelict_primary_barracks_delivers_infantry() {
         .unwrap();
     for _ in 0..1500 {
         let sim = &mut runtime.simulation;
-        if !sim.entities().get(product).unwrap().lifecycle.in_limbo() {
+        if !sim.entities().in_limbo(product) {
             break;
         }
         let visits = sim.production.factories().strip_visits_for_test(owner);
@@ -164,8 +164,8 @@ fn captured_derelict_primary_barracks_delivers_infantry() {
             .unwrap();
     }
     let sim = &runtime.simulation;
-    let conscript = sim.entities().get(product).unwrap();
-    assert!(!conscript.lifecycle.in_limbo());
+    let (conscript, conscript_status) = sim.entities().get_with_status(product).unwrap();
+    assert!(!conscript_status.in_limbo());
     assert!(sim.houses[&owner].economy().spent_credits() > 0);
     let exit = (conscript.position.rx(), conscript.position.ry());
     assert!(
@@ -482,9 +482,8 @@ pub(super) fn retail_barracks_sale_runtime(
         spawn_structure(&mut sim, &rules, id, "Russians", name, x, y);
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(rules.object(name).unwrap().strength);
         sim.remove_entity_occupancy(id);
         super::tests::stamp_type_foundation(&mut sim, &rules, id);
@@ -1026,9 +1025,8 @@ fn retail_prerequisite_loss_refunds_after_the_factory_charge_sweep() {
             );
             sim.substrate
                 .entities
-                .get_mut(id)
+                .health_mut_for_test(id)
                 .unwrap()
-                .health
                 .set_for_test(rules.object(name).unwrap().strength);
             sim.remove_entity_occupancy(id);
             super::tests::stamp_type_foundation(&mut sim, rules, id);
@@ -1742,5 +1740,65 @@ fn secret_lab_fallback_capture_paid_queue_snapshot_and_loss_share_the_existing_o
             .base_projection()
             .secret_labs()
             .is_empty()
+    );
+}
+
+/// The structure rewrite is in the shared `House::Abandon_Production` body.
+/// A single cancel with the held type's index and a nonzero BuildCat — the
+/// shape a factory building's detach passes — removes one queued copy and
+/// leaves the held product. Without the queue option the same selector keeps
+/// vanilla's queue and abandons the held build.
+#[test]
+fn a_single_structure_cancel_removes_a_queued_copy_before_the_held_product() {
+    let mut ini = manager_ini();
+    ini.merge(&IniFile::from_str(
+        "[General]\nBuildingProductionQueue=yes\n",
+    ));
+    let rules = RuleSet::from_ini(&ini).expect("building queue fixture");
+    let (mut sim, rules, owner) = world_with(rules, 71);
+    let mut effects = crate::sim::world::FrameEffects::default();
+    for _ in 0..2 {
+        assert!(
+            enqueue_by_type(&mut sim, &rules, "Americans", "GAPOWR", &mut effects, false).is_ok()
+        );
+    }
+    assert_eq!(
+        sim.production
+            .factories()
+            .view(owner, ProductionCategory::Building)
+            .unwrap()
+            .queue
+            .len(),
+        1,
+        "the second structure waits behind the held one"
+    );
+    assert!(cancel_production_for_owner(
+        &mut sim,
+        &rules,
+        "Americans",
+        crate::sim::production::ProductionCancellation::Type {
+            type_id: "GAPOWR".into(),
+            naval: false
+        },
+        false,
+        &mut effects,
+    ));
+    assert!(
+        sim.production
+            .factories()
+            .view(owner, ProductionCategory::Building)
+            .unwrap()
+            .queue
+            .is_empty(),
+        "the queued copy goes"
+    );
+    assert!(
+        sim.production
+            .factories()
+            .view(owner, ProductionCategory::Building)
+            .unwrap()
+            .object
+            .is_some(),
+        "the held product stays"
     );
 }

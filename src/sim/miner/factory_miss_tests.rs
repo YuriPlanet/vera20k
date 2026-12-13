@@ -1,8 +1,9 @@
 //! A computer house's first harvester from its war factory: the scan it makes
 //! the frame it leaves the factory, while the factory still holds its orders
-//! (#5622 f). Original AI latches `House+0x242` there, as gamemd does; VERA AI
-//! does not, and still latches once a harvester out of the factory finds no
-//! ore (`miner_system::vera_ai_ignores_factory_miss`).
+//! (#5622 f). Original AI latches `House+0x242` there, as gamemd does; VERA AI,
+//! and Original AI under Fix Original Gameplay Bugs, do not, and still latch
+//! once a harvester out of the factory finds no ore
+//! (`miner_system::ignores_factory_miss`).
 
 use super::ResourceType;
 use super::pad_nudge_tests::{scene, spawn};
@@ -112,9 +113,8 @@ impl Scene {
             self.sim
                 .substrate
                 .entities
-                .get(miner)
+                .mission(miner)
                 .unwrap()
-                .mission
                 .current()
                 .known(),
             Some(MissionType::Harvest)
@@ -269,6 +269,55 @@ fn vera_ai_still_latches_no_ore_once_the_harvester_is_out() {
     let miner = scene.deliver_harvester();
     assert!(!scene.latched_while_leaving(miner));
     assert_eq!(Some(scene.unit_choice()), harv, "no miss latched yet");
+    let mut frames = 0;
+    while !scene.latched() {
+        scene.frame();
+        frames += 1;
+        assert!(frames < 1500, "a miss out of the factory latches");
+    }
+    assert!(!scene.leaving_factory(miner));
+    assert_ne!(Some(scene.unit_choice()), harv);
+}
+
+/// Fix Original Gameplay Bugs: an Original AI computer ignores the miss of a
+/// harvester still leaving its factory, as VERA AI does, harvests the ore it
+/// found and still chooses another harvester.
+#[test]
+fn original_ai_ignores_the_factory_miss_under_fix_original_bugs() {
+    let Some(mut scene) = factory_scene(AiProfile::Original, true) else {
+        return;
+    };
+    scene.rules.general.fix_original_bugs = true;
+    let harv = scene
+        .rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "HARV");
+    let miner = scene.deliver_harvester();
+    assert!(!scene.latched_while_leaving(miner));
+    let ore = scene.ore_left();
+    let mut frames = 0;
+    while scene.ore_left() == ore {
+        scene.frame();
+        frames += 1;
+        assert!(frames < 1500, "the harvester harvests the ore it found");
+    }
+    assert!(!scene.latched(), "ore lies in reach");
+    assert_eq!(Some(scene.unit_choice()), harv);
+}
+
+/// Fix Original Gameplay Bugs with no ore anywhere: an Original AI
+/// computer's harvester, once out of the factory, misses and latches the
+/// flag, so only the miss in the factory is ignored.
+#[test]
+fn original_ai_still_latches_no_ore_out_of_the_factory_under_fix_original_bugs() {
+    let Some(mut scene) = factory_scene(AiProfile::Original, false) else {
+        return;
+    };
+    scene.rules.general.fix_original_bugs = true;
+    let harv = scene
+        .rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "HARV");
+    let miner = scene.deliver_harvester();
+    assert!(!scene.latched_while_leaving(miner));
     let mut frames = 0;
     while !scene.latched() {
         scene.frame();

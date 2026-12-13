@@ -295,6 +295,8 @@ pub struct MatchInputState {
     type_select: crate::app::types::TypeSelectInputState,
     /// VERA formation line: its held key and the line being drawn.
     formation_line: super::formation_line::FormationLineState,
+    move_together_key: Option<KeyCode>,
+    move_together_serial: u32,
     /// VERA formation lock: which units keep their places in a move.
     formation_locks: super::formation_lock::FormationLocks,
     planning: crate::app::input::planning_mode::PlanningInputState,
@@ -527,6 +529,27 @@ impl MatchInputState {
 
     pub fn type_select_mut(&mut self) -> &mut crate::app::types::TypeSelectInputState {
         &mut self.type_select
+    }
+
+    pub fn press_move_together(&mut self, key: KeyCode) {
+        self.move_together_key = Some(key);
+    }
+
+    pub fn release_move_together(&mut self, key: KeyCode) {
+        if self.move_together_key == Some(key) {
+            self.move_together_key = None;
+        }
+    }
+
+    /// Separate clicks from one sender even if they share a frame and a lead unit.
+    /// The order carries this number to every peer.
+    pub fn next_move_group(&mut self) -> u32 {
+        self.move_together_serial = self.move_together_serial.wrapping_add(1);
+        self.move_together_serial
+    }
+
+    pub fn move_together_held(&self) -> bool {
+        self.move_together_key.is_some()
     }
 
     pub fn formation_line(&self) -> &super::formation_line::FormationLineState {
@@ -1056,6 +1079,10 @@ impl MatchInputState {
     }
 
     pub fn touch_force_fire(&self) -> bool {
+        #[cfg(any(target_os = "android", test))]
+        if self.cursor_from_touch() && self.touch_mapper.classic.aiming() {
+            return true;
+        }
         self.touch_force_fire
     }
 
@@ -1080,6 +1107,12 @@ impl MatchInputState {
     pub fn reset_order_latches(&mut self) {
         self.queued_order_mode = crate::app::types::OrderMode::Move;
         self.touch_force_fire = false;
+    }
+
+    /// Touch Force Fire acts like Ctrl on the battlefield only. It must
+    /// never turn a normal or batch production tap into a repeat toggle.
+    pub fn endless_build_requested(&self, explicit: bool) -> bool {
+        explicit || self.hotkey_modifiers.control_key()
     }
 
     pub fn hotkey_modifiers(&self) -> ModifiersState {
@@ -1135,6 +1168,7 @@ impl MatchInputState {
     }
 
     pub fn clear_held_keys(&mut self) {
+        self.move_together_key = None;
         self.keys_held.clear();
     }
 
@@ -1355,6 +1389,8 @@ impl MatchInputState {
             last_cheer_frame: -100,
             type_select: crate::app::types::TypeSelectInputState::default(),
             formation_line: super::formation_line::FormationLineState::default(),
+            move_together_key: None,
+            move_together_serial: 0,
             formation_locks: super::formation_lock::FormationLocks::default(),
             planning: Default::default(),
             ferry: Default::default(),
@@ -1617,6 +1653,7 @@ impl MatchInputState {
         self.reset_cheer_clock();
         self.planning.reset();
         self.formation_line = Default::default();
+        self.move_together_key = None;
         self.formation_locks.clear();
         // Its building ids and frames belong to the world that ended.
         self.auto_repair = Default::default();
@@ -1701,6 +1738,13 @@ impl MatchInputState {
     /// held-button state survive this call — the pause overlay cancels a drag,
     /// never a pending placement.
     pub fn cancel_tactical_drag(&mut self) {
+        // A cancelled classic drag never delivers its synthetic left-up.
+        // Leave physical mouse buttons alone on ordinary pause transitions.
+        #[cfg(any(target_os = "android", test))]
+        if self.touch_mapper.classic.dragging() {
+            self.tactical_mouse
+                .record_physical_button(MouseButton::Left, false);
+        }
         self.cancel_minimap_press();
         self.selection_state.cancel_drag();
         self.formation_line.cancel();
@@ -1738,6 +1782,7 @@ impl MatchInputState {
                     self.type_select.clear_held();
                 }
                 self.formation_line.release_key(released);
+                self.release_move_together(released);
             }
         }
         self.paused_at_last_event = paused;
@@ -1765,6 +1810,7 @@ impl MatchInputState {
     /// released again.
     pub fn clear_command_latches(&mut self) {
         self.formation_line.clear_key();
+        self.move_together_key = None;
         self.ferry.disarm();
         self.guard_zone.disarm();
         // A command-latch clear does not end the local planning mode. Keep
@@ -1897,6 +1943,21 @@ mod pause_resync_tests {
             input.keys_held.contains(&KeyCode::ArrowUp),
             "a key still down keeps scrolling"
         );
+    }
+
+    #[test]
+    fn touch_force_fire_cannot_toggle_endless_production() {
+        let mut input = MatchInputState::new(Default::default());
+        input.touch_force_fire = true;
+        for shift in [ModifiersState::empty(), ModifiersState::SHIFT] {
+            input.hotkey_modifiers = shift;
+            assert!(crate::app::input::dispatch::is_ctrl_held(&input));
+            assert!(!input.endless_build_requested(false));
+            assert!(input.endless_build_requested(true));
+        }
+        input.touch_force_fire = false;
+        input.hotkey_modifiers = ModifiersState::CONTROL;
+        assert!(input.endless_build_requested(false));
     }
 
     #[test]

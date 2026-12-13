@@ -210,6 +210,13 @@ pub fn render_game<S>(
         &GameScreen,
     ),
 ) -> Result<GameRenderOutput> {
+    // The draw reads the live world whenever no world copy stands
+    // (`SimHost::presentation`). The process's Dummy is the simulation's
+    // state: while this thread draws, a lookup that misses stamps a private
+    // word instead, so a peer that draws a frame and one that does not stay
+    // in step. No frame runs inside the draw
+    // (`Simulation::debug_assert_dummy_attached`).
+    let _drawing = state.process_assets.shared_cell_dummy.detach();
     // Phase accounting for the dashboard's render breakdown and the performance panel's
     // Most CPU row. One clock read per phase boundary; the spans are handed
     // back on `GameRenderOutput` and never written into the world here.
@@ -221,6 +228,11 @@ pub fn render_game<S>(
     );
     state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
+    state.match_state.match_presentation.capture_build_area(
+        state.match_state.sim_runtime,
+        state.match_state.input,
+        state.settings,
+    );
     state.match_state.match_presentation.capture_planning(
         state.match_state.sim_runtime,
         state.match_state.input.planning().active(),
@@ -335,6 +347,8 @@ pub fn render_game<S>(
 
     // Phase 1: Build game-world instances (terrain, overlays, entities).
     let phase1_started = render_started.map(|_| Instant::now());
+    #[cfg(feature = "perf")]
+    let world_cpu = crate::app::diagnostics::perf_recorder::CpuStart::now();
     // The selection in order and the cursor's pick each walk every object;
     // the draw reads them once (TacticalPick 6DA380 runs once per frame).
     let rules = crate::app::shell_rules::active_rules(
@@ -479,6 +493,8 @@ pub fn render_game<S>(
         object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
     }
     let after_world = render_started.map(|_| Instant::now());
+    #[cfg(feature = "perf")]
+    let world_cpu = world_cpu.elapsed();
 
     // Phase 2: Build debug overlay instances (pathgrid, cell grid, heightmap).
     let debug = build_instances::build_debug_instances(
@@ -912,7 +928,7 @@ pub fn render_game<S>(
         || !line_trails.is_empty()
         || !radiation_beams.is_empty()
         || !ui.tactical_line_calls.is_empty()
-        || !ui.target_line.is_empty()
+        || ui.target_line_animated
         || !radials.draws.is_empty();
     // Empty unless the sim emitted Ares bounty text, so this runs in every game.
     let animated = animated || !flying_credits.is_empty();
@@ -1021,6 +1037,8 @@ pub fn render_game<S>(
         world_camera.zoom,
     );
     let after_effects = render_started.map(|_| Instant::now());
+    #[cfg(feature = "perf")]
+    let encoding_cpu = crate::app::diagnostics::perf_recorder::CpuStart::now();
 
     // Phase 7: Dispatch draw calls in render order.
     draw_passes::dispatch_draw_passes(
@@ -1060,6 +1078,8 @@ pub fn render_game<S>(
         draw_surrender,
     );
     let finished = render_started.map(|_| Instant::now());
+    #[cfg(feature = "perf")]
+    let encoding_cpu = encoding_cpu.elapsed();
     // The bounded submissions made while recording belong to the hand-off;
     // the frame owner adds its final submission and present.
     let submitted = state.renderer.terrain_draw_renderer.frame_submit_time();
@@ -1108,6 +1128,13 @@ pub fn render_game<S>(
     let perf_stats = {
         let packed = state.renderer.terrain_draw_renderer.packed_frame_stats();
         RenderPerfStats {
+            picture_cpu: None,
+            world_cpu,
+            encoding_cpu,
+            acquire: crate::util::time::Duration::ZERO,
+            handoff_wait: crate::util::time::Duration::ZERO,
+            object_plans: world.object_plans,
+            display_effects: world.display_effects,
             render_particles: world.particle_build.build_time,
             particles_drawn: world.particle_build.particles_drawn,
             translucent_particles_drawn: world.particle_build.translucent_particles_drawn,
@@ -1123,7 +1150,7 @@ pub fn render_game<S>(
         .match_state
         .match_presentation
         .huds_mut()
-        .return_terrain_scratch(std::mem::take(&mut world.terrain.normal));
+        .return_terrain_scratch(std::mem::take(&mut world.terrain));
     Ok(GameRenderOutput {
         instance_counts: sidebar.emitted_instance_counts(),
         sidebar_view_revision: sidebar.view_revision,

@@ -24,7 +24,9 @@
 //! each bot plays ([`DomainClaims::bot_house`]). The bot holds its bits in
 //! `by_bot`; only that bot may claim on the house, and it claims on no other
 //! house. [`seat_bot_houses`] gives each bot its house's four bits once the
-//! launch houses exist. A bot that stops keeps them (`disable_ext_module`).
+//! launch houses exist. A bot that stops releases them as any module does
+//! (`disable_ext_module`), and the native AI plays on for the house; the house
+//! keeps its `bot_seat`, so no other module claims there.
 //!
 //! "Mod AI" seats: the launch session marks computer seats
 //! (`SkirmishLaunchSession::mod_ai_slots`). Once the launch houses exist

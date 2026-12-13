@@ -74,8 +74,8 @@ fn test_rules_with_spread() -> RuleSet {
 fn test_weapon_fire_destroys_ore_in_spread() {
     let rules = test_rules_with_spread();
     let mut store = EntityStore::new();
-    store.insert(make_entity(1, "MTNK", 5, 5, 300));
-    store.insert(make_entity(2, "MTNK", 8, 5, 300));
+    insert_live(&mut store, make_entity(1, "MTNK", 5, 5, 300));
+    insert_live(&mut store, make_entity(2, "MTNK", 8, 5, 300));
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
 
@@ -175,12 +175,11 @@ fn vehicle_on_overlay(rules: &RuleSet, veh_type: &str, overlay_id: u8) -> Simula
     let mut veh = GameEntity::test_default(2, veh_type, "Test", 5, 5);
     // PerCell belongs to an on-map live owner. The old global sweep also
     // inspected ctor-limbo fixtures; the canonical callback must not do so.
-    veh.lifecycle.set_in_limbo_for_test(false);
     veh.set_owner_for_test(owner_id);
     veh.set_type_ref_for_test(veh_type_id);
     veh.locomotor = Some(crate::sim::movement::locomotor::LocomotorState::from_object_type(obj, 0));
     let veh_id = veh.stable_id();
-    sim.substrate.entities.insert(veh);
+    insert_live(&mut sim.substrate.entities, veh);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(veh_id)
@@ -304,8 +303,7 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
     let build = |veh_type: &str| -> Simulation {
         let mut sim = vehicle_on_overlay(&rules, veh_type, 2);
         let obj = rules.object(veh_type).expect("veh object");
-        let veh = sim.substrate.entities.get_mut(2).unwrap();
-        veh.health = Health::new(300);
+        *sim.substrate.entities.health_mut_for_test(2).unwrap() = Health::new(300);
         sim.substrate
             .entities
             .mover_facts_mut_for_test(2)
@@ -350,8 +348,8 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
     assert!(
         sim.substrate
             .entities
-            .get(2)
-            .is_some_and(|e| e.health.current() == 300),
+            .health(2)
+            .is_some_and(|h| h.current() == 300),
         "crusher takes no damage from crushing the wall"
     );
     let walls_left = sim
@@ -381,6 +379,79 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
         wall_present(&sim),
         "a non-crusher drive vehicle must not remove the wall"
     );
+}
+
+/// A crusher's wall crush (`CellClass::DestroyOverlay` at `0x0073B056`) has
+/// no cell-target detach sweep, so a tank force-firing the crushed wall keeps
+/// its Cell target; Fix Original Gameplay Bugs sweeps every wall the crush
+/// destroys (Phobos `0x480EF6`).
+#[test]
+fn crushed_wall_keeps_its_attacker_on_the_ground_natively() {
+    crushed_wall_detaches_its_attacker_with(false);
+}
+
+#[test]
+fn fix_original_bugs_detaches_the_attacker_of_a_crushed_wall() {
+    crushed_wall_detaches_its_attacker_with(true);
+}
+
+fn crushed_wall_detaches_its_attacker_with(fix: bool) {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n\
+         [VehicleTypes]\n0=BFRT\n1=MTNK\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n0=GAWALL\n\
+         [OverlayTypes]\n0=GASAND\n1=CYCL\n2=GAWALL\n\
+         [GAWALL]\nStrength=400\nArmor=concrete\nWall=yes\nDamageLevels=4\n\
+         [BFRT]\nCrusher=yes\nMovementZone=CrusherAll\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [MTNK]\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    let mut rules = RuleSet::from_ini(&ini).expect("rules parse");
+    rules.general.fix_original_bugs = fix;
+    assert_eq!(rules.detaches_destroyed_wall_targets(), fix);
+    let registry = OverlayTypeRegistry::from_ini(&ini, None);
+    let mut sim = vehicle_on_overlay(&rules, "BFRT", 2);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(2)
+        .unwrap()
+        .set_omni_crusher_for_test(rules.object("BFRT").unwrap().omni_crusher);
+    let mut shooter = GameEntity::test_default(3, "MTNK", "Test", 1, 1);
+    shooter.set_type_ref_for_test(sim.interner.intern("MTNK"));
+    sim.substrate.entities.insert(shooter);
+    sim.substrate
+        .entities
+        .status_mut_for_test(3)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(3)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Cell(5, 5)));
+    sim.substrate.entities.rebuild_class_registries();
+
+    sim.per_cell_process(
+        2,
+        crate::sim::movement::PerCellReason::TurnComplete,
+        &rules,
+        Some(&registry),
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        None,
+        "the crusher removed the wall"
+    );
+    let target = sim.substrate.entities.attack_target(3).unwrap().target();
+    if fix {
+        assert_eq!(target, None, "the sweep drops the vanished wall");
+    } else {
+        assert_eq!(target, Some(TargetKind::Cell(5, 5)));
+    }
 }
 
 /// `UnitClass::PerCellProcess @ 0x0073B013..B034`: a `Crushable=yes` overlay

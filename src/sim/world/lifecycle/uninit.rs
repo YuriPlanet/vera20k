@@ -252,8 +252,8 @@ impl Simulation {
             let (object_alive, cell_marked) = self
                 .substrate
                 .entities
-                .get(stable_id)
-                .map(|entity| (entity.lifecycle.object_alive, entity.lifecycle.cell_marked))
+                .status(stable_id)
+                .map(|status| (status.is_object_alive(), status.cell_marked()))
                 .unwrap_or((false, false));
             trace_lifecycle_for_test(
                 &mut self.lifecycle_test_events,
@@ -306,9 +306,9 @@ impl Simulation {
             }
             ObjectKind::Entity => {
                 let _ = self.techno_limbo_with_context(stable_id, context);
-                if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-                    entity.lifecycle.object_alive = false;
-                    entity.death.begin();
+                if let Some(status) = self.substrate.entities.status_mut(stable_id) {
+                    status.lifecycle_mut().object_alive = false;
+                    status.death_mut().begin();
                 }
             }
             ObjectKind::Anim
@@ -508,8 +508,8 @@ fn pending_object_is_ready(
             .and_then(|grid| grid.object(stable_id))
             .is_some_and(|smudge| !smudge.object_alive()),
         ObjectKind::Entity => entities
-            .get(stable_id)
-            .is_some_and(|entity| !entity.lifecycle.object_alive),
+            .status(stable_id)
+            .is_some_and(|status| !status.is_object_alive()),
         // Every ordinary Anim retirement Conceals before queueing. Owner
         // expiry425196 only sets19B and leaves Logic live until its own AI;
         // that byte is not ObjectUnInit5F6625's readiness state.
@@ -1148,8 +1148,8 @@ impl Simulation {
 fn finish_foot_destructor_expiry(entities: &mut EntityStore, stable_id: u64, infantry: bool) {
     // Infantry517E75 announces expiry while still Alive;517F83 clears it
     // only afterward, before delegated Foot517F89. HP/kill state survive.
-    if infantry && let Some(entity) = entities.get_mut(stable_id) {
-        entity.lifecycle.object_alive = false;
+    if infantry && let Some(status) = entities.status_mut(stable_id) {
+        status.lifecycle_mut().object_alive = false;
     }
 }
 

@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::{IniFile, IniSection};
 
 #[derive(Debug, Clone)]
 pub struct SmudgeTypeDef {
@@ -41,16 +41,25 @@ pub struct SmudgeTypeRegistry {
 
 impl SmudgeTypeRegistry {
     pub fn from_rules_ini(ini: &IniFile) -> Self {
-        let mut types: Vec<SmudgeTypeDef> = Vec::new();
-        let mut by_name: HashMap<String, u16> = HashMap::new();
-
         let Some(list_section) = ini.section("SmudgeTypes") else {
             return Self::default();
         };
 
-        // Matches the canonical [XxxTypes] registry pattern used by ruleset:
-        // entry values are consumed in declaration order regardless of key text.
-        for source_name in list_section.registry_ids() {
+        Self::from_type_sections(
+            list_section
+                .registry_ids()
+                .into_iter()
+                .map(|name| (name, ini.section_or_empty(name))),
+        )
+    }
+
+    pub(crate) fn from_type_sections<'a>(
+        entries: impl Iterator<Item = (&'a str, &'a IniSection)>,
+    ) -> Self {
+        let mut types: Vec<SmudgeTypeDef> = Vec::new();
+        let mut by_name: HashMap<String, u16> = HashMap::new();
+
+        for (source_name, section) in entries {
             let name_upper: String = source_name.to_uppercase();
             if name_upper.is_empty() {
                 continue;
@@ -63,18 +72,15 @@ impl SmudgeTypeRegistry {
             // stock native comparison retains 46 types, including 22 legacy
             // empty-header defaults (Smudge ctor6B5269..6B5294).
             // Evidence: building_death_anims_joined_stock_smudges.json.
-            let section = ini.section(source_name);
-            let crater: bool = section.is_some_and(|s| s.read_bool("Crater", false));
-            let burn: bool = section.is_some_and(|s| s.read_bool("Burn", false));
+            let crater: bool = section.read_bool("Crater", false);
+            let burn: bool = section.read_bool("Burn", false);
             // SmudgeCtor6B5281/6B5287 supplies1; ReadINI6B573F/6B5759
             // retains the full signed ReadInt result without a clamp.
-            let width = section.map_or(1, |s| s.read_int("Width", 1));
-            let height = section.map_or(1, |s| s.read_int("Height", 1));
+            let width = section.read_int("Width", 1);
+            let height = section.read_int("Height", 1);
             // ObjectTypeClass `Image=`, ReadString 0x19 (`0x005F933B`).
-            let image_name: Option<String> = section
-                .and_then(|s| s.read_name("Image", 0x19))
-                .map(str::to_string);
-            let alpha_image = section.map_or_else(String::new, |s| s.read_object_alpha_image(""));
+            let image_name = section.read_name("Image", 0x19).map(str::to_string);
+            let alpha_image = section.read_object_alpha_image("");
 
             let id: u16 = types.len() as u16;
             by_name.insert(name_upper.clone(), id);

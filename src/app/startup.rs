@@ -13,7 +13,7 @@ use crate::util::time::Instant;
 /// What the startup error card says about the player's own files.
 #[derive(Debug, Default)]
 pub struct StartupFiles {
-    /// The config.toml this launch read, or where a new one belongs.
+    /// The VERA.INI this launch read, or where a new one belongs.
     pub config_file: Option<std::path::PathBuf>,
     /// Why the launch has no game configuration, when it has none.
     pub problem: Option<StartupProblem>,
@@ -39,7 +39,7 @@ impl StartupFiles {
 /// not send them looking for game files that are fine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartupProblem {
-    /// config.toml could not be read or parsed.
+    /// VERA.INI could not be read or parsed.
     ConfigFile,
     /// The settings folder or VERA.INI could not be prepared;
     /// the folder, when it is known.
@@ -76,8 +76,6 @@ pub enum Action {
     Choose(Pick),
     /// Leave the import dialog.
     CancelImport,
-    /// Dismiss the finished import dialog.
-    CloseImport,
     /// Show the own game folder the startup-failure card asks the player to
     /// copy the game into (`StartupFiles::copy_game_to`).
     OpenGameFolder,
@@ -90,7 +88,7 @@ impl Action {
     pub fn cancels(self) -> bool {
         matches!(
             self,
-            Self::Resume | Self::Quit | Self::BackToMenu | Self::CancelImport | Self::CloseImport
+            Self::Resume | Self::Quit | Self::BackToMenu | Self::CancelImport
         )
     }
 }

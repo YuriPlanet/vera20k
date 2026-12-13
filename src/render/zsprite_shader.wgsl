@@ -98,6 +98,12 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
     // frag_depth overrides this.
     output.position = vec4f(clip_x, clip_y, 0.5, 1.0);
     output.uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
+    // A raw building starts reading at the first pixel shared with its
+    // depth mask. A compressed building still reads its first row and column.
+    if ((instance.z_gradient & 0x300u) == 0x200u) {
+        let inset = max(instance.zshape_origin - round(instance.position), vec2f(0.0));
+        output.uv += inset * instance.uv_size / max(instance.size, vec2f(1.0));
+    }
     output.tint = instance.tint;
     output.alpha = instance.alpha;
     output.fx_flags = instance.fx_flags;
@@ -195,20 +201,23 @@ fn native_candidate(input: VertexOutput) -> i32 {
         let origin: vec2i = vec2i(input.zshape_origin);
         let canvas: vec2i = vec2i(floor(input.world_pos)) - origin;
         let dims: vec2i = vec2i(textureDimensions(t_zshape));
-        // CC_Draw_Shape @ 0x4AF08C..0x4AF0FB intersects the body and second
-        // shape before dispatching either walker. The clipped rect supplies
-        // the seed too; merely discarding outside pixels keeps a wrong seed
-        // when the shape cuts off the bottom of the body.
-        if (canvas.x < 0 || canvas.y < 0 || canvas.x >= dims.x || canvas.y >= dims.y) {
+        // A mask limits the size of the blit. Its top left can sit inside
+        // a tall building under fog, but the draw point stays in place.
+        let body = vec2i(round(input.rect.xy));
+        let size = max(vec2i(round(input.rect.zw)), vec2i(1));
+        let overlap = min(body + size, origin + dims) - max(body, origin);
+        let pixel = vec2i(floor(input.world_pos)) - body;
+        if (any(pixel < vec2i(0)) || any(pixel >= overlap)) {
             discard;
         }
-        rect_top = max(rect_top, origin.y);
-        rect_bottom = min(rect_bottom, origin.y + dims.y);
+        rect_bottom = rect_top + overlap.y;
         if (extended_shape) {
             // The z-shape pointer runs on linearly, a left-edge skip's
             // overshoot behind the pixels it pairs with.
             let index: i32 = canvas.y * dims.x + canvas.x - skip_overshoot(input);
-            if (index >= 0) {
+            // The first rows can precede the mask. Keep a neutral depth
+            // adjustment for pixels outside its storage.
+            if (index >= 0 && index < dims.x * dims.y) {
                 let texel: vec2i = vec2i(index % dims.x, index / dims.x);
                 shape_delta = i32(textureLoad(t_zshape, texel, 0).r * 255.0 + 0.5) - 128;
             }

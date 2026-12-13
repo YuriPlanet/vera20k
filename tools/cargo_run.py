@@ -145,10 +145,12 @@ def drain_recorded_tests(store: Path, deadline: float) -> None:
 @contextmanager
 def build_lock(path: Path, timeout: float):
     """Hold the shared lock once no other Cargo or rustc runs on this host."""
+    from tools._cargo_queue import turn
+
     deadline = time.monotonic() + timeout
     # Take the queue lock before waiting for readers to drain. Further
     # admissions cannot slip in ahead of an exclusive benchmark or trim.
-    with file_lock(path.with_suffix('.queue'), deadline), file_lock(path, deadline):
+    with turn(path.with_suffix('.queue'), deadline), file_lock(path, deadline):
         report_at = 0.0
         while active := build_processes():
             if time.monotonic() >= deadline:
@@ -317,11 +319,11 @@ def test_filters(args: list[str]) -> list[str]:
 FOCUS_GROUPS = 2
 
 
-def focused_groups(root: Path, args: list[str]) -> tuple[str, list[str]] | None:
+def focused_groups(root: Path, args: list[str], *, infer: bool = True) -> tuple[str, list[str]] | None:
     """The (package, test groups) a filtered test run compiles; None compiles every test.
 
-    A test run of one workspace crate whose filters all start inside one or two
-    test groups builds with `test-focus` and those groups' features, so only
+    A single unique test name or explicit module paths within one or two
+    groups of one workspace crate build with `test-focus` and those groups' features, so only
     their tests (and the shared test code) compile: tools/group_tests.py. Any
     other run, and one that chooses `test-focus` or `--all-features` itself,
     stays as the caller wrote it. An empty group list marks a recognized
@@ -335,7 +337,7 @@ def focused_groups(root: Path, args: list[str]) -> tuple[str, list[str]] | None:
     if (len(packages) != 1 or not filters or {'--workspace', '--all', '--all-features'} & set(options)
             or any('test-focus' in names for names in feature_options)):
         return None
-    from tools.group_tests import load
+    from tools.group_tests import load, unique_test_group
     try:
         crate = load(root).get(packages[0])
     except (OSError, ValueError):
@@ -343,12 +345,26 @@ def focused_groups(root: Path, args: list[str]) -> tuple[str, list[str]] | None:
     if crate is None:
         return None
     found = [crate.groups_for_filter(text) for text in filters]
+    # Never infer part of a union: an omitted match can be hidden by
+    # another passing test. Keep explicit feature choices and discovery
+    # commands on their normal build. Libtest gets the original filter.
+    if (infer and found == [[]] and '--lib' in options and not feature_options
+            and not {'--no-run', '--tests', '--bins', '--all-targets', '--examples', '--benches',
+                     '--list', '--exact'} & set(args)
+            and not any(arg.partition('=')[0] in {'--format', '--color'} for arg in args)
+            and not any(k.startswith('CARGO_TARGET_') and k.endswith('_RUNNER') for k in os.environ)
+            and not any(arg.partition('=')[0] in {'--test', '--bin', '--example', '--bench'} for arg in options)):
+        if group := unique_test_group(crate, filters[0]):
+            found = [[group]]
     groups = sorted(set().union(*found))
-    if not all(found) or len(groups) > FOCUS_GROUPS:
+    if not all(found):
+        return None
+    needed = crate.required_groups(set(groups))
+    if len(needed) > FOCUS_GROUPS:
         return None
     # A redundant test-focus feature set makes Cargo compile and retain a
     # second test executable and incremental graph for the exact same tests.
-    return packages[0], [] if groups == crate.groups else groups
+    return packages[0], [] if groups == crate.groups else needed
 
 
 def common_git_dir(root: Path) -> Path:
@@ -664,7 +680,7 @@ def reap_recorded_test(child: subprocess.Popen) -> None:
             child.kill()
 
 
-def run_recorded_tests(record: Path) -> int:
+def run_recorded_tests(record: Path, *, inferred: bool = False) -> int | object:
     """Start the recorded test executables together; report them in Cargo's order.
 
     Each gets the arguments, environment and working directory Cargo gave the
@@ -679,6 +695,10 @@ def run_recorded_tests(record: Path) -> int:
     """
     calls = [json.loads(line) for line in record.read_text(encoding='utf-8').splitlines()] if record.exists() else []
     record.unlink(missing_ok=True)  # It holds the environment; keep it no longer than needed.
+    return run_test_calls(calls, inferred=inferred)
+
+
+def run_test_calls(calls: list[dict], *, inferred: bool = False) -> int | object:
     failed = 0
     counts = []  # One libtest summary per executable that printed one.
     with ExitStack() as outputs:
@@ -710,7 +730,15 @@ def run_recorded_tests(record: Path) -> int:
                 print(f'error: test failed: {executable} exited with status {status}', file=sys.stderr, flush=True)
                 failed = 101
     counts = [tuple(map(int, summary.groups())) for summary in counts if summary]
+    # A configured runner can bypass our recorder. Without a summary we
+    # cannot prove a match or safely repeat a test that might have run.
+    if inferred and not counts and not failed:
+        print('error: cannot verify the inferred group without a libtest summary. '
+              'Use --all-tests before -- to disable inference.', file=sys.stderr, flush=True)
+        return 101
     if counts and not any(map(sum, counts)):
+        if inferred and not failed:
+            return FOCUS_MISSED
         print('error: no test matched: the filter names no test, or none in the test group '
               'that was compiled (tools/README.md, "Test groups")', file=sys.stderr, flush=True)
         failed = 101
@@ -753,7 +781,11 @@ def run(root: Path, args: list[str], label: str | None, timeout: float, *, polic
     times = RunTimes()
     try:
         status = _run(root, args, label, timeout, policy, times, all_tests)
-        if status is FOCUS_OUTGROWN:
+        if status is FOCUS_MISSED:
+            print('Test groups: could not confirm the inferred group. Retrying with every test compiled.',
+                  file=sys.stderr, flush=True)
+            status = _run(root, args, label, timeout, policy, times, True)
+        elif status is FOCUS_OUTGROWN:
             print('Test groups: the group uses test code that only another group compiles (the errors '
                   'above); compiling every test instead. To repair the group: python -m tools.group_tests '
                   'lend <test module> <group> (tools/README.md, "Test groups")', file=sys.stderr, flush=True)
@@ -766,21 +798,26 @@ def run(root: Path, args: list[str], label: str | None, timeout: float, *, polic
 # What _run returns when a focused test build failed on an item rustc reports as
 # configured out: a test of the group now uses another group's test code.
 FOCUS_OUTGROWN = object()
+# A short name changed while waiting or its inferred group had no match.
+FOCUS_MISSED = object()
 
 
 def _run(root: Path, args: list[str], label: str | None, timeout: float, policy, times: RunTimes,
          all_tests: bool = False):
+    from tools import _cargo_guards
     from tools._cargo_cache import CachePolicy, register_locked, automatic_locked, retention_due
     from tools._cargo_schedule import admission
-    from tools._cargo_seed import profile_directory, seed
+    from tools._cargo_seed import profile_directory, seed, warm_profile
     policy = policy if policy is not None else CachePolicy.from_env()
-    selection = None if all_tests else focused_groups(root, args)
+    original = args
+    selection = None if all_tests else focused_groups(root, args, infer=not label)
+    inferred = bool(selection and selection[1] and any('::' not in f for f in test_filters(args)))
     focus = selection if selection and selection[1] else None
     stale_groups = None
     args = cargo_args(args, label, focus)
     if focus:
-        print(f'Test groups: {", ".join(focus[1])} of {focus[0]}; no other tests compile '
-              '(tools/README.md, "Test groups")', file=sys.stderr, flush=True)
+        origin = 'inferred from the test name' if inferred else 'selected by module path'
+        print(f'Test groups: {", ".join(focus[1])} of {focus[0]} ({origin})', file=sys.stderr, flush=True)
     if label:
         validate_label(label)
     store, namespace = build_store(root)
@@ -795,6 +832,28 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
     with ExitStack() as checkout, ExitStack() as shared:
         with times.timing('waiting for the build lock'):
             checkout.enter_context(file_lock(store / 'checkouts' / f'{namespace}.lock', deadline))
+        scan_key = _cargo_guards.scanner_key(root, options) if not label else None
+        if scan_key:
+            scanner_record = checkout_git_dir(root) / 'cargo-arch-guards.json'
+            scanner = _cargo_guards.lookup(scanner_record, target, scan_key)
+            if scanner:
+                # This is already a test executable. Register before letting an
+                # exclusive benchmark enter, without claiming a compiler slot.
+                with times.timing('waiting for the build lock'):
+                    with file_lock(store / 'cargo.queue', deadline), \
+                            file_lock(store / 'cargo.lock', deadline, shared=True):
+                        checkout.enter_context(recorded_test_lock(store, namespace))
+                print('Architecture guards: verified scanner, rescanning this checkout.',
+                      file=sys.stderr, flush=True)
+                hashes = load_source_hashes(checkout_git_dir(root) / 'cargo-run-sources.json')
+                before = source_identity(root, hashes)
+                call = {'command': [str(scanner), *args[len(options) + 1:]],
+                        'cwd': root / 'src/architecture_guards', 'env': None}
+                with times.timing('tests'):
+                    result = run_test_calls([call], inferred=inferred)
+                if source_identity(root, hashes) != before or _cargo_guards.scanner_key(root, options) != scan_key:
+                    raise ValueError('Source changed during the tests; result is not a validation')
+                return result
         record = None
         if args[0] == 'test' and '--no-run' not in options:
             record = Path(checkout.enter_context(tempfile.TemporaryDirectory(prefix='cargo-tests-'))) / 'tests.jsonl'
@@ -803,7 +862,8 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
         with times.timing('waiting for the build lock'):
             session = shared.enter_context(admission(
                 store, target, policy, deadline, options,
-                profile=profile, labelled=output is not None, focused=selection is not None))
+                profile=profile, labelled=output is not None, focused=selection is not None,
+                guards=scan_key is not None))
         if session.joining:
             args = [args[0], '--jobs', str(session.jobs), *args[1:]]
         if output and output.exists():
@@ -840,7 +900,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                 'before retrying; protected files were preserved.')
         # A profile's first build in this cache starts from another cache's
         # dependency outputs; see tools/_cargo_seed.py.
-        if not session.joining and profile and not (target / profile).exists():
+        if not scan_key and not session.joining and profile and not warm_profile(target / profile):
             try:
                 if summary := seed(root, store, target, profile):
                     print(summary, file=sys.stderr, flush=True)
@@ -860,6 +920,9 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
             hashes = load_source_hashes(table) if table else {}
             seen = set()
             before = source_identity(root, hashes, seen)
+            # Another edit while queued may have added a second match.
+            if inferred and focused_groups(root, original) != selection:
+                return FOCUS_MISSED
             if table:
                 save_source_hashes(table, hashes, seen)
             if selection:
@@ -900,6 +963,8 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
             after = source_identity(root, None if label else hashes)
             if before != after:
                 raise ValueError('Source changed during Cargo; result is not a labeled validation')
+            if scan_key and record and record.is_file() and _cargo_guards.scanner_key(root, options) == scan_key:
+                _cargo_guards.remember(scanner_record, target, scan_key, artifacts)
             publish_binaries(store, namespace, target, artifacts)
             if output:
                 if not artifacts:
@@ -940,6 +1005,8 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
         finally:
             alone = session.finish_cargo()
             register_locked(root, store, target, artifacts, profile=profile)
+            if session.peer_volume is not None:
+                volumes.append(session.peer_volume)
             if alone and retention_due(root, store, policy, volumes):
                 with times.timing('cache retention'):
                     automatic_locked(root, store, policy, volumes)
@@ -949,7 +1016,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
         report_stale_groups(stale_groups)
         if record:
             with times.timing('tests'):
-                failed = run_recorded_tests(record)
+                failed = run_recorded_tests(record, inferred=inferred)
             if failed:
                 return failed
             if source_identity(root, hashes) != before:
@@ -970,6 +1037,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument('--retire-export-plan', metavar='PLAN',
                       help='Retire reviewed exact legacy Rust libtest exports from a pinned JSON plan')
     parser.add_argument('--dry-run', action='store_true', help='Preview cache or saved/exported build retirement')
+    parser.add_argument('--if-low-space', action='store_true',
+                        help='With --trim-cache --dry-run, queue a full preview only below the free-space reserve')
     parser.add_argument('--cache-gib', help='Total compiler cache budget (default/env: 32 GiB)')
     parser.add_argument('--incremental-gib', help='Incremental cache budget (default/env: 4 GiB)')
     parser.add_argument('--min-free-gib', help='Minimum volume free-space target (default/env: 12 GiB)')
@@ -988,6 +1057,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('--profile and --from-label are only valid with --resolve')
     if options.dry_run and not (options.trim_cache or options.retire_label or options.retire_export_plan):
         parser.error('--dry-run requires --trim-cache, --retire-label or --retire-export-plan')
+    if options.if_low_space and not (options.trim_cache and options.dry_run):
+        parser.error('--if-low-space requires --trim-cache --dry-run')
     if (options.retire_label or options.retire_export_plan) and (options.cargo or cache_options):
         parser.error('Retirement accepts no Cargo arguments or cache budgets')
     if options.trim_cache and options.cargo:
@@ -1024,7 +1095,7 @@ def main(argv: list[str] | None = None) -> int:
         if options.trim_cache or cache_options:
             policy = CachePolicy.from_env(options.cache_gib, options.incremental_gib, options.min_free_gib)
             if options.trim_cache:
-                receipt = trim(root, policy, wait_seconds, dry_run=options.dry_run)
+                receipt = trim(root, policy, wait_seconds, dry_run=options.dry_run, if_low_space=options.if_low_space)
                 print(json.dumps(receipt, indent=2))
                 return 2 if receipt['errors'] else 0
             return run(root, args, options.label, wait_seconds, policy=policy, **focus)

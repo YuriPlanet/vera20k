@@ -154,14 +154,18 @@ pub(crate) fn place(
         )
         .unwrap_or_else(|| panic!("{kind} constructs at {x},{y}"));
     let frame = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(id)
+        .unwrap();
     entity.position.put_location(DriveCoord {
         x: i32::from(x) * 256 + 128,
         y: i32::from(y) * 256 + 128,
         z: i32::from(level + deck) * 104,
     });
     entity.position.set_z_for_test(level + deck);
-    entity.set_on_bridge(bridge);
+    status.set_on_bridge_for_test(bridge);
     if latch {
         let owner = entity.owner();
         entity
@@ -230,12 +234,13 @@ fn locomotors(sim: &Simulation, id: u64) -> (LocomotorKind, Option<LocomotorKind
 fn dead(sim: &Simulation, id: u64) -> bool {
     sim.substrate
         .entities
-        .get(id)
-        .is_none_or(|entity| entity.health.current() == 0 || entity.death.is_dying())
+        .core_of(id)
+        .is_none_or(|core| core.health().current() == 0 || core.status().is_dying())
 }
 
 /// The keys the chain reads, through the production reader on the retail
 /// INIs.
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn retail_chrono_rules() {
     let Some(rules) = retail_rules() else {
@@ -289,6 +294,7 @@ fn retail_chrono_rules() {
 /// Process with no layer test (`0x004DA806..0x004DA877`), so the Fly
 /// Process (`0x004CCB40`) takes it off although the warp left it on the
 /// ground plane.
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
     use crate::sim::movement::air_movement::current_fly_height;
@@ -297,8 +303,12 @@ fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
     };
     let harrier = spawn(&mut sim, &rules, "ORCA", "Americans", SOURCE);
     let height = |sim: &Simulation| {
-        let entity = sim.substrate.entities.get(harrier).expect("alive");
-        current_fly_height(entity, sim.map.resolved_terrain.as_ref())
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_with_status(harrier)
+            .expect("alive");
+        current_fly_height(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref())
     };
     assert_eq!(height(&sim), 0);
     charge_chronosphere(&mut sim, americans);
@@ -362,6 +372,7 @@ fn chain(sim: &Simulation, id: u64) -> Vec<LocomotorKind> {
 /// Teleporter arm (`0x00741A80..0x00741A9C`), and no Drive comes between.
 /// The tank's frames are the native `chrono_process` rows'
 /// (`retail_chrono_warp_frames_match_native_process`).
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn retail_chrono_warp_runs_an_idle_chrono_miner_on_a_tanks_frames() {
     use LocomotorKind::Teleport;
@@ -398,6 +409,7 @@ fn retail_chrono_warp_runs_an_idle_chrono_miner_on_a_tanks_frames() {
 
 /// A Foot standing on the destination is killed when the warp tests the
 /// cell (Update_Position `0x007183C8`), and the warp lands there.
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn retail_chrono_warp_telefrags_the_unit_at_the_destination() {
     let Some((rules, mut sim, americans)) = retail_world() else {
@@ -417,10 +429,57 @@ fn retail_chrono_warp_telefrags_the_unit_at_the_destination() {
     assert_eq!(cell(&sim, tank), TARGET);
 }
 
+/// A unit warped onto an Iron-Curtained one is killed by it (Update_Position
+/// `0x0071840F`), and Update_Position's tail still puts its raw occupation
+/// down (`0x0071872C..0x00718789`) after the kill's UnInit took it off the
+/// map, so its vehicle bit stays behind with nobody to clear it: an
+/// invisible obstacle. Under Fix Original Gameplay Bugs the tail skips the
+/// put for a dead owner, as Phobos's
+/// `TeleportLocomotionClass_MakeRoom_OccupationFix` (hook `0x71872C`).
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn fix_original_bugs_a_chrono_warp_killed_by_the_iron_curtain_leaves_no_mark() {
+    for fix in [false, true] {
+        let Some(mut rules) = retail_rules() else {
+            return;
+        };
+        rules.general.fix_original_bugs = fix;
+        assert_eq!(rules.chrono_walk_skips_dead_owner_mark(), fix);
+        let (rules, mut sim, americans) = world_with(rules, 64, &[]);
+        let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+        let victim = spawn(&mut sim, &rules, "HTNK", "Russians", TARGET);
+        let frame = sim.session.binary_frame();
+        crate::sim::superweapon::invulnerability::apply_invulnerability(
+            sim.substrate.entities.get_mut(victim).unwrap(),
+            frame,
+            10_000,
+            crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+        );
+        charge_chronosphere(&mut sim, americans);
+        click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
+        click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
+        for _ in 0..90 {
+            step(&mut sim, &rules);
+        }
+        assert!(dead(&sim, tank), "the Iron Curtain kills the warped tank");
+        assert!(!dead(&sim, victim));
+        // The tail puts the mark at the coordinate the tank left: off, its
+        // vehicle bit stays there with no one on the cell.
+        assert_eq!(
+            sim.substrate
+                .raw_cell_occupation
+                .ground_bits(SOURCE.0, SOURCE.1),
+            if fix { 0 } else { 0x20 },
+            "fix {fix}"
+        );
+    }
+}
+
 /// Two Foots on the destination: vanilla reads each object's successor
 /// after its kill (`0x0071842F`), which the first one's UnInit has cleared,
 /// so the walk ends and the second lives. Ares's MakeRoom (`1004B980`) read
 /// it before the kill and kills both.
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn ares_make_room_reads_each_successor_before_the_kill() {
     const RULES: &str = "\
@@ -488,6 +547,7 @@ Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n";
 /// and the frame the piggyback ends. A building on the destination makes
 /// one blocked Update_Position; the oracle's twice-blocked row needs a
 /// nearby cell that blocks too, which this map cannot build.
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn retail_chrono_warp_frames_match_native_process() {
     if retail_rules().is_none() {
@@ -539,7 +599,7 @@ fn retail_chrono_warp_frames_match_native_process() {
             if let Some(next) = frames.iter().find(|row| int(&row["frame"]) == frame) {
                 expected = next;
             }
-            let entity = sim.substrate.entities.get(tank).unwrap();
+            let (entity, status) = sim.substrate.entities.get_with_status(tank).unwrap();
             if landed.is_none() && cell(&sim, tank) != SOURCE {
                 landed = Some(frame);
             }
@@ -551,7 +611,7 @@ fn retail_chrono_warp_frames_match_native_process() {
             let timer = warp.timer();
             let actual = serde_json::json!({
                 "state": warp.state(),
-                "warped_out": u8::from(entity.is_warped_out()),
+                "warped_out": u8::from(status.is_warped_out()),
                 "warping_in": u8::from(entity.is_warping_in()),
                 "latched": u8::from(entity.chrono_warp_latch()),
                 "timer": [i64::from(timer.start_frame()) - origin, timer.duration()],
@@ -586,6 +646,7 @@ fn retail_chrono_warp_frames_match_native_process() {
 /// frame), which the oracle's stub answers. Rows this map cannot build are left
 /// out: an object on the bridge list, two objects in one cell, a blocked bridge
 /// cell's search, and the MovementZone remap (the search's input).
+#[cfg(tests_sim_superweapon)]
 #[test]
 #[ignore = "slow; run when changing what it covers"]
 fn retail_chrono_update_position_matches_native_rows() {
@@ -640,10 +701,11 @@ fn retail_chrono_update_position_matches_native_rows() {
             let id = spawn(&mut sim, &rules, name, "Russians", at);
             // Only an infantryman's coordinate enters the test.
             if int(&object[3]) == 0xF {
-                let entity = sim.substrate.entities.get(id).unwrap();
+                let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
                 assert_eq!(
                     crate::sim::movement::ground_pose::object_get_coords(
                         entity,
+                        status.on_bridge(),
                         sim.map.resolved_terrain.as_ref()
                     ),
                     coord(&object[6]),
@@ -665,8 +727,12 @@ fn retail_chrono_update_position_matches_native_rows() {
         click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
         click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
         let target = coord(&row["coord"]);
-        let entity = sim.substrate.entities.get_mut(owner).unwrap();
-        entity.set_on_bridge(row["on_bridge"].as_bool().unwrap());
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(owner)
+            .unwrap();
+        status.set_on_bridge_for_test(row["on_bridge"].as_bool().unwrap());
         let runtime = entity
             .locomotor
             .as_mut()
@@ -721,7 +787,7 @@ fn retail_chrono_update_position_matches_native_rows() {
         for (name, id) in victims {
             assert_eq!(dead(&sim, id), killed.contains(&name), "{name} of {row}");
         }
-        let entity = sim.substrate.entities.get(owner).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(owner).unwrap();
         let runtime = entity
             .locomotor
             .as_ref()
@@ -740,7 +806,7 @@ fn retail_chrono_update_position_matches_native_rows() {
             "Marked of {row}"
         );
         assert_eq!(
-            u8::from(entity.on_bridge()),
+            u8::from(status.on_bridge()),
             int(&row["on_bridge_after"]) as u8,
             "OnBridge of {row}"
         );
@@ -757,6 +823,7 @@ fn retail_chrono_update_position_matches_native_rows() {
 // replaces it with SW_ChronoWarp's lambda 1006F4D0, which forces every Foot's
 // track to its own coordinates and moves those by the cell offset. Ares
 // coverage: `ares_stock_types_tests`.
+#[cfg(tests_sim_superweapon)]
 #[test]
 #[ignore = "slow; CI runs it"]
 fn retail_chrono_warp_destinations_match_native_rows() {
@@ -807,10 +874,11 @@ fn retail_chrono_warp_destinations_match_native_rows() {
         );
         // Only a non-Unit's own coordinate enters the destination.
         if infantry {
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
             assert_eq!(
                 crate::sim::movement::ground_pose::object_get_coords(
                     entity,
+                    status.on_bridge(),
                     sim.map.resolved_terrain.as_ref()
                 ),
                 coord(&row["coords"]),
@@ -895,6 +963,7 @@ fn edge_playfield_world(
     (rules, sim, americans, bounds)
 }
 
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn chrono_warp_at_top_right_corner_and_bottom_edge_keeps_all_rows_in_playfield_and_movable() {
     use crate::sim::cell_rect::cell_is_in_playfield_height_aware;
@@ -937,7 +1006,7 @@ fn chrono_warp_at_top_right_corner_and_bottom_edge_keeps_all_rows_in_playfield_a
                 .collect();
             for &id in &tanks {
                 assert!(
-                    sim.substrate.entities.get(id).unwrap().in_playfield(),
+                    sim.substrate.entities.in_playfield(id),
                     "{label} (ares={ares}): spawned tank starts in playfield"
                 );
             }
@@ -959,7 +1028,7 @@ fn chrono_warp_at_top_right_corner_and_bottom_edge_keeps_all_rows_in_playfield_a
                     !dead(&sim, id),
                     "{label} (ares={ares}): tank {id} must survive warp without self-telefrag"
                 );
-                let entity = sim.substrate.entities.get(id).expect("alive");
+                let (entity, status) = sim.substrate.entities.get_with_status(id).expect("alive");
                 assert!(
                     entity.chrono_warp().is_none(),
                     "{label} (ares={ares}): warp finished for tank {id}"
@@ -979,7 +1048,7 @@ fn chrono_warp_at_top_right_corner_and_bottom_edge_keeps_all_rows_in_playfield_a
                     "{label} (ares={ares}): tank {id} landed outside playfield at {at:?}"
                 );
                 assert!(
-                    entity.in_playfield(),
+                    status.in_playfield(),
                     "{label} (ares={ares}): tank {id} lost in_playfield (would be unselectable) at {at:?}"
                 );
                 assert!(
@@ -1031,18 +1100,19 @@ fn chrono_warp_at_top_right_corner_and_bottom_edge_keeps_all_rows_in_playfield_a
             }
             for (&id, &before) in tanks.iter().zip(&before_cells) {
                 let after = cell(&sim, id);
-                let entity = sim.substrate.entities.get(id).unwrap();
+                let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+                let status = hot.status();
                 assert_ne!(
                     after,
                     before,
                     "{label} (ares={ares}): tank {id} stuck at {before:?} (in_playfield={}, nav_com={:?}, mission={:?}, all_after={:?})",
-                    entity.in_playfield(),
+                    status.in_playfield(),
                     entity.navigation.nav_com(),
-                    entity.mission.effective(),
+                    hot.mission().effective(),
                     tanks.iter().map(|&t| cell(&sim, t)).collect::<Vec<_>>(),
                 );
                 assert!(
-                    entity.in_playfield(),
+                    status.in_playfield(),
                     "{label} (ares={ares}): tank {id} remained in playfield after moving"
                 );
             }
@@ -1050,6 +1120,7 @@ fn chrono_warp_at_top_right_corner_and_bottom_edge_keeps_all_rows_in_playfield_a
     }
 }
 
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn chrono_warp_respects_height_aware_top_edge_and_leaves_interior_targets_unshifted() {
     use crate::sim::cell_rect::cell_is_in_playfield_height_aware;
@@ -1085,7 +1156,7 @@ fn chrono_warp_respects_height_aware_top_edge_and_leaves_interior_targets_unshif
         step(&mut sim, &rules);
     }
     for id in [top_tank, mid_tank] {
-        let entity = sim.substrate.entities.get(id).expect("alive");
+        let (entity, status) = sim.substrate.entities.get_with_status(id).expect("alive");
         let at = (entity.position.rx(), entity.position.ry());
         assert!(
             cell_is_in_playfield_height_aware(
@@ -1095,7 +1166,7 @@ fn chrono_warp_respects_height_aware_top_edge_and_leaves_interior_targets_unshif
             ),
             "tank {id} landed outside height-aware playfield at {at:?}"
         );
-        assert!(entity.in_playfield(), "tank {id} stayed in_playfield");
+        assert!(status.in_playfield(), "tank {id} stayed in_playfield");
     }
 
     // Interior target well inside PlayfieldBounds: zero shift, exact offset preserved.
@@ -1114,6 +1185,7 @@ fn chrono_warp_respects_height_aware_top_edge_and_leaves_interior_targets_unshif
     assert_eq!(cell(&sim, tank_b), (35, 35));
 }
 
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn chrono_warp_onto_lower_ground_takes_the_nearest_shift() {
     // The top margin (x + y <= 36) stands at level 4 and the playfield below
@@ -1142,12 +1214,13 @@ fn chrono_warp_onto_lower_ground_takes_the_nearest_shift() {
     assert!(
         sim.substrate
             .entities
-            .get(tank)
+            .status(tank)
             .expect("alive")
             .in_playfield()
     );
 }
 
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn chrono_clamp_takes_the_nearest_cell_no_other_foot_lands_on() {
     use std::collections::BTreeSet;
@@ -1176,6 +1249,7 @@ fn chrono_clamp_takes_the_nearest_cell_no_other_foot_lands_on() {
     );
 }
 
+#[cfg(tests_sim_superweapon)]
 #[test]
 fn chrono_warp_predicts_a_negative_coordinate_by_its_floor_cell() {
     // Target (0, 33): the Legionnaire one cell left of the source lands left
@@ -1201,7 +1275,7 @@ fn chrono_warp_predicts_a_negative_coordinate_by_its_floor_cell() {
         assert!(
             sim.substrate
                 .entities
-                .get(id)
+                .status(id)
                 .expect("alive")
                 .in_playfield()
         );

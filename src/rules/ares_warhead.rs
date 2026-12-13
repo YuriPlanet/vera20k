@@ -856,10 +856,8 @@ impl AttachEffectRules {
     pub fn initial_delay(&self) -> i32 {
         self.initial_delay
     }
-    /// Warhead and self effects share the stat/cloak aggregates. Temporal
-    /// animation visibility remains a separate mechanism.
-    pub fn visual_combat_path(&self) -> bool {
-        !self.temporal_hides_anim
+    pub fn temporal_hides_anim(&self) -> bool {
+        self.temporal_hides_anim
     }
     pub fn read_pass(&mut self, section: &IniSection, animation: Option<Option<String>>) {
         let _ares = crate::rules::ares_switch::ares_reads();

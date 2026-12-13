@@ -274,8 +274,10 @@ fn action128_retail_foots_use_reverse_shared_sweep_and_finish_the_warp() {
     let source = trigger_type_index(&sim, "SHIFT");
     let action = sim.trigger_runtime.definitions.trigger_types[source].actions[0].clone();
     assert_eq!(action.entry.waypoint_index, Some(15));
+    let (other_entity, other_status) = sim.substrate.entities.get_with_status(other).unwrap();
     let before_other = crate::sim::movement::ground_pose::object_get_coords(
-        sim.substrate.entities.get(other).unwrap(),
+        other_entity,
+        other_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     assert!(sim.apply_live_trigger_action(
@@ -318,20 +320,22 @@ fn action128_retail_foots_use_reverse_shared_sweep_and_finish_the_warp() {
         step(&mut sim, &rules);
     }
     for id in [first, infantry, last] {
-        let entity = sim
+        let (entity, status) = sim
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .expect("survives ordinary ground warp");
         assert!(
-            !entity.chrono_warp_latch() && !entity.is_warped_out() && !entity.is_warping_in(),
+            !entity.chrono_warp_latch() && !status.is_warped_out() && !entity.is_warping_in(),
             "warp finishes for {id}"
         );
         assert!(entity.position.rx().abs_diff(75) <= 2 && entity.position.ry().abs_diff(50) <= 2);
     }
+    let (other_entity, other_status) = sim.substrate.entities.get_with_status(other).unwrap();
     assert_eq!(
         crate::sim::movement::ground_pose::object_get_coords(
-            sim.substrate.entities.get(other).unwrap(),
+            other_entity,
+            other_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         ),
         before_other
@@ -432,7 +436,7 @@ fn action128_skips_only_passengers_with_a_transporter() {
     ));
     let entity = |sim: &Simulation, id| sim.substrate.entities.get(id).unwrap().clone();
     assert!(entity(&sim, occupant).chrono_warp_latch());
-    assert!(entity(&sim, occupant).lifecycle.in_limbo());
+    assert!(sim.substrate.entities.in_limbo(occupant));
     assert!(entity(&sim, reinforcement).chrono_warp_latch());
     assert!(!entity(&sim, rider).chrono_warp_latch());
     // Reverse order: the occupant takes offset 0, the transport 1, the tank 2.
@@ -458,7 +462,11 @@ fn action128_skips_only_passengers_with_a_transporter() {
         step(&mut sim, &rules);
     }
     let soldier = entity(&sim, occupant);
-    assert!(!soldier.chrono_warp_latch() && !soldier.is_warped_out() && !soldier.is_warping_in());
+    assert!(
+        !soldier.chrono_warp_latch()
+            && !sim.substrate.entities.is_warped_out(occupant)
+            && !soldier.is_warping_in()
+    );
     assert!(soldier.position.rx().abs_diff(75) <= 2 && soldier.position.ry().abs_diff(50) <= 2);
 }
 
@@ -494,9 +502,8 @@ pub(super) fn sparse_line_ingress_fixture() -> (
     sim.session.set_map_height_for_test(5);
     sim.substrate
         .entities
-        .get_mut(actor)
+        .mission_mut_for_test(actor)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Retreat),
             0,
@@ -627,9 +634,8 @@ fn object_damage_tags_spring_before_techno_and_reread_the_source_house_index() {
     let source = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (17, 15));
     sim.substrate
         .entities
-        .get_mut(victim)
+        .health_mut_for_test(victim)
         .unwrap()
-        .health
         .set_for_test(80);
     install_event_ingress_map(
         &mut sim,
@@ -664,7 +670,7 @@ fn object_damage_tags_spring_before_techno_and_reread_the_source_house_index() {
         &mut FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate.entities.get(victim).unwrap().health.current(),
+        sim.substrate.entities.health(victim).unwrap().current(),
         79
     );
     assert_eq!(
@@ -778,7 +784,7 @@ fn spawn_type(sim: &mut Simulation, type_id: &str) -> u64 {
     let sid = sim.substrate.allocate_stable_id();
     let owner_id = sim.interner.intern("Neutral");
     let type_id_interned = sim.interner.intern(type_id);
-    let ge = GameEntity::new_at_frame_zero_for_test(
+    let pair = GameEntity::new_at_frame_zero_for_test(
         sid,
         0,
         0,
@@ -792,7 +798,7 @@ fn spawn_type(sim: &mut Simulation, type_id: &str) -> u64 {
         5,
         false,
     );
-    sim.substrate.entities.insert(ge);
+    sim.substrate.entities.insert_pair(pair);
     sid
 }
 
@@ -1445,7 +1451,18 @@ fn all02_empty_team_only_notifies_logic_tags() {
             Some(&overlay),
             &mut FrameEffects::default(),
         );
-        sim.raise_team_left_map_tags(order, &rules, Some(&overlay), &mut FrameEffects::default());
+        assert!(sim.raise_team_left_map_tags(
+            order,
+            &rules,
+            Some(&overlay),
+            &mut FrameEffects::default(),
+        ));
+        assert!(!sim.raise_team_left_map_tags(
+            order,
+            &rules,
+            Some(&overlay),
+            &mut FrameEffects::default(),
+        ));
         assert!(
             global_variables(&sim.trigger_runtime)[9],
             "the registered Logic Tag must receive the broadcast"

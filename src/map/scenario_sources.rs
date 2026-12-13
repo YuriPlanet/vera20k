@@ -358,10 +358,16 @@ fn append_loose_map_records(
             log::warn!("Could not list {}: {error}", downloaded.display());
             Vec::new()
         });
+        let packs = crate::map::source::nested_map_entries(&paths, game_folders);
         files.extend(loose_files_with_extensions(
             paths,
             crate::map::source::CUSTOM_MAP_EXTENSIONS,
         ));
+        files.extend(
+            packs
+                .into_iter()
+                .filter(|(path, _)| retail_enumerated_file(path)),
+        );
     }
     let mut listed: HashSet<_> = records
         .iter()
@@ -406,10 +412,8 @@ pub fn loose_map_record(
     }
     Some(SkirmishScenarioRecord::concrete_from_ini(
         ordinal,
-        SkirmishScenarioSource::LooseMap(file_name),
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default(),
+        SkirmishScenarioSource::LooseMap(file_name.clone()),
+        &file_name,
         &ini,
     ))
 }
@@ -740,6 +744,62 @@ mod tests {
     use crate::map::source::test_support::TestDirectory;
 
     #[test]
+    fn nested_maps_keep_relative_names_and_respect_game_folder_precedence() {
+        let game = TestDirectory::new("pack-game");
+        let maps = TestDirectory::new("pack-maps");
+        for folder in ["A pack/雪", "B", ".hidden"] {
+            std::fs::create_dir_all(maps.path().join(folder)).unwrap();
+        }
+        std::fs::create_dir_all(game.path().join("B")).unwrap();
+        let header = b"[Map]\nSize=0,0,64,64\n[Basic]\nName=Arena\nGameMode=standard\n";
+        for name in [
+            "Arena.map",
+            "B/Arena.map",
+            "A pack/雪/Arena.map",
+            "A pack/Snow.YRM",
+            "B/Coast.MpR",
+            "B/masked.map",
+            "B/other.map",
+            "B/Notes.txt",
+            ".hidden/skip.map",
+        ] {
+            maps.write(name, header);
+        }
+        maps.write("B/mission.mpr", b"[Map]\n[Basic]\nMultiplayerOnly=no\n");
+        game.write("B/MASKED.MAP", header);
+        game.write("B/other.map.yrm", header);
+        game.write("B/unlisted.yrm", header);
+        #[cfg(all(unix, not(target_os = "horizon")))]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(maps.path(), maps.path().join("B/loop")).unwrap();
+            symlink(game.path(), maps.path().join("outside")).unwrap();
+            symlink(
+                game.path().join("B/unlisted.yrm"),
+                maps.path().join("B/link.map"),
+            )
+            .unwrap();
+        }
+
+        let assets = AssetManager::from_loose_root_for_test(game.path());
+        let mut rows = Vec::new();
+        append_loose_map_records(&mut rows, &[game.path()], Some(maps.path()), &assets).unwrap();
+        let expected = [
+            "Arena.map",
+            "A pack/Snow.YRM",
+            "B/Arena.map",
+            "B/Coast.MpR",
+            "A pack/雪/Arena.map",
+        ];
+        assert_eq!(rows.len(), expected.len());
+        for (row, name) in rows.iter().zip(expected) {
+            assert_eq!(row.file_name, name);
+            assert_eq!(row.source, SkirmishScenarioSource::LooseMap(name.into()));
+            assert_eq!(row.to_map_menu_entry().file_name, name);
+        }
+    }
+
+    #[test]
     fn skirmish_mpr_discovery_uses_the_games_active_include_rules() {
         let dir = TestDirectory::new("mpr-include");
         dir.write("Coast.MPR", b"[#include]\n0=CoastData.ini\n");
@@ -941,7 +1001,10 @@ mod tests {
             vec![
                 ("DUEL1.MAP".to_string(), "First Duel".to_string()),
                 ("DUEL2.MAP".to_string(), "Second Duel".to_string()),
-                ("MAX4BUT2WP.MAP".to_string(), "Max4 Two Waypoints".to_string()),
+                (
+                    "MAX4BUT2WP.MAP".to_string(),
+                    "Max4 Two Waypoints".to_string()
+                ),
             ]
         );
         assert_eq!(

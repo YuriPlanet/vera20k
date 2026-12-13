@@ -488,19 +488,20 @@ fn apply_ion_blast_forces(
             while let Some(id) = current {
                 //53CE85/53CE91 tests WhatAmI: Infantry523340=15,
                 //Unit746E20=1; Aircraft41C180=2 is excluded.
-                if let Some(entity) = entities.get(id)
+                if let Some((entity, status)) = entities.get_with_status(id)
                     && matches!(
                         entity.category(),
                         crate::map::entities::EntityCategory::Unit
                             | crate::map::entities::EntityCategory::Infantry
                     )
                 {
-                    let p = ground_pose::object_location(entity, resolved_terrain);
+                    let p =
+                        ground_pose::object_location(entity, status.on_bridge(), resolved_terrain);
                     let position = [p.x, p.y, p.z];
                     let radius = ion_blast::projected_radius(blast.coord, position);
                     if radius < 256 {
                         let sample = RippleFrames::shared().force_sample(blast.frame, radius);
-                        let facing = entity.body_facing_current(binary_frame);
+                        let facing = entities.body_facing_current(id, binary_frame).unwrap_or(0);
                         let loaded = interner
                             .type_handle(entity.type_ref(), rules)
                             .is_some_and(|handle| rules.object_has_loaded_voxel(handle));

@@ -278,10 +278,14 @@ impl GameEntity {
     /// Native ClearLinkedList's exceptional still-offline state is configured
     /// independently with the building power owner's fixture hook.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_temporal_for_test(&mut self, state: TemporalState) {
+    pub fn set_temporal_for_test(
+        &mut self,
+        status: &mut crate::sim::entity_store::HotStatus,
+        state: TemporalState,
+    ) {
         let _ = self.note_names();
         self.temporal = crate::util::sparse::Sparse::from_value(state);
-        self.set_warped_out(self.temporal.is_warped());
+        status.set_warped_out_for_test(self.temporal.is_warped());
         self.set_building_online_for_test(!self.temporal.is_warped());
     }
 
@@ -295,8 +299,8 @@ impl GameEntity {
     /// Unit (7362FB) and Aircraft (414CCC) also hold while warping in under
     /// an erase head. Infantry (51BBD1) tests only the shared +270 byte.
     #[inline]
-    pub fn ai_frozen(&self) -> bool {
-        self.is_warped_out()
+    pub fn ai_frozen(&self, status: crate::sim::entity_store::HotStatus) -> bool {
+        status.is_warped_out()
             || (matches!(
                 self.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
@@ -307,8 +311,8 @@ impl GameEntity {
     /// The native class visits the erase head even after +270 clears. A quiet
     /// turn may skip this prologue only when it has no warp work at all.
     #[inline]
-    pub(crate) fn needs_warp_ai(&self) -> bool {
-        self.temporal.chain_head().is_some() || self.is_warped_out() || self.is_warping_in()
+    pub(crate) fn needs_warp_ai(&self, status: crate::sim::entity_store::HotStatus) -> bool {
+        self.temporal.chain_head().is_some() || status.is_warped_out() || self.is_warping_in()
     }
 
     /// `TechnoClass+0x271` (vtable `+0x1D8`, `0x0070C5C0`): the teleport's
@@ -384,7 +388,7 @@ impl Simulation {
             TemporalShotTarget::None => return,
             TemporalShotTarget::Cell => None,
             TemporalShotTarget::Object(id) => {
-                let Some(entity) = self.substrate.entities.get(id) else {
+                let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
                     return;
                 };
                 let foot = matches!(
@@ -395,6 +399,7 @@ impl Simulation {
                     use crate::sim::world::display_layers::DisplayLayer;
                     let layer = crate::sim::world::entity_layer(
                         entity,
+                        status,
                         self.map.resolved_terrain.as_ref(),
                         Some((rules, &self.interner)),
                     );
@@ -424,10 +429,15 @@ impl Simulation {
                             requested,
                             Some((rules, &self.interner)),
                         );
-                        if let Some((firer_entity, passive_scan)) =
-                            self.substrate.entities.get_mut_with_passive_scan(firer)
+                        if let Some(firer_mission) = self.substrate.entities.mission(firer)
+                            && let Some((firer_entity, attack_target, passive_scan)) = self
+                                .substrate
+                                .entities
+                                .get_mut_with_target_and_passive_scan(firer)
                             && crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                                 firer_entity,
+                                firer_mission,
+                                attack_target,
                                 passive_scan,
                                 requested,
                                 stored,
@@ -617,8 +627,8 @@ impl Simulation {
         }
         // 71B0EA also reasserts +270 when another firer joins an existing
         // head after Teleport state 2 has cleared the byte.
-        if let Some(entity) = self.substrate.entities.get_mut(target) {
-            entity.set_warped_out(true);
+        if let Some(status) = self.substrate.entities.status_mut(target) {
+            status.enter_warp_out();
         }
         // 0x0071B0FC..0x0071B10B: a gattling victim winds down one tick.
         if self
@@ -902,14 +912,20 @@ impl Simulation {
                 return;
             }
         }
-        // Ares 3.0 TemporalClass_UpdateA (1004BB60, hook 0x71A84E): the
-        // target's JammerClass unjams everything and is freed (its next
-        // TechnoClass_Update makes a new one). Its AttachEffect anim hiding
-        // (`TemporalHidesAnim`) belongs to the AttachEffect owner's residual.
+        // A temporal attack interrupts radar jamming and can hide
+        // selected effect animations until the target resumes activity.
         if rules.ares_form()
             && let Some(target) = link.target
         {
             remove_radar_jammer(&mut self.substrate.entities, &mut self.power_states, target);
+        }
+        if rules.ares()
+            && let Some(target) = link.target
+            && let Some(victim) = self.substrate.entities.get_mut(target)
+        {
+            for anim in victim.take_temporal_effect_anims(rules, &self.interner) {
+                self.destroy_anim_with_context(anim, rules);
+            }
         }
         // 0x0071A84E..0x0071A88A: the chain first, then the head's own weapon.
         let chain = link.next.map_or(0, |next| {
@@ -995,13 +1011,13 @@ fn temporal_owner_damage(
     attacker: u64,
     rules: &RuleSet,
 ) -> i32 {
-    let Some(entity) = entities.get(attacker) else {
+    let Some((entity, hot)) = entities.get_with_hot(attacker) else {
         return 0;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return 0;
     };
-    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, object);
+    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object);
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
         rules,
         object,
@@ -1415,8 +1431,8 @@ fn ares_health_factor_warp(
         return warp;
     };
     let health = entities
-        .get(target)
-        .map_or(0, |entity| entity.health.current());
+        .health(target)
+        .map_or(0, |health| health.current());
     let one = || X87::load_f64(NativeF64Bits::ONE);
     let factor = X87::mul(
         X87::sub(
@@ -1901,8 +1917,8 @@ impl Simulation {
         let Some((category, untouched)) = self
             .substrate
             .entities
-            .get(id)
-            .map(|entity| (entity.category(), !entity.needs_warp_ai()))
+            .get_with_status(id)
+            .map(|(entity, status)| (entity.category(), !entity.needs_warp_ai(status)))
         else {
             return true;
         };
@@ -1973,9 +1989,13 @@ impl Simulation {
             );
         }
         if category != EntityCategory::Structure
-            && self.substrate.entities.get(id).is_some_and(|entity| {
-                entity.is_warping_in() || (entity.is_warped_out() && entity.chrono_warp_latch())
-            })
+            && self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(entity, status)| {
+                    entity.is_warping_in() || (status.is_warped_out() && entity.chrono_warp_latch())
+                })
         {
             if self
                 .substrate
@@ -2004,8 +2024,8 @@ impl Simulation {
             if self
                 .substrate
                 .entities
-                .get(id)
-                .is_none_or(|entity| entity.death.is_dying() || !entity.lifecycle.object_alive())
+                .status(id)
+                .is_none_or(|status| status.is_dying() || !status.is_object_alive())
             {
                 return true;
             }
@@ -2013,8 +2033,8 @@ impl Simulation {
         if !self
             .substrate
             .entities
-            .get(id)
-            .is_some_and(GameEntity::ai_frozen)
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| entity.ai_frozen(status))
         {
             return false;
         }
@@ -2054,12 +2074,7 @@ impl Simulation {
         // unit only finishes its current track. The locomotor's Move_To
         // refuses while warped (Drive `0x004AFD71`, Walk `0x0075ACD0`), and it
         // does not process.
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.attack_target.target().is_some())
-        {
+        if self.substrate.entities.attack_target_of(id).is_some() {
             // Each frozen class calls virtual +3C8 (Infantry51BBEF), not
             // the Techno base write set. Its reached tail also clears a
             // Tesla Trooper's automatic charging intent at51B33F.
@@ -2132,10 +2147,10 @@ fn warp_foot_sparkle(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    if !(entity.is_warped_out() || entity.is_warping_in())
+    if !(status.is_warped_out() || entity.is_warping_in())
         || !sparkle_frame(session.binary_frame(), 0)
     {
         return;
@@ -2340,9 +2355,9 @@ impl crate::sim::world::ObjectSubstrate {
     // Invalid-head Update, lone-head LetGo, ReleaseChainNoIdle and
     // ClearLinkedList clear both fields (71A78A, 71AC17, 71AD4D, 71ADE9).
     fn clear_temporal_target(&mut self, target: u64) {
-        if let Some(entity) = self.entities.get_mut(target) {
+        if let Some((entity, status)) = self.entities.get_mut_with_status(target) {
             entity.temporal.head = None;
-            entity.set_warped_out(false);
+            status.exit_warp_out();
         }
     }
     fn temporal_clear_fields(&mut self, attacker: u64) {

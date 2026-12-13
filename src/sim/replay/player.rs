@@ -129,7 +129,7 @@ pub struct ReplayStartup {
     pub room_inis: Option<crate::rules::room_inis::RecordedRoomRules>,
     #[serde(default)]
     native_id_prefix: Option<u32>,
-    /// The raw computer slots that used the adaptive commander at frame zero.
+    /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     vera_commander_slots: Vec<u8>,

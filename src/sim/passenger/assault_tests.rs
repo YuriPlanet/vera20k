@@ -142,17 +142,14 @@ fn an_assaulter_kills_the_occupants_of_an_enemy_building() {
     let sim = &scene.sim;
     for &occupant in &scene.occupants {
         assert!(
-            sim.substrate
-                .entities
-                .get(occupant)
-                .is_none_or(|entity| !entity.lifecycle.object_alive()),
+            !sim.substrate.entities.is_object_alive(occupant),
             "occupant {occupant} killed"
         );
     }
     let bunker = sim.substrate.entities.get(scene.bunker).unwrap();
     assert_eq!(sim.interner.resolve(bunker.owner()), "Russians");
-    let boris = sim.substrate.entities.get(scene.boris).unwrap();
-    assert!(boris.lifecycle.object_alive() && !boris.passenger_role().is_inside_transport());
+    let (boris, boris_status) = sim.substrate.entities.get_with_status(scene.boris).unwrap();
+    assert!(boris_status.is_object_alive() && !boris.passenger_role().is_inside_transport());
     assert_eq!(boris.category(), EntityCategory::Infantry);
     let splashes = sim
         .substrate

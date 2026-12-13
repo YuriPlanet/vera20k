@@ -614,8 +614,9 @@ pub(crate) fn dropped_bomb_water_death_location(
     shared_cell_dummy: &SharedCellDummy,
     id: u64,
 ) -> Option<AnimWorldCoord> {
-    let entity = entities.get(id)?;
-    if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 10
+    let (entity, status) = entities.get_with_status(id)?;
+    if crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain)
+        > 10
         || !entity.was_dropped_as_bomb()
     {
         return None;
@@ -815,7 +816,12 @@ impl Simulation {
         let owner_house = entity.owner();
         let death_facing = rules
             .phobos()
-            .then(|| entity.body_facing_byte(self.session.binary_frame()));
+            .then(|| {
+                self.substrate
+                    .entities
+                    .body_facing_byte(unit_id, self.session.binary_frame())
+            })
+            .flatten();
         let death_turret_facing = (rules.phobos() && object.has_turret)
             .then(|| {
                 entity
@@ -1158,7 +1164,7 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, effects);
         }
-        let Some(entity) = self.substrate.entities.get(building_id) else {
+        let Some((entity, hot)) = self.substrate.entities.get_with_hot(building_id) else {
             return;
         };
         if entity.category() != EntityCategory::Structure {
@@ -1175,7 +1181,7 @@ impl Simulation {
         let location = position_world_coord(&entity.position);
         let owner = entity.owner();
         let selling =
-            entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Selling);
+            hot.mission().effective().known() == Some(crate::sim::mission::MissionType::Selling);
 
         // 5. `0x00441702..0x0044172F`: a computer house's `RevealToAll=`
         // building releases its sight for the current house

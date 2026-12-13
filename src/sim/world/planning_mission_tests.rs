@@ -55,10 +55,10 @@ fn retail_parked_jumpjet_planning_blocks_scanning_until_player_load_drops_the_qu
     let mut parked = false;
     for _ in 0..600 {
         step(&mut sim, &rules);
-        let entity = sim.entities().get(actor).unwrap();
+        let (entity, entity_hot) = sim.entities().get_with_hot(actor).unwrap();
         if (entity.position.rx(), entity.position.ry()) == (15, 12)
             && entity.navigation.nav_com() == Some(NavTargetRef::cell(15, 12))
-            && entity.mission.current().known() == Some(MissionType::Move)
+            && entity_hot.mission().current().known() == Some(MissionType::Move)
         {
             parked = true;
             break;
@@ -79,12 +79,12 @@ fn retail_parked_jumpjet_planning_blocks_scanning_until_player_load_drops_the_qu
         },
     );
     assert_eq!(sim.planning.paths[&actor].nodes.len(), 1);
-    let entity = sim.entities().get(actor).unwrap();
+    let (entity, entity_hot) = sim.entities().get_with_hot(actor).unwrap();
     assert_eq!(
         entity.navigation.nav_com(),
         Some(NavTargetRef::cell(15, 12))
     );
-    assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
+    assert_eq!(entity_hot.mission().current().known(), Some(MissionType::Move));
     let now = sim.session.binary_frame();
     let scan = sim
         .substrate
@@ -524,11 +524,7 @@ fn retail_planned_capture_consumes_engineer_and_clears_its_path() {
         }
     }
     assert_eq!(sim.entities().get(target).unwrap().owner(), owner);
-    assert!(
-        sim.entities()
-            .get(engineer)
-            .is_none_or(|entity| !entity.lifecycle.object_alive())
-    );
+    assert!(!sim.entities().is_object_alive(engineer));
     assert!(!sim.planning.paths.contains_key(&engineer));
 }
 
@@ -650,9 +646,8 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
             }
             assert_eq!(
                 sim.entities()
-                    .get(actor)
+                    .mission(actor)
                     .unwrap()
-                    .mission
                     .effective()
                     .known(),
                 Some(crate::sim::mission::MissionType::Guard)
@@ -683,14 +678,13 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
             for _ in 0..1000 {
                 harvest_dispatched |= sim
                     .entities()
-                    .get(actor)
+                    .mission(actor)
                     .unwrap()
-                    .mission
                     .effective()
                     .known()
                     == Some(crate::sim::mission::MissionType::Harvest);
                 step(&mut sim, &rules);
-                let mission = &sim.entities().get(actor).unwrap().mission;
+                let mission = sim.entities().mission(actor).unwrap();
                 guard_after_harvest |= harvest_dispatched
                     && (mission.current().known() == Some(crate::sim::mission::MissionType::Guard)
                         || mission.queued().known()
@@ -699,7 +693,7 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
                     break;
                 }
             }
-            let actor = sim.entities().get(actor).unwrap();
+            let (actor, actor_hot) = sim.entities().get_with_hot(actor).unwrap();
             assert!(
                 harvest_dispatched,
                 "Harvest must reach the mission owner, planning={planning}"
@@ -709,7 +703,7 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
                 !sim.miner_of(actor).unwrap().cargo().is_empty(),
                 harvests,
                 "planning={planning}, dock_owner={dock_owner:?}, mission={:?}",
-                actor.mission
+                actor_hot.mission()
             );
             if harvests {
                 assert_eq!((actor.position.rx(), actor.position.ry()), (17, 12));

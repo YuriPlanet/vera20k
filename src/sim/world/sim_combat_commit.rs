@@ -961,11 +961,7 @@ impl Simulation {
                     let receiver = match receiver_object {
                         CellObject::Entity(id)
                             if Some(id) != firer
-                                && self
-                                    .substrate
-                                    .entities
-                                    .get(id)
-                                    .is_some_and(|actor| actor.is_live_on_map()) =>
+                                && self.substrate.entities.is_live_on_map(id) =>
                         {
                             let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
                                 id,
@@ -1056,6 +1052,7 @@ impl Simulation {
                 {
                     self.ares_cell_chain_react((rx, ry), rules, overlay_registry, run.effects());
                 }
+                let mut destroyed_walls = Vec::new();
                 if let (Some(grid), Some(registry)) =
                     (self.map.overlay_grid.as_mut(), overlay_registry)
                     && let Some(overlay_id) = grid.cell(rx, ry).overlay_id
@@ -1071,7 +1068,7 @@ impl Simulation {
                                 .warhead(warhead_name)
                                 .is_some_and(|warhead| warhead.wall))
                     {
-                        let _wall = {
+                        let wall = {
                             let mut host = SimulationWallRuntimeHost {
                                 buildings: self.substrate.wall_buildings(&self.interner, rules),
                                 dirty_cells: &mut self.dirty_cells,
@@ -1092,7 +1089,21 @@ impl Simulation {
                             )
                         };
                         #[cfg(any(test, feature = "test-support"))]
-                        effects.wall_mutations.extend(_wall.mutations);
+                        effects.wall_mutations.extend(wall.mutations);
+                        destroyed_walls = wall.destroyed_cells;
+                    }
+                }
+                // Fix Original Gameplay Bugs: the wave's wall damage
+                // (480CB0 at 75F46E) has no detach sweep, so whoever
+                // force-fires the wall keeps firing at the ground (Phobos
+                // 0x480EF6, 0x4808A9).
+                if rules.detaches_destroyed_wall_targets() {
+                    for (wall_x, wall_y) in destroyed_walls {
+                        self.stop_all_targeting_target(
+                            TargetKind::Cell(wall_x, wall_y),
+                            rules,
+                            run.effects(),
+                        );
                     }
                 }
 
@@ -1385,7 +1396,7 @@ pub fn receive_own_health_c4(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(health) = entities.get(id).map(|e| e.health.current()) else {
+    let Some(health) = entities.health(id).map(|h| h.current()) else {
         return;
     };
     let warhead = interner.intern(&rules.bridge_warheads.c4_name);
@@ -1745,10 +1756,14 @@ impl Simulation {
         use crate::sim::combat::fire_error::FireError;
         use crate::sim::combat::fire_error_world::FireSubject;
         let sim = &*self;
-        let ready = sim.substrate.entities.get(id).is_some_and(|firer| {
-            firer.lifecycle.object_alive()
-                && !firer.lifecycle.in_limbo()
-                && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
+        let ready = sim
+            .substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(firer, status)| {
+                status.is_object_alive()
+                    && !status.in_limbo()
+                    && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
                     FireSubject {
                         occupancy: &sim.substrate.occupancy,
                         entities: &sim.substrate.entities,

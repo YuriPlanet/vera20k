@@ -450,8 +450,8 @@ pub(crate) enum ScanRange {
 /// Player-issued and map-created Area Guard share the committed mission and
 /// its ArchiveTarget post. A queued order changes this choice only when the
 /// mission owner promotes it.
-pub(crate) fn scan_mission_for(entity: &GameEntity) -> ScanMission {
-    if entity.mission.current().known() == Some(MissionType::AreaGuard) {
+pub(crate) fn scan_mission_for(mission: crate::sim::mission::MissionCom) -> ScanMission {
+    if mission.current().known() == Some(MissionType::AreaGuard) {
         ScanMission::AreaGuard
     } else {
         ScanMission::Guard
@@ -476,13 +476,13 @@ pub(crate) fn object_threat_range(
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> i32 {
-    let Some(actor) = entities.get(id) else {
+    let Some((actor, hot)) = entities.get_with_hot(id) else {
         return 0;
     };
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return 0;
     };
-    let current_mission = actor.mission.current().known();
+    let current_mission = hot.mission().current().known();
     let weapon_range =
         if guard_range_leptons(object, current_mission == Some(MissionType::AreaGuard)) == 0 {
             guard_weapon_range(actor, object, entities, rules, interner)
@@ -937,14 +937,17 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
         // weapon ranges from the same effective guard value. With
         // AreaGuardRange=0 and GuardRange=9 it must still read them; a check
         // against GuardRange alone would pass [0, 0] and lose the fallback.
-        let mut actor =
+        let actor =
             crate::sim::game_entity::GameEntity::test_default(1, "ZEROAREA", "Test", 0, 0);
-        actor.mission.set_current_for_test(
-            crate::sim::mission::MissionId::from_known(MissionType::AreaGuard),
-            0,
-        );
         let mut entities = crate::sim::entity_store::EntityStore::new();
         entities.insert(actor);
+        entities
+            .mission_mut_for_test(1)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_known(MissionType::AreaGuard),
+                0,
+            );
         let interner = crate::sim::intern::test_interner();
         assert_eq!(
             object_threat_range(&entities, &interner, 1, &rules),
@@ -1031,14 +1034,17 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
 
         // Phobos' `AreaThreats` candidate check reads the same owner
         // (`object_threat_range`), so the cap has to arrive there too.
-        let mut scanner =
+        let scanner =
             crate::sim::game_entity::GameEntity::test_default(1, "MAXCUSTOM", "Test", 0, 0);
-        scanner.mission.set_current_for_test(
-            crate::sim::mission::MissionId::from_known(MissionType::AreaGuard),
-            0,
-        );
         let mut entities = crate::sim::entity_store::EntityStore::new();
         entities.insert(scanner);
+        entities
+            .mission_mut_for_test(1)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_known(MissionType::AreaGuard),
+                0,
+            );
         let interner = crate::sim::intern::test_interner();
         assert_eq!(
             object_threat_range(&entities, &interner, 1, &rules),

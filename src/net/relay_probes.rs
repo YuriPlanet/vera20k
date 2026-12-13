@@ -85,6 +85,36 @@ impl Default for TargetState {
     }
 }
 
+impl TargetState {
+    /// Count the first valid reply to a sent HELLO and retain its round trip.
+    fn record_challenge(&mut self, key: &SecretKey, packet: &[u8], arrived: Instant) -> bool {
+        let Ok((header, payload)) = envelope::open(envelope::Direction::Down, key, packet) else {
+            return false;
+        };
+        if header.kind != envelope::CHALLENGE
+            || header.session != 0
+            || payload.len() != CHALLENGE_COOKIE_LEN
+            || !(1..=u32::from(PROBE_ATTEMPTS)).contains(&header.sequence)
+        {
+            return false;
+        }
+        let slot = (header.sequence - 1) as usize;
+        let Some(sent_at) = self.sent_at[slot] else {
+            return false;
+        };
+        if self.rtts_ms[slot].is_some() {
+            return false;
+        }
+        let rtt = arrived
+            .saturating_duration_since(sent_at)
+            .as_millis()
+            .min(u128::from(MAX_REPORTED_RTT_MS)) as u32;
+        self.rtts_ms[slot] = Some(rtt);
+        self.received = self.received.saturating_add(1);
+        true
+    }
+}
+
 fn is_transient_recv_error(error: &std::io::Error) -> bool {
     if matches!(
         error.kind(),
@@ -217,26 +247,9 @@ pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Ve
                     .iter()
                     .zip(states.iter_mut())
                     .find(|(target, _)| target.address == from)
-                    && let Ok((header, payload)) =
-                        envelope::open(envelope::Direction::Down, &target.key, &recv_buf[..len])
-                    && header.kind == envelope::CHALLENGE
-                    && header.session == 0
-                    && payload.len() == CHALLENGE_COOKIE_LEN
-                    && (1..=u32::from(PROBE_ATTEMPTS)).contains(&header.sequence)
+                    && state.record_challenge(&target.key, &recv_buf[..len], arrived)
                 {
-                    let slot = (header.sequence - 1) as usize;
-                    if state.rtts_ms[slot].is_none()
-                        && let Some(sent_at) = state.sent_at[slot]
-                    {
-                        let rtt = arrived
-                            .saturating_duration_since(sent_at)
-                            .as_millis()
-                            .min(u128::from(MAX_REPORTED_RTT_MS))
-                            as u32;
-                        state.rtts_ms[slot] = Some(rtt);
-                        state.received = state.received.saturating_add(1);
-                        total_received += 1;
-                    }
+                    total_received += 1;
                 }
             }
             Ok(_) => {}
@@ -516,19 +529,52 @@ mod tests {
     fn duplicate_challenges_are_not_double_counted_and_cancellation_returns_empty() {
         let secret = [0x77; 32];
         let (ticket, packet_key) = probe_ticket(secret);
-        // Each CHALLENGE arrives twice, as UDP may deliver it.
-        let relay = LoopbackRelay::start(secret, ticket, 2);
-
-        let targets = vec![ProbeTarget::new(relay.address(), ticket, packet_key)];
-        let results = probe_relays(&targets, &|| false);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].sent, PROBE_ATTEMPTS);
-        assert_eq!(results[0].received, PROBE_ATTEMPTS);
+        // A live UDP pass can lose a reply even on loopback. Drive the real
+        // relay and receiver directly so duplicate delivery and loss are known.
+        let source = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 12345);
+        let target = ProbeTarget::new(source, ticket, packet_key);
+        let mut server = vera20k_relay_protocol::RelayServer::new(SecretKey::new(secret), 4);
+        let start = Instant::now();
+        let mut state = TargetState {
+            sent_at: std::array::from_fn(|i| Some(start + PROBE_INTERVAL * i as u32)),
+            sent: PROBE_ATTEMPTS,
+            ..TargetState::default()
+        };
+        let now = unix_now();
+        let mut hello = Vec::new();
+        for round in 0..PROBE_ATTEMPTS {
+            let slot = usize::from(round);
+            let elapsed = PROBE_INTERVAL * u32::from(round);
+            let sent = start + elapsed;
+            envelope::seal(
+                envelope::Direction::Up,
+                &target.key,
+                envelope::Header {
+                    kind: envelope::HELLO,
+                    session: 0,
+                    sequence: u32::from(round) + 1,
+                },
+                &target.ticket,
+                &mut hello,
+            )
+            .unwrap();
+            let replies = server
+                .process(source, &hello, now + elapsed.as_secs())
+                .unwrap();
+            assert_eq!(replies.len(), 1);
+            let packet = &replies[0].bytes;
+            // Until the last reply arrives its slot must still count as lost,
+            // however many duplicates have arrived for the earlier slots.
+            assert_eq!(state.received, round);
+            assert_eq!(state.rtts_ms[slot], None);
+            assert!(state.record_challenge(&target.key, packet, sent + Duration::from_millis(5)));
+            assert!(!state.record_challenge(&target.key, packet, sent + Duration::from_millis(20)));
+            assert_eq!(state.rtts_ms[slot], Some(5));
+        }
+        assert_eq!(state.received, state.sent);
 
         // Cancelled probe returns empty rather than partial fabricated loss.
-        let cancelled = probe_relays(&targets, &|| true);
-        assert!(cancelled.is_empty());
-        relay.stop();
+        assert!(probe_relays(&[target], &|| true).is_empty());
     }
 
     /// Fixed envelopes the relay's own code seals: a probe's HELLO and the

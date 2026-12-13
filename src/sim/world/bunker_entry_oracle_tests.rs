@@ -86,7 +86,12 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
         Some(NavTargetRef::object(bunker)),
     );
     assert_ne!(
-        building.mission.effective().known(),
+        sim.substrate
+            .entities
+            .mission(bunker)
+            .unwrap()
+            .effective()
+            .known(),
         Some(MissionType::Repair)
     );
     assert_eq!(building.bunker.occupant(), None);
@@ -168,7 +173,15 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
         building.building.bunker_runtime.unwrap().state(),
         BunkerState::Occupied,
     );
-    assert_eq!(unit.mission.effective().known(), Some(MissionType::Guard));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .mission(tank)
+            .unwrap()
+            .effective()
+            .known(),
+        Some(MissionType::Guard)
+    );
     assert!(!unit.seldom.selection.is_selected());
 }
 
@@ -298,6 +311,115 @@ fn stock_tank_bunker_stop_releases_the_approach_for_another_tank() {
         sim.substrate.entities.get(first).unwrap().bunker.link(),
         BunkerLink::None
     );
+}
+
+/// A Magnetron ordered at a tank that then drives into a Tank Bunker.
+/// Assign_Target turns an IsLocomotor weapon's bunkered target into its
+/// bunker (`0x006FCE4B..0x006FCEB5`), but this target was assigned before
+/// the tank went in, and the installation does not turn it away, so the
+/// Magnetron reaches range still aimed at the tank. The beam's detonation
+/// refuses only a unit still in its war factory (`0x0046953E..0x004695E6`),
+/// so natively it lifts the tank out with its bunker link kept. Under Fix
+/// Original Gameplay Bugs (`RuleSet::refuses_lift_from_bunker`, Phobos's
+/// hook `0x46954C`) it refuses the bunkered tank too.
+fn magnetron_at_a_tank_that_drives_into_a_bunker(fix: bool) {
+    let Some(mut rules) = retail_bunker_rules() else {
+        return;
+    };
+    rules.general.fix_original_bugs = fix;
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x46954C);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    let bunker = sim
+        .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("LTNK", "Americans", 4, 10, 0, &rules)
+        .unwrap();
+    let magnetron = sim
+        .spawn_object("TELE", "Russians", 29, 29, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::clicked_mission(
+            tank,
+            MissionType::Enter,
+            crate::sim::combat::TargetKind::Entity(bunker),
+        ),
+        Some(&rules),
+    ));
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::Attack {
+            attacker_id: magnetron,
+            target_id: tank,
+        },
+        Some(&rules),
+    ));
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(magnetron),
+        Some(crate::sim::combat::TargetKind::Entity(tank)),
+        "the tank is not yet bunkered, so the Magnetron aims at the tank"
+    );
+    let held = |sim: &Simulation| {
+        sim.substrate.entities.get(magnetron).unwrap().lift.target() == Some(tank)
+    };
+    let mut installed = false;
+    for _ in 0..900 {
+        advance(&mut sim, &rules);
+        assert!(!held(&sim), "the tank installs before the beam reaches it");
+        if sim.substrate.entities.get(tank).unwrap().bunker.link() == BunkerLink::Installed(bunker)
+        {
+            installed = true;
+            break;
+        }
+    }
+    assert!(installed, "the tank installs in the bunker");
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(magnetron),
+        Some(crate::sim::combat::TargetKind::Entity(tank)),
+        "the installation leaves the Magnetron aimed at the tank"
+    );
+    let mut lifted = false;
+    for _ in 0..900 {
+        advance(&mut sim, &rules);
+        if held(&sim) {
+            lifted = true;
+            break;
+        }
+    }
+    let unit = sim.substrate.entities.get(tank).unwrap();
+    if fix {
+        assert!(!lifted, "on: the beam refuses the bunkered tank");
+        assert_eq!(unit.bunker.link(), BunkerLink::Installed(bunker));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(bunker)
+                .unwrap()
+                .bunker
+                .occupant(),
+            Some(tank)
+        );
+    } else {
+        assert!(lifted, "off: the original lifts the tank out of its bunker");
+        assert_eq!(unit.lift.source(), Some(magnetron));
+        assert_eq!(
+            unit.bunker.link(),
+            BunkerLink::Installed(bunker),
+            "off: the lifted tank keeps its bunker link"
+        );
+    }
+}
+
+#[test]
+fn magnetron_lifts_a_tank_that_drove_into_a_bunker() {
+    magnetron_at_a_tank_that_drives_into_a_bunker(false);
+}
+
+#[test]
+fn fix_original_bugs_magnetron_leaves_a_tank_that_drove_into_a_bunker() {
+    magnetron_at_a_tank_that_drives_into_a_bunker(true);
 }
 
 fn int(value: &Value) -> i32 {
@@ -472,10 +594,8 @@ impl NativeScene {
         sim.remove_entity_occupancy(unit);
         sim.remove_entity_occupancy(second);
         for id in [unit, second, bunker, other] {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity
-                .mission
-                .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
+            let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
+            mission.apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                     current: MissionId::from_raw(if id == unit || id == second {
                         int(&row["input"]["mission"])
                     } else {
@@ -503,11 +623,14 @@ impl NativeScene {
                 ),
                 !unarmed
             );
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.body_facing = crate::sim::movement::facing_class::FacingClass::new(
+            *sim.substrate
+                .entities
+                .body_facing_mut_for_test(id)
+                .unwrap() = crate::sim::movement::facing_class::FacingClass::new(
                 int(&inputs["unit"]["facing"]) as u16,
                 int(&inputs["unit"]["rot"]),
             );
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.navigation.set_nav_com_for_test(None);
             entity.navigation.set_nav_com_aux_for_test(None);
             entity
@@ -556,8 +679,8 @@ impl NativeScene {
     }
 
     fn snapshot(&self) -> Value {
-        let unit = self.sim.substrate.entities.get(self.unit).unwrap();
-        let bunker = self.sim.substrate.entities.get(self.bunker).unwrap();
+        let (unit, unit_hot) = self.sim.substrate.entities.get_with_hot(self.unit).unwrap();
+        let (bunker, bunker_hot) = self.sim.substrate.entities.get_with_hot(self.bunker).unwrap();
         let other = self.sim.substrate.entities.get(self.other).unwrap();
         let second = self.sim.substrate.entities.get(self.second).unwrap();
         let drive = unit
@@ -573,6 +696,7 @@ impl NativeScene {
         };
         let position = crate::sim::movement::ground_pose::object_get_coords(
             unit,
+            unit_hot.status().on_bridge(),
             self.sim.map.resolved_terrain.as_ref(),
         );
         let rng = self.sim.scenario_rng.logical_view();
@@ -585,10 +709,10 @@ impl NativeScene {
             .map(|&x| if x == u8::MAX { -1 } else { i32::from(x) })
             .collect();
         json!({
-            "unit_mission":unit.mission.current().raw(), "unit_queued":unit.mission.queued().raw(),
+            "unit_mission":unit_hot.mission().current().raw(), "unit_queued":unit_hot.mission().queued().raw(),
             "unit_nav":self.nav(unit.navigation.nav_com()), "unit_contact":self.name(unit.seldom.radio_contacts.slot(0)),
             "bunker_contact":self.name(bunker.seldom.radio_contacts.slot(0)), "other_contact":self.name(other.seldom.radio_contacts.slot(0)),
-            "bunker_mission":bunker.mission.current().raw(), "bunker_queued":bunker.mission.queued().raw(),
+            "bunker_mission":bunker_hot.mission().current().raw(), "bunker_queued":bunker_hot.mission().queued().raw(),
             "bunker_state":bunker.building.bunker_runtime.unwrap().state() as u8,
             "unit_coord":[position.x,position.y,position.z],
             "drive_destination":xyz(drive.destination()), "drive_head":xyz(drive.head_to()),

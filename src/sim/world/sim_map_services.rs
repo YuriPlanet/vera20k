@@ -419,7 +419,7 @@ impl Simulation {
         crate::sim::anim_class::AnimWorldCoord {
             x,
             y,
-            z: crate::sim::movement::ground_pose::object_world_z_leptons(entity, None),
+            z: crate::sim::movement::ground_pose::object_world_z_leptons(entity, false, None),
         }
     }
 
@@ -927,8 +927,8 @@ pub fn change_visible_map_area(
     // springs a Tag that changes a later object's owner, IsAlive or Limbo
     // within the same action.
     let membership_updates = entities
-        .iter_sorted()
-        .map(|(stable_id, entity)| {
+        .iter_with_status()
+        .map(|(stable_id, entity, status)| {
             let member = crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (
                     i32::from(entity.position.rx()),
@@ -943,11 +943,11 @@ pub fn change_visible_map_area(
             // corpse still Sees; a dying SHP wreck does not, since its
             // native UnInit already cleared IsAlive (`is_active`). The
             // clients are those on which 0x0050B6F0 passes.
-            let see = !entity.in_playfield()
+            let see = !status.in_playfield()
                 && member
                 && entity.category() != EntityCategory::Structure
-                && entity.is_active()
-                && !entity.lifecycle.in_limbo();
+                && status.is_active()
+                && !status.in_limbo();
             let clients = if see {
                 human_player_client_set(session, &*houses, &*reveal_viewers, entity.owner())
             } else {
@@ -958,8 +958,8 @@ pub fn change_visible_map_area(
         .collect::<Vec<_>>();
     // Set_Clipped_LocalSize's exact store (`0x0056730E`).
     for &(stable_id, member, _) in &membership_updates {
-        if let Some(entity) = entities.get_mut(stable_id) {
-            entity.in_playfield.store(member);
+        if let Some(status) = entities.status_mut(stable_id) {
+            status.in_playfield_mut().store(member);
         }
     }
     // The false->true callback is Object See(0, 0) (vt+0x120 at

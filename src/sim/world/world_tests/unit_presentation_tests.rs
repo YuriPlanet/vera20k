@@ -44,13 +44,19 @@ fn a_jumpjet_cruising_over_water_leaves_no_wake() {
         .with_moving_for_test(true);
     let speed = crate::sim::movement::SpeedRules::new(&rules, &sim.interner, &sim.houses);
     let jumpjet = sim.substrate.entities.get(id).expect("Jumpjet");
+    let jumpjet_facing = sim.substrate.entities.body_facing(id).expect("Jumpjet facing");
     let object = rules.object("JJV").expect("Jumpjet type");
     assert!(crate::sim::movement::motion_query::is_moving_now(
-        jumpjet, speed, 10
+        jumpjet,
+        jumpjet_facing,
+        speed,
+        10
     ));
     assert_eq!(
         super::wake_anchor_for(
             jumpjet,
+            jumpjet_facing,
+            sim.substrate.entities.on_bridge(id),
             object,
             &rules,
             speed,
@@ -262,8 +268,11 @@ Wake=MYWAKE
     let speed = crate::sim::movement::SpeedRules::new(&rules, &sim.interner, &sim.houses);
     let object = rules.object("WALKER").expect("walker type");
     let walker = sim.substrate.entities.get(id).expect("walker entity");
+    let walker_facing = sim.substrate.entities.body_facing(id).expect("walker facing");
     let (_, name) = super::wake_anchor_for(
         walker,
+        walker_facing,
+        sim.substrate.entities.on_bridge(id),
         object,
         &rules,
         speed,

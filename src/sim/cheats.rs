@@ -41,13 +41,37 @@ pub struct CheatFlags {
     pub build_anywhere: bool,
     /// Keep all granted superweapons of the local player charged to 100% Ready.
     pub instant_superweapons: bool,
+    /// A harvester cuts a bale without lowering the cell's ore density, so an
+    /// ore field never runs dry. Only the harvest path reads it; craters and
+    /// other reduction sources still remove ore.
+    pub infinite_ore: bool,
+    /// Percent of a refinery deposit a computer house is paid. `None` keeps the
+    /// retail payment, so older payloads and snapshots decode unchanged.
+    pub ai_income_pct: Option<u16>,
 }
+
+/// Trainer percent range for [`CheatFlags::ai_income_pct`]. The lower bound
+/// keeps a computer's income meaningful; the upper one keeps deposits inside
+/// an i32 after scaling.
+pub const AI_INCOME_PCT_MIN: u16 = 25;
+pub const AI_INCOME_PCT_MAX: u16 = 400;
 
 impl CheatFlags {
     fn normalized(mut self) -> Self {
         self.money_target = self.money_target.clamp(0, MAX_MONEY_TARGET);
         self.damage_scale = self.damage_scale.min(MAX_DAMAGE_SCALE);
+        // Zero and 100 both name the retail payment: an explicit client value
+        // of either must not stay as a percent that active() would ignore.
+        self.ai_income_pct = match self.ai_income_pct {
+            None | Some(0) | Some(100) => None,
+            Some(percent) => Some(percent.clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX)),
+        };
         self
+    }
+
+    /// The effective computer-deposit percent: an unset field reads as retail.
+    pub fn ai_income_percent(self) -> u16 {
+        self.ai_income_pct.unwrap_or(100)
     }
 
     fn active(self) -> bool {
@@ -61,6 +85,8 @@ impl CheatFlags {
             || self.tech_boost
             || self.build_anywhere
             || self.instant_superweapons
+            || self.infinite_ore
+            || self.ai_income_percent() != 100
     }
 }
 
@@ -89,6 +115,10 @@ pub enum DebugToolsError {
     Unavailable,
     #[error("trainer requires the current living local human house")]
     NoLocalHouse,
+    #[error("trainer target is not a computer house")]
+    NotAiHouse,
+    #[error("trainer target house is not in this match")]
+    UnknownHouse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +145,14 @@ pub struct DebugToolsState {
     granted_supers: Vec<TrainerSuperGrant>,
     #[cfg(feature = "debug-tools")]
     logged_entities: Vec<u64>,
+}
+
+impl DebugToolsState {
+    /// Test-only: install trainer flags without the offline admission gate.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cheat_flags_for_test(&mut self, flags: CheatFlags) {
+        self.flags = flags.normalized();
+    }
 }
 
 impl Simulation {
@@ -222,6 +260,19 @@ fn debug_local_owner(session: &ScenarioSession, houses: &Houses) -> Option<Inter
     })
 }
 
+fn promotion_target(
+    entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    owner: InternedId,
+) -> bool {
+    entity.owner() == owner
+        && status.is_object_alive()
+        && !status.is_dying()
+        && entity.category() != crate::map::entities::EntityCategory::Structure
+        && entity.seldom.selection.is_selected()
+        && entity.veterancy.rank_kind() != crate::sim::combat::veterancy::VeterancyRank::Elite
+}
+
 fn trainer_write_owner(
     session: &ScenarioSession,
     debug_tools: &DebugTools,
@@ -304,6 +355,39 @@ pub fn debug_reveal_map(
     trainer_available(session, debug_tools, houses) && debug_tools.flags.reveal_map
 }
 
+/// Scale one refinery deposit by the trainer's computer-income percent. A
+/// human deposit, an unset percent and every non-offline context keep the
+/// exact bales the dock drained.
+pub fn scaled_ai_deposit_bales(
+    bales: i32,
+    owner: InternedId,
+    debug_tools: &DebugTools,
+    session: &ScenarioSession,
+    houses: &Houses,
+) -> i32 {
+    let percent = debug_tools.flags.ai_income_percent();
+    let policy = session.rule_policy();
+    let Some(house) = houses.get(&owner) else {
+        return bales;
+    };
+    // A house that is not a computer (a human, a passive neutral, or the Brutal
+    // commander playing with player rules) keeps the retail payment, matching
+    // the other AI-economy rules in the simulation.
+    if bales <= 0
+        || percent == 100
+        || debug_tools.context != DebugSessionContext::Offline
+        || house.is_controlled_by_human(policy)
+        || house.multiplay_passive()
+        || house.commander_uses_player_rules(policy)
+    {
+        return bales;
+    }
+    // Whole bales cannot express a fraction; round half up and keep a paid load
+    // worth at least one bale so a low percent cannot swallow a tiny deposit.
+    let scaled = (i64::from(bales) * i64::from(percent) + 50) / 100;
+    i32::try_from(scaled).unwrap_or(bales).max(1)
+}
+
 impl Simulation {
     pub fn set_cheat_flags(&mut self, flags: CheatFlags) -> Result<(), DebugToolsError> {
         let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
@@ -320,6 +404,16 @@ impl Simulation {
             self.houses.request_house_tech_tree_recheck(owner);
         }
         Ok(())
+    }
+
+    /// Check the live selection before ending an unmodified replay.
+    pub fn trainer_can_promote_selected(&self) -> bool {
+        trainer_write_owner(&self.session, &self.debug_tools, &self.houses).is_ok_and(|owner| {
+            self.substrate
+                .entities
+                .iter_with_core()
+                .any(|(_, entity, core)| promotion_target(entity, core.status(), owner))
+        })
     }
 
     pub fn request_trainer_action(&mut self, action: TrainerAction) -> Result<(), DebugToolsError> {
@@ -375,6 +469,72 @@ impl Simulation {
             crate::sim::credit_income::add_credits(&mut self.houses, owner, delta);
         }
         Ok(self.houses[&owner].economy().credits())
+    }
+
+    fn trainer_ai_target(
+        &self,
+        target: &str,
+    ) -> Result<(InternedId, &crate::sim::house_state::HouseState), DebugToolsError> {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
+        let house = self
+            .houses
+            .in_order()
+            .find(|house| self.interner.resolve(house.name()).eq_ignore_ascii_case(target))
+            .ok_or(DebugToolsError::UnknownHouse)?;
+        if house.is_controlled_by_human(self.session.rule_policy())
+            || house.is_defeated()
+            || house.multiplay_passive()
+            || !is_non_observer_house(&self.session, house.name())
+            || matches!(
+                self.interner.resolve(house.name()),
+                "Neutral" | "Civilian" | "Passive" | "Special"
+            )
+        {
+            return Err(DebugToolsError::NotAiHouse);
+        }
+        Ok((owner, house))
+    }
+
+    /// Check a queued change against the live house before closing the replay.
+    pub fn trainer_ai_difficulty(
+        &self,
+        target: &str,
+    ) -> Result<crate::sim::house_state::HouseDifficulty, DebugToolsError> {
+        self.trainer_ai_target(target).map(|(_, house)| house.difficulty())
+    }
+
+    /// Point one computer house at another difficulty while the match runs.
+    /// The row rewrites the house's live combat biases and every
+    /// difficulty-indexed AI table; leaving Hard also drops the Brutal VERA
+    /// commander, a Hard-only seat. This is a trainer write, so it is refused
+    /// outside an admitted offline session and closes replay recording instead
+    /// of entering the command stream.
+    pub fn trainer_set_ai_difficulty(
+        &mut self,
+        target: &str,
+        difficulty: crate::sim::house_state::HouseDifficulty,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<crate::sim::house_state::HouseDifficulty, DebugToolsError> {
+        let (owner, house) = self.trainer_ai_target(target)?;
+        let target_id = house.name();
+        let previous = house.difficulty();
+        let country = house.country();
+        let policy = self.session.rule_policy();
+        if previous == difficulty {
+            return Ok(previous);
+        }
+        let country_biases = country.map_or_else(
+            crate::rules::ruleset::CountryDifficultyBiases::default,
+            |id| rules.country_difficulty_biases(self.interner.resolve(id)),
+        );
+        let Some(house) = self.houses.get_mut(&target_id) else {
+            return Err(DebugToolsError::UnknownHouse);
+        };
+        house.set_difficulty_live(difficulty, rules, country_biases, policy);
+        self.debug_tools.owner = Some(owner);
+        self.debug_tools.modified = true;
+        self.note_revision();
+        Ok(previous)
     }
 
     fn resolve_trainer_spawn_houses(
@@ -734,22 +894,29 @@ impl Simulation {
             let mut healed_structure = false;
             let (entities, interner) =
                 entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
-            for entity in entities.values_mut() {
-                if entity.owner() != owner
-                    || !entity.lifecycle.object_alive()
-                    || entity.death.is_dying()
-                    || entity.health.current() <= 0
-                {
-                    continue;
-                }
-                if let Some(object) = interner.object_type(entity.type_ref(), rules)
-                    && object.strength > entity.health.current()
-                {
-                    entity.health.set(object.strength);
-                    healed_structure |=
-                        entity.category() == crate::map::entities::EntityCategory::Structure;
-                }
-            }
+            entities.for_each_entry_mut(
+                |_| true,
+                |entry| {
+                    let status = entry.status();
+                    let health = entry.health();
+                    let entity = entry.get();
+                    if entity.owner() != owner
+                        || !status.is_object_alive()
+                        || status.is_dying()
+                        || !health.is_alive()
+                    {
+                        return;
+                    }
+                    if let Some(object) = interner.object_type(entity.type_ref(), rules)
+                        && object.strength > health.current()
+                    {
+                        let (entity, mut hot) = entry.into_hot_mut();
+                        hot.health_mut().set(object.strength);
+                        healed_structure |=
+                            entity.category() == crate::map::entities::EntityCategory::Structure;
+                    }
+                },
+            );
             // The paused action bypasses Building AI's ordinary health sample.
             // Ask the existing House owner to refresh retained generation even
             // if the building's next live AI visit is gated.
@@ -758,15 +925,19 @@ impl Simulation {
             }
         }
         if pending & 2 != 0 {
-            for entity in self.substrate.entities.values_mut() {
-                if entity.owner() == owner
-                    && entity.lifecycle.object_alive()
-                    && !entity.death.is_dying()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
-                {
-                    entity.veterancy.set_elite();
-                }
-            }
+            self.substrate.entities.for_each_entry_mut(
+                |cat| cat != crate::map::entities::EntityCategory::Structure,
+                |entry| {
+                    let status = entry.status();
+                    let entity = entry.get();
+                    if entity.owner() == owner
+                        && status.is_object_alive()
+                        && !status.is_dying()
+                    {
+                        entry.into_mut().veterancy.set_elite();
+                    }
+                },
+            );
         }
         if pending & 4 != 0 {
             let frame = self.session.binary_frame();
@@ -777,16 +948,16 @@ impl Simulation {
             }
         }
         if pending & 8 != 0 {
-            for entity in self.substrate.entities.values_mut() {
-                if entity.owner() == owner
-                    && entity.lifecycle.object_alive()
-                    && !entity.death.is_dying()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
-                    && entity.seldom.selection.is_selected()
-                {
-                    entity.veterancy.set_elite();
-                }
-            }
+            self.substrate.entities.for_each_entry_mut(
+                |cat| cat != crate::map::entities::EntityCategory::Structure,
+                |entry| {
+                    let status = entry.status();
+                    let entity = entry.get();
+                    if promotion_target(entity, status, owner) {
+                        entry.into_mut().veterancy.set_elite();
+                    }
+                },
+            );
         }
         if pending & 16 != 0 {
             self.reveal_map_for_owner(owner, rules);
@@ -974,7 +1145,7 @@ mod tests {
     fn disabled_controls_and_inspection_leave_saved_state_and_hash_unchanged() {
         let (mut sim, owner) = offline();
         let ty = sim.interner.intern("E1");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             1,
             1,
@@ -989,7 +1160,7 @@ mod tests {
             false,
         );
         entity.seldom.selection.set_selected_for_test(true);
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, hot));
         let hash = sim.state_hash();
         let before = crate::util::save_codec::serialize(&sim).unwrap();
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
@@ -1052,7 +1223,7 @@ mod tests {
         for (id, house) in [(1, owner), (2, other)] {
             sim.substrate
                 .entities
-                .insert(GameEntity::new_at_frame_zero_for_test(
+                .insert_pair(GameEntity::new_at_frame_zero_for_test(
                     id,
                     1,
                     1,
@@ -1093,7 +1264,7 @@ mod tests {
             hit(1, 2, other, 10),
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert_eq!(sim.entities().get(1).unwrap().health.current(), 100);
+        assert_eq!(sim.entities().health(1).unwrap().current(), 100);
         assert!(sim.entities().get(1).unwrap().invulnerability.is_none());
         sim.commit_direct_damage_receiver(
             &rules,
@@ -1101,7 +1272,7 @@ mod tests {
             hit(2, 1, owner, 10),
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert_eq!(sim.entities().get(2).unwrap().health.current(), 70);
+        assert_eq!(sim.entities().health(2).unwrap().current(), 70);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         apply_invulnerability(entity, 0, 300, InvulnKind::IronCurtain);
         let original = crate::util::save_codec::serialize(&entity.invulnerability).unwrap();
@@ -1153,7 +1324,7 @@ mod tests {
         for (id, house) in [(1, owner), (2, enemy)] {
             sim.substrate
                 .entities
-                .insert(GameEntity::new_at_frame_zero_for_test(
+                .insert_pair(GameEntity::new_at_frame_zero_for_test(
                     id,
                     1,
                     1,
@@ -1172,14 +1343,14 @@ mod tests {
         sim.request_trainer_action(TrainerAction::VeteranAll)
             .unwrap();
         sim.apply_debug_tools(&rules);
-        assert_eq!(sim.entities().get(1).unwrap().health.current(), 100);
+        assert_eq!(sim.entities().health(1).unwrap().current(), 100);
         assert_eq!(sim.entities().get(1).unwrap().veterancy.rank(), 200);
-        assert_eq!(sim.entities().get(2).unwrap().health.current(), 10);
+        assert_eq!(sim.entities().health(2).unwrap().current(), 10);
         assert_eq!(sim.entities().get(2).unwrap().veterancy.rank(), 0);
-        sim.substrate.entities.get_mut(1).unwrap().health.set(50);
+        sim.substrate.entities.health_mut_for_test(1).unwrap().set(50);
         sim.apply_debug_tools(&rules);
         assert_eq!(
-            sim.entities().get(1).unwrap().health.current(),
+            sim.entities().health(1).unwrap().current(),
             50,
             "action was consumed once"
         );
@@ -1238,14 +1409,14 @@ mod tests {
             1,
             false,
         );
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair(entity);
         sim.power_states.map_mut_for_test().insert(
             owner,
             crate::sim::power_system::PowerState::settled_for_test(),
         );
         sim.request_trainer_action(TrainerAction::HealAll).unwrap();
         sim.apply_debug_tools(&rules);
-        assert_eq!(sim.entities().get(1).unwrap().health.current(), 100);
+        assert_eq!(sim.entities().health(1).unwrap().current(), 100);
         assert!(sim.power_states[&owner].power_recheck_for_test());
         assert!(sim.power_states[&owner].radar_recheck_for_test());
         sim.power_states.map_mut_for_test().insert(
@@ -1286,13 +1457,14 @@ mod tests {
         let enemy = sim.interner.intern("Enemy");
         let inf = sim.interner.intern("E1");
         let bld = sim.interner.intern("GAPOWR");
+        assert!(!sim.trainer_can_promote_selected());
         for (id, house, ty, cat, selected) in [
             (1, owner, inf, crate::map::entities::EntityCategory::Infantry, true),
             (2, owner, inf, crate::map::entities::EntityCategory::Infantry, false),
             (3, enemy, inf, crate::map::entities::EntityCategory::Infantry, true),
             (4, owner, bld, crate::map::entities::EntityCategory::Structure, true),
         ] {
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 1,
                 1,
@@ -1309,11 +1481,14 @@ mod tests {
             if selected {
                 entity.seldom.selection.set_selected_for_test(true);
             }
-            sim.substrate.entities.insert(entity);
+            sim.substrate.entities.insert_pair((entity, hot));
         }
+        assert!(sim.trainer_can_promote_selected());
         sim.request_trainer_action(TrainerAction::PromoteSelected)
             .unwrap();
         sim.apply_debug_tools(rules);
+        // A selected elite unit, enemy and building cannot be promoted.
+        assert!(!sim.trainer_can_promote_selected());
         assert_eq!(sim.entities().get(1).unwrap().veterancy.rank(), 200);
         assert_eq!(sim.entities().get(2).unwrap().veterancy.rank(), 0);
         assert_eq!(sim.entities().get(3).unwrap().veterancy.rank(), 0);
@@ -1508,13 +1683,13 @@ mod tests {
         assert_eq!(sim.debug_tools.owner, Some(owner));
         let enemy_units = sim
             .entities()
-            .values()
-            .filter(|e| e.owner() == enemy && e.is_live_on_map())
+            .iter_with_core()
+            .filter(|(_, e, core)| e.owner() == enemy && core.status().is_live_on_map(core.is_alive()))
             .count();
         let local_units = sim
             .entities()
-            .values()
-            .filter(|e| e.owner() == owner && e.is_live_on_map())
+            .iter_with_core()
+            .filter(|(_, e, core)| e.owner() == owner && core.status().is_live_on_map(core.is_alive()))
             .count();
         assert_eq!(enemy_units, 1_100);
         assert_eq!(local_units, 0);
@@ -1658,7 +1833,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
 
         // A superweapon backed by a real owned building stays active when cleared.
         let gairon_type = sim.interner.intern("GAIRON");
-        let mut bld = GameEntity::new_at_frame_zero_for_test(
+        let bld = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -1672,8 +1847,13 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             1,
             false,
         );
-        bld.lifecycle.set_in_limbo_for_test(false);
-        sim.substrate.entities.insert(bld);
+        let bld_id = sim.substrate.entities.insert_pair(bld);
+        sim.substrate
+            .entities
+            .status_mut_for_test(bld_id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         crate::sim::world::append_house_base_building_for_test(&sim.substrate, &mut sim.houses, 1);
         assert_eq!(sim.trainer_clear_granted_superweapons(&rules), Ok(4));
         assert!(!sim.has_any_trainer_granted_superweapon());
@@ -1985,5 +2165,189 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             "direct Nuke payload projectile should be in flight"
         );
         let _ = nuke_sw;
+    }
+
+    fn with_computer() -> (Simulation, InternedId, InternedId) {
+        let (mut sim, owner) = offline();
+        let computer = sim.interner.intern("Computer1");
+        sim.houses
+            .register(HouseState::new(computer, 1, None, false, 0, 10));
+        (sim, owner, computer)
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_switches_a_computer_house_live() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner, computer) = with_computer();
+        let mut rules = crate::rules::ruleset::RuleSet::empty_for_test().clone();
+        // Distinct rows prove the live switch rewrites the house's retained row
+        // values, not only the enum its AI tables index.
+        rules.general.difficulty_rows[0].repair_delay = 0.10;
+        rules.general.difficulty_rows[1].repair_delay = 0.20;
+        rules.general.difficulty_rows[2].repair_delay = 0.40;
+        assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Normal);
+        let before = sim.state_hash();
+        let timer = |sim: &Simulation| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            sim.houses[&computer]
+                .team_creation()
+                .hash_state(&mut hasher);
+            std::hash::Hasher::finish(&hasher)
+        };
+        let timer_before = timer(&sim);
+        let previous = sim
+            .trainer_set_ai_difficulty("computer1", HouseDifficulty::Easy, &rules)
+            .unwrap();
+        assert_eq!(previous, HouseDifficulty::Normal);
+        assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Easy);
+        assert_eq!(sim.houses[&computer].repair_delay(), 0.40);
+        assert_eq!(
+            timer(&sim),
+            timer_before,
+            "the live switch keeps the team deadline"
+        );
+        assert_ne!(sim.state_hash(), before);
+        assert!(trainer_modified(&sim.debug_tools));
+        // Repeating the same selection is a no-op, not a second write.
+        let repeated = sim
+            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, &rules)
+            .unwrap();
+        assert_eq!(repeated, HouseDifficulty::Easy);
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_noop_does_not_mark_the_trainer_modified() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner, computer) = with_computer();
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(sim.houses[&computer].difficulty(), HouseDifficulty::Normal);
+        let previous = sim
+            .trainer_set_ai_difficulty("Computer1", HouseDifficulty::Normal, rules)
+            .unwrap();
+        assert_eq!(previous, HouseDifficulty::Normal);
+        assert!(!trainer_modified(&sim.debug_tools));
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_refuses_humans_and_unknown_houses() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner, _computer) = with_computer();
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Allies", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::NotAiHouse)
+        );
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Nobody", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::UnknownHouse)
+        );
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_refuses_passive_and_defeated_houses() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner, computer) = with_computer();
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        sim.houses
+            .get_mut(&computer)
+            .unwrap()
+            .set_multiplay_passive_for_test(true);
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::NotAiHouse),
+            "a passive house is not an AI the trainer may retune"
+        );
+        sim.houses
+            .get_mut(&computer)
+            .unwrap()
+            .set_multiplay_passive_for_test(false);
+        sim.houses
+            .get_mut(&computer)
+            .unwrap()
+            .set_is_defeated_for_test(true);
+        assert_eq!(
+            sim.trainer_ai_difficulty("Computer1"),
+            Err(DebugToolsError::NotAiHouse)
+        );
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::NotAiHouse)
+        );
+    }
+
+    #[test]
+    fn trainer_ai_difficulty_needs_an_admitted_offline_session() {
+        use crate::sim::house_state::HouseDifficulty;
+        let (mut sim, _owner) = simulation();
+        let computer = sim.interner.intern("Computer1");
+        sim.houses
+            .register(HouseState::new(computer, 1, None, false, 0, 10));
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(
+            sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
+            Err(DebugToolsError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn infinite_ore_counts_as_a_trainer_write() {
+        let mut flags = CheatFlags::default();
+        assert!(!flags.active());
+        flags.infinite_ore = true;
+        assert!(flags.active());
+    }
+
+    #[test]
+    fn ai_income_scales_only_computer_deposits() {
+        let (mut sim, owner, computer) = with_computer();
+        sim.set_cheat_flags(CheatFlags {
+            ai_income_pct: Some(150),
+            ..Default::default()
+        })
+        .unwrap();
+        let scale = |sim: &Simulation, who| {
+            scaled_ai_deposit_bales(10, who, &sim.debug_tools, &sim.session, &sim.houses)
+        };
+        assert_eq!(scale(&sim, computer), 15);
+        assert_eq!(scale(&sim, owner), 10);
+        // A passive house is not a computer the trainer may retune.
+        let passive = sim.interner.intern("Computer2");
+        sim.houses
+            .register(HouseState::new(passive, 1, None, false, 0, 10));
+        sim.houses
+            .get_mut(&passive)
+            .unwrap()
+            .set_multiplay_passive_for_test(true);
+        assert_eq!(scale(&sim, passive), 10);
+        // The percent clamps into the trainer range before it scales.
+        sim.set_cheat_flags(CheatFlags {
+            ai_income_pct: Some(9_999),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(scale(&sim, computer), 40);
+        // Small loads round half up and still pay at least one bale.
+        let scaled = |sim: &Simulation, bales| {
+            scaled_ai_deposit_bales(bales, computer, &sim.debug_tools, &sim.session, &sim.houses)
+        };
+        sim.set_cheat_flags(CheatFlags {
+            ai_income_pct: Some(25),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(scaled(&sim, 1), 1);
+        assert_eq!(scaled(&sim, 3), 1);
+        assert_eq!(scaled(&sim, 10), 3);
+        assert_eq!(scaled(&sim, 40), 10);
+        // Zero and 100 both mean retail, and an unset percent keeps the payment.
+        for percent in [Some(0), Some(100), None] {
+            sim.set_cheat_flags(CheatFlags {
+                ai_income_pct: percent,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(sim.cheat_flags().ai_income_pct, None);
+            assert_eq!(scale(&sim, computer), 10);
+        }
     }
 }

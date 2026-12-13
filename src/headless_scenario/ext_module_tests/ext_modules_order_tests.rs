@@ -189,9 +189,9 @@ fn module_orders_raise_commanded_and_order_refused() {
             .runtime
             .simulation
             .entities_mut_for_test()
-            .get_mut_for_test(victim)
+            .status_mut_for_test(victim)
             .expect("the attacked tank")
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(on);
     };
     limbo(&mut scene, true);

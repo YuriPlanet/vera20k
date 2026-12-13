@@ -8,6 +8,7 @@ use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSou
 
 #[derive(Debug, Default, Clone)]
 pub struct OnlineMapFolders {
+    dimensions: Arc<HashMap<String, [u16; 2]>>,
     memberships: Arc<HashMap<String, Vec<String>>>,
     /// Actual scenario filename to the library SHA matched on disk.
     installed: Arc<HashMap<String, String>>,
@@ -18,13 +19,26 @@ impl OnlineMapFolders {
         !self.memberships.is_empty()
     }
 
+    pub fn digest<'a>(&'a self, record: &'a SkirmishScenarioRecord) -> Option<&'a str> {
+        match &record.source {
+            SkirmishScenarioSource::Online(sha) => Some(sha),
+            _ => self.installed.get(&record.file_name).map(String::as_str),
+        }
+    }
+
+    pub fn dimensions(&self, record: &SkirmishScenarioRecord) -> Option<[u16; 2]> {
+        record
+            .dimensions
+            .or_else(|| self.dimensions.get(self.digest(record)?).copied())
+    }
+
+    pub fn set_dimensions(&mut self, dimensions: HashMap<String, [u16; 2]>) {
+        self.dimensions = Arc::new(dimensions);
+    }
+
     pub fn includes(&self, record: &SkirmishScenarioRecord, category: Option<&str>) -> bool {
-        let sha = match &record.source {
-            SkirmishScenarioSource::Online(sha) => sha,
-            _ => match self.installed.get(&record.file_name) {
-                Some(sha) => sha,
-                None => return false,
-            },
+        let Some(sha) = self.digest(record) else {
+            return false;
         };
         category.is_none_or(|id| {
             self.memberships

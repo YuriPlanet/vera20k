@@ -60,6 +60,9 @@ pub enum NetworkSetupRequest {
     StartGame {
         users: Vec<String>,
     },
+    /// VERA's room: the host's countdown was aborted before the lobby's
+    /// `start`; the final settings' preparation ends.
+    CancelStart,
     /// `0078F000`: channel mode/topic/limit advertisement of this game.
     Advertise,
     /// VERA's room: the host's Balance sends `/balance` as typed.
@@ -200,10 +203,10 @@ pub enum NetworkSetupEvent {
     },
 }
 
-/// A room needs a start per playing participant, or one per playing team
-/// plus a start per unteamed participant when the room shares bases.
+/// A room needs a start per playing House, or one per playing team
+/// plus a start per unteamed House when the room shares bases.
 pub fn starts_needed(launch: &SkirmishLaunchSession, shared: bool, flavor: SetupFlavor) -> i32 {
-    let people = launch.humans.iter().filter(|human| !human.is_observer());
+    let people = launch.human_start_owners();
     if !shared {
         let ai = match flavor {
             SetupFlavor::Wol => launch.opponents.len() as i32,
@@ -211,7 +214,7 @@ pub fn starts_needed(launch: &SkirmishLaunchSession, shared: bool, flavor: Setup
         };
         return people.count() as i32 + ai;
     }
-    // Online the lobby counts every published player. LAN shares bases among
+    // Online the lobby counts every published House. LAN shares bases among
     // the people bound to rows; a node awaiting its row occupies no base yet.
     let people =
         people.filter(|human| flavor == SetupFlavor::Wol || human.raw_slot_index.is_some());

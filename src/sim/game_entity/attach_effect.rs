@@ -289,6 +289,31 @@ impl GameEntity {
         self.seldom.ares.attach_effects.rof_multiplier
     }
 
+    /// On the first temporal update, mark the target for restoration and
+    /// return the opted-in animations for retirement in attachment order.
+    pub(crate) fn take_temporal_effect_anims(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        interner: &crate::sim::intern::StringInterner,
+    ) -> Vec<u64> {
+        let state = &mut self.seldom.ares.attach_effects;
+        if state.animations_hidden {
+            return Vec::new();
+        }
+        state.animations_hidden = true;
+        state
+            .entries
+            .iter_mut()
+            .filter(|entry| {
+                entry
+                    .origin
+                    .settings(rules, interner)
+                    .is_some_and(|settings| settings.temporal_hides_anim())
+            })
+            .filter_map(|entry| entry.animation.take())
+            .collect()
+    }
+
     pub(crate) fn attached_effect_anims(&self) -> impl Iterator<Item = u64> + '_ {
         self.seldom
             .ares
@@ -460,9 +485,9 @@ mod tests {
             let source_house = sim.entities().get(source).unwrap().owner();
             sim.substrate
                 .entities
-                .get_mut(target)
+                .status_mut_for_test(target)
                 .unwrap()
-                .deactivated
+                .deactivated_mut_for_test()
                 .set_for_test(true);
             for step in row["steps"].as_array().unwrap() {
                 match step["action"].as_str().unwrap() {
@@ -560,19 +585,16 @@ mod tests {
                     "limbo_on" | "limbo_off" => sim
                         .substrate
                         .entities
-                        .get_mut(target)
+                        .status_mut_for_test(target)
                         .unwrap()
-                        .lifecycle
+                        .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(step["action"] == "limbo_on"),
                     "cloak_on" | "cloak_off" => {
                         sim.substrate
                             .entities
                             .get_mut(target)
                             .unwrap()
-                            .cloak
-                            .get_or_insert_with(|| {
-                                Box::new(crate::sim::cloak_disguise::CloakRuntime::new(0))
-                            })
+                            .cloak_or_insert_for_test(0)
                             .set_state_for_test(if step["action"] == "cloak_on" { 1 } else { 0 });
                     }
                     "pointer_expiry" => {
@@ -697,6 +719,117 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn temporal_hiding_preserves_the_building_effect_and_recreates_its_smoke() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=WARPER\n[BuildingTypes]\n0=TOWER\n\
+             [Warheads]\n0=PULSE\n1=WARP\n2=VISIBLE\n[Animations]\n0=SMOKE\n\
+             [TOWER]\nStrength=1000\nArmor=steel\nAttachEffect.Duration=-1\n\
+             AttachEffect.InitialDelay=1\nAttachEffect.Animation=SMOKE\n\
+             AttachEffect.TemporalHidesAnim=yes\nAttachEffect.FirepowerMultiplier=2\n\
+             [PULSE]\nCellSpread=.7\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             AffectsAllies=yes\nAttachEffect.Duration=5\nAttachEffect.Animation=SMOKE\n\
+             AttachEffect.AnimResetOnReapply=yes\nAttachEffect.TemporalHidesAnim=yes\n\
+             AttachEffect.ArmorMultiplier=2\n\
+             [VISIBLE]\nCellSpread=.7\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             AffectsAllies=yes\nAttachEffect.Duration=5\nAttachEffect.Animation=SMOKE\n\
+             AttachEffect.TemporalHidesAnim=no\n\
+             [WARPER]\nStrength=100\nPrimary=BEAM\n\
+             [BEAM]\nDamage=1\nWarhead=WARP\n\
+             [WARP]\nTemporal=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let art = IniFile::from_str("[TOWER]\nFoundation=1x1\n[SMOKE]\nRate=1\nEnd=4\n");
+        let layers = crate::rules::native_processing::RulesLayerStack::new(ini);
+        let processed = layers.process_with_fixed_art(&art).unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+        registry.bind_anim_frame_count_for_test("SMOKE", 4);
+        rules.install_art_data(registry);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+        let target = sim
+            .spawn_object("TOWER", "Russians", 10, 10, 0, &rules)
+            .unwrap();
+        let source = sim
+            .spawn_object("WARPER", "Americans", 12, 10, 0, &rules)
+            .unwrap();
+        sim.resolve_type_handles(&rules);
+        let visit = |sim: &mut Simulation| {
+            sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default())
+        };
+        let smoke = |sim: &Simulation| {
+            sim.entities()
+                .get(target)
+                .unwrap()
+                .attached_effect_anims()
+                .collect::<Vec<_>>()
+        };
+        visit(&mut sim);
+        assert!(smoke(&sim).is_empty());
+        visit(&mut sim);
+        let initial = smoke(&sim);
+        assert_eq!(initial.len(), 1);
+        let double = NativeF64Bits::from_bits(2.0_f64.to_bits());
+        assert_eq!(
+            sim.entities().get(target).unwrap().firepower_multiplier(),
+            double
+        );
+        let coord = crate::sim::movement::ground_pose::position_world_coord(
+            &sim.entities().get(target).unwrap().position,
+        );
+        let hit = |sim: &mut Simulation, warhead: &str| {
+            sim.apply_ares_attach_effect_detonation(
+                ProjectileCoord {
+                    x: coord.x,
+                    y: coord.y,
+                    z: coord.z,
+                },
+                Some(sim.entities().get(source).unwrap().owner()),
+                rules.warhead(warhead).unwrap(),
+                &rules,
+            );
+        };
+        hit(&mut sim, "PULSE");
+        let both = smoke(&sim);
+        assert_eq!(both.len(), 2);
+        // A third effect uses the same art but stays visible during the attack.
+        hit(&mut sim, "VISIBLE");
+        let all = smoke(&sim);
+        assert_eq!(all.len(), 3);
+        let visible = *all.iter().find(|id| !both.contains(id)).unwrap();
+        sim.temporal_initiate_warp(
+            source,
+            Some(target),
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        );
+        assert!(sim.entities().get(target).unwrap().temporal.is_warped());
+        visit(&mut sim);
+        assert_eq!(smoke(&sim), [visible]);
+        assert!(both.iter().all(|&id| sim.object_is_pending_delete(id)));
+        sim.process_pending_delete();
+        assert!(both.iter().all(|&id| sim.anim(id).is_none()));
+        // Even a forced reset must wait until the temporal attack ends.
+        hit(&mut sim, "PULSE");
+        assert_eq!(smoke(&sim), [visible]);
+        let building = sim.entities().get(target).unwrap();
+        assert_eq!(building.firepower_multiplier(), double);
+        assert_eq!(building.armor_multiplier(), double);
+        Simulation::temporal_let_go(
+            &mut sim.substrate,
+            &mut sim.houses,
+            &mut sim.power_states,
+            source,
+            rules.ares_form(),
+        );
+        visit(&mut sim);
+        let recreated = smoke(&sim);
+        assert_eq!(recreated.len(), 3);
+        assert!(recreated.iter().all(|id| !all.contains(id)));
     }
 
     #[test]
@@ -932,16 +1065,6 @@ mod receiver {
         if settings.duration() == 0 {
             return;
         }
-        // Ground WH speed/firepower/armor share the existing aggregate owner.
-        // ROF and Temporal remain explicit
-        // later mechanisms; never apply a misleading visual-only substitute.
-        if !settings.visual_combat_path() {
-            log::debug!(
-                "Ares AttachEffect {} requires a later dependency chain",
-                warhead.id
-            );
-            return;
-        }
         let targets = crate::sim::game_entity::emp::ares_cell_spread_items(
             &substrate.occupancy,
             &substrate.entities,
@@ -954,9 +1077,10 @@ mod receiver {
             rules,
         );
         for target in targets {
-            let Some(victim) = substrate.entities.get(target) else {
+            let Some((victim, core)) = substrate.entities.get_with_core(target) else {
                 continue;
             };
+            let status = core.status();
             let Some(kind) = interner.object_type(victim.type_ref(), rules) else {
                 continue;
             };
@@ -968,9 +1092,9 @@ mod receiver {
                     victim.owner(),
                 )
             });
-            if victim.lifecycle.in_limbo()
-                || !victim.lifecycle.object_alive()
-                || victim.health.current() <= 0
+            if status.in_limbo()
+                || !status.is_object_alive()
+                || !core.is_alive()
                 || !extension.can_affect_house(
                     source_house.is_some(),
                     source_house == Some(victim.owner()),
@@ -1223,11 +1347,13 @@ mod receiver {
             return;
         };
         let source = entry.source_house;
-        let Some(name) = entry
-            .origin
-            .settings(rules, &*interner)
-            .and_then(|settings| settings.animation())
-        else {
+        let Some(settings) = entry.origin.settings(rules, interner) else {
+            return;
+        };
+        if victim.temporal.is_warped() && settings.temporal_hides_anim() {
+            return;
+        }
+        let Some(name) = settings.animation() else {
             return;
         };
         let coord = crate::sim::movement::ground_pose::position_world_coord(&victim.position);
@@ -1411,10 +1537,10 @@ mod receiver {
         target: u64,
         rules: &RuleSet,
     ) {
-        let Some(victim) = substrate.entities.get(target) else {
+        let Some((victim, status)) = substrate.entities.get_with_status(target) else {
             return;
         };
-        if victim.lifecycle.in_limbo()
+        if status.in_limbo()
             || victim.chrono_warp_latch()
             || victim.passenger_role().inside_transport_id().is_some()
         {
@@ -1430,7 +1556,7 @@ mod receiver {
         }
         let own_origin = EffectOrigin::for_type(victim);
         let own_settings = own_origin.settings(rules, &*interner);
-        let deactivated = victim.deactivated.is_offline();
+        let deactivated = status.is_offline();
         let hidden = matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2));
         if !victim.seldom.ares.attach_effects.entries.is_empty()
             && hidden != victim.seldom.ares.attach_effects.animations_hidden
@@ -1602,9 +1728,6 @@ mod receiver {
                 .ares
                 .attach_effects
                 .self_effect = SelfEffectState::Disabled(saved_delay);
-            return;
-        }
-        if !settings.visual_combat_path() {
             return;
         }
         let delay = if saved_delay == i32::MAX {

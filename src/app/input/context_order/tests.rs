@@ -324,9 +324,9 @@ fn engineer_hut_click_fixture(
     let hut = sim
         .spawn_object("CABHUT", owner, 10, 10, 0, &rules)
         .unwrap();
-    sim.entity_mut_for_test(hut)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(hut)
         .unwrap()
-        .health
         .set_for_test(150);
     if relation == "allied" {
         sim.house_alliances_mut_for_test()
@@ -605,11 +605,14 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["warp_out"] == true {
-            sim.entity_mut_for_test(engineer)
-                .unwrap()
-                .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-                    hover.stable_id,
-                ));
+            let (entity, status) = sim
+                .entities_mut_for_test()
+                .get_mut_with_status_for_test(engineer)
+                .unwrap();
+            entity.set_temporal_for_test(
+                status,
+                crate::sim::temporal::TemporalState::warped_by_for_test(hover.stable_id),
+            );
         }
         if gates["warp_in"] == true {
             sim.entity_mut_for_test(engineer)
@@ -634,9 +637,10 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                     let child = sim
                         .spawn_object("ENGINEER", "Americans", 5 + index as u16, 12, 0, &rules)
                         .unwrap();
-                    sim.entity_mut_for_test(child)
+                    sim.entities_mut_for_test()
+                        .status_mut_for_test(child)
                         .unwrap()
-                        .lifecycle
+                        .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(native_slot["limbo"] == true);
                     Some(child)
                 } else {
@@ -728,4 +732,80 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
             "emp_negative"
         ]
     );
+}
+
+#[test]
+fn move_together_preserves_mixed_clicks_and_keeps_each_drawn_point() {
+    use crate::app::input::state::MatchInputState;
+    use crate::sim::command::{
+        Command, CommandEnvelope, CommandRecord, MegaMissionOrder, MegaMissionRecord,
+        MegaMissionTarget, MoveTogetherRecord,
+    };
+    let targets = [(11_u64, 10_u16), (18, 12), (31, 14)];
+    let feedback = targets.map(|(entity_id, target_rx)| {
+        CommandEnvelope::new(
+            Default::default(),
+            82,
+            Command::Move {
+                entity_id,
+                target_rx,
+                target_ry: 9,
+            },
+        )
+    });
+    let mut encoded = targets.map(|(id, x)| {
+        let mut record = CommandRecord::encode(0, 0, 81, &[]).unwrap();
+        MegaMissionRecord {
+            house_id: 0,
+            frame: 81,
+            source_id: id as i32,
+            order: MegaMissionOrder::Move {
+                target_x: x as i16,
+                target_y: 9,
+            },
+            auxiliary: MegaMissionTarget::Null,
+        }
+        .write_into(&mut record)
+        .unwrap();
+        CommandEnvelope::synchronized(record, 82)
+    });
+    let original = encoded.clone();
+    let mut input = MatchInputState::new(Default::default());
+    assert!(!orders::coordinate_moves(
+        &mut input,
+        &mut encoded,
+        &feedback,
+        |id| id == 18
+    ));
+    assert_eq!(encoded, original);
+    assert!(orders::coordinate_moves(
+        &mut input,
+        &mut encoded,
+        &feedback,
+        |id| id != 18
+    ));
+    let decode = |order: &CommandEnvelope| {
+        let Command::SynchronizedRecord { record } = &order.payload else {
+            panic!("expected a synchronized move");
+        };
+        MoveTogetherRecord::decode(record).unwrap()
+    };
+    let group = decode(&encoded[0]).group;
+    for (order, (id, x)) in encoded.iter().zip(targets) {
+        let move_order = decode(order);
+        assert_eq!(move_order.actor, id as u32);
+        assert_eq!(move_order.group, group);
+        assert_eq!(move_order.destination, (x, 9));
+        assert_eq!(order.execute_tick, 82);
+    }
+    // Same first member and execution tick, but a second click.
+    let mut second = original;
+    assert!(orders::coordinate_moves(
+        &mut input,
+        &mut second[..2],
+        &feedback[..2],
+        |_| true
+    ));
+    assert_ne!(decode(&second[0]).group, group);
+    assert_eq!(decode(&second[0]).group, decode(&second[1]).group);
 }

@@ -82,13 +82,6 @@ fn scene(input: &Value, before: &Value, rules: &RuleSet) -> (Simulation, u64) {
         .set_sub_y_for_test(SimFixed::from_num(xyz[1] % 256));
     actor.position.set_z_for_test((xyz[2] / 104) as u8);
     actor.position.set_exact_z_leptons_for_test(Some(xyz[2]));
-    actor
-        .lifecycle
-        .set_in_limbo_for_test(input["limbo"].as_u64().unwrap_or(0) != 0);
-    actor
-        .lifecycle
-        .set_object_alive_for_test(input["alive"].as_u64().unwrap_or(1) != 0);
-    actor.lifecycle.set_cell_marked_for_test(false);
     actor.locomotor = Some(LocomotorState::from_object_type(
         rules.object("SQD").unwrap(),
         0,
@@ -98,6 +91,19 @@ fn scene(input: &Value, before: &Value, rules: &RuleSet) -> (Simulation, u64) {
         .crash
         .set_crashing_for_test(input["crashing"].as_u64().unwrap_or(0) != 0);
     sim.test_parts_mut().substrate.entities.insert(actor);
+    let status = sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .status_mut_for_test(id)
+        .unwrap();
+    status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(input["limbo"].as_u64().unwrap_or(0) != 0);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(input["alive"].as_u64().unwrap_or(1) != 0);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
     sim.test_parts_mut().substrate
         .entities
         .body_frame_counter_mut_for_test(id)
@@ -241,8 +247,13 @@ fn visit(sim: &mut Simulation, rules: &RuleSet, id: u64, step: &Value, context: 
     let body_before = sim.test_parts_mut().substrate.entities.body_frame_counter(id).unwrap().get();
     let object = rules.object("SQD").unwrap();
     let (_, draws) = crate::sim::rng::trace_draws(|| {
+        let entities = sim.entities();
+        let (entity, status) = entities.get_with_status(id).unwrap();
         let due = crate::sim::animation::foot_body_frame_due(
-            sim.test_parts().substrate.entities.get(id).unwrap(),
+            entity,
+            status,
+            entities.body_facing(id).unwrap(),
+            entities.attack_target_of(id).is_some(),
             crate::sim::movement::SpeedRules::new(rules, &sim.test_parts().interner, &sim.test_parts().houses),
             crate::sim::animation::FootBodyCadence {
                 walk_rate: object.walk_rate,
@@ -577,6 +588,7 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
     assert!(
         crate::sim::movement::motion_query::is_moving_now(
             entity,
+            sim.test_parts().substrate.entities.body_facing(actor).unwrap(),
             crate::sim::movement::SpeedRules::new(&rules, &sim.test_parts().interner, &sim.test_parts().houses),
             63,
         ),

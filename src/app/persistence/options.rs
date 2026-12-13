@@ -36,22 +36,17 @@ pub fn in_game_speed_command(
     sim: &crate::sim::world::Simulation,
     speed: u8,
 ) -> Option<crate::sim::command::Command> {
-    // ApplyFromInGameDialog4E1E1B..4E1E22 compares the live speed before
-    // choosing a route. Pending events do not change this producer's gate.
-    if sim.session().game_options().game_speed == i32::from(speed) {
-        return None;
+    use crate::sim::command::Command;
+    if sim.session().execution_topology().is_lockstep() {
+        // Network commands compare with live speed, even when events are pending.
+        return (sim.session().game_options().game_speed != i32::from(speed))
+            .then_some(Command::LiveGameSpeed { speed });
     }
-    // ApplyFromInGameDialog4E1E28..4E1E59 queues GAMESPEED in active
-    // modes 1..4; campaign/skirmish store it locally.
-    Some(
-        if sim.session().execution_topology().command_queue_route()
-            == crate::sim::world::CommandQueueRoute::Multiplayer
-        {
-            crate::sim::command::Command::LiveGameSpeed { speed }
-        } else {
-            crate::sim::command::Command::SetGameSpeed { speed }
-        },
-    )
+    // Back leaves the game paused. A previous visit may already have queued
+    // a speed change for the first frame after Resume. Compare with the
+    // speed the reopened slider shows so the player can undo that change.
+    (sim.projected_in_game_options_speed() != Some(speed))
+        .then_some(Command::SetGameSpeed { speed })
 }
 
 /// Commit the retained complete profile. A settings error is non-fatal for both
@@ -76,15 +71,14 @@ mod tests {
     use crate::sim::scenario_session::ScenarioGameMode;
     use crate::sim::world::Simulation;
 
-    fn network_speed_fixture() -> Simulation {
+    fn speed_fixture(mode: ScenarioGameMode) -> Simulation {
         let mut sim = Simulation::new();
         let owner = sim.intern("Local");
         sim.houses_mut_for_test()
             .register(HouseState::new(owner, 0, None, true, 0, 10));
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(owner));
-        sim.session_mut_for_test()
-            .set_game_mode(ScenarioGameMode::Wol);
+        sim.session_mut_for_test().set_game_mode(mode);
         sim.session_mut_for_test()
             .game_options_mut_for_test()
             .game_speed = 3;
@@ -98,8 +92,25 @@ mod tests {
     }
 
     #[test]
+    fn reopening_game_controls_can_undo_a_speed_change_before_resume() {
+        for mode in [ScenarioGameMode::Campaign, ScenarioGameMode::Skirmish] {
+            let mut sim = speed_fixture(mode);
+            for speed in [1, 3] {
+                let command = in_game_speed_command(&sim, speed).expect("changed speed");
+                queue_local(&mut sim, command);
+                assert_eq!(sim.session().game_options().game_speed, 3);
+                assert_eq!(sim.projected_in_game_options_speed(), Some(speed));
+                assert_eq!(in_game_speed_command(&sim, speed), None);
+            }
+            let due = sim.take_due_commands();
+            sim.advance_tick(&due, None, None, None, 33);
+            assert_eq!(sim.session().game_options().game_speed, 3);
+        }
+    }
+
+    #[test]
     fn unchanged_network_options_preserves_the_last_event_slot() {
-        let mut sim = network_speed_fixture();
+        let mut sim = speed_fixture(ScenarioGameMode::Wol);
         for _ in 0..127 {
             queue_local(&mut sim, Command::Stop { entity_id: 42 });
         }
@@ -118,7 +129,7 @@ mod tests {
 
     #[test]
     fn options_compares_live_speed_and_does_not_deduplicate_pending_events() {
-        let mut sim = network_speed_fixture();
+        let mut sim = speed_fixture(ScenarioGameMode::Wol);
         let owner = sim.interner().get("Local").unwrap();
         sim.queue_command(CommandEnvelope::new(
             owner,

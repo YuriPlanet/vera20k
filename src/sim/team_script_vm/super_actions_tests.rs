@@ -188,9 +188,12 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
         let id = sim
             .spawn_object_at_height(&format!("M{index}"), OWNER, rx, 11, 0, 0, &rules)
             .expect("member spawns");
-        let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
-        entity
-            .lifecycle
+        let (entity, status) = sim
+            .entities_mut_for_test()
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(flag(&member["live"]));
         // What_Am_I (vt+0x2C) is all the leader test asks of an aircraft.
         if flag(&member["aircraft"]) {

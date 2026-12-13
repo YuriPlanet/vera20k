@@ -64,10 +64,11 @@ fn original_conversion_health_corpus() {
             .unwrap();
         damage(&mut sim, source, value("current"));
         let captured = super::ConversionHealth::capture(
-            sim.substrate.entities.get(source).unwrap(),
+            sim.substrate.entities.health(source).unwrap(),
             rules.object("SRC").unwrap(),
             rules.object("DST").unwrap(),
             kind,
+            false,
         );
         captured.apply_in_store(&mut sim.substrate.entities, destination);
         assert_health(&sim, destination, value("actual"));
@@ -99,8 +100,11 @@ fn with_buildup(mut rules: RuleSet) -> RuleSet {
 }
 
 fn damage(sim: &mut Simulation, id: u64, actual: i32) {
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
-    entity.health.set_for_test(actual);
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(actual);
     *sim.substrate
         .entities
         .estimated_health_mut_for_test(id)
@@ -108,8 +112,7 @@ fn damage(sim: &mut Simulation, id: u64, actual: i32) {
 }
 
 fn assert_health(sim: &Simulation, id: u64, actual: i32) {
-    let entity = sim.substrate.entities.get(id).unwrap();
-    assert_eq!(entity.health.current(), actual);
+    assert_eq!(sim.substrate.entities.health(id).unwrap().current(), actual);
     assert_eq!(
         sim.substrate.entities.estimated_health(id).unwrap().get(),
         actual
@@ -132,11 +135,8 @@ fn building_conversion_reads_health_when_animation_finishes() {
         &mut crate::sim::world::FrameEffects::default()
     ));
     damage(&mut sim, source, 250);
-    sim.substrate
-        .entities
-        .get_mut(source)
-        .unwrap()
-        .finish_pack_up_for_test();
+    let (entity, mission) = sim.substrate.entities.get_mut_with_mission(source).unwrap();
+    entity.finish_pack_up_for_test(mission);
     sim.advance_tick(&[], Some(&rules), None, None, 22);
     assert!(sim.substrate.entities.get(source).is_none());
     let destination = sim
@@ -160,11 +160,12 @@ fn deploy(sim: &mut Simulation, rules: &RuleSet, source: u64, into: &str) -> u64
     ));
     sim.substrate
         .entities
-        .values()
-        .find(|entity| {
-            entity.lifecycle.object_alive() && sim.interner.resolve(entity.type_ref()) == into
+        .values_with_status()
+        .find(|(entity, status)| {
+            status.is_object_alive() && sim.interner.resolve(entity.type_ref()) == into
         })
         .unwrap()
+        .0
         .stable_id()
 }
 
@@ -182,19 +183,21 @@ fn undeploy(sim: &mut Simulation, rules: &RuleSet, building: u64, into: &str) ->
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    sim.substrate
+    let (entity, mission) = sim
+        .substrate
         .entities
-        .get_mut(building)
-        .unwrap()
-        .finish_pack_up_for_test();
+        .get_mut_with_mission(building)
+        .unwrap();
+    entity.finish_pack_up_for_test(mission);
     sim.advance_tick(&[], Some(rules), None, None, 22);
     sim.substrate
         .entities
-        .values()
-        .find(|entity| {
-            entity.lifecycle.object_alive() && sim.interner.resolve(entity.type_ref()) == into
+        .values_with_status()
+        .find(|(entity, status)| {
+            status.is_object_alive() && sim.interner.resolve(entity.type_ref()) == into
         })
         .unwrap()
+        .0
         .stable_id()
 }
 
@@ -225,9 +228,8 @@ fn undeployed_unit_faces_the_building_types_deploy_facing() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(unit)
-                .unwrap()
-                .body_facing_byte(frame),
+                .body_facing_byte(unit, frame)
+                .unwrap(),
             expected
         );
     }
@@ -261,8 +263,7 @@ fn slave_conversions_reset_master_health_but_preserve_retained_slave_state() {
     assert_health(&sim, unit, 50);
     assert_eq!(pool(&sim, unit), slaves);
     for slave in slaves {
-        let child = sim.substrate.entities.get(slave).unwrap();
-        assert_eq!(child.health.current(), 100);
+        assert_eq!(sim.substrate.entities.health(slave).unwrap().current(), 100);
         assert_eq!(
             sim.substrate
                 .entities
@@ -319,10 +320,10 @@ fn mcv_building_slots_wait_for_completion_and_use_converted_health() {
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    let destination = sim.entities().get(destination_id).unwrap();
-    assert_eq!(destination.health.current(), 250);
+    let (destination, destination_hot) = sim.entities().get_with_hot(destination_id).unwrap();
+    assert_eq!(destination_hot.health().current(), 250);
     assert_eq!(destination.techno_ctor_random_word(), constructor_word);
-    assert!(destination.building_up());
+    assert!(destination.building_up(destination_hot.mission()));
     assert!(!destination.building_art.actually_placed());
     assert!(
         destination
@@ -338,8 +339,8 @@ fn mcv_building_slots_wait_for_completion_and_use_converted_health() {
     for _ in 0..31 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
     }
-    let destination = sim.entities().get(destination_id).unwrap();
-    assert!(!destination.building_up());
+    let (destination, destination_hot) = sim.entities().get_with_hot(destination_id).unwrap();
+    assert!(!destination.building_up(destination_hot.mission()));
     assert!(destination.building_art.actually_placed());
     let anim = sim
         .anim(destination.building_art.anim_slots()[18].unwrap())
@@ -352,4 +353,55 @@ fn mcv_building_slots_wait_for_completion_and_use_converted_health() {
         expected_rng.logical_state()
     );
     assert_ne!(sim.scenario_rng.state(), before_rng);
+}
+
+/// Retail's MCVs, Slave Miner and their buildings share one Strength (1000,
+/// 2000), yet the native conversion chops the ratio and its product, so a
+/// damaged MCV loses a point when it deploys and its yard another when it
+/// undeploys. Under Fix Original Gameplay Bugs
+/// (`RuleSet::rounds_deploy_health`) both keep it; full Health and other
+/// Strengths round to the nearest point.
+#[test]
+fn fix_original_bugs_keeps_health_through_deploy_and_undeploy() {
+    for (current, off, on) in [
+        (999, [998, 997], [999, 999]),
+        (1, [1, 1], [1, 1]),
+        (1000, [1000, 1000], [1000, 1000]),
+    ] {
+        for fix in [false, true] {
+            let mut rules = with_buildup(
+                RuleSet::from_ini_with_fixed_art_for_test(
+                    &IniFile::from_str(
+                        "[VehicleTypes]\n0=MCV\n[BuildingTypes]\n0=YARD\n\
+                         [MCV]\nStrength=1000\nSpeed=5\nDeploysInto=YARD\n\
+                         [YARD]\nStrength=1000\nDeployFacing=0\nUndeploysInto=MCV\n\
+                         [Clear]\nBuildable=yes\n",
+                    ),
+                    &IniFile::from_str(CONVERSION_ART),
+                )
+                .unwrap(),
+            );
+            rules.general.fix_original_bugs = fix;
+            let mut sim = Simulation::with_seed(123);
+            crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+            let mcv = sim
+                .spawn_object_at_height("MCV", "Neutral", 10, 10, 0, 0, &rules)
+                .unwrap();
+            damage(&mut sim, mcv, current);
+            let yard = deploy(&mut sim, &rules, mcv, "YARD");
+            let expected = if fix { on } else { off };
+            assert_health(&sim, yard, expected[0]);
+            let unit = undeploy(&mut sim, &rules, yard, "MCV");
+            assert_health(&sim, unit, expected[1]);
+        }
+    }
+    // Other Strengths: the nearest point of the share, at least 1.
+    use super::{ConversionKind, rounded_health};
+    for kind in [ConversionKind::Unit, ConversionKind::Building] {
+        assert_eq!(rounded_health(25, 100, 1000, kind), 250);
+        assert_eq!(rounded_health(1, 1000, 100, kind), 1);
+        assert_eq!(rounded_health(15, 1000, 100, kind), 2);
+        assert_eq!(rounded_health(14, 1000, 100, kind), 1);
+        assert_eq!(rounded_health(1999, 2000, 2000, kind), 1999);
+    }
 }

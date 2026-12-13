@@ -287,9 +287,8 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
     insert_entity(&mut sim, entity_id, EntityCategory::Unit);
     sim.substrate
         .entities
-        .get_mut(entity_id)
+        .attack_target_mut_for_test(entity_id)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Cell(1, 0)));
     register_live_object(
         &mut sim.substrate,

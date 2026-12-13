@@ -501,7 +501,7 @@ pub(super) fn restore_object_references(
             )?;
         }
 
-        if let Some(TargetKind::Entity(target_id)) = entity.attack_target.target() {
+        if let Some(TargetKind::Entity(target_id)) = sim.substrate.entities.attack_target_of(entity_id) {
             require_object_reference(
                 &entity_ids,
                 sim.terrain_objects.objects(),

@@ -199,10 +199,6 @@ foreach ($key in $originalMaps.MultiMaps.Keys) {
 }
 if ($maps.MultiMaps.Count -eq 0) { throw 'No ordinary Battle maps found in this client package.' }
 $changes['INI/VERA20kMaps.ini'] = IniText $maps
-# Share CnCNet settings in this dedicated client copy; retail assets remain read-only.
-$retailToml = $retail.Replace('\', '/').Replace('"', '\"')
-$changes['config.toml'] = "# Generated for the VERA20k CnCNet offline profile.`r`n[paths]`r`nra2_dir = `"$retailToml`"`r`nsettings_dir = `".`"`r`n"
-
 $entries = @()
 foreach ($relative in @($changes.Keys) + @('vera20k.exe')) {
     $path = LocalPath $relative
@@ -254,5 +250,12 @@ foreach ($relative in $changes.Keys) {
     [IO.File]::WriteAllText($path, $changes[$relative], $utf8)
 }
 if ($vera -ne (LocalPath 'vera20k.exe')) { Copy-Item -LiteralPath $vera -Destination (LocalPath 'vera20k.exe') -Force }
+# VERA.INI changes during normal play, so it is user data outside the receipt.
+$profile = LocalPath 'VERA.INI'
+if ((Test-Path -LiteralPath $profile) -and ((Get-Item -LiteralPath $profile).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Refusing a linked VERA.INI'
+}
+$settings = Start-Process -FilePath (LocalPath 'vera20k.exe') -ArgumentList ('--settings-dir "' + $root + '" --set-game-dir "' + $retail + '"') -WorkingDirectory $root -Wait -PassThru
+if ($settings.ExitCode -ne 0) { throw 'The engine could not update VERA.INI.' }
 Write-Host 'Profile installed. Open this copy of the CnCNet client and choose Skirmish or Campaign.'
 Write-Host 'This profile does not enable online/LAN, native saves/replays, RA2 campaigns, or Ares/Phobos extensions.'

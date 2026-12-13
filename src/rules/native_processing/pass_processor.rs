@@ -47,7 +47,7 @@ const SIDE_LIMIT: usize = 1 << u8::BITS;
 
 /// VERA indexes Countries in two bytes (`CountryIdx`); gamemd's array has no
 /// bound. A VERA20k bound.
-const COUNTRY_LIMIT: usize = 1 << u16::BITS;
+pub(super) const COUNTRY_LIMIT: usize = 1 << u16::BITS;
 
 /// The longest `[Sides]` membership list VERA builds: one entry per Country
 /// VERA can hold. gamemd keeps duplicates and has no bound, so a Side that
@@ -1217,7 +1217,16 @@ impl RulesPassProcessor {
         self.process_techno_family(RulesTypeFamily::Vehicle, pass, fixed_art, fixed_sounds);
         self.process_techno_family(RulesTypeFamily::Infantry, pass, fixed_art, fixed_sounds);
         self.process_weapon_family(pass);
+        let weapon_after_sweep = self.family_len(RulesTypeFamily::Weapon);
+        let projectile_after_sweep = self.family_len(RulesTypeFamily::Projectile);
         self.process_bullet_family(pass, fixed_art, fixed_sounds);
+        self.process_late_weapon_bullet_references(
+            pass,
+            fixed_art,
+            fixed_sounds,
+            weapon_after_sweep,
+            projectile_after_sweep,
+        );
         self.process_warhead_family(pass);
         // 679B8C follows all three readers, even for absent Type sections.
         // AudioVisual6691E0 runs later in Process, so this uses prior Gravity.

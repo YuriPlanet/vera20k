@@ -17,10 +17,35 @@ import time
 from typing import BinaryIO
 
 from tools._cargo_cache import CachePolicy, GIB
+from tools._cargo_queue import turn
 
 # Extra space for one incremental writer. A first build needs the full
 # retention headroom to accommodate new dependencies and code generation.
 WARM_HEADROOM = 2 * GIB
+# The std-only guard test executable is about 7 MiB on the M4. When it
+# has a drive to itself, reserve extra space for its incremental objects.
+GUARD_HEADROOM = GIB // 4
+
+
+def guard_test(options: list[str]) -> bool:
+    """Only the native source scanner. Don't grant other tests a cold slot."""
+    if options[0] != 'test' or '--lib' not in options:
+        return False
+    package = False
+    args = iter(options[1:])
+    for arg in args:
+        if arg in ('--lib', '--locked', '--offline', '--frozen', '--no-fail-fast',
+                   '--message-format=json-render-diagnostics'):
+            continue
+        if package:
+            return False
+        if arg in ('--package', '-p'):
+            package = next(args, '') == 'vera20k-arch-guards'
+        else:
+            package = arg in ('--package=vera20k-arch-guards', '-pvera20k-arch-guards')
+        if not package:
+            return False
+    return package
 
 
 def small_build(options: list[str], focused: bool) -> bool:
@@ -70,6 +95,7 @@ class Compilation:
     gate: BinaryIO | None = None
     other_slot: Path | None = None
     jobs: int | None = None  # Only the joining command gets a worker limit.
+    peer_volume: Path | None = None  # Final retention checks both roots for an isolated guard build.
 
     @property
     def joining(self) -> bool:
@@ -94,56 +120,80 @@ class Compilation:
 
 
 def _admit(held: ExitStack, store: Path, target: Path, policy: CachePolicy, deadline: float,
-           profile: str, small: bool) -> Compilation | None:
+           profile: str, small: bool, *, join_only: bool, guards: bool) -> Compilation | None:
     from tools._cargo_cache import _json, _write
+    from tools._cargo_seed import warm_profile
     from tools.cargo_run import build_processes, file_lock
 
     held.enter_context(file_lock(store / 'cargo.lock', deadline, shared=True))
     gate = held.enter_context(file_lock(store / 'admission.lock', deadline))
     primary = store / 'primary.lock'
     secondary = store / 'secondary.lock'
-    owner = store / 'primary.json'
+    slot, other = primary, secondary
+    occupied = _occupied(primary)
     if _occupied(secondary):
-        return None
-    warm = (target / profile / '.fingerprint').is_dir()
+        # A short primary may finish before a longer joining job. Reuse its
+        # slot only if the surviving runner publishes its own peer details.
+        # Old runners also lock secondary.lock but leave stale JSON untouched.
+        if occupied or not _occupied(store / 'secondary-owner.lock'):
+            return None
+        occupied = True
+    elif occupied:
+        slot, other = secondary, primary
+
+    warm = warm_profile(target / profile)
     if profile == 'fast':
         warm = warm and (target / profile / 'vera20k').is_file()
-    if not _occupied(primary):
-        if build_processes():
+    jobs = None
+    peer_volume = None
+    if occupied:
+        # A guard run has no third-party dependencies to seed.
+        # Either job may finish last and run retention on behalf of both.
+        if not warm and not guards:
             return None
-        held.enter_context(file_lock(primary, deadline))
-        _write(owner, {'pid': os.getpid(), 'cache': str(target.parent), 'policy': asdict(policy),
-                       'small': small, 'warm': warm})
-        return Compilation(gate, secondary)
+        peer = _json(other.with_suffix('.json'))
+        if peer['policy'] != asdict(policy):
+            return None
+        if not small and not (profile == 'fast' and peer.get('small')):
+            return None
+        margin = policy.free_headroom_bytes
+        if peer.get('warm'):
+            margin = min(margin, WARM_HEADROOM)
+        # A dependency-free scanner can use a spare worker on a different
+        # drive. It never reads the peer's cache or seeds dependencies.
+        if peer['cache'] != str(target.parent):
+            if not guards or slot != secondary:
+                return None
+            peer_volume = Path(peer['cache'])
+            if (not peer_volume.is_absolute() or not peer_volume.is_dir()
+                    or not target.parent.is_dir() or peer_volume.stat().st_dev == target.parent.stat().st_dev):
+                return None
+            margin = min(margin, GUARD_HEADROOM)
+        # A new checkout doesn't have a target directory until registration.
+        if shutil.disk_usage(target if warm else target.parent).free < policy.min_free_bytes + margin:
+            return None
+        if build_processes(peer['pid']):
+            return None
+        jobs = 1 if guards else max(1, min(2 if small else 4, (os.cpu_count() or 2) // 2))
+    elif join_only or build_processes():
+        return None
 
-    # Seeding reads another cache. A joining build must already have its own.
-    # Either job may finish last and run retention on behalf of both.
-    if not warm:
-        return None
-    peer = _json(owner)
-    if peer['cache'] != str(target.parent) or peer['policy'] != asdict(policy):
-        return None
-    if not small and not (profile == 'fast' and peer.get('small')):
-        return None
-    # Keep extra space above the hard floor for the second writer. A cold
-    # primary can still grow by several GiB during a focused compile.
-    margin = policy.free_headroom_bytes
-    if peer.get('warm'):
-        margin = min(margin, WARM_HEADROOM)
-    if shutil.disk_usage(target).free < policy.min_free_bytes + margin:
-        return None
-    if build_processes(peer['pid']):
-        return None
-    held.enter_context(file_lock(secondary, deadline))
-    jobs = max(1, min(2 if small else 4, (os.cpu_count() or 2) // 2))
-    print(f'Sharing the build lock with another checkout (--jobs {jobs}).', file=sys.stderr, flush=True)
-    return Compilation(gate, primary, jobs)
+    held.enter_context(file_lock(slot, deadline))
+    _write(slot.with_suffix('.json'), {'pid': os.getpid(), 'cache': str(target.parent),
+                                       'policy': asdict(policy), 'small': small, 'warm': warm})
+    # Don't refill a vacated primary slot while the guard owns both
+    # volume checks. Its pending retention work cannot pass to a new peer.
+    if slot == secondary and peer_volume is None:
+        held.enter_context(file_lock(store / 'secondary-owner.lock', deadline))
+    if jobs:
+        print(f'Sharing the build lock with another checkout (--jobs {jobs}).', file=sys.stderr, flush=True)
+    return Compilation(gate, other, jobs, peer_volume)
 
 
 @contextmanager
 def admission(store: Path, target: Path, policy: CachePolicy, deadline: float, options: list[str],
-              *, profile: str | None, labelled: bool, focused: bool):
-    from tools.cargo_run import build_lock, file_lock
+              *, profile: str | None, labelled: bool, focused: bool, guards: bool = False):
+    from tools.cargo_run import build_lock
 
     native = (os.name == 'posix' and not labelled and os.environ.get('VERA20K_SERIAL_CARGO') != '1'
               and not {'CARGO_BUILD_TARGET', 'CARGO_BUILD_BUILD_DIR', 'CARGO_BUILD_JOBS'} & os.environ.keys()
@@ -155,18 +205,18 @@ def admission(store: Path, target: Path, policy: CachePolicy, deadline: float, o
             yield Compilation()
         return
 
-    small = small_build(options, focused)
+    guards = guards and profile == 'debug' and guard_test(options)
+    small = guards or small_build(options, focused)
     with ExitStack() as held:
-        # Only the next waiter polls. Never hold the registry gate or a
-        # repository reader lock while waiting for an existing pair to drain.
-        with file_lock(store / 'cargo.queue', deadline):
-            report_at = 0.0
-            while (session := _admit(held, store, target, policy, deadline, profile, small)) is None:
+        def reserve(join_only: bool) -> Compilation | None:
+            if join_only and not (small or profile == 'fast'):
+                return None
+            session = _admit(held, store, target, policy, deadline, profile, small,
+                             join_only=join_only, guards=guards)
+            if session is None:
+                # Never hold the registry or repository while waiting.
                 held.close()
-                if time.monotonic() >= deadline:
-                    raise TimeoutError('Timed out waiting for a compatible Cargo build slot')
-                if time.monotonic() >= report_at:
-                    print('Waiting for a compatible Cargo build slot...', file=sys.stderr, flush=True)
-                    report_at = time.monotonic() + 30
-                time.sleep(0.1)
-        yield session
+            return session
+
+        with turn(store / 'cargo.queue', deadline, try_compile=reserve) as session:
+            yield session

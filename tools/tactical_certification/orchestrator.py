@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
-import tomllib
+from tools import vera_ini
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -84,7 +84,7 @@ class EnvironmentInputs:
 
     def snapshots(self) -> tuple[tuple[str, FileSnapshot], ...]:
         return (
-            ("config.toml", self.config),
+            ("VERA.INI", self.config),
             ("VERA executable", self.executable),
             ("retail archive", self.archive),
             ("bitmap font archive", self.font_archive),
@@ -116,26 +116,6 @@ def _canonical_directory(path: Path, label: str) -> Path:
     return directory
 
 
-def _parse_config(snapshot: FileSnapshot) -> Mapping[str, Any]:
-    try:
-        text = snapshot.raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise ValidationError(f"config.toml is not UTF-8: {exc}") from exc
-    try:
-        parsed = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise ValidationError(f"config.toml is malformed: {exc}") from exc
-    if not isinstance(parsed, dict):
-        raise ValidationError("config.toml root must be a table")
-    paths = parsed.get("paths")
-    if not isinstance(paths, dict):
-        raise ValidationError("config.toml [paths] table is required")
-    ra2_dir = paths.get("ra2_dir")
-    if not isinstance(ra2_dir, str) or not ra2_dir:
-        raise ValidationError("config.toml paths.ra2_dir must be a nonempty string")
-    return parsed
-
-
 def _reject_loose_shadow(path: Path, label: str) -> None:
     if os.path.lexists(path):
         raise ValidationError(f"{label} must be absent: {path}")
@@ -149,15 +129,16 @@ def validate_environment_inputs(
     """Seal every external file that can change this tactical frame."""
 
     cwd = _canonical_directory(Path(working_directory), "child working directory")
-    config = require_regular_file(cwd / "config.toml", "config.toml")
-    parsed_config = _parse_config(config)
-    paths = require_object(parsed_config["paths"], "config.toml.paths")
-    retail_value = require_string(
-        paths.get("ra2_dir"), "config.toml.paths.ra2_dir"
-    )
+    config = require_regular_file(cwd / "VERA.INI", "VERA.INI")
+    try:
+        retail_value = vera_ini.game_dir(config.raw)
+    except ValueError as exc:
+        raise ValidationError(f"VERA.INI [Paths] GameDir is invalid: {exc}") from exc
+    if not retail_value:
+        raise ValidationError("VERA.INI [Paths] GameDir is required")
     retail_supplied = Path(retail_value)
     if not retail_supplied.is_absolute():
-        raise ValidationError("config.toml paths.ra2_dir must be absolute")
+        raise ValidationError("VERA.INI [Paths] GameDir must be absolute")
     retail_root = _canonical_directory(retail_supplied, "canonical retail root")
 
     fixture = profile.fixture

@@ -189,7 +189,7 @@ fn retail_unarmed_ctrl_selected_target_moves_through_the_command_and_tick_owners
             33,
         );
         let actor = sim.entities().get(miner).unwrap();
-        assert_eq!(actor.attack_target.target(), None);
+        assert_eq!(sim.entities().attack_target_of(miner), None);
         moved |= (actor.position.rx(), actor.position.ry()) != start;
         if moved {
             break;

@@ -937,6 +937,13 @@ impl RulesPassProcessor {
 
     fn process_techno_base(&mut self, family: RulesTypeFamily, index: usize, raw: &IniSection) {
         let ares_way = crate::rules::ares_switch::ares_way();
+        // Phobos `BuildingTypeExt::ExtData::LoadFromINIFile` reads
+        // `Grinding.Weapon=` through `Valueable<WeaponTypeClass*>`; its
+        // factory allocates the Weapon family even when no slot points at it.
+        if family == RulesTypeFamily::Building {
+            let _ =
+                self.resolve_scalar_from(raw, "Grinding.Weapon", RulesTypeFamily::Weapon, 0x100);
+        }
         if let Some(weapon) =
             self.resolve_scalar_from(raw, "DeathWeapon", RulesTypeFamily::Weapon, 0x80)
         {
@@ -1075,6 +1082,15 @@ impl RulesPassProcessor {
             }
         }
         self.family_mut(family)[index].weapon_slots = slots;
+        // Phobos `TechnoTypeExt::LoadFromINIFile` reads `WeaponGroupAs1..N`
+        // after the type body's `WeaponCount`; only a `Gunner` type reads
+        // them, so a stock type records no key.
+        let weapon_count = self.family_mut(family)[index].weapon_slots.weapon_count;
+        crate::rules::phobos_switch::phobos_read(|| {
+            self.family_mut(family)[index]
+                .gunner_turrets
+                .read_weapon_group_as(raw, weapon_count)
+        });
 
         // Ares reads Dock at 0x7125DF instead (above).
         if !ares_way

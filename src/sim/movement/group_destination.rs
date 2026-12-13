@@ -14,7 +14,14 @@ use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, X87Chop53, distance_3d_leptons, sqrt_approx_f32,
 };
 
+#[path = "formation_flow.rs"]
+mod formation_flow;
+
 const MAX_CANDIDATE_PROBES: usize = 6;
+
+fn spread_reach(source_cells: usize) -> i32 {
+    source_cells.isqrt().max(MAX_CANDIDATE_PROBES) as i32
+}
 
 /// One resolved FootClass member in its original staged-command order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,11 +77,35 @@ pub struct GroupDestinationAssignment {
 pub fn distribute_group_destinations<F>(
     clicked_target: (i16, i16),
     members: &[GroupDestinationMember],
-    mut candidate_facts: F,
+    candidate_facts: F,
 ) -> Vec<GroupDestinationAssignment>
 where
     F: FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
 {
+    distribute_with_overflow(clicked_target, members, |_| false, candidate_facts)
+}
+
+/// Run the usual spread first. A ground vehicle sharing its last choice
+/// with an earlier driver may then take a free place in the translated
+/// formation. Existing assignments always have first claim.
+pub fn distribute_with_overflow(
+    clicked_target: (i16, i16),
+    members: &[GroupDestinationMember],
+    can_spread: impl Fn(&GroupDestinationMember) -> bool,
+    candidate_facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
+) -> Vec<GroupDestinationAssignment> {
+    distribute_on_terrain(clicked_target, members, None, can_spread, candidate_facts)
+}
+
+/// Apply the normal spread and validate any proposed bridge landing
+/// against the same individual movement checks before exchanging slots.
+pub fn distribute_on_terrain(
+    clicked_target: (i16, i16),
+    members: &[GroupDestinationMember],
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    can_spread: impl Fn(&GroupDestinationMember) -> bool,
+    mut candidate_facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
+) -> Vec<GroupDestinationAssignment> {
     if members.is_empty() {
         return Vec::new();
     }
@@ -113,6 +144,7 @@ where
     let mut destinations = vec![clicked_target; members.len()];
     let mut assigned = vec![false; members.len()];
     let mut reserved_cells = BTreeSet::new();
+    let mut overflow = Vec::new();
 
     // The first member keeps the clicked cell unprobed and reserves it
     // (`0x0064D229` falls through for n == 0), then jumps (`0x0064D251`) into
@@ -190,13 +222,101 @@ where
 
         destinations[member_index] = chosen;
         assigned[member_index] = true;
-        reserved_cells.insert(chosen);
+        if !reserved_cells.insert(chosen)
+            && source_members[&member.source_cell].len() == 1
+            && can_spread(member)
+        {
+            overflow.push(member_index);
+        }
         assign_cell_mates(
             &source_members[&member.source_cell],
             chosen,
             &mut destinations,
             &mut assigned,
         );
+    }
+
+    // Keep an outlying vehicle from moving the destination far away
+    // from the click. For a compact group this covers its full footprint.
+    // Probe each driver's translated cell first. Only the remaining
+    // conflicts need to try neighbouring cells.
+    if !overflow.is_empty() {
+        let reach = spread_reach(source_members.len());
+        let mut try_place = |index: usize, dx: i32, dy: i32| {
+            let member = &members[index];
+            let axis = |clicked: i16, from: i16, anchor: i16, step: i32| {
+                let offset = (i32::from(from) - i32::from(anchor)).clamp(-reach, reach);
+                i16::try_from(i32::from(clicked) + offset + step).ok()
+            };
+            let Some(x) = axis(
+                clicked_target.0,
+                member.source_cell.0,
+                anchor_source_cell.0,
+                dx,
+            ) else {
+                return false;
+            };
+            let Some(y) = axis(
+                clicked_target.1,
+                member.source_cell.1,
+                anchor_source_cell.1,
+                dy,
+            ) else {
+                return false;
+            };
+            let pos = (x, y);
+            if reserved_cells.contains(&pos) {
+                return false;
+            }
+            let facts = candidate_facts(member, pos);
+            if !facts.in_playfield
+                || !facts.same_zone
+                || !facts.height_band_ok
+                || facts.can_enter_code != 0
+            {
+                return false;
+            }
+            destinations[index] = pos;
+            reserved_cells.insert(pos);
+            true
+        };
+        overflow.retain(|&i| !try_place(i, 0, 0));
+        for index in overflow {
+            for &(dx, dy) in &crate::util::direction::DIRECTION_DELTAS {
+                if try_place(index, dx, dy) {
+                    break;
+                }
+            }
+        }
+    }
+
+    if members.len() >= 3 && source_members.len() == members.len() && members.iter().all(can_spread)
+    {
+        formation_flow::align(
+            clicked_target,
+            &members[anchor_index],
+            members,
+            &mut destinations,
+            &source_members,
+            reserved_cells.len() < members.len(),
+            &mut candidate_facts,
+        );
+        if reserved_cells.len() == members.len()
+            && let Some(terrain) = terrain
+            && let Some(slots) = crate::sim::pathfinding::Passage::landing_slots(
+                terrain,
+                (anchor_source_cell.0 as u16, anchor_source_cell.1 as u16),
+                (clicked_target.0 as u16, clicked_target.1 as u16),
+                members.iter().map(|m| m.source_cell),
+                &destinations,
+            )
+            && members
+                .iter()
+                .zip(&slots)
+                .all(|(m, &s)| formation_flow::clear(candidate_facts(m, s)))
+        {
+            destinations = slots;
+        }
     }
 
     members
@@ -314,6 +434,161 @@ mod tests {
         height_band_ok: true,
         can_enter_code: 0,
     };
+
+    #[test]
+    fn vehicles_keep_the_first_assignments_and_fill_the_rest_of_a_large_formation() {
+        let group: Vec<_> = (0..1024)
+            .map(|i| member(i, i as u64, (20 + (i / 32) as i16, 20 + (i % 32) as i16)))
+            .collect();
+        let original = distribute_group_destinations((100, 100), &group, |_, _| CLEAR);
+        let occupied = |rows: &[GroupDestinationAssignment]| {
+            rows.iter().map(|m| m.destination).collect::<BTreeSet<_>>()
+        };
+        let reserved = occupied(&original);
+        assert!(reserved.len() < original.len());
+        let next = distribute_with_overflow((100, 100), &group, |_| true, |_, _| CLEAR);
+        assert!(reserved.is_subset(&occupied(&next)));
+        assert_eq!(occupied(&next).len(), group.len());
+        let disabled = distribute_with_overflow((100, 100), &group, |_| false, |_, _| CLEAR);
+        assert_eq!(disabled, original);
+    }
+
+    #[test]
+    fn overflow_cannot_use_an_illegal_cell_or_separate_members_of_one_cell() {
+        let mut group: Vec<_> = (0..16)
+            .map(|i| member(i, i as u64, (10 + i as i16, 10)))
+            .collect();
+        group.push(member(16, 16, (25, 10)));
+        let original = distribute_group_destinations((70, 70), &group, |_, _| CLEAR);
+        for refusal in [
+            CandidateFacts::outside_playfield(),
+            CandidateFacts {
+                same_zone: false,
+                ..CLEAR
+            },
+            CandidateFacts {
+                height_band_ok: false,
+                ..CLEAR
+            },
+            CandidateFacts {
+                can_enter_code: 6,
+                ..CLEAR
+            },
+        ] {
+            let next = distribute_with_overflow(
+                (70, 70),
+                &group,
+                |_| true,
+                |_, (x, y)| {
+                    if y == 70 && x.abs_diff(70) <= 6 {
+                        CLEAR
+                    } else {
+                        refusal
+                    }
+                },
+            );
+            assert_eq!(original, next);
+        }
+        let next = distribute_with_overflow((70, 70), &group, |_| true, |_, _| CLEAR);
+        assert_eq!(next[15].destination, next[16].destination);
+    }
+
+    #[test]
+    fn corner_exit_keeps_the_inner_file_inside_and_the_front_row_ahead() {
+        let group: Vec<_> = (0..9)
+            .map(|i| member(i, i as u64, (19 + (i / 3) as i16, 39 + (i % 3) as i16)))
+            .collect();
+        let order = |width: i16| {
+            distribute_with_overflow(
+                (40, 20),
+                &group,
+                |_| true,
+                |_, (x, y)| CandidateFacts {
+                    same_zone: x > 35 || y > 35,
+                    can_enter_code: if x == 22 && (y - 40).abs() <= width {
+                        4
+                    } else {
+                        0
+                    },
+                    ..CLEAR
+                },
+            )
+        };
+        let routes = order(0);
+        for (driver, slot) in group.iter().zip(routes) {
+            let (x, y) = driver.source_cell;
+            assert_eq!(slot.destination, (y, 40 - x));
+        }
+        // No continuous exit left. Keep the ordinary assignments.
+        let original = distribute_group_destinations((40, 20), &group, |_, _| CLEAR);
+        assert_eq!(order(1), original);
+    }
+
+    #[test]
+    fn a_corner_keeps_scattered_units_close_to_the_click() {
+        let group = [20, 40, 60]
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| member(i, i as u64, (x, 60)))
+            .collect::<Vec<_>>();
+        let target = (70, 30);
+        let routes = distribute_with_overflow(
+            target,
+            &group,
+            |_| true,
+            |_, (x, y)| CandidateFacts {
+                same_zone: x >= 66 || y >= 56,
+                ..CLEAR
+            },
+        );
+        let usual = distribute_group_destinations(target, &group, |_, _| CLEAR);
+        assert_eq!(routes, usual);
+        assert!(routes.iter().all(|slot| {
+            let (x, y) = slot.destination;
+            x.abs_diff(target.0) <= 1 && y.abs_diff(target.1) <= 1
+        }));
+    }
+
+    #[test]
+    fn a_shallow_detour_does_not_rotate_the_destination() {
+        let group: Vec<_> = (0..9)
+            .map(|i| member(i, i as u64, (19 + (i / 3) as i16, 39 + (i % 3) as i16)))
+            .collect();
+        let target = (72, 30);
+        let routes = distribute_with_overflow(
+            target,
+            &group,
+            |_| true,
+            |_, (x, y)| CandidateFacts {
+                same_zone: x > 60 || y > 37,
+                ..CLEAR
+            },
+        );
+        let original = distribute_group_destinations(target, &group, |_, _| CLEAR);
+        assert_eq!(routes, original);
+    }
+
+    #[test]
+    fn a_tight_destination_uses_reachable_slots_along_the_road() {
+        let group: Vec<_> = (0..28)
+            .map(|i| member(i, i as u64, (13 + (i / 4) as i16, 29 + (i % 4) as i16)))
+            .collect();
+        let routes = distribute_with_overflow(
+            (40, 30),
+            &group,
+            |_| true,
+            |_, (x, _)| CandidateFacts {
+                same_zone: (40..=41).contains(&x),
+                ..CLEAR
+            },
+        );
+        let used: BTreeSet<_> = routes.iter().map(|slot| slot.destination).collect();
+        assert_eq!(used.len(), group.len());
+        assert!(
+            used.iter()
+                .all(|&(x, y)| (40..=41).contains(&x) && y.abs_diff(30) <= 8)
+        );
+    }
 
     #[test]
     fn large_group_keeps_centroid_and_distance_priority_past_the_native_stage() {

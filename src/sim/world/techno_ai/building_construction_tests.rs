@@ -25,8 +25,18 @@ fn constructed_with(
     control: [i32; 3],
     origin: i32,
 ) -> (Simulation, RuleSet, u64) {
+    constructed_with_keys(extra_general, "", "", control, origin)
+}
+
+fn constructed_with_keys(
+    extra_general: &str,
+    type_sections: &str,
+    building_extra: &str,
+    control: [i32; 3],
+    origin: i32,
+) -> (Simulation, RuleSet, u64) {
     let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
-        "{extra_general}[BuildingTypes]\n0=B\n[B]\nStrength=100\n"
+        "{extra_general}[BuildingTypes]\n0=B\n{type_sections}[B]\nStrength=100\n{building_extra}"
     )))
     .unwrap();
     rules.set_buildup_control_for_test("B", control);
@@ -117,11 +127,12 @@ fn construction_completes_within_its_native_object_visit() {
             let now = frame["frame"].as_u64().unwrap() as u32;
             sim.session.set_binary_frame_for_test(now);
             sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
             let stage_value = sim.substrate.entities.construction_stage_value(id).unwrap();
             let context = format!("{} frame{now}", input["name"]);
             if crate::sim::building_construction_tests::native_route::assert_frame(
                 entity,
+                hot.mission(),
                 stage_value,
                 frame,
                 &context,
@@ -167,32 +178,7 @@ fn construction_matches_the_original_mission_visits() {
         for frame in frames {
             let now = origin + frame["frame"].as_i64().unwrap() as i32;
             sim.session.set_binary_frame_for_test(now as u32);
-            update_animation(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.building_upgrade_art_names,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &sim.houses,
-                &mut sim.expiry_listeners,
-                &mut sim.map,
-                &mut sim.dirty_cells,
-                &sim.power_states,
-                &sim.super_weapons,
-                &mut sim.alpha_shapes,
-                id,
-                &rules,
-            );
+            update_animation_for_test(&mut sim, id, &rules);
             dispatch(
                 &mut sim,
                 id,
@@ -200,20 +186,20 @@ fn construction_matches_the_original_mission_visits() {
                 &mut ObjectAiCtx::default(),
                 &mut false,
             );
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
             let context = format!("{} frame{now}", input["name"]);
             assert_eq!(
-                i64::from(entity.mission.current().raw()),
+                i64::from(hot.mission().current().raw()),
                 frame["mission"].as_i64().unwrap(),
                 "{context}: mission"
             );
             assert_eq!(
-                i64::from(entity.mission.queued().raw()),
+                i64::from(hot.mission().queued().raw()),
                 frame["queued"].as_i64().unwrap(),
                 "{context}: queue"
             );
             assert_eq!(
-                u64::from(entity.mission.handler_state()),
+                u64::from(hot.mission().handler_state()),
                 frame["status"].as_u64().unwrap(),
                 "{context}: status"
             );
@@ -250,7 +236,7 @@ fn construction_matches_the_original_mission_visits() {
                 "{context}: clock"
             );
             assert_eq!(
-                i64::from(entity.mission.dispatch_timer().delay()),
+                i64::from(hot.mission().dispatch_timer().delay()),
                 frame["delay"].as_i64().unwrap(),
                 "{context}: dispatch"
             );
@@ -295,16 +281,124 @@ fn a_ruled_start_facing_survives_the_construction_mission() {
             sim.session.set_binary_frame_for_test(now);
             sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
         }
-        let entity = sim.substrate.entities.get(id).expect("built");
+        let mission = sim.substrate.entities.mission(id).expect("built");
         assert_eq!(
-            i64::from(entity.mission.current().raw()),
+            i64::from(mission.current().raw()),
             5,
             "{extra_general:?}: the ready step queued Guard"
         );
         assert_eq!(
-            entity.body_facing_dir(sim.session.binary_frame()),
+            crate::util::direction_tables::round_facing16_to_8(
+                sim.substrate
+                    .entities
+                    .body_facing_current(id, sim.session.binary_frame())
+                    .unwrap()
+            ),
             expected,
             "{extra_general:?}: the direction after the buildup"
         );
     }
+}
+
+fn update_animation_for_test(sim: &mut Simulation, id: u64, rules: &RuleSet) {
+    update_animation(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+    );
+}
+
+/// The sale path must carry `BuildingType::SellBuildupLength` from the rules
+/// through `BuildingClass::AnimationAI`'s archive-less branch (`0x4511D6`),
+/// not only through a direct `BuildingBody::update` call. This drives the real
+/// sale mission and the production `update_animation` bridge; a regression that
+/// passes `None` here leaves the staged body unready at the configured frame.
+#[test]
+fn production_sale_uses_the_configured_buildup_length() {
+    let (mut sim, rules, id) = constructed_with_keys(
+        "[General]\nPhobos=yes\n",
+        "[VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=100\n",
+        "Cost=100\nUndeploysInto=UNIT\nSellBuildupLength=10\n",
+        [0, 30, 1],
+        0,
+    );
+    assert_eq!(rules.object("B").unwrap().sell_buildup_length(&rules), 10);
+
+    crate::sim::production::begin_selling(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        0,
+        &rules,
+        id,
+        crate::sim::building_construction::BuildingDown::commenced(0, false),
+    );
+    let (slot, entity) = sim
+        .substrate
+        .entities
+        .get_in_hot_slot(id)
+        .expect("the fixture building is alive");
+    let mission = sim.substrate.entities.mission_at(slot);
+    assert!(
+        entity.building_down(mission),
+        "the fixture entered Mission_Selling"
+    );
+
+    // Stage zero and stage one are mission visits; stage one begins the body at
+    // stage 0. The body then advances one stage per frame from frame 3.
+    for frame in 1..=11 {
+        sim.session.set_binary_frame_for_test(frame);
+        assert!(
+            sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default()),
+            "frame {frame}: the sale building was visited"
+        );
+        let entity = sim.substrate.entities.get(id).expect("still building");
+        assert_eq!(
+            entity.building_ready_latch(),
+            0,
+            "frame {frame}: ready only at the configured stage"
+        );
+    }
+    assert_eq!(
+        sim.substrate.entities.construction_stage_value(id),
+        Some(9),
+        "frame 11: one stage before the configured length"
+    );
+
+    sim.session.set_binary_frame_for_test(12);
+    update_animation_for_test(&mut sim, id, &rules);
+    let entity = sim.substrate.entities.get(id).expect("still building");
+    assert_eq!(
+        entity.building_ready_latch(),
+        1,
+        "frame 12: the body became ready at stage 10"
+    );
+    assert_eq!(
+        sim.substrate.entities.construction_stage_value(id),
+        Some(10),
+        "frame 12: the configured SellBuildupLength"
+    );
 }

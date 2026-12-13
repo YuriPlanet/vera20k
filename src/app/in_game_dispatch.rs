@@ -1011,6 +1011,10 @@ fn tactical_left_up(
                                 match_state.sim_runtime.rules(),
                             ),
                             Some(sim.interner()),
+                            match_state
+                                .match_presentation
+                                .toggles()
+                                .type_select_use_ifv_mode(),
                             sim.playfield_bounds().is_some(),
                         ))
                     } else {
@@ -1111,6 +1115,10 @@ fn tactical_left_up(
                             match_state.sim_runtime.rules(),
                         ),
                         Some(sim.interner()),
+                        match_state
+                            .match_presentation
+                            .toggles()
+                            .type_select_use_ifv_mode(),
                         sim.playfield_bounds().is_some(),
                     ));
                     held_type_select_batch = true;
@@ -1262,6 +1270,10 @@ fn double_click_type_select(
         world_y,
         rules,
         Some(sim.interner()),
+        match_state
+            .match_presentation
+            .toggles()
+            .type_select_use_ifv_mode(),
         sim.playfield_bounds().is_some(),
         sim.resolved_terrain(),
     )
@@ -1441,9 +1453,10 @@ pub(crate) fn minimap_mouse(
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         (MouseButton::Left, true)
-            if crate::touch_hud::active()
-                && match_state.input.cursor_from_touch()
-                && match_state.input.touch_mapper().drag_active() =>
+            if match_state.input.touch_mapper().minimap_drag(
+                match_state.input.cursor_from_touch(),
+                cfg!(target_os = "android"),
+            ) =>
         {
             if crate::app::input::radar::begin_order_press(
                 &mut match_state.input,
@@ -1732,8 +1745,10 @@ fn apply_sidebar_action_inner(
         }
         SidebarAction::CameoPress {
             type_id,
+            category,
             right,
             shift,
+            endless,
             at_build_limit,
         } => {
             let press = if right {
@@ -1755,9 +1770,11 @@ fn apply_sidebar_action_inner(
                 &mut sounds,
                 settings,
                 &type_id,
+                category,
                 press,
                 at_build_limit,
                 shift,
+                endless,
             );
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(

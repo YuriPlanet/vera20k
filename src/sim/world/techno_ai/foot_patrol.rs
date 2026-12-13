@@ -88,14 +88,15 @@ pub(super) fn mission_patrol(
     let state = sim
         .substrate
         .entities
-        .get(id)
+        .mission(id)
         .unwrap()
-        .mission
         .handler_state();
     match state {
         0 => {
+            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
             let point = ground_pose::object_location(
-                sim.substrate.entities.get(id).unwrap(),
+                entity,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             );
             let candidate = scan(
@@ -256,13 +257,7 @@ pub(super) fn mission_patrol(
             }
         }
         1 => {
-            let held = sim
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .attack_target
-                .target();
+            let held = sim.substrate.entities.attack_target_of(id);
             let object = held
                 .filter(|target| is_object(&sim.substrate.entities, &sim.terrain_objects, *target));
             let weapon = target_scan::select_weapon(
@@ -313,15 +308,7 @@ pub(super) fn mission_patrol(
                     rules,
                 ) {
                     sim.approach_target(id, rules, ctx.overlay_registry, &mut ctx.effects);
-                    if sim
-                        .substrate
-                        .entities
-                        .get(id)
-                        .unwrap()
-                        .attack_target
-                        .target()
-                        .is_none()
-                    {
+                    if sim.substrate.entities.attack_target_of(id).is_none() {
                         let archive = sim.substrate.entities.get(id).unwrap().archive_target();
                         let _ = sim.assign_destination_represented(
                             id,
@@ -329,10 +316,11 @@ pub(super) fn mission_patrol(
                             rules,
                             &mut ctx.effects,
                         );
-                        let actor = sim.substrate.entities.get_mut(id).unwrap();
+                        let (actor, mission) =
+                            sim.substrate.entities.get_mut_with_mission(id).unwrap();
                         actor.set_archive_target(None);
                         actor.seldom.patrol_post.cell = None;
-                        actor.mission.set_handler_state(0);
+                        mission.set_handler_state(0);
                         return 45;
                     }
                     return cadence(&sim.substrate, &mut sim.scenario_rng, id, rules);
@@ -340,15 +328,7 @@ pub(super) fn mission_patrol(
             }
             //4D465F rereads the raw pointer: an out-of-leash held target
             //does not scan, but an engineer setter which cleared it does.
-            if sim
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .attack_target
-                .target()
-                .is_none()
-            {
+            if sim.substrate.entities.attack_target_of(id).is_none() {
                 let point = post_coords(
                     &sim.substrate.entities,
                     sim.map.resolved_terrain.as_ref(),
@@ -605,10 +585,10 @@ pub(super) fn mission_patrol(
                     rules,
                     &mut ctx.effects,
                 );
-                let actor = sim.substrate.entities.get_mut(id).unwrap();
+                let (actor, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
                 actor.set_archive_target(None);
                 actor.seldom.patrol_post.cell = None;
-                actor.mission.set_handler_state(0);
+                mission.set_handler_state(0);
             }
         }
         3 => {
@@ -799,7 +779,7 @@ fn should_bridge(
         &cells,
         navigation,
         current,
-        actor.is_some_and(|a| a.on_bridge()),
+        entities.on_bridge(id),
         false,
     )
     .expect("Patrol bridge ground")
@@ -1039,9 +1019,9 @@ fn healthy_allied_building_for_engineer(
     let TargetKind::Entity(target) = target else {
         return false;
     };
-    let Some(building) = entities
-        .get(target)
-        .filter(|t| t.category() == EntityCategory::Structure)
+    let Some((building, building_core)) = entities
+        .get_with_core(target)
+        .filter(|(t, _)| t.category() == EntityCategory::Structure)
     else {
         return false;
     };
@@ -1057,17 +1037,16 @@ fn healthy_allied_building_for_engineer(
         .object_type(building.type_ref(), rules)
         .expect("Patrol building type")
         .strength;
-    building
-        .health
+    building_core
+        .health()
         .compare_ratio(strength, rules.general.condition_red)
         == crate::util::native_x87::MaskedX87Ordering::Greater
 }
 
 fn set_state(entities: &mut EntityStore, id: u64, state: u32) {
     entities
-        .get_mut(id)
+        .mission_mut(id)
         .unwrap()
-        .mission
         .set_handler_state(state);
 }
 

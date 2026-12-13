@@ -45,10 +45,16 @@ fn detach_sweep_restores_before_clearing_target_in_descending_id_order() {
     insert_entity(&mut sim, 4, EntityCategory::Unit);
 
     for attacker in [1, 2] {
-        let entity = sim.substrate.entities.get_mut(attacker).unwrap();
-        entity
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(attacker)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(3)));
+        let (entity, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(attacker)
+            .unwrap();
         entity
             .seldom
             .suspended_attack_target
@@ -57,7 +63,7 @@ fn detach_sweep_restores_before_clearing_target_in_descending_id_order() {
         entity
             .navigation
             .set_suspended_nav_com_for_test(Some(NavTargetRef::Cell { rx: 7, ry: 8 }));
-        entity.mission.apply_test_fixture(attack_fixture(
+        hot.mission_mut().apply_test_fixture(attack_fixture(
             MissionType::Attack,
             MissionId::from_known(MissionType::Move),
         ));
@@ -70,17 +76,17 @@ fn detach_sweep_restores_before_clearing_target_in_descending_id_order() {
     assert!(sim.substrate.entities.contains(3));
 
     for attacker in [1, 2] {
-        let entity = sim.substrate.entities.get(attacker).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(attacker).unwrap();
         assert_eq!(
-            entity.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::Move),
             "attacker {attacker} restored its suspended mission"
         );
-        assert_eq!(entity.mission.suspended(), MissionId::NONE);
+        assert_eq!(hot.mission().suspended(), MissionId::NONE);
         // Restore-then-clear: the archived target is reinstalled and the
         // null-out is skipped because it no longer matches the detaching object.
         assert_eq!(
-            entity.attack_target.target(),
+            sim.substrate.entities.attack_target_of(attacker),
             Some(TargetKind::Entity(4)),
             "attacker {attacker} kept the target the Restore installed"
         );
@@ -121,12 +127,15 @@ fn detach_sweep_clears_target_when_no_mission_was_suspended() {
     insert_entity(&mut sim, 1, EntityCategory::Infantry);
     insert_entity(&mut sim, 2, EntityCategory::Structure);
 
-    let attacker = sim.substrate.entities.get_mut(1).unwrap();
-    attacker
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(2)));
-    attacker
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(1)
+        .unwrap()
         .apply_test_fixture(attack_fixture(MissionType::Attack, MissionId::NONE));
     sim.substrate
         .entities
@@ -141,15 +150,15 @@ fn detach_sweep_clears_target_when_no_mission_was_suspended() {
         &mut crate::sim::world::FrameEffects::default(),
     );
 
-    let attacker = sim.substrate.entities.get(1).unwrap();
-    assert!(attacker.attack_target.target().is_none());
+    let attacker_mission = sim.substrate.entities.mission(1).unwrap();
+    assert!(sim.substrate.entities.attack_target_of(1).is_none());
     assert!(!sim.substrate.entities.passive_scan(1).unwrap().acquired());
     assert_eq!(
-        attacker.mission.current(),
+        attacker_mission.current(),
         MissionId::from_known(MissionType::Attack),
         "a Restore with nothing suspended writes no mission field"
     );
-    assert_eq!(attacker.mission.suspended(), MissionId::NONE);
+    assert_eq!(attacker_mission.suspended(), MissionId::NONE);
     assert!(matches!(
         sim.lifecycle_test_events.as_slice(),
         [LifecycleTestEvent::DetachTargetingSweepVisited {
@@ -170,14 +179,19 @@ fn detach_sweep_never_matches_a_cell_target() {
     insert_entity(&mut sim, 1, EntityCategory::Infantry);
     insert_entity(&mut sim, 2, EntityCategory::Structure);
 
-    let attacker = sim.substrate.entities.get_mut(1).unwrap();
-    attacker
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
         .set_for_test(Some(TargetKind::Cell(9, 11)));
-    attacker.mission.apply_test_fixture(attack_fixture(
-        MissionType::Attack,
-        MissionId::from_known(MissionType::Move),
-    ));
+    sim.substrate
+        .entities
+        .mission_mut_for_test(1)
+        .unwrap()
+        .apply_test_fixture(attack_fixture(
+            MissionType::Attack,
+            MissionId::from_known(MissionType::Move),
+        ));
 
     sim.stop_all_targeting_on_detach(
         2,
@@ -185,13 +199,12 @@ fn detach_sweep_never_matches_a_cell_target() {
         &mut crate::sim::world::FrameEffects::default(),
     );
 
-    let attacker = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
-        attacker.attack_target.target(),
+        sim.substrate.entities.attack_target_of(1),
         Some(TargetKind::Cell(9, 11))
     );
     assert_eq!(
-        attacker.mission.current(),
+        sim.substrate.entities.mission(1).unwrap().current(),
         MissionId::from_known(MissionType::Attack),
         "a cell-targeted object is never restored by the detach sweep"
     );
@@ -203,10 +216,12 @@ fn bridge_cell_success_restores_before_conditional_target_clear() {
     let mut sim = Simulation::new();
     insert_entity(&mut sim, 1, EntityCategory::Infantry);
     insert_entity(&mut sim, 2, EntityCategory::Unit);
-    let attacker = sim.substrate.entities.get_mut(1).unwrap();
-    attacker
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
         .set_for_test(Some(TargetKind::Cell(9, 11)));
+    let (attacker, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
     attacker
         .seldom
         .suspended_attack_target
@@ -214,7 +229,7 @@ fn bridge_cell_success_restores_before_conditional_target_clear() {
     attacker
         .navigation
         .set_suspended_nav_com_for_test(Some(NavTargetRef::Cell { rx: 7, ry: 8 }));
-    attacker.mission.apply_test_fixture(attack_fixture(
+    hot.mission_mut().apply_test_fixture(attack_fixture(
         MissionType::Attack,
         MissionId::from_known(MissionType::Move),
     ));
@@ -224,14 +239,17 @@ fn bridge_cell_success_restores_before_conditional_target_clear() {
         &rules,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let attacker = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(attacker.attack_target.target(), Some(TargetKind::Entity(2)));
+    let (attacker, hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(1),
+        Some(TargetKind::Entity(2))
+    );
     assert_eq!(
         attacker.navigation.nav_com(),
         Some(NavTargetRef::Cell { rx: 7, ry: 8 })
     );
     assert_eq!(
-        attacker.mission.current(),
+        hot.mission().current(),
         MissionId::from_known(MissionType::Move)
     );
 }
@@ -266,14 +284,16 @@ fn target_expiry_carries_on_when_the_suspended_mission_cannot_be_restored() {
     insert_entity(&mut sim, 2, EntityCategory::Unit);
     let _ = sim.try_reveal_entity(2, request(9, 11, PlacementEvidence::MarkSucceeded));
 
-    let listener = sim.substrate.entities.get_mut(1).unwrap();
-    listener
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(2)));
+    let (listener, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
     listener
         .navigation
         .set_suspended_nav_com_for_test(Some(NavTargetRef::Object { id: 99 }));
-    listener.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Attack),
         suspended: MissionId::from_known(MissionType::Guard),
         queued: MissionId::NONE,
@@ -286,7 +306,9 @@ fn target_expiry_carries_on_when_the_suspended_mission_cannot_be_restored() {
 
     sim.uninit_with_rules(2, &rules);
 
-    let listener = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(listener.attack_target.target(), None);
-    assert!(!sim.substrate.entities.get(2).unwrap().is_object_alive());
+    assert_eq!(
+        sim.substrate.entities.attack_target(1).unwrap().target(),
+        None
+    );
+    assert!(!sim.substrate.entities.is_object_alive(2));
 }

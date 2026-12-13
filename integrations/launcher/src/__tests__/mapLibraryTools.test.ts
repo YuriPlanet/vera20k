@@ -1,3 +1,4 @@
+import { sizeMatches, capacityMatches } from '../features/mapBrowser';
 import { describe, expect, it } from 'vitest';
 import type { LocalMapEntry, OnlineCatalogMap } from '../backend/tauriBridge';
 import {
@@ -241,4 +242,17 @@ describe('mapLibraryTools — sorting & recently played maps', () => {
     );
     expect(resolved.map((m) => m.name)).toEqual(['Snow', 'Heck']);
   });
+});
+
+it('sorts by battlefield area and leaves unknown dimensions unclassified', () => {
+  const huge = makeLocalMap({ dimensions: [160, 160], sizeBytes: 4 });
+  const small = makeLocalMap({ dimensions: [79, 80], sizeBytes: 9999 });
+  const unknown = makeLocalMap({ sizeBytes: 999999 });
+  expect(sortLocalMaps([small, unknown, huge], 'size', [])).toEqual([huge, small, unknown]);
+  expect(sizeMatches(unknown, 'all')).toBe(true);
+  expect(sizeMatches(unknown, 'small')).toBe(false);
+  expect(sizeMatches(small, 'small')).toBe(true);
+  expect(sizeMatches(huge, 'huge')).toBe(true);
+  expect(capacityMatches(60, '60+')).toBe(true);
+  expect(capacityMatches(30, '60+')).toBe(false);
 });

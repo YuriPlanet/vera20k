@@ -508,8 +508,8 @@ impl FailureCapture {
         let house = &sim.houses()[&owner];
         let alive = sim
             .entities()
-            .values_sorted()
-            .filter(|entity| entity.owner() == owner && entity.is_alive())
+            .iter_with_core()
+            .filter(|&(_, entity, core)| entity.owner() == owner && core.is_alive())
             .count();
         if self.death.is_none() && house.is_defeated() && alive == 0 {
             ensure!(

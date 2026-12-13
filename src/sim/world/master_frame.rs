@@ -319,6 +319,16 @@ impl Simulation {
         .map(|_| ())
     }
 
+    /// A frame's Dummy stamps are simulation state, so no frame may run on
+    /// a thread that holds a detached run of its Dummy, where they would
+    /// stamp a private word (the game draw holds one while it draws).
+    fn debug_assert_dummy_attached(&self) {
+        debug_assert!(
+            !self.effective_shared_cell_dummy().detached_on_this_thread(),
+            "a simulation frame ran inside a detached run of its Dummy"
+        );
+    }
+
     /// Advance exactly one authoritative simulation frame.
     ///
     /// This is the sole Main_Tick-shaped entry point, reached in production
@@ -338,6 +348,7 @@ impl Simulation {
         poll_triggers: bool,
         effects: &mut FrameEffects<'_>,
     ) -> Result<MasterFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if self.frame_continuation.is_some() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -863,71 +874,59 @@ impl Simulation {
                 // and passengers board in their class PerCellProcess.
             }
             FrameStep::LocalAnims => {
-                // A visit can make and end local anims. The walk visits those
-                // that stood when it began, as a copy of the list would; an
-                // ended one's visit did nothing. It reads the list a stretch
-                // at a time, so most anims cost it no search of the list.
-                let end = self.substrate.anims.local_id_end();
-                let mut stretch = [0; 64];
-                let mut cursor = None;
-                loop {
-                    let count = self
-                        .substrate
-                        .anims
-                        .local_ids_after(cursor, end, &mut stretch);
-                    let Some(&last) = stretch[..count].last() else {
-                        break;
-                    };
-                    cursor = Some(last);
-                    for &id in &stretch[..count] {
-                        // No expiry reaches a presentation anim, which nothing
-                        // lists: it ends with its owner's UnInit instead
-                        // (`AnimConstructorInput::Presentation`).
-                        if presentation_anim_orphaned(
-                            &self.substrate.entities,
-                            &self.substrate.anims,
+                let callbacks = self.substrate.anims.advance_local_clocks(
+                    &self.interner,
+                    rules,
+                    self.session.binary_frame(),
+                    overlay_registry.is_some(),
+                );
+                for id in callbacks {
+                    // Owner expiry already concealed an attached flash.
+                    // Retire it here before another animation step.
+                    if presentation_anim_orphaned(
+                        &self.substrate.entities,
+                        &self.substrate.anims,
+                        id,
+                    ) {
+                        destroy_anim(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.building_upgrade_art_names,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.fog,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.expiry_listeners,
+                            &mut self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            &mut self.map.overlay_grid,
+                            &mut self.map.smudge_grid,
+                            &mut self.dirty_cells,
+                            &self.power_states,
+                            &mut self.alpha_shapes,
                             id,
-                        ) {
-                            destroy_anim(
-                                self.object_placement_scope_depth(),
-                                &mut self.substrate,
-                                &mut self.interner,
-                                &self.building_upgrade_art_names,
-                                &mut self.terrain_objects,
-                                &self.ore_growth_config,
-                                &mut self.ore_growth_state,
-                                &self.session,
-                                &mut self.scenario_rng,
-                                &mut self.native_unique_ids,
-                                &mut self.fog,
-                                &mut self.lifecycle_test_events,
-                                &mut self.sound_events,
-                                &mut self.projectiles,
-                                &mut self.waves,
-                                &mut self.expiry_listeners,
-                                &mut self.map.resolved_terrain,
-                                &self.map.shared_cell_dummy,
-                                &mut self.map.overlay_grid,
-                                &mut self.map.smudge_grid,
-                                &mut self.dirty_cells,
-                                &self.power_states,
-                                &mut self.alpha_shapes,
-                                id,
-                                rules,
-                            );
-                            continue;
-                        }
-                        frame.bridge_state_changed |= self
-                            .visit_anim(id, rules, overlay_registry, effects)
-                            .map_err(|error| {
-                                FrameAdvanceError::new(
-                                    self.session.tick(),
-                                    self.session.binary_frame(),
-                                    id,
-                                    error.to_string(),
-                                )
-                            })?;
+                            rules,
+                        );
+                        continue;
                     }
+                    frame.bridge_state_changed |= self
+                        .visit_anim(id, rules, overlay_registry, effects)
+                        .map_err(|error| {
+                            FrameAdvanceError::new(
+                                self.session.tick(),
+                                self.session.binary_frame(),
+                                id,
+                                error.to_string(),
+                            )
+                        })?;
                 }
                 // The presentation particle systems, which no Logic slot
                 // holds, run after it as the presentation anims do.
@@ -1563,6 +1562,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if !self.trigger_movie_waiting() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -1700,6 +1700,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if pending_outcome_wait(&self.frame_continuation).is_none() {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),
@@ -1818,6 +1819,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         self.resume_failed_network_frame(rules, Some(rules.overlay_registry()), effects)
     }
 
@@ -1918,6 +1920,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, FrameAdvanceError> {
+        self.debug_assert_dummy_attached();
         if !pending_network_wait(&self.frame_continuation) {
             return Err(FrameAdvanceError::new(
                 self.session.tick(),

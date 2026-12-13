@@ -198,7 +198,7 @@ impl ScenarioBootstrapRng {
                 Ok((simulation, Some(projection)))
             }
             FreshScenarioPrefix::Campaign {
-                native_rules_receipt,
+                mut native_rules_receipt,
                 rules,
                 map_data,
                 house_roster,
@@ -214,11 +214,7 @@ impl ScenarioBootstrapRng {
                 if house_roster.houses.is_empty() {
                     return Err(FreshScenarioPrefixError::MissingCampaignHouseRoster);
                 }
-                // ReadHouseType475540 can allocate an unknown nonempty
-                // Country at4755B8. That path must extend the live Rules
-                // registry/ID owner; the selected stock route has only known
-                // or missing tokens. Reject it before any House IDs/RNG,
-                // rather than silently binding another Country's defaults.
+                let campaign_countries = native_rules_receipt.take_campaign_countries();
                 let mut names = std::collections::BTreeSet::new();
                 for house in &house_roster.houses {
                     if !names.insert(house.name.to_ascii_lowercase()) {
@@ -226,9 +222,10 @@ impl ScenarioBootstrapRng {
                             house.name.clone(),
                         ));
                     }
-                    if rules
-                        .scenario_country_name(house.country.as_deref())
-                        .is_none()
+                    if !campaign_countries.contains_key(&house.name)
+                        && rules
+                            .scenario_country_name(house.country.as_deref())
+                            .is_none()
                     {
                         return Err(match &house.country {
                             Some(country) => {
@@ -292,11 +289,12 @@ impl ScenarioBootstrapRng {
                         rebuilt_events.len(),
                     ),
                 );
-                initialize_map_roster_houses(
+                construct_roster_houses(
                     &mut simulation,
                     house_roster,
                     rules,
                     Some(&map_data.ini),
+                    &campaign_countries,
                 );
                 if let Some((local_house, grants)) = network_roster {
                     finish_campaign_roster(
@@ -602,6 +600,16 @@ pub fn initialize_map_roster_houses(
     rules: &RuleSet,
     map_ini: Option<&crate::rules::ini_parser::IniFile>,
 ) {
+    construct_roster_houses(sim, house_roster, rules, map_ini, &Default::default());
+}
+
+fn construct_roster_houses(
+    sim: &mut Simulation,
+    house_roster: &HouseRoster,
+    rules: &RuleSet,
+    map_ini: Option<&crate::rules::ini_parser::IniFile>,
+    campaign_countries: &std::collections::BTreeMap<String, crate::rules::ruleset::CountryIdx>,
+) {
     assert!(
         sim.houses.is_empty()
             && sim.houses.order().is_empty()
@@ -631,9 +639,17 @@ pub fn initialize_map_roster_houses(
         std::collections::BTreeSet::new()
     };
     for house in &house_roster.houses {
-        let country_name = rules
-            .scenario_country_name(house.country.as_deref())
-            .or(house.country.as_deref());
+        let country_name = if let Some(country) = campaign_countries.get(&house.name) {
+            // A new country takes an ID before its first house, after all
+            // previously constructed houses and their superweapons.
+            next_native_load_id(&mut sim.native_unique_ids)
+                .expect("campaign country needs the admitted campaign ID cursor");
+            rules.country_key(*country)
+        } else {
+            rules
+                .scenario_country_name(house.country.as_deref())
+                .or(house.country.as_deref())
+        };
         let fallback_side = crate::sim::house_state::side_index_from_name(house.side.as_deref());
         let side_idx = crate::sim::house_state::resolve_house_side_index(
             rules,

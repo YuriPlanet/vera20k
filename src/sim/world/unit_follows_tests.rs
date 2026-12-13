@@ -201,7 +201,7 @@ fn authored_follows_peer_changes_house_with_only_head_tagged() {
             )
             .unwrap();
         assert!(output.tick.frame_committed);
-        let follower = sim.entities().get(peer).unwrap();
+        let (follower, follower_hot) = sim.entities().get_with_hot(peer).unwrap();
         if follower.navigation.nav_com() == Some(NavTargetRef::cell(19, 8)) {
             assert_eq!(
                 sim.entities().get(head).unwrap().navigation.nav_com(),
@@ -217,8 +217,8 @@ fn authored_follows_peer_changes_house_with_only_head_tagged() {
             );
             // A later peer visit in this same frame may already Commence it.
             assert!(
-                follower.mission.queued().known() == Some(MissionType::Move)
-                    || follower.mission.current().known() == Some(MissionType::Move)
+                follower_hot.mission().queued().known() == Some(MissionType::Move)
+                    || follower_hot.mission().current().known() == Some(MissionType::Move)
             );
             followed = true;
             break;

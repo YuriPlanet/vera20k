@@ -1,8 +1,7 @@
 # Pathfinding at scale
 
-Stock play uses cell-level `AStar_main_loop` (`0x00429A90`) with the three-level zone
-ladder of `AStar_pathfind_search` (`0x0042C900`), already implemented in
-[`zone_search`](zone_search.rs). Cell admission and cost depend
+VERA20K uses [Corridor A*](#corridor-a) by default. The original pathfinder
+uses cell-level A* with the three-level [zone search](zone_search.rs). Cell admission and cost depend
 on direction, layer, the mover, occupancy, bridges and re-path urgency. The first
 node generated for a cell and layer owns it, even if a cheaper route appears later.
 The [path batch](../movement/path_batch.rs) also uses expansion counts to
@@ -129,27 +128,250 @@ bound by the entry asks and by the memory they touch, so the next lever is the
 number of asks a search makes, not the price of an ask. The one place where VERA
 pays for something no native instruction asks of it, the per-search workspace,
 has now been measured and comes to nothing: clearing it per search is free. The
-remaining lever is the shape of the search itself, and every algorithm that
-changes the shape changes the route with it, so it belongs behind an opt-in of
-its own rather than in the stock path.
+remaining lever is the shape of the search itself. Changing the search
+changes routes, so the two planners have separate compatibility identities.
+
+## Corridor A*
+
+**Game Options → VERA20K Pathfinding** enables Corridor A* by default.
+Turn it off for original RA2/YR routing. Skirmish stores this choice as
+`[VERA] RetailPathfinding=yes` in VERA.INI. In a LAN or online room the host
+chooses for all players. The replay stores the match's choice.
+
+Retail sets the following scenario rule. A map or mode can also select
+Retail in offline play. In network rooms the agreed choice always wins.
+
+```ini
+[General]
+AStarCorridor=no
+```
+
+The setting applies to every player and changes the simulation configuration
+hash. Use the same build and rules across peers and for replay playback.
+Player saves with the previous rules digest can resume under the new default.
+An explicit `no` in the saved rules keeps the original routing.
+
+For a direct move, a stationary driver can submit its destination to
+the [search batch](../movement/path_batch.rs) when the order is accepted.
+The next movement pass can use the route immediately. It still checks
+the driver's live state, the batch budget and the path at the next cell.
+
+The [cell search](core.rs) starts inside the existing zone route. At the
+edge it keeps untried directions on the heap, with a delay worth two ordinary
+steps. When one of those entries wins, the search opens up and continues
+from its existing frontier. A tank can take a clear side lane when a queue
+makes the direct approach expensive. Every step still needs the mover's
+permission. Both parts of a split expansion count against the batch budget.
+
+The [priority](corridor.rs) weights eight-way distance by 9/8. For trips
+longer than eight cells, changing direction costs an extra 1/16 of a step
+to favor straighter approaches to a gap. These are preferences. A unit can
+still turn or wait, and two units can choose the same lane.
+
+On clear ground, a hierarchy boundary can cut across an otherwise
+straight approach. A tracked or wheeled driver travelling alone or
+in a coordinated formation can test the step that continues straight
+until both destination offsets are equal. From there the direct step
+follows the diagonal. It still goes through the full cell entry checks.
+
+Three adjacent drivers with the same remaining displacement give a
+vehicle evidence that a formation is moving together. Any oncoming
+neighbour cancels that signal. A [clearance check](corridor.rs) looks
+one queue ahead for level ground with room on both sides. Only then
+can a driver plan on moving traffic ahead clearing its path. This
+changes the predicted wait. Actual entry still requires the cell to
+be clear. On an urgent retry, the next track can take up to two
+steps. A moving neighbour beyond those steps can cost just one extra
+step if it has a nearby, distinct destination. Two drivers sharing the
+same destination both need that space and cannot assume it will clear.
+
+Tracked and wheeled vehicles look for [passages](passage.rs) up to one
+movement queue ahead. When nearby vehicles of the same player have nearby
+destinations across a barrier, the search considers the openings together.
+A vehicle on the outside of a dense group also looks from the middle
+of the group for other openings that its own scan might have missed.
+It widens the zone corridor immediately and treats moving traffic ahead as
+a short wait. An immediate blockage at maximum urgency usually carries
+the full cost of routing around it. On a bridge approach the files can
+break up as they merge. A moving ally heading for a nearby, distinct
+slot then costs at most a marked traffic jam. A clear side lane can still
+win, while a short queue alone seldom justifies a trip to another bridge.
+
+Compact groups approach a barrier in [files](../movement/vehicle_files.rs).
+At a single lane the aligned file starts first, followed by alternating
+files from either side. At two lanes they enter in pairs. A group
+approaching from one side feeds the nearest pair first, in lateral order.
+Long files can take up to two path windows to enter. The outer files
+can start later, leaving room for vehicles ahead to finish merging. The lead
+vehicle can finish a diagonal merge on the normal [turning curve](../movement/track_merge.rs)
+if the next cell clears in time. The turn and the diagonal must agree on
+position and heading, and both cells must be level ground. A wider approach
+uses the available lanes together. Vehicles keep their assigned destinations
+and spread out again beyond the exit. A long approach can keep a slot
+temporarily occupied by another vehicle of the same player.
+
+Opposing groups prefer separate openings. A central divider takes precedence
+over an even split, so an odd number of lanes can all carry traffic.
+Groups that already approach from different sides stay on those sides.
+Aligned traffic keeps left in each direction. A parked group on the
+other side can also prompt a split. Sparse approaches
+use destination order without staging departures. The search re-evaluates
+the approach on each request.
+
+The movement pass gives the front of a file first use of newly freed cells.
+A follower stopped at a step boundary can keep the unspent part of that step
+until its next turn. Waiting adds no movement budget. Entry checks, speed,
+turns and sustained blockage retries still use the ordinary movement rules.
+When an opening closes, drivers using a separate opening keep their place.
+A two-lane merge releases both files when one lane closes. Drivers
+approaching a closed lane finish the current track. They keep at most
+half a file of queued travel and at most half the distance left to the
+closure before asking for a new route. This lets the rows turn into the
+next opening in order. Other lanes keep their routes. At a diagonal
+crossing, the vehicle already moving across the corner gets priority even
+when the other vehicle's destination cell is empty.
+
+The [formation spread](../movement/group_destination.rs) keeps the
+usual placement probes and the first claim on each slot. When two
+ground vehicles from separate cells would share a slot on a plain move,
+the later vehicle can use its original offset from the group anchor
+at the destination. The search bounds the offset by group size and
+tries the neighbouring cells only after trying all original offsets.
+Every extra cell must be unclaimed, in play, within the height band,
+in the destination zone and clear for the driver. Vehicles sharing
+a source cell keep their shared assignment.
+
+A [formation arrival](../movement/formation_arrival.rs) keeps the original
+slot for drivers in files and for longer ground moves. It remains active
+for a limited time if a driver has to give way near the destination.
+If a traffic retry fails far from the slot, the original order can
+survive the delay and use the normal path search again. A driver that
+went idle can resume that move while the assignment is still live.
+An active crossing retains the assignment. Corrections can only start
+back on the ground. When the slot opens, the idle driver can make a short
+ordinary move back. If a parked row blocks a diagonal
+approach to an open slot, the driver can take a clear step along either
+axis. When the slot itself is occupied, a driver already in the group
+waits. An isolated driver can move a cell closer on clear ground while
+keeping the original assignment.
+A new order cancels that return. When a driver still has steps from the
+previous move, the new slot is saved immediately. The next route search
+waits until the current track allows it. The slot carries no exclusive
+cell claim.
+
+A free cell can be surrounded by parked vehicles. Outside the last
+four cells of fine positioning, a driver beside the group checks for
+an opening before reversing away from a nearby destination. The
+check visits up to 24 cells from the destination
+and treats only parked vehicles of the same owner as obstacles. If they
+completely enclose the space with the driver outside, the ordinary
+blocked-path retry takes over. A gap, a bridge, a tube or a larger area
+keeps the original route available.
+
+Long trips use an adaptation of [partial-refinement A*](https://fileadmin.cs.lth.se/ai/Proceedings/aaai05/PAPERS/AAAI05-221.pdf).
+The movement queue holds 24 directions. Beyond two queue lengths, the
+search can finish a segment on the marked route once it has gained 24
+cells toward the destination. If the first queue would leave the unit no
+closer, the search continues to the destination. The unit keeps its order
+and plans again as the queue runs out. A moving blocker outside the
+positioning radius costs a short wait on a partial route retry. The driver
+still pays the full avoidance cost at a nearby urgent blockage outside
+the bridge queue described above. Once a
+sparse column is close to an entrance on a long route, local search
+finishes the approach. Vehicles leaving the column no longer change
+the tail's choice of entrance just by dropping out of the scan.
+
+## Coordinated moves and corners
+
+With [Move Together](../../../docs/en/formation-line.md#move-together),
+each vehicle or infantry unit receives its own move and a group number.
+The simulation checks each order independently. The [path batch](../movement/group_pace.rs)
+samples progress against the slowest moving members of the same order.
+Faster drivers can ease off or catch up within their own normal movement
+budgets. A stalled vehicle stops setting the pace. The approach to a
+bridge, the deck and the final parking manoeuvre can use the full budget.
+Ordinary moves keep their own speeds.
+
+With Corridor A* enabled, [turn guidance](corner.rs) uses the outside
+faces of an obstacle to estimate the available lanes. The inside file
+turns first. Wider files travel farther before turning. The route costs
+are preferences. Every step still needs the ordinary entry and collision
+checks. A paced group making a small sideways adjustment on open terrain
+can line up early so vehicles reach their slots without a last-cell turn.
+
+When a whole group receives a single move to a clear right-angle exit,
+[slot assignment](../movement/formation_flow.rs) can rotate the footprint
+to match the turn. If the spread would leave vehicles sharing a position,
+it can look for a connected set of open cells around the click. Both
+operations check the proposed placements for every driver. Explicit line
+and formation destinations keep their own assignments.
+
+## High bridges
+
+[Bridge guidance](bridge_route.rs) reads the intact span and its ramps
+from the current map. Tracked and wheeled drivers prefer to line up on
+the approach. A diagonal merge at the ramp costs less than changing lanes
+on the deck. A driver expects moving traffic ahead to clear its lane.
+A stationary obstacle can still force a lane change. The driver follows
+the same tracks and pays the same turning time as on other moves.
+
+On deck a vehicle can keep its current directions through a brief
+blockage behind a friendly driver going the same way. On open ground
+this requires a straight queue, matching orders within one cell of
+displacement and room on both sides ahead. Both movement passes use
+the same check. The vehicle still waits for the cell to be clear and
+retries sustained blockages normally. For a nearby destination on the
+same bank the route charges a return onto the bridge like a marked
+moving blocker on an urgent retry. An exit queue alone should not send
+a driver back across the span.
+
+With one-way traffic a compact group wider than the deck can use all
+three lanes. The front of each file moves first, including on the deck.
+A faster vehicle approaching a slower one in its lane eases off as
+the gap closes. It still pays the usual movement and turn costs.
+
+For a shared ground click, a rectangular group can fill its
+[landing positions](landing.rs) from the far rows back. Each lane
+receives a strip of the original footprint. Every exchanged slot must
+pass the driver's own entry checks. Explicit destinations stay with
+their drivers.
+
+The search checks for traffic on the deck and up to eight cells past the
+far ramp. Aligned spans with up to three cells of flat road at deck
+height share this check. On the landing it checks ground traffic. A
+broken span over lower ground ends the scan. A column waiting at the
+opposite ramp can receive an order after the first group starts moving.
+With opposing traffic both groups keep left.
+The group travelling toward lower map coordinates also gets the middle
+lane. Compact groups merge in files before reaching the deck and start
+spreading out beyond the far ramp. Traffic underneath the bridge stays
+on the ground layer and does not claim deck lanes.
+
+Each search reads the current orders and bridge geometry. The planner
+does not cache lane ownership across searches. The ordinary layer, height
+and cell entry rules still decide whether a step is possible. A trip
+starting on the deck can use lane costs without partial refinement.
+Trains, leaders with followers, movers actively avoiding threats and
+orders to a cell on the deck keep their ordinary route search.
 
 ## The mass order, and what a shared field would change
 
-A click gives every selected unit the same destination cell: the client commits
-one `Command::AttackMove` per selected object, each with the clicked cell
-([`click_command`](../../app/input/context_order/click_command.rs)). Six hundred
-tanks ordered onto one cell ask for six hundred paths to that cell.
+A click can give every selected unit the same initial destination cell
+([`click_command`](../../app/input/context_order/click_command.rs)).
+The [command scheduler](../world/command_schedule.rs) can spread a group
+order across formation slots before individual units ask for a path.
+Sharing the middle of a route can still help when the final cells differ.
 
-The batch answers them as six hundred searches. Over the benchmark's 300 ticks
+The batch still plans a separate path per unit. Over the benchmark's 300 ticks
 the registrations are three quarters of all the search work: 236,000 of the
 323,000 expansions a tick are the registrations, the rest are the jam re-paths,
 and the batch answers about 106 of them a tick under its cap of 256. One shared
 reverse search per goal cell would replace a hundred of those searches with one,
 and each unit's path with a walk down its gradient.
 
-The benchmark's march gives every unit its own formation-offset destination, so
-its registrations share nothing; the reuse comes from the order a player gives,
-not from the benchmark's.
+The benchmark's march gives every unit a formation-offset destination, so
+few registrations share an exact goal. A field for a common passage could
+guide several units until they split up for the final approach.
 
 That is the flow field of the survey's first row, and it is not a small change:
 a field is a different graph, so it gives different routes, and the game has to
@@ -184,7 +406,6 @@ Run the two builds in alternating pairs, not one after the other, and compare th
 fastest run of each: on a loaded machine the second build of a pair otherwise carries
 the machine's drift, and the load moves the frame time by up to 20%.
 
-For an opt-in algorithm, also measure same-goal and formation-offset loads separately,
-exercise bridge layers and topology changes, and measure arrival and queue delays.
-Changes to route selection need explicit opt-in and replay/online compatibility
-validation; a single flat-map throughput result is not enough.
+For both planners, measure shared destinations and formation offsets separately.
+Exercise bridge layers and topology changes and measure arrival and queue delays.
+Changes to route selection also need replay and multiplayer compatibility checks.

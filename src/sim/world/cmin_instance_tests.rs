@@ -177,10 +177,16 @@ fn prepare(row: &Value) -> Scene {
         .sim
         .session
         .set_binary_frame_for_test(u32::try_from(first["frame"].as_u64().unwrap()).unwrap());
-    let entity = scene.sim.substrate.entities.get_mut(scene.miner).unwrap();
+    let (entity, mut hot) = scene
+        .sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(scene.miner)
+        .unwrap();
     // dress_cmin already owns list placement and XY. Publish the measured Z too.
     entity.position.put_location(coord(&native["physical"]));
-    entity.set_on_bridge(byte(&native["on_bridge"]) != 0);
+    hot.status_mut()
+        .set_on_bridge_for_test(byte(&native["on_bridge"]) != 0);
     entity
         .foot_speed
         .set_speed_fraction_native_bits(fraction(&native["applied_speed_bits"]).bits());
@@ -221,7 +227,7 @@ fn prepare(row: &Value) -> Scene {
         .lift
         .set_swap_active_for_test(byte(&native["swap_6ad"]) != 0);
     // Preserve unrelated Rust scheduler fields while supplying the recorded words.
-    let mission = &mut entity.mission;
+    let mission = hot.mission_mut();
     mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(integer(&native["mission"])),
         suspended: mission.suspended(),
@@ -242,7 +248,14 @@ fn prepare(row: &Value) -> Scene {
 }
 
 fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) {
-    let entity = scene.sim.substrate.entities.get(scene.miner).unwrap();
+    let (entity, hot) = scene
+        .sim
+        .substrate
+        .entities
+        .get_with_hot(scene.miner)
+        .unwrap();
+    let status = hot.status();
+    let mission = hot.mission();
     let foot = &expected["state"]["foot"];
     let loco = entity.locomotor.as_ref().unwrap();
     assert_eq!(
@@ -256,7 +269,7 @@ fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) 
         "{context}: independent Foot applied speed"
     );
     assert_eq!(
-        entity.on_bridge(),
+        status.on_bridge(),
         byte(&foot["on_bridge"]) != 0,
         "{context}: OnBridge"
     );
@@ -321,17 +334,17 @@ fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) 
         "{context}: Foot swap"
     );
     assert_eq!(
-        entity.mission.current().raw(),
+        mission.current().raw(),
         integer(&foot["mission"]),
         "{context}: mission"
     );
     assert_eq!(
-        entity.mission.queued().raw(),
+        mission.queued().raw(),
         integer(&foot["queued"]),
         "{context}: queued mission"
     );
     assert_eq!(
-        entity.mission.handler_state(),
+        mission.handler_state(),
         u32::try_from(integer(&foot["status"])).unwrap(),
         "{context}: mission cursor"
     );
@@ -341,12 +354,12 @@ fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) 
         "{context}: NavQueue count"
     );
     assert_eq!(
-        entity.mission.dispatch_timer().start_frame(),
+        mission.dispatch_timer().start_frame(),
         integer(&foot["dispatch_timer"][0]),
         "{context}: dispatch frame"
     );
     assert_eq!(
-        entity.mission.dispatch_timer().delay(),
+        mission.dispatch_timer().delay(),
         integer(&foot["dispatch_timer"][2]),
         "{context}: dispatch delay"
     );
@@ -407,13 +420,13 @@ fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) 
     );
 }
 
-fn owned_state(entity: &GameEntity) -> Value {
+fn owned_state(entity: &GameEntity, mission: crate::sim::mission::MissionCom) -> Value {
     serde_json::to_value((
         &entity.locomotor,
         &entity.navigation,
         &entity.foot_speed,
         ground_pose::position_world_coord(&entity.position),
-        &entity.mission,
+        &mission,
         entity.lift.swap_active(),
     ))
     .unwrap()
@@ -438,7 +451,12 @@ fn replay(row: &Value) {
             .sim
             .session
             .set_binary_frame_for_test(u32::try_from(before["frame"].as_u64().unwrap()).unwrap());
-        let entity = scene.sim.substrate.entities.get_mut(scene.miner).unwrap();
+        let (entity, hot) = scene
+            .sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(scene.miner)
+            .unwrap();
         // Only the recipe's declared inputs are supplied between operations.
         // No after-state is fed back into the production controller.
         match label {
@@ -456,7 +474,7 @@ fn replay(row: &Value) {
             }
             _ => {}
         }
-        let saved = owned_state(entity);
+        let saved = owned_state(entity, hot.mission());
         assert_boundary(&scene, row, before, &format!("{label}: before"));
         let rng_before = (
             scene.sim.scenario_rng.logical_state(),
@@ -535,8 +553,14 @@ fn replay(row: &Value) {
                     "{label}: native END gate"
                 );
                 if !admitted {
+                    let (entity, hot) = scene
+                        .sim
+                        .substrate
+                        .entities
+                        .get_with_hot(scene.miner)
+                        .unwrap();
                     assert_eq!(
-                        owned_state(scene.sim.substrate.entities.get(scene.miner).unwrap()),
+                        owned_state(entity, hot.mission()),
                         saved,
                         "{label}: refused complete state"
                     );

@@ -183,21 +183,34 @@ fn attack_rejects_limbo_and_shrouded_targets() {
     let mut actor = GameEntity::test_default(1, "MTNK", "Player", 4, 4);
     actor.set_owner_for_test(player);
     actor.set_type_ref_for_test(tank_type);
-    actor.lifecycle.set_object_alive_for_test(true);
-    actor.lifecycle.set_in_limbo_for_test(false);
     sim.entities_mut_for_test().insert(actor);
+    let actor_status = sim.entities_mut_for_test().status_mut_for_test(1).unwrap();
+    actor_status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    actor_status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 
     let mut limbo_target = GameEntity::test_default(2, "MTNK", "Enemy", 5, 5);
     limbo_target.set_owner_for_test(enemy);
     limbo_target.set_type_ref_for_test(tank_type);
-    limbo_target.lifecycle.set_in_limbo_for_test(true);
     sim.entities_mut_for_test().insert(limbo_target);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(2)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
 
     let mut shrouded_target = GameEntity::test_default(3, "MTNK", "Enemy", 6, 6);
     shrouded_target.set_owner_for_test(enemy);
     shrouded_target.set_type_ref_for_test(tank_type);
-    shrouded_target.lifecycle.set_in_limbo_for_test(false);
     sim.entities_mut_for_test().insert(shrouded_target);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(3)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 
     let mut session = Session::from_runtime(SimRuntime::from_simulation(sim), player, None);
     for target in [2, 3] {
@@ -215,4 +228,60 @@ fn attack_rejects_limbo_and_shrouded_targets() {
             other => panic!("attack must refuse target {target}: {other:?}"),
         }
     }
+}
+
+/// The CLI reports the hash its observation computes; a session leaves the
+/// launch's per-frame hash off, which only replay logs and sync checks read.
+#[test]
+fn a_session_does_not_hash_every_frame() {
+    let mut sim = Simulation::new();
+    let house = sim.interner_mut_for_test().intern("Player");
+    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    assert!(sim.next_frame_hashes_state(), "a launch hashes every frame");
+    let session = Session::from_runtime(SimRuntime::from_simulation(sim), house, None);
+    assert!(!session.sim().next_frame_hashes_state());
+}
+
+/// A retail spectated skirmish reports the same observations, state hash
+/// included, as one that also hashes every frame, and its frames still do
+/// not hash after the match has run.
+#[test]
+fn skipping_frame_hashes_leaves_the_observations_unchanged() {
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+
+    let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let start = || {
+        Session::start(super::session::SessionOptions {
+            retail_dir: retail_dir.clone(),
+            map: "XMP03T4.MAP".into(),
+            seed: 0x5eed,
+            opponents: vec![
+                (LaunchCountry::Russia, AiDifficulty::Hard),
+                (LaunchCountry::America, AiDifficulty::Hard),
+            ],
+            max_ticks: None,
+            spectate: true,
+            bots: Vec::new(),
+        })
+        .expect("the retail skirmish starts")
+        .0
+    };
+    let mut quiet = start();
+    let mut hashing = start();
+    hashing
+        .sim_mut_for_test()
+        .hash_state_every(std::num::NonZeroU64::MIN);
+    for _ in 0..3 {
+        let request = || Request::Tick { ticks: 100 };
+        let (left, right) = (quiet.handle(request()), hashing.handle(request()));
+        assert!(matches!(left, Event::State { .. }), "{left:?}");
+        assert_eq!(
+            serde_json::to_value(&left).unwrap(),
+            serde_json::to_value(&right).unwrap()
+        );
+    }
+    assert!(hashing.sim().next_frame_hashes_state());
+    assert!(!quiet.sim().next_frame_hashes_state());
 }

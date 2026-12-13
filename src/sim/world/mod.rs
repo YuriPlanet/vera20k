@@ -308,7 +308,7 @@ pub use lifecycle::{LifecycleTestEvent, RevealFailure};
 pub(crate) use load_object_lifecycle::LoadObjectLifecycle;
 pub use load_object_lifecycle::LoadOverlayLifecycleError;
 pub(crate) use logic_vector::{LogicMembership, LogicVector};
-pub(crate) use object_entry::{EntryFacts, FootEntryReceiver};
+pub(crate) use object_entry::{EntryFacts, EntryReadContext, FootEntryReceiver};
 pub use substrate::DeferredDeleteQueue;
 pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
@@ -703,7 +703,6 @@ pub use move_cell_input::cell_click_destination;
 pub use move_cell_input::cell_move_action;
 pub(crate) use move_cell_input::object_coords_cell;
 pub use object_entry::foot_can_enter;
-pub(crate) use object_entry::foot_can_enter_with_facts;
 pub use object_entry::foot_entry_receiver;
 pub use object_entry::infantry_can_enter;
 pub(crate) use object_entry::infantry_mission_tests_targets;
@@ -872,7 +871,6 @@ pub(crate) use spotlight::spotlight_object_coord;
 pub(crate) use spotlight::validate_restored_spotlights;
 pub(crate) use techno_ai::ScanBatch;
 pub(crate) use techno_ai::anim_bounce_update;
-pub(crate) use techno_ai::answer_batched_direct_scans;
 pub(crate) use techno_ai::ares_prism_breaks_support;
 pub(crate) use techno_ai::ares_prism_shot_damage_add;
 pub use techno_ai::batch_target_scans;
@@ -2010,6 +2008,8 @@ const WAKE_DRAW_FLAGS: u32 = 0x600;
 /// `TechnoTypeExt::Wake`, else `[General] Wake`.
 pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
+    on_bridge: bool,
     object: &'a crate::rules::object_type::ObjectType,
     rules: &'a RuleSet,
     rules_context: crate::sim::movement::SpeedRules<'_>,
@@ -2045,16 +2045,22 @@ pub(crate) fn wake_anchor_for<'a>(
         crate::rules::locomotor_type::LocomotorKind::Walk => {
             crate::sim::movement::motion_query::is_really_moving_now(
                 entity,
+                body_facing,
                 rules_context,
                 binary_frame,
             )
         }
-        _ => crate::sim::movement::motion_query::is_moving_now(entity, rules_context, binary_frame),
+        _ => crate::sim::movement::motion_query::is_moving_now(
+            entity,
+            body_facing,
+            rules_context,
+            binary_frame,
+        ),
     };
     if !moving {
         return None;
     }
-    if entity.on_bridge() {
+    if on_bridge {
         return None;
     }
     let cell = terrain?.cell(entity.position.rx(), entity.position.ry())?;
@@ -2062,7 +2068,7 @@ pub(crate) fn wake_anchor_for<'a>(
         return None;
     }
     Some((
-        crate::sim::movement::ground_pose::object_location(entity, terrain).into(),
+        crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain).into(),
         object.wake_name(rules),
     ))
 }

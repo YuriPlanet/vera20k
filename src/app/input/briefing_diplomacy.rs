@@ -135,9 +135,17 @@ pub fn prepare(
         let role = row
             .source
             .and_then(|source| start.authored.roles().get(source));
-        lines.push(match role {
-            Some(role) => format!("{} · {house} · {access}", role.name),
-            None => format!("{house} · {access}"),
+        let player = row
+            .source
+            .filter(|_| start.authored.player_count() > 1)
+            .and_then(|source| session.campaign_room()?.playing_sources().get(source));
+        lines.push(match (player, role) {
+            (Some(seat), Some(role)) => {
+                format!("{} · {} · {house} · {access}", seat.player, role.name)
+            }
+            (Some(seat), None) => format!("{} · {house} · {access}", seat.player),
+            (None, Some(role)) => format!("{} · {house} · {access}", role.name),
+            (None, None) => format!("{house} · {access}"),
         });
     }
     menus.set_restate_text(lines.join("\n"));

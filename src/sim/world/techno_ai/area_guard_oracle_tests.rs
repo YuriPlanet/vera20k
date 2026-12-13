@@ -143,16 +143,23 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         let suspended_target = f.target(&pointer(&before["suspended_target"]));
         let suspended_nav = f.nav(&pointer(&before["suspended_nav"]));
         let aux = f.nav(&pointer(&before["navigation"]["aux"]));
-        let actor = f.sim.substrate.entities.get_mut(id).unwrap();
+        let (actor, mut hot) = f
+            .sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(id)
+            .unwrap();
         // Pose and active-list/cell registration come from the existing
         // original Unlimbo observations; these histories do not relocate them.
         let coord = crate::sim::movement::ground_pose::position_world_coord(&actor.position);
         assert_eq!([coord.x, coord.y, coord.z], xyz(&before["position"]));
-        actor.lifecycle.set_in_limbo_for_test(before["limbo"] != 0);
-        actor
-            .lifecycle
+        hot.status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(before["limbo"] != 0);
+        hot.status_mut()
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(before["alive"] != 0);
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(signed(&before["mission"])),
             suspended: MissionId::from_raw(signed(&before["suspended_mission"])),
             queued: MissionId::from_raw(signed(&before["queued"])),
@@ -166,7 +173,7 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             ),
         });
         actor.set_archive_target(archive);
-        actor.attack_target.set_for_test(target);
+        hot.attack_target_mut().set_for_test(target);
         actor
             .seldom
             .suspended_attack_target
@@ -207,7 +214,8 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         assert_eq!(before["loco_head"], json!([0, 0, 0]));
         assert_eq!(before["navigation"]["destination"], json!([0, 0, 0]));
         assert_eq!(before["scan"], 0);
-        actor.set_on_bridge(before["on_bridge"] != 0);
+        hot.status_mut()
+            .set_on_bridge_for_test(before["on_bridge"] != 0);
         actor
             .mission_leaf
             .set_foot_firing_sequence(signed(&before["firing"]) as u8);
@@ -243,9 +251,9 @@ fn assert_state(f: &mut SuppliedFootFixture, row: &Value, state: &Value) {
             f,
             &json!({"input": {"name": format!("{}:{name}", row["name"])}, "after": expected, "rng_after": streams(row, state)}),
         );
-        let actor = f.sim.substrate.entities.get(f.actor).unwrap();
+        let (actor, actor_hot) = f.sim.substrate.entities.get_with_hot(f.actor).unwrap();
         assert_eq!(
-            actor.mission.suspended().raw(),
+            actor_hot.mission().suspended().raw(),
             signed(&expected["suspended_mission"]),
             "{name}: retained suspended selector"
         );
@@ -533,9 +541,9 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     // The Scenario reset and process RNG policy belong to the load owner.
     // Compare persisted references here; neither a no-load RNG continuation
     // nor native raw-save wire equivalence is inferred from this roundtrip.
-    let actor = restored.substrate.entities.get(1).unwrap();
-    let original = f.sim.substrate.entities.get(1).unwrap();
-    assert_eq!(actor.mission, original.mission);
+    let (actor, actor_hot) = restored.substrate.entities.get_with_hot(1).unwrap();
+    let (original, original_hot) = f.sim.substrate.entities.get_with_hot(1).unwrap();
+    assert_eq!(actor_hot.mission(), original_hot.mission());
     assert_eq!(
         actor.seldom.suspended_attack_target.target(),
         original.seldom.suspended_attack_target.target()
@@ -567,9 +575,9 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     let saved = GameSnapshot::save(&f.sim, 0, 0, "Area Guard committed post", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
-    let actor = restored.substrate.entities.get(1).unwrap();
-    let original = f.sim.substrate.entities.get(1).unwrap();
-    assert_eq!(actor.mission, original.mission);
+    let (actor, actor_hot) = restored.substrate.entities.get_with_hot(1).unwrap();
+    let (original, original_hot) = f.sim.substrate.entities.get_with_hot(1).unwrap();
+    assert_eq!(actor_hot.mission(), original_hot.mission());
     assert_eq!(actor.archive_target(), original.archive_target());
     assert_eq!(actor.navigation.nav_com(), original.navigation.nav_com());
     assert!(actor.archive_target().is_some());

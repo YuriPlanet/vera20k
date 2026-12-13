@@ -401,9 +401,14 @@ fn air_prepass_mask_uses_resolved_ifv_slot_elite_fallback_and_gattling_pair() {
         let entities = EntityStore::new();
         let interner = test_interner();
         assert_eq!(
-            passive_scan_class_bits(&rules, obj, attacker_facts(&entity, obj), |index| {
-                get_weapon(&entity, obj, index, &entities, &rules, &interner)
-            }) & 4
+            passive_scan_class_bits(
+                &rules,
+                obj,
+                attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj),
+                |index| {
+                    get_weapon(&entity, obj, index, &entities, &rules, &interner)
+                }
+            ) & 4
                 != 0,
             expected,
             "{kind} slot{slot} veterancy{veterancy}"

@@ -118,7 +118,7 @@ fn relocating_owner(category: EntityCategory, type_name: &str, target: (u16, u16
     sim.fog.set_height_for_test(32);
     // Construct the actual class. Reclassifying a Unit test default leaves
     // Infantry's required fear/action runtime absent from its real AI turn.
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         5,
         5,
@@ -151,7 +151,7 @@ fn relocating_owner(category: EntityCategory, type_name: &str, target: (u16, u16
         target.1,
         0,
     )));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
@@ -293,14 +293,18 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
             );
             let input = &row["input"];
             let xyz: [i32; 3] = serde_json::from_value(input["xyz"].clone()).unwrap();
-            let entity = sim.substrate.entities.get_mut(1).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
             entity.position.put_location(DriveCoord {
                 x: xyz[0],
                 y: xyz[1],
                 z: xyz[2],
             });
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
             let mut shot = super::super::lifecycle_tests::gsi_05_02_projectile(1, None);
             shot.target = ProjectileTarget::Entity(1);
@@ -533,9 +537,9 @@ fn a_warp_arrival_skips_the_units_own_cell_arm() {
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
 
-    let unit = sim.substrate.entities.get(1).unwrap();
+    let (unit, unit_core) = sim.substrate.entities.get_with_core(1).unwrap();
     assert_eq!((unit.position.rx(), unit.position.ry()), (8, 9));
-    assert_eq!(unit.health.current(), 100);
+    assert_eq!(unit_core.health().current(), 100);
     assert!(sim.combat_light_requests.as_slice().is_empty());
     assert_eq!(
         crate::sim::movement::motion_query::is_moving(unit),
@@ -554,38 +558,44 @@ fn the_warp_restores_its_attackers_suspended_missions() {
 
     let rules = rules(false);
     let mut sim = relocating_legionnaire((8, 9));
-    let mut attacker = GameEntity::test_default(2, "CMON", "Russians", 4, 5);
-    attacker
-        .attack_target
-        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(1)));
-    attacker.mission.apply_test_fixture(MissionTestFixture {
-        current: MissionId::from_known(MissionType::Attack),
-        suspended: MissionId::from_known(MissionType::Guard),
-        queued: MissionId::NONE,
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::at_frame(0),
-    });
+    let attacker = GameEntity::test_default(2, "CMON", "Russians", 4, 5);
     sim.substrate.entities.insert(attacker);
+    sim.substrate
+        .entities
+        .mission_mut_for_test(2)
+        .unwrap()
+        .apply_test_fixture(MissionTestFixture {
+            current: MissionId::from_known(MissionType::Attack),
+            suspended: MissionId::from_known(MissionType::Guard),
+            queued: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
     sim.substrate
         .entities
         .passive_scan_mut_for_test(2)
         .unwrap()
         .set_passively_acquired_target_for_test(true);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(2)
+        .unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(1)));
 
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
 
-    let attacker = sim.substrate.entities.get(2).unwrap();
-    assert!(attacker.attack_target.target().is_none());
+    let attacker_mission = sim.substrate.entities.mission(2).unwrap();
+    assert!(sim.substrate.entities.attack_target_of(2).is_none());
     assert!(!sim.substrate.entities.passive_scan(2).unwrap().acquired());
     assert_eq!(
-        attacker.mission.current(),
+        attacker_mission.current(),
         MissionId::from_known(MissionType::Guard)
     );
-    assert_eq!(attacker.mission.suspended(), MissionId::NONE);
+    assert_eq!(attacker_mission.suspended(), MissionId::NONE);
 }
 
 /// A mission Restore represents `Assign_Destination(saved, 1)` by NavCom and

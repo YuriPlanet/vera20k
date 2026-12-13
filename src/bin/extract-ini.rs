@@ -7,7 +7,7 @@
 //! Run from the repository root with: `cargo run --bin extract-ini [RA2_DIR]`
 //!
 //! The install folder comes from the optional argument, then `$RA2_DIR`,
-//! then `config.toml` (`resolve_ra2_dir`).
+//! then `VERA.INI` (`resolve_ra2_dir`).
 
 use std::fs;
 use std::path::{Path, PathBuf};

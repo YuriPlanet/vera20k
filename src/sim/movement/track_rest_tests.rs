@@ -177,7 +177,15 @@ fn drive_rest_admission_matches_original_whole_process_controls() {
     for row in corpus["process"].as_array().unwrap() {
         let input = &row["input"];
         let (mut sim, id) = scene(&rules);
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .set_current_for_test(
+                MissionId::from_raw(input["mission"].as_i64().unwrap_or(2) as i32),
+                0,
+            );
+        let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
         let initial = native_bits(&row["before"]["speed_bits"]);
         if initial.bits() >> 63 != 0 {
             // An explicit raw native boundary control, outside the ordinary
@@ -190,10 +198,6 @@ fn drive_rest_admission_matches_original_whole_process_controls() {
                 .foot_speed
                 .set_speed_fraction_native_bits(initial.bits());
         }
-        entity.mission.set_current_for_test(
-            MissionId::from_raw(input["mission"].as_i64().unwrap_or(2) as i32),
-            0,
-        );
         let loco = entity.locomotor.as_mut().unwrap();
         loco.store_track_destination(TrackFamily::Drive, input.get("destination").map(coordinate));
         loco.store_track_head(TrackFamily::Drive, input.get("head").map(coordinate));
@@ -209,7 +213,7 @@ fn drive_rest_admission_matches_original_whole_process_controls() {
                 .set_directions_for_test(vec![word as u8]);
         }
         if input["turn"] == true {
-            entity.body_facing = serde_json::from_value(serde_json::json!({
+            *body_facing = serde_json::from_value(serde_json::json!({
                 "current":0, "prev":8192, "start_frame":100,
                 "duration_frames":4, "rot_per_frame":16,
             }))
@@ -242,8 +246,8 @@ fn drive_stop_rest_and_immediate_reorder_match_native_departure_frames() {
     let corpus = crate::test_fixture::json("tools/spatial_oracle/track_rest_speed.json");
     for row in corpus["paid"].as_array().unwrap() {
         let (mut sim, id) = scene(&rules);
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.body_facing = FacingClass::new(0x4000, 5);
+        let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
+        *body_facing = FacingClass::new(0x4000, 5);
         entity.locomotor.as_mut().unwrap().store_track_destination(
             TrackFamily::Drive,
             Some(crate::sim::components::DriveCoord::cell(11, 10, 0)),
@@ -289,9 +293,8 @@ fn drive_stop_rest_and_immediate_reorder_match_native_departure_frames() {
         .unwrap();
         sim.substrate
             .entities
-            .get_mut(id)
+            .mission_mut_for_test(id)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
         for state in row["states"].as_array().unwrap() {
             sim.session
@@ -413,9 +416,8 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
                     .unwrap();
                     sim.substrate
                         .entities
-                        .get_mut(id)
+                        .mission_mut_for_test(id)
                         .unwrap()
-                        .mission
                         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
                 }
                 // This native boundary precedes FindPath; the separate paid
@@ -490,7 +492,11 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
     let overlays = crate::rules::overlay_types::OverlayTypeRegistry::empty();
     for wait in [false, true] {
         let (mut original, id) = scene(&rules);
-        original.substrate.entities.get_mut(id).unwrap().body_facing = FacingClass::new(0x4000, 5);
+        *original
+            .substrate
+            .entities
+            .body_facing_mut_for_test(id)
+            .unwrap() = FacingClass::new(0x4000, 5);
         original.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         original
             .restore_map_authority_after_snapshot_load(&rules, &overlays, None)
@@ -560,9 +566,8 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
             .unwrap();
             sim.substrate
                 .entities
-                .get_mut(id)
+                .mission_mut_for_test(id)
                 .unwrap()
-                .mission
                 .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
         }
         for frame in 101..107 {

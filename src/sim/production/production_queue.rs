@@ -111,7 +111,7 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
             reason_counts
         );
         // Log owned structures and their factory status.
-        for e in sim.substrate.entities.values() {
+        for (_, e, hot) in sim.substrate.entities.iter_with_hot() {
             if sim.interner.resolve(e.owner()).eq_ignore_ascii_case(owner)
                 && e.category() == crate::map::entities::EntityCategory::Structure
             {
@@ -119,7 +119,7 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
                 log::warn!(
                     "[BUILD-DIAG]   structure '{}' building_up={} factory_type={:?}",
                     ts,
-                    e.building_up(),
+                    e.building_up(hot.mission()),
                     entity_object_type(&sim.interner, e, rules)
                         .and_then(|object| object.factory_type())
                 );
@@ -206,7 +206,7 @@ pub fn publish_production_changes(
             record,
             sim.session.tick(),
         ));
-        effects.clear_production_request(item.visit.type_id);
+        effects.clear_production_request(item.visit.category.build_type(item.visit.type_id));
     }
 }
 
@@ -293,11 +293,11 @@ pub fn exit_produced_object(
     if npatch_holds_unfinished_factory(&sim.substrate.entities, &sim.interner, rules, producer_id) {
         return BuildingExit::TryLater;
     }
-    let Some(entity) = sim.substrate.entities.get_mut(stable_id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_mut_with_status(stable_id) else {
         return BuildingExit::Failed;
     };
     // Exit443C81 sets Techno+3D5 before RTTI, admission or Unlimbo.
-    entity.in_playfield.enter();
+    status.in_playfield_mut().enter();
     let product_type_id = entity.type_ref();
     let product_category = entity.category();
     let Some(product_type) =
@@ -656,9 +656,8 @@ fn exit_land(
     let busy = sim
         .substrate
         .entities
-        .get(producer_id)
+        .mission(producer_id)
         .expect("the producer remains live")
-        .mission
         .effective()
         .known()
         == Some(crate::sim::mission::MissionType::Unload);
@@ -704,13 +703,16 @@ fn exit_land(
             .iter()
             .copied()
             .find(|&id| {
-                sim.substrate.entities.get(id).is_some_and(|candidate| {
-                    admits_type(candidate)
-                        && id != producer_id
-                        && candidate.mission.effective().known()
-                            == Some(crate::sim::mission::MissionType::Guard)
-                        && sim.production.factories().building_factory(id).is_none()
-                })
+                sim.substrate
+                    .entities
+                    .get_with_hot(id)
+                    .is_some_and(|(candidate, hot)| {
+                        admits_type(candidate)
+                            && id != producer_id
+                            && hot.mission().effective().known()
+                                == Some(crate::sim::mission::MissionType::Guard)
+                            && sim.production.factories().building_factory(id).is_none()
+                    })
             })
         else {
             return BuildingExit::TryLater;
@@ -751,10 +753,10 @@ fn exit_land(
         }
         return result;
     }
-    let producer = sim
+    let (producer, producer_status) = sim
         .substrate
         .entities
-        .get(producer_id)
+        .get_with_status(producer_id)
         .expect("the producer remains live");
     let coord = crate::sim::movement::building_exit_coordinate(
         crate::sim::movement::ground_pose::position_world_coord(&producer.position),
@@ -764,6 +766,7 @@ fn exit_land(
         || {
             crate::sim::movement::ground_pose::object_get_coords(
                 producer,
+                producer_status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         },
@@ -940,6 +943,7 @@ fn exit_at_dock(
         sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         rules,
+        arm,
         producer_id,
         stable_id,
         offered,
@@ -1089,10 +1093,8 @@ fn kick_out_ares_clones(
         })
         .collect();
     for source in sources {
-        let admitted = sim.substrate.entities.get(source).is_some_and(|building| {
-            !building.lifecycle.in_limbo()
-                && building.lifecycle.object_alive()
-                && !building.is_warped_out()
+        let admitted = sim.substrate.entities.status(source).is_some_and(|status| {
+            !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
         }) && building_operational_state(
             &sim.substrate.entities,
             &sim.interner,
@@ -1561,8 +1563,12 @@ fn generic_exit_tail(
 /// (`0x00443CB4..`), after the production-mode step and the unit-choice
 /// clear: with a contact slot free or already its own (`0x0065ADF0`,
 /// `0x00443CD4`) the aircraft is unlimboed at the factory's dock coordinate
-/// for it (vt+0xA8, `0x00447B20`) facing Rules PoseDir (`0x00417FD0`), its
-/// Z first zeroed (`ObjectClass::SetZ @ 0x005F6060`). The factory then sends
+/// for it (vt+0xA8, `0x00447B20`) facing stock Rules PoseDir (`0x00417FD0`), its
+/// Z first zeroed (`ObjectClass::SetZ @ 0x005F6060`). Phobos `0x443FC7` keeps
+/// that stock direction while `AircraftDockingDir.DefaultToPoseDir` is its
+/// `true` default and the dock has no `AircraftDockingDir*`; its `0x44402E`
+/// hook then writes `PoseDir.Production` to SecondaryFacing, the facing a Fly
+/// locomotor draws with. The factory then sends
 /// it HELLO and TETHER (vt+0x278, answers ignored): HELLO links the slot,
 /// TETHER tethers only an aircraft that is not `AirportBound=`
 /// (`0x006F4B4B`). The aircraft moves to the dock coordinate of that slot
@@ -1637,10 +1643,36 @@ fn exit_aircraft(
             sim.map.resolved_terrain.as_ref(),
             &sim.interner,
         );
+        // Phobos `BuildingClass_ExitObject` asks `GetLandingDir` twice. At
+        // `0x443FC7` (`isProduction` false) it first honors the factory
+        // building's `AircraftDockingDir` (slot 0 while the new aircraft is not
+        // linked yet), then reaches stock `PoseDir`. At `0x44402E`
+        // (`isProduction` true) the same building override comes before
+        // `PoseDir.Production`; Phobos writes it to SecondaryFacing, the facing
+        // a Fly locomotor draws with, and also to PrimaryFacing when the
+        // aircraft's effective `ExtendedAircraftMissions` is on. A stock game
+        // writes stock `PoseDir` to both.
+        let dock_dir = if rules.phobos() {
+            sim.substrate
+                .entities
+                .get(producer_id)
+                .and_then(|building| {
+                    crate::sim::aircraft::landing_base::phobos_dock_direction(
+                        building,
+                        Some(stable_id),
+                        rules,
+                        &sim.interner,
+                    )
+                })
+        } else {
+            None
+        };
+        let production_dir = dock_dir.unwrap_or_else(|| rules.pose_dir_production());
+        let unlimbo_dir = dock_dir.unwrap_or(rules.general.pose_dir as u8);
         let Some(spawned) = sim.reveal_constructed_object_at_coord_with_overlay_context(
             stable_id,
             dock,
-            rules.general.pose_dir as u8,
+            unlimbo_dir,
             crate::sim::world::PlacementEvidence::EvaluateMark,
             rules,
             overlay_registry,
@@ -1648,6 +1680,21 @@ fn exit_aircraft(
         ) else {
             break 'placement None;
         };
+        if let Some((plane, facing)) = sim.substrate.entities.get_mut_with_body_facing(spawned) {
+            let production_facing = u16::from(production_dir) << 8;
+            let extended_aircraft_missions = sim
+                .interner
+                .object_type(plane.type_ref(), rules)
+                .is_some_and(|object| {
+                    object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+                });
+            if extended_aircraft_missions {
+                facing.snap(production_facing, sim.session.binary_frame());
+            }
+            if let Some(barrel) = plane.barrel_facing.as_mut() {
+                barrel.snap(production_facing, sim.session.binary_frame());
+            }
+        }
         for message in [RadioMessage::Hello, RadioMessage::Tether] {
             radio::transmit(
                 sim,

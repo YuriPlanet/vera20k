@@ -302,7 +302,8 @@ impl TrackProcess {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    /// Current budget before the next point is paid. A worker can hand
+    /// the unfinished part back to the world without paying that point.
     pub fn budget(&self) -> i32 {
         self.budget
     }

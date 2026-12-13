@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
-import tomllib
+from tools import vera_ini
 from typing import Any
 
 from tools import cargo_run, map_observation, shell_capture_diff
@@ -32,16 +32,9 @@ CASES = (MAIN_MENU, SKIRMISH, CAMPAIGN, LAN, *MAP_CASES, MATCH)
 
 def _working_directory(path: Path, retail: Path, delay: int) -> Path:
     cwd = create_directory_exclusive(path, 'private working directory')
-    retail_path = json.dumps(retail.as_posix(), ensure_ascii=False)
-    config = f'''[paths]
-ra2_dir = {retail_path}
-settings_dir = "settings"
-[ini]
-profile = "yr"
-[gameplay]
-input_delay_ticks = {delay}
-'''
-    write_bytes_exclusive(cwd / 'config.toml', config.encode('utf-8'))
+    retail_path = vera_ini.quote(retail.as_posix())
+    config = f'[Paths]\nGameDir={retail_path}\n[INI]\nProfile=yr\n[VERA]\nInputDelayTicks={delay}\n'
+    write_bytes_exclusive(cwd / 'VERA.INI', config.encode('utf-8'))
     return cwd
 
 
@@ -173,10 +166,9 @@ def _build(cases: list[str]) -> dict[str, Path]:
 
 def retail_directory(override: Path | None) -> Path:
     if override is None:
-        with (ROOT / 'config.toml').open('rb') as stream:
-            value = tomllib.load(stream).get('paths', {}).get('ra2_dir')
+        value = vera_ini.game_dir((ROOT / 'VERA.INI').read_bytes())
         if not isinstance(value, str) or not value:
-            raise ValidationError('set [paths] ra2_dir in config.toml or pass --ra2-dir')
+            raise ValidationError('set [Paths] GameDir in VERA.INI or pass --ra2-dir')
         override = ROOT / value
     retail = override.resolve(strict=True)
     if not retail.is_dir():

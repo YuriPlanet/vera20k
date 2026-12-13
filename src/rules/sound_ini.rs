@@ -608,11 +608,24 @@ impl SoundRegistry {
         key: &str,
     ) -> Option<Option<String>> {
         let _ares = crate::rules::ares_switch::ares_reads();
+        Self::read_nullable_reference(Some(self), section, key)
+    }
+
+    /// The outer option records an override, the inner one a playable cue.
+    /// Before catalog binding, retain names for rules-only callers. Binding
+    /// replays the section so an unknown name preserves the last valid cue.
+    pub(crate) fn read_nullable_reference(
+        registry: Option<&Self>,
+        section: &IniSection,
+        key: &str,
+    ) -> Option<Option<String>> {
         section.read_string_with(key, 2048, None, |current, name| {
-            if let Some(entry) = self.get(name) {
+            if let Some(entry) = registry.and_then(|sounds| sounds.get(name)) {
                 Some(Some(entry.id.clone()))
             } else if crate::rules::ini_parser::is_native_none_type_name(name) {
                 Some(None)
+            } else if registry.is_none() && !name.eq_ignore_ascii_case("<default>") {
+                Some(Some(name.to_owned()))
             } else {
                 current
             }

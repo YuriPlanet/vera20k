@@ -19,9 +19,8 @@ pub enum ImportEvent {
     Started,
     /// Bytes copied so far.
     Progress(u64),
-    /// Every file was copied and the config was written; the path is the copy
-    /// the next launch will read.
-    Done(String),
+    /// The copy is complete and VERA.INI selects it for the next launch.
+    Done,
     /// The copy stopped, with what to tell the player.
     Failed(String),
     /// Cancellation finished and the temporary copy was removed.

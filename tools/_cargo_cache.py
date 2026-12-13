@@ -9,6 +9,7 @@ debug objects disposable: Mach-O executables commonly refer to them by pathname.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -77,15 +78,10 @@ class CachePolicy:
                          (headroom, 'VERA20K_FREE_HEADROOM_GIB', '8'))))
 
 
-# A pass evicts working sets whole, one cache profile at a time and the least
-# recently used first, so recent work keeps all of its own. An exceeded budget never
-# takes a profile used this recently; a short reserve does once every older profile
-# has gone. Passes used to take the oldest sessions of every cache instead, sparing
-# each crate's newest for 12 hours. Every cache had built within that window, so
-# the budgets went unmet, and the reserve took minutes-old sessions from active test
-# loops: on 2026-10-21 passes ran every 6-7 minutes, each removing 8-9 GiB that the
-# next builds compiled again. Under the soft budgets alone on 2026-10-19, 18% of
-# focused-test compiles took 75 s or more against a 32 s median.
+# Protect a profile's working set for an hour, even below the admission
+# floor. Throwing away a recent incremental graph to make room for a build
+# can force that very build to regenerate it. Admission measures space again
+# and refuses to start if cold and disposable files did not free enough.
 ACTIVE_PROFILE_SECONDS = 60 * 60
 # A registered cache whose checkout is gone, unused at least this long, is
 # reclaimed whatever the budgets; see _abandoned_roots. A run holds its checkout's
@@ -161,6 +157,14 @@ def _current_identity(path: Path, recorded) -> tuple | None:
     return _dependency_identity(path)
 
 
+def _apple_dwarfdump() -> Path | None:
+    # Apple's objdump is LLVM and does not implement GNU --dwarf=info,no-follow-links.
+    tool = Path('/Library/Developer/CommandLineTools/usr/bin/llvm-dwarfdump')
+    if sys.platform == 'darwin' and shutil.which('objdump') == '/usr/bin/objdump' and tool.is_file():
+        return tool
+    return None
+
+
 def _inspection_revision() -> str:
     # Successful references depend only on the executable and inspector. Their
     # existence/identity is checked afresh each pass, including missing paths.
@@ -174,6 +178,8 @@ def _inspection_revision() -> str:
     for name in ('readelf', 'objdump'):
         tool = shutil.which(name)
         digest.update(repr((sys.platform, name, tool, _identity(Path(tool).resolve()) if tool else None)).encode())
+    if tool := _apple_dwarfdump():
+        digest.update(repr((tool, _identity(tool.resolve()))).encode())
     return digest.hexdigest()
 
 
@@ -187,14 +193,22 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
     identity = _identity(binary)
     expected = preserved[1]['sha256'] if preserved else None
     key = hashlib.sha256(str(binary).encode()).hexdigest()
-    path = store / 'inspections' / (key + '.json')
-    stamp = {'binary': str(binary), 'identity': list(identity),
-             'revision': revision, 'expected_sha256': expected}
+    # Older runners replace <key>.json on every revision change. Keep our two
+    # most recently written inspector versions together, separate from theirs.
+    # Both formats have a top-level binary path for _prune_inspections.
+    path = store / 'inspections' / (key + '-v2.json')
+    stamp = {'binary': str(binary), 'identity': list(identity), 'expected_sha256': expected}
+    inspectors = {}
     if identity[1] and path.exists():
-        record = _json(path)
-        if not isinstance(record, dict):
+        data = _json(path)
+        if (not isinstance(data, dict) or not isinstance(data.get('inspectors'), dict)
+                or not 1 <= len(data['inspectors']) <= 2
+                or not all(isinstance(item, dict) for item in data['inspectors'].values())):
             raise ValueError('Malformed dependency inspection cache')
-        if all(record.get(k) == v for k, v in stamp.items()):
+        if all(key in data and data[key] == value for key, value in stamp.items()):
+            inspectors = data['inspectors']
+        if revision in inspectors:
+            record = inspectors[revision]
             retry = record.get('retry_after', 0)
             if isinstance(record.get('error'), str) and isinstance(retry, (int, float)) and time.time() < retry:
                 counters['failure_hits'] += 1
@@ -205,6 +219,14 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
                     raise ValueError('Invalid cached debug reference')
                 counters['hits'] += 1
                 return refs
+
+    def save(**record):
+        inspectors.pop(revision, None)
+        if len(inspectors) == 2:
+            del inspectors[next(iter(inspectors))]
+        inspectors[revision] = record
+        _write(path, dict(stamp, inspectors=inspectors))
+
     counters['misses'] += 1
     try:
         if preserved:
@@ -214,9 +236,9 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
         if _identity(binary) != identity:
             raise ValueError(f'Executable changed during inspection: {binary}')
     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError) as error:
-        _write(path, dict(stamp, error=str(error), retry_after=time.time() + 300))
+        save(error=str(error), retry_after=time.time() + 300)
         raise
-    _write(path, dict(stamp, references=sorted(map(str, refs))))
+    save(references=sorted(map(str, refs)))
     return refs
 
 
@@ -577,6 +599,17 @@ class _CacheLinks:
         # Unknown outside links cannot establish a complete allocation closure.
         return self.keys[path] in self.closed
 
+    def projected_release(self, path, chosen):
+        """Count an allocation when its last alias joins the plan.
+
+        Share the inventory with the preflight. The projection never advances
+        the actual unlink counters, which can follow a different plan.
+        """
+        key = self.keys[path]
+        incremental, size = self.incremental[key], self.sizes[key]
+        return (size if self.aliases[key] <= chosen else 0,
+                size if path in incremental and incremental <= chosen else 0)
+
     def remove(self, path):
         key = self.keys[path]
         paths, incremental = self.remaining[key], self.incremental[key]
@@ -662,8 +695,14 @@ def _dependencies(binary: Path) -> set[Path]:
         from tools._cargo_macho import dependencies
         return dependencies(binary)
     if magic[:2] == b'MZ':
-        from tools._cargo_pe import embedded_dwarf
-        if embedded_dwarf(binary):
+        from tools._cargo_pe import check_llvm_dwarf, dwarf_sections
+        sections = dwarf_sections(binary)
+        if sections and (tool := _apple_dwarfdump()):
+            command = [str(tool), '--debug-info', '--debug-types', '--debug-abbrev',
+                       '--recurse-depth=0', str(binary)]
+            _stream(command, lambda lines: check_llvm_dwarf(lines, sections),
+                    env=dict(os.environ, DEBUGINFOD_URLS='', LC_ALL='C'))
+        elif sections:
             _embedded_dwarf(binary, 'objdump', '--dwarf=', required=True)
         return set()
     if magic == b'\x7fELF':
@@ -768,18 +807,16 @@ def _profile_uses(roots, profiles, uses: dict) -> dict:
 
 
 def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
-                  idle_before: float) -> tuple[dict, set[str]]:
+                  idle_before: float) -> tuple[dict, set[str], float | None]:
     """The files of each cache profile unused for an hour; see ACTIVE_PROFILE_SECONDS.
 
     A short reserve takes everything Cargo and rustc wrote there: libraries, build
     scripts, fingerprints and executables, the latest build --resolve names
     included, and what the finalized sessions' own groups leave: rustc's lock file
-    beside each session and sessions a stopped build left. cargo_run seeds only a
-    missing profile, so with the directory gone the next build seeds its
+    beside each session and sessions a stopped build left. The next build seeds
     dependencies from another cache (_cargo_seed) and compiles the rest. The pass
     keeps what an executable it keeps names, PE images and debug sidecars, which
-    it does not pair with their executables; a profile it keeps any file of
-    compiles all its dependencies again.
+    it does not pair with their executables. Retained units are never reseeded.
 
     On 2026-11-29 the live caches held 40 GiB, almost none of it incremental, while
     free space sat at 11.6 GiB: a pass found the reserve short and nothing it could
@@ -787,8 +824,8 @@ def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
     their source, so this reclaims less than it unlinks: clearing ten profiles idle
     1.5-4 days by hand unlinked 9.2 GiB and freed 3.5 GiB.
 
-    Returns each idle profile's files and the checkouts whose held lock alone kept
-    an idle profile's files; a run holds that lock while its tests may still run.
+    Also report locked checkouts and when the next file-age hold expires.
+    An interrupted build can leave new files behind a stale registry entry.
     """
     prefixes = {os.path.join(profile, ''): profile for profile in profiles if used[profile] < idle_before}
     outputs, locked, running = {}, set(), {}
@@ -797,14 +834,21 @@ def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
         text = str(path)
         if starts and text.startswith(starts):
             outputs.setdefault(prefixes[next(start for start in starts if text.startswith(start))], []).append(path)
+    retry_at = None
     for profile in sorted(outputs):
+        newest = max(inventory[path].st_mtime for path in outputs[profile])
+        if newest >= idle_before:
+            expires = newest + ACTIVE_PROFILE_SECONDS
+            retry_at = expires if retry_at is None else min(retry_at, expires)
+            del outputs[profile]
+            continue
         namespace = next(cache.name for cache in roots if profile.is_relative_to(cache))
         if namespace not in running:
             running[namespace] = _checkout_running(store, namespace)
         if running[namespace]:
             locked.add(namespace)
             del outputs[profile]
-    return outputs, locked
+    return outputs, locked, retry_at
 
 
 # Kinds of retention group, in the order a pass considers them.
@@ -826,32 +870,20 @@ class _Eviction:
     """Which groups one pass takes, in order; a profile's working set leaves whole.
 
     An abandoned cache's output always goes; disposable files (superseded sessions,
-    orphaned objects, older executables) while any target is unmet. A working set
-    (each crate's newest finalized session in one cache profile directory) goes for
-    a short reserve, or for an exceeded budget once its profile is idle; see
-    ACTIVE_PROFILE_SECONDS. The rest of a profile goes only for a short reserve,
-    once the profile is idle; see _idle_outputs. Taking any of a profile takes all
-    of its working set.
+    orphaned objects, older executables) while any target is unmet. Only idle
+    profiles contribute working sets, for either a short reserve or an exceeded
+    budget. Their other outputs go only for a short reserve.
     """
 
-    def __init__(self, policy: CachePolicy, free_target: int, used: dict, idle_before: float):
-        self.policy, self.free_target, self.used, self.idle_before = policy, free_target, used, idle_before
-        # Eviction is all-or-nothing for a profile. In a concurrent build
-        # run the final step to reach 20 GiB free threw away a three-minute-old
-        # fast build's incremental graph and left 23.5 GiB free. Seek the full
-        # headroom from idle and disposable files. Allow the last quarter (at
-        # most 2 GiB) to go unmet before starting another active working set.
-        extra = free_target - policy.min_free_bytes
-        self.active_target = free_target - min(extra // 4, 2 * GIB)
+    def __init__(self, policy: CachePolicy, free_target: int):
+        self.policy, self.free_target = policy, free_target
         self.evicted = []  # Profiles in the order their working sets went.
 
     def wanted(self, group: _Group, total: int, incremental: int, free: int) -> bool:
         if group.output:
-            return free < self.free_target and self.used[group.profile] < self.idle_before
+            return free < self.free_target
         if group.kind == ABANDONED or group.profile in self.evicted:
             return True
-        if group.kind == WORKING_SET and self.used[group.profile] >= self.idle_before:
-            return free < self.active_target
         if free < self.free_target:
             return True
         over = total > self.policy.cache_bytes or (
@@ -866,17 +898,30 @@ class _Eviction:
         return True
 
 
-def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) -> dict:
-    """Called ONLY while cargo_run holds its build lock; never apply an old plan."""
-    from tools.cargo_run import build_processes
+def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
+                idle_roots: set[Path] | None = None, old_variants: set[Path] | None = None,
+                recheck_idle=None) -> dict:
+    """Called ONLY while cargo_run holds its build lock; never apply an old plan.
+
+    An optional background sweep narrows deletion to idle, unlocked caches
+    and explicitly selected old variants of incremental sessions.
+    Still inspect every live binary, including those outside the sweep.
+    """
+    from tools.cargo_run import build_processes, file_lock
+    if old_variants and idle_roots is None:
+        raise ValueError('Old variants require a restricted background sweep')
+    old_variants = old_variants or set()
     receipt = {'schema': 1, 'started_unix': time.time(), 'dry_run': dry_run,
                'policy': asdict(policy), 'state': 'blocked', 'errors': [], 'notes': [],
                'removed_files': [], 'removed_allocated_bytes': 0, 'removed_logical_bytes': 0}
     devices = {}
     receipt['degraded_debug_inputs'] = {}
     receipt['inspection_cache'] = {'hits': 0, 'misses': 0, 'failure_hits': 0}
+    checkout_guards = ExitStack()
     try:
         abandoned = _abandoned_roots(root, store)
+        if idle_roots is not None:
+            abandoned &= idle_roots
         receipt['abandoned_roots'] = sorted(map(str, abandoned))
         if not dry_run:
             # Only resolve_binary reads a latest record, for its live checkout.
@@ -886,18 +931,28 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                     _regular(record)
                     record.unlink()
                     receipt['notes'].append(f'Removed the latest record of abandoned cache {cache}')
-        receipt['cache_state'] = _cache_state(root, store)
         (store / 'inspections').mkdir(parents=True, exist_ok=True)
         _plain(store / 'inspections')
+        if not dry_run:
+            (store / 'checkouts').mkdir(exist_ok=True)
+            _plain(store / 'checkouts')
         revision = _inspection_revision()
-        directory_states = {path: _directory_identity(path) for path in (
+        store_directories = {path: _directory_identity(path) for path in (
             store, store / 'artifacts', store / 'latest') if path.exists()}
         profiles, uses, skipped = set(), {}, set()
         roots, binaries, watched = _inputs(root, store, profiles=profiles, notes=receipt['notes'], uses=uses)
+        directory_states = {}
         inventory = {path: info for cache in sorted(roots) for path, info in _files(cache, directory_states, skipped)}
         leftovers = {path: (cache, info) for cache in sorted(abandoned)
                      for path, info in _files(cache, directory_states)}
         inventory.update((path, info) for path, (_, info) in leftovers.items())
+        # _files captured each directory before scanning it. Use this same
+        # snapshot for the receipt instead of traversing every cache twice.
+        used = _profile_uses(roots, profiles, uses)
+        idle_before = time.time() - ACTIVE_PROFILE_SECONDS
+        receipt['cache_state'] = _state_digest(roots, profiles, used, idle_before, abandoned,
+                                                binaries, watched, directory_states)
+        directory_states.update(store_directories)
         total = _allocated_total(inventory.values())
         # Paths compare as strings below: Path.is_relative_to builds every parent,
         # and over about 100,000 cache files it took most of each 40-60 s pass.
@@ -943,10 +998,16 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             links = _CacheLinks(inventory, increments)
             superseded, lock_protected = _superseded(
                 store, roots, profiles, inventory, links, binaries - published)
-            used = _profile_uses(roots, profiles, uses)
-            idle_before = time.time() - ACTIVE_PROFILE_SECONDS
-            outputs, output_locked = _idle_outputs(
-                store, roots, profiles, inventory, used, idle_before) if short else ({}, set())
+            idle_profiles, output_locked, retry_at = _idle_outputs(
+                store, roots, profiles, inventory, used, idle_before)
+            if retry_at is not None:
+                receipt['recheck_after_unix'] = retry_at
+            outputs = idle_profiles if short else {}
+            if idle_roots is not None:
+                # The worker narrows the ordinary eligible set further.
+                superseded = set()
+                outputs = {profile: files for profile, files in outputs.items()
+                           if profile.parent in idle_roots and profile in uses}
             idle = {path: profile for profile, paths in outputs.items() for path in paths}
             receipt['superseded_executables'] = sorted(map(str, superseded))
             # The checkouts whose held lock alone kept an otherwise reclaimable
@@ -1041,7 +1102,13 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 if any(directory == session or directory.is_relative_to(session) for directory in skipped):
                     continue
                 kind = WORKING_SET if newest[session.parent][1] == session else DISPOSABLE
-                groups.append(_Group(sorted(paths), True, max(inventory[path].st_mtime_ns for path in paths),
+                age = max(inventory[path].st_mtime_ns for path in paths)
+                if (session in old_variants and session_profiles[session] in uses
+                        and age < idle_before * 1e9):
+                    # An old hash loses only this finalized incremental session.
+                    # Never start working-set or profile eviction on its behalf.
+                    kind = DISPOSABLE
+                groups.append(_Group(sorted(paths), True, age,
                                      kind, frozenset().union(*(needed.get(path, ()) for path in paths)),
                                      session_profiles[session] if kind == WORKING_SET else None))
             # The rest of an idle profile, for a short reserve; see _idle_outputs.
@@ -1057,6 +1124,16 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                     paths.sort(key=lambda path: (path not in binaries, str(path)))
                     groups.append(_Group(paths, False, max(inventory[path].st_mtime_ns for path in paths),
                                          WORKING_SET, frozenset(), profile, True))
+            if idle_roots is not None:
+                # A warm profile can lose only a nominated, complete old
+                # session. Even its orphaned deps and fingerprints stay.
+                groups = [group for group in groups
+                          if group.kind == ABANDONED or group.paths[0] in idle
+                          or (group.incremental and group.kind == DISPOSABLE
+                              and group.paths[0].parent in old_variants
+                              and group.age < idle_before * 1e9)]
+                receipt['eligible_old_variants'] = sorted(str(group.paths[0].parent) for group in groups
+                                                         if group.paths[0].parent in old_variants)
             # Disposable files go oldest first; an object an older executable names
             # sorts after it, never alone first. Working sets follow, whole cache
             # profiles least recently used first.
@@ -1068,13 +1145,17 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             free_target = policy.min_free_bytes + (policy.free_headroom_bytes if short else 0)
             receipt['profile_last_use'] = {str(profile): used[profile] for profile in sorted(
                 {group.profile for group in groups if group.kind == WORKING_SET})}
-            unchanged = _Eviction(policy, free_target, used, idle_before)
+            # Apply the same guard before preview, preflight and every fallback
+            # on a volume where deleting shared files releases fewer blocks.
+            groups = [group for group in groups
+                      if group.kind != WORKING_SET or group.profile in idle_profiles]
+            unchanged = _Eviction(policy, free_target)
             receipt['removable_groups'] = sum(
                 unchanged.wanted(group, total, incremental, free[str(inventory[group.paths[0]].st_dev)])
                 for group in groups)
             selected, projected_free, projected_total, projected_incremental = [], dict(free), total, incremental
-            projection, chosen = _CacheLinks(inventory, increments), set()
-            plan = _Eviction(policy, free_target, used, idle_before)
+            chosen = set()
+            plan = _Eviction(policy, free_target)
             for group in groups:
                 device = str(inventory[group.paths[0]].st_dev)
                 if not plan.wanted(group, projected_total, projected_incremental, projected_free[device]):
@@ -1083,9 +1164,9 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                     continue
                 plan.take(group)
                 selected.append(group.paths)
-                chosen.update(group.paths)
                 for path in group.paths:
-                    released, incremental_released = projection.remove(path)
+                    chosen.add(path)
+                    released, incremental_released = links.projected_release(path, chosen)
                     projected_total -= released
                     projected_incremental -= incremental_released
                     projected_free[device] += released
@@ -1099,6 +1180,12 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             # cooperating tasks; stat checks also detect external mutation.
             if build_processes():
                 raise ValueError('Unwrapped Cargo/rustc became active; no deletion')
+            if idle_roots is not None:
+                protected_roots = idle_roots | {session.parents[3] for session in old_variants}
+                if any(_checkout_running(store, path.name) for path in protected_roots):
+                    raise ValueError('A build requested an idle cache during inspection; no deletion')
+                if recheck_idle is not None and not recheck_idle():
+                    raise ValueError('Cache activity changed during inspection; no deletion')
             # A cache abandoned since inventory waits for the next pass.
             if not abandoned <= _abandoned_roots(root, store):
                 raise ValueError('Abandoned cache ownership changed during inspection')
@@ -1121,12 +1208,31 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             for path, identity in directory_states.items():
                 if _directory_identity(path) != identity:
                     raise ValueError(f'Cache/build discovery directory changed: {path}')
+            # A request takes its checkout lock before queuing for the build
+            # lock we hold. Recheck every possible working set (including
+            # fallbacks) after inspection and keep it reserved through deletion.
+            # Never wait in this lock order. A queued build wins immediately.
+            profiles_at_risk = {g.profile for g in groups if g.kind == WORKING_SET}
+            namespaces = {next(root.name for root in roots if profile.is_relative_to(root))
+                          for profile in profiles_at_risk}
+            for namespace in sorted(namespaces):
+                if dry_run:
+                    if _checkout_running(store, namespace):
+                        raise ValueError('A build requested an idle cache during inspection; no deletion')
+                    continue
+                lock = store / 'checkouts' / f'{namespace}.lock'
+                if os.path.lexists(lock):
+                    _regular(lock)
+                try:
+                    checkout_guards.enter_context(file_lock(lock, time.monotonic()))
+                except TimeoutError as error:
+                    raise ValueError('A build requested an idle cache during inspection; no deletion') from error
             if not dry_run:
                 receipt['selected_files'], receipt['evicted_profiles'] = [], []
                 remaining_total, remaining_incremental, checked_at = total, incremental, 0.0
                 removed = set()
                 cleared = []  # Idle profiles whose compiled output went.
-                eviction = _Eviction(policy, free_target, used, idle_before)
+                eviction = _Eviction(policy, free_target)
                 # Cache parents change from our unlinks; label/latest
                 # directories do not. Keep checking those publications.
                 caches = tuple(os.path.join(cache, '') for cache in roots | abandoned)
@@ -1200,8 +1306,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                         cleared.append(group.profile)
                 projected_total, projected_incremental = remaining_total, remaining_incremental
                 # An idle profile's emptied directories go too, deepest first (never
-                # rmtree): _cargo_seed seeds only a missing profile, and takes one
-                # with a fingerprint directory as its source.
+                # rmtree). Even an empty fingerprint tree prevents reseeding.
                 for profile in cleared:
                     for directory, _, _ in os.walk(profile, topdown=False):
                         try:
@@ -1237,6 +1342,8 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError) as error:
         receipt['state'] = 'partial' if receipt['removed_files'] else 'blocked'
         receipt['errors'].append(str(error))
+    finally:
+        checkout_guards.close()
     if devices:
         measured = {}
         for device, cache in devices.items():
@@ -1253,6 +1360,18 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             for device, count in measured.items()}
     receipt['finished_unix'] = time.time()
     receipt['notes'] = list(dict.fromkeys(receipt['notes']))
+    if idle_roots is not None:
+        # A restricted sweep says nothing about whether a normal pass is due.
+        # Keep a bounded summary outside the build runner's receipt history.
+        path = store / ('idle-preview.json' if dry_run else 'idle-sweep.json')
+        summary = {k: v for k, v in receipt.items()
+                   if k not in ('selected_files', 'removed_files', 'notes', 'degraded_debug_inputs')}
+        summary.update(selected_count=len(receipt.get('selected_files', ())),
+                       removed_count=len(receipt['removed_files']),
+                       degraded_count=len(receipt['degraded_debug_inputs']))
+        _write(path, summary)
+        receipt['receipt_path'] = str(path)
+        return receipt
     path = store / 'retention' / f'{time.time_ns()}-{uuid.uuid4().hex[:8]}.json'
     _write(path, receipt)
     receipt['receipt_path'] = str(path)
@@ -1266,11 +1385,41 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
     return receipt
 
 
-def trim(root: Path, policy: CachePolicy, timeout: float, *, dry_run=False) -> dict:
-    from tools.cargo_run import build_lock, build_store
-    store, _ = build_store(root)
+def _free_bytes(path: Path) -> int:
+    """A first build may have neither a target directory nor a build store yet."""
+    while True:
+        try:
+            return shutil.disk_usage(path).free
+        except FileNotFoundError:
+            if path.parent == path or path.is_symlink():
+                raise
+            path = path.parent
+
+
+def trim(root: Path, policy: CachePolicy, timeout: float, *, dry_run=False, if_low_space=False) -> dict:
+    from tools.cargo_run import build_lock, build_store, owned_target
+    store, namespace = build_store(root)
+    if if_low_space and not dry_run:
+        raise ValueError('Conditional cache checks are previews only')
+
+    def reserve_check():
+        # Advisory only. Cargo admission always measures again under the lock.
+        free = {'target': _free_bytes(owned_target(root, namespace)), 'store': _free_bytes(store)}
+        state = 'reserve_met' if min(free.values()) >= policy.min_free_bytes else 'reserve_short'
+        return {'dry_run': True, 'state': state, 'errors': [], 'free_bytes': free,
+                'min_free_bytes': policy.min_free_bytes}
+
+    if if_low_space and (check := reserve_check())['state'] == 'reserve_met':
+        return check
     with build_lock(store / 'cargo.lock', timeout):
-        return trim_locked(root, store, policy, dry_run=dry_run)
+        # Another owner may have restored the reserve while we waited.
+        if if_low_space and (check := reserve_check())['state'] == 'reserve_met':
+            return check
+        receipt = trim_locked(root, store, policy, dry_run=dry_run)
+        if if_low_space:
+            # A new target can be on a volume with no registered caches yet.
+            receipt['prebuild_check'] = check
+        return receipt
 
 
 # The soft budgets are enforced after a build at most this often; see retention_due.
@@ -1293,7 +1442,7 @@ def _last_applied_pass(store: Path) -> tuple[Path, dict, float] | None:
     return None
 
 
-def _cache_state(root: Path, store: Path) -> str:
+def _state_digest(roots, profiles, used, idle_before, abandoned, binaries, watched, directories) -> str:
     """Digest of every input that decides which files a pass may remove.
 
     Removability depends on the registered roots and profiles, the protected
@@ -1301,23 +1450,29 @@ def _cache_state(root: Path, store: Path) -> str:
     or free space. Creating, removing or relinking a cache file changes its
     directory's identity.
     """
-    profiles, uses = set(), {}
-    roots, binaries, _ = _inputs(root, store, profiles=profiles, uses=uses)
-    idle_before = time.time() - ACTIVE_PROFILE_SECONDS
     state = [sorted(map(str, roots)), sorted(map(str, profiles)),
-             sorted((str(path), _identity(path)) for path in binaries),
-             sorted(str(profile) for profile, used in _profile_uses(roots, profiles, uses).items()
-                    if used < idle_before)]
-    directories = []
+             sorted((str(path), watched[path]) for path in binaries),
+             sorted(str(profile) for profile, last_use in used.items() if last_use < idle_before),
+             sorted(map(str, abandoned)),
+             sorted((str(path), *identity) for path, identity in directories.items())]
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def _cache_state(root: Path, store: Path) -> str:
+    """Recheck a previous no-op pass without inventorying individual files."""
+    profiles, uses = set(), {}
+    roots, binaries, watched = _inputs(root, store, profiles=profiles, uses=uses)
+    used = _profile_uses(roots, profiles, uses)
+    idle_before = time.time() - ACTIVE_PROFILE_SECONDS
+    directories = {}
     abandoned = _abandoned_roots(root, store)
-    state.append(sorted(map(str, abandoned)))
     for cache in sorted(roots | abandoned):
         _plain(cache)
         pending = [cache]
         while pending:
             base = pending.pop()
             info = base.lstat()
-            directories.append((str(base), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns))
+            directories[base] = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
             with os.scandir(base) as entries:
                 for entry in entries:
                     # The directories _files walks: no links or reparse points.
@@ -1325,8 +1480,7 @@ def _cache_state(root: Path, store: Path) -> str:
                         path = Path(entry.path)
                         if not getattr(path.lstat(), 'st_file_attributes', 0) & 0x400:
                             pending.append(path)
-    state.append(sorted(directories))
-    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+    return _state_digest(roots, profiles, used, idle_before, abandoned, binaries, watched, directories)
 
 
 def _futile_pass(root: Path, store: Path, policy: CachePolicy, volumes) -> Path | None:
@@ -1334,7 +1488,7 @@ def _futile_pass(root: Path, store: Path, policy: CachePolicy, volumes) -> Path 
 
     That pass found nothing removable, and nothing that decides removability has
     changed since. The interval bounds trust in the digest, as for the budgets. A
-    short reserve takes working sets the budgets leave, so while it is short only a
+    short reserve takes idle profile outputs the budgets leave, so while it is short only a
     pass that found it short counts.
 
     A receipt written before the locks were recorded proves nothing about them,
@@ -1344,6 +1498,11 @@ def _futile_pass(root: Path, store: Path, policy: CachePolicy, volumes) -> Path 
     if (last := _last_applied_pass(store)) is None:
         return None
     path, receipt, finished = last
+    # File timestamps can age out even when no directory or registration
+    # changed. Do not let a cached no-op delay a newly eligible cleanup.
+    retry_at = receipt.get('recheck_after_unix')
+    if retry_at is not None and (type(retry_at) not in (int, float) or time.time() >= retry_at):
+        return None
     try:
         short = any(shutil.disk_usage(volume).free < policy.min_free_bytes for volume in volumes)
     except OSError:

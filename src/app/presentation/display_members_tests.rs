@@ -36,7 +36,7 @@ fn each_display_member_is_filed_under_its_store_and_terrain_is_left_out() {
     let owner = sim.intern("Americans");
     let tank = sim.intern("MTNK");
     sim.entities_mut_for_test()
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             tank_id,
             20,
             20,
@@ -97,7 +97,7 @@ fn a_frame_files_its_members_in_the_order_its_world_had_at_capture() {
     let ids: Vec<u64> = (1..=FILED_RUN as u64 + 2).collect();
     for &id in &ids {
         sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 10 + id as u16,
                 10,
@@ -137,7 +137,7 @@ fn an_aircraft_span_covers_its_shadow_on_the_ground() {
     let mut sim = Simulation::new();
     let owner = sim.intern("Americans");
     let plane = sim.intern("ORCA");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, _hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         30,
         30,

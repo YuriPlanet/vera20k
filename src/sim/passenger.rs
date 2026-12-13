@@ -559,7 +559,7 @@ impl Simulation {
         };
         // CargoClass::AddPassenger4733A0 Limbos the head first.
         let _ = self.techno_limbo_with_context(head, context.reborrow());
-        if !add_cargo_passenger_chain(&mut self.substrate.entities, carrier, head_first) {
+        if !add_cargo_members(&mut self.substrate.entities, carrier, head_first) {
             return false;
         }
         let rules = context.rules();
@@ -721,11 +721,10 @@ pub(crate) fn add_cargo_passenger_chain(
     true
 }
 
-/// [`add_cargo_passenger_chain`] for members that enter the hold
-/// without a transport arm's Transporter or `+0x82` write: a building's
-/// cargo, a Carryall's pickup, and paradrop and reinforcement loading.
-/// Native membership is the chain itself; VERA's carrier relation is its
-/// inverse, so the hold's owner writes it as the chain takes the member.
+/// Record both the cargo chain and its inverse before boarding callbacks.
+/// An Ares driver enters as cargo without setting Transporter or becoming
+/// an open-topped rider. Ordinary boarding may already have set both, so
+/// keep the rider state for a member already linked to this carrier.
 /// Its world caller Limbos the head first, as for
 /// [`add_cargo_passenger_chain`], and gets the same answer.
 pub(crate) fn add_cargo_members(
@@ -737,7 +736,9 @@ pub(crate) fn add_cargo_members(
         return false;
     }
     for &(member, _) in head_first {
-        if let Some(entity) = entities.get_mut(member) {
+        if let Some(entity) = entities.get_mut(member)
+            && entity.passenger_role().inside_transport_id() != Some(transport_id)
+        {
             entity
                 .passenger_role_mut()
                 .set_inside_transport(transport_id, false);
@@ -1113,19 +1114,33 @@ pub(crate) fn can_enter_transport(
     else {
         return false;
     };
+    let (Some(passenger_core), Some(transport_core)) = (
+        entities.core_of(passenger_id),
+        entities.core_of(transport_id),
+    ) else {
+        return false;
+    };
+    let passenger_status = passenger_core.status();
+    let transport_status = transport_core.status();
     // These are order/UI lifecycle admission, not extra receiver0F gates.
-    if !passenger.is_alive()
-        || passenger.death.is_dying()
+    if !passenger_core.is_alive()
+        || passenger_status.is_dying()
         || passenger.passenger_role().is_inside_transport()
-        || !transport.is_alive()
-        || transport.death.is_dying()
+        || !transport_core.is_alive()
+        || transport_status.is_dying()
     {
         return false;
     }
     if transport_obj.can_be_occupied {
+        let Some(transport_mission) = entities.mission(transport_id) else {
+            return false;
+        };
         return can_dock_occupier_garrison(
             passenger,
             transport,
+            transport_status,
+            transport_core.health(),
+            transport_mission,
             passenger_obj,
             transport_obj,
             cargo,
@@ -1170,9 +1185,22 @@ impl Simulation {
         occupants: &BuildingOccupants,
         rules: &RuleSet,
     ) -> bool {
+        let core = self
+            .substrate
+            .entities
+            .core_of(building.stable_id())
+            .unwrap_or_default();
+        let mission = self
+            .substrate
+            .entities
+            .mission(building.stable_id())
+            .unwrap_or_default();
         can_dock_occupier_garrison(
             passenger,
             building,
+            core.status(),
+            core.health(),
+            mission,
             passenger_obj,
             building_obj,
             occupants,
@@ -1206,6 +1234,9 @@ impl Simulation {
 pub(crate) fn can_dock_occupier_garrison(
     passenger: &GameEntity,
     building: &GameEntity,
+    building_status: crate::sim::entity_store::HotStatus,
+    building_health: crate::sim::combat::Health,
+    building_mission: crate::sim::mission::MissionCom,
     passenger_obj: &ObjectType,
     building_obj: &ObjectType,
     occupants: &BuildingOccupants,
@@ -1220,10 +1251,14 @@ pub(crate) fn can_dock_occupier_garrison(
     if !building_obj.can_be_occupied {
         return false;
     }
-    if building.building_up() || building.building_down() {
+    if building.building_up(building_mission) || building.building_down(building_mission) {
         return false;
     }
-    let coord = crate::sim::movement::ground_pose::object_get_coords(building, terrain);
+    let coord = crate::sim::movement::ground_pose::object_get_coords(
+        building,
+        building_status.on_bridge(),
+        terrain,
+    );
     if !crate::sim::cell_rect::cell_is_in_playfield_leptons(
         (coord.x, coord.y, coord.z),
         playfield_bounds,
@@ -1233,7 +1268,7 @@ pub(crate) fn can_dock_occupier_garrison(
     }
     // `BuildingClass::CanDock @ 0x00457D3E`: a building being warped out
     // admits nobody.
-    if building.is_warped_out() {
+    if building_status.is_warped_out() {
         return false;
     }
     if !passenger_obj.occupier {
@@ -1250,7 +1285,7 @@ pub(crate) fn can_dock_occupier_garrison(
     }
     let passive = owner_is_multiplay_passive(building.owner(), houses);
     let red_health = is_at_or_below_red_hp(
-        building.health.current(),
+        building_health.current(),
         building_obj.strength,
         rules.general.condition_red,
     );
@@ -1349,9 +1384,18 @@ pub(crate) fn building_can_be_occupied_by(
     if infantry.category() != EntityCategory::Infantry {
         return false;
     }
+    let (Some(building_core), Some(building_mission)) = (
+        entities.core_of(building_id),
+        entities.mission(building_id),
+    ) else {
+        return false;
+    };
     can_dock_occupier_garrison(
         infantry,
         building,
+        building_core.status(),
+        building_core.health(),
+        building_mission,
         infantry_obj,
         building_obj,
         cargo,
@@ -1495,24 +1539,28 @@ pub fn board_passenger(
         .then(|| rules.general.enter_bio_reactor_sound.as_deref())
         .flatten()
         .and_then(|sound_id| {
-            sim.substrate.entities.get(pax_id).map(|passenger| {
-                (
-                    sound_id,
-                    crate::sim::movement::ground_pose::object_get_coords(
-                        passenger,
-                        sim.map.resolved_terrain.as_ref(),
-                    ),
-                )
-            })
+            sim.substrate
+                .entities
+                .get_with_status(pax_id)
+                .map(|(passenger, status)| {
+                    (
+                        sound_id,
+                        crate::sim::movement::ground_pose::object_get_coords(
+                            passenger,
+                            status.on_bridge(),
+                            sim.map.resolved_terrain.as_ref(),
+                        ),
+                    )
+                })
         });
-    if let Some(pax) = sim.substrate.entities.get_mut(pax_id) {
+    if let Some((pax, pax_mission)) = sim.substrate.entities.get_mut_with_mission(pax_id) {
         // `0x0051A3FF`, `0x0073A28E`, `0x0073A6EC`.
         if arm != BoardingArm::InfantryBuilding {
             pax.set_archive_target(None);
         }
         // Infantry `0x0051A2B0..0x0051A2BE` and `0x0051A40E..0x0051A41C`,
         // Unit `0x0073A29E..0x0073A2B1` and `0x0073A6FC..0x0073A70F`.
-        pax.mission.clear_ai_counter();
+        pax_mission.clear_ai_counter();
         pax.gattling.set_value(0);
         pax.gattling.set_stage(0);
     }
@@ -1580,9 +1628,9 @@ pub fn board_passenger(
     // list. Frequency: rare. Risk: a later pass over that list meets the
     // passenger.
     if arm != BoardingArm::InfantryBuilding
-        && let Some(pax) = sim.substrate.entities.get_mut(pax_id)
+        && let Some(status) = sim.substrate.entities.status_mut(pax_id)
     {
-        pax.on_bridge.store(false);
+        status.on_bridge_mut().store(false);
     }
     //4733A0 repeats the head's virtual Limbo before its unconditional
     //prepend.
@@ -1713,12 +1761,13 @@ pub fn add_garrison_occupant(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> Result<bool, crate::sim::world::FrameAdvanceError> {
-    let Some(pax) = sim.substrate.entities.get(pax_id) else {
+    let Some((pax, pax_status)) = sim.substrate.entities.get_with_status(pax_id) else {
         return Ok(false);
     };
     let owner = pax.owner();
     let world = crate::sim::movement::ground_pose::object_get_coords(
         pax,
+        pax_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     )
     .into();
@@ -1824,16 +1873,12 @@ pub(crate) fn receive_gunner(
     if transport.category() != crate::map::entities::EntityCategory::Unit || !object.gunner {
         return;
     }
-    let Some(passenger) = substrate.entities.get(pax_id) else {
+    let Some(rearm_timer) = substrate.entities.rearm_timer(pax_id) else {
         return;
     };
     // 74643A..746460 samples the donor before moving its manager. Native
     // tests nonzero, including a paused signed duration, rather than >0.
-    let donor_rearming = passenger
-        .seldom
-        .rearm_timer
-        .remaining(session.binary_frame() as i32)
-        != 0;
+    let donor_rearming = rearm_timer.remaining(session.binary_frame() as i32) != 0;
     if substrate.temporal_receive_gunner(transport_id, pax_id) {
         if let Some(transport) = substrate.entities.get_mut(transport_id) {
             transport.set_gunner_weapon(7, object, rules.ares());
@@ -1988,11 +2033,10 @@ pub(crate) fn remove_gunner(
     }
     // 746502..746528 samples the IFV before transfer/LetGo. The receiving
     // passenger's current burst/rank/House are read after LetGo below.
-    let donor_rearming = transport
-        .seldom
-        .rearm_timer
-        .remaining(session.binary_frame() as i32)
-        != 0;
+    let donor_rearming = substrate
+        .entities
+        .rearm_timer(transport_id)
+        .is_some_and(|timer| timer.remaining(session.binary_frame() as i32) != 0);
     if let Some(pax_id) = pax_id
         && Simulation::temporal_remove_gunner(
             &mut *substrate,
@@ -2113,7 +2157,8 @@ fn rearm_transferred_gunner(
         return;
     };
     let burst_index = actor.seldom.weapon_burst.advance();
-    let actor = substrate.entities.get(receiver).unwrap();
+    let (actor, hot) = substrate.entities.get_with_hot(receiver).unwrap();
+    let body_facing = hot.body_facing();
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return;
     };
@@ -2127,18 +2172,25 @@ fn rearm_transferred_gunner(
     );
     // GetROF reads the firer's context, never its target. Keep the existing
     // snapshot adapter used by FireAt/C4; an untargeted actor uses its cell.
-    let target = actor
-        .attack_target
+    let target = hot
+        .attack_target()
         .target()
         .unwrap_or(crate::sim::combat::TargetKind::Cell(
             actor.position.rx(),
             actor.position.ry(),
         ));
-    let snapshot = crate::sim::combat::build_attacker_snapshot(actor, target, None);
+    let snapshot = crate::sim::combat::build_attacker_snapshot(
+        actor,
+        body_facing,
+        hot.mission(),
+        target,
+        None,
+    );
     let live = actor.live_particles();
     let rof = crate::sim::combat::world_fire::snapshot_get_rof(
         scenario_rng,
         &*substrate,
+        interner,
         houses,
         rules,
         &snapshot,
@@ -2148,8 +2200,8 @@ fn rearm_transferred_gunner(
         burst_index,
     );
     let frame = session.binary_frame() as i32;
-    if let Some(actor) = substrate.entities.get_mut(receiver) {
-        actor.seldom.rearm_timer.start(frame, rof);
+    if let Some(rearm_timer) = substrate.entities.rearm_timer_mut(receiver) {
+        rearm_timer.start(frame, rof);
     }
 }
 
@@ -2282,7 +2334,7 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
     building_id: u64,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some(building) = sim.substrate.entities.get(building_id) else {
+    let Some((building, building_core)) = sim.substrate.entities.get_with_core(building_id) else {
         return false;
     };
     let Some(object) = sim.object_type(building.type_ref(), rules) else {
@@ -2292,7 +2344,7 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
         return false;
     }
     if is_at_or_below_red_hp(
-        building.health.current(),
+        building_core.health().current(),
         object.strength,
         rules.general.condition_red,
     ) {
@@ -2424,9 +2476,9 @@ fn tick_entry_arrival(sim: &mut Simulation, rules: &RuleSet) {
         .keys_sorted()
         .into_iter()
         .filter(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|entity| {
+            sim.substrate.entities.mission(id).is_some_and(|mission| {
                 matches!(
-                    entity.mission.effective().known(),
+                    mission.effective().known(),
                     Some(MissionType::Enter | MissionType::Capture)
                 )
             })
@@ -2630,12 +2682,16 @@ ConditionYellow=50%
         ));
         // Unlimbo commits idle before this supplied already-entering state.
         // This component fixture starts after that lifecycle, not before it.
-        let ge = sim.substrate.entities.get_mut(stable_id).unwrap();
+        let (ge, mission) = sim
+            .substrate
+            .entities
+            .get_mut_with_mission(stable_id)
+            .unwrap();
         ge.navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(
                 transport_id,
             )));
-        ge.mission.set_current_for_test(
+        mission.set_current_for_test(
             crate::sim::mission::MissionId::from_known(if capture {
                 crate::sim::mission::MissionType::Capture
             } else {
@@ -2674,12 +2730,14 @@ ConditionYellow=50%
         let transport = spawn_transport(&mut sim, &rules, "BFRT", "Americans", 10, 10);
         let passenger =
             spawn_entering_infantry(&mut sim, &rules, "E1", "Americans", transport, 10, 10);
-        let actor = sim.substrate.entities.get_mut(passenger).unwrap();
-        actor
-            .health
+        let (actor, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(passenger)
+            .unwrap();
+        hot.health_mut()
             .set_for_test(row["input"]["health"].as_i64().unwrap() as i32);
-        actor
-            .attack_target
+        hot.attack_target_mut()
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(transport)));
         actor
             .mission_leaf
@@ -2692,7 +2750,7 @@ ConditionYellow=50%
             actor.passenger_role().inside_transport(),
             Some((transport, true))
         );
-        assert!(actor.attack_target.target().is_none());
+        assert!(sim.substrate.entities.attack_target_of(passenger).is_none());
         // Original51B20E clears68D on a changed live target before any Doing
         // admission. Limbo51DF10 has already forced Ready during boarding;
         // therefore only this independent native latch output is transported

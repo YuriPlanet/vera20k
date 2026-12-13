@@ -18,7 +18,7 @@ text the game prints in the chat lobby, one line per `\n`. Without it the game p
 lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)), `official_rulesets`
 ([Official online rulesets](#official-online-rulesets)), `relay_probes`
 ([Relay probes](#relay-probes)), and `campaign_rooms`
-(HostOptions `campaign` below), which VERA's lobby does not offer.
+(HostOptions `campaign` below).
 A game says what it is and what it can do in [sign-in headers](#sign-in-headers).
 Each entry receives a fresh random player
 UUID and bearer token. `expires_at` is a Unix timestamp in seconds by the lobby's clock,
@@ -184,6 +184,10 @@ Multiplayer Campaign rooms add `campaign`, the authored room record
 that offers `campaign_rooms`; that lobby keeps it through room revisions, the start and
 `watch_started`. Without the feature a game refuses campaign rooms online, and a 400
 `invalid_options` for a campaign room's options turns them off until the next sign-in.
+The campaign record binds the playing names to their roles, stage, difficulty and
+file digests. Several players may hold one role. Each player needs the campaign
+installed locally. Campaign rooms use the stage's player limit and cannot upload
+or download the map through the room, add AI rows, or enter Quick Match.
 `launch` is the existing serde representation of `SkirmishLaunchSession` (including
 its human rows, AI rows and launch options). The game's tests keep `tests/fixtures/lobby/`
 current: `options.json` holds rooms' options as the game sends them at the limits it
@@ -209,9 +213,9 @@ for a seat, first first, each once and at most 30; the game leaves it out while 
 waits, and the host's game seats the first when a seat frees. A lobby from before it
 refuses it in the same way; the host's game then stops queueing in that room, says so
 and sends its options again, before it turns Teams Off if the lobby still refuses. `launch.options.host_rules`, the rules a VERA room plays, is
-`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, personal_rules?:<base64>}`: the host's
-Terrain Deformation, its Superweapon Limit, its Building Production Queue and its
-[Fix Original Gameplay Bugs](original-bug-fixes.md). `personal_rules`, the host's `VERARULES.INI`
+`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, retail_pathfinding?:true, personal_rules?:<base64>}`: the host's
+Terrain Deformation, Superweapon Limit, Building Production Queue,
+[Fix Original Gameplay Bugs](original-bug-fixes.md) and Retail pathfinding. `personal_rules`, the host's `VERARULES.INI`
 in standard base64 of at most 8,192 bytes (10,924 characters), came from games before the
 file was retired; current games never send it and refuse a room that has it. The game leaves each part out while it is off, and
 the object while all are; every player's match plays them in place of the player's own. A
@@ -220,16 +224,16 @@ game then turns it off, says so and sends its options again, keeping the other r
 lobby from before the Building Production Queue refuses options that carry
 `building_production_queue`; since such a lobby may list matches, the host's game turns
 the queue off on any refusal of options that carry it, says so and sends its options
-again, before anything but No Harvester Auto-Attack and Fix Original Gameplay Bugs. A lobby from before Fix Original
-Gameplay Bugs refuses options that carry `fix_original_bugs`; such a lobby lists matches
-too, so the host's game turns it off on any refusal of options that carry it, says so and
-sends its options again, before anything else.
+again. On refusal the host retries without `fix_original_bugs` first, then without
+`retail_pathfinding`, then without No Harvester Auto-Attack, and finally without the queue.
+Omitting `retail_pathfinding` selects VERA20K. Retail games are unranked and ineligible
+for survival scores. The host may switch back to VERA20K before starting to restore
+normal eligibility.
 `launch.options.no_harvester_auto_attack`, VERA's
 [No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
 is off, and every player's match plays it. A lobby from before it refuses options that
 carry it; such a lobby may list matches too, so the host's game turns it off on any
-refusal of options that carry it, says so and sends its options again, before anything
-but Fix Original Gameplay Bugs. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
+refusal of options that carry it, says so and sends its options again. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
 `extra_upgrade_crates`, with 400 `invalid_options`: Quick Match plays the original game.
 `launch.options.upgrade_crate_limit` (integer `2..=1024`, left out at `0`) and
 `launch.options.extra_upgrade_crates` (`true`, left out while off) carry VERA's crate switches
@@ -260,9 +264,10 @@ Starting requires at least two playing participants, counting the actual
 `launch.opponents` AI rows. A host can select an AI opponent and start alone;
 `ai_player_count` without an AI row is insufficient. AI players may play while observers
 watch, and with two or more AI everyone in the room may watch. The map's
-`player_capacity` must cover every playing human and AI row, or with Teams set
-(`launch.options.teams`), where a team's players share its bases, one start for each
-team that has players or AI and one for each playing participant on no team. The host's
+`player_capacity` must cover each human army and AI row. Humans sharing an
+explicit start count once, under the lowest row's team. Random starts count
+separately. Cooperative still reserves both mission slots. With Teams set
+(`launch.options.teams`), allow one start per occupied team and one per unteamed army. The host's
 game checks this limit before publishing; past it, it tells the host the map is too small
 and publishes nothing. A lobby from before this refuses options past the map's capacity
 with `invalid_options`, and a start with both observers and AI with 409 `not_ready`; one
@@ -523,9 +528,10 @@ forbids, or a name Windows reserves. The catalog carries
 50 a page). The catalog and downloads also answer HEAD, and 503 `service_unavailable`
 when the library's storage fails. All three are public, and the search is limited per
 network; the service keeps no player, session or address with a map. The game reads the catalog
-when the player goes online and keeps it for the run once it arrives; a failed read is
-tried once more in that visit, and again on the next. In an online room (not one that
-takes only official maps), Choose Map lists its library members under Online Maps, starred maps first. An existing custom map in the selected mod,
+when the player selects Online Maps in Skirmish or goes online. It keeps the catalog
+for the run and retries a failed read once per visit. Skirmish needs no sign-in.
+In Skirmish and online rooms that allow custom maps, Choose Map lists library
+members under Online Maps, starred maps first. An existing custom map in the selected mod,
 game folder or VERA's `Maps` folder is identified by its length and SHA-256,
 including files the player renamed. Use Map on a missing map asks
 to download it, checks its length and SHA-256, and saves it in VERA's `Maps` folder,
@@ -535,7 +541,7 @@ is taken. Identical files keep their existing name and extension.
 
 For the official lobby, desktop games also fetch
 `https://vera20k.org/maps/categories.json` in a separate background request on
-the online visit. The website supplies `{"categories":{"<sha256>":["survival", …]}}`;
+the same visit. The website supplies `{"categories":{"<sha256>":["survival", …]}}`;
 a hash can have several category IDs. Unknown IDs are ignored. Category entries
 are joined by SHA-256 to the lobby's map records and their byte-matched local
 copies. Category data never selects a game mode or changes room rules. On feed
@@ -774,7 +780,7 @@ not know.
   language, else the operator's `text`, which a missing or malformed tag gets.
 - `Vera-Changes: <percent-encoded JSON>`: what the game changes from the original game,
   which a room's rules line names: an object with `mod` (the mod's title), optional `kratos: true` when the startup rules enable Kratos, optional `phobos: true` when they enable Phobos, `ini_roots:
-  true` (config.toml names other Rules, Art, AI, mode roster or map catalog files, or
+  true` (VERA.INI names other Rules, Art, AI, mode roster or map catalog files, or
   another theater suffix, or [RA2 Mode](ra2-mode.md) is on), `ares` (`on` or `off`, the player's Ares setting where it
   decides which game opens: On unless a selected mod mounts `ares.mix` anyway, Off only
   with such a mod or over rules that hold an Ares key) and `files` with `count` (up to 32 names of the game-folder files

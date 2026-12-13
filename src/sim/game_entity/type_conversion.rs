@@ -42,18 +42,18 @@ pub(crate) fn ares_surface_conversion(
     id: u64,
     rules: &RuleSet,
 ) -> Option<DeliveryType> {
-    let actor = entities.get(id)?;
+    let (actor, status) = entities.get_with_status(id)?;
     let source = entity_object_type(interner, actor, rules)?;
     if source.surface_conversion(true).is_none() && source.surface_conversion(false).is_none() {
         return None;
     }
-    let water = if actor.on_bridge() {
+    let water = if status.on_bridge() {
         false
     } else {
         // Map-less component scenes have no CellClass to sample.
         let terrain = map.resolved_terrain.as_ref()?;
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let location = ground_pose::object_location(actor, Some(terrain));
+        let location = ground_pose::object_location(actor, status.on_bridge(), Some(terrain));
         let cell = ground_pose::query_object_cell(&cells, location);
         matches!(cells.land_type(cell), 2 | 6)
     };
@@ -145,8 +145,8 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|actor| !actor.lifecycle.in_limbo())
+            .status(id)
+            .is_some_and(|status| !status.in_limbo())
             && let Some((owner, structure)) = begin_house_removed_from_game(
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -170,10 +170,10 @@ impl Simulation {
         }
         HouseTracking::unregister_object(&mut self.substrate, &mut self.houses, id);
 
-        let Some(actor) = self.substrate.entities.get(id) else {
+        let Some(source_health) = self.substrate.entities.health(id) else {
             return false;
         };
-        let health = ConversionHealth::capture_in_place(actor, source, destination);
+        let health = ConversionHealth::capture_in_place(source_health, source, destination);
         replace_live_type(
             &mut self.substrate.entities,
             &mut self.interner,
@@ -240,8 +240,8 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|actor| !actor.lifecycle.in_limbo())
+            .status(id)
+            .is_some_and(|status| !status.in_limbo())
         {
             house_added_to_game(
                 &mut self.substrate.entities,
@@ -303,9 +303,15 @@ impl Simulation {
             id,
             destination.turret_rot,
         );
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
+        let body_facing_dest = self
+            .substrate
+            .entities
+            .body_facing(id)
+            .map_or(0, |facing| facing.destination());
+        let Some((actor, actor_status)) = self.substrate.entities.get_mut_with_status(id) else {
             return false;
         };
+        let on_bridge = actor_status.on_bridge();
         if let Some(ammo) = actor.ammo_mut() {
             ammo.change_type_capacity(destination.ammo);
         }
@@ -313,7 +319,7 @@ impl Simulation {
         // an Aircraft reads its Secondary. Keep construction's rule so a
         // turretless destination aims its body, not a phantom turret.
         if GameEntity::type_has_secondary_facing(destination, actor.category()) {
-            let seed = actor.body_facing.destination();
+            let seed = body_facing_dest;
             actor
                 .barrel_facing
                 .get_or_insert_with(|| FacingClass::new(seed, 0))
@@ -328,12 +334,14 @@ impl Simulation {
             // Reuse the same constructor/link owner rather than fabricate one.
             actor.locomotor = Some(LocomotorState::from_object_type(destination, frame));
         }
-        let coords = ground_pose::object_get_coords(actor, self.map.resolved_terrain.as_ref());
+        let coords =
+            ground_pose::object_get_coords(actor, on_bridge, self.map.resolved_terrain.as_ref());
         let rx = actor.position.rx();
         let ry = actor.position.ry();
         let in_air = actor.lift.source().is_none()
             && crate::sim::movement::air_movement::current_fly_height(
                 actor,
+                on_bridge,
                 self.map.resolved_terrain.as_ref(),
             ) > 0;
         // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:722-792`):
@@ -360,7 +368,7 @@ impl Simulation {
                 destination.speed_type,
                 destination.movement_zone,
             );
-            if let Some(actor) = self.substrate.entities.get_mut(id) {
+            if let Some((actor, status)) = self.substrate.entities.get_mut_with_status(id) {
                 if landing.blocked {
                     // Phobos `Foot/Body.cpp:774-779`: an impassable landing
                     // cell grants the crash death instead of a parachute.
@@ -370,7 +378,7 @@ impl Simulation {
                     // `Foot/Body.cpp:783-784`: OnBridge is the landing cell's
                     // deck and OnParachuted suppresses the custom landing hit.
                     actor.begin_free_fall();
-                    actor.on_bridge.store(landing.on_bridge);
+                    status.on_bridge_mut().store(landing.on_bridge);
                     actor.mark_on_parachuted();
                 }
             }

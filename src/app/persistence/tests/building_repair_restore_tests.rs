@@ -15,10 +15,10 @@ fn step(runtime: &mut SimRuntime) {
 }
 
 fn paid_health(runtime: &SimRuntime, tank: u64) -> (i32, i32, i32) {
-    let unit = runtime.simulation.entities().get(tank).unwrap();
+    let (unit, core) = runtime.simulation.entities().get_with_core(tank).unwrap();
     let wallet = runtime.simulation.houses()[&unit.owner()].economy();
     (
-        unit.health.current(),
+        core.health().current(),
         wallet.credits(),
         wallet.spent_credits(),
     )
@@ -56,9 +56,9 @@ fn player_load_restarts_the_paid_depot_repair_interval() {
     let tank = sim
         .spawn_object("MTNK", "Americans", 13, 16, 0, &rules)
         .unwrap();
-    sim.entity_mut_for_test(tank)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(strength / 2);
     assert!(sim.apply_command(
         "Americans",
@@ -107,12 +107,12 @@ fn player_load_restarts_the_paid_depot_repair_interval() {
     .expect("prepare the real mid-repair state");
     prepared.commit_into(&mut runtime);
     assert_eq!(paid_health(&runtime, tank), before);
-    let building = runtime.simulation.entities().get(depot).unwrap();
+    let (building, building_hot) = runtime.simulation.entities().get_with_hot(depot).unwrap();
     assert_eq!(
-        building.mission.current().known(),
+        building_hot.mission().current().known(),
         Some(MissionType::Repair)
     );
-    assert_eq!(building.mission.handler_state(), 2);
+    assert_eq!(building_hot.mission().handler_state(), 2);
     assert!(building.has_live_contact_with(tank));
     let unit = runtime.simulation.entities().get(tank).unwrap();
     assert!(unit.has_live_contact_with(depot));
@@ -129,8 +129,8 @@ fn player_load_restarts_the_paid_depot_repair_interval() {
     );
     for _ in 0..1800 {
         step(&mut runtime);
-        let unit = runtime.simulation.entities().get(tank).unwrap();
-        if unit.health.current() == strength
+        let (unit, unit_core) = runtime.simulation.entities().get_with_core(tank).unwrap();
+        if unit_core.health().current() == strength
             && !unit.has_live_contact_with(depot)
             && !runtime
                 .simulation

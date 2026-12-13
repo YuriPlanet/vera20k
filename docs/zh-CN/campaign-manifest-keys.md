@@ -22,7 +22,7 @@ lang: zh-CN
 | `Map` | 相对路径 | 必填 | 房间校验和开局加载都从系列目录打开这个文件。写现有地图的相对路径，例如 `Map=maps/opening.map`。文件实际位置必须在系列目录内。 |
 | `MapSha256` | 64 个十六进制字符 | — | 校验地图时，把文件原始字节的 SHA-256 与这一项比较。省略它，房间仍会核对各客户端的地图摘要。 |
 | `MinPlayers` | 1–128 | `1` | 开局前要求至少有这么多参战连接。必须两人都参加的关卡可写 `MinPlayers=2`，观战者不计数。 |
-| `MaxPlayers` | 1–128 | 角色数和房间容量 | 入房时限制参战人数。有效上限同时受此值、角色数和房间容量约束。无角色表时最多一人，两人关可写 `MaxPlayers=2`。 |
+| `MaxPlayers` | 1–128 | 房间容量 | 限制参战人数，共享阵营时每人仍占一个名额。`MaxPlayers=2` 最多允许两人参战，人数始终受房间容量限制。 |
 | `Title` | 文本 | `ID` | 选关列表和结算界面显示这个标题。例如 `Title=Breakthrough`。 |
 | `Title.<locale>` | 文本 | `Title` | 选关和结算时按界面语言选择关卡标题，例如 `Title.zh-CN=突破`。回退规则与 `[Campaign] Title.<locale>` 相同。 |
 
@@ -30,7 +30,7 @@ lang: zh-CN
 
 | 键或键格式 | 可填值 | 默认 | 读取时机与作用 |
 | --- | --- | --- | --- |
-| `RoleId=HouseId` | 地图阵营 ID | 单人用 `[Basic] Player` | 开房设置与开局时，把一个角色绑定到地图 `[Houses]` 中的阵营。`Lead=Americans` 与 `Support=Americans` 可给同一主阵营两个角色。每个角色只分给一人。 |
+| `RoleId=HouseId` | 地图阵营 ID | 所有玩家共用 `[Basic] Player` | 多人可以共用一个角色及其权限。`Lead=Americans` 和 `Support=Americans` 等不同角色也能共用主阵营，同时保留各自的额外权限。 |
 
 ## `[Grants <id>]`
 

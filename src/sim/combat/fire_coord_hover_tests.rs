@@ -27,7 +27,11 @@ fn muzzle(sim: &Simulation, rules: &RuleSet, id: u64) -> [ProjectileCoord; 2] {
         sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
-        &FireSource::of_entity(entity),
+        &FireSource::of_entity(
+            entity,
+            sim.substrate.entities.body_facing(id).unwrap(),
+            sim.substrate.entities.attack_target_of(id),
+        ),
         object,
         0,
         0,
@@ -112,9 +116,12 @@ fn a_hover_fires_through_its_draw_matrix() {
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        let entity = sim.substrate.entities.get(robo).unwrap();
-        let height =
-            crate::sim::movement::air_movement::queried_flight_height(entity, cells.as_ref());
+        let (entity, status) = sim.substrate.entities.get_with_status(robo).unwrap();
+        let height = crate::sim::movement::air_movement::queried_flight_height(
+            entity,
+            status.on_bridge(),
+            cells.as_ref(),
+        );
         assert!(height <= 0, "it rests on the ramp, {height}");
     }
     assert_eq!(

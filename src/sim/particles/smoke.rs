@@ -35,36 +35,15 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     // the VoxelAnim an AttachedSystem rides, 0x007498A5) before any child AI,
     // including when done spawning. Publish the new coordinates to the same
     // store first.
-    let cells = sim
-        .map
-        .resolved_terrain
-        .as_ref()
-        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-    let mut followed = sys
-        .owner_entity
-        .filter(|&owner| {
-            sim.substrate
-                .entities
-                .get(owner)
-                .is_none_or(|owner| owner.category().is_foot())
-        })
-        .and_then(|owner| {
-            crate::sim::movement::ground_pose::target_get_coords(
-                crate::sim::combat::TargetKind::Entity(owner),
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.terrain_objects,
-                cells.as_ref(),
-            )
-        })
-        .map(|origin| {
-            offset_coords(
-                IVec3::new(origin.x, origin.y, origin.z),
-                sys.offset.x,
-                sys.offset.y,
-                sys.offset.z,
-            )
-        });
+    let mut followed = SmokeFrame {
+        terrain: sim.map.resolved_terrain.as_ref(),
+        entities: &sim.substrate.entities,
+        voxels: &sim.substrate.voxel_anims,
+        terrain_objects: &sim.terrain_objects,
+        rules,
+        frame: sim.session.binary_frame(),
+    }
+    .follow(sys);
     let frame = sim.session.binary_frame();
     //62EDC7..62EDDE re-reads Count after each synchronous child AI.
     // VERA-only, results unchanged: the system is found once for each run of
@@ -185,13 +164,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         sys.coords,
         sys.target_coords,
     );
-    // gamemd traps on a zero period (`SpawnFrames=0`, or a negative
-    // `Slowdown=` walking the timer through zero); VERA spawns nothing
-    // that frame and the timer still moves on.
-    let due = !done
-        && alive
-        && (frame as i32).checked_rem(X87::ftol_i32_low_masked(X87::load_f32(timer))) == Some(0);
-    if !due {
+    if !emission_due(done, alive, timer, frame) {
         // No birth is due, so nothing stands between this read and the
         // timer's store: the system at hand takes it.
         advance_spawn_timer(sys, pst, timer);
@@ -250,6 +223,15 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     }
 }
 
+fn emission_due(done: bool, alive: bool, timer: NativeF32Bits, frame: u32) -> bool {
+    // gamemd traps on a zero period (`SpawnFrames=0`, or a negative
+    // `Slowdown=` walking the timer through zero); VERA spawns nothing
+    // that frame and the timer still moves on.
+    !done
+        && alive
+        && (frame as i32).checked_rem(X87::ftol_i32_low_masked(X87::load_f32(timer))) == Some(0)
+}
+
 /// 62F1F3..62F218: the spawn accumulator (`+0xE8`) read as `timer` gains
 /// Slowdown. The cutoff compares the UNSTORED sum: it can exceed the cutoff
 /// although the chopped binary32 result equals the cutoff exactly.
@@ -277,19 +259,27 @@ pub(super) fn owner_in_tube(entities: &EntityStore, owner: Option<u64>) -> bool 
 /// SmokeAI62C540 body; the shared dispatcher owns the subsequent EC tail.
 pub(super) fn tick_particle(p: &mut Particle, pt: &ParticleType, frame: u32, rng: &mut SimRng) {
     if frame & 1 != 0 {
-        if (rng.next_u32() as i32).wrapping_abs() & 3 == 0 {
-            let axis = (rng.next_u32() as i32).wrapping_abs() & 1;
-            // Native wraps ABS BEFORE signed %3. INT_MIN therefore yields-3.
-            let step = (rng.next_u32() as i32).wrapping_abs() % 3 - 1;
-            let drift = if axis == 0 {
-                &mut p.drift_x
-            } else {
-                &mut p.drift_y
-            };
-            *drift = drift.wrapping_add(step).clamp(-5, 5);
-        }
-        p.drift_z = 0;
+        roll_drift(p, rng);
     }
+    tick_clock(p, pt);
+}
+
+fn roll_drift(p: &mut Particle, rng: &mut SimRng) {
+    if (rng.next_u32() as i32).wrapping_abs() & 3 == 0 {
+        let axis = (rng.next_u32() as i32).wrapping_abs() & 1;
+        // Native wraps ABS BEFORE signed %3. INT_MIN therefore yields-3.
+        let step = (rng.next_u32() as i32).wrapping_abs() % 3 - 1;
+        let drift = if axis == 0 {
+            &mut p.drift_x
+        } else {
+            &mut p.drift_y
+        };
+        *drift = drift.wrapping_add(step).clamp(-5, 5);
+    }
+    p.drift_z = 0;
+}
+
+fn tick_clock(p: &mut Particle, pt: &ParticleType) {
     if (p.animation_state as i8) < (pt.end_state_ai as i8)
         && super::system_ai::state_advance_due(p, pt.max_ec, pt.state_ai_advance)
     {
@@ -314,20 +304,7 @@ pub(super) fn move_smoke(
     wind: i32,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Result<(), super::spark_world::SparkWorldError> {
-    // MoveSmoke62D3F0 indexes its eight-entry tables with `[General]
-    // WindDirection` unchecked, so a missing key (-1) or a value past 7 reads
-    // whatever lies beside them. VERA gives such a value no wind.
-    let (wind_dx, wind_dy) = usize::try_from(wind)
-        .ok()
-        .filter(|&i| i < SMOKE_WIND_DX.len())
-        .map_or((0, 0), |i| (SMOKE_WIND_DX[i], SMOKE_WIND_DY[i]));
-    let rise = X87::ftol_i32_low_masked(X87::load_f32(p.velocity)).wrapping_add(p.drift_z);
-    let next = offset_coords(
-        p.coords,
-        wind_dx.wrapping_mul(pt.wind_effect).wrapping_add(p.drift_x),
-        wind_dy.wrapping_mul(pt.wind_effect).wrapping_add(p.drift_y),
-        rise,
-    );
+    let next = smoke_position(p, pt, wind, IVec3::new(p.drift_x, p.drift_y, p.drift_z));
     let deck = super::spark_world::smoke_bridge_deck(terrain, p.coords)?;
     if deck.is_some_and(|deck| {
         p.coords.z < deck
@@ -338,6 +315,23 @@ pub(super) fn move_smoke(
         p.coords = next;
     }
     Ok(())
+}
+
+fn smoke_position(p: &Particle, pt: &ParticleType, wind: i32, drift: IVec3) -> IVec3 {
+    // MoveSmoke62D3F0 indexes its eight-entry tables with `[General]
+    // WindDirection` unchecked, so a missing key (-1) or a value past 7 reads
+    // whatever lies beside them. VERA gives such a value no wind.
+    let (wind_dx, wind_dy) = usize::try_from(wind)
+        .ok()
+        .filter(|&i| i < SMOKE_WIND_DX.len())
+        .map_or((0, 0), |i| (SMOKE_WIND_DX[i], SMOKE_WIND_DY[i]));
+    let rise = X87::ftol_i32_low_masked(X87::load_f32(p.velocity)).wrapping_add(drift.z);
+    offset_coords(
+        p.coords,
+        wind_dx.wrapping_mul(pt.wind_effect).wrapping_add(drift.x),
+        wind_dy.wrapping_mul(pt.wind_effect).wrapping_add(drift.y),
+        rise,
+    )
 }
 
 fn offset_coords(p: IVec3, x: i32, y: i32, z: i32) -> IVec3 {
@@ -356,6 +350,158 @@ fn symmetric_offset(radius: i32, rng: &mut SimRng) -> i32 {
         offset.wrapping_sub(radius)
     } else {
         offset.wrapping_add(radius)
+    }
+}
+
+/// Inputs for presentation smoke. The only writes on a worker are to its
+/// own systems. An emitter due to spawn, retire or interact with a bridge
+/// runs in the ordered pass, as do Ares and mixed-particle systems.
+pub(super) struct SmokeFrame<'a> {
+    pub(super) terrain: Option<&'a ResolvedTerrainGrid>,
+    pub(super) entities: &'a EntityStore,
+    pub(super) voxels: &'a crate::sim::voxel_anim::VoxelAnimStore,
+    pub(super) terrain_objects: &'a crate::sim::terrain_object::TerrainObjectStore,
+    pub(super) rules: &'a RuleSet,
+    pub(super) frame: u32,
+}
+
+impl SmokeFrame<'_> {
+    fn follow(&self, sys: &super::ParticleSystem) -> Option<IVec3> {
+        let cells = self
+            .terrain
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        sys.owner_entity
+            .filter(|&owner| {
+                self.entities
+                    .get(owner)
+                    .is_none_or(|owner| owner.category().is_foot())
+            })
+            .and_then(|owner| {
+                crate::sim::movement::ground_pose::target_get_coords(
+                    crate::sim::combat::TargetKind::Entity(owner),
+                    self.entities,
+                    self.voxels,
+                    self.terrain_objects,
+                    cells.as_ref(),
+                )
+            })
+            .map(|origin| {
+                offset_coords(
+                    IVec3::new(origin.x, origin.y, origin.z),
+                    sys.offset.x,
+                    sys.offset.y,
+                    sys.offset.z,
+                )
+            })
+    }
+
+    fn prepare(&self, sys: &mut super::ParticleSystem) -> bool {
+        use crate::rules::particle_system_type::ParticleSystemBehavesLike;
+        let kind = self.rules.particle_system_type(sys.type_id);
+        let timer = sys.spawn_timer;
+        if kind.behaves_like != ParticleSystemBehavesLike::Smoke
+            || sys.ares.is_some()
+            || sys.owner_fire_link
+            || sys.particles.is_empty()
+            || emission_due(sys.done_spawning, sys.alive(), timer, self.frame)
+        {
+            return false;
+        }
+        let Some(grid) = self.terrain else {
+            return false;
+        };
+        let (ready, _, touched) = grid.shared_cell_dummy().detached_touches(|| {
+            for p in &sys.particles {
+                let pt = self.rules.particle_type(p.type_id);
+                if pt.behaves_like != ParticleBehavesLike::Smoke
+                    || p.marked_for_deletion
+                    || p.lifetime_remaining == 1
+                    || (pt.delete_on_state_limit
+                        && p.animation_state.wrapping_add(1) == pt.end_state_ai)
+                    || !matches!(
+                        super::spark_world::smoke_bridge_deck(self.terrain, p.coords),
+                        Ok(None)
+                    )
+                {
+                    return None;
+                }
+            }
+            Some(self.follow(sys))
+        });
+        let Some(followed) = ready.filter(|_| !touched) else {
+            return false;
+        };
+        if let Some(coords) = followed {
+            sys.coords = coords;
+        }
+        let wind = self.rules.general.wind_direction();
+        for p in &mut sys.particles {
+            let pt = self.rules.particle_type(p.type_id);
+            tick_clock(p, pt);
+            super::system_ai::finish_lifetime(p);
+            debug_assert!(!p.marked_for_deletion);
+            // On odd frames the drift roll clears Z. Wind and rise are
+            // independent of that draw, and the deck check used the old cell.
+            let drift = if self.frame & 1 == 0 {
+                IVec3::new(p.drift_x, p.drift_y, p.drift_z)
+            } else {
+                IVec3::ZERO
+            };
+            p.coords = smoke_position(p, pt, wind, drift);
+        }
+        advance_spawn_timer(sys, kind, timer);
+        sys.advance_lifetime();
+        true
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PresentedVisit {
+    Full(u64),
+    Drift(u64),
+}
+
+impl super::ParticleSystemStore {
+    pub(super) fn prepare_presented(
+        &mut self,
+        frame: &SmokeFrame<'_>,
+        batch: bool,
+    ) -> Vec<PresentedVisit> {
+        let presented = &mut self.presented;
+        let mut walk = std::mem::take(&mut presented.walk);
+        if !batch || presented.systems.len() < 128 {
+            walk.extend(presented.systems.keys().copied().map(PresentedVisit::Full));
+            return walk;
+        }
+        let mut rows: Vec<_> = presented
+            .systems
+            .iter_mut()
+            .map(|(&id, sys)| (id, sys, false))
+            .collect();
+        crate::sim::parallel::for_each_mut(&mut rows, |(_, sys, ready)| {
+            *ready = frame.prepare(sys);
+        });
+        for (id, _system, ready) in rows {
+            if !ready {
+                walk.push(PresentedVisit::Full(id));
+            } else if frame.frame & 1 != 0 {
+                walk.push(PresentedVisit::Drift(id));
+            }
+        }
+        walk
+    }
+
+    /// Retain the single private stream and its exact interleaving with
+    /// births, deaths and sparks in earlier systems.
+    pub(super) fn finish_smoke_drift(&mut self, id: u64) {
+        let presented = &mut self.presented;
+        let Some(sys) = presented.systems.get_mut(&id) else {
+            return;
+        };
+        for p in &mut sys.particles {
+            roll_drift(p, &mut presented.rng);
+            p.coords = offset_coords(p.coords, p.drift_x, p.drift_y, 0);
+        }
     }
 }
 

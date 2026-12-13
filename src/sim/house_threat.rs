@@ -396,10 +396,10 @@ pub(crate) fn spatial_threat_before_limbo(
     rules: &RuleSet,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) {
-    let Some(actor) = substrate.entities.get(id) else {
+    let Some((actor, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    if actor.lifecycle.in_limbo()
+    if status.in_limbo()
         || live_spatial_threat(&substrate.entities, interner, id, rules)
             .is_none_or(|value| value <= 0)
     {
@@ -438,8 +438,8 @@ pub(crate) fn spatial_threat_before_owner_change(
     id: u64,
     rules: &RuleSet,
 ) -> Option<(i16, i16)> {
-    let actor = substrate.entities.get(id)?;
-    if actor.lifecycle.in_limbo() {
+    let (actor, status) = substrate.entities.get_with_status(id)?;
+    if status.in_limbo() {
         return None;
     }
     let cell = if actor.category() == EntityCategory::Structure {
@@ -621,7 +621,8 @@ fn spatial_threat_contributions(
     rules: &RuleSet,
 ) -> Vec<((i16, i16), i32)> {
     let contribution = |id: u64, actor: &crate::sim::game_entity::GameEntity| {
-        if actor.lifecycle.in_limbo() || !actor.lifecycle.object_alive() {
+        let status = entities.status(id)?;
+        if status.in_limbo() || !status.is_object_alive() {
             return None;
         }
         let value =

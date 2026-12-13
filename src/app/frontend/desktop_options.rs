@@ -30,6 +30,8 @@ struct Request {
     #[serde(default)]
     keyboard: bool,
     #[serde(default)]
+    defaults_only: bool,
+    #[serde(default)]
     revision: Option<String>,
     #[serde(default)]
     changes: BTreeMap<String, Value>,
@@ -60,6 +62,10 @@ impl Request {
 
     fn validate(&self) -> Result<()> {
         ensure!(self.version == 1, "Unsupported options version");
+        ensure!(
+            !self.defaults_only || (!self.writing() && !self.keyboard),
+            "The defaults query is read-only"
+        );
         ensure!(
             !self.writing() || self.revision.is_some(),
             "Missing profile revision"
@@ -190,7 +196,6 @@ pub(super) fn run(
         config = config.with_retail_directory(dir.canonicalize()?)?;
     }
     let dir = config.paths.settings_dir().to_owned();
-    let path = profile_file::path(&dir);
     let installed = crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir);
     let _guard = if request.writing() {
         ensure!(installed, "Verify the game installation first");
@@ -201,20 +206,23 @@ pub(super) fn run(
     } else {
         None
     };
-    let (bytes, existing) = match fs::read(&path) {
-        Ok(bytes) => (bytes, true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && installed => {
-            (profile_file::legacy_snapshot(&config.paths)?, false)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false),
-        Err(e) => return Err(e).context("Cannot read game options"),
-    };
+    let (bytes, existing) = profile_file::options_snapshot(&config.paths, installed)
+        .context("Cannot read game options")?;
     if let Some(expected) = &request.revision {
         ensure!(expected == &revision(&config, &bytes), "PROFILE_CHANGED");
     }
     let ini = IniFile::from_bytes(&bytes).map_err(|_| anyhow::anyhow!("Invalid VERA.INI"))?;
     let loaded = RetailOptionsLoad::from_ini_snapshot(&RetailStartupOptions::default(), Some(&ini));
     let before = loaded.retained_profile;
+    // The launcher reads only setup preferences on startup and game exit.
+    // Skip device enumeration, localization and mod loading for this read.
+    if request.defaults_only {
+        return Ok(serde_json::to_string(&json!({
+            "version":1, "revision":revision(&config,&bytes), "installed":installed,
+            "matchDefaults":controls::match_defaults(&before),
+            "rows":[], "screens":[], "keyboard":null, "rulesChanged":false
+        }))?);
+    }
     config.use_ra2_mode(before.ra2_mode());
     crate::app::spawn_probe::init_probe_language(&dir, &before, lang);
     let active = mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?;
@@ -234,6 +242,7 @@ pub(super) fn run(
     let rules_changed = save && changes_rules(existing.then_some(&before), &after);
     let result = serde_json::to_string(&json!({
         "version": 1, "revision":revision(&config,&output), "rows":rows, "keyboard":keyboard,
+        "matchDefaults":controls::match_defaults(&after),
         "rulesChanged": rules_changed, "installed":installed, "screens":devices.screens,
     }))?;
     if save {

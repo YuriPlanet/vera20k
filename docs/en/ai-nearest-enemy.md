@@ -1,7 +1,8 @@
 # Computer players pick the nearest enemy
 
 A VERA option, off by default. With it off, computer players choose their
-enemy as in the original game.
+enemy as in the original game, or with the original's search fixed under
+[Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes) (below).
 
 ```ini
 [General]
@@ -25,6 +26,22 @@ Anger then only grows on a house that deals damage, falls by one every 100
 frames down to one, and equal anger again goes to the earlier house
 (`HouseClass::UpdateAngerNodes`, `0x00504790`). The computer players rarely
 turn on each other, and the human who shoots back keeps the lead.
+
+The search counts allies. It runs only while the house has no enemy, and
+UpdateAngerNodes never makes an ally the enemy, so a point that goes to an
+ally leaves the house without one, and the next search angers the same ally
+again.
+
+[Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes) fixes the
+search for every computer player: its three reads (`0x004FD63A`,
+`0x004FD649`, `0x004FD651`) take each candidate's centre, and it passes the
+house's allies. The nearest house that is no ally, not passive and not
+defeated takes the anger point, the earlier house on a tie, measured as
+below. In RA2 mode, whose search already measures, the fix only passes the
+allies. When every candidate is an ally, the original's choice stands. The
+rest of this section still applies. With this option on as well, the
+option's search below decides, and its fallback when every candidate is an
+ally is the same as without the fix.
 
 Where the mode allows alliances (`AlliesAllowed=yes`, as in Battle), or in
 Cooperative, and no computer player was given a team, there is more: each

@@ -1,3 +1,4 @@
+import { isChoice } from './mapBrowser';
 // =========================================================================
 // VERA20k Random Map Generator Presets, Online Gallery Folders,
 // 14-Language Chat Translation & WOL Chat Commands
@@ -332,36 +333,29 @@ export interface OnlineMapCategoryDef {
 }
 
 export const ONLINE_MAP_CATEGORIES: readonly OnlineMapCategoryDef[] = [
+  { id: 'choice', labelEn: 'Commander’s Choice', labelZh: '指挥官精选', labelDe: 'Kommandantenwahl', labelTh: 'แผนที่แนะนำโดยผู้บัญชาการ', labelVi: 'Chỉ huy đề xuất' },
   { id: 'all', labelEn: 'All', labelZh: '全部', labelDe: 'Alle', labelTh: 'ทั้งหมด', labelVi: 'Tất cả' },
-  { id: 'duels', labelEn: '1v1 Duels', labelZh: '1v1 决斗', labelDe: '1v1 Duelle', labelTh: 'ดวล 1v1', labelVi: 'Đấu 1v1' },
-  { id: 'teams_2v2', labelEn: '2v2 Skirmish', labelZh: '2v2 对战', labelDe: '2v2 Gefecht', labelTh: 'ศึก 2v2', labelVi: 'Đấu 2v2' },
-  { id: 'teams_big', labelEn: '3v3 & 4v4', labelZh: '3v3 / 4v4', labelDe: '3v3 & 4v4', labelTh: '3v3 & 4v4', labelVi: '3v3 & 4v4' },
   { id: 'massive', labelEn: 'Massive 9+', labelZh: '史诗大混战', labelDe: 'Großschlacht 9+', labelTh: 'ศึกใหญ่ 9+', labelVi: 'Đại chiến 9+' },
-  { id: 'survival', labelEn: 'Survival & Co-op', labelZh: '生存与任务', labelDe: 'Überleben & Koop', labelTh: 'เอาชีวิตรอด & ร่วมมือ', labelVi: 'Sinh tồn & Hợp tác' },
+  { id: 'duels', labelEn: '1v1 Duels', labelZh: '1v1 决斗', labelDe: '1v1 Duelle', labelTh: 'ดวล 1v1', labelVi: 'Đấu 1v1' },
+  { id: 'survival', labelEn: 'Survival', labelZh: '生存', labelDe: 'Überleben', labelTh: 'เอาชีวิตรอด', labelVi: 'Sinh tồn' },
+  { id: 'missions', labelEn: 'Missions', labelZh: '任务', labelDe: 'Missionen', labelTh: 'ภารกิจ', labelVi: 'Nhiệm vụ' },
   { id: 'rich', labelEn: 'Rich & Oil', labelZh: '巨富与油井', labelDe: 'Megareichtum & Öl', labelTh: 'แร่สมบูรณ์ & บ่อน้ำมัน', labelVi: 'Giàu quặng & Giếng dầu' },
   { id: 'navalwar', labelEn: 'Naval', labelZh: '海战', labelDe: 'Seekrieg', labelTh: 'สงครามนาวี', labelVi: 'Hải chiến' },
 ];
 
 export function matchesOnlineMapCategory(
-  map: { players: number; categories: readonly string[] },
+  map: { players: number; categories: readonly string[]; sha256?: string },
   categoryId: string
 ): boolean {
   if (categoryId === 'all') return true;
   const cats = new Set(map.categories.map((c) => c.toLowerCase()));
   switch (categoryId) {
+    case 'choice':
+      return !!map.sha256 && isChoice({ sha256: map.sha256, players: map.players });
     case 'duels':
-      return cats.has('duels') || map.players === 2;
-    case 'teams_2v2':
-      if (cats.has('small')) return true;
-      return map.players >= 3 && map.players <= 4 && !cats.has('survival') && !cats.has('missions');
-    case 'teams_big':
-      if (map.players > 8) return false;
-      if (cats.has('large')) return true;
-      return map.players >= 5 && map.players <= 8 && !cats.has('survival') && !cats.has('missions');
+      return map.players === 2 && !cats.has('survival') && !cats.has('missions');
     case 'massive':
       return map.players > 8;
-    case 'survival':
-      return cats.has('survival') || cats.has('missions');
     case 'rich':
       return cats.has('megawealth') || cats.has('oil');
     case 'navalwar':

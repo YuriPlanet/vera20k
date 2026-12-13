@@ -115,6 +115,7 @@ fn release_head() -> DriveCoord {
     }
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed() {
     let mut sim = release_fixture();
@@ -160,9 +161,12 @@ fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed
     assert_eq!(trace[3].unit_link, Some(BunkerLink::None));
     assert_eq!(trace[3].building_link, Some(1));
     assert_eq!(trace[4].building_link, None);
-    let unit = sim.substrate.entities.get(1).unwrap();
+    let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert_eq!(position_world_coord(&unit.position), pose);
-    assert_eq!(unit.body_facing.destination(), 0);
+    assert_eq!(
+        sim.substrate.entities.body_facing(1).unwrap().destination(),
+        0
+    );
     let drive = unit
         .locomotor
         .as_ref()
@@ -178,7 +182,7 @@ fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed
         (0x47, 0, 971)
     );
     assert!(drive.track().reversed());
-    assert!(!unit.lifecycle.in_limbo() && unit.seldom.in_logic_vector.is_member());
+    assert!(!unit_status.in_limbo() && unit.seldom.in_logic_vector.is_member());
     assert!(!unit.seldom.radio_contacts.contains(2));
     assert!(
         !sim.substrate
@@ -211,6 +215,7 @@ fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed
 /// The forced head leaves `CellClass::PickupCrate` from `Force_Track`
 /// (`0x004B0D1B`) for the world, with the frame's OverlayType table, so a
 /// crate on the bunker's exit cell is picked up when the world applies it.
+#[cfg(tests_sim_c_g)]
 #[test]
 fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
     let mut sim = release_fixture();
@@ -260,6 +265,7 @@ fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
 
 /// `EmptyBunker`'s destination (`0x004597FA`) is the Unit setter, so the Foot
 /// setter's tail (`0x004D96C2..0x004D9707`) restarts both path timers.
+#[cfg(tests_sim_c_g)]
 #[test]
 fn normal_release_runs_the_foot_setters_timer_tail() {
     let mut sim = release_fixture();
@@ -295,6 +301,7 @@ fn normal_release_runs_the_foot_setters_timer_tail() {
     );
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn normal_release_clears_unit_first_and_assigns_destination_without_teleport() {
     let mut sim = release_fixture();
@@ -330,12 +337,12 @@ fn normal_release_clears_unit_first_and_assigns_destination_without_teleport() {
     assert_eq!(position_world_coord(&unit.position), pose);
     assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(9, 11)));
     assert_eq!(
-        unit.mission.queued(),
+        sim.substrate.entities.mission(1).unwrap().queued(),
         MissionId::from_known(MissionType::Move)
     );
     let building = sim.substrate.entities.get(2).unwrap();
     assert_eq!(
-        building.mission.queued(),
+        sim.substrate.entities.mission(2).unwrap().queued(),
         MissionId::from_known(MissionType::Guard)
     );
     assert_eq!(
@@ -344,6 +351,7 @@ fn normal_release_clears_unit_first_and_assigns_destination_without_teleport() {
     );
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
     let mut sim = release_fixture();
@@ -351,9 +359,9 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
     // which never conceals. Force's callback-specific tests live with its host.
     sim.substrate
         .entities
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     release_sell_destroy(
         sim.playfield_bounds(),
@@ -373,9 +381,9 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
-    let unit = sim.substrate.entities.get(1).unwrap();
+    let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert!(
-        unit.lifecycle.in_limbo(),
+        unit_status.in_limbo(),
         "release must not resurrect/reveal"
     );
     assert_eq!(unit.foot_speed.applied_fraction(), SIM_ONE);
@@ -397,6 +405,7 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
     );
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn empty_slot_zero_does_not_scan_later_contacts() {
     let mut sim = release_fixture();
@@ -444,6 +453,7 @@ fn empty_slot_zero_does_not_scan_later_contacts() {
     assert!(crate::sim::radio::take_test_trace().is_empty());
 }
 
+#[cfg(tests_sim_c_g)]
 #[test]
 fn nonunit_link_does_not_release_or_reset_bunker() {
     for normal in [false, true] {

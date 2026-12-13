@@ -204,7 +204,7 @@ fn ra2_a_computer_on_the_humans_team_stays_its_ally() {
         handle: None,
         difficulty: crate::sim::house_state::HouseDifficulty::Normal,
         commander: None,
-        original_ai: false,
+        ai_profile: crate::rules::vera_ai::AiProfile::Vera,
         previous_vera: false,
     };
     let mut sim = Simulation::with_seed(9);
@@ -261,7 +261,7 @@ fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
         handle: None,
         difficulty: crate::sim::house_state::HouseDifficulty::Normal,
         commander: None,
-        original_ai: false,
+        ai_profile: crate::rules::vera_ai::AiProfile::Vera,
         previous_vera: false,
     };
     for (human_team, computer_team, paranoid_runs) in [
@@ -314,22 +314,14 @@ fn make_ally_drops_the_targets_on_the_new_ally() {
     let aim = |sim: &mut Simulation, id, target| {
         sim.substrate
             .entities
-            .get_mut(id)
+            .attack_target_mut_for_test(id)
             .unwrap()
-            .attack_target
             .set_for_test(Some(TargetKind::Entity(target)));
     };
     aim(&mut sim, first, second);
     aim(&mut sim, second, player);
     paranoid(&mut sim, &rules);
-    let target = |id| {
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .attack_target
-            .target()
-    };
+    let target = |id| sim.substrate.entities.attack_target_of(id);
     assert_eq!(target(first), None);
     assert_eq!(
         target(second),

@@ -27,6 +27,8 @@ pub enum AiProfile {
     /// VERA AI: gamemd's AI with VERA AI's own value for each key
     /// [`VeraAiRules`] sets.
     Vera,
+    /// Explicit VERA AI seat. Historical Hard commanders keep the Vera profile.
+    Adaptive,
 }
 
 /// VERA AI's values, read from the built-in `vera_ai.ini`. Every list runs
@@ -62,6 +64,8 @@ pub struct VeraAiRules {
 /// commander weighs a fight (`sim::vera_commander::model`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrainTuning {
+    /// Use the coordinated commander for production and field decisions.
+    pub next_gen: bool,
     /// Frames between two looks of the commander at the match.
     pub think_frames: i32,
     /// How far from its base, towards the enemy, its army gathers.
@@ -253,6 +257,13 @@ pub struct BrainTuning {
     /// deposits (each adds `PurifierBonus=`), stacking with real Ore
     /// Purifiers; `0` means no virtual purifiers.
     pub virtual_purifiers: i32,
+    /// It drops its paratroopers the moment a drop is ready, by a clear
+    /// chance in the enemy's base (the target of an attack under way, or a
+    /// refinery without anti-aircraft or guards it knows of), else at
+    /// home: by a raid on its base, else where its army gathers. Off: the
+    /// House AI drops them on the enemy's base. Off in the stable profile;
+    /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub para_drops: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -321,10 +332,12 @@ impl Default for BrainTuning {
             cheap_scout: true,
             commander_control: true,
             group_forces: true,
+            next_gen: false,
             smart_macro: true,
             expand_bases: true,
             multi_tactics: false,
             virtual_purifiers: 0,
+            para_drops: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -395,10 +408,12 @@ impl BrainTuning {
             cheap_scout: section.read_bool("CheapScout", default.cheap_scout),
             commander_control: section.read_bool("CommanderControl", default.commander_control),
             group_forces: section.read_bool("GroupForces", default.group_forces),
+            next_gen: section.read_bool("NextGen", default.next_gen),
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
+            para_drops: section.read_bool("ParaDrops", default.para_drops),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -463,7 +478,28 @@ impl VeraAiRules {
 
     /// The values a `vera_ai.ini` text sets.
     fn from_text(text: &str) -> Self {
-        let ini = IniFile::from_str(text);
+        Self::from_ini(&IniFile::from_str(text))
+    }
+
+    /// The adaptive opponent shares the stable profile's defaults, including
+    /// income. Only the settings in its overlay differ.
+    fn adaptive() -> &'static Self {
+        static ADAPTIVE: std::sync::OnceLock<VeraAiRules> = std::sync::OnceLock::new();
+        ADAPTIVE.get_or_init(|| Self::adaptive_settings(TUNING_OVERRIDE.get().map(String::as_str)))
+    }
+
+    fn adaptive_settings(replacement: Option<&str>) -> Self {
+        // sim-bench supplies a complete tuning file, including its choice
+        // of NextGen. Do not silently layer shipped values over the trial.
+        if let Some(text) = replacement {
+            return Self::from_text(text);
+        }
+        let mut ini = IniFile::from_str(include_str!("vera_ai.ini"));
+        ini.merge(&IniFile::from_str(include_str!("vera_ai_adaptive.ini")));
+        Self::from_ini(&ini)
+    }
+
+    fn from_ini(ini: &IniFile) -> Self {
         let mut rules = ini.section("VeraAI").map_or_else(Self::default, Self::read);
         if let Some(section) = ini.section("VeraAIBrain") {
             rules.brain_tuning = BrainTuning::read(section);
@@ -533,7 +569,11 @@ pub struct AiRules<'a> {
 
 impl<'a> AiRules<'a> {
     pub fn new(rules: &'a RuleSet, profile: AiProfile) -> Self {
-        let vera = (profile == AiProfile::Vera).then(|| rules.vera_ai());
+        let vera = match profile {
+            AiProfile::Original => None,
+            AiProfile::Vera => Some(rules.vera_ai()),
+            AiProfile::Adaptive => Some(VeraAiRules::adaptive()),
+        };
         Self { rules, vera }
     }
 
@@ -649,6 +689,17 @@ impl<'a> AiRules<'a> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn vera_seat_respects_the_complete_benchmark_override() {
+        let custom =
+            "[VeraAI]\nWarFactoryCounts=4,1,1\n[VeraAIBrain]\nNextGen=no\nRallyDistance=23\n";
+        let tuned = VeraAiRules::adaptive_settings(Some(custom));
+        assert_eq!(tuned, VeraAiRules::from_text(custom));
+        assert!(!tuned.brain_tuning().next_gen);
+        assert_eq!(tuned.brain_tuning().rally_distance, 23);
+        assert!(VeraAiRules::adaptive_settings(None).brain_tuning().next_gen);
+    }
+
     /// Each key the built-in file sets reads as a list for the three
     /// difficulties.
     #[test]
@@ -689,6 +740,19 @@ mod tests {
         assert_ne!(vera(&rules), vec![1, 2, 3]);
         rules.set_ra2_for_test(true);
         assert_eq!(vera(&rules), vec![1, 2, 3]);
+    }
+
+    /// Paradrops are VERA AI's: the historical commanders keep playing
+    /// without them, so their replays and saves stay as they were.
+    #[test]
+    fn para_drops_are_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().para_drops);
+        assert!(!VeraAiRules::built_in().brain_tuning().para_drops);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .para_drops
+        );
     }
 
     #[test]

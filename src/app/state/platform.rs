@@ -237,7 +237,7 @@ impl LaunchWindow {
 }
 
 impl PlatformState {
-    /// `pause_on_focus_loss` is config.toml's choice
+    /// `pause_on_focus_loss` is VERA.INI's choice
     /// (`Config::pauses_on_focus_loss`).
     pub fn new(
         window: PlatformWindow,

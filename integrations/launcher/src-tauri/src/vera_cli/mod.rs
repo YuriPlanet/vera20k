@@ -1,4 +1,4 @@
-mod config_toml;
+mod settings;
 mod ipc_types;
 pub(crate) mod options;
 mod process;
@@ -6,14 +6,7 @@ mod spawn_ini;
 #[cfg(test)]
 mod tests;
 
-pub use config_toml::{
-    build_config_toml, build_config_toml_with_settings, recover_orphaned_bundle_config,
-};
-#[cfg(test)]
-pub use config_toml::{
-    patch_config_toml_ra2_dir, patch_config_toml_with_settings,
-    recover_orphaned_bundle_config_in_dir,
-};
+pub(crate) use settings::{game_directory, launch_settings};
 pub use ipc_types::{
     GeneratedMapResult, ProbeMapInfo, ProbeReport, ProbeRoomAgreement, VeraVersionReport,
 };

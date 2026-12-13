@@ -358,6 +358,7 @@ fn label_items(
         SkirmishAiRowType::Easy,
         SkirmishAiRowType::Normal,
         SkirmishAiRowType::Hard,
+        SkirmishAiRowType::Vera,
     ]
     .into_iter()
     .chain(shell.bots().row_types())
@@ -682,6 +683,9 @@ pub fn choose_map_paint(
     // Native owner-draw lists keep the composed backing; only the
     // asset-missing fallback fills the search line.
     let backed = super::modals::choose_map_background_entry(atlas, layout).is_some();
+    // Warm muted gold keeps the placeholder distinct from an active query
+    // while staying inside the classic yellow shell palette.
+    const CHOOSE_MAP_SEARCH_HINT_RGB: [f32; 3] = [0.76, 0.68, 0.24];
     let style = GuiStyle {
         // The right column shows while no slide runs.
         buttons: if sliding {
@@ -692,6 +696,7 @@ pub fn choose_map_paint(
         rows_of: Some(&rows_of),
         text_of: Some(&text_of),
         hint_of: Some(&hint_of),
+        hint_rgb: Some(CHOOSE_MAP_SEARCH_HINT_RGB),
         edit_face_of: Some(&edit_face_of),
         edit_fill: (!backed).then_some(super::SHELL_MODAL_PANEL_RGB),
         empty_of: Some(&empty_of),
@@ -744,22 +749,33 @@ fn choose_map_rows(
     let name = |row: usize| -> Option<String> {
         if modes {
             let chosen = modal.mode_rows().get(row)?;
-            return Some(if chosen.id == crate::ui::skirmish_shell::ONLINE_MAPS_ROW {
-                tr("VERA:OnlineMaps")
-            } else if let Some(key) = chosen.online_category_label() {
-                format!("  {}", tr(key))
-            } else if chosen.id == crate::ui::skirmish_shell::RANDOM_MAPS_ROW {
-                tr("VERA:RandomMaps")
-            } else if chosen.id == crate::ui::skirmish_shell::FAVORITES_ROW {
-                tr("VERA:Favorites")
-            } else {
-                let mode = chosen.resolve(maps.modes())?;
-                strings.label(&mode.ui_name_key, &mode.ui_name_key)
-            });
+            return Some(
+                if chosen.id == crate::ui::skirmish_shell::map_browser::CHOICE {
+                    tr("VERA:CommandersChoice")
+                } else if chosen.id == crate::ui::skirmish_shell::map_browser::ALL {
+                    tr("VERA:BrowseAllMaps")
+                } else if chosen.id == crate::ui::skirmish_shell::ONLINE_MAPS_ROW {
+                    tr("VERA:OnlineMaps")
+                } else if let Some(key) = chosen.online_category_label() {
+                    format!("  {}", tr(key))
+                } else if chosen.id == crate::ui::skirmish_shell::RANDOM_MAPS_ROW {
+                    tr("VERA:RandomMaps")
+                } else if chosen.id == crate::ui::skirmish_shell::FAVORITES_ROW {
+                    tr("VERA:Favorites")
+                } else {
+                    let mode = chosen.resolve(maps.modes())?;
+                    strings.label(&mode.ui_name_key, &mode.ui_name_key)
+                },
+            );
         }
         // The Random Maps folder lists its saved seeds by description.
         if let Some(seed) = modal.saved_seed_at(row) {
-            return Some(seed.description.display_text());
+            let name = seed.description.display_text();
+            return Some(if seed.players > 0 {
+                format!("[{}] {name}", seed.players)
+            } else {
+                name
+            });
         }
         if let Some(labels) = &modal.row_labels {
             return labels.get(row).cloned();
@@ -768,14 +784,23 @@ fn choose_map_rows(
             .catalog()
             .records()
             .get(*modal.filtered_record_indices.get(row)?)?;
-        // Starred maps carry a star, except under Favorites, where every
-        // map is one.
-        Some(
-            match !modal.favorites_selected() && modal.is_favorite(record) {
-                true => format!("* {}", record.display_name),
-                false => record.display_name.clone(),
-            },
-        )
+        let star = if !modal.favorites_selected() && modal.is_favorite(record) {
+            "* "
+        } else {
+            ""
+        };
+        let available = if record.is_online() { "↓ " } else { "" };
+        let name = &record.display_name;
+        let has_count = name
+            .strip_prefix('[')
+            .and_then(|s| s.split_once(']'))
+            .is_some_and(|(n, _)| n.parse::<u16>().is_ok());
+        let prefix = if has_count || record.player_capacity <= 0 {
+            String::new()
+        } else {
+            format!("[{}] ", record.player_capacity)
+        };
+        Some(format!("{star}{available}{prefix}{name}"))
     };
     (0..count)
         .map(|row| {
@@ -796,6 +821,16 @@ fn choose_map_empty_text(
 ) -> Option<String> {
     if modal.map_row_count() > 0 {
         None
+    } else if modal.filters.active() || !modal.search.is_empty() {
+        Some(tr("VERA:OnlineMapsEmpty"))
+    } else if modal.selected_mode.id == crate::ui::skirmish_shell::map_browser::CHOICE {
+        Some(
+            if modal.preloads_online_maps() {
+                maps.library().empty_online_maps_text()
+            } else {
+                tr("VERA:OnlineMapsEmpty")
+            },
+        )
     } else if modal.random_maps_selected() && modal.search.is_empty() {
         Some(tr("VERA:NoRandomMaps"))
     } else if modal.online_maps_selected() {

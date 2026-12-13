@@ -22,7 +22,7 @@ Ersetze `<id>` durch die Missions-ID. Boolesche Schlüssel akzeptieren `Yes`, `N
 | `Map` | Relativer Pfad | Erforderlich | Die Raumprüfung und der Kartenlader öffnen die Datei im Serienordner. Beispiel `Map=maps/opening.map`. Die aufgelöste Datei muss im Serienordner liegen. |
 | `MapSha256` | 64 Hexziffern | — | Bei der Kartenprüfung vergleicht das Spiel die SHA-256 der Datei mit dem angegebenen Wert. Die Spieler vergleichen ihre Kartendateien auch ohne diesen Eintrag. |
 | `MinPlayers` | 1–128 | `1` | Vor dem Start müssen mindestens so viele Spieler verbunden sein. Benötigt eine Mission beide Rollen, setze `MinPlayers=2`. Zuschauer zählen nicht mit. |
-| `MaxPlayers` | 1–128 | Rollen- und Raumgrenze | Die Raumzulassung begrenzt die Spielerzahl. Der kleinste Wert aus diesem Eintrag, der Zahl der verfügbaren Rollen (ohne Rollen: eine) und der Raumkapazität gilt. Für zwei Plätze `MaxPlayers=2` verwenden. |
+| `MaxPlayers` | 1–128 | Raumkapazität | Begrenzt die Spielerzahl auch bei einer gemeinsamen Fraktion. `MaxPlayers=2` lässt bis zu zwei Spieler zu. Die Raumgrenze gilt immer. |
 | `Title` | Text | `ID` | Missionsauswahl und Ergebnisdialog zeigen diesen Namen. Beispiel `Title=Durchbruch`. |
 | `Title.<locale>` | Text | `Title` | Missionsauswahl und Ergebnisdialog wählen diese Übersetzung für die aktive Sprache. Beispiel `Title.de=Durchbruch`. Die Rückfallregeln entsprechen `[Campaign] Title.<locale>`. |
 
@@ -30,7 +30,7 @@ Ersetze `<id>` durch die Missions-ID. Boolesche Schlüssel akzeptieren `Yes`, `N
 
 | Schlüssel | Werte | Standard | Zeitpunkt und Wirkung |
 | --- | --- | --- | --- |
-| `RoleId=HouseId` | Fraktions-ID der Karte | `[Basic] Player` für eine Person | Beim Start verbindet das Spiel jede Rolle mit einer Fraktion aus `[Houses]`. `Lead=Americans` und `Support=Americans` teilen dieselbe Hauptfraktion. Jede Rolle gehört einem Spieler. |
+| `RoleId=HouseId` | Fraktions-ID der Karte | `[Basic] Player` für alle Spieler | Mehrere Spieler können sich eine Rolle samt Berechtigungen teilen. Verschiedene Rollen wie `Lead=Americans` und `Support=Americans` können dieselbe Fraktion steuern und eigene Berechtigungen behalten. |
 
 ## `[Grants <id>]`
 

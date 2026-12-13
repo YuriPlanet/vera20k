@@ -4,7 +4,6 @@
 use super::{FrameEffects, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::aircraft::enter_mission::{self, EnterHost, EnterNav};
 use crate::sim::components::{DriveCoord, NavTargetRef};
@@ -66,7 +65,17 @@ impl WorldEnter<'_> {
 
 impl EnterHost for WorldEnter<'_> {
     fn height(&mut self) -> i32 {
-        air_movement::current_fly_height(self.entity(), self.sim.map.resolved_terrain.as_ref())
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("aircraft dispatch");
+        air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            self.sim.map.resolved_terrain.as_ref(),
+        )
     }
 
     fn airport_bound(&mut self) -> bool {
@@ -185,14 +194,23 @@ impl EnterHost for WorldEnter<'_> {
 
     /// Mission+0xBC as `Mission_Enter @ 0x00419C80` reads it (`0x00419DA9`).
     fn state(&mut self) -> u32 {
-        self.entity().mission.handler_state()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .unwrap()
+            .handler_state()
     }
 
     /// Mission+0xBC, Mission_Enter's own stores (`0x00419DC3`, `0x00419E4C`,
     /// `0x00419EF0`).
     fn set_state(&mut self, state: u32) {
-        let entity = self.sim.substrate.entities.get_mut(self.id).unwrap();
-        entity.mission.set_handler_state(state);
+        self.sim
+            .substrate
+            .entities
+            .mission_mut(self.id)
+            .unwrap()
+            .set_handler_state(state);
     }
 
     /// `+0x6D4`, `Mission_Enter @ 0x00419C80`'s stores (`0x00419DCD..0x00419FFD`).
@@ -215,7 +233,13 @@ impl EnterHost for WorldEnter<'_> {
 
     /// `Mission_Enter @ 0x00419C80`'s `+0xB4 == -1` test (`0x00419E58`).
     fn nothing_queued(&mut self) -> bool {
-        self.entity().mission.queued() == MissionId::NONE
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .unwrap()
+            .queued()
+            == MissionId::NONE
     }
 
     fn clear_destination(&mut self) {
@@ -254,7 +278,13 @@ impl EnterHost for WorldEnter<'_> {
             ),
         }
         .expect("a live NavCom has a coordinate");
-        let here = ground_pose::object_location(self.entity(), terrain);
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("aircraft dispatch");
+        let here = ground_pose::object_location(entity, status.on_bridge(), terrain);
         let step = |to: i32, from: i32| {
             to.wrapping_sub(from)
                 .clamp(-DOCK_STEP_LEPTONS, DOCK_STEP_LEPTONS)
@@ -400,23 +430,9 @@ impl EnterHost for WorldEnter<'_> {
                 Some(self.rules.overlay_registry()),
             );
         } else {
-            let airfield = aircraft_nearest_friendly_airfield_cell(
-                self.sim.playfield_bounds(),
-                self.sim.playfield_size_height(),
-                &self.sim.substrate.occupancy,
-                &self.sim.substrate.raw_cell_occupation,
-                &self.sim.substrate.entities,
-                &self.sim.interner,
-                &self.sim.terrain_objects,
-                &self.sim.houses,
-                self.sim.map.zone_grid.as_ref(),
-                self.sim.map.path_grid.as_deref(),
-                self.sim.map.resolved_terrain.as_ref(),
-                self.sim.map.overlay_grid.as_ref(),
-                self.sim.session.binary_frame(),
-                self.id,
-                self.rules,
-            );
+            let airfield = self
+                .sim
+                .aircraft_nearest_friendly_airfield_cell(self.id, self.rules);
             self.sim.assign_aircraft_destination(
                 self.id,
                 Some(airfield),

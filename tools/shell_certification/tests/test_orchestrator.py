@@ -20,7 +20,7 @@ from tools.shell_certification.orchestrator import (
 
 
 def _write_config(directory: Path, content: bytes = b"[video]\n") -> Path:
-    path = directory / "config.toml"
+    path = directory / "VERA.INI"
     path.write_bytes(content)
     return path
 
@@ -77,7 +77,7 @@ class OrchestratorTests(unittest.TestCase):
             root = Path(temporary)
             executable = root / "vera20k.exe"
             executable.write_bytes(b"fixture executable")
-            with self.assertRaisesRegex(ValidationError, "config.toml"):
+            with self.assertRaisesRegex(ValidationError, "VERA.INI"):
                 capture_and_compare(
                     executable,
                     root / "guard.json",
@@ -231,7 +231,7 @@ class OrchestratorTests(unittest.TestCase):
             )
             self.assertTrue(
                 any(
-                    "config.toml changed" in error
+                    "VERA.INI changed" in error
                     for error in run_report["errors"]
                 )
             )

@@ -219,12 +219,15 @@ fn unit_and_infantry_shadow_query_live_ground_and_bridge_height() {
             (832, true, true),
         ] {
             entity.position.set_exact_z_leptons_for_test(Some(z));
-            entity.set_on_bridge(bridge);
+            let mut status = crate::sim::entity_store::HotStatus::default();
+            status.set_on_bridge_for_test(bridge);
             assert_eq!(
                 embedded_shp_shadow_admitted(
                     None,
-                    &ObjectRecord::of_test_in(
+                    &ObjectRecord::of_test_in_with_hot(
                         &entity,
+                        crate::sim::movement::FacingClass::default(),
+                        status,
                         Some(&terrain),
                         crate::rules::ruleset::RuleSet::empty_for_test()
                     ),

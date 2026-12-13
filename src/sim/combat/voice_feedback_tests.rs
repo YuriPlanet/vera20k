@@ -114,7 +114,7 @@ fn stock_e1_feedback_matches_whole_native_receiver_before_audio_service() {
                 );
             }
             assert_eq!(
-                i64::from(sim.entities().get(target).unwrap().health.current()),
+                i64::from(sim.entities().health(target).unwrap().current()),
                 hit["health_before"],
                 "{phase}: no authored HP or per-hit reseed"
             );
@@ -140,9 +140,9 @@ fn stock_e1_feedback_matches_whole_native_receiver_before_audio_service() {
                 result.despawned_ids.is_empty(),
                 "{phase}: surviving receiver"
             );
-            let actor = sim.entities().get(target).unwrap();
+            let (actor, actor_core) = sim.entities().get_with_core(target).unwrap();
             assert_eq!(
-                i64::from(actor.health.current()),
+                i64::from(actor_core.health().current()),
                 hit["health_after"],
                 "{phase}: HP"
             );
@@ -273,10 +273,6 @@ fn damage_feedback_matches_original_draws_house_admission_coordinates_and_contin
         );
         let mut target = GameEntity::test_default(1, "E1", "FeedbackHouse", 13, 14);
         target.set_category_for_test(EntityCategory::Infantry);
-        target.health.set_for_test(100);
-        target.lifecycle.set_in_limbo_for_test(false);
-        target.lifecycle.set_cell_marked_for_test(true);
-        target.set_in_playfield(true);
         let coordinate = &input["coordinate"];
         target.position.put_location(DriveCoord {
             x: coordinate[0].as_i64().unwrap() as i32,
@@ -303,6 +299,14 @@ fn damage_feedback_matches_original_draws_house_admission_coordinates_and_contin
             },
         ));
         sim.substrate.entities.insert(target);
+        {
+            let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+            hot.health_mut().set_for_test(100);
+            let status = hot.status_mut();
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status.set_in_playfield_for_test(true);
+        }
         let warhead = sim.interner.intern("FeedbackWH");
         sim.main_rng = SimRng::from_native_state_hex_for_test(boundary(row, "before", "main"));
         sim.scenario_rng =
@@ -331,7 +335,7 @@ fn damage_feedback_matches_original_draws_house_admission_coordinates_and_contin
             "{label}: surviving result fixture"
         );
         assert_eq!(
-            sim.entities().get(1).unwrap().health.current(),
+            sim.entities().health(1).unwrap().current(),
             40,
             "{label}: health-result admission"
         );

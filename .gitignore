@@ -6,8 +6,19 @@
 **/*.py[co]
 **/graphify-out/
 
+# Keep the former machine-local file ignored after migration.
 config.toml
+config.toml.launcher-bak
 /VERA.INI
+/Account.json
+/.game-options.lock
+/Maps/
+/Mods/
+/Bots/
+/MapPreviews/
+/wasm-storage/
+/wolinfoMD.ini
+/coopsave.ini
 /VERARULES.INI
 
 .vscode/
@@ -28,6 +39,8 @@ Thumbs.db
 !/src/i18n/vera20k.*.subtitles.txt
 !.github/release/macos/requirements.txt
 !.github/release/icon.png
+!.github/release/logo.png
+!.github/release/macos/kirov.png
 !/src/app/vera_icon.png
 !/src/app/title_bar_logo*.png
 *.tmp

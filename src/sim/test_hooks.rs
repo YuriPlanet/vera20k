@@ -39,10 +39,12 @@ pub fn firing_occupant_id_for_test(entity: &GameEntity, obj: &ObjectType) -> Opt
 /// [`crate::sim::combat::build_attacker_snapshot`].
 pub fn build_attacker_snapshot_for_test(
     entity: &GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
+    mission: crate::sim::mission::MissionCom,
     target: TargetKind,
     garrison: Option<GarrisonSnapshot>,
 ) -> AttackerSnapshot {
-    crate::sim::combat::build_attacker_snapshot(entity, target, garrison)
+    crate::sim::combat::build_attacker_snapshot(entity, body_facing, mission, target, garrison)
 }
 
 /// [`crate::sim::movement::ground_pose::ground_surface_z_at`].
@@ -78,6 +80,8 @@ pub fn assign_target_stored_for_test(
 /// [`crate::sim::mission::concrete_effects::represented_assign_target_admitted`].
 pub fn represented_assign_target_admitted_for_test(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    attack_target: &mut crate::sim::combat::TarCom,
     passive_scan: &mut crate::sim::world::PassiveScan,
     requested: Option<TargetKind>,
     stored: Option<TargetKind>,
@@ -86,6 +90,8 @@ pub fn represented_assign_target_admitted_for_test(
 ) -> bool {
     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
         entity,
+        mission,
+        attack_target,
         passive_scan,
         requested,
         stored,
@@ -127,17 +133,19 @@ pub fn try_fire_for_test(
 /// [`crate::sim::mission::authority::queue_entity_mission_deferred`].
 pub fn queue_entity_mission_deferred_for_test(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: &mut crate::sim::mission::MissionCom,
     requested: MissionId,
 ) -> bool {
-    crate::sim::mission::authority::queue_entity_mission_deferred(entity, requested)
+    crate::sim::mission::authority::queue_entity_mission_deferred(entity, mission, requested)
 }
 
 /// [`crate::sim::mission::authority::commence_entity_mission`].
 pub fn commence_entity_mission_for_test(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: &mut crate::sim::mission::MissionCom,
     now: u32,
 ) -> bool {
-    crate::sim::mission::authority::commence_entity_mission(entity, now)
+    crate::sim::mission::authority::commence_entity_mission(entity, mission, now)
 }
 
 /// [`crate::sim::tiberium::test_support::overlay_registry_with_land`].

@@ -161,7 +161,7 @@ fn retail_map_script_unpanics_then_releases_the_surviving_gi() {
         return;
     };
     assert!(!rules.object("E1").unwrap().fearless);
-    let health = sim.entities().get(actor).unwrap().health.current();
+    let health = sim.entities().health(actor).unwrap().current();
 
     tick(&mut sim, &rules);
     let infantry = sim
@@ -216,13 +216,14 @@ fn retail_map_script_unpanics_then_releases_the_surviving_gi() {
     assert!(sim.team_script_vm().vm().team_for_member(actor).is_none());
     for _ in 0..8 {
         tick(&mut sim, &rules);
-        let entity = sim
+        let (entity, core) = sim
             .entities()
-            .get(actor)
+            .get_with_core(actor)
             .expect("Team release does not UnInit the GI");
-        assert!(entity.lifecycle.object_alive());
-        assert!(!entity.lifecycle.in_limbo());
-        assert_eq!(entity.health.current(), health);
+        let status = core.status();
+        assert!(status.is_object_alive());
+        assert!(!status.in_limbo());
+        assert_eq!(core.health().current(), health);
         assert_eq!(entity.infantry_for_test().unwrap().fear_level(), 0);
     }
     sim.occupancy()

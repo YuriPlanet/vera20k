@@ -19,6 +19,7 @@
 //! slots; a Building holds TechnoClass's stubs (`0x0070F000..0x0070F110`),
 //! which store nothing.
 
+use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -112,6 +113,17 @@ impl MegaMission {
         self.destination
     }
 
+    /// The MegaDestination while this is an attack-move mission.
+    pub(crate) fn attack_move_destination(&self) -> Option<TargetKind> {
+        self.attack_move.then_some(self.destination).flatten()
+    }
+
+    /// HaveAttackMoveTarget = 0, as Phobos `0x418CD1` writes after resuming
+    /// the attack-move destination.
+    pub(crate) fn clear_attack_move_target(&mut self) {
+        self.have_attack_move_target = false;
+    }
+
     /// Whether the MegaTarget is this object.
     pub(crate) fn targets(&self, id: u64) -> bool {
         self.target == Some(TargetKind::Entity(id))
@@ -177,7 +189,11 @@ pub fn techno_can_attack_move(
     entities
         .get(id)
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-        .is_some_and(|object| object.can_attack_move())
+        .is_some_and(|object| {
+            object.can_attack_move()
+                || (object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                    && object.extended_aircraft_missions(rules.general.extended_aircraft_missions))
+        })
 }
 
 /// `Assign_Target_Command` (vt+0x4A4), which the MEGAMISSION event asks
@@ -369,7 +385,7 @@ pub(crate) fn foot_refresh_mega_mission(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((entity, mission)) = substrate.entities.get_mut_with_mission(id) else {
         return false;
     };
     if !entity.seldom.mega_mission.attack_move {
@@ -377,7 +393,7 @@ pub(crate) fn foot_refresh_mega_mission(
     }
     if entity.seldom.mega_mission.have_attack_move_target {
         entity.seldom.mega_mission.have_attack_move_target = false;
-    } else if entity.mission.effective().known() != Some(MissionType::Guard) {
+    } else if mission.effective().known() != Some(MissionType::Guard) {
         substrate.foot_clear_all_tarcom(id);
         return false;
     }
@@ -442,9 +458,13 @@ impl Simulation {
         // write goes through the class setter, which raises it.
         if drop_tarcom {
             let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
-            let entity = self.substrate.entities.get_mut(id).unwrap();
+            let (entity, attack_target) = self
+                .substrate
+                .entities
+                .get_mut_with_attack_target(id)
+                .unwrap();
             let note = entity.note_names();
-            entity.attack_target.set(None, note);
+            attack_target.set(None, note);
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
                 &self.substrate.entities,
@@ -465,11 +485,12 @@ impl Simulation {
         if !found {
             let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
             if let Some(target) = fallback
-                && let Some(entity) = self.substrate.entities.get_mut(id)
+                && let Some((entity, attack_target)) =
+                    self.substrate.entities.get_mut_with_attack_target(id)
             {
                 // `0x004DF4A5`.
                 let note = entity.note_names();
-                entity.attack_target.set(target, note);
+                attack_target.set(target, note);
             }
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
@@ -522,7 +543,15 @@ pub(crate) fn foot_arrival_step(
 ) -> Option<ArrivalStep> {
     let entity = entities.get(id)?;
     let mega = entity.seldom.mega_mission;
-    let tarcom = entity.attack_target.target();
+    // Phobos `0x4DF3BA` / `0x4DF42A`: an extended mission aircraft holds its
+    // target at Arrival_Target_Handler without an auxiliary-range scan.
+    let extended_aircraft = entity.category() == EntityCategory::Aircraft
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| {
+                object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+            });
+    let tarcom = entities.attack_target_of(id);
     let in_reach = |target| {
         foot_in_auxiliary_search_range(
             occupancy,
@@ -546,7 +575,7 @@ pub(crate) fn foot_arrival_step(
         )
     };
     Some(if mega.destination.is_some() {
-        if mega.have_attack_move_target && in_reach(tarcom) {
+        if extended_aircraft || mega.have_attack_move_target && in_reach(tarcom) {
             ArrivalStep::Hold
         } else {
             // `0x004DF3D3`.
@@ -555,7 +584,8 @@ pub(crate) fn foot_arrival_step(
                 fallback: None,
             }
         }
-    } else if mega.target.is_some() && in_reach(mega.target)
+    } else if extended_aircraft
+        || mega.target.is_some() && in_reach(mega.target)
         || mega.have_attack_move_target && in_reach(tarcom)
     {
         ArrivalStep::Hold

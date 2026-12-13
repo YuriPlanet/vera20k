@@ -157,8 +157,14 @@ pub fn play_ui_sounds(
     };
     for sound in sounds.0 {
         let Some(sound_id) = sound.sound_name(rules) else {
+            if matches!(sound, UiSound::PlayerJoined) {
+                log::info!("room join cue: [AudioVisual] PlayerJoined is unset");
+            }
             continue;
         };
+        if matches!(sound, UiSound::PlayerJoined | UiSound::PlayerLeft) {
+            log::info!("room cue {sound:?}: playing {sound_id}");
+        }
         match sound {
             UiSound::GenericBeep(volume) => {
                 sfx.play_sound_with_volume(sound_id, volume, catalog.sounds());

@@ -5,7 +5,7 @@ directories (docs/en/spawn.md). Nothing here is used by ordinary play.
 
 * `spawn-e2e.mjs direct` writes `OUT/p0`, `OUT/p1`: `spawn.ini` (ports 1300,
   1301 on 127.0.0.1), the map as `spawnmap.ini` (default `tests/maps/match.map`)
-  and a `config.toml` whose `ra2_dir` is the retail directory you pass and
+  and a `VERA.INI` whose `[Paths] GameDir` is the retail directory you pass and
   whose settings stay in that player directory. Machine paths never enter the
   repository.
 * `spawn-e2e.mjs relay` writes the same with a `[Relay]` section and then
@@ -92,6 +92,10 @@ by every `-SPAWN` launch, one human against computer houses included
 * `VERA20K_SPAWN_LEAVE_AT_FRAME=N` presses Leave once the match has reached
   simulation frame N, then Continue on the score page, so the game ends by
   itself after a set stretch of the match.
+* `VERA20K_SPAWN_CAMERA_CELL=X,Y` centers the opening view of a measured
+  match on that map cell. It requires `VERA20K_SPAWN_FRAME_COST` and keeps
+  the normal zoom, fog of war and player seat. An invalid cell leaves the
+  opening camera unchanged.
 * `VERA20K_SPAWN_FRAME_COST=N` counts, from simulation frame N on, what the
   match costs the game's main thread, in that thread's own CPU time, so a wait
   for the display or for a tick on the simulation thread costs nothing.
@@ -168,8 +172,8 @@ launch takes a stock row, and a one-human launch any row of the `MPModesMD.ini` 
 game loaded, or row 1 when the id has none, so a
 mod's own modes start too. The digest covers that row's
 INI, so another mode takes its digest from the report's `game_modes`, which lists
-the stock rows. A mod chosen in `config.toml`
-(`[paths] mod`, [modding guide](../../docs/en/modding.md)) is read by the probe as by
+the stock rows. A mod chosen in `VERA.INI`
+(`[Paths] Mod`, [modding guide](../../docs/en/modding.md)) is read by the probe as by
 the launch, so its rules and its other files are in the digest; `--mod <folder>` and
 `--no-mod` choose for both. A launch whose mod cannot be used fails, with the reason in its result.
 Cooperative plays one mission: the launcher

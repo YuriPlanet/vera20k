@@ -46,16 +46,32 @@ fn native_health_term_spills_and_retaliation_predicates_preserve_nonfinite_value
     }
     let comparisons = corpus["retaliation_comparisons"].as_array().unwrap();
     assert_eq!(comparisons.len(), 49);
+    let mut equal = 0;
     for row in comparisons {
+        let (current, attacker) = (
+            ScoreX87::load_f64(bits(row, "current_bits")),
+            ScoreX87::load_f64(bits(row, "attacker_bits")),
+        );
+        let refuse = row["refuse"].as_bool().unwrap();
         assert_eq!(
-            super::super::combat_targeting::retaliation_score_refuses(
-                ScoreX87::load_f64(bits(row, "current_bits")),
-                ScoreX87::load_f64(bits(row, "attacker_bits"))
-            ),
-            row["refuse"].as_bool().unwrap(),
+            super::super::combat_targeting::retaliation_score_refuses(current, attacker, false),
+            refuse,
+            "{row}"
+        );
+        // Fix Original Gameplay Bugs refuses an equal score too and changes
+        // nothing else.
+        let is_equal = ScoreX87::compare(
+            attacker,
+            ScoreX87::load_f64(ScoreX87::store_f64_masked_chop(current)),
+        ) == MaskedX87Ordering::Equal;
+        equal += usize::from(is_equal);
+        assert_eq!(
+            super::super::combat_targeting::retaliation_score_refuses(current, attacker, true),
+            refuse || is_equal,
             "{row}"
         );
     }
+    assert!(equal > 0, "the corpus compares equal scores");
 }
 
 #[test]
@@ -81,10 +97,11 @@ fn actual_scorer_consumes_live_signed_strength_and_masked_zero_division() {
         entities.insert(scorer);
         let mut candidate = GameEntity::test_default(2, "CANDIDATE", "Soviet", 2, 2);
         candidate.set_type_ref_for_test(interner.intern("CANDIDATE"));
-        candidate
-            .health
-            .set_for_test(row["current"].as_i64().unwrap() as i32);
         entities.insert(candidate);
+        entities
+            .health_mut_for_test(2)
+            .unwrap()
+            .set_for_test(row["current"].as_i64().unwrap() as i32);
         let result = calculate_threat_score(
             &entities,
             1,

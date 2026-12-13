@@ -50,7 +50,7 @@ pub(super) fn spawn_rule_backed_unit(
     let type_ref = interner.intern(type_id);
     let obj = rules.object(type_id).expect("object type");
     let health = obj.strength;
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         sid,
         20,
         20,
@@ -68,9 +68,13 @@ pub(super) fn spawn_rule_backed_unit(
     // A directly-inserted GameEntity keeps the constructed `in_limbo`
     // byte; production spawns clear it through Reveal. Order admission
     // reads that byte, so the fixture must model a revealed object.
-    entity.lifecycle.set_in_limbo_for_test(false);
     let id = entity.stable_id();
-    entities.insert(entity);
+    entities.insert_pair((entity, hot));
+    entities
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     let facts = entities.mover_facts_mut_for_test(id).unwrap();
     facts.set_regular_crusher_for_test(obj.crusher);
     facts.set_drive_accelerates_for_test(obj.accelerates);
@@ -95,18 +99,33 @@ fn npatch_hides_a_spawned_aircraft_from_selection() {
     let mut spawned = GameEntity::test_default(101, "HORNET", "Test", 20, 5);
     spawned.set_type_ref_for_test(hornet);
     spawned.set_category_for_test(EntityCategory::Aircraft);
-    spawned.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(spawned);
+    sim.substrate
+        .entities
+        .status_mut_for_test(101)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     let mut ordinary = GameEntity::test_default(102, "NORMAL", "Test", 20, 5);
     ordinary.set_type_ref_for_test(normal);
     ordinary.set_category_for_test(EntityCategory::Aircraft);
-    ordinary.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(ordinary);
+    sim.substrate
+        .entities
+        .status_mut_for_test(102)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     let mut spawned_vehicle = GameEntity::test_default(103, "HORNET", "Test", 20, 5);
     spawned_vehicle.set_type_ref_for_test(hornet);
     spawned_vehicle.set_category_for_test(EntityCategory::Unit);
-    spawned_vehicle.lifecycle.set_in_limbo_for_test(false);
     sim.substrate.entities.insert(spawned_vehicle);
+    sim.substrate
+        .entities
+        .status_mut_for_test(103)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 
     let selectable = |rules: &RuleSet, stable_id| {
         object_is_selectable(
@@ -219,26 +238,26 @@ fn stop_admits_a_live_actor_at_zero_strength() {
             40,
         ),
     );
-    let miner = sim.substrate.entities.get_mut(42).unwrap();
-    miner.health = crate::sim::combat::Health::new(0);
+    *sim.substrate.entities.health_mut_for_test(42).unwrap() =
+        crate::sim::combat::Health::new(0);
     sim.substrate
         .mission_assign_exact(42, MissionId::from_known(MissionType::Harvest), 0)
         .expect("miner");
     assert!(sim.apply_command("Americans", &Command::Stop { entity_id: 42 }, Some(&rules)));
-    let mission = sim.substrate.entities.get(42).unwrap().mission.current();
+    let mission = sim.substrate.entities.mission(42).unwrap().current();
     assert_eq!(mission, MissionId::from_known(MissionType::Guard));
 
     sim.substrate
         .entities
-        .get_mut(42)
+        .status_mut_for_test(42)
         .unwrap()
-        .death
+        .death_mut_for_test()
         .set_dying_for_test(true);
     sim.substrate
         .mission_assign_exact(42, MissionId::from_known(MissionType::Harvest), 0)
         .expect("miner");
     assert!(!sim.apply_command("Americans", &Command::Stop { entity_id: 42 }, Some(&rules)));
-    let mission = sim.substrate.entities.get(42).unwrap().mission.current();
+    let mission = sim.substrate.entities.mission(42).unwrap().current();
     assert_eq!(mission, MissionId::from_known(MissionType::Harvest));
 }
 
@@ -512,9 +531,8 @@ fn fix_original_bugs_refuses_an_archive_to_an_object_being_sold() {
         }
         sim.substrate
             .entities
-            .get_mut(42)
+            .mission_mut_for_test(42)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Selling), 0);
         sim.apply_command(
             "Americans",
@@ -530,4 +548,62 @@ fn fix_original_bugs_refuses_an_archive_to_an_object_being_sold() {
             "fix={fix}"
         );
     }
+}
+
+/// Phobos's Stop exception (hook `0x4C75DA`) as [`aircraft_holds_its_pad`]
+/// reads it: an Aircraft that is not spawned, on Sleep, Guard or Enter (so
+/// also one still coming down onto its pad), whose dock is its first radio
+/// contact. A dock it is no longer linked to, another first contact or any
+/// other mission lets Stop's BREAK through.
+#[test]
+fn aircraft_holds_its_pad_on_sleep_guard_or_enter_linked_to_its_dock() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::mission::MissionType;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AircraftTypes]\n0=ORCA\n[BuildingTypes]\n0=GAAIRC\n\
+         [ORCA]\nStrength=150\nAmmo=1\nLandable=yes\nAirportBound=yes\nDock=GAAIRC\n\
+         Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+         [GAAIRC]\nStrength=1000\nFoundation=2x2\nHelipad=yes\nUnitReload=yes\n",
+    ))
+    .expect("rules");
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, None, true, 0, 10));
+    let pad = sim
+        .spawn_object_at_height("GAAIRC", "Americans", 10, 10, 0, 0, &rules)
+        .expect("pad");
+    let orca = sim
+        .spawn_object_at_height("ORCA", "Americans", 24, 12, 0, 0, &rules)
+        .expect("aircraft");
+    let holds =
+        |sim: &mut Simulation, mission: MissionType, contact: Option<u64>, spawned: bool| {
+            let entity = sim.substrate.entities.get_mut(orca).unwrap();
+            let note = entity.note_names();
+            entity.ammo_mut().unwrap().set_dock(Some(pad), note);
+            entity.seldom.radio_contacts.clear_all();
+            if let Some(contact) = contact {
+                entity.seldom.radio_contacts.set_slot(0, contact);
+            }
+            entity
+                .seldom
+                .spawn_owner_id
+                .set_for_test(spawned.then_some(pad));
+            sim.substrate
+                .entities
+                .mission_mut_for_test(orca)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(mission), 0);
+            let (entity, hot) = sim.substrate.entities.get_with_hot(orca).unwrap();
+            aircraft_holds_its_pad(entity, hot.mission())
+        };
+    for mission in [MissionType::Sleep, MissionType::Guard, MissionType::Enter] {
+        assert!(holds(&mut sim, mission, Some(pad), false), "{mission:?}");
+    }
+    assert!(!holds(&mut sim, MissionType::Move, Some(pad), false));
+    assert!(!holds(&mut sim, MissionType::Enter, None, false));
+    assert!(!holds(&mut sim, MissionType::Enter, Some(u64::MAX), false));
+    assert!(!holds(&mut sim, MissionType::Enter, Some(pad), true));
+    let (building, hot) = sim.substrate.entities.get_with_hot(pad).unwrap();
+    assert!(!aircraft_holds_its_pad(building, hot.mission()));
 }

@@ -633,8 +633,8 @@ pub(crate) fn remove_building_sensor_before_limbo(
         return;
     }
     let Some((owner, center, cloak_radius, detect_radius)) =
-        entities.get(stable_id).and_then(|entity| {
-            if entity.category() != EntityCategory::Structure || entity.lifecycle.in_limbo() {
+        entities.get_with_status(stable_id).and_then(|(entity, status)| {
+            if entity.category() != EntityCategory::Structure || status.in_limbo() {
                 return None;
             }
             let object = interner.object_type(entity.type_ref(), rules)?;
@@ -727,10 +727,10 @@ pub(crate) fn ares_sensor_array_activate(
     {
         return;
     }
-    let Some(entity) = entities.get_mut(stable_id) else {
+    let Some((entity, status)) = entities.get_mut_with_status(stable_id) else {
         return;
     };
-    if entity.deactivated.is_offline() {
+    if status.is_offline() {
         return;
     }
     if !entity.seldom.ares.sensor_array_counter.activate() {
@@ -834,7 +834,7 @@ pub(crate) fn update_ares_sensor_array(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
-    let Some(entity) = entities.get(stable_id) else {
+    let Some((entity, status)) = entities.get_with_status(stable_id) else {
         return;
     };
     if entity.category() != EntityCategory::Structure
@@ -845,7 +845,7 @@ pub(crate) fn update_ares_sensor_array(
         return;
     }
     let was_active = entity.seldom.ares.sensor_array_counter.is_active();
-    let active = !entity.deactivated.is_offline()
+    let active = !status.is_offline()
         && building_operational_state(
             &*entities,
             interner,
@@ -998,8 +998,8 @@ pub(crate) fn refresh_airborne_sensor_at_cell_change(
     registry: Option<&OverlayTypeRegistry>,
 ) {
     if !entities
-        .get(stable_id)
-        .is_some_and(|entity| !entity.lifecycle.in_limbo() && is_jumpjet_unit(entity))
+        .get_with_status(stable_id)
+        .is_some_and(|(entity, status)| !status.in_limbo() && is_jumpjet_unit(entity))
     {
         return;
     }
@@ -1634,10 +1634,10 @@ mod tests {
         // ReadScenario/FullInit keep A8E7AC nonzero through authored
         // readers, so Object5F4F1B skips the ordinary class gate. The
         // successful Techno6F6CFE tail still establishes mode-one membership.
-        let authored_outside = sim.substrate.entities.get(2).unwrap();
+        let authored_outside = sim.substrate.entities.status(2).unwrap();
         assert!(!authored_outside.in_playfield());
-        assert!(!authored_outside.lifecycle.in_limbo());
-        assert!(authored_outside.lifecycle.cell_marked());
+        assert!(!authored_outside.in_limbo());
+        assert!(authored_outside.cell_marked());
 
         let inside = sim
             .spawn_object_at_height("SUB", "Soviet", inside.0, inside.1, 0, 0, &rules)
@@ -1659,9 +1659,9 @@ mod tests {
         // the authored one. This map-less fixture skips class admission; with
         // terrain, a Unit whose +3D5 is clear also passes its Can_Enter_Cell
         // boundary test (`0x0073F37B`).
-        let outside = sim.substrate.entities.get(outside.unwrap()).unwrap();
+        let outside = sim.substrate.entities.status(outside.unwrap()).unwrap();
         assert!(!outside.in_playfield());
-        assert!(outside.lifecycle.cell_marked());
+        assert!(outside.cell_marked());
     }
 
     /// NPATCH #2972: a player-built NAPSIS stamps its SensorsSight and

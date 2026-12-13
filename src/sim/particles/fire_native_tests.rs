@@ -124,8 +124,10 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
                     rules,
                 )
                 .unwrap();
+            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
             let location = crate::sim::movement::ground_pose::object_location(
-                sim.substrate.entities.get(id).unwrap(),
+                entity,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!([location.x, location.y, location.z], at.to_array());
@@ -135,12 +137,18 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
         let mut names = HashMap::from([(owner, "owner")]);
         for object in case["objects"].as_array().unwrap() {
             let id = place(&mut sim, &object["location"]);
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (_, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(id)
+                .unwrap();
             if let Some(strength) = object.get("strength") {
-                entity.health.set_for_test(int(strength));
+                hot.health_mut().set_for_test(int(strength));
             }
             if object.get("alive") == Some(&json!(false)) {
-                entity.lifecycle.set_object_alive_for_test(false);
+                hot.status_mut()
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(false);
             }
             names.insert(id, object["name"].as_str().unwrap());
         }

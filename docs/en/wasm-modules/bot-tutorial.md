@@ -43,8 +43,10 @@ computer seat, and it plays that seat's house as a player would.
   turns the game's own AI off for that house.
 - **What it does.** It reads the game and gives its house orders: build this, place it
   there, move these units, attack that.
-- **What it cannot do.** It cannot change the game directly (no damage, no money, no
-  creating units) and cannot touch any other house. Two bots fight with the same rules.
+- **What it cannot do.** It cannot change the game directly (no damage, no creating
+  units) and cannot touch any other house. It may only help its own house: give it money,
+  finish its builds at once and skip its prerequisites (section 14). Two bots fight with
+  the same rules.
 - **Bots against each other.** Each computer seat can hold a different bot. With the
   player watching (Observer), bots written by different people play each other.
 - **The same on every machine.** Online, every player runs the same bot bytes in step:
@@ -405,9 +407,12 @@ from 0).
 with a small `Line` helper instead of `format!`.
 
 When a bot traps or runs out of budget, it stops on every machine at the same frame.
-Everyone is told which bot stopped, on which seat, and why. Its house keeps all four
-domains and stands idle. Its units still defend themselves, but the game's AI does not
-take over, so the result counts against the bot.
+Everyone is told which bot stopped, on which seat, and why. The game's AI then takes
+over its house, with the base, units and money the bot left, and plays it to the end of
+the match, so a match between bots always finishes. What the bot had queued is cancelled
+and refunded. The house stays the bot's seat: no
+other module can claim it. A tournament that counts a stop as a loss reads it from that
+notice.
 
 ## 13. Test it: headless and from `spawn.ini`
 
@@ -455,8 +460,9 @@ These return `Refused` for a bot:
 | Call | Refused |
 | --- | --- |
 | `order` | Any house but its own |
-| `set` | Every property except `ControlDomains` on its own house, `Mission` on its own units and `Enabled` on its own triggers |
-| `action`, `modify`, `unmodify`, `var_set`, `rules_set`, `send_notify` | Always |
+| `set` | Every property except `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own units and `Enabled` on its own triggers |
+| `action` | Every action except `AddMoney` on its own house |
+| `modify`, `unmodify`, `var_set`, `rules_set`, `send_notify` | Always |
 | `trigger_create` | A trigger with an action other than `Module`, or with a decision |
 | `trigger_remove`, `trigger_bind`, `trigger_unbind` | Another module's trigger |
 | `ini_register` | Always |
@@ -464,6 +470,15 @@ These return `Refused` for a bot:
 A bot that exports `on_rules` or declares variables (`vera.vars`) is not seated, and the
 match does not start. Every read is allowed. The full table is in the
 [Rust SDK reference](rust-sdk.md#bots).
+
+A bot may help its own house past what a player does, as the developer trainer helps a
+player: `Action::add_money(me, amount)` gives it credits (a negative amount takes them; the
+balance can go below zero),
+`set(me, Prop::InstantProduction, kinds)` finishes its builds of those factory kinds at
+once (each step still paid; bit 0 `Building` … bit 5 `Aircraft`) and
+`set(me, Prop::IgnorePrerequisites, 1)` lets it build what its tech would not allow yet.
+The game does not announce any of it, so agree on it before a match, as with the fair-play
+rules of section 10.
 
 ## 15. The complete code
 

@@ -42,7 +42,11 @@ fn extended_ifv_selects_weapon_model_and_normal_elite_muzzle() {
         (18, 18)
     );
     let world = crate::sim::world::Simulation::new();
-    let mut source = crate::sim::combat::fire_coord::FireSource::of_entity(&actor);
+    let mut source = crate::sim::combat::fire_coord::FireSource::of_entity(
+        &actor,
+        crate::sim::movement::FacingClass::default(),
+        None,
+    );
     for (rank, name, height) in [(0, "EXTENDED", 73), (200, "ELITE", 99)] {
         source.veterancy = rank;
         assert_eq!(

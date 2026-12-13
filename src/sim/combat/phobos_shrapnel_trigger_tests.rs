@@ -49,9 +49,8 @@ fn a_failing_trigger_target_skips_the_body_and_its_shake_draw() {
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(near)
+        .health_mut_for_test(near)
         .unwrap()
-        .health
         .set_for_test(250);
     let payload = ProjectilePayload::new(
         100,
@@ -75,7 +74,7 @@ fn a_failing_trigger_target_skips_the_body_and_its_shake_draw() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate.entities.get(near).unwrap().health.current(),
+        sim.substrate.entities.health(near).unwrap().current(),
         250,
         "the area damage is part of the skipped body"
     );
@@ -165,9 +164,8 @@ fn the_bullet_key_off_runs_the_body_and_its_shake_draw() {
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(near)
+        .health_mut_for_test(near)
         .unwrap()
-        .health
         .set_for_test(250);
     let payload = ProjectilePayload::new(
         100,
@@ -191,7 +189,7 @@ fn the_bullet_key_off_runs_the_body_and_its_shake_draw() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        sim.substrate.entities.get(near).unwrap().health.current() < 250,
+        sim.substrate.entities.health(near).unwrap().current() < 250,
         "the area damage runs when the key is off"
     );
     assert_ne!(sim.main_rng.native_state_hex(), main, "the shake draws run");

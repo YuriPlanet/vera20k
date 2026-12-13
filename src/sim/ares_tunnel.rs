@@ -290,13 +290,18 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(category) = self.substrate.entities.get_mut(foot).map(|entity| {
-            entity.set_archive_target(None);
-            entity.mission.clear_ai_counter();
-            entity.gattling.set_value(0);
-            entity.gattling.set_stage(0);
-            entity.category()
-        }) else {
+        let Some(category) = self
+            .substrate
+            .entities
+            .get_mut_with_mission(foot)
+            .map(|(entity, mission)| {
+                entity.set_archive_target(None);
+                mission.clear_ai_counter();
+                entity.gattling.set_value(0);
+                entity.gattling.set_stage(0);
+                entity.category()
+            })
+        else {
             return false;
         };
         if let Some(controller) = self
@@ -307,18 +312,23 @@ impl Simulation {
         {
             self.free_unit(controller, foot, rules, registry, effects);
         }
-        let sound = self.substrate.entities.get(building).and_then(|entity| {
-            let sound = self
-                .object_type(entity.type_ref(), rules)?
-                .enter_transport_sound
-                .as_deref()
-                .map(|name| rules.sound_name(name))?;
-            let coords = crate::sim::movement::ground_pose::object_get_coords(
-                entity,
-                self.map.resolved_terrain.as_ref(),
-            );
-            Some((sound, coords))
-        });
+        let sound = self
+            .substrate
+            .entities
+            .get_with_status(building)
+            .and_then(|(entity, status)| {
+                let sound = self
+                    .object_type(entity.type_ref(), rules)?
+                    .enter_transport_sound
+                    .as_deref()
+                    .map(|name| rules.sound_name(name))?;
+                let coords = crate::sim::movement::ground_pose::object_get_coords(
+                    entity,
+                    status.on_bridge(),
+                    self.map.resolved_terrain.as_ref(),
+                );
+                Some((sound, coords))
+            });
         if let Some((sound, coords)) = sound {
             self.sound_events.emit(SimSoundEvent::voc_at_world_coord(
                 sound,
@@ -333,8 +343,8 @@ impl Simulation {
         if self.techno_limbo_with_context(foot, context) != ConcealOutcome::Concealed {
             return false;
         }
-        if let Some(entity) = self.substrate.entities.get_mut(foot) {
-            entity.on_bridge.store(false);
+        if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(foot) {
+            status.on_bridge_mut().store(false);
             if category == EntityCategory::Unit {
                 // AbortMotion (vt+0x4C0).
                 entity.navigation.stop_moving();
@@ -368,11 +378,11 @@ fn ares_is_last_tunnel_entrance(
     };
     !buildings.iter().any(|&other| {
         other != building
-            && entities.get(other).is_some_and(|entity| {
-                entity.is_alive()
-                    && !entity.in_limbo()
+            && entities.get_with_hot(other).is_some_and(|(_, hot)| {
+                hot.is_alive()
+                    && !hot.status().in_limbo()
                     && !matches!(
-                        entity.mission.current().known(),
+                        hot.mission().current().known(),
                         Some(MissionType::Construction | MissionType::Selling)
                     )
             })
@@ -459,16 +469,18 @@ impl Simulation {
             return;
         };
         let now = self.session.binary_frame();
-        let Some((owner, cell, z, facing, on_bridge)) =
-            self.substrate.entities.get(building).map(|entity| {
+        let Some((owner, cell, z, facing, on_bridge)) = self
+            .substrate
+            .entities
+            .get_with_status(building)
+            .zip(self.substrate.entities.body_facing_dir(building, now))
+            .map(|((entity, status), facing)| {
                 (
                     entity.owner(),
                     (entity.position.rx(), entity.position.ry()),
                     entity.position.z(),
-                    crate::util::direction_tables::round_facing16_to_8(
-                        entity.body_facing_current(now),
-                    ),
-                    entity.on_bridge(),
+                    facing,
+                    status.on_bridge(),
                 )
             })
         else {
@@ -485,8 +497,8 @@ impl Simulation {
             return;
         }
         while let Some(&foot) = self.ares_tunnels.members(owner, tunnel).last() {
-            if let Some(entity) = self.substrate.entities.get_mut(foot) {
-                entity.on_bridge.store(on_bridge);
+            if let Some(status) = self.substrate.entities.status_mut(foot) {
+                status.on_bridge_mut().store(on_bridge);
             }
             let position = crate::sim::passenger::exit_cell_position(
                 &self.substrate.entities,

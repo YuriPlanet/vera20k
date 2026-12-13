@@ -126,10 +126,7 @@ fn list_fixture() -> (RuleSet, EntityStore, OccupancyGrid, ResolvedTerrainGrid) 
         (2, "TARGET", "Russians", 6, true),
         (3, "TARGET", "Russians", 6, false),
     ] {
-        let mut entity = GameEntity::test_default(id, kind, owner, x, 5);
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.lifecycle.set_cell_marked_for_test(true);
-        entity.set_on_bridge(on_bridge);
+        let entity = GameEntity::test_default(id, kind, owner, x, 5);
         occupancy.add(
             x,
             5,
@@ -143,6 +140,10 @@ fn list_fixture() -> (RuleSet, EntityStore, OccupancyGrid, ResolvedTerrainGrid) 
             CellListInsertion::PrependNonBuilding,
         );
         entities.insert(entity);
+        let status = entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status.set_on_bridge_for_test(on_bridge);
     }
     let cells = (0..20)
         .flat_map(|y| {
@@ -263,7 +264,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     for (id, owner, x, y, hp) in [(1, "Americans", 10, 20, 200), (2, "Russians", 41, 41, 0)] {
         let owner = world.intern(owner);
         let type_ref = world.intern("FV");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut entity_hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             x,
             y,
@@ -279,13 +280,14 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         );
         entity.position.set_z_for_test(6);
         entity.position.set_exact_z_leptons_for_test(Some(624));
-        entity.health.set_for_test(hp);
-        entity.lifecycle.set_cell_marked_for_test(true);
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.set_in_playfield(true);
+        entity_hot.health_mut_for_test().set_for_test(hp);
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
         entity.barrel_facing = Some(FacingClass::new(16383, 0));
-        world.substrate.entities.insert(entity);
+        let inserted = world.substrate.entities.insert_pair((entity, entity_hot));
+        let status = world.substrate.entities.status_mut_for_test(inserted).unwrap();
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_in_playfield_for_test(true);
     }
     world.resolve_type_handles(&rules);
     let mut terrain = ResolvedTerrainGrid::from_cells(
@@ -309,11 +311,18 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     let firer = world.substrate.entities.get(1).unwrap();
     let candidate = world.substrate.entities.get(2).unwrap();
     let interner = &world.interner;
-    let snapshot =
-        super::super::build_attacker_snapshot(firer, super::super::TargetKind::Entity(2), None);
+    let snapshot = super::super::build_attacker_snapshot(
+        firer,
+        world.substrate.entities.body_facing(1).unwrap(),
+        world.substrate.entities.mission(1).unwrap(),
+        super::super::TargetKind::Entity(2),
+        None,
+    );
     let context = ScanContext {
         entities: &world.substrate.entities,
         scanner: firer,
+        scanner_status: world.substrate.entities.status(1).unwrap(),
+        scanner_mission: world.substrate.entities.mission(1).unwrap(),
         los: Default::default(),
         rules: &rules,
         interner,
@@ -386,7 +395,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             overlays: world.map.overlay_grid.as_ref(),
             power_states: &world.power_states,
         }),
-        scanner_facts: attacker_facts(firer, obj),
+        scanner_facts: attacker_facts(firer, world.substrate.entities.mission(1).unwrap(), obj),
         fixed_weapon: None,
         harvester_immune: false,
         harvester_unit_ids: Vec::new(),
@@ -401,7 +410,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     };
     let rng_before = world.scenario_rng.native_state_hex();
     assert_eq!(
-        evaluate_candidate(&context, &mut ScanState::default(), walk, candidate),
+        evaluate_candidate(&context, &mut ScanState::default(), walk, candidate, None),
         None
     );
     let expected = &row["after"]["dummy_coord"];
@@ -493,7 +502,7 @@ fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
         .spawn_object("CABHUT", "Americans", 16, 16, 0, rules)
         .expect("bridge repair hut");
     let hut_entity = sim.substrate.entities.get(hut).unwrap();
-    assert!(hut_entity.is_live_on_map());
+    assert!(sim.substrate.entities.is_live_on_map(hut));
     let hut_center = crate::sim::movement::coord_cell(
         crate::sim::movement::ground_pose::position_world_coord(&hut_entity.position),
     );

@@ -9,6 +9,7 @@ use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::ruleset::HouseCostFactors;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::StringInterner;
+use crate::sim::production_types::ProductionCategory;
 use crate::util::native_x87::NativeF32Bits;
 use serde::Deserialize;
 use serde_json::Value;
@@ -121,7 +122,16 @@ impl Fixture {
                 } else {
                     let vehicle = matches!(item.kind, 3 | 40);
                     Cameo {
-                        id: CameoId::Object(id),
+                        id: CameoId::Object(
+                            match item.kind {
+                                7 => ProductionCategory::Building,
+                                16 => ProductionCategory::Infantry,
+                                3 => ProductionCategory::Aircraft,
+                                40 => ProductionCategory::Vehicle,
+                                kind => panic!("uncovered native kind {kind}"),
+                            }
+                            .build_type(id),
+                        ),
                         tab: match item.kind {
                             7 if item.build_cat == 5 => SidebarTab::Defense,
                             7 => SidebarTab::Building,
@@ -148,7 +158,8 @@ impl Fixture {
 
     fn name(&self, id: CameoId) -> &str {
         match id {
-            CameoId::Object(id) | CameoId::SuperWeapon(id) => self.interner.resolve(id),
+            CameoId::Object(id) => self.interner.resolve(id.id),
+            CameoId::SuperWeapon(id) => self.interner.resolve(id),
         }
     }
 
@@ -376,8 +387,8 @@ fn native_tab_transitions_follow_add_cameo_and_recalculate() {
     let mut interner = StringInterner::new();
     let unit = interner.intern("TABVEHICLE");
     let building = interner.intern("TABSTRUCTURE");
-    let cameo = |id, tab| Cameo {
-        id: CameoId::Object(id),
+    let cameo = |id, tab: SidebarTab| Cameo {
+        id: CameoId::Object(tab.category().build_type(id)),
         tab,
         available: true,
         key: CameoKey::Techno {
@@ -543,7 +554,9 @@ fn eleven_vehicle_strips() -> CameoStrips {
     let mut interner = StringInterner::new();
     let entries = (0..11)
         .map(|i| Cameo {
-            id: CameoId::Object(interner.intern(&format!("U{i}"))),
+            id: CameoId::Object(
+                ProductionCategory::Vehicle.build_type(interner.intern(&format!("U{i}"))),
+            ),
             tab: SidebarTab::Vehicle,
             available: true,
             key: CameoKey::Techno {
@@ -639,7 +652,9 @@ fn costed_vehicle_cameos(count: usize) -> Vec<Cameo> {
     let mut interner = StringInterner::new();
     (0..count)
         .map(|i| Cameo {
-            id: CameoId::Object(interner.intern(&format!("U{i}"))),
+            id: CameoId::Object(
+                ProductionCategory::Vehicle.build_type(interner.intern(&format!("U{i}"))),
+            ),
             tab: SidebarTab::Vehicle,
             available: true,
             key: CameoKey::Techno {
@@ -678,7 +693,7 @@ fn ares_recalculate_keeps_the_top_cameo_row_where_native_jumps() {
 
 fn priced_vehicle_cameo(id: crate::sim::intern::InternedId, cost: i32) -> Cameo {
     Cameo {
-        id: CameoId::Object(id),
+        id: CameoId::Object(ProductionCategory::Vehicle.build_type(id)),
         tab: SidebarTab::Vehicle,
         available: true,
         key: CameoKey::Techno {
@@ -710,7 +725,7 @@ fn an_unmatched_index_zero_flash_lights_the_first_empty_record() {
     let index_of = |id: CameoId| match id {
         CameoId::Object(id) => ids
             .iter()
-            .position(|known| *known == id)
+            .position(|known| *known == id.id)
             .map(|i| i as i32 + 1),
         CameoId::SuperWeapon(_) => None,
     };
@@ -719,7 +734,11 @@ fn an_unmatched_index_zero_flash_lights_the_first_empty_record() {
     assert!(strips.empty_slot_flash_darkened(SidebarTab::Vehicle, 2));
     assert!(!strips.empty_slot_flash_darkened(SidebarTab::Vehicle, 3));
 
-    strips.retain(4, |id| id != CameoId::Object(ids[1]), false);
+    strips.retain(
+        4,
+        |id| id != CameoId::Object(ProductionCategory::Vehicle.build_type(ids[1])),
+        false,
+    );
     assert!(
         strips.empty_slot_flash_darkened(SidebarTab::Vehicle, 2),
         "a removal leaves the lit record where it was"

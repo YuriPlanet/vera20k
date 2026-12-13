@@ -71,8 +71,10 @@ fn query(sim: &Simulation, rules: &RuleSet) -> Option<[i32; 3]> {
 }
 
 fn coord(sim: &Simulation, id: u64) -> [i32; 3] {
+    let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
     let point = object_get_coords(
-        sim.substrate.entities.get(id).unwrap(),
+        entity,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     [point.x, point.y, point.z]
@@ -104,16 +106,26 @@ fn home_uses_native_reverse_yard_primary_limbo_and_other_building_priorities() {
     assert_eq!(query(&sim, &rules), Some(coord(&sim, first)));
     sim.substrate
         .entities
-        .get_mut(first)
+        .status_mut_for_test(first)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert_eq!(query(&sim, &rules), Some(coord(&sim, second)));
     {
-        let first = sim.substrate.entities.get_mut(first).unwrap();
-        first.lifecycle.set_in_limbo_for_test(false);
-        first.lifecycle.set_object_alive_for_test(false);
-        first.health.set_for_test(0);
+        let (_, mut first_hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(first)
+            .unwrap();
+        first_hot
+            .status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        first_hot
+            .status_mut()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(false);
+        first_hot.health_mut().set_for_test(0);
     }
     assert_eq!(
         query(&sim, &rules),
@@ -122,15 +134,15 @@ fn home_uses_native_reverse_yard_primary_limbo_and_other_building_priorities() {
     );
     sim.substrate
         .entities
-        .get_mut(first)
+        .status_mut_for_test(first)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     sim.substrate
         .entities
-        .get_mut(second)
+        .status_mut_for_test(second)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert_eq!(
         query(&sim, &rules),
@@ -165,9 +177,9 @@ fn home_base_units_use_retained_count_rule_membership_and_existing_human_player_
     assert_eq!(query(&sim, &rules), Some(coord(&sim, last)));
     sim.substrate
         .entities
-        .get_mut(last)
+        .status_mut_for_test(last)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert_eq!(
         query(&sim, &rules),
@@ -361,9 +373,9 @@ fn opening_view_averages_player_technos_else_takes_the_base() {
     let limbo = spawn(&mut sim, &rules, "BASEUNIT", "Local", 18, 17);
     sim.substrate
         .entities
-        .get_mut(limbo)
+        .status_mut_for_test(limbo)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     let location = |sim: &Simulation, id: u64| {
         crate::sim::movement::ground_pose::position_world_xy(
@@ -399,8 +411,12 @@ fn opening_view_averages_player_technos_else_takes_the_base() {
     );
 
     for id in [unit, building] {
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(true);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(true);
     }
     sim.houses
         .get_mut(&houses[0])

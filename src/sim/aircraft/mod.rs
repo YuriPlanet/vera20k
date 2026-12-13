@@ -19,12 +19,13 @@ mod hunt_mission;
 mod idle_entry;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use idle_entry::record_idle_calls_for_test;
-pub(crate) use idle_entry::{enter_idle_mode_after_attack, enter_idle_mode_for};
+pub(crate) use idle_entry::{IdleEntry, enter_idle_mode_for, enter_idle_mode_with};
 pub(crate) mod landing_base;
 mod leave_map;
 pub(crate) mod move_mission;
 pub mod paradrop_mission;
 mod patrol_mission;
+pub(crate) mod reinforcement_spawn;
 mod retreat_mission;
 pub(crate) mod spyplane_mission;
 mod trailer;
@@ -63,8 +64,9 @@ pub(crate) use trailer::emit_aircraft_trailer;
 
 /// Techno `+0x3D4` (VERA name; the native name is unconfirmed): the object
 /// was placed for a mission rather than for its owner to command. The
-/// constructor clears it (`0x006F2F55`) and every other writer only sets it
-/// ([`Self::mark`]):
+/// constructor clears it (`0x006F2F55`); Aircraft UnLimbo writes the stock
+/// Selectable/Landable/camera answer, or Phobos `IsALoaner` when authored,
+/// and every other writer only sets it ([`Self::mark`]):
 /// - `AircraftClass::Unlimbo` (`0x004143EB`), for a type that is not
 ///   `Selectable=`, not `Landable=` or whose weapon 0 is a Camera;
 /// - the reinforcement spawners, `TeamTypeClass::SpawnReinforcements`
@@ -92,6 +94,12 @@ impl MissionOnly {
     pub fn mark(&mut self) {
         self.0 = true;
     }
+
+    /// Apply an authored `IsALoaner` at UnLimbo. `no` must clear the stock
+    /// determination as well as `yes` setting it.
+    pub(crate) fn apply_is_a_loaner(&mut self, value: bool) {
+        self.0 = value;
+    }
 }
 
 /// Batch driver for fixtures that dispatch every aircraft without the live
@@ -113,17 +121,20 @@ pub fn tick_aircraft_missions(
 
 /// Mission+0xBC as Mission_Move's and Mission_Attack's switches read it; a
 /// value past a byte reads as a state past each of their cases.
-pub fn handler_state(entity: &GameEntity) -> u8 {
-    u8::try_from(entity.mission.handler_state()).unwrap_or(u8::MAX)
+pub fn handler_state(mission: crate::sim::mission::MissionCom) -> u8 {
+    u8::try_from(mission.handler_state()).unwrap_or(u8::MAX)
 }
 
 /// Mission_Attack's state while Attack is the current mission (`+0xAC`) of
 /// aircraft `entity`. `TechnoClass::Assign_Target` (`0x006FCDB0`) reads both
 /// in its aircraft arm (`0x006FCE27..0x006FCE3B`).
-pub(crate) fn attack_state(entity: &GameEntity) -> Option<u8> {
+pub(crate) fn attack_state(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) -> Option<u8> {
     (entity.category() == EntityCategory::Aircraft
-        && entity.mission.current() == MissionId::from_known(MissionType::Attack))
-    .then(|| handler_state(entity))
+        && mission.current() == MissionId::from_known(MissionType::Attack))
+    .then(|| handler_state(mission))
 }
 
 /// The missions whose `+0x6D2` latch `AircraftClass::AI`'s head keeps: the
@@ -145,12 +156,14 @@ const LATCH_KEEPING_MISSIONS: [MissionType; 4] = [
 /// Restore_Mission (`0x004D8F80`) write `+0xAC` without Commence's clear, so a
 /// latched aircraft moved by a damage retaliation or a target expiry's
 /// Restore relies on this clear to become ready (`0x0041B5F0`) again.
-pub(crate) fn ai_head_latch_clear(entity: &mut GameEntity) {
+pub(crate) fn ai_head_latch_clear(
+    entity: &mut GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) {
     if entity.mission_leaf.as_aircraft().is_none() {
         return;
     }
-    let keeps = entity
-        .mission
+    let keeps = mission
         .current()
         .known()
         .is_some_and(|mission| LATCH_KEEPING_MISSIONS.contains(&mission));
@@ -162,8 +175,11 @@ pub(crate) fn ai_head_latch_clear(entity: &mut GameEntity) {
 /// Patrol restarted from its first state: Mission+0xBC 0 and `+0x6D2` clear.
 /// Aircraft Enter_Idle_Mode writes it after restoring Patrol
 /// (`0x00417719..0x00417723`).
-pub(crate) fn restart_patrol(entity: &mut GameEntity) {
-    entity.mission.set_handler_state(0);
+pub(crate) fn restart_patrol(
+    entity: &mut GameEntity,
+    mission: &mut crate::sim::mission::MissionCom,
+) {
+    mission.set_handler_state(0);
     entity.mission_leaf.set_aircraft_action_latch(false);
 }
 
@@ -172,11 +188,14 @@ pub(crate) fn restart_patrol(entity: &mut GameEntity) {
 /// mission is now Patrol (0x19) restarts it ([`restart_patrol`]).
 /// PointerExpired's suspended arm (`0x00707A4B..0x00707A6C`) and the detach
 /// sweep (`0x0070D50D..0x0070D532`) share it.
-pub(crate) fn restart_patrol_after_restore(entity: &mut GameEntity) {
+pub(crate) fn restart_patrol_after_restore(
+    entity: &mut GameEntity,
+    mission: &mut crate::sim::mission::MissionCom,
+) {
     if entity.category() == EntityCategory::Aircraft
-        && entity.mission.current() == MissionId::from_known(MissionType::Patrol)
+        && mission.current() == MissionId::from_known(MissionType::Patrol)
     {
-        restart_patrol(entity);
+        restart_patrol(entity, mission);
     }
 }
 
@@ -243,14 +262,19 @@ pub(crate) fn dispatch_mission(
     ctx: &mut ObjectAiCtx<'_>,
 ) -> Option<DamageCommitReceipt> {
     let now = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get(id)?;
-    if entity.category() != EntityCategory::Aircraft || !entity.mission_handler_due(now) {
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id)?;
+    let mission = hot.mission();
+    if entity.category() != EntityCategory::Aircraft
+        || !(hot.status().is_active()
+            && hot.is_alive()
+            && mission.dispatch_timer().due(now))
+    {
         return None;
     }
     let registry = ctx.overlay_registry;
-    let delay = match entity.mission.current().known() {
+    let delay = match mission.current().known() {
         Some(MissionType::Move) => {
-            let state = handler_state(entity);
+            let state = handler_state(mission);
             // The Move slot `0x004166C0`: a `Carryall=` type (Type+0xDFC)
             // tail-jumps to Mission_Move_Carryall `0x00416D50`.
             let (next, delay) = if is_carryall(&sim.substrate.entities, &sim.interner, id, rules) {
@@ -262,7 +286,7 @@ pub(crate) fn dispatch_mission(
             delay
         }
         Some(MissionType::Attack) => {
-            let state = handler_state(entity);
+            let state = handler_state(mission);
             let Some((next, delay)) = attack_visit(sim, id, state, rules, &mut ctx.effects) else {
                 // The strike writes its own state and epilogue
                 // (`combat::aircraft_release`).
@@ -280,6 +304,15 @@ pub(crate) fn dispatch_mission(
             sim.aircraft_mission_guard(id, rules, ctx)
         }
         Some(MissionType::AreaGuard) => sim.aircraft_mission_area_guard(id, rules, ctx),
+        // A stock aircraft can still be servicing a dock when a Move
+        // destination arrives. Only Phobos treats that as an invalid sleep.
+        Some(MissionType::Sleep) if rules.phobos() => idle_entry::aircraft_mission_sleep(
+            entity.navigation.nav_com(),
+            entity.ammo().and_then(|ammo| ammo.dock()),
+            || {
+                enter_idle_mode_for(sim, id, rules, &mut ctx.effects);
+            },
+        ),
         Some(MissionType::Enter) => sim.aircraft_mission_enter(id, rules, &mut ctx.effects),
         Some(MissionType::Hunt) => sim.aircraft_mission_hunt(id, rules, ctx),
         Some(MissionType::Patrol) => sim.aircraft_mission_patrol(id, rules, ctx),
@@ -290,6 +323,8 @@ pub(crate) fn dispatch_mission(
                 &mut sim.substrate.call_follow_ups,
                 &mut sim.scenario_rng,
                 &sim.houses,
+                rules,
+                &sim.interner,
                 &sim.map,
                 id,
             );
@@ -371,8 +406,8 @@ pub(crate) fn dispatch_mission(
         }
         _ => MISSION_STUB_FRAMES,
     };
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
-        entity.mission.write_dispatch_epilogue(now as i32, delay);
+    if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+        mission.write_dispatch_epilogue(now as i32, delay);
     }
     None
 }
@@ -419,9 +454,9 @@ fn nav_com_absent(entities: &EntityStore, id: u64) -> bool {
 /// at `0x0041801B..0x00418D17`.
 fn write_state(substrate: &mut crate::sim::world::ObjectSubstrate, id: u64, read: u8, next: u8) {
     if next != read
-        && let Some(entity) = substrate.entities.get_mut(id)
+        && let Some(mission) = substrate.entities.mission_mut(id)
     {
-        entity.mission.set_handler_state(u32::from(next));
+        mission.set_handler_state(u32::from(next));
     }
 }
 

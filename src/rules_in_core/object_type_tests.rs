@@ -34,6 +34,110 @@ fn radar_invisible_to_house_reads_nullable_passes() {
 }
 
 #[test]
+fn considered_vehicle_overrides_the_stock_building_vehicle_gate() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [BuildingTypes]\n0=SMALL1\n1=WIDE\n2=SMALLNO\n3=NOUNDEPLOY\n4=WIDEYES\n\
+             [VehicleTypes]\n0=TANK\n\
+             [SMALL1]\nStrength=100\nUndeploysInto=TANK\n\
+             [WIDE]\nStrength=100\nUndeploysInto=TANK\n\
+             [SMALLNO]\nStrength=100\nUndeploysInto=TANK\nConsideredVehicle=no\n\
+             [NOUNDEPLOY]\nStrength=100\nConsideredVehicle=yes\n\
+             [WIDEYES]\nStrength=100\nUndeploysInto=TANK\nConsideredVehicle=yes\n\
+             [TANK]\nStrength=100\nConsideredVehicle=yes\n",
+        ),
+        &IniFile::from_str(
+            "[SMALL1]\nFoundation=1x1\n\
+             [WIDE]\nFoundation=2x2\n\
+             [SMALLNO]\nFoundation=1x1\n\
+             [NOUNDEPLOY]\nFoundation=2x2\n\
+             [WIDEYES]\nFoundation=2x2\n",
+        ),
+    )
+    .expect("considered vehicle rules");
+
+    assert!(rules.phobos());
+    let small = rules.object("SMALL1").unwrap();
+    assert_eq!(small.phobos_considered_vehicle(), None);
+    assert!(small.is_1x1_with_undeploy());
+    assert!(!rules.object("WIDE").unwrap().is_1x1_with_undeploy());
+    let small_no = rules.object("SMALLNO").unwrap();
+    assert_eq!(small_no.phobos_considered_vehicle(), Some(false));
+    assert!(!small_no.is_1x1_with_undeploy());
+    assert!(rules.object("NOUNDEPLOY").unwrap().is_1x1_with_undeploy());
+    assert!(rules.object("WIDEYES").unwrap().is_1x1_with_undeploy());
+    let vehicle = rules.object("TANK").unwrap();
+    assert_eq!(
+        vehicle.phobos_considered_vehicle(),
+        None,
+        "the key is ignored on a VehicleType"
+    );
+    assert!(!vehicle.is_1x1_with_undeploy());
+}
+
+#[test]
+fn considered_vehicle_building_key_opens_phobos() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BUILD\n\
+         [BUILD]\nStrength=100\nConsideredVehicle=yes\n",
+    ))
+    .expect("building rules");
+
+    assert!(rules.phobos(), "the BuildingType key is a Phobos input");
+    assert_eq!(
+        rules.object("BUILD").unwrap().phobos_considered_vehicle(),
+        Some(true)
+    );
+}
+
+#[test]
+fn considered_vehicle_is_ignored_when_phobos_is_off() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nPhobos=no\n\
+             [BuildingTypes]\n0=SMALL\n\
+             [VehicleTypes]\n0=TANK\n\
+             [SMALL]\nStrength=100\nUndeploysInto=TANK\nConsideredVehicle=no\n\
+             [TANK]\nStrength=100\n",
+        ),
+        &IniFile::from_str("[SMALL]\nFoundation=1x1\n"),
+    )
+    .expect("stock rules");
+
+    assert!(!rules.phobos(), "the explicit Phobos=no keeps it off");
+    let small = rules.object("SMALL").unwrap();
+    assert_eq!(small.phobos_considered_vehicle(), None);
+    assert!(small.is_1x1_with_undeploy(), "the stock answer remains");
+}
+
+#[test]
+fn considered_vehicle_on_a_non_building_does_not_turn_phobos_on() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nConsideredVehicle=yes\n",
+    ))
+    .expect("vehicle rules");
+
+    assert!(!rules.phobos());
+    assert_eq!(
+        rules.object("TANK").unwrap().phobos_considered_vehicle(),
+        None
+    );
+}
+
+#[test]
 fn self_heal_gain_type_parses_nullable_and_resolves_class_defaults() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
@@ -357,6 +461,74 @@ fn flight_level_reader_and_fallback_match_original_executable() {
             row.raw
         );
     }
+}
+
+#[test]
+fn grinding_extension_keys_are_read_only_for_buildings() {
+    use crate::rules::ini_parser::IniFile;
+
+    let ini = IniFile::from_str(
+        "[TANK]\nGrinding.AllowAllies=yes\nGrinding.AllowOwner=no\n\
+         Grinding.AllowTypes=CIV\nGrinding.DisallowTypes=TANK\n\
+         Grinding.PlayDieSound=no\nGrinding.Sound=Grind\nGrinding.Weapon=Gun\n\
+         Grinding.Weapon.RequiredCredits=10\n",
+    );
+    let section = ini.section("TANK").unwrap();
+    let tank = ObjectType::from_ini_section("TANK", section, ObjectCategory::Vehicle);
+    assert!(
+        !tank.grinding_allow_allies,
+        "a vehicle ignores the building key"
+    );
+    assert!(tank.grinding_allow_owner);
+    assert!(tank.grinding_play_die_sound);
+    assert!(tank.grinding_allow_types.is_empty());
+    assert!(tank.grinding_disallow_types.is_empty());
+    assert_eq!(tank.grinding_sound, None);
+    assert_eq!(tank.grinding_weapon, None);
+    assert_eq!(tank.grinding_weapon_required_credits, 0);
+
+    let building = ObjectType::from_ini_section("TANK", section, ObjectCategory::Building);
+    assert!(building.grinding_allow_allies);
+    assert!(!building.grinding_allow_owner);
+    assert_eq!(building.grinding_allow_types, ["CIV"]);
+    assert_eq!(building.grinding_disallow_types, ["TANK"]);
+    assert!(!building.grinding_play_die_sound);
+    assert_eq!(building.grinding_sound.as_deref(), Some("Grind"));
+    assert_eq!(building.grinding_weapon.as_deref(), Some("Gun"));
+    assert_eq!(building.grinding_weapon_required_credits, 10);
+}
+
+#[test]
+fn docking_offsets_keep_sparse_radio_slots_up_to_the_contact_limit() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::object_type::DOCK_CONTACT_LIMIT;
+    use crate::rules::ruleset::RuleSet;
+
+    let ini = IniFile::from_str(
+        "[BuildingTypes]\n0=PAD\n1=SMALL\n2=EMPTY\n\
+         [PAD]\nNumberOfDocks=300\n[SMALL]\nNumberOfDocks=4\n[EMPTY]\nNumberOfDocks=4\n",
+    );
+    let art = IniFile::from_str(
+        "[PAD]\nDockingOffset255=-1,2,-3\nDockingOffset8=10,20,30\nDockingOffset0=5,6,7\n\
+         dockingoffset4=7,8,9\n\
+         DockingOffset03=4,5,6\nDockingOffset5=12,bad,7\nDockingOffset+6=1,2,3\n\
+         [SMALL]\nDockingOffset2=11,12,13\nDockingOffset8=10,20,30\n\
+         [EMPTY]\nDockingOffset256=4,5,6\nDockingOffset999999999999999999999=4,5,6\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    let pads = &rules.object("PAD").unwrap().pads;
+    assert_eq!(pads.len(), DOCK_CONTACT_LIMIT as usize);
+    assert_eq!(pads[0].lepton_offset, (5, 6, 7));
+    assert!(pads[1..8].iter().all(|p| p.lepton_offset == (0, 0, 0)));
+    assert_eq!(pads[8].lepton_offset, (10, 20, 30));
+    assert_eq!(pads[255].lepton_offset, (-1, 2, -3));
+    let small = &rules.object("SMALL").unwrap().pads;
+    assert_eq!(small.len(), 4);
+    assert_eq!(small[2].lepton_offset, (11, 12, 13));
+    assert_eq!(small[3].lepton_offset, (0, 0, 0));
+    assert!(rules.object("EMPTY").unwrap().pads.is_empty());
 }
 
 #[test]
@@ -729,4 +901,165 @@ fn phobos_custom_pip_frames_and_offsets_bind_and_open_the_switch() {
     assert_eq!(object.empty_spawns_pip_frame(), 6);
     assert_eq!(object.spawns_pip_size(), Some([1, -2]));
     assert_eq!(object.spawns_pip_offset(), [7, -8]);
+}
+
+#[test]
+fn building_occupancy_rof_multipliers_and_bunker_sounds_are_nullable() {
+    use crate::rules::ini_parser::IniFile;
+
+    let ini = IniFile::from_str(
+        "[BuildingTypes]\n0=BUNK\n[VehicleTypes]\n0=TANK\n\
+         [BUNK]\nStrength=100\n\
+         OccupyDamageMultiplier=1.5\nOccupyROFMultiplier=2.5\n\
+         BunkerDamageMultiplier=.75\nBunkerROFMultMultiplier=3\n\
+         BunkerWallsUpSound=TypeBunkerUp\nBunkerWallsDownSound=TypeBunkerDown\n\
+         [TANK]\nStrength=100\n\
+         OccupyDamageMultiplier=9\nOccupyROFMultiplier=9\n\
+         BunkerDamageMultiplier=9\nBunkerROFMultMultiplier=9\n\
+         BunkerWallsUpSound=BadBunkerUp\nBunkerWallsDownSound=BadBunkerDown\n",
+    );
+    let section = ini.section("BUNK").unwrap();
+    let building = crate::rules::object_type::ObjectType::from_ini_section(
+        "BUNK",
+        section,
+        crate::rules::object_type::ObjectCategory::Building,
+    );
+    assert_eq!(building.occupy_damage_multiplier(), Some(1.5));
+    assert_eq!(building.occupy_rof_multiplier(), Some(2.5));
+    assert_eq!(building.bunker_damage_multiplier(), Some(0.75));
+    assert_eq!(building.bunker_rof_multiplier(), Some(3.0));
+    assert_eq!(building.bunker_walls_up_sound(), Some(Some("TypeBunkerUp")));
+    assert_eq!(
+        building.bunker_walls_down_sound(),
+        Some(Some("TypeBunkerDown"))
+    );
+
+    // These are BuildingTypeExt keys. The same names in a Vehicle section
+    // must stay unread rather than leaking into a vehicle's fire stages.
+    let tank = crate::rules::object_type::ObjectType::from_ini_section(
+        "TANK",
+        ini.section("TANK").unwrap(),
+        crate::rules::object_type::ObjectCategory::Vehicle,
+    );
+    assert_eq!(tank.occupy_damage_multiplier(), None);
+    assert_eq!(tank.occupy_rof_multiplier(), None);
+    assert_eq!(tank.bunker_damage_multiplier(), None);
+    assert_eq!(tank.bunker_rof_multiplier(), None);
+    assert_eq!(tank.bunker_walls_up_sound(), None);
+    assert_eq!(tank.bunker_walls_down_sound(), None);
+
+    let cleared_ini = IniFile::from_str(
+        "[BUNK]\nStrength=100\n\
+         OccupyROFMultiplier=<default>\nBunkerROFMultMultiplier=<none>\n\
+         BunkerWallsUpSound=\nBunkerWallsDownSound=<default>\n",
+    );
+    let cleared = crate::rules::object_type::ObjectType::from_ini_section(
+        "BUNK",
+        cleared_ini.section("BUNK").unwrap(),
+        crate::rules::object_type::ObjectCategory::Building,
+    );
+    assert_eq!(cleared.occupy_rof_multiplier(), None);
+    assert_eq!(cleared.bunker_rof_multiplier(), None);
+    assert_eq!(cleared.bunker_walls_up_sound(), None);
+    assert_eq!(cleared.bunker_walls_down_sound(), None);
+}
+
+#[test]
+fn building_occupancy_wall_cues_retain_valid_layers_and_allow_silence() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    use crate::rules::sound_ini::SoundRegistry;
+
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=WallUp\n[WallUp]\nSounds=wallup\n",
+    ));
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[BuildingTypes]\n0=BUNK\n[BUNK]\nStrength=100\nBunkerWallsUpSound=WallUp\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[BUNK]\nBunkerWallsUpSound=Missing\nBunkerWallsDownSound=none\n"),
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[BUNK]\nBunkerWallsUpSound=<default>\nBunkerWallsDownSound=Missing\n"),
+    );
+    let processed = layers.process().unwrap();
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    rules.bind_type_sound_references(&processed, &sounds);
+    let bunker = rules.object("BUNK").unwrap();
+    assert_eq!(bunker.bunker_walls_up_sound(), Some(Some("WallUp")));
+    assert_eq!(bunker.bunker_walls_down_sound(), Some(None));
+}
+
+#[test]
+fn building_occupancy_reload_hash_tracks_only_active_overrides() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    // Swap only the parsed object, keeping the input file digest fixed.
+    for enabled in ["yes", "no"] {
+        let read = |key: &str| {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos={enabled}\n[BuildingTypes]\n0=BUNK\n[BUNK]\nStrength=100\n{key}\n"
+            )))
+            .unwrap()
+        };
+        let mut rules = read("");
+        let original = rules.simulation_config_hash();
+        for key in ["BunkerROFMultMultiplier=2", "OccupyROFMultiplier=2"] {
+            let mut other = read(key);
+            std::mem::swap(
+                rules.object_mut_for_test("BUNK").unwrap(),
+                other.object_mut_for_test("BUNK").unwrap(),
+            );
+            assert_eq!(rules.simulation_config_hash() != original, enabled == "yes");
+        }
+        let mut cleared = read("BunkerROFMultMultiplier=<default>");
+        std::mem::swap(
+            rules.object_mut_for_test("BUNK").unwrap(),
+            cleared.object_mut_for_test("BUNK").unwrap(),
+        );
+        assert_eq!(rules.simulation_config_hash(), original);
+    }
+}
+
+#[test]
+fn phobos_barracks_exit_cell_is_a_building_point2d_and_opens_the_switch() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\nBarracksExitCell=2,0\n",
+    ))
+    .expect("building with BarracksExitCell");
+    assert!(rules.phobos(), "BarracksExitCell opens the runtime switch");
+    assert_eq!(
+        rules.object("BARR").unwrap().phobos_barracks_exit_cell,
+        Some([2, 0])
+    );
+
+    let cleared = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\nBarracksExitCell=<default>\n",
+    ))
+    .expect("cleared BarracksExitCell");
+    assert_eq!(
+        cleared.object("BARR").unwrap().phobos_barracks_exit_cell,
+        None,
+        "<default> leaves the stock exit search in place"
+    );
+
+    let vehicle = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nBarracksExitCell=2,0\n",
+    ))
+    .expect("vehicle with a same-named key");
+    assert_eq!(
+        vehicle.object("TANK").unwrap().phobos_barracks_exit_cell,
+        None
+    );
+    assert!(
+        !vehicle.phobos(),
+        "a non-building key is not read and does not enable Phobos"
+    );
 }

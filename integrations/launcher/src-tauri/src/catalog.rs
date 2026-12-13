@@ -1,9 +1,9 @@
-use crate::config::{app_data_dir, is_macos_app_bundle_exe, vera_data_dir};
+use crate::config::{app_data_dir, is_macos_app_bundle_exe, vera_data_dir, vera_profile_dir};
 use crate::map_preview::{
     decode_map_preview_pack_png, ensure_cached_thumbnail, find_vera_engine_cached_preview,
 };
 use crate::vera_cli::{
-    build_config_toml, build_config_toml_with_settings, now_unix_ms, prune_old_runs,
+    game_directory, launch_settings, now_unix_ms, prune_old_runs,
     restore_main_window, snapshot_engine_log, start_handoff_watcher, EngineExitEvent,
     EngineRunningState, LaunchResponse, RunningEngine,
 };
@@ -60,6 +60,8 @@ pub struct MapCardPreview {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMapEntry {
+    pub dimensions: Option<[u16; 2]>,
+    pub author: Option<String>,
     pub name: String,
     pub filename: String,
     pub path: String,
@@ -159,6 +161,8 @@ enum MapMetaSection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMapIniMeta {
+    pub dimensions: Option<[u16; 2]>,
+    pub author: Option<String>,
     pub name: String,
     pub theater: String,
     pub max_players: u32,
@@ -209,6 +213,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
     let mut buf_reader = BufReader::new(reader.take(MAX_MAP_META_BYTES));
     let mut section = MapMetaSection::Other;
     let mut name: Option<String> = None;
+    let mut dimensions = None;
+    let mut author = None;
     let mut theater = String::new();
     let mut max_player: Option<u32> = None;
     let mut max_players_ext: Option<u32> = None;
@@ -272,6 +278,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
             MapMetaSection::Basic => {
                 if key.eq_ignore_ascii_case("Name") && !val.is_empty() {
                     name = Some(val.to_string());
+                } else if key.eq_ignore_ascii_case("Author") && !val.is_empty() {
+                    author = Some(val.to_owned());
                 } else if key.eq_ignore_ascii_case("MaxPlayer") {
                     if let Ok(p) = val.parse::<u32>() {
                         if p >= 1 {
@@ -307,6 +315,12 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
             MapMetaSection::Map => {
                 if key.eq_ignore_ascii_case("Theater") && !val.is_empty() {
                     theater = normalize_theater(val);
+                } else if key.eq_ignore_ascii_case("Size") {
+                    let mut parts = val.split(',').skip(2).map(|p| p.trim().parse::<u16>());
+                    dimensions = match (parts.next(), parts.next(), parts.next()) {
+                        (Some(Ok(w)), Some(Ok(h)), None) if w > 0 && h > 0 => Some([w, h]),
+                        _ => None,
+                    };
                 }
             }
             MapMetaSection::Waypoints => {
@@ -358,6 +372,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
         && is_battle_quick_match_mode(&game_modes);
 
     ParsedMapIniMeta {
+        dimensions,
+        author,
         name: final_name,
         theater: final_theater,
         max_players: final_players,
@@ -392,11 +408,10 @@ pub fn scan_local_maps(
     ra2_dir: Option<&str>,
     custom_maps_dir: Option<&str>,
 ) -> LocalMapCatalog {
-    let data_dir = vera_data_dir(vera_bin);
+    let data_dir = vera_profile_dir(vera_bin);
     let mut scan_targets: Vec<(PathBuf, &'static str)> = vec![
         (app_data_dir().join("generated-maps"), "generated"),
         (data_dir.join("Maps"), "vera-maps"),
-        (data_dir.join("Maps").join("Random Maps"), "vera-maps"),
         (data_dir.join("NetworkMaps"), "network-maps"),
     ];
     if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
@@ -413,51 +428,74 @@ pub fn scan_local_maps_in_targets(scan_targets: Vec<(PathBuf, &'static str)>) ->
     let mut maps: Vec<LocalMapEntry> = Vec::new();
     let mut dirs_scanned: Vec<String> = Vec::new();
 
-    for (dir, source) in scan_targets {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        dirs_scanned.push(dir.to_string_lossy().to_string());
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() || !is_map_ext(&path) {
-                continue;
-            }
-            let Some(filename) = path.file_name().and_then(|s| s.to_str()) else {
+    for (root, source) in scan_targets {
+        let recursive = matches!(source, "vera-maps" | "custom");
+        let mut pending = vec![root.clone()];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
                 continue;
             };
-            if filename.starts_with('.') {
-                continue;
+            if dir == root {
+                dirs_scanned.push(dir.to_string_lossy().to_string());
             }
-            let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            if !seen.insert(canon) {
-                continue;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(filename) = path.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if filename.starts_with('.') {
+                    continue;
+                }
+                // DirEntry::metadata does not follow symlinks. Junctions also
+                // carry the reparse-point attribute on Windows.
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if meta.file_attributes() & 0x400 != 0 {
+                        continue;
+                    }
+                }
+                if recursive && meta.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                if !meta.is_file() || !is_map_ext(&path) {
+                    continue;
+                }
+                let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                if !seen.insert(canon) {
+                    continue;
+                }
+                let fallback = clean_fallback_name(filename);
+                let parsed = match File::open(&path) {
+                    Ok(f) => parse_map_ini_meta_full(f, &fallback),
+                    Err(_) => ParsedMapIniMeta {
+                        dimensions: None,
+                        author: None,
+                        name: fallback,
+                        theater: "Temperate".to_string(),
+                        max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
+                        quick_match_eligible: false,
+                    },
+                };
+                let source_allows_qm = source != "generated" && source != "network-maps";
+                maps.push(LocalMapEntry {
+                    dimensions: parsed.dimensions,
+                    author: parsed.author,
+                    name: parsed.name,
+                    filename: filename.to_string(),
+                    path: path.to_string_lossy().to_string(),
+                    theater: parsed.theater,
+                    max_players: parsed.max_players,
+                    size_bytes: meta.len(),
+                    modified_epoch_ms: modified_ms(&meta),
+                    source: source.to_string(),
+                    quick_match_eligible: source_allows_qm && parsed.quick_match_eligible,
+                });
             }
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            let fallback = clean_fallback_name(filename);
-            let parsed = match File::open(&path) {
-                Ok(f) => parse_map_ini_meta_full(f, &fallback),
-                Err(_) => ParsedMapIniMeta {
-                    name: fallback,
-                    theater: "Temperate".to_string(),
-                    max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
-                    quick_match_eligible: false,
-                },
-            };
-            let source_allows_qm = source != "generated" && source != "network-maps";
-            maps.push(LocalMapEntry {
-                name: parsed.name,
-                filename: filename.to_string(),
-                path: path.to_string_lossy().to_string(),
-                theater: parsed.theater,
-                max_players: parsed.max_players,
-                size_bytes: meta.len(),
-                modified_epoch_ms: modified_ms(&meta),
-                source: source.to_string(),
-                quick_match_eligible: source_allows_qm && parsed.quick_match_eligible,
-            });
         }
     }
 
@@ -469,7 +507,11 @@ pub fn scan_local_maps_in_targets(scan_targets: Vec<(PathBuf, &'static str)>) ->
             (true, false) => std::cmp::Ordering::Less,
             (false, true) => std::cmp::Ordering::Greater,
             (true, true) => b.modified_epoch_ms.cmp(&a.modified_epoch_ms),
-            (false, false) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            (false, false) => a
+                .name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.path.cmp(&b.path)),
         }
     });
 
@@ -525,7 +567,7 @@ fn parse_mod_ini(mod_dir: &Path, folder_name: &str) -> LocalModEntry {
 }
 
 pub fn scan_local_mods(vera_bin: Option<&str>) -> LocalModCatalog {
-    scan_local_mods_in_dir(&vera_data_dir(vera_bin).join("Mods"))
+    scan_local_mods_in_dir(&vera_profile_dir(vera_bin).join("Mods"))
 }
 
 pub fn scan_local_mods_in_dir(mods_dir: &Path) -> LocalModCatalog {
@@ -726,7 +768,7 @@ fn find_matching_map_file(vera_bin: &str, map_name: &str) -> Option<PathBuf> {
     if map_name.is_empty() || map_name.contains(['/', '\\']) {
         return None;
     }
-    let data_dir = vera_data_dir(Some(vera_bin));
+    let data_dir = vera_profile_dir(Some(vera_bin));
     let search_dirs = [
         data_dir.join("Maps"),
         data_dir.join("Maps").join("Random Maps"),
@@ -756,6 +798,13 @@ fn find_matching_map_file(vera_bin: &str, map_name: &str) -> Option<PathBuf> {
     None
 }
 
+fn check_replay_format(recorded: u32, supported: Option<u32>) -> Result<(), String> {
+    if let Some(expected) = supported.filter(|&v| v != 0 && recorded != 0 && v != recorded) {
+        return Err(format!("REPLAY_FORMAT:{recorded}:{expected}"));
+    }
+    Ok(())
+}
+
 /// Launches `vera20k --replay <replay.json> --ra2-dir <ra2_dir>` with exact positional arguments.
 pub fn launch_replay_managed(
     app: &AppHandle,
@@ -763,6 +812,7 @@ pub fn launch_replay_managed(
     vera_bin: &str,
     ra2_dir: &str,
     replay_path: &str,
+    replay_version: Option<u32>,
 ) -> Result<LaunchResponse, String> {
     if !Path::new(vera_bin).is_file() {
         return Err(format!("VERA20k binary not found: {vera_bin}"));
@@ -778,7 +828,7 @@ pub fn launch_replay_managed(
     let lower = replay_path.to_ascii_lowercase();
     let is_gz = lower.ends_with(".gz");
     let head = read_replay_head(src_path, is_gz)?;
-    let (map_name, _, _, playable) = parse_replay_header_bytes(&head);
+    let (map_name, _, recorded, playable) = parse_replay_header_bytes(&head);
     if !playable {
         return Err(
             "This recording is a diagnostic-only replay (missing startup state) and cannot be opened in playback mode."
@@ -786,6 +836,8 @@ pub fn launch_replay_managed(
         );
     }
 
+    // Cover files picked or dropped from outside the replay library too.
+    check_replay_format(recorded, replay_version)?;
     let label = if map_name.is_empty() {
         src_path
             .file_name()
@@ -813,15 +865,6 @@ pub fn launch_replay_managed(
                 fs::create_dir_all(&dir)
                     .map_err(|e| format!("Failed to create replay run dir: {e}"))?;
                 prune_old_runs(&runs_root, "replay-", 5);
-                let _ = fs::write(
-                    dir.join("config.toml"),
-                    build_config_toml_with_settings(
-                        ra2_dir,
-                        None,
-                        Some(&launcher_cfg.player_name),
-                        &launcher_cfg.engine_settings,
-                    ),
-                );
                 let dest_json = dir.join("replay.json");
                 if is_gz {
                     let src_file = File::open(src_path)
@@ -869,6 +912,8 @@ pub fn launch_replay_managed(
 
     let target_json_str = target_json.to_string_lossy().to_string();
     let mut cmd = Command::new(vera_bin);
+    game_directory(&mut cmd, vera_bin, ra2_dir);
+    launch_settings(&mut cmd, &launcher_cfg.player_name, &launcher_cfg.engine_settings);
     if !use_bundle {
         cmd.current_dir(&run_dir);
     }
@@ -1137,21 +1182,10 @@ pub fn render_map_preview_in_dir(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    if is_macos_app_bundle_exe(exe_path) {
-        let data_dir = vera_data_dir(Some(vera_bin));
-        let cfg_path = data_dir.join("config.toml");
-        if !cfg_path.is_file() {
-            let _ = fs::create_dir_all(&data_dir);
-            let _ = fs::write(&cfg_path, build_config_toml(ra2_dir, None));
-        }
-    } else {
+    game_directory(&mut cmd, vera_bin, ra2_dir);
+    if !is_macos_app_bundle_exe(exe_path) {
         fs::create_dir_all(work_dir)
             .map_err(|e| format!("Failed to create map-pic work dir: {e}"))?;
-        fs::write(
-            work_dir.join("config.toml"),
-            build_config_toml(ra2_dir, None),
-        )
-        .map_err(|e| format!("Failed to write map-pic config.toml: {e}"))?;
         cmd.current_dir(work_dir);
     }
 
@@ -1210,7 +1244,7 @@ pub fn inspect_map_card_previews_blocking(
     map_paths: &[String],
 ) -> Vec<MapCardPreview> {
     let cache_dir = app_data_dir().join("map-previews");
-    let vera_previews_dir = vera_data_dir(vera_bin).join("MapPreviews");
+    let vera_previews_dir = vera_profile_dir(vera_bin).join("MapPreviews");
     inspect_map_card_previews_in_dir(map_paths, &cache_dir, Some(&vera_previews_dir))
 }
 
@@ -1337,7 +1371,7 @@ pub fn get_cached_map_preview_paths_blocking(
     map_paths: &[String],
 ) -> Vec<String> {
     let cache_dir = app_data_dir().join("map-previews");
-    let vera_previews_dir = vera_data_dir(vera_bin).join("MapPreviews");
+    let vera_previews_dir = vera_profile_dir(vera_bin).join("MapPreviews");
     get_cached_map_preview_paths_in_dir(map_paths, &cache_dir, Some(&vera_previews_dir))
 }
 
@@ -1502,12 +1536,16 @@ fn import_map_files_into_dir(
         let parsed = File::open(&dest)
             .map(|f| parse_map_ini_meta_full(f, &fname))
             .unwrap_or_else(|_| ParsedMapIniMeta {
+                dimensions: None,
+                author: None,
                 name: clean_fallback_name(&fname),
                 theater: "Temperate".to_string(),
                 max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
                 quick_match_eligible: false,
             });
         imported.push(LocalMapEntry {
+            dimensions: parsed.dimensions,
+            author: parsed.author,
             name: parsed.name,
             filename: fname,
             path: dest.to_string_lossy().to_string(),
@@ -1529,7 +1567,7 @@ pub fn import_map_files(
     vera_bin: Option<&str>,
     src_paths: &[String],
 ) -> Result<Vec<LocalMapEntry>, String> {
-    let dest_dir = vera_data_dir(vera_bin).join("Maps");
+    let dest_dir = vera_profile_dir(vera_bin).join("Maps");
     import_map_files_into_dir(src_paths, &dest_dir)
 }
 
@@ -1790,6 +1828,17 @@ Theater=TEMPERATE
     }
 
     #[test]
+    fn replay_format_is_checked_only_when_both_versions_are_known() {
+        assert_eq!(check_replay_format(6, None), Ok(()));
+        assert_eq!(check_replay_format(0, Some(7)), Ok(()));
+        assert_eq!(check_replay_format(7, Some(7)), Ok(()));
+        assert_eq!(
+            check_replay_format(6, Some(7)),
+            Err("REPLAY_FORMAT:6:7".into())
+        );
+    }
+
+    #[test]
     fn distinguishes_playable_and_diagnostic_replays_including_gzip() {
         let dir = std::env::temp_dir().join(format!(
             "vera_launcher_replay_test_{}",
@@ -1881,6 +1930,21 @@ Theater=TEMPERATE
     }
 
     #[test]
+    fn scan_local_maps_reads_battlefield_dimensions_and_author() {
+        let map = b"[Basic]\nAuthor=River\n[Preview]\nSize=0,0,50,50\n[Map]\nSize=0, 0, 446, 437 ; cells\n";
+        let parsed = parse_map_ini_meta_full(&map[..], "Island");
+        assert_eq!(parsed.dimensions, Some([446, 437]));
+        assert_eq!(parsed.author.as_deref(), Some("River"));
+        for size in ["0,0,0,4", "0,0,9", "0,0,-1,88", "0,0,1,70000"] {
+            let text = format!("[Map]\nSize={size}");
+            assert_eq!(
+                parse_map_ini_meta_full(text.as_bytes(), "test").dimensions,
+                None
+            );
+        }
+    }
+
+    #[test]
     fn scan_local_maps_in_targets_dedupes_ignores_hidden_and_sorts_generated_first() {
         let root = make_catalog_temp_dir("scan_maps");
         let gen_dir = root.join("gen");
@@ -1950,6 +2014,52 @@ Theater=TEMPERATE
         assert!(qm_by_file("retail_2p.map"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_local_maps_walks_packs_only_in_map_roots_and_keeps_each_path() {
+        let root = make_catalog_temp_dir("map_packs");
+        for name in [
+            "Maps/Arena.map",
+            "Maps/Pack A/Arena.map",
+            "Maps/Pack B/Two/arena.MPR",
+            "Maps/Random Maps/random.map",
+            "Maps/.hidden/hidden.map",
+            "Maps/Pack B/notes.txt",
+            "Other/中文/ice.YRM",
+            "Retail/Campaign/mission.map",
+        ] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "[Basic]\nName=Arena\n[Map]\nTheater=SNOW\n").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(root.join("Maps"), root.join("Maps/Pack A/loop")).unwrap();
+            symlink(root.join("Retail"), root.join("Maps/escape")).unwrap();
+        }
+        let catalog = scan_local_maps_in_targets(vec![
+            (root.join("Maps"), "vera-maps"),
+            (root.join("Maps/Pack A"), "custom"),
+            (root.join("Other"), "custom"),
+            (root.join("Retail"), "retail-loose"),
+        ]);
+        assert_eq!(catalog.maps.len(), 5);
+        for (i, name) in [
+            "Maps/Arena.map",
+            "Maps/Pack A/Arena.map",
+            "Maps/Pack B/Two/arena.MPR",
+            "Maps/Random Maps/random.map",
+            "Other/中文/ice.YRM",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let map = &catalog.maps[i];
+            assert_eq!(Path::new(&map.path), root.join(name));
+            assert_eq!(map.source, if i == 4 { "custom" } else { "vera-maps" });
+        }
     }
 
     #[test]

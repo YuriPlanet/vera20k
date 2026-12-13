@@ -24,6 +24,9 @@
 //! considered-as list (a TechnoType's `TeamMember.ConsideredAs`), the fly
 //! wobble switch
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
+//! aircraft attack scatter switch (`[General] AircraftFiringForceScatter` and
+//! an AircraftType's `FiringForceScatter`), an AircraftType's
+//! `CurleyShuffle` or `IsALoaner`, the
 //! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
 //! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
 //! airstrike flare colours
@@ -52,8 +55,9 @@
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
-//! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
-//! switch (`[General] DisableOveroptimizationInTargeting`), the repair step
+//! `StartFacing`/`StartFacing.Random`), the aircraft pose direction split
+//! (`[AudioVisual] PoseDir.Production`/`PoseDir.Field`), the target-selection
+//! over-optimisation switch (`[General] DisableOveroptimizationInTargeting`), the repair step
 //! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
 //! moving check (`[General] ReadyToNextMission.MovingCheck`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
@@ -73,26 +77,44 @@
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
-//! overrides), the ApproachTarget pursuit and in-range stop (`[General]
+//! overrides), the paradrop drop delays (`[General] ParadropDelay`/
+//! `ParadropEndDelay` and an AircraftType's same nullable overrides), the Fly
+//! landing animation (`[AudioVisual] DefaultLandingAnim`,
+//! `DefaultLandingAnim.Dropship`, `DefaultLandingAnim.Carryall` and an
+//! AircraftType's `LandingAnim`), the crash spin multiplier (a non-building
+//! TechnoType's `CrashSpin.Multiplier`), the
+//! ApproachTarget pursuit and in-range stop (`[General]
 //! ApproachTarget.StopWhenInRange` and a TechnoType's
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
 //! keep-target-on-move latch (a VehicleType's `KeepTargetOnMove`,
 //! `KeepTargetOnMove.Weapon`, `KeepTargetOnMove.NoMorePursuit` and
 //! `KeepTargetOnMove.ExtraDistance`), the simple-deploy ammo change (a
-//! VehicleType's `Ammo.AddOnDeploy`), the
+//! VehicleType's `Ammo.AddOnDeploy`), the weapon recoil suppression (a
+//! WeaponType's `TurretRecoil.Suppress`), the
 //! per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
 //! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
-//! parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
+//! building considered-vehicle override (a BuildingType's `ConsideredVehicle`),
+//! the custom sell buildup length (a BuildingType's `SellBuildupLength`),
+//! the parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
 //! TechnoType's same key), the crush tilt and slowdown keys (`[General]
 //! CrushSlowdownMultiplier`/`SkipCrushSlowdown` and a VehicleType's
 //! `TiltsWhenCrushes.Vehicles`/`TiltsWhenCrushes.Overlays`,
 //! `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`,
-//! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), and the power plant
+//! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), the per-mode IFV type
+//! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
+//! `WeaponGroupAsN`), custom landing directions (a BuildingType's
+//! `AircraftDockingDir`/`AircraftDockingDirN` and an AircraftType's
+//! `LandingDir`), a BuildingType's `DisableDamageSound`, custom barracks exit
+//! cells (a BuildingType's `BarracksExitCell`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
-//! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
+//! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and the grinder
+//! permissions and extras (a BuildingType's `Grinding.AllowAllies`,
+//! `Grinding.AllowOwner`, `Grinding.AllowTypes`, `Grinding.DisallowTypes`,
+//! `Grinding.PlayDieSound`, `Grinding.Sound`, `Grinding.Weapon` and
+//! `Grinding.Weapon.RequiredCredits`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
 //! `ShowSpawnsPips`), crate improvements (`[CrateRules]` `CrateOnlyOnLand`,
@@ -113,9 +135,14 @@
 //! `Conventional.IgnoreUnits`, `PlayAnimAboveSurface`, `PlayAnimUnderground`
 //! and `AnimZAdjust`, with the `[General]`
 //! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
-//! `WarheadAnimZAdjust` fallbacks), and the beacon placement options (`[General]
-//! AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`).
-//! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
+//! `WarheadAnimZAdjust` fallbacks), the powered spawner blackout (a
+//! BuildingType's `Powered.KillSpawns`) and the missile target cell
+//! (`[CombatDamage] MissileSpawnAttackCell`), the beacon placement options
+//! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
+//! and the custom overpower thresholds (a BuildingType's
+//! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
+//! `ElectricAssaultLevel`). `AllowParallelAIQueues`, which Ares reads too, turns
+//! neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
 //! one, and the resolver's owner clears the aliases again if the master switch

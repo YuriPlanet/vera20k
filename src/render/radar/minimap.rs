@@ -110,7 +110,12 @@ impl Clone for RadarProjectionScratch<'_> {
     }
 }
 
-fn prepare_logic_order_updates<'a>(
+/// Each Logic object's radar update (`TechnoClass+0x4A0`), in `logic_order`;
+/// `None` for an object `frame` does not hold. The pool builds the updates
+/// that cannot reach the Dummy cell; the rest are built here, in order,
+/// through `cells`, the pass's isolated query. The pass may read the live
+/// world (`SimHost::presentation`), so no update stamps its Dummy.
+pub fn logic_order_updates<'a>(
     frame: &impl crate::render::snapshot::SnapshotObjects,
     logic_order: &[u64],
     local_owner: Option<InternedId>,
@@ -123,13 +128,18 @@ fn prepare_logic_order_updates<'a>(
     projection: RadarProjectionFacts,
     playfield_bounds: Option<PlayfieldBounds>,
     resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     conceal_unseen: bool,
 ) -> Vec<Option<RadarObjectUpdate>> {
-    crate::sim::parallel::map_with(
+    let prepared = crate::sim::parallel::map_with(
         logic_order,
         RadarProjectionScratch::default(),
         |scratch, stable_id| {
-            let entity = frame.object(*stable_id)?;
+            // The outer option is the remaining work. Only a query that
+            // could reach the shared fallback cell needs an ordered read.
+            let Some(entity) = frame.object(*stable_id) else {
+                return Some(None);
+            };
             if !radar_object_update_is_dummy_free(
                 entity,
                 local_owner,
@@ -148,7 +158,7 @@ fn prepare_logic_order_updates<'a>(
                     crate::map::resolved_terrain::NativeCellQuery::isolated(terrain)
                 })
             });
-            Some(build_radar_object_update(
+            Some(Some(build_radar_object_update(
                 entity,
                 local_owner,
                 fog,
@@ -161,9 +171,32 @@ fn prepare_logic_order_updates<'a>(
                 playfield_bounds,
                 cells.as_deref(),
                 conceal_unseen,
-            ))
+            )))
         },
-    )
+    );
+    prepared
+        .into_iter()
+        .zip(logic_order)
+        .map(|(prepared, &stable_id)| {
+            prepared.unwrap_or_else(|| {
+                let entity = frame.object(stable_id)?;
+                Some(build_radar_object_update(
+                    entity,
+                    local_owner,
+                    fog,
+                    alliances,
+                    full_visibility,
+                    control,
+                    rules,
+                    interner,
+                    projection,
+                    playfield_bounds,
+                    cells,
+                    conceal_unseen,
+                ))
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -670,7 +703,7 @@ impl MinimapRenderer {
                 }
             }
         }
-        let prepared = prepare_logic_order_updates(
+        let updates = logic_order_updates(
             frame,
             logic_order,
             local_owner,
@@ -683,28 +716,10 @@ impl MinimapRenderer {
             projection,
             self.playfield_bounds,
             resolved_terrain,
+            cells.as_ref(),
             conceal_unseen,
         );
-        for (&stable_id, prepared) in logic_order.iter().zip(prepared) {
-            let Some(entity) = frame.object(stable_id) else {
-                continue;
-            };
-            let update = prepared.unwrap_or_else(|| {
-                build_radar_object_update(
-                    entity,
-                    local_owner,
-                    fog,
-                    alliances,
-                    full_visibility,
-                    &control,
-                    rules,
-                    interner,
-                    projection,
-                    self.playfield_bounds,
-                    cells.as_ref(),
-                    conceal_unseen,
-                )
-            });
+        for update in updates.into_iter().flatten() {
             if let Some(event) = self.radar_tracker.update_object(update, false) {
                 self.create_enemy_sensed_event(event, sim_tick, rules);
             }

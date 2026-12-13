@@ -21,6 +21,7 @@ const BLOCKER: u64 = 4;
 
 ///705D60 is called by Fly Begin_Landing4CFA87 and the Jumpjet arrival
 ///transitions54BE2F/54C28C. Exercise those hosts through real frame work.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
     use crate::sim::command::{Command, CommandEnvelope};
@@ -158,7 +159,7 @@ fn center(cell: (u16, u16)) -> [i32; 3] {
 fn insert(sim: &mut Simulation, id: u64, name: &str, category: EntityCategory, point: [i32; 3]) {
     let owner = sim.interner.intern("AIRCRAFT_OWNER");
     let kind = sim.interner.intern(name);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         id,
         (point[0] / 256) as u16,
         (point[1] / 256) as u16,
@@ -179,10 +180,11 @@ fn insert(sim: &mut Simulation, id: u64, name: &str, category: EntityCategory, p
         .position
         .set_sub_y_for_test(SimFixed::from_num(point[1] % 256));
     entity.position.set_exact_z_leptons_for_test(Some(point[2]));
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_cell_marked_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(id + 1));
 }
 
@@ -288,9 +290,9 @@ pub(crate) fn fixture(input: &Value) -> (Simulation, RuleSet) {
         // the marked byte. Admit its explicit Mark(DOWN) publication here.
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(false);
         sim.add_entity_occupancy(id);
     }
@@ -349,6 +351,7 @@ fn name(target: Option<NavTargetRef>) -> Value {
     }
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn find_attack_cell_matches_original_searches() {
     let vectors = vectors();
@@ -394,6 +397,7 @@ fn find_attack_cell_matches_original_searches() {
 /// `Find_Attack_Cell`. `0x004DDC60` compares the other aircraft against
 /// itself, so the asker's own reservation must not refuse the cell it
 /// asked for.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn find_attack_cell_ignores_the_asking_aircrafts_own_reservation() {
     let input = json!({"name": "own_reservation", "param": [64, 64]});
@@ -432,9 +436,8 @@ fn find_attack_cell_ignores_the_asking_aircrafts_own_reservation() {
 fn set_current(sim: &mut Simulation, mission: MissionType) {
     sim.substrate
         .entities
-        .get_mut(OWNER)
+        .mission_mut_for_test(OWNER)
         .unwrap()
-        .mission
         .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
             current: MissionId::from_known(mission),
             suspended: MissionId::NONE,
@@ -465,13 +468,13 @@ fn queue(sim: &mut Simulation, mission: MissionType) {
 /// refuses while it is up, so Mission_Attack keeps running from its own
 /// state until one of its entries clears it, and the Commence that follows
 /// starts Mission_Move at state 0 (Commence zeroes Mission+0xBC).
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn a_move_queued_during_a_release_waits_for_mission_attack() {
     let (mut sim, rules) = fixture(&json!({}));
     set_current(&mut sim, MissionType::Attack);
-    let plane = sim.substrate.entities.get_mut(OWNER).unwrap();
-    plane
-        .mission
+    let (plane, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(OWNER).unwrap();
+    hot.mission_mut()
         .set_current_for_test(MissionId::from_known(MissionType::Attack), 5);
     plane.mission_leaf.set_aircraft_action_latch(true);
 
@@ -488,9 +491,9 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
         1,
         &rules,
     );
-    let plane = sim.substrate.entities.get(OWNER).unwrap();
+    let (plane, plane_hot) = sim.substrate.entities.get_with_hot(OWNER).unwrap();
     assert_eq!(
-        crate::sim::aircraft::attack_state(plane),
+        crate::sim::aircraft::attack_state(plane, plane_hot.mission()),
         Some(5),
         "Mission_Attack runs on until Commence"
     );
@@ -512,16 +515,17 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
         2,
         &rules,
     );
-    let plane = sim.substrate.entities.get(OWNER).unwrap();
+    let mission = sim.substrate.entities.mission(OWNER).unwrap();
     assert_eq!(
-        plane.mission.current(),
+        mission.current(),
         MissionId::from_known(MissionType::Move)
     );
-    assert_eq!(plane.mission.handler_state(), 0);
+    assert_eq!(mission.handler_state(), 0);
 }
 
 /// The Move slot `0x004166C0` sends a `Carryall=` type to `0x00416D50`; no
 /// retail aircraft type sets the key, so every one runs `0x004166E0`.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn retail_aircraft_types_are_not_carryalls() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
@@ -584,6 +588,7 @@ fn first_cell_destination_for_a_tree_order(
 /// Find_Attack_Cell `0x00418E20` and IsLandZoneClear `0x004DDC60` ask for its
 /// center (vt+0x48) like any other target. The center lookup knew only
 /// Technos and panicked here (#4136).
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn an_aircraft_sent_to_a_tree_lands_beside_it() {
     let tree = (18, 15);
@@ -600,6 +605,7 @@ fn an_aircraft_sent_to_a_tree_lands_beside_it() {
 
 /// FindFireLocation `0x004197C0` reads a tree's center the same way: an
 /// attack order on one flies to a firing cell instead of dropping the order.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn an_aircraft_attacking_a_tree_takes_a_firing_cell() {
     let armed = "[HORNET]\nPrimary=TreeGun\nAmmo=2\n[TreeGun]\nDamage=10\nROF=20\nRange=4\n\

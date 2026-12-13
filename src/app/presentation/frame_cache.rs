@@ -68,6 +68,8 @@ pub struct PresentationFrameCache {
     /// Whether frames capture the local player's planning graph
     /// (`capture_planning`); off, capture skips scanning entities for planning.
     capture_planning: bool,
+    /// Collect base providers only while the placement outline can draw.
+    capture_build_area: bool,
     /// Where frames place buildings on high terrain: the config's
     /// `[graphics] high_terrain_building_lift`, given at start-up and never
     /// changed after.
@@ -88,6 +90,7 @@ impl PresentationFrameCache {
             local_looks: LocalLooks::default(),
             status_amounts: false,
             capture_planning: false,
+            capture_build_area: false,
             high_terrain_lift,
         }
     }
@@ -115,7 +118,7 @@ impl PresentationFrameCache {
         }
         slot.retire_frame();
         let started = Instant::now();
-        let frame = Arc::new(PresentationFrame::capture_with_looks(
+        let mut frame = PresentationFrame::capture_with_looks(
             runtime,
             &slot.sidebar_types,
             self.status_rows,
@@ -123,7 +126,11 @@ impl PresentationFrameCache {
             self.status_amounts,
             self.capture_planning,
             self.high_terrain_lift,
-        ));
+        );
+        if self.capture_build_area {
+            frame.capture_build_area(runtime);
+        }
+        let frame = Arc::new(frame);
         let capture = Some(started.elapsed());
         slot.frame = Some(CapturedFrame {
             world_gen,
@@ -256,6 +263,15 @@ impl PresentationFrameCache {
         if !host.is_lent() {
             self.slot.get_mut().retire_frame();
         }
+    }
+
+    /// Starting placement while paused needs fresh provider cells even if the
+    /// world generation has not changed. A lent frame must survive until reclaim.
+    pub(crate) fn capture_build_area(&mut self, host: &SimHost, on: bool) {
+        if on && !self.capture_build_area && !host.is_lent() {
+            self.slot.get_mut().retire_frame();
+        }
+        self.capture_build_area = on;
     }
 
     /// Have frames capture the local player's planning graph while Planning

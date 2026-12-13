@@ -212,6 +212,7 @@ pub fn replay(row: &Value) -> Replay {
 
 /// Each row's house, power and Super state after `0x004571E0`. The radar
 /// event and EVA lines are the app's (`sound_dispatch` replays them).
+#[cfg(tests_sim_p_s)]
 #[test]
 fn infiltrate_matches_the_original() {
     for row in rows() {
@@ -322,6 +323,7 @@ fn infiltrate_matches_the_original() {
 }
 
 /// Every spy gain changes the world hash.
+#[cfg(tests_sim_p_s)]
 #[test]
 fn spy_gains_are_hashed() {
     let mut sim = Simulation::new();
@@ -400,6 +402,7 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, rx: u16
 /// `InfantryClass::What_Action_OnObject`'s infiltration arm
 /// (`0x0051EE3B..0x0051EEEF`): the local player's `Infiltrate=`
 /// infantryman over another house's building that its flags admit.
+#[cfg(tests_sim_p_s)]
 #[test]
 fn the_infiltration_arm_takes_only_admitted_buildings() {
     let rules = arena_rules();
@@ -488,6 +491,7 @@ fn capture(sim: &mut Simulation, actor: u64, building: u64) {
 /// The spy's Capture order walks it into the enemy power plant: its
 /// PerCellProcess arm (`0x00519FF8..0x0051A02E`) infiltrates the building,
 /// whose owner's power blacks out for `SpyPowerBlackout=`, and removes it.
+#[cfg(tests_sim_p_s)]
 #[test]
 fn a_spy_sent_into_an_enemy_power_plant_blacks_it_out() {
     let rules = arena_rules();
@@ -504,9 +508,7 @@ fn a_spy_sent_into_an_enemy_power_plant_blacks_it_out() {
     // tail's.
     assert!(
         run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
-            sim.entities()
-                .get(spy)
-                .is_none_or(|spy| !spy.lifecycle.object_alive())
+            !sim.entities().is_object_alive(spy)
         }),
         "the spy never went in"
     );
@@ -541,6 +543,7 @@ fn a_spy_sent_into_an_enemy_power_plant_blacks_it_out() {
 /// plant on Attack, as a team's action 46 hands it one. `Assign_Target`'s
 /// infiltration arm heads it for the plant, Mission_Attack's computer arm
 /// puts it on Capture, and it walks in and blacks the plant's owner out.
+#[cfg(tests_sim_p_s)]
 #[test]
 fn a_computer_spy_attacking_a_power_plant_goes_in() {
     let rules = arena_rules();
@@ -570,11 +573,11 @@ fn a_computer_spy_attacking_a_power_plant_goes_in() {
     let mut captured = false;
     assert!(
         run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
-            let Some(spy) = sim.entities().get(spy) else {
+            let Some((_, spy_hot)) = sim.entities().get_with_hot(spy) else {
                 return true;
             };
-            captured |= spy.mission.current() == MissionId::from_known(MissionType::Capture);
-            !spy.lifecycle.object_alive()
+            captured |= spy_hot.mission().current() == MissionId::from_known(MissionType::Capture);
+            !spy_hot.status().is_object_alive()
         }),
         "the spy never went in"
     );
@@ -603,6 +606,7 @@ fn a_computer_spy_attacking_a_power_plant_goes_in() {
 /// arm over a `Capturable=` building, but its PerCellProcess arm only drops
 /// its destination and scatters it from the building
 /// (`0x0051A03E..0x0051A061`): no infiltration, no capture.
+#[cfg(tests_sim_p_s)]
 #[test]
 fn an_infiltrator_that_is_no_agent_is_scattered_from_the_building() {
     let rules = arena_rules();
@@ -644,6 +648,7 @@ fn an_infiltrator_that_is_no_agent_is_scattered_from_the_building() {
 /// veteran where InitFromType asks the flag: `Trainable=` infantry for a
 /// barracks; `Trainable=` units that are not `Naval=`, and buildings that
 /// undeploy, for a war factory.
+#[cfg(tests_sim_p_s)]
 #[test]
 fn factory_infiltration_makes_later_objects_veteran() {
     let rules = arena_rules();
@@ -674,6 +679,7 @@ fn factory_infiltration_makes_later_objects_veteran() {
 /// Retail rules through the production reader: the Spy is the one
 /// `Agent=` infiltrator, the `Spyable=` buildings, `[AI] BuildTech=`, and
 /// the two `[General]` values its effects read.
+#[cfg(tests_sim_p_s)]
 #[test]
 fn retail_rules_name_the_spy_and_what_it_enters() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -712,6 +718,7 @@ fn retail_rules_name_the_spy_and_what_it_enters() {
 /// Without the keys, the two `[General]` values are the RulesClass
 /// constructor's: `SpyPowerBlackout` 0 (`0x0066680A`) and
 /// `SpyMoneyStealPercent` 0.5f (`0x00666810`).
+#[cfg(tests_sim_p_s)]
 #[test]
 fn spy_rules_default_to_the_constructor_values() {
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();

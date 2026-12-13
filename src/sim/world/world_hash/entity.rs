@@ -309,10 +309,11 @@ pub(super) fn hash_entity_owed(
     }
     // Independent lifecycle axes and deterministic Rust bookkeeping.
     // Keep this order fixed: it is part of the lockstep hash contract.
-    entity.lifecycle.object_alive().hash(hasher);
-    entity.lifecycle.in_limbo().hash(hasher);
-    entity.lifecycle.cell_marked().hash(hasher);
-    entity.death.is_dying().hash(hasher);
+    let status = hot.status();
+    status.is_object_alive().hash(hasher);
+    status.in_limbo().hash(hasher);
+    status.cell_marked().hash(hasher);
+    status.is_dying().hash(hasher);
     entity
         .seldom
         .removal_facts
@@ -322,7 +323,7 @@ pub(super) fn hash_entity_owed(
     // TechnoClass+0x3D5 is mutable admission state, not a derived
     // position query: ordinary movement is promote-only while
     // teleport and Set_Clipped_LocalSize own exact demotions.
-    entity.in_playfield().hash(hasher);
+    status.in_playfield().hash(hasher);
     hot.move_sound().is_active().hash(hasher);
     entity.crash.is_crashing().hash(hasher);
     entity.crash.seen().hash(hasher);
@@ -348,7 +349,7 @@ pub(super) fn hash_entity_owed(
     entity.position.sub_x().hash(hasher);
     entity.position.sub_y().hash(hasher);
     // The body FacingClass (`+0x388`), each Techno's one heading.
-    entity.body_facing.hash(hasher);
+    hot.body_facing().hash(hasher);
     // The barrel elevation (`+0x370`), tagged, once an Unlimbo moved
     // it off its constructor value.
     if !entity.barrel_elevation_is_constructed() {
@@ -450,7 +451,7 @@ pub(super) fn hash_entity_owed(
     if entity.building.building_powered_center.is_counted() {
         b"building-powered-center-v1".hash(hasher);
     }
-    if entity.deactivated.is_offline() {
+    if status.is_offline() {
         b"techno-deactivated-v1".hash(hasher);
     }
     entity.hash_emp_state(hasher);
@@ -515,7 +516,7 @@ pub(super) fn hash_entity_owed(
         b"techno-initial-owner-v1".hash(hasher);
         entity.initial_owner().hash(hasher);
     }
-    entity.health.current().hash(hasher);
+    hot.health().current().hash(hasher);
     hot.estimated_health().get().hash(hasher);
     entity.type_ref().hash(hasher);
     (entity.category() as u8).hash(hasher);
@@ -733,7 +734,7 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    entity.on_bridge().hash(hasher);
+    status.on_bridge().hash(hasher);
     entity
         .seldom
         .runtime_bridge_transition
@@ -780,15 +781,15 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    if let Some(target) = entity.attack_target.target() {
+    if let Some(target) = hot.attack_target().target() {
         1u8.hash(hasher);
 
         target.hash(hasher);
     } else {
         0u8.hash(hasher);
     }
-    entity.seldom.rearm_timer.start_frame().hash(hasher);
-    entity.seldom.rearm_timer.duration().hash(hasher);
+    hot.rearm_timer().start_frame().hash(hasher);
+    hot.rearm_timer().duration().hash(hasher);
     entity.seldom.weapon_burst.hash(hasher);
     entity.building.pending_building_fire.pending().hash(hasher);
     if entity.building.prism_support_count.count() != 0 {
@@ -1060,9 +1061,9 @@ pub(super) fn hash_entity_owed(
     let previous_warp_out = entity.temporal.chain_head().is_some()
         || entity.ares_chronoshifting()
         || entity.chrono_warp().is_some_and(|warp| warp.is_departing());
-    if entity.is_warped_out() != previous_warp_out {
+    if status.is_warped_out() != previous_warp_out {
         0x270_u32.hash(hasher);
-        entity.is_warped_out().hash(hasher);
+        status.is_warped_out().hash(hasher);
     }
     // TemporalImUsing (+274) and TemporalTargetingMe (+278). Objects
     // with neither fold nothing, so worlds without a Temporal firer
@@ -1115,7 +1116,7 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    hash_mission_com(&entity.mission, owed_visits, hasher);
+    hash_mission_com(&hot.mission(), owed_visits, hasher);
     hash_mission_leaf(&entity.mission_leaf, hasher);
     if let Some(post) = entity.seldom.patrol_post.cell() {
         b"foot-patrol-post-v1".hash(hasher);

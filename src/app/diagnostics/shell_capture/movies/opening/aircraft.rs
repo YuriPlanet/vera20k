@@ -39,16 +39,16 @@ pub(super) fn observe(
         &NativeDisplayOrder::from_world(sim, None),
     );
     let mut observations = Vec::new();
-    let model_coverage = sim.entities().values()
-        .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Aircraft)
-        .map(|entity| {
+    let model_coverage = sim.entities().values_with_status()
+        .filter(|(entity, _)| entity.category() == crate::map::entities::EntityCategory::Aircraft)
+        .map(|(entity, status)| {
             let name = sim.interner().resolve(entity.type_ref());
             let frames = match_state.match_presentation.atlases().unit_atlas()
                 .map(|atlas| atlas.frame_counts.iter().filter(|((model,_,_),_)| model == name)
                     .map(|((_,layer,turret),count)| json!({"layer": format!("{layer:?}"), "turret": turret, "frames": count}))
                     .collect::<Vec<_>>()).unwrap_or_default();
             json!({"id": entity.stable_id(), "type": name, "voxel": entity.is_voxel(),
-                "limbo": entity.lifecycle.in_limbo(), "passenger": entity.passenger_role().is_inside_transport(),
+                "limbo": status.in_limbo(), "passenger": entity.passenger_role().is_inside_transport(),
                 "atlas_frames": frames})
         }).collect::<Vec<_>>();
     for object in objects.iter() {

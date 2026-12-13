@@ -37,7 +37,7 @@ fn scene_with_firer(
          [WeaponTypes]\n0=GUN\n\
          [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
          [Warheads]\n0=WH\n{warheads}\
-         [WH]\nCellSpread=0\n{wh_ini}\
+         [WH]\n{wh_ini}\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n{firer_ini}\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n{target_ini}\n\
          {sections}"
@@ -56,7 +56,7 @@ fn scene_with_firer(
 }
 
 fn health(sim: &Simulation, id: u64) -> i32 {
-    sim.entities().get(id).expect("entity").health.current()
+    sim.entities().health(id).expect("entity").current()
 }
 
 fn detonation(
@@ -67,8 +67,8 @@ fn detonation(
     damage: i32,
 ) -> ProjectileDetonation {
     let coords = {
-        let target = sim.entities().get(target).expect("target");
-        object_get_coords(target, sim.map.resolved_terrain.as_ref())
+        let (target, status) = sim.entities().get_with_status(target).expect("target");
+        object_get_coords(target, status.on_bridge(), sim.map.resolved_terrain.as_ref())
     };
     ProjectileDetonation {
         projectile_id: target,
@@ -102,8 +102,8 @@ fn shoot(
 fn phobos_zero_spread_direct_area_keeps_the_intended_target() {
     let (mut sim, rules, firer, target) = scene("", "Crit.Chance=0\n", "", "", "Russians");
     let impact = {
-        let firer = sim.entities().get(firer).expect("firer");
-        object_get_coords(firer, sim.map.resolved_terrain.as_ref())
+        let (firer, status) = sim.entities().get_with_status(firer).expect("firer");
+        object_get_coords(firer, status.on_bridge(), sim.map.resolved_terrain.as_ref())
     };
     let warhead = rules.warhead("WH").expect("warhead");
     let source_house = sim.entities().get(firer).map(|entity| entity.owner());
@@ -157,7 +157,7 @@ fn detonate_once(
         source_house,
         impact,
         intended,
-        &[],
+        Some(&[]),
         &mut effects,
     );
     run.finish();
@@ -461,4 +461,187 @@ fn crit_warhead_allocates_an_unlisted_type() {
         30,
         "the allocated crit warhead detonated"
     );
+}
+
+#[test]
+fn special_impacts_attach_once_without_applying_ordinary_damage() {
+    for special in ["IvanBomb", "Temporal", "MindControl"] {
+        for (spread, immediate) in [(0, true), (2, true), (2, false)] {
+            let (mut sim, rules, firer, target) = scene_with_firer(
+                "",
+                &format!(
+                    "{special}=yes\nCellSpread={spread}\nAttachEffect.AttachTypes=MARK\n\
+                     ApplyPerTargetEffectsOnDetonate={}\n",
+                    if immediate { "yes" } else { "no" },
+                ),
+                "",
+                "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nCumulative=yes\nFirepowerMultiplier=2\n",
+                "Immune=yes\n",
+                "Russians",
+            );
+            assert_eq!(
+                rules.warhead("WH").unwrap().cell_spread_f64,
+                f64::from(spread)
+            );
+            let neighbor = sim
+                .spawn_object("TARGET", "Russians", 23, 20, 0, &rules)
+                .unwrap();
+            let distant = sim
+                .spawn_object("TARGET", "Russians", 25, 20, 0, &rules)
+                .unwrap();
+            let mut rng = sim.scenario_rng.clone();
+            if immediate {
+                rng.random_double();
+                rng.random_double();
+            }
+            shoot(&mut sim, &rules, "WH", firer, target, 40);
+            for (id, affected) in [
+                (target, immediate),
+                (neighbor, immediate && spread > 0),
+                (distant, false),
+            ] {
+                let entity = sim.entities().get(id).unwrap();
+                assert_eq!(
+                    entity.phobos_attach_effects().instances().len(),
+                    usize::from(affected),
+                    "{special} spread {spread} immediate {immediate} target {id}"
+                );
+                assert_eq!(
+                    entity.phobos_stat_multipliers().firepower,
+                    if affected { 2.0 } else { 1.0 },
+                    "{special} modifies firepower only on affected targets"
+                );
+                assert_eq!(health(&sim, id), 500, "{special} defers ordinary damage");
+            }
+            assert_eq!(
+                sim.scenario_rng.logical_state(),
+                rng.logical_state(),
+                "{special} draws the buffers once"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_ordinary_impact_applies_a_cumulative_effect_once_in_either_mode() {
+    for timing in ["", "ApplyPerTargetEffectsOnDetonate=no\n"] {
+        let (mut sim, rules, firer, target) = scene(
+            "",
+            &format!("{timing}CellSpread=1\nAttachEffect.AttachTypes=MARK\n"),
+            "",
+            "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nCumulative=yes\nFirepowerMultiplier=2\n",
+            "Russians",
+        );
+        shoot(&mut sim, &rules, "WH", firer, target, 40);
+        let unit = sim.entities().get(target).unwrap();
+        assert_eq!(unit.phobos_attach_effects().instances().len(), 1);
+        assert_eq!(unit.phobos_stat_multipliers().firepower, 2.0);
+        assert_eq!(health(&sim, target), 460);
+    }
+}
+
+#[test]
+fn an_immediate_critical_hit_cannot_trade_a_live_captive_for_a_dead_unit() {
+    check_lethal_capture("TARGET");
+}
+
+#[test]
+fn an_immediate_critical_hit_cannot_capture_an_exploding_building() {
+    check_lethal_capture("BARREL");
+}
+
+fn check_lethal_capture(second_type: &str) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [BuildingTypes]\n0=BARREL\n\
+         [BARREL]\nStrength=500\nArmor=none\nExplodes=yes\nImmuneToPsionics=no\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=GRAB\n\
+         [Warheads]\n0=GRAB\n1=LETHAL\n\
+         [GRAB]\nMindControl=yes\nCellSpread=0\nCrit.Chance=1\nCrit.ExtraDamage=30\n\
+         [LETHAL]\nMindControl=yes\nCellSpread=0\nCrit.Chance=1\nCrit.ExtraDamage=700\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 3529);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .unwrap();
+    let first = sim
+        .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+        .unwrap();
+    let second = sim
+        .spawn_object(second_type, "Russians", 23, 20, 0, &rules)
+        .unwrap();
+    let captives = |sim: &Simulation| {
+        sim.entities()
+            .get(firer)
+            .unwrap()
+            .capture_manager()
+            .unwrap()
+            .victims()
+            .collect::<Vec<_>>()
+    };
+    for (name, id) in [("GRAB", first), ("LETHAL", second)] {
+        let mut shot = detonation(&mut sim, name, firer, id, 1);
+        shot.reason = if id == first {
+            ProjectileDetonationReason::AttachEffectShot
+        } else {
+            ProjectileDetonationReason::CritWarhead
+        };
+        let mut run = ReceiverRun::default();
+        commit_projectiles(&mut sim, &mut run, &[shot], &rules, None);
+        run.finish();
+        if id == first {
+            assert_eq!(sim.entities().health(id).unwrap().current(), 470);
+        } else if second_type == "BARREL" {
+            assert!(sim.entities().status(id).unwrap().is_object_alive());
+            assert_eq!(sim.entities().health(id).unwrap().current(), 0);
+        } else {
+            assert!(
+                !sim.entities()
+                    .status(id)
+                    .is_some_and(|s| s.is_object_alive())
+            );
+        }
+        assert_eq!(
+            captives(&sim),
+            [first],
+            "{name} must preserve the live captive"
+        );
+    }
+}
+
+#[test]
+fn special_impacts_check_the_rank_of_each_neighbor() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "IvanBomb=yes\nCellSpread=2\nAffectsVeterancy=rookie\nAttachEffect.AttachTypes=MARK\n",
+        "",
+        "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n",
+        "Russians",
+    );
+    let veteran = sim
+        .spawn_object("TARGET", "Russians", 23, 20, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(veteran)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    shoot(&mut sim, &rules, "WH", firer, target, 40);
+    let power = |id| {
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower
+    };
+    assert_eq!(power(target), 2.0);
+    assert_eq!(power(veteran), 1.0);
 }

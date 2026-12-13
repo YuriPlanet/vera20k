@@ -86,6 +86,10 @@ use crate::ui::sidebar::SidebarTheme;
 use vera20k_gui::shell::bar;
 use vera20k_gui::shell::trackbar::value_text_rect;
 
+const ROOM_DISABLED_BUTTON_FACE_RGB: [f32; 3] = [60.0 / 255.0; 3];
+const ROOM_DISABLED_BUTTON_BEVEL_LIGHT_RGB: [f32; 3] = [88.0 / 255.0; 3];
+const ROOM_DISABLED_BUTTON_BEVEL_DARK_RGB: [f32; 3] = [34.0 / 255.0; 3];
+
 /// A list's rows as the host keeps them: each row's text and packed
 /// `00BBGGRR` colour (`u32::MAX` for the node's own).
 pub type HostRows = Vec<(String, u32)>;
@@ -137,6 +141,10 @@ pub enum ButtonArt {
     /// Owner-draw type-3 buttons (MNBTTN), pushed under the pointer, with
     /// their caption centred.
     Modal,
+    /// [`Self::Modal`]'s MNBTTN art 3-sliced into the button's rect (its
+    /// bevel ends kept, its middle stretched), so a button is as wide as its
+    /// word (VERA's roster headers).
+    ModalSliced,
     /// [`Self::Modal`]'s art with its caption centred on the whole rect,
     /// pressed or not (VERA's team bar).
     ModalCentred,
@@ -177,6 +185,10 @@ pub enum ButtonArt {
     ModalBox,
 }
 
+/// The native columns MNBTTN keeps at its left and right when a Join button
+/// is 3-sliced to its word.
+const JOIN_BUTTON_CAPS: (i32, i32) = (12, 12);
+
 impl ButtonArt {
     /// The button that shows pushed: the Modal and Side buttons' only while
     /// the pointer is still on it (`held`, 612B70), the others' while their
@@ -184,6 +196,7 @@ impl ButtonArt {
     fn pushed(self, held: Option<NodeId>, captured: Option<NodeId>) -> Option<NodeId> {
         match self {
             ButtonArt::Modal
+            | ButtonArt::ModalSliced
             | ButtonArt::ModalCentred
             | ButtonArt::ModalSqueezed
             | ButtonArt::ModalType2
@@ -211,7 +224,7 @@ impl ButtonArt {
                 && standard_panel_art
                 && scale.base_rect(rect).w >= SDBTNANM_CELL_W_NARROW);
         match (self, own_align) {
-            (ButtonArt::Modal, _) => (
+            (ButtonArt::Modal | ButtonArt::ModalSliced, _) => (
                 crate::app::frontend::shell_pass::owner_draw_button_label_rect(rect, pressed),
                 centred,
             ),
@@ -258,9 +271,10 @@ pub enum FrameArt {
     /// native's extra pixel and the two-pixel border). `outer_light` puts
     /// the light colour on the outer ring (a sunken field).
     Plain { outer_light: bool },
-    /// A one-pixel outline in one colour on the node's rect (VERA's roster's
-    /// group and team bar boxes).
-    Outline { rgb: [f32; 3] },
+    /// A two-pixel groove on the node's rect, the owner-draw bevel's light
+    /// outer line and dark inner one; `inner` replaces the dark line with a
+    /// highlight while the box is lit (VERA's room roster frames).
+    Groove { inner: Option<[f32; 3]> },
     /// The node's rect filled in one colour at `depth` (VERA's roster's
     /// band behind the local player's row).
     Fill { rgb: [f32; 3], depth: f32 },
@@ -334,6 +348,12 @@ pub enum Picture {
     /// The LAN host or accepted icon (host first), clipped and centred;
     /// neither shows none.
     Status { host: bool, accepted: bool },
+    /// The amber hourglass of a busy player, frame `frame` of four, at whole
+    /// pixel scale clipped and centred in the node (VERA's room roster).
+    Hourglass(usize),
+    /// The ping bars of `level` (0 unknown, all grey, to 4), drawn as the
+    /// hourglass.
+    Ping(u8),
     /// C2/C9's emote pictures (`wodact` released, `wouact` pressed).
     Emote,
     /// An image button's PCX faces on the page art ([`GuiStyle::art`]),
@@ -373,6 +393,8 @@ pub struct GuiStyle<'a> {
     pub ime: bool,
     /// The buttons' art and caption.
     pub buttons: ButtonArt,
+    /// Grey the disabled MNBTTN face for room Join/Watch controls only.
+    pub grey_disabled_sliced_buttons: bool,
     /// A button's own art by its `Id`, in place of `buttons`.
     pub art_of: Option<&'a dyn Fn(i32) -> Option<ButtonArt>>,
     /// The host's text for a node by its `Id` (a status, a name), in place
@@ -435,6 +457,9 @@ pub struct GuiStyle<'a> {
     /// (a team's tint, a caption lit under the pointer), in place of its
     /// `Color`.
     pub rgb_of: Option<&'a dyn Fn(i32) -> Option<[f32; 3]>>,
+    /// A face caption's host colour by its `Id`, independent of a cell's
+    /// highlight/ring colour (for example a busy roster name).
+    pub text_rgb_of: Option<&'a dyn Fn(i32) -> Option<[f32; 3]>>,
     /// The picture an `Image` node or an image button shows by its `Id`,
     /// in place of its `Art` flag.
     pub picture_of: Option<&'a dyn Fn(i32) -> Option<Picture>>,
@@ -447,6 +472,16 @@ pub struct GuiStyle<'a> {
     /// Combo faces show their caption whole in the arrow-reserved text
     /// rect, clipped there, rather than squeezed and cut (BC6's).
     pub clipped_faces: bool,
+    /// A text is squeezed to its node's width (and only then cut) instead of
+    /// overflowing: VERA's roster's column headings, each over its own cell.
+    pub fit_text: bool,
+    /// A combo's colour swatch is a 12x12 chip in the field, not the whole
+    /// field stretched (VERA's roster's Colour cell).
+    pub square_swatch: bool,
+    /// A combo's face is a horizontal 3-slice of the widest face art that
+    /// fits, keeping its bevel ends, rather than the whole face stretched
+    /// (VERA's roster's cells).
+    pub slice_face: bool,
     /// Owner-draw combos, by id, whose face centres its caption left of the
     /// arrow. None on every page but VERA's wide Skirmish.
     pub centred_faces: Option<&'a dyn Fn(i32) -> bool>,
@@ -454,11 +489,16 @@ pub struct GuiStyle<'a> {
     /// its one-pixel resource frame, BC6's chat); the node keeps the whole
     /// rect for its hits and its caret's scrolling.
     pub edit_inset: Option<i32>,
+    /// Physical-pixel right-edge correction for scaled NewEdit frame art.
+    pub edit_frame_right_px: i32,
     /// An edit's hint by its `Id` while it shows nothing (the host's word),
     /// with its left inset in base pixels: drawn in the edit's rect less
-    /// that inset, vertically centred in the style's colour, after the
-    /// edit's own paint (VERA's search boxes).
+    /// that inset, vertically centred in the style's colour (or `hint_rgb`),
+    /// after the edit's own paint (VERA's search boxes).
     pub hint_of: Option<&'a dyn Fn(i32) -> Option<(String, i32)>>,
+    /// Optional colour for an edit's empty hint (`hint_of`), when distinct
+    /// from active text (`rgb`).
+    pub hint_rgb: Option<[f32; 3]>,
     /// An edit's face by its `Id`, in place of the NewEdit's ([`EditFace`]).
     pub edit_face_of: Option<&'a dyn Fn(i32) -> Option<EditFace>>,
     /// A list's message by its `Id` while it holds no rows (why it is
@@ -498,6 +538,7 @@ impl Default for GuiStyle<'_> {
         GuiStyle {
             ime: true,
             buttons: ButtonArt::Host,
+            grey_disabled_sliced_buttons: false,
             art_of: None,
             text_of: None,
             rows_of: None,
@@ -520,13 +561,19 @@ impl Default for GuiStyle<'_> {
             dim_disabled_checkboxes: false,
             reveal_of: None,
             rgb_of: None,
+            text_rgb_of: None,
             picture_of: None,
             focus_of: None,
             ime_target: None,
             clipped_faces: false,
+            fit_text: false,
+            square_swatch: false,
+            slice_face: false,
             centred_faces: None,
             edit_inset: None,
+            edit_frame_right_px: 0,
             hint_of: None,
+            hint_rgb: None,
             edit_face_of: None,
             empty_of: None,
             solid_lists: false,
@@ -1293,6 +1340,56 @@ pub fn paint_gui_into(
                             ))
                         });
                     }
+                    (ButtonArt::ModalSliced, Some(atlas)) => {
+                        // The same MNBTTN frames, 3-sliced into the rect so
+                        // the button is as wide as its word.
+                        let frames = super::type3_button_frames(atlas);
+                        if let Some(entry) = frames.select(pressed, enabled) {
+                            paint.draw(Material::Controls, |out, _| {
+                                shell_paint::push_entry_sliced(
+                                    out,
+                                    entry,
+                                    rect,
+                                    JOIN_BUTTON_CAPS,
+                                    scale,
+                                    SHELL_CONTROL_DEPTH,
+                                )
+                            });
+                        }
+                        // The room's MNBTTN art has no disabled frame. Replace
+                        // only its Join/Watch face with neutral grey and a
+                        // neutral bevel; a translucent wash leaves the art's
+                        // peach tint visible and can erase label contrast.
+                        if style.grey_disabled_sliced_buttons && !enabled {
+                            paint.draw(Material::Controls, |out, _| {
+                                super::chrome::push_solid_rect_px(
+                                    out,
+                                    atlas.white_pixel,
+                                    rect,
+                                    ROOM_DISABLED_BUTTON_FACE_RGB,
+                                    SHELL_CONTROL_DEPTH - 0.00001,
+                                );
+                                super::chrome::push_bevel_ring_px(
+                                    out,
+                                    atlas.white_pixel,
+                                    rect,
+                                    ROOM_DISABLED_BUTTON_BEVEL_LIGHT_RGB,
+                                    ROOM_DISABLED_BUTTON_BEVEL_DARK_RGB,
+                                    SHELL_CONTROL_DEPTH - 0.00002,
+                                );
+                                if rect.w > 2 && rect.h > 2 {
+                                    super::chrome::push_bevel_ring_px(
+                                        out,
+                                        atlas.white_pixel,
+                                        RectPx::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
+                                        ROOM_DISABLED_BUTTON_BEVEL_DARK_RGB,
+                                        ROOM_DISABLED_BUTTON_BEVEL_LIGHT_RGB,
+                                        SHELL_CONTROL_DEPTH - 0.00003,
+                                    );
+                                }
+                            });
+                        }
+                    }
                     (ButtonArt::Plate, Some(atlas)) => {
                         paint.draw(Material::Controls, |out, _| {
                             super::chrome::push_solid_rect(
@@ -1314,13 +1411,19 @@ pub fn paint_gui_into(
                 let Some(label) = caption(node).filter(|t| !covered && !t.is_empty()) else {
                     return;
                 };
-                let rgb = text_rgb(
-                    gui,
-                    node,
-                    enabled || art == ButtonArt::PanelCentred,
-                    style.rgb,
-                    Some(shell_paint::SHELL_TEXT_RGB_DISABLED),
-                );
+                let room_disabled =
+                    art == ButtonArt::ModalSliced && style.grey_disabled_sliced_buttons && !enabled;
+                let rgb = if room_disabled {
+                    style.rgb
+                } else {
+                    text_rgb(
+                        gui,
+                        node,
+                        enabled || art == ButtonArt::PanelCentred,
+                        style.rgb,
+                        Some(shell_paint::SHELL_TEXT_RGB_DISABLED),
+                    )
+                };
                 let own_align = gui.get(node, Prop::Align).ok().flatten().map(|_| align);
                 let (at, align) =
                     art.caption_rect(rect, pressed, own_align, scale, standard_panel_art);
@@ -1571,9 +1674,18 @@ pub fn paint_gui_into(
                     .hint_of
                     .zip(id(node))
                     .and_then(|(hint_of, id)| hint_of(id));
+                let hint_rgb = style.hint_rgb.unwrap_or(rgb);
                 let hint = hint.filter(|_| !covered).map(|(hint, x)| {
                     let at = scale.derive_rect(rect, |r| RectPx::new(r.x + x, r.y, r.w - x, r.h));
-                    text(bit_font, &hint, at, ShellAlign::V_CENTER, glyph, rgb, depth)
+                    text(
+                        bit_font,
+                        &hint,
+                        at,
+                        ShellAlign::V_CENTER,
+                        glyph,
+                        hint_rgb,
+                        depth,
+                    )
                 });
                 let face = style
                     .edit_face_of
@@ -1647,6 +1759,7 @@ pub fn paint_gui_into(
                             caret,
                             rgb,
                             depth,
+                            style.edit_frame_right_px,
                             scale,
                         )
                     });
@@ -1731,6 +1844,22 @@ pub fn paint_gui_into(
                             return;
                         }
                     }
+                    if style.fit_text && reveal.is_none() {
+                        let fit = (at.w as f32 / scale.factor()).round().max(0.0) as u32;
+                        fit_owner_draw_label(font, &label, fit, |label| {
+                            paint.texts.push(weighted_text(
+                                bit_font,
+                                label,
+                                at,
+                                align,
+                                glyph,
+                                rgb(),
+                                depth,
+                                weight,
+                            ));
+                        });
+                        return;
+                    }
                     paint.texts.push(match reveal {
                         Some(reveal) => shell_text::draw_in_rect_path_a_weighted(
                             font,
@@ -1784,13 +1913,27 @@ pub fn paint_gui_into(
                 };
                 if let Some(entry) = atlas.lan_player_side(name) {
                     paint.draw(Material::Controls, |out, _| {
-                        super::chrome::push_flag_entry_clipped_centered(
-                            out,
-                            entry,
-                            rect,
-                            scale,
-                            SHELL_CONTROL_DEPTH,
-                        )
+                        // Side PCXs are 47x23 composite badges. Fit the whole
+                        // emblem-and-flag art into its slot; the earlier
+                        // emblem-only crop hid the side's flag. Other images
+                        // (including the animated hourglass) keep their paths.
+                        if side_badge_uses_full_art(entry) {
+                            super::chrome::push_entry_fitted(
+                                out,
+                                entry,
+                                rect,
+                                scale,
+                                SHELL_CONTROL_DEPTH,
+                            );
+                        } else {
+                            super::chrome::push_flag_entry_clipped_centered(
+                                out,
+                                entry,
+                                rect,
+                                scale,
+                                SHELL_CONTROL_DEPTH,
+                            );
+                        }
                     });
                 }
             }
@@ -1828,6 +1971,10 @@ pub fn paint_gui_into(
             _ => {}
         }
     });
+}
+
+fn side_badge_uses_full_art(entry: SkirmishShellChromeEntry) -> bool {
+    entry.pixel_size[0] >= 47.0 && entry.pixel_size[1] >= 23.0
 }
 
 /// A text's alignment, glyph scale and colour.
@@ -1960,8 +2107,25 @@ pub fn push_frame(
         FrameArt::Plain { outer_light } => {
             push_group_or_plain_frame(controls, white, rect, None, outer_light, scale)
         }
-        FrameArt::Outline { rgb } => {
-            super::chrome::push_rect_outline_px(controls, white, rect, rgb, SHELL_CONTROL_DEPTH)
+        FrameArt::Groove { inner } => {
+            use crate::app::frontend::skirmish_shell_render::{
+                OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68,
+                OWNERDRAW_BEVEL_LIGHT_RGB_FROM_PACKED_00C5BEA7,
+            };
+            super::chrome::push_rect_outline_px(
+                controls,
+                white,
+                rect,
+                OWNERDRAW_BEVEL_LIGHT_RGB_FROM_PACKED_00C5BEA7,
+                SHELL_CONTROL_DEPTH,
+            );
+            super::chrome::push_rect_outline_px(
+                controls,
+                white,
+                RectPx::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2),
+                inner.unwrap_or(OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68),
+                SHELL_CONTROL_DEPTH,
+            );
         }
         FrameArt::Fill { rgb, depth } => {
             super::chrome::push_solid_rect_px(controls, white, rect, rgb, depth)
@@ -2079,6 +2243,16 @@ fn push_picture(
         }
         Picture::Observer { on } => {
             if let Some(entry) = atlas.lan_observer_toggle(on) {
+                push_flag_entry_clipped_centered(out, entry, rect, scale, SHELL_CONTROL_DEPTH);
+            }
+        }
+        Picture::Hourglass(frame) => {
+            if let Some(entry) = atlas.hourglass(frame) {
+                push_flag_entry_clipped_centered(out, entry, rect, scale, SHELL_CONTROL_DEPTH);
+            }
+        }
+        Picture::Ping(level) => {
+            if let Some(entry) = atlas.ping(level) {
                 push_flag_entry_clipped_centered(out, entry, rect, scale, SHELL_CONTROL_DEPTH);
             }
         }
@@ -2244,7 +2418,7 @@ fn push_search_line(
     if let Some(fill) = fill {
         super::chrome::push_solid_rect(out, atlas, rect, fill, depth);
     }
-    super::list::paint_list_frame(out, atlas, rect);
+    super::chrome::push_ownerdraw_two_pixel_bevel_frame(out, atlas, rect, depth);
     let Some(shown) = shown.filter(|shown| !shown.is_empty()) else {
         return;
     };
@@ -2355,11 +2529,86 @@ fn push_cell(
     if !caption {
         return;
     }
-    let align = ShellAlign(int(gui, node, Prop::Align, ShellAlign::V_CENTER.0 as i32) as u8);
+    let align = one_line_combo_text_align(ShellAlign(int(
+        gui,
+        node,
+        Prop::Align,
+        ShellAlign::V_CENTER.0 as i32,
+    ) as u8));
     let depth = SHELL_CONTROL_TEXT_DEPTH;
-    paint
-        .texts
-        .push(text(bit_font, item, rect, align, glyph, rgb, depth));
+    // Roster values are one line. Keep the value readable and mark clipped
+    // names explicitly instead of allowing long names to wrap into the next
+    // row. `rect` already includes the side-picture / ping insets.
+    let width = scale.base_rect(rect).w.max(0) as u32;
+    if is_roster_side_cell(gui, node) {
+        // At compact resolution, use the short face label when the full name
+        // cannot fit. The open choice list still displays the canonical name.
+        let face = roster_side_face_label(item, rect.w.max(0) as u32, bit_font);
+        paint.texts.push(text(
+            bit_font,
+            face.as_ref(),
+            rect,
+            align,
+            glyph,
+            rgb,
+            depth,
+        ));
+        return;
+    }
+    let label = if bit_font.text_width(item) > width {
+        let ellipsis = "…";
+        let prefix_width = width.saturating_sub(bit_font.text_width(ellipsis));
+        format!(
+            "{}{}",
+            bit_font.truncate_to_width(item, prefix_width),
+            ellipsis
+        )
+    } else {
+        item.to_owned()
+    };
+    fit_owner_draw_label(bit_font, &label, width, |label| {
+        paint
+            .texts
+            .push(text(bit_font, label, rect, align, glyph, rgb, depth));
+    });
+}
+
+fn one_line_combo_text_align(align: ShellAlign) -> ShellAlign {
+    align | ShellAlign::SINGLE_LINE
+}
+
+fn combo_face_text_align(gui: &Gui, node: NodeId, align: ShellAlign) -> ShellAlign {
+    if is_roster_side_cell(gui, node) {
+        one_line_combo_text_align(align)
+    } else {
+        align
+    }
+}
+
+/// The closed compact Side face may use a short alias, but the selected
+/// choice and popup always retain the full faction name. Keeping glyphs at
+/// their native size avoids breaking the thin strokes of the bitmap font.
+fn roster_side_face_label<'a>(
+    label: &'a str,
+    width: u32,
+    font: &BitFont,
+) -> std::borrow::Cow<'a, str> {
+    const COMPACT_GREAT_BRITAIN: &str = "Britain";
+    if label == "Great Britain"
+        && font.text_width(label) > width
+        && font.text_width(COMPACT_GREAT_BRITAIN) <= width
+    {
+        std::borrow::Cow::Borrowed(COMPACT_GREAT_BRITAIN)
+    } else {
+        std::borrow::Cow::Borrowed(label)
+    }
+}
+
+fn is_roster_side_cell(gui: &Gui, node: NodeId) -> bool {
+    gui.id_of(node)
+        .and_then(|id| u16::try_from(id).ok())
+        .and_then(crate::ui::multiplayer_setup::SetupColumn::decode)
+        .is_some_and(|(column, _)| column == crate::ui::multiplayer_setup::SetupColumn::Country)
 }
 
 /// The open popup and any rows supplied by its host.
@@ -2408,6 +2657,9 @@ fn paint_combo(
     let selected_item = selected.and_then(|row| items.get(row)).map(String::as_str);
     let font = bit_font;
     if style.combos == ComboArt::Cell {
+        // A cell with a TextInset (the Side cell's picture) draws its text
+        // inside it.
+        let rect = inset(gui, node, rect, scale).unwrap_or(rect);
         // The room's face caption already comes from the selected choice.
         let host = if caption && face_swatch.is_none() {
             style
@@ -2438,6 +2690,17 @@ fn paint_combo(
             swatch: face_swatch,
             open: popup_rows.is_some(),
             disabled: !enabled,
+            square_swatch: style.square_swatch,
+            ring: enabled
+                .then(|| {
+                    style
+                        .rgb_of
+                        .zip(gui.id_of(node))
+                        .and_then(|(rgb_of, id)| rgb_of(id))
+                        .or((popup_rows.is_some()).then_some([1.0, 1.0, 1.0]))
+                })
+                .flatten(),
+            slice_face: style.slice_face,
         };
         paint.draw(Material::Controls, |out, _| {
             paint_control(out, &atlas.control_chrome(), control, scale)
@@ -2448,27 +2711,33 @@ fn paint_combo(
             (Some(face), _) | (None, Some(Value::Text(face))) => Some(face.as_str()),
             _ => selected_item,
         };
-        let rgb = text_rgb(
-            gui,
-            node,
-            enabled,
-            SHELL_LABEL_TEXT_RGB,
-            Some(combo_face_text_color(true)),
-        );
+        let host_rgb = style
+            .text_rgb_of
+            .zip(gui.id_of(node))
+            .and_then(|(text_rgb_of, id)| text_rgb_of(id));
+        let rgb = host_rgb.unwrap_or_else(|| {
+            text_rgb(
+                gui,
+                node,
+                enabled,
+                SHELL_LABEL_TEXT_RGB,
+                Some(combo_face_text_color(true)),
+            )
+        });
         if let Some(face) = face.filter(|_| caption && style.clipped_faces) {
             // Whole, clipped at the arrow reserve.
             let at = crate::ui::skirmish_shell::combo_text_rect(rect, scale);
             let glyph = style.face_factor.unwrap_or(scale.factor());
             let depth = SHELL_CONTROL_TEXT_DEPTH;
-            let align = ShellAlign::V_CENTER;
+            let align = combo_face_text_align(gui, node, ShellAlign::V_CENTER);
             paint
                 .texts
                 .push(text(bit_font, face, at, align, glyph, rgb, depth));
         } else if let Some(face) = face.filter(|_| caption) {
             // Cut to gamemd's arrow reserve (`0x00617250`), squeezed first;
             // drawn in the face less its `TextInset` when it has one.
-            let centred = (style.centred_faces.zip(gui.id_of(node)))
-                .is_some_and(|(centred, id)| centred(id));
+            let centred =
+                (style.centred_faces.zip(gui.id_of(node))).is_some_and(|(centred, id)| centred(id));
             let (at, align) = if centred {
                 let at = crate::ui::skirmish_shell::combo_centred_text_rect(rect, scale);
                 (at, ShellAlign::H_CENTER | ShellAlign::V_CENTER)
@@ -2477,17 +2746,34 @@ fn paint_combo(
                     .unwrap_or_else(|| combo_face_text_draw_rect(rect, scale));
                 (at, ShellAlign::V_CENTER)
             };
-            fit_owner_draw_label(font, face, combo_face_text_fit_width(rect, scale), |face| {
-                paint.texts.push(text(
+            let align = combo_face_text_align(gui, node, align);
+            if is_roster_side_cell(gui, node) {
+                // Preserve the canonical label in the open list, while the
+                // closed face can use a readable short label at compact size.
+                let face = roster_side_face_label(face, at.w.max(0) as u32, bit_font);
+                let draw = text(
                     bit_font,
-                    face,
+                    face.as_ref(),
                     at,
                     align,
                     style.face_factor.unwrap_or(scale.factor()),
                     rgb,
                     SHELL_CONTROL_TEXT_DEPTH,
-                ));
-            });
+                );
+                paint.texts.push(draw);
+            } else {
+                fit_owner_draw_label(font, face, combo_face_text_fit_width(rect, scale), |face| {
+                    paint.texts.push(text(
+                        bit_font,
+                        face,
+                        at,
+                        align,
+                        style.face_factor.unwrap_or(scale.factor()),
+                        rgb,
+                        SHELL_CONTROL_TEXT_DEPTH,
+                    ));
+                });
+            }
         }
     }
     let Some((drop_down, host_rows)) = popup_rows else {
@@ -2650,7 +2936,7 @@ fn paint_combo(
                 bit_font,
                 item,
                 at,
-                ShellAlign::V_CENTER,
+                one_line_combo_text_align(ShellAlign::V_CENTER),
                 glyph,
                 rgb,
                 SHELL_DROPDOWN_TEXT_DEPTH,
@@ -2672,6 +2958,52 @@ mod tests {
 
     fn font() -> BitFont {
         crate::render::bit_font::tests::make_test_font(&[(u16::from(b'A'), 6)], 4)
+    }
+
+    #[test]
+    fn roster_combo_cell_text_is_single_line_and_keeps_vertical_alignment() {
+        let glyphs: Vec<_> = "GreatBritain".chars().map(|ch| (ch as u16, 6)).collect();
+        let font = crate::render::bit_font::tests::make_test_font(&glyphs, 3);
+        let align = one_line_combo_text_align(ShellAlign::V_CENTER);
+        let compact_width = font.text_width("Britain");
+        let face = roster_side_face_label("Great Britain", compact_width, &font);
+
+        assert!(align.contains(ShellAlign::SINGLE_LINE));
+        assert!(align.contains(ShellAlign::V_CENTER));
+        assert_eq!(face, "Britain");
+        assert!(font.text_width(face.as_ref()) <= compact_width);
+    }
+
+    #[test]
+    fn roster_side_cell_preserves_full_label_for_single_line_fit() {
+        let mut gui = Gui::new(2);
+        let side = gui
+            .create_tree(
+                &NodeSpec::new(NodeKind::Combo).id(i32::from(
+                    crate::ui::multiplayer_setup::SetupColumn::Country.control(0),
+                )),
+                None,
+            )
+            .unwrap();
+        let player = gui
+            .create_tree(
+                &NodeSpec::new(NodeKind::Combo).id(i32::from(
+                    crate::ui::multiplayer_setup::SetupColumn::Player.control(0),
+                )),
+                None,
+            )
+            .unwrap();
+
+        assert!(is_roster_side_cell(&gui, side));
+        assert!(!is_roster_side_cell(&gui, player));
+        assert!(
+            combo_face_text_align(&gui, side, ShellAlign::V_CENTER)
+                .contains(ShellAlign::SINGLE_LINE)
+        );
+        assert!(
+            !combo_face_text_align(&gui, player, ShellAlign::V_CENTER)
+                .contains(ShellAlign::SINGLE_LINE)
+        );
     }
 
     fn paint_noto_static(id: u16, label: &str, rect: RectPx, align: ShellAlign) -> ShellTextDraw {
@@ -2744,8 +3076,7 @@ mod tests {
         let layout = allied_fixture_layout(640, 480);
         let mut font = crate::render::bit_font::tests::make_vector_test_font();
         font.set_noto(true);
-        let caption =
-            "Queue a building behind the one being built. From next game; a room uses the host's setting.";
+        let caption = "Queue a building behind the one being built. From next game; a room uses the host's setting.";
         let unbounded = font.build_text_weighted(
             caption,
             [0.0; 2],

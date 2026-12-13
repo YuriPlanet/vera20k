@@ -302,7 +302,8 @@ impl Simulation {
     /// owner (`+0x2B0`); a lifted Foot owner (`+0x6AD`). An owner holding
     /// another object then lets it go (`0x004695FD`, [`Self::release_locomotor`])
     /// before the rest are tested: no target object, a Unit target still in
-    /// its war factory ([`Self::unit_in_contact_war_factory`]), a target not in the
+    /// its war factory ([`Self::unit_in_contact_war_factory`]) or, under
+    /// [`RuleSet::refuses_lift_from_bunker`], in a Tank Bunker, a target not in the
     /// Ground layer (`vt+0x78`), not a Foot, Iron Curtained (`vt+0x160`), not
     /// a Unit or Aircraft (`0x0046967E..0x0046969C`), already lifted, or one
     /// whose type's `Size=` the shot does not exceed (`FCOMP` at `0x004696BD`,
@@ -350,7 +351,12 @@ impl Simulation {
                 &self.interner,
                 id,
                 rules,
-            )
+            ) || (rules.refuses_lift_from_bunker()
+                && self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .is_some_and(|unit| unit.bunker.link().installed_in().is_some()))
         });
         if firer.lift.target().is_some() {
             self.release_locomotor(owner, false, rules, registry, effects);
@@ -359,12 +365,14 @@ impl Simulation {
             return;
         };
         let frame = self.session.binary_frame();
-        let Some(victim) = self.substrate.entities.get(victim_id) else {
+        let Some((victim, victim_status)) = self.substrate.entities.get_with_status(victim_id)
+        else {
             return;
         };
         let admitted = victim.category().is_foot()
             && crate::sim::world::entity_layer(
                 victim,
+                victim_status,
                 self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ) == crate::sim::world::display_layers::DisplayLayer::GROUND
@@ -557,9 +565,10 @@ impl Simulation {
             registry,
         );
         self.apply_call_follow_ups(rules, effects);
-        if let Some(entity) = self.substrate.entities.get(target) {
+        if let Some((entity, status)) = self.substrate.entities.get_with_status(target) {
             let coords = crate::sim::movement::ground_pose::object_get_coords(
                 entity,
+                status.on_bridge(),
                 self.map.resolved_terrain.as_ref(),
             );
             Self::object_raw_receiver_at(
@@ -783,12 +792,19 @@ impl Simulation {
         };
         let firer_house = firer_entity.owner();
         let terrain = self.map.resolved_terrain.as_ref();
-        let held_height = self.substrate.entities.get(held).and_then(|entity| {
-            entity
-                .category()
-                .is_foot()
-                .then(|| crate::sim::movement::air_movement::current_fly_height(entity, terrain))
-        });
+        let held_height = self
+            .substrate
+            .entities
+            .get_with_status(held)
+            .and_then(|(entity, status)| {
+                entity.category().is_foot().then(|| {
+                    crate::sim::movement::air_movement::current_fly_height(
+                        entity,
+                        status.on_bridge(),
+                        terrain,
+                    )
+                })
+            });
         if let Some(entity) = self.substrate.entities.get_mut(held) {
             entity.lift.source = None;
         }
@@ -1049,11 +1065,12 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         // A cell off the map is the dummy cell, which lists nothing.
@@ -1138,12 +1155,13 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 member,
             );
-            let Some(owner) = self.substrate.entities.get(id) else {
+            let Some((owner, owner_status)) = self.substrate.entities.get_with_status(id) else {
                 return;
             };
             // `0x0054CCDE..0x0054CD14`: at the crashing jumpjet's Location.
             let location = crate::sim::movement::ground_pose::object_location(
                 owner,
+                owner_status.on_bridge(),
                 self.map.resolved_terrain.as_ref(),
             );
             if let Some(entity) = self.substrate.entities.get(victim) {
@@ -1194,7 +1212,7 @@ fn dropped_crush_damage(
     let warhead = interner.intern(&rules.bridge_warheads.crush_name);
     let receiver = match target {
         CellObjectMember::Entity(other) => {
-            let Some(health) = entities.get(other).map(|entity| entity.health.current()) else {
+            let Some(health) = entities.health(other).map(|health| health.current()) else {
                 return;
             };
             AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
