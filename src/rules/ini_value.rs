@@ -903,6 +903,37 @@ impl IniSection {
         })
     }
 
+    /// Phobos `Nullable<PartialVector2D<int>>`: the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`], then the in-place
+    /// `ReadMultipleIntegers` scan. `values` keeps the last scan's count, so a
+    /// one-token read stays a single value and no token keeps the current
+    /// value.
+    pub(crate) fn read_phobos_nullable_partial_int_pair(
+        &self,
+        key: &str,
+        current: Option<PartialIntPair>,
+    ) -> Option<PartialIntPair> {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            if raw.eq_ignore_ascii_case("<default>") || is_native_none_type_name(raw) {
+                return None;
+            }
+            let mut pair = current.unwrap_or(PartialIntPair {
+                low: 0,
+                high: 0,
+                values: 0,
+            });
+            let mut fields = [pair.low, pair.high];
+            let values = scan_partial_int_fields(raw, &mut fields);
+            if values == 0 {
+                return current;
+            }
+            pair.low = fields[0];
+            pair.high = fields[1];
+            pair.values = values;
+            Some(pair)
+        })
+    }
+
     /// Phobos shares Ares's `Parser<int>::TryParse`, including `$%d`.
     pub fn read_phobos_nullable_int(&self, key: &str, current: Option<i32>) -> Option<i32> {
         self.read_phobos_nullable_with(key, current, parse_ares_int)

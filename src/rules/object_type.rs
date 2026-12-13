@@ -28,6 +28,7 @@
 use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
+use crate::rules::ini_parser::ini_value::PartialIntPair;
 pub use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
@@ -857,6 +858,11 @@ pub struct ObjectType {
     /// Phobos `StartFacing.Random=` (BuildingType). `None` inherits
     /// `[General] BuildingStartFacing.Random=`.
     start_facing_random: Option<bool>,
+    /// Phobos `BuildingTypeExt::GuardRetryDelay` (`GuardRetryDelay=`): the
+    /// armed `Mission_Guard` retry in frames, a single value or a two-value
+    /// range. `None` inherits `[General] BuildingGuardRetryDelay=`, and neither
+    /// keeps the stock `[Guard] AARate` delay.
+    guard_retry_delay: Option<PartialIntPair>,
     /// Canonical Speed percent,0..100 (0 is immobile). TechnoType
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.

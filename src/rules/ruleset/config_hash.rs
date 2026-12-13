@@ -1907,6 +1907,16 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        let building_guard_retry_delay = Self::by_upper_id(
+            self.object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Building)
+                .filter_map(|object| object.guard_retry_delay().map(|delay| (&object.id, delay))),
+        );
+        if self.phobos() && !building_guard_retry_delay.is_empty() {
+            b"building-guard-retry-delay-v1".hash(&mut hasher);
+            building_guard_retry_delay.hash(&mut hasher);
+        }
         b"vehicle-deploy-settings-v1".hash(&mut hasher);
         Self::by_upper_id(self.object_list.iter().map(|object| {
             (
@@ -2051,7 +2061,15 @@ impl RuleSet {
                 b"phobos-globals-v3".hash(&mut hasher);
                 let mut gameplay = self.phobos_globals;
                 gameplay.type_select_use_ifv_mode = false;
-                gameplay.hash(&mut hasher);
+                gameplay.hash_legacy(&mut hasher);
+            }
+            if self.phobos()
+                && let Some(delay) = self.phobos_globals.building_guard_retry_delay
+            {
+                // A set-key block of its own: absent keeps `phobos-globals-v3`
+                // unchanged for a game that never sets the key.
+                b"phobos-building-guard-retry-delay-v1".hash(&mut hasher);
+                delay.hash(&mut hasher);
             }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()

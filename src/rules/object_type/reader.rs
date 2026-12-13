@@ -475,6 +475,13 @@ impl ObjectType {
             } else {
                 None
             },
+            guard_retry_delay: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section.read_phobos_nullable_partial_int_pair("GuardRetryDelay", None)
+                })
+            } else {
+                None
+            },
             speed: section.read_techno_speed("Speed", 0),
             // Phobos `UnitTypeExt::DamagedSpeed` (`Nullable<double>`): the
             // Drive/Ship damaged-mover multiplier. It lives on UnitTypeExt, so

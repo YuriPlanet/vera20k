@@ -5,6 +5,67 @@ use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
 
 #[test]
+fn guard_retry_delay_reads_a_buildings_single_or_range() {
+    use crate::rules::ini_parser::ini_value::PartialIntPair;
+    use crate::rules::ruleset::RuleSet;
+
+    let read = |value: &str| {
+        RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[BuildingTypes]\n0=DEF\n\
+             [VehicleTypes]\n0=TANK\n\
+             [DEF]\nStrength=100\nGuardRetryDelay={value}\n\
+             [TANK]\nStrength=100\nGuardRetryDelay=7\n"
+        )))
+        .unwrap()
+    };
+    let absent = read("");
+    assert_eq!(
+        absent.object("DEF").unwrap().guard_retry_delay(),
+        None,
+        "an absent key inherits [General] and the stock delay"
+    );
+    assert_eq!(
+        absent.object("TANK").unwrap().guard_retry_delay(),
+        None,
+        "the key is BuildingType-only"
+    );
+    assert_eq!(
+        read("10,20").object("DEF").unwrap().guard_retry_delay(),
+        Some(PartialIntPair {
+            low: 10,
+            high: 20,
+            values: 2,
+        })
+    );
+    assert_eq!(
+        read("7").object("DEF").unwrap().guard_retry_delay(),
+        Some(PartialIntPair {
+            low: 7,
+            high: 0,
+            values: 1,
+        }),
+        "one token is a single value"
+    );
+    assert_eq!(
+        read("<default>").object("DEF").unwrap().guard_retry_delay(),
+        None,
+        "the nullable clear token returns the inherited value"
+    );
+    assert_eq!(
+        read("7,<default>")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        Some(PartialIntPair {
+            low: 7,
+            high: 0,
+            values: 1,
+        }),
+        "a failed second token keeps the one parsed value"
+    );
+}
+
+#[test]
 fn radar_invisible_to_house_reads_nullable_passes() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
