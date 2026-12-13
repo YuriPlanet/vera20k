@@ -71,8 +71,11 @@ gh workflow run release.yml -R "$ENGINE" --ref main -f publish=draft
 ```
 
 Capture the run URL and ID. Check `gh run view "$RUN" -R "$ENGINE" --json headSha,event,headBranch,url`
-against the selected engine commit and branch before starting Android. If dispatch is
-uncertain, locate the run before retrying. Pass that exact engine SHA to the shell.
+against the selected engine commit and branch. A nightly can dispatch the same SHA
+with `publish=prerelease`. Before sharing an approval link, match the initiating actor
+and the run's **Release plan** summary (version, commit, tag and `publish=draft` for
+a coordinated start). If dispatch is uncertain, identify the run before retrying or
+continuing. Pass that exact engine SHA to the shell.
 
 ```bash
 gh workflow run android-apk.yml -R "$SHELL_REPO" --ref main -f engine_ref="$ENGINE_SHA"
