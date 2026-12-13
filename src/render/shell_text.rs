@@ -498,7 +498,8 @@ mod tests {
             for (tag, _, text) in &commands {
                 use crate::ui::messages::{MessageList, MessagePost};
                 let mut list = MessageList::scenario();
-                list.set_width(800 - 168);
+                // Fresh 800×600 match with the classic sidebar.
+                list.set_view(0, 0, 800 - 168);
                 list.add_message(
                     &MessagePost {
                         prefix: None,
@@ -510,7 +511,11 @@ mod tests {
                     0,
                     &|s| font.text_width(s) as i32,
                 );
-                let visible: String = list.messages().iter().map(|row| row.text.as_str()).collect();
+                let visible: String = list
+                    .messages()
+                    .iter()
+                    .map(|row| row.text.as_str())
+                    .collect();
                 assert_eq!(&visible, text, "{face} {tag} /help");
             }
         }
