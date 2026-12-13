@@ -353,6 +353,65 @@ fn two_cells_pair_the_inner_files_then_fold_the_extra_rows_in_order() {
 }
 
 #[test]
+fn a_pair_of_lanes_accepts_a_column_from_either_side_in_order() {
+    for reflected in [false, true] {
+        let y = |v: u16| {
+            if reflected {
+                31_u16.saturating_sub(v)
+            } else {
+                v
+            }
+        };
+        let mut grid = PathGrid::new(32, 32);
+        for row in 0..32 {
+            grid.set_blocked(16, y(row), !(15..=16).contains(&row));
+        }
+        let files = |row: u16| {
+            Passage::for_group(
+                &grid,
+                (5, y(row)),
+                (28, y(row + 4)),
+                24,
+                u64::from(row),
+                |(x, side)| {
+                    let r = y(side);
+                    (x == 5 && (9..15).contains(&r))
+                        .then(|| (u64::from(r), (28, y(r + 4))))
+                        .into_iter()
+                },
+            )
+            .unwrap()
+            .files()
+            .unwrap()
+        };
+        for (wave, pair) in [[13, 14], [11, 12], [9, 10]].into_iter().enumerate() {
+            let [a, b] = pair.map(files);
+            assert_eq!(a.wave, wave as u8);
+            assert_eq!(b.wave, a.wave);
+            assert_eq!((a.crossing, b.crossing), ((16, y(15)), (16, y(16))));
+        }
+    }
+}
+
+#[test]
+fn a_busy_pair_leaves_room_for_the_entire_preceding_file() {
+    let mut grid = PathGrid::new(48, 48);
+    for row in 0..48 {
+        grid.set_blocked(22, row, !(21..=22).contains(&row));
+    }
+    let file = Passage::for_group(&grid, (6, 16), (36, 16), 24, 0, |(x, y)| {
+        ((6..14).contains(&x) && (16..28).contains(&y))
+            .then(|| (u64::from(x - 6) * 12 + u64::from(y - 16), (x + 30, y)))
+            .into_iter()
+    })
+    .unwrap()
+    .files()
+    .unwrap();
+    assert_eq!(file.spacing, 8);
+    assert_eq!(file.wave, 5);
+}
+
+#[test]
 fn a_partial_view_of_two_openings_does_not_schedule_a_single_queue() {
     let mut grid = PathGrid::new(40, 40);
     for y in 0..40 {
@@ -466,6 +525,48 @@ fn an_urgent_retry_only_counts_on_a_distant_driver_clearing_a_different_slot() {
     assert!(!waits(7, goal));
     assert!(!waits(7, (7, 3)));
     assert!(!waits(3, (16, 4)));
+}
+
+#[test]
+fn a_moving_bridge_queue_can_beat_a_long_retreat_on_an_urgent_retry() {
+    struct Ramp {
+        slot: (u16, u16),
+        class: u8,
+    }
+    const MOUTH: (u16, u16) = (4, 18);
+    impl SearchFootEntry for Ramp {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            (pos == MOUTH && layer == MovementLayer::Ground).then_some(self.slot)
+        }
+
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord(MOUTH) => self.class,
+                SearchEntryCandidate::CopiedCoord((4, 1..=35)) => 7,
+                _ => 0,
+            })
+        }
+    }
+
+    let mut grid = PathGrid::new(32, 37);
+    let goal = (25, 18);
+    let through = |grid: &PathGrid, slot, class| {
+        let path = search(grid, (3, 18), goal, &Ramp { slot, class }).unwrap();
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path.iter().any(|p| (p.rx, p.ry) == MOUTH)
+    };
+    let next = (25, 19);
+    assert!(!through(&grid, next, 2));
+    grid.set_cell_for_test(9, 18, 0, true, true);
+    assert!(through(&grid, next, 2));
+    assert!(!through(&grid, goal, 2));
+    assert!(!through(&grid, MOUTH, 2));
+    assert!(!through(&grid, (1, 18), 2));
+    assert!(!through(&grid, next, 7));
 }
 
 #[test]
@@ -654,6 +755,8 @@ mod bridge {
                     cell.bridge_marker_0x80 = side == 9;
                     cell.bridge_deck_level = 4;
                     cell.transition = true;
+                    tile.has_bridge_deck = true;
+                    tile.bridge_deck_level = 4;
                     tile.bridge_facts.anchor = Some(BridgeAnchorRelation {
                         anchor: if vertical { (9, y) } else { (x, 9) },
                         direction: if vertical { 6 } else { 0 },
@@ -718,6 +821,93 @@ mod bridge {
     }
 
     #[test]
+    fn bridge_arrivals_fill_the_far_rows_first_and_preserve_the_footprint() {
+        let (_, terrain) = crossing(false);
+        let sources: Vec<_> = (1_i16..=2)
+            .flat_map(|x| (6_i16..=12).map(move |y| (x, y)))
+            .collect();
+        let mut slots: Vec<_> = sources.iter().map(|&(x, y)| (x + 14, y)).collect();
+        let mut landed =
+            Passage::landing_slots(&terrain, (2, 9), (16, 9), sources.iter().copied(), &slots)
+                .unwrap();
+        for row in [8, 9, 10] {
+            let driver = sources.iter().position(|&s| s == (2, row)).unwrap();
+            assert_eq!(landed[driver].0, 16);
+        }
+        slots.sort_unstable();
+        landed.sort_unstable();
+        assert_eq!(landed, slots);
+        assert!(
+            Passage::landing_slots(&terrain, (1, 9), (4, 9), sources.iter().copied(), &slots)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn one_way_files_fill_the_deck_in_parallel_in_both_orientations() {
+        for vertical in [false, true] {
+            let p = |x, y| if vertical { (y, x) } else { (x, y) };
+            let (mut grid, terrain) = crossing(vertical);
+            use crate::sim::pathfinding::zone_map::ZoneMap;
+            let plan = |g: &PathGrid, side: u16, zones: Option<&ZoneMap>| {
+                let mut traffic = Traffic(Vec::new());
+                for x in 1..=2 {
+                    for y in 6..=12 {
+                        if (x, y) != (2, side) {
+                            traffic
+                                .0
+                                .push((p(x, y), MovementLayer::Ground, p(x + 14, y)));
+                        }
+                    }
+                }
+                Passage::for_bridge(g, &terrain, p(2, side), p(16, side), 24, &traffic, zones)
+                    .and_then(|a| a.files())
+            };
+            let mut queue = std::collections::BTreeMap::new();
+            for side in 6..=12 {
+                let file = plan(&grid, side, None).unwrap();
+                assert!(file.crossing_open(&grid));
+                let (_, lane) = p(file.crossing.0, file.crossing.1);
+                if (8..=10).contains(&side) {
+                    assert_eq!((file.wave, lane), (0, side));
+                }
+                queue.entry(file.wave).or_insert_with(Vec::new).push(lane);
+            }
+            assert_eq!(queue[&1], [8, 9, 10]);
+            assert_eq!(queue[&2].len(), 1);
+            let mut zones = ZoneMap::new(vec![2; 18 * 18], None, 18, 18);
+            assert!(plan(&grid, 8, Some(&zones)).is_some());
+            let (x, y) = p(1, 7);
+            zones.set_ground_zone_at_index(usize::from(y) * 18 + usize::from(x), 3);
+            assert!(plan(&grid, 8, Some(&zones)).is_none());
+            let (x, y) = p(8, 8);
+            grid.set_cell_for_test(x, y, 0, false, false);
+            assert!(plan(&grid, 8, None).is_none());
+        }
+    }
+
+    #[test]
+    fn a_waiting_column_beyond_the_ramp_leaves_a_return_lane() {
+        let (mut grid, terrain) = crossing(false);
+        for x in 10..=12 {
+            for y in 8..=10 {
+                grid.set_cell_for_test(x, y, 4, false, false);
+            }
+        }
+        let width = |t: &Traffic| {
+            bridge_route::Span::inspect(&grid, &terrain, (5, 9), (17, 9), t)
+                .unwrap()
+                .entrance((1, 0))
+                .unwrap()
+                .2
+        };
+        let mut t = Traffic(vec![((16, 8), MovementLayer::Ground, (16, 8))]);
+        assert_eq!(width(&t), 3);
+        t.0.push(((16, 9), MovementLayer::Ground, (16, 9)));
+        assert_eq!(width(&t), 1);
+    }
+
+    #[test]
     fn approaching_groups_split_the_deck_but_ignore_traffic_under_it() {
         let (grid, terrain) = crossing(false);
         let first = (2, 9);
@@ -736,7 +926,7 @@ mod bridge {
             }
         }
         let files = |start, goal| {
-            Passage::for_bridge(&grid, &terrain, start, goal, 24, &traffic)
+            Passage::for_bridge(&grid, &terrain, start, goal, 24, &traffic, None)
                 .unwrap()
                 .files()
                 .unwrap()
@@ -771,12 +961,12 @@ mod bridge {
                 .unwrap()
                 .entrance((1, 0))
         };
-        assert!(split(&beneath).is_none());
+        assert_eq!(split(&beneath), Some(((5, 9), 7, 3)));
         beneath.0[0].1 = MovementLayer::Bridge;
-        assert!(split(&beneath).is_some());
+        assert_eq!(split(&beneath), Some(((5, 9), 7, 1)));
         // A new order in the same lane is visible to the next search.
         beneath.0[0].2 = last;
-        assert!(split(&beneath).is_none());
+        assert_eq!(split(&beneath), Some(((5, 9), 7, 3)));
     }
 
     #[test]
@@ -802,9 +992,9 @@ mod bridge {
                 .unwrap()
                 .entrance((1, 0))
         };
-        assert!(inspect(&grid).is_some());
+        assert_eq!(inspect(&grid), Some(((5, 9), 7, 1)));
         grid.set_cell_for_test(8, 9, 0, false, false);
-        assert!(inspect(&grid).is_none());
+        assert_eq!(inspect(&grid), Some(((5, 9), 2, 3)));
     }
 }
 

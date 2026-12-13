@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type Cell = (i16, i16);
 
-fn clear(f: CandidateFacts) -> bool {
+pub(super) fn clear(f: CandidateFacts) -> bool {
     f.in_playfield && f.same_zone && f.height_band_ok && f.can_enter_code == 0
 }
 
