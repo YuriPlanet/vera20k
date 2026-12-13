@@ -409,6 +409,7 @@ impl TeamArray {
             .filter_map(|slot| Some((&slot.id, slot.team.as_ref()?)))
     }
 
+    #[cfg(test)]
     pub(super) fn keys(&self) -> impl DoubleEndedIterator<Item = &u64> {
         self.iter().map(|(id, _)| id)
     }

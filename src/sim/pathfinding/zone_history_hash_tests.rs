@@ -177,3 +177,33 @@ fn malformed_saved_navigation_planes_and_rows_are_rejected_before_publication() 
     );
     assert!(restored.is_native_load_pending());
 }
+
+#[test]
+fn parallel_regions_cover_the_last_cell_and_distinguish_zero_bridge_coordinates() {
+    let (_, mut zones) = fixture();
+    let map = zones.map_mut(MovementZone::Normal).unwrap();
+    let size = 2 * history::CELLS + 1;
+    map.zone_ids.resize(size, 17);
+    map.set_bridge_redirect(Some(vec![None; size].into()));
+    let compare = |grid: &ZoneGrid| {
+        let serial = grid.digest_regions(false);
+        assert_eq!(grid.digest_regions(true), serial);
+        grid.warm_navigation_history();
+        assert_fresh(grid);
+        serial
+    };
+    let original = compare(&zones);
+    let at = size - 1;
+    let map = zones.map_mut(MovementZone::Normal).unwrap();
+    map.zone_ids[at] ^= 1;
+    assert_ne!(original, compare(&zones));
+    let map = zones.map_mut(MovementZone::Normal).unwrap();
+    map.zone_ids[at] ^= 1;
+    let redirects = Arc::make_mut(map.bridge_redirect.as_mut().unwrap());
+    redirects[at] = Some((0, 0));
+    let with_origin = compare(&zones);
+    assert_ne!(original, with_origin);
+    let map = zones.map_mut(MovementZone::Normal).unwrap();
+    Arc::make_mut(map.bridge_redirect.as_mut().unwrap())[at] = Some((0xffff, 0));
+    assert_ne!(with_origin, compare(&zones));
+}

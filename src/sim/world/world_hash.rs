@@ -396,6 +396,12 @@ impl Simulation {
                         let _g = crate::sim::world::hash_profile::Guard::new(
                             crate::sim::world::hash_profile::FOG_DIGESTS,
                         );
+                        // Repairs can make the navigation history the longest
+                        // independent read. Publish the digest early and keep
+                        // its position in the world hash after the fog planes.
+                        if let Some(zones) = &self.map.zone_grid {
+                            zones.warm_navigation_history();
+                        }
                         fog_digests = self.fog_digests();
                     },
                     || {
