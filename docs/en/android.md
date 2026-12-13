@@ -898,6 +898,13 @@ overlay's state, every 40 ms while aiming, and the overlay polls every 33 ms so
 a fast drag keeps up; without a target rectangle the row stays at the bottom
 center.
 
+With **Shift-Click Batch Queue** enabled, eligible unit tabs in **Build**
+offer **×1**, the configured batch size (default **×5**) and **∞**.
+Choose a quantity and tap a unit. In **∞** mode tap the same unit again
+to stop future production without cancelling the queue. Switching tabs
+returns to **×1**. Use **×1** to resume a held build. Long press still
+holds or cancels an order. Turning batch queueing off stops repeats.
+
 Drag one finger across the battlefield to box-select, double-tap one of your
 units to select the visible units of its type, or hold a unit to inspect it.
 Drag two fingers to move the map and pinch to zoom by default. The stick in the lower left also moves the camera

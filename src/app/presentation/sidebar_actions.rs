@@ -12,8 +12,8 @@ use crate::app::input::commands::{
     cancel_build_by_type, preferred_command_owner, queue_build_by_type, suspend_build,
 };
 use crate::app::input::dispatch::{
-    ORDINARY_SELECTION_VOICE_POLICY, apply_selection_mutation, is_alt_held, is_ctrl_held,
-    is_shift_held, mask_view_for_silo, queue_selection_snapshot_command, ready_tab_factory,
+    ORDINARY_SELECTION_VOICE_POLICY, apply_selection_mutation, is_alt_held, is_shift_held,
+    mask_view_for_silo, queue_selection_snapshot_command, ready_tab_factory,
 };
 use crate::app::input::entity_pick::SelectionMutation;
 use crate::app::input::sidebar_eva;
@@ -820,6 +820,7 @@ pub fn sidebar_cameo_press(
     press: sidebar_eva::CameoPress,
     at_build_limit: bool,
     shift: bool,
+    endless: bool,
 ) {
     let Some(category) = crate::app::shell_rules::active_rules(
         rules_source,
@@ -955,7 +956,7 @@ pub fn sidebar_cameo_press(
     };
     let ctrl_repeat = vera_keys
         && press == sidebar_eva::CameoPress::Left
-        && is_ctrl_held(&match_state.input)
+        && match_state.input.endless_build_requested(endless)
         && crate::app::input::build_repeat::repeats(category);
     // VERA `PerFactoryQueues=yes`: a repeat keeps the scope selected now.
     let repeat_scope = crate::app::input::per_factory::scoped_orders(&match_state.sim_runtime)
