@@ -56,7 +56,7 @@ const VOLLEY_FRAMES: i64 = 45;
 /// A short damage estimate used only to divide orders for this think.
 /// Do not count projected crush damage as ranged fire, or mind control
 /// as damage to a building.
-fn damage_in_reach(
+pub(super) fn damage_in_reach(
     sim: &Simulation,
     unit: &Own,
     profile: &Profile,
@@ -91,6 +91,11 @@ fn damage_in_reach(
         rate.min(i64::from(profile.vs_ground[target.armor]))
     } else {
         rate
+    };
+    let ranged = if unit.deployed && (profile.deploys || profile.simple_deployer) && !target.flies {
+        ranged.min(i64::from(profile.deployed_vs[target.armor]))
+    } else {
+        ranged
     };
     if ranged > 0 {
         (ranged * VOLLEY_FRAMES / 1000).max(1)
@@ -140,12 +145,12 @@ pub(super) fn press(
     // Armed defenses share the damage accounting in engage.
     let plan = visible
         .iter()
-        .filter(|site| site.kind == Kind::Building && !site.invulnerable && site.hp > 0)
+        .filter(|site| site.kind == Kind::Building && orders.needs_fire(site))
         .filter_map(|site| {
             let target = profiles.get(site.type_id)?;
             let primary = Some(site.id) == state.target;
             let economic = target.refinery || target.factory.is_some();
-            let hp = i64::from(site.hp);
+            let hp = orders.remaining_hp(site);
             let wounded = hp * 3 <= i64::from(target.hp);
             if target.mobile_refinery || !(primary || wounded && economic) {
                 return None;
@@ -187,11 +192,17 @@ pub(super) fn press(
             }
             let priority = if primary { 120 } else { 100 };
             let value = i64::from(target.cost.max(100)) * priority / finishers.len() as i64;
-            Some(((finish, value, std::cmp::Reverse(site.id)), site, finishers))
+            Some((
+                (finish, value, std::cmp::Reverse(site.id)),
+                site,
+                finishers,
+                hp - remaining,
+            ))
         })
-        .max_by_key(|(score, _, _)| *score);
-    let (_, site, finishers) = plan?;
+        .max_by_key(|(score, ..)| *score);
+    let (_, site, finishers, damage) = plan?;
     orders.attack(state, &finishers, site);
+    orders.assign_damage(site, damage);
     for unit in &finishers {
         orders.hold(unit.id);
     }
@@ -277,7 +288,6 @@ pub(super) fn engage<'a>(
     }
     // Leave most of the column moving when an exposed miner passes.
     let mut miner_slots = units.len().div_ceil(3);
-    let mut assigned = BTreeMap::<u64, i64>::new();
     for &unit in units {
         if unit.deployed || !matches!(unit.kind, Kind::Vehicle | Kind::Infantry) {
             continue;
@@ -299,7 +309,7 @@ pub(super) fn engage<'a>(
                 if damage == 0 || (enemy.kind == Kind::Defense && other.rate_vs(p) <= 0) {
                     return None;
                 }
-                let hp = i64::from(enemy.hp) - assigned.get(&enemy.id).copied().unwrap_or(0);
+                let hp = orders.remaining_hp(enemy);
                 if hp <= 0 {
                     return None;
                 }
@@ -315,7 +325,7 @@ pub(super) fn engage<'a>(
             if enemy.kind == Kind::Harvester {
                 miner_slots -= 1;
             }
-            *assigned.entry(enemy.id).or_default() += damage;
+            orders.assign_damage(enemy, damage);
             orders.attack(state, &[unit], enemy);
             orders.hold(unit.id);
         }

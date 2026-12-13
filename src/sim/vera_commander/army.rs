@@ -271,6 +271,9 @@ pub(crate) struct Orders<'a> {
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
     hold: BTreeSet<u64>,
+    /// Projected damage from this decision only. Siege, individual fire and
+    /// the final group order all need to know which targets are covered.
+    assigned_damage: BTreeMap<u64, i64>,
 }
 
 impl Orders<'static> {
@@ -283,6 +286,7 @@ impl Orders<'static> {
             avoid: None,
             groups: Vec::new(),
             hold: BTreeSet::new(),
+            assigned_damage: BTreeMap::new(),
         }
     }
 }
@@ -305,6 +309,7 @@ impl<'a> Orders<'a> {
             avoid: Some(avoid),
             groups: self.groups,
             hold: self.hold,
+            assigned_damage: self.assigned_damage,
         }
     }
 
@@ -317,6 +322,7 @@ impl<'a> Orders<'a> {
             avoid: None,
             groups: self.groups,
             hold: self.hold,
+            assigned_damage: self.assigned_damage,
         }
     }
 
@@ -479,6 +485,20 @@ impl<'a> Orders<'a> {
                     })
                     .collect(),
             );
+        }
+    }
+
+    fn remaining_hp(&self, enemy: &Seen) -> i64 {
+        i64::from(enemy.hp) - self.assigned_damage.get(&enemy.id).copied().unwrap_or(0)
+    }
+
+    fn needs_fire(&self, enemy: &Seen) -> bool {
+        !enemy.invulnerable && self.remaining_hp(enemy) > 0
+    }
+
+    fn assign_damage(&mut self, enemy: &Seen, damage: i64) {
+        if damage > 0 {
+            *self.assigned_damage.entry(enemy.id).or_default() += damage;
         }
     }
 
@@ -3480,7 +3500,7 @@ fn advance(
     }
     // Long-range ground siege units focus visible defenses/power plants at
     // standoff range while the main screen advances in front.
-    let _ = tactics::focus_siege_standoff(view, profiles, tuning, state, orders, &group);
+    let _ = tactics::focus_siege_standoff(sim, view, profiles, tuning, state, orders, &group);
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
     if tuning.next_gen {
         let contested = !local.is_empty();
@@ -3513,7 +3533,8 @@ fn advance(
         let enemies_close = view.seen.iter().any(|enemy| {
             enemy.kind.fights()
                 && distance_sq(enemy.cell, center) <= 10 * 10
-                && (!tuning.next_gen || objective::threatens(enemy, &force, profiles))
+                && (!tuning.next_gen
+                    || (orders.needs_fire(enemy) && objective::threatens(enemy, &force, profiles)))
         });
         if enemies_close {
             orders.attack_move(state, &group, target_cell);
@@ -3524,13 +3545,16 @@ fn advance(
             .iter()
             .filter(|enemy| enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
             .filter(|enemy| distance_sq(enemy.cell, center) <= 12 * 12)
-            .filter(|enemy| !tuning.next_gen || objective::threatens(enemy, &force, profiles))
+            .filter(|enemy| {
+                !tuning.next_gen
+                    || (orders.needs_fire(enemy) && objective::threatens(enemy, &force, profiles))
+            })
             .min_by_key(|enemy| distance_sq(enemy.cell, center))
             .or_else(|| {
                 state
                     .target
                     .and_then(|id| view.contact(id))
-                    .filter(|enemy| !tuning.next_gen || !enemy.invulnerable)
+                    .filter(|enemy| !tuning.next_gen || orders.needs_fire(enemy))
             })
             .or_else(|| {
                 view.seen
@@ -3540,7 +3564,7 @@ fn advance(
                         // when its objective is briefly out of sight or shielded.
                         enemy.kind.building()
                             && (!tuning.next_gen
-                                || (!enemy.invulnerable
+                                || (orders.needs_fire(enemy)
                                     && distance_sq(enemy.cell, center) <= 12 * 12))
                     })
                     .min_by_key(|enemy| distance_sq(enemy.cell, center))
@@ -3610,20 +3634,30 @@ fn advance(
     let mut behind = Vec::new();
     let mut marching = Vec::new();
     for &unit in &group {
-        if tuning.next_gen
-            && distance_sq(unit.cell, step) <= tuning.leash * tuning.leash
-            && distance_sq(unit.cell, target_cell) < distance_sq(step, target_cell)
-        {
-            // The spearhead reached the next stop before the rest. Leave
-            // its current engagement alone while slower units catch up.
-            continue;
-        }
-        if distance_sq(unit.cell, center) > catchup_sq {
-            if tuning.next_gen
-                && distance_sq(unit.cell, target_cell) < distance_sq(center, target_cell)
-            {
+        let distant = distance_sq(unit.cell, center) > catchup_sq;
+        if tuning.next_gen {
+            let to_target = distance_sq(unit.cell, target_cell);
+            let past_step = distance_sq(unit.cell, step) <= tuning.leash * tuning.leash
+                && to_target < distance_sq(step, target_cell);
+            if past_step || (distant && to_target < distance_sq(center, target_cell)) {
+                // Wait for the column without reversing. A direct attack can
+                // keep chasing after its target leaves range, so explicitly
+                // end it unless this decision renewed the assignment.
+                if !orders.held(unit.id)
+                    && !unit.docked
+                    && !unit.deploy_transitioning
+                    && state
+                        .orders
+                        .get(&unit.id)
+                        .is_some_and(|last| last.kind == ATTACK)
+                {
+                    orders.push(vec![Command::Stop { entity_id: unit.id }]);
+                    state.orders.remove(&unit.id);
+                }
                 continue;
             }
+        }
+        if distant {
             behind.push(unit);
         } else {
             marching.push(unit);
