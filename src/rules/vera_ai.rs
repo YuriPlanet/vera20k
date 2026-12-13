@@ -274,6 +274,12 @@ pub struct BrainTuning {
     /// island starts, expands with a second MCV to rich remote ore fields, and
     /// places new Refineries and Naval Yards at the best Construction Yard.
     pub expand_bases: bool,
+    /// A new refinery goes where the most ore that no refinery of its house
+    /// serves lies within reach of its construction yards
+    /// (`sim::ai_ore_sites`); with no such site, where the base's own search
+    /// puts it. Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub refinery_at_ore: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -368,6 +374,7 @@ impl Default for BrainTuning {
             next_gen: false,
             smart_macro: true,
             expand_bases: true,
+            refinery_at_ore: false,
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
@@ -450,6 +457,7 @@ impl BrainTuning {
             next_gen: section.read_bool("NextGen", default.next_gen),
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
+            refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
@@ -809,6 +817,19 @@ mod tests {
         assert_eq!(
             (clamped.home_guard_percent, clamped.air_guard_percent),
             (0, 0)
+        );
+    }
+
+    /// Ore-side refineries are VERA AI's: the historical commanders keep
+    /// placing them as before, so their replays and saves stay as they were.
+    #[test]
+    fn refinery_at_ore_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().refinery_at_ore);
+        assert!(!VeraAiRules::built_in().brain_tuning().refinery_at_ore);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .refinery_at_ore
         );
     }
 
