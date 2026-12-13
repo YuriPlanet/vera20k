@@ -32,9 +32,9 @@ BuildingRadioLink.SyncOwner=      ; 布尔值，默认继承 [General]
 | `[General] BuildingRadioLink.SyncOwner` | `true` | 建筑变更所属时是否带走相链接单位 |
 | `[BuildingType] BuildingRadioLink.SyncOwner` | 继承 `[General]` | 按建筑覆盖 |
 
-`true` 保留原版的同步变更。设为 `false` 后，`0x4485DB` 的钩子会在第一个
+`true` 保留原版的同步变更。设为 `false` 后，`0x4485DB` 的钩子会在某个
 相链接单位回复 `ROGER` 后直接返回 `0x4486C8`：该联系既不会被带走，也不会
-被遣散，后续联系全部跳过。此前未回复 `ROGER` 的联系以及非 `Foot` 对象，
+被遣散，循环继续处理下一个联系。此前未回复 `ROGER` 的联系以及非 `Foot` 对象，
 已经在到达该钩子前按原版逻辑遣散。建筑随后单独变更所属。
 
 与原版 Phobos 一致的已知副作用：设为 `false` 后，船坞修船期间变更船坞所属

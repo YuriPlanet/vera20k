@@ -35,9 +35,9 @@ BuildingRadioLink.SyncOwner=      ; Boolean, Standard aus [General]
 | `[BuildingType] BuildingRadioLink.SyncOwner` | erbt `[General]` | Übersteuerung je Gebäudetyp |
 
 `true` behält das originale Mitnehmen. Bei `false` springt der Hook bei
-`0x4485DB` nach der ersten `ROGER`-Antwort zu `0x4486C8`: Dieser Kontakt wird
-weder mitgenommen noch weggeschickt, und alle späteren Kontakte werden
-übersprungen. Kontakte ohne `ROGER`-Antwort sowie Nicht-`Foot`-Objekte wurden
+`0x4485DB` nach einer `ROGER`-Antwort zu `0x4486C8`: Dieser Kontakt wird
+weder mitgenommen noch weggeschickt, und die Schleife fährt mit dem nächsten
+Kontakt fort. Kontakte ohne `ROGER`-Antwort sowie Nicht-`Foot`-Objekte wurden
 bereits vorher nach Originalregeln weggeschickt. Das Gebäude wechselt danach
 allein den Eigentümer.
 

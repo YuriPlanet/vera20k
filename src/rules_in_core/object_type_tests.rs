@@ -172,6 +172,30 @@ fn building_radio_link_sync_owner_reads_global_and_building_overrides() {
 }
 
 #[test]
+fn building_radio_link_sync_owner_defaults_to_stock_with_phobos_on() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=BARR\n\
+         [BARR]\nStrength=1000\n",
+    ))
+    .expect("building radio-link rules");
+    assert!(rules.phobos());
+    assert!(
+        rules.general.phobos_building_radio_link_sync_owner,
+        "the General key defaults to true"
+    );
+    let barracks = rules.object("BARR").expect("BARR");
+    assert_eq!(barracks.phobos_building_radio_link_sync_owner, None);
+    assert!(
+        barracks.building_radio_link_sync_owner(&rules),
+        "an absent BuildingType key inherits the stock true"
+    );
+}
+
+#[test]
 fn building_radio_link_sync_owner_stays_stock_when_phobos_is_off() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;

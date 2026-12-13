@@ -611,6 +611,71 @@ fn disabling_building_radio_link_sync_owner_keeps_the_miner_at_the_refinery() {
 }
 
 #[test]
+fn disabling_building_radio_link_sync_owner_continues_with_the_next_contact() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    s.rules.general.phobos_building_radio_link_sync_owner = false;
+    s.rules.set_phobos_for_test(true);
+    // The first contact answers ROGER and is skipped by the Phobos hook. A
+    // moving second contact answers NEGATORY: the native loop tail must still
+    // send it away; stopping the loop here would leave it linked.
+    let second = spawn_returning_miner(&mut s, (28, 20));
+    s.sim
+        .substrate
+        .entities
+        .get_mut(second)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(30, 20)));
+    frame(&mut s);
+    assert!(
+        crate::sim::movement::motion_query::is_moving(
+            s.sim.substrate.entities.get(second).unwrap()
+        )
+        .unwrap_or(false),
+        "the second contact must answer NEGATORY"
+    );
+    let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
+    *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
+    refinery.seldom.radio_contacts.insert(s.miner).unwrap();
+    refinery.seldom.radio_contacts.insert(second).unwrap();
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.refinery).unwrap().owner(),
+        russians
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.miner).unwrap().owner(),
+        owner,
+        "the first ROGER contact is not taken along"
+    );
+    let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
+    assert_eq!(
+        refinery.seldom.radio_contacts.slot(0),
+        Some(s.miner),
+        "the skipped ROGER contact stays linked"
+    );
+    assert_eq!(
+        refinery.seldom.radio_contacts.slot(1),
+        None,
+        "the loop continues to the next contact after the skipped one"
+    );
+}
+
+#[test]
 fn building_radio_link_sync_owner_type_key_overrides_the_global_off() {
     let mut s = returning_scene();
     run_until_unloading(&mut s);

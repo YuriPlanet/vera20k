@@ -1893,8 +1893,8 @@ impl Simulation {
     /// unloading on the pad is sent off.
     ///
     /// Phobos `BuildingRadioLink.SyncOwner=no` (`0x004485DB`, skip
-    /// `0x004486C8`): after the first ROGER the native hook exits the contact
-    /// loop. That contact is left in place and later contacts are not read.
+    /// `0x004486C8`): after a ROGER the native hook jumps to the loop tail,
+    /// leaving that contact in place and continuing with the next contact.
     fn take_docked_along_on_owner_change(
         &mut self,
         building: u64,
@@ -1953,11 +1953,11 @@ impl Simulation {
                 effects,
             ) == RadioResponse::Roger;
             // Phobos `BuildingRadioLink.SyncOwner=no` (`0x4485DB`, skip
-            // `0x4486C8`): the hook is after this ROGER answer. The contact is
-            // neither taken along nor sent away, and every later contact is
-            // skipped with it.
+            // `0x4486C8`): the hook is after this ROGER answer and jumps to
+            // the loop tail. The contact is neither taken along nor sent away;
+            // the next contact is still read.
             if roger && !sync_owner {
-                break;
+                continue;
             }
             if roger
                 && (weapons_factory

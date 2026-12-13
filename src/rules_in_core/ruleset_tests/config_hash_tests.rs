@@ -1646,6 +1646,17 @@ fn simulation_config_hash_covers_building_radio_link_sync_owner() {
         off.simulation_config_hash(),
         "with Phobos off the stock owner sync ignores the key"
     );
+
+    let mut type_only = make();
+    type_only
+        .object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_building_radio_link_sync_owner = Some(false);
+    assert_ne!(
+        base.simulation_config_hash(),
+        type_only.simulation_config_hash(),
+        "a BuildingType-only false override enters the Phobos identity"
+    );
 }
 
 #[test]

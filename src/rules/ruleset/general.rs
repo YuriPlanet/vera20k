@@ -1775,8 +1775,8 @@ pub struct GeneralRules {
     /// Phobos `[General] BuildingRadioLink.SyncOwner=` (`Valueable<bool>`
     /// default true): whether a building changing owner takes its
     /// radio-linked units along. The BuildingType key overrides this. With
-    /// false, the hook at `0x4485DB` returns to `0x4486C8` after the first
-    /// linked unit answers NEED_TO_MOVE with ROGER, before that contact is
+    /// false, the hook at `0x4485DB` returns to `0x4486C8` after a linked
+    /// unit answers NEED_TO_MOVE with ROGER, before that contact is
     /// transferred or sent away.
     pub phobos_building_radio_link_sync_owner: bool,
 

@@ -2379,7 +2379,7 @@ pub struct ObjectType {
     /// (`Ext/BuildingType/Body.cpp:730`): `Nullable<bool>`; `None` inherits
     /// `[General] BuildingRadioLink.SyncOwner`. `false` makes the
     /// `BuildingClass::SetOwiningHouse` hook (`0x4485DB`, skip `0x4486C8`)
-    /// leave the first ROGER contact and every later contact alone.
+    /// leave a ROGER contact in place, then continue with the next contact.
     pub phobos_building_radio_link_sync_owner: Option<bool>,
 
     // -- Cursor / interaction capability flags --

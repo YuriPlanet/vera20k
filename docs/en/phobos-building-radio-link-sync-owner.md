@@ -34,10 +34,10 @@ BuildingRadioLink.SyncOwner=      ; boolean, default to [General]
 | `[BuildingType] BuildingRadioLink.SyncOwner` | inherits `[General]` | Per-type override |
 
 `true` keeps the vanilla take-along. With `false`, the hook at `0x4485DB`
-returns to `0x4486C8` after the first linked unit answers `ROGER`: that contact
-is neither taken along nor sent away, and every later contact is skipped.
-Contacts that did not answer `ROGER`, or that are not `Foot` objects, were
-already sent away before this point. The building then changes owner alone.
+returns to `0x4486C8` when a linked unit answers `ROGER`: that contact is
+neither taken along nor sent away, and the loop continues with the next
+contact. Contacts that did not answer `ROGER`, or that are not `Foot` objects,
+were already sent away before this point. The building then changes owner alone.
 
 Known side effects with `false`, matching Phobos: changing a shipyard's owner
 while it repairs a ship can leave the repair animation playing; the repaired
