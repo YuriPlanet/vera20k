@@ -191,6 +191,16 @@ fn shared_start_rows_leave_a_second_start_for_an_opponent() {
     session.add_network_participant(third).unwrap();
     assert_eq!(session.network_join_row(false), None);
     assert!(!session.network_over_capacity());
+    assert_eq!(session.network_people_capacity(), Some(3));
+    // The opponent stays in row 2. Losing one controller does not free
+    // either map start, even though row 1 is now open in the roster.
+    let mut departed = session.clone();
+    departed.remove_network_participant(1).unwrap();
+    assert_eq!(departed.network_people_capacity(), Some(2));
+    assert_eq!(departed.network_join_row(false), None);
+    assert_eq!(departed.network_ai_seat(), None);
+    departed.remove_network_participant(1).unwrap();
+    assert_eq!(departed.network_join_row(false), Some((1, false)));
     for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
         assert_eq!(
             starts_needed(session.network_setup().unwrap(), false, flavor),
@@ -259,6 +269,11 @@ fn shared_start_rows_survive_team_changes_and_smaller_maps_with_a_human_or_ai_op
             2
         );
         assert_eq!(session.network_free_row(false), None);
+        assert_eq!(session.network_people_capacity(), Some(3));
+        if ai {
+            assert_eq!(session.free_network_seat_for_newcomer().unwrap(), Some(2));
+            assert_eq!(session.network_join_row(false), Some((2, false)));
+        }
     }
 }
 
