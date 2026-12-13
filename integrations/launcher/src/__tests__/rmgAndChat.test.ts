@@ -91,20 +91,13 @@ describe('VERA20k Phase C RMG, Online Gallery & Chat Helpers', () => {
 
   it('exposes meaningful Online Library categories with accurate matching and clean card tags', () => {
     expect(ONLINE_MAP_CATEGORIES.map((c) => c.id)).toEqual([
-      'all',
-      'duels',
-      'teams_2v2',
-      'teams_big',
-      'massive',
-      'survival',
-      'rich',
-      'navalwar',
+      'choice', 'all', 'massive', 'duels', 'survival', 'missions', 'rich', 'navalwar',
     ]);
     expect(matchesOnlineMapCategory({ players: 120, categories: ['large'] }, 'massive')).toBe(true);
-    expect(matchesOnlineMapCategory({ players: 120, categories: ['large'] }, 'teams_big')).toBe(false);
-    expect(matchesOnlineMapCategory({ players: 8, categories: ['large'] }, 'teams_big')).toBe(true);
-    expect(matchesOnlineMapCategory({ players: 4, categories: ['small'] }, 'teams_2v2')).toBe(true);
-    expect(matchesOnlineMapCategory({ players: 8, categories: ['missions'] }, 'survival')).toBe(true);
+    expect(matchesOnlineMapCategory({ players: 2, categories: ['missions'] }, 'duels')).toBe(false);
+    expect(matchesOnlineMapCategory({ players: 8, categories: ['missions'] }, 'missions')).toBe(true);
+    expect(matchesOnlineMapCategory({ players: 8, categories: ['missions'] }, 'survival')).toBe(false);
+    expect(matchesOnlineMapCategory({ players: 4, categories: ['survival'] }, 'survival')).toBe(true);
     expect(matchesOnlineMapCategory({ players: 4, categories: ['oil'] }, 'rich')).toBe(true);
     expect(matchesOnlineMapCategory({ players: 8, categories: ['megawealth'] }, 'rich')).toBe(true);
     expect(matchesOnlineMapCategory({ players: 2, categories: ['duels'] }, 'duels')).toBe(true);

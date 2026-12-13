@@ -1,3 +1,4 @@
+import { readView } from '../features/mapBrowser';
 import { DEFAULT_SKIRMISH_RULES } from '../features/presets';
 import type { BackdropMode } from '../earth/spinningEarth';
 import type { LastLaunchMeta } from '../features/postMatch';
@@ -42,7 +43,7 @@ import {
   type AchievementCategory,
   type AchievementRecord,
 } from '../features/achievementBadges';
-import type { RmgHistoryEntry } from '../features/rmgAndChat';
+import { ONLINE_MAP_CATEGORIES, type RmgHistoryEntry } from '../features/rmgAndChat';
 import {
   getStockRoomModeById,
   getStockRoomModeByName,
@@ -113,7 +114,8 @@ export interface LauncherDiscordState {
 
 export interface LauncherMapFilterState {
   onlyFavorites: boolean;
-  players: 'all' | '2' | '4' | '6' | '8' | '8+';
+  players: string;
+  size: string;
   theater: string;
   source: string;
   sort: MapSortMode;
@@ -232,8 +234,6 @@ export interface LauncherAchievementsState {
 
 export interface LauncherSkirmishState {
   mapPath: string;
-  mapSearch: string;
-  onlyFavorites: boolean;
   mapSort: MapSortMode;
   teamsCount: number;
   gameMode: number;
@@ -417,7 +417,8 @@ export interface LauncherState {
   onlineMapVisibleLimit: number;
   mapLibView: 'local' | 'online' | 'featured';
   onlineMapCategory: string;
-  onlineMapPlayers: 'all' | '2' | '4' | '6' | '8' | '8+';
+  onlineMapPlayers: string;
+  onlineMapSize: string;
   onlineMapHideInstalled: boolean;
   onlineMapSort: MapSortMode;
   roomMapSort: MapSortMode;
@@ -459,6 +460,7 @@ export function socialPanelGroup(s: LauncherState): keyof LauncherState['socialP
 }
 
 export function createInitialLauncherState(): LauncherState {
+  const previousCategory = readView('online');
   return {
     lang: detectSystemUiLang(),
     savedUiLang: null,
@@ -551,15 +553,17 @@ export function createInitialLauncherState(): LauncherState {
     mapLibVisibleLimit: 60,
     onlineMapVisibleLimit: 60,
     mapLibView: 'local',
-    onlineMapCategory: 'all',
+    onlineMapCategory: ONLINE_MAP_CATEGORIES.find(cat => cat.id === previousCategory)?.id ?? 'choice',
+    onlineMapSize: 'all',
     onlineMapPlayers: 'all',
     onlineMapHideInstalled: false,
-    onlineMapSort: 'name',
-    roomMapSort: 'name',
+    onlineMapSort: 'players',
+    roomMapSort: 'players',
     onlinePreviewFailed: new Set<string>(),
     mapFilter: {
       onlyFavorites: false,
       players: 'all',
+      size: 'all',
       theater: 'all',
       source: 'all',
       sort: 'name',
@@ -675,9 +679,7 @@ export function createInitialLauncherState(): LauncherState {
     },
     skirmish: {
       mapPath: '',
-      mapSearch: '',
-      onlyFavorites: false,
-      mapSort: 'name',
+      mapSort: 'players',
       teamsCount: 2,
       ...DEFAULT_SKIRMISH_RULES,
       gameSpeed: null,

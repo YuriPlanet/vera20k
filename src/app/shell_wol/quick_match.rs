@@ -1979,6 +1979,7 @@ mod tests {
             preview: Default::default(),
             multiplayer_start_waypoints: Vec::new(),
             player_capacity: capacity,
+            dimensions: None,
             preview_source_bounds: None,
             game_modes: vec!["standard".into()],
             min_players: None,

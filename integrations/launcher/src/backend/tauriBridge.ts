@@ -382,6 +382,8 @@ export interface ProbeResult {
 }
 
 export interface LocalMapEntry {
+  dimensions?: [number, number] | null;
+  author?: string | null;
   name: string;
   filename: string;
   path: string;
@@ -928,6 +930,8 @@ export interface LobbySnapshotEvent {
 }
 
 export interface OnlineCatalogMap {
+  dimensions?: [number, number] | null;
+  author?: string | null;
   sha256: string;
   name: string;
   fileName: string;

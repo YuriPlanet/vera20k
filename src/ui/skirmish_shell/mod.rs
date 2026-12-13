@@ -5,6 +5,7 @@
 //! layers; this module does not depend on assets or wgpu.
 
 pub mod choose_map_page;
+pub mod map_browser;
 mod layout;
 pub mod online_map_folders;
 pub mod page;

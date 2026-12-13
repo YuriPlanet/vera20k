@@ -60,6 +60,8 @@ pub struct MapCardPreview {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMapEntry {
+    pub dimensions: Option<[u16; 2]>,
+    pub author: Option<String>,
     pub name: String,
     pub filename: String,
     pub path: String,
@@ -159,6 +161,8 @@ enum MapMetaSection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMapIniMeta {
+    pub dimensions: Option<[u16; 2]>,
+    pub author: Option<String>,
     pub name: String,
     pub theater: String,
     pub max_players: u32,
@@ -209,6 +213,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
     let mut buf_reader = BufReader::new(reader.take(MAX_MAP_META_BYTES));
     let mut section = MapMetaSection::Other;
     let mut name: Option<String> = None;
+    let mut dimensions = None;
+    let mut author = None;
     let mut theater = String::new();
     let mut max_player: Option<u32> = None;
     let mut max_players_ext: Option<u32> = None;
@@ -272,6 +278,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
             MapMetaSection::Basic => {
                 if key.eq_ignore_ascii_case("Name") && !val.is_empty() {
                     name = Some(val.to_string());
+                } else if key.eq_ignore_ascii_case("Author") && !val.is_empty() {
+                    author = Some(val.to_owned());
                 } else if key.eq_ignore_ascii_case("MaxPlayer") {
                     if let Ok(p) = val.parse::<u32>() {
                         if p >= 1 {
@@ -307,6 +315,12 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
             MapMetaSection::Map => {
                 if key.eq_ignore_ascii_case("Theater") && !val.is_empty() {
                     theater = normalize_theater(val);
+                } else if key.eq_ignore_ascii_case("Size") {
+                    let mut parts = val.split(',').skip(2).map(|p| p.trim().parse::<u16>());
+                    dimensions = match (parts.next(), parts.next(), parts.next()) {
+                        (Some(Ok(w)), Some(Ok(h)), None) if w > 0 && h > 0 => Some([w, h]),
+                        _ => None,
+                    };
                 }
             }
             MapMetaSection::Waypoints => {
@@ -358,6 +372,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
         && is_battle_quick_match_mode(&game_modes);
 
     ParsedMapIniMeta {
+        dimensions,
+        author,
         name: final_name,
         theater: final_theater,
         max_players: final_players,
@@ -396,7 +412,6 @@ pub fn scan_local_maps(
     let mut scan_targets: Vec<(PathBuf, &'static str)> = vec![
         (app_data_dir().join("generated-maps"), "generated"),
         (data_dir.join("Maps"), "vera-maps"),
-        (data_dir.join("Maps").join("Random Maps"), "vera-maps"),
         (data_dir.join("NetworkMaps"), "network-maps"),
     ];
     if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
@@ -413,51 +428,74 @@ pub fn scan_local_maps_in_targets(scan_targets: Vec<(PathBuf, &'static str)>) ->
     let mut maps: Vec<LocalMapEntry> = Vec::new();
     let mut dirs_scanned: Vec<String> = Vec::new();
 
-    for (dir, source) in scan_targets {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        dirs_scanned.push(dir.to_string_lossy().to_string());
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() || !is_map_ext(&path) {
-                continue;
-            }
-            let Some(filename) = path.file_name().and_then(|s| s.to_str()) else {
+    for (root, source) in scan_targets {
+        let recursive = matches!(source, "vera-maps" | "custom");
+        let mut pending = vec![root.clone()];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
                 continue;
             };
-            if filename.starts_with('.') {
-                continue;
+            if dir == root {
+                dirs_scanned.push(dir.to_string_lossy().to_string());
             }
-            let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            if !seen.insert(canon) {
-                continue;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(filename) = path.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if filename.starts_with('.') {
+                    continue;
+                }
+                // DirEntry::metadata does not follow symlinks. Junctions also
+                // carry the reparse-point attribute on Windows.
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if meta.file_attributes() & 0x400 != 0 {
+                        continue;
+                    }
+                }
+                if recursive && meta.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                if !meta.is_file() || !is_map_ext(&path) {
+                    continue;
+                }
+                let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                if !seen.insert(canon) {
+                    continue;
+                }
+                let fallback = clean_fallback_name(filename);
+                let parsed = match File::open(&path) {
+                    Ok(f) => parse_map_ini_meta_full(f, &fallback),
+                    Err(_) => ParsedMapIniMeta {
+                        dimensions: None,
+                        author: None,
+                        name: fallback,
+                        theater: "Temperate".to_string(),
+                        max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
+                        quick_match_eligible: false,
+                    },
+                };
+                let source_allows_qm = source != "generated" && source != "network-maps";
+                maps.push(LocalMapEntry {
+                    dimensions: parsed.dimensions,
+                    author: parsed.author,
+                    name: parsed.name,
+                    filename: filename.to_string(),
+                    path: path.to_string_lossy().to_string(),
+                    theater: parsed.theater,
+                    max_players: parsed.max_players,
+                    size_bytes: meta.len(),
+                    modified_epoch_ms: modified_ms(&meta),
+                    source: source.to_string(),
+                    quick_match_eligible: source_allows_qm && parsed.quick_match_eligible,
+                });
             }
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            let fallback = clean_fallback_name(filename);
-            let parsed = match File::open(&path) {
-                Ok(f) => parse_map_ini_meta_full(f, &fallback),
-                Err(_) => ParsedMapIniMeta {
-                    name: fallback,
-                    theater: "Temperate".to_string(),
-                    max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
-                    quick_match_eligible: false,
-                },
-            };
-            let source_allows_qm = source != "generated" && source != "network-maps";
-            maps.push(LocalMapEntry {
-                name: parsed.name,
-                filename: filename.to_string(),
-                path: path.to_string_lossy().to_string(),
-                theater: parsed.theater,
-                max_players: parsed.max_players,
-                size_bytes: meta.len(),
-                modified_epoch_ms: modified_ms(&meta),
-                source: source.to_string(),
-                quick_match_eligible: source_allows_qm && parsed.quick_match_eligible,
-            });
         }
     }
 
@@ -469,7 +507,11 @@ pub fn scan_local_maps_in_targets(scan_targets: Vec<(PathBuf, &'static str)>) ->
             (true, false) => std::cmp::Ordering::Less,
             (false, true) => std::cmp::Ordering::Greater,
             (true, true) => b.modified_epoch_ms.cmp(&a.modified_epoch_ms),
-            (false, false) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            (false, false) => a
+                .name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.path.cmp(&b.path)),
         }
     });
 
@@ -1494,12 +1536,16 @@ fn import_map_files_into_dir(
         let parsed = File::open(&dest)
             .map(|f| parse_map_ini_meta_full(f, &fname))
             .unwrap_or_else(|_| ParsedMapIniMeta {
+                dimensions: None,
+                author: None,
                 name: clean_fallback_name(&fname),
                 theater: "Temperate".to_string(),
                 max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
                 quick_match_eligible: false,
             });
         imported.push(LocalMapEntry {
+            dimensions: parsed.dimensions,
+            author: parsed.author,
             name: parsed.name,
             filename: fname,
             path: dest.to_string_lossy().to_string(),
@@ -1884,6 +1930,21 @@ Theater=TEMPERATE
     }
 
     #[test]
+    fn scan_local_maps_reads_battlefield_dimensions_and_author() {
+        let map = b"[Basic]\nAuthor=River\n[Preview]\nSize=0,0,50,50\n[Map]\nSize=0, 0, 446, 437 ; cells\n";
+        let parsed = parse_map_ini_meta_full(&map[..], "Island");
+        assert_eq!(parsed.dimensions, Some([446, 437]));
+        assert_eq!(parsed.author.as_deref(), Some("River"));
+        for size in ["0,0,0,4", "0,0,9", "0,0,-1,88", "0,0,1,70000"] {
+            let text = format!("[Map]\nSize={size}");
+            assert_eq!(
+                parse_map_ini_meta_full(text.as_bytes(), "test").dimensions,
+                None
+            );
+        }
+    }
+
+    #[test]
     fn scan_local_maps_in_targets_dedupes_ignores_hidden_and_sorts_generated_first() {
         let root = make_catalog_temp_dir("scan_maps");
         let gen_dir = root.join("gen");
@@ -1953,6 +2014,52 @@ Theater=TEMPERATE
         assert!(qm_by_file("retail_2p.map"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_local_maps_walks_packs_only_in_map_roots_and_keeps_each_path() {
+        let root = make_catalog_temp_dir("map_packs");
+        for name in [
+            "Maps/Arena.map",
+            "Maps/Pack A/Arena.map",
+            "Maps/Pack B/Two/arena.MPR",
+            "Maps/Random Maps/random.map",
+            "Maps/.hidden/hidden.map",
+            "Maps/Pack B/notes.txt",
+            "Other/中文/ice.YRM",
+            "Retail/Campaign/mission.map",
+        ] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "[Basic]\nName=Arena\n[Map]\nTheater=SNOW\n").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(root.join("Maps"), root.join("Maps/Pack A/loop")).unwrap();
+            symlink(root.join("Retail"), root.join("Maps/escape")).unwrap();
+        }
+        let catalog = scan_local_maps_in_targets(vec![
+            (root.join("Maps"), "vera-maps"),
+            (root.join("Maps/Pack A"), "custom"),
+            (root.join("Other"), "custom"),
+            (root.join("Retail"), "retail-loose"),
+        ]);
+        assert_eq!(catalog.maps.len(), 5);
+        for (i, name) in [
+            "Maps/Arena.map",
+            "Maps/Pack A/Arena.map",
+            "Maps/Pack B/Two/arena.MPR",
+            "Maps/Random Maps/random.map",
+            "Other/中文/ice.YRM",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let map = &catalog.maps[i];
+            assert_eq!(Path::new(&map.path), root.join(name));
+            assert_eq!(map.source, if i == 4 { "custom" } else { "vera-maps" });
+        }
     }
 
     #[test]

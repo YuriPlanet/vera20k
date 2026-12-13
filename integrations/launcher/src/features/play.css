@@ -638,8 +638,6 @@ input[type=search]::-webkit-search-cancel-button { cursor:pointer; }
 .map-picker .picker-tools :is(input, select, button) { font-size:inherit; height:2.7em; min-width:0; }
 .map-picker .picker-tools input { flex:1 1 12em; padding-inline:.85em; }
 #picker-players { padding-inline-start:.85em; border-radius:3px; }
-.map-picker #sk-fav-only { border:1px solid #37557a; background:#0b1b32; box-shadow:none; border-radius:3px; }
-.map-picker #sk-fav-only[aria-pressed=true] { border-color:#fabb5a; color:#ffd18b; }
 .map-picker :is(#mp-local-list,#skmp-list) { padding:.55em 1em; }
 .map-picker .lobby-row {
   margin:0; width:100%; min-height:3.2em; padding:.65em .8em; text-align:start;
@@ -694,3 +692,16 @@ input[type=search]::-webkit-search-cancel-button { cursor:pointer; }
   .map-picker .picker-tools { padding-block:10px; }
   .map-picker .picker-footer { padding-block:7px; }
 }
+
+.map-picker .picker-collections {
+  display:flex; flex-wrap:wrap; gap:.3em; padding:.45em 1.4em 0; background:#081427;
+}
+.map-picker .picker-collections button {
+  color:#b5cce6; background:transparent; padding:.55em .85em; font-weight:550;
+  border-bottom:2px solid transparent; cursor:pointer;
+}
+.map-picker .picker-collections button:hover { color:white; background:#132c47; }
+.map-picker .picker-collections button[aria-pressed=true] {
+  color:#ffda8a; border-bottom-color:#f5bb60; background:#28252a;
+}
+.map-picker .picker-tools select { max-width:22%; }

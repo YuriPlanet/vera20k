@@ -889,6 +889,18 @@ pub fn open_choose_map_from_skirmish(
     );
 }
 
+fn map_view_path(
+    config: &crate::app::config::Config,
+    route: ShellRoute,
+) -> Option<std::path::PathBuf> {
+    let name = if route == ShellRoute::NetworkSetup {
+        "RoomMapView.txt"
+    } else {
+        "SkirmishMapView.txt"
+    };
+    Some(config.game_config()?.paths.settings_dir().join(name))
+}
+
 /// Opens the shared chooser on the caller's current mode and map.
 #[cfg_attr(not(feature = "verax"), allow(unused_variables, reason = "process_assets is only used for VeraX map rescan"))]
 pub fn open_choose_map_modal(
@@ -954,7 +966,12 @@ pub fn open_choose_map_modal(
             modal.add_online_maps_row();
             modal.set_online_categories(maps.library().folders());
         }
+        let previous = map_view_path(config, chrome.shell_route())
+            .and_then(|path| crate::util::file_system::read(path).ok())
+            .and_then(|bytes| std::str::from_utf8(&bytes).ok()?.trim().parse().ok());
+        modal.open_collections(previous, maps.modes(), maps.catalog().records(), &layout);
     }
+    refresh_saved_random_maps(config.game_config(), renderer, chrome, skirmish_shell);
     list_cooperative_campaigns(
         renderer,
         chrome,
@@ -1241,6 +1258,12 @@ pub fn choose_map_pointer(
     skirmish_aux.set_choose_map_last_mode_row(last_mode_row);
     sounds.extend(pointer_out.cues.into_iter().map(UiSound::from));
     if pointer_out.rebuilt {
+        if let Some(path) = map_view_path(config, chrome.shell_route())
+            && let Err(error) =
+                crate::util::file_system::write(path, modal.selected_mode.id.to_string().as_bytes())
+        {
+            log::warn!("Could not remember the map view: {error}");
+        }
         refresh_saved_random_maps(config.game_config(), renderer, chrome, skirmish_shell);
         list_cooperative_campaigns(
             renderer,

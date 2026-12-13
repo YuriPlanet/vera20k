@@ -936,6 +936,8 @@ fn catalog_preview_url_and_installed_path_matching() {
 
     // Verify camelCase serialization of new OnlineCatalogMap fields
     let serialized = serde_json::to_value(OnlineCatalogMap {
+        dimensions: Some([200, 150]),
+        author: None,
         sha256: sha.to_string(),
         name: "Collision".to_string(),
         file_name: "collision.yrm".to_string(),
@@ -947,6 +949,7 @@ fn catalog_preview_url_and_installed_path_matching() {
         preview_url: build_online_map_preview_url("https://lobby.vera20k.org", sha),
     })
     .unwrap();
+    assert_eq!(serialized["dimensions"], json!([200, 150]));
     assert_eq!(
         serialized["installedPath"],
         json!("/Maps/collision-26b8a373.map")
