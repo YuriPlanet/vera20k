@@ -2492,6 +2492,7 @@ fn screen_visual_character_for(
 pub fn object_seen_by(
     interner: &StringInterner,
     session: &ScenarioSession,
+    houses: &Houses,
     fog: &FogState,
     alliances: &HouseAlliances,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -2503,17 +2504,27 @@ pub fn object_seen_by(
         return false;
     }
     let owner = entity.owner();
-    let own = owner == viewer;
-    let shown = own
-        || alliances.is_allied(interner, viewer, owner)
-        || fog.shows_objects_to(
+    if owner != viewer && !alliances.is_allied(interner, viewer, owner) {
+        let fog_of_war = session.game_options().fog_of_war;
+        // The player can see a building's frozen picture without seeing
+        // changes to the live building behind it.
+        if fog_of_war
+            && entity.category() == EntityCategory::Structure
+            && fog.is_object_fogged(viewer, entity.stable_id())
+        {
+            return false;
+        }
+        if !fog.shows_objects_to(
             viewer,
             entity.position.rx(),
             entity.position.ry(),
-            session.game_options().fog_of_war,
+            houses.requires_local_sight(viewer, fog_of_war),
             terrain,
-        );
-    shown && object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
+        ) {
+            return false;
+        }
+    }
+    object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
 }
 
 /// The viewer can see the object itself once its cell is in sight. A computer

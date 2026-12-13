@@ -3,6 +3,7 @@
 
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
+use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::phobos_switch::phobos_read;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_random::unit_draw_threshold;
@@ -96,9 +97,17 @@ pub struct GeneralRules {
     /// `[AudioVisual] PoseDir=`, Rules `+0x44`: the constructor's 0
     /// (`0x006656B9`), then ReadInteger (`0x00669268`) stored raw, without
     /// DeployDir's shift. An aircraft with no radio contact and no passengers
-    /// lands facing it (`AircraftClass::Landing_Direction @ 0x0041B760`,
-    /// which Fly shifts left by 13).
+    /// lands facing it (`AircraftClass::Landing_Direction @ 0x0041B760`;
+    /// VERA shifts the raw value left by 13 inside `landing_direction`).
     pub pose_dir: i32,
+    /// Phobos `[AudioVisual] PoseDir.Production=`: a nullable 256ths-of-a-circle
+    /// override for the direction a produced aircraft takes. `None` follows
+    /// [`Self::pose_dir`], as Phobos' `PoseDir_Production.Get(poseDir)` does.
+    pub pose_dir_production_override: Option<i32>,
+    /// Phobos `[AudioVisual] PoseDir.Field=`: a nullable 256ths-of-a-circle
+    /// override for the default direction of a field landing. `None` follows
+    /// `PoseDir * 32`, preserving stock's eight-way `PoseDir=`.
+    pub pose_dir_field_override: Option<i32>,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -529,6 +538,14 @@ pub struct GeneralRules {
     /// -1): damage an airborne `AirportBound=` aircraft takes every four
     /// frames while it has no dock. Negative values crash it immediately.
     pub extended_aircraft_missions_unland_damage: i32,
+    /// Phobos `[General] AircraftSpawnFromEdge=` (`owner|closest|random`,
+    /// default owner): the edge reinforcement aircraft enter from when the
+    /// type authors no `SpawnFromEdge`.
+    pub aircraft_spawn_from_edge: AircraftEdgeMode,
+    /// Phobos `[General] AircraftRetreatToEdge=` (`owner|closest|random`,
+    /// default owner): the edge an aircraft heads for in Mission_Retreat when
+    /// its type authors no `RetreatToEdge`.
+    pub aircraft_retreat_to_edge: AircraftEdgeMode,
     /// `[General] AttackingAircraftSightRange=` (`Rules+0x18`, ReadInt at
     /// `0x00670F2E` over the constructor's 5, `0x00665682`): the radius
     /// `AircraftClass::Fire_At` reveals around the current player's shooting
@@ -634,6 +651,17 @@ pub struct GeneralRules {
     /// paradropped Infantry or Unit takes: Hunt by default. A TechnoType's own
     /// `AIParadropMission=` overrides it until cleared.
     pub ai_paradrop_mission: crate::rules::mission_data::MissionType,
+    /// Phobos `[General] ParadropDelay=`: the frames a paradrop plane waits
+    /// after a drop that left passengers aboard, 5 by default (the original
+    /// Overfly visit's fixed return). An AircraftType's own
+    /// `ParadropDelay=` overrides it until cleared.
+    pub paradrop_delay: i32,
+    /// Phobos `[General] ParadropEndDelay=`: the frames it waits after the
+    /// drop that emptied its cargo, 5 by default. Negative answers
+    /// `INT32_MAX`, which keeps the plane on Overfly - the original edge code
+    /// (`FlyLocomotionClass @ 0x004CD510`) then removes it once it leaves the
+    /// playfield, so it flies straight off the map.
+    pub paradrop_end_delay: i32,
     /// `[General] AmerParaDropInf=`/`AmerParaDropNum=` (`+0xC04`/`+0xC20`):
     /// the American Paradrop's planes.
     pub amer_paradrop: ParadropList,
@@ -715,6 +743,16 @@ pub struct GeneralRules {
     /// Phobos `[General] Wake.Sinking=`: the sinking wake used when a type
     /// sets no `Wake.Sinking`; unset means that type's `Wake`.
     pub wake_sinking: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim=`: the Fly landing animation
+    /// when neither `IsDropship` nor `Carryall` selects a specific one.
+    /// Unset means no animation.
+    pub default_landing_anim: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim.Dropship=`; unset keeps the
+    /// retail `DROPLAND` fallback.
+    pub default_landing_anim_dropship: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim.Carryall=`; unset keeps the
+    /// retail `CARYLAND` fallback.
+    pub default_landing_anim_carryall: Option<String>,
     /// Phobos `[AudioVisual] WalkLocomotorMakesWake=`.
     pub walk_locomotor_makes_wake: bool,
     /// Phobos `[AudioVisual] HoverLocomotorMakesWake=`.
@@ -2305,6 +2343,17 @@ pub(crate) fn dump_gate_frames(rate_minutes: f64) -> u16 {
     (rate_minutes * 900.0).clamp(0.0, u16::MAX as f64).ceil() as u16
 }
 
+/// Phobos `Valueable<EdgeType>`: `detail::read<EdgeType>` accepts only
+/// `owner`, `closest` and `random`; every other token, including `none`,
+/// `<none>` and `<default>`, is a rejected read that keeps the earlier
+/// layer's value. Unlike the type-level `Nullable<EdgeType>` keys, a global
+/// token never clears the field.
+fn read_phobos_edge_value(general: &IniSection, key: &str) -> AircraftEdgeMode {
+    general.read_string_with(key, 2048, AircraftEdgeMode::Owner, |current, raw| {
+        AircraftEdgeMode::parse(raw).unwrap_or(current)
+    })
+}
+
 impl Default for GeneralRules {
     fn default() -> Self {
         let (ambient_change_rate_nonzero, ambient_change_interval_frames, ambient_change_step) =
@@ -2332,6 +2381,8 @@ impl Default for GeneralRules {
             crater_level: 4,
             detail: DetailRules::default(),
             pose_dir: 0,
+            pose_dir_production_override: None,
+            pose_dir_field_override: None,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -2434,6 +2485,8 @@ impl Default for GeneralRules {
             flight_level: 500,
             extended_aircraft_missions: false,
             extended_aircraft_missions_unland_damage: -1,
+            aircraft_spawn_from_edge: AircraftEdgeMode::Owner,
+            aircraft_retreat_to_edge: AircraftEdgeMode::Owner,
             attacking_aircraft_sight_range: 5,
             display_cruise_height: 400, // Rules constructor665C3A
             jumpjet_defaults: JumpjetDefaults::default(),
@@ -2461,6 +2514,10 @@ impl Default for GeneralRules {
             vehicle_parachute: None,
             paradrop_mission: crate::rules::mission_data::MissionType::Guard,
             ai_paradrop_mission: crate::rules::mission_data::MissionType::Hunt,
+            // Phobos `RulesExt`'s constructor: `ParadropDelay`/`ParadropEndDelay`
+            // start at the original Overfly visit's five frames.
+            paradrop_delay: 5,
+            paradrop_end_delay: 5,
             amer_paradrop: ParadropList::default(),
             ally_paradrop: ParadropList::default(),
             sov_paradrop: ParadropList::default(),
@@ -2497,6 +2554,9 @@ impl Default for GeneralRules {
             },
             wake_grapple: None,
             wake_sinking: None,
+            default_landing_anim: None,
+            default_landing_anim_dropship: None,
+            default_landing_anim_carryall: None,
             walk_locomotor_makes_wake: false,
             hover_locomotor_makes_wake: true,
             drive_locomotor_makes_wake: true,
@@ -2914,6 +2974,22 @@ pub fn read_cliff_back_impassability(general: Option<&IniSection>) -> u8 {
     general.map_or(0, |general| general.read_int("CliffBackImpassability", 0)) as u8
 }
 
+/// Phobos `Valueable<AnimTypeClass*>` read for `DefaultLandingAnim`: an
+/// absent or empty key keeps the previous value, `<default>` keeps it too,
+/// and `none`/`<none>` clear it. The name stays unresolved here; the landing
+/// resolver rejects one the anim catalog does not hold.
+fn read_anim_name(section: &IniSection, key: &str, default: &Option<String>) -> Option<String> {
+    section.read_string_with(key, 2048, default.clone(), |current, raw| {
+        if raw.eq_ignore_ascii_case("<default>") {
+            current
+        } else if crate::rules::ini_parser::is_native_none_type_name(raw) {
+            None
+        } else {
+            Some(raw.to_owned())
+        }
+    })
+}
+
 impl GeneralRules {
     pub fn allow_shrouded_subterannean_moves(&self) -> bool {
         self.allow_shrouded_subterannean_moves
@@ -3197,7 +3273,39 @@ impl GeneralRules {
         // into Rules+14C8; Process668F56 reaches it independently of General.
         let savour_delay_minutes =
             audio_visual.read_double("SavourDelay", defaults.savour_delay_minutes);
+        // Phobos Fly landing animations (`Ext/Rules/Body.cpp:602-604`). The
+        // generic arm is `Valueable<AnimTypeClass*>`: `<default>` keeps the
+        // previous value and `none` clears it. The two variants are
+        // `Nullable<AnimTypeClass*>` and also clear on `<default>`/`none`.
+        let default_landing_anim = phobos_read(|| {
+            read_anim_name(
+                &audio_visual,
+                "DefaultLandingAnim",
+                &defaults.default_landing_anim,
+            )
+        });
+        let default_landing_anim_dropship = phobos_read(|| {
+            audio_visual.read_phobos_nullable_with(
+                "DefaultLandingAnim.Dropship",
+                defaults.default_landing_anim_dropship.clone(),
+                |raw| Some(raw.to_owned()),
+            )
+        });
+        let default_landing_anim_carryall = phobos_read(|| {
+            audio_visual.read_phobos_nullable_with(
+                "DefaultLandingAnim.Carryall",
+                defaults.default_landing_anim_carryall.clone(),
+                |raw| Some(raw.to_owned()),
+            )
+        });
         let pose_dir = audio_visual.read_int("PoseDir", defaults.pose_dir);
+        // Phobos' `PoseDir_Production`/`PoseDir_Field` are nullable RulesExt
+        // integers read after stock PoseDir; an absent key leaves the stock
+        // derivation to the accessors on `RuleSet`.
+        let pose_dir_production_override =
+            phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Production", None));
+        let pose_dir_field_override =
+            phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Field", None));
         let deploy_dir = audio_visual
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
@@ -3353,6 +3461,8 @@ impl GeneralRules {
                 message_delay_minutes,
                 savour_delay_minutes,
                 pose_dir,
+                pose_dir_production_override,
+                pose_dir_field_override,
                 deploy_dir,
                 iq_production,
                 iq_harvester,
@@ -3409,6 +3519,9 @@ impl GeneralRules {
                 pip_tiberiums_display_order,
                 pip_tiberiums_weed_frame,
                 pip_tiberiums_weed_empty_frame,
+                default_landing_anim,
+                default_landing_anim_dropship,
+                default_landing_anim_carryall,
                 ..defaults
             };
         };
@@ -3436,6 +3549,8 @@ impl GeneralRules {
         Self {
             ice,
             pose_dir,
+            pose_dir_production_override,
+            pose_dir_field_override,
             deploy_dir,
             max_waypoint_path_length: general
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),
@@ -3738,6 +3853,12 @@ impl GeneralRules {
             extended_aircraft_missions_unland_damage: phobos_read(|| {
                 general.read_int("ExtendedAircraftMissions.UnlandDamage", -1)
             }),
+            aircraft_spawn_from_edge: phobos_read(|| {
+                read_phobos_edge_value(general, "AircraftSpawnFromEdge")
+            }),
+            aircraft_retreat_to_edge: phobos_read(|| {
+                read_phobos_edge_value(general, "AircraftRetreatToEdge")
+            }),
             attacking_aircraft_sight_range: general.read_int(
                 "AttackingAircraftSightRange",
                 defaults.attacking_aircraft_sight_range,
@@ -3772,6 +3893,12 @@ impl GeneralRules {
             }),
             ai_paradrop_mission: phobos_read(|| {
                 general.read_phobos_mission("AIParadropMission", defaults.ai_paradrop_mission)
+            }),
+            paradrop_delay: phobos_read(|| {
+                general.read_phobos_int("ParadropDelay", defaults.paradrop_delay)
+            }),
+            paradrop_end_delay: phobos_read(|| {
+                general.read_phobos_int("ParadropEndDelay", defaults.paradrop_end_delay)
             }),
             parachute_shp: defaults.parachute_shp.clone(),
             // The ordered RulesTypeReferences owner publishes the retained
@@ -4056,6 +4183,9 @@ impl GeneralRules {
                     |raw| Some(raw.to_owned()),
                 )
             }),
+            default_landing_anim,
+            default_landing_anim_dropship,
+            default_landing_anim_carryall,
             walk_locomotor_makes_wake: phobos_read(|| {
                 audio_visual.read_bool("WalkLocomotorMakesWake", defaults.walk_locomotor_makes_wake)
             }),

@@ -1994,6 +1994,7 @@ impl GameEntity {
 
     /// AircraftUnlimbo4143A8..4143F2, only after Foot placement succeeds.
     /// GetWeapon(0) uses the same tier/slot authority as production combat.
+    /// Phobos `IsALoaner` supplies the whole +3D4 answer when authored.
     pub(crate) fn retain_aircraft_unlimbo_control(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
@@ -2007,6 +2008,15 @@ impl GameEntity {
         else {
             return;
         };
+        // Phobos AircraftClass_UnLimbo_CargoPlane @ 0x4143A8: an authored
+        // IsALoaner writes +0x3D4 and skips the stock branches below;
+        // SkipGameCode 0x4143F2 resumes at the UnLimbo tail.
+        if rules.phobos()
+            && let Some(is_a_loaner) = object.phobos_is_a_loaner()
+        {
+            self.seldom.mission_only.apply_is_a_loaner(is_a_loaner);
+            return;
+        }
         let camera =
             crate::sim::combat::combat_weapon::primary_for_tier(object, self.veterancy.rank())
                 .and_then(|id| rules.weapon(id))

@@ -354,6 +354,14 @@ pub struct ArtEntry {
     /// `BuildingTypeExt::LoadFromINIFile`; consumed by the hooks at
     /// `0x445FE4` and `0x450DAA` (`src/Ext/Building/Hooks.Refinery.cpp`).
     pub refinery_use_normal_active_anim: bool,
+    /// Phobos `ZShapePointMove.OnBuildup=` (BuildingType ART, default false):
+    /// keep the `ZShapePointMove` origin during the Construction and Selling
+    /// buildups, which the original skips at `0x0043D712` after the mission
+    /// compares at `0x0043D6E5`. Read by
+    /// `BuildingTypeExt::LoadFromINIFile`; consumed by the hook at
+    /// `0x43D6E5` (`src/Ext/Building/Hooks.cpp`, Apply `0x43D6EF`). The draw
+    /// owner reads it only when `RuleSet::phobos()` is on.
+    pub z_shape_point_move_on_buildup: bool,
     /// Signed number of Building AI visits used by the delayed-fire latch.
     pub delayed_fire_delay: i32,
     /// SHP vehicle: walk animation frame count per facing (from `WalkFrames=`).
@@ -1939,6 +1947,8 @@ impl ArtRegistry {
                     silo_damage: section.read_bool("SiloDamage", false),
                     refinery_use_normal_active_anim: section
                         .read_bool("Refinery.UseNormalActiveAnim", false),
+                    z_shape_point_move_on_buildup: section
+                        .read_bool("ZShapePointMove.OnBuildup", false),
                     delayed_fire_delay,
                     walk_frames,
                     firing_frames,

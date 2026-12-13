@@ -125,18 +125,23 @@ benennen.
   `render/unit_atlas_tests.rs` den VXL-Namen der Einheit;
   `rules/extension_switch_tests.rs` den Phobos-Schalter und den Off-Fall.
 
-## Abweichungen und Reste
+## Unterschied zu Phobos
 
-- Phobos liest `ArtImageSwap` einmal aus `RULESMD.INI`. VERA20K liest jede
-  erreichte Regelschicht und danach Modus- und Kartenschichten, daher kann ein
-  nur in einer späteren Schicht gesetzter Schlüssel das Bild ändern, wo Phobos
-  die frühere Antwort behielte. Das folgt dem geschichteten Regelmodell von
-  VERA20K.
-- VERA20K hält das Rules-`Image=` und den visuellen Tausch in zwei Feldern,
-  statt `ImageFile` um `LoadVoxel` herum vorübergehend zu überschreiben. Bild,
-  Flags und Spielstandsidentität stimmen überein; Code, der das
-  zurückbehaltene Rules-Bild liest, sieht weiterhin das eigene Bild des Typs.
-- Ein Nicht-Voxel-Flugzeug behält sein Rules-Bild, passend zu
-  `ReplaceImageAircraft`. Das ist beabsichtigt, auch wenn Infanterie oder eine
-  Einheit einen SHP-Tausch verwenden dürfen.
-- Werte über 24 Zeichen werden abgeschnitten, wie beim nativen `char[25]`-Lesen.
+Phobos liest `ArtImageSwap` einmal aus `RULESMD.INI`. VERA20K liest jede
+erreichte Regelschicht und danach Modus- und Kartenschichten, daher kann ein
+nur in einer späteren Schicht gesetzter Schlüssel das Bild ändern, wo Phobos
+die frühere Antwort behielte. Das folgt dem geschichteten Regelmodell von
+VERA20K.
+
+## Implementierung und Geltungsbereich
+
+VERA20K hält das Rules-`Image=` und den visuellen Tausch in zwei Feldern,
+statt `ImageFile` um `LoadVoxel` herum vorübergehend zu überschreiben. Bild,
+Flags und Spielstandsidentität stimmen überein; Code, der das zurückbehaltene
+Rules-Bild liest, sieht weiterhin das eigene Bild des Typs.
+
+Ein Nicht-Voxel-Flugzeug behält sein Rules-Bild, passend zu
+`ReplaceImageAircraft`. Das ist beabsichtigt, auch wenn Infanterie oder eine
+Einheit einen SHP-Tausch verwenden dürfen.
+
+Werte über 24 Zeichen werden abgeschnitten, wie beim nativen `char[25]`-Lesen.

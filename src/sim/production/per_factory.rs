@@ -657,7 +657,7 @@ pub fn cancel_demand<'k>(
     let build_cat = obj
         .build_cat
         .filter(|_| obj.category == ObjectCategory::Building);
-    let building_queue = rules.general.building_production_queue;
+    let structure_abandon = rules.phobos() || rules.general.building_production_queue;
     for (_, building) in builds {
         let holder = FactoryHolder::PlayerBuilding(building, category);
         let outcome = sim.production.edit_factories().cancel_one_holder(
@@ -665,7 +665,7 @@ pub fn cancel_demand<'k>(
             Some(type_interned),
             all,
             build_cat,
-            building_queue,
+            structure_abandon,
         );
         match outcome {
             CancelOutcome::NoMatch => {}

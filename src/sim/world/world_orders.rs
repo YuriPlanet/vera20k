@@ -82,6 +82,11 @@ impl<'a> ControlProjection<'a> {
         crate::sim::world::viewer_is_defeated(self.houses, viewer)
     }
 
+    /// Mobile radar contacts obey the same map-wide reveals as the tactical view.
+    pub fn requires_local_sight(&self, viewer: InternedId) -> bool {
+        self.houses.requires_local_sight(viewer, true)
+    }
+
     pub(super) fn uses_player_pointer(&self) -> bool {
         self.session.native_player_identity() == NativePlayerIdentity::PlayerPointer
     }

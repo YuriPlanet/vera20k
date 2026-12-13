@@ -431,6 +431,51 @@ pub fn pointer(
     take_events(controller, events, modal, layout, lists, last_mode_row)
 }
 
+/// The wheel over the chooser: three rows a notch on the list under the
+/// pointer, the map list when it is over neither (gamemd's list has no wheel
+/// case, `0x00618D40`; the chooser's lists take it as the other VERA lists
+/// do). Whether a list moved.
+pub fn wheel(
+    controller: &mut DialogController,
+    modal: &mut ChooseMapModalState,
+    layout: &ChooseMapModalLayout,
+    lines: f32,
+    (x, y): (i32, i32),
+) -> bool {
+    if modal.is_hidden() || modal.message_box.is_some() || !lines.is_finite() {
+        return false;
+    }
+    if sync_page(controller, modal, layout).is_none() {
+        return false;
+    }
+    let gui = controller.gui();
+    if gui.popup().is_some() || super::page::pointer_held(gui) {
+        return false;
+    }
+    let (id, remainder) = if layout.mode_list.contains(x, y) {
+        (MODE_LIST, &mut modal.mode_wheel)
+    } else {
+        (MAP_LIST, &mut modal.map_wheel)
+    };
+    let Some(node) = controller.control(DIALOG, id) else {
+        return false;
+    };
+    // Trackpads can send less than one notch per event.
+    let total = *remainder + lines;
+    *remainder = total.fract();
+    let notches = total as i32;
+    if notches == 0 {
+        return false;
+    }
+    let tops = (modal.mode_top_index, modal.map_top_index);
+    let now = controller.now();
+    controller.gui_mut().wheel_list(node, notches, now);
+    let raw = controller.gui_mut().drain_events();
+    let events = page::page_events(controller.gui(), raw);
+    take_events(controller, events, modal, layout, (&[], &[]), &mut None);
+    tops != (modal.mode_top_index, modal.map_top_index)
+}
+
 /// A held scrollbar arrow's repeat; whether a list moved, and the next poll.
 pub fn poll(
     controller: &mut DialogController,

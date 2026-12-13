@@ -836,6 +836,37 @@ mod tests {
         cooperative.cooperative_campaign =
             Some("C0,0,0,0,0,0,0,0,0,0,0,0,1,2,-1,Player0,Player1".into());
 
+        // An installed mission uses Battle as its transport. The two
+        // controllers of the map's player keep separate lobby identities.
+        let mut campaign = room(
+            1,
+            map("Mission.map", 30, false, String::new()),
+            vec![human(0, LaunchTeam::None), human(1, LaunchTeam::None)],
+            vec![],
+            Default::default(),
+        );
+        let manifest = crate::map::campaign_manifest::CampaignManifest::read(
+            "installed/campaign.ini",
+            &b"[Stage M0]\nMap=Mission.map\nTitle=Mission.map\n"[..],
+        )
+        .unwrap();
+        let stage = &manifest.stages[0];
+        let record = CampaignRoom::new(
+            "installed/0".into(),
+            stage.id.clone(),
+            manifest.digest,
+            campaign.map_metadata.source_sha256.clone(),
+            campaign.map_metadata.effective_digest.clone(),
+            1,
+            crate::app::match_protocol::campaign_room::stage_player_limit(stage),
+            1,
+            Vec::new(),
+            Default::default(),
+        )
+        .with_roster(campaign.launch.humans.iter(), stage);
+        record.validate().unwrap();
+        campaign.campaign = Some(record);
+
         crate::test_fixture::assert_sent_json(
             "tests/fixtures/lobby/options.json",
             &json!({
@@ -847,6 +878,7 @@ mod tests {
                     "fifteen_teams_of_thirty": teams,
                     "generated_map_for_thirty": generated,
                     "cooperative": cooperative,
+                    "shared_campaign": campaign,
                 },
             }),
         );

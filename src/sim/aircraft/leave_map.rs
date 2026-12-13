@@ -2,6 +2,12 @@
 //! (`0x00414F47..0x00414FDE`) and the predicate it asks, vtable `+0x4DC`
 //! (`0x0041B890`).
 //!
+//! `FlyLocomotionClass`'s own edge check (`0x004CD510`) removes the aircraft
+//! there too, on its own condition (a Retreat mission), which is what Phobos
+//! `ParadropEndDelay=` below zero reaches: [`paradrop_flies_off_map`]. VERA
+//! runs both from this one removal point, so that plane's UnInit lands with
+//! the `AircraftClass::AI` removal instead of the locomotion step before it.
+//!
 //! Evidence: `tools/superweapon_oracle.py` section `aircraft_leave_map` runs
 //! the block and the predicate natively; `leave_map_tests.rs` replays it.
 //!
@@ -97,7 +103,8 @@ impl Simulation {
 /// UnInit (vt+0xF8, `0x00414F93`, `0x00414FD1`): silently, with no
 /// Death_Announcement, and its AI ends there. Native asks the predicate
 /// after each failed test; it reads only state, so asking once is the
-/// same. Returns whether it was removed. The UnInit is left for the world
+/// same. [`paradrop_flies_off_map`] admits one the predicate refuses.
+/// Returns whether it was removed. The UnInit is left for the world
 /// caller ([`Teardown::UnInit`](crate::sim::world::Teardown::UnInit)),
 /// which applies it before anything else reads the aircraft.
 pub(crate) fn remove_aircraft_off_map(
@@ -137,15 +144,16 @@ pub(crate) fn remove_aircraft_off_map(
             terrain,
         );
     if (passes_playfield && map_cell_in_bounds(playfield_bounds, playfield_size_height, cell))
-        || !aircraft_may_leave_map(
-            playfield_bounds,
-            entities,
-            terrain_objects,
-            session,
-            teams,
-            resolved_terrain,
-            id,
-        )
+        || (!paradrop_flies_off_map(entity, Some(object), rules)
+            && !aircraft_may_leave_map(
+                playfield_bounds,
+                entities,
+                terrain_objects,
+                session,
+                teams,
+                resolved_terrain,
+                id,
+            ))
     {
         return false;
     }
@@ -154,6 +162,37 @@ pub(crate) fn remove_aircraft_off_map(
         effects: true,
     }));
     true
+}
+
+/// The `Continue` arm of `FlyLocomotionClass @ 0x004CD510` that Phobos
+/// reaches for a paradrop plane with a negative end delay. Native runs this
+/// edge check once the plane's Location leaves the playfield
+/// (`MapClass::IsCoordInPlayfield @ 0x005785F0`): an aircraft whose
+/// `Get_Mission` (vt+0x184) is 4 (`Mission::Retreat`) ejects what it still
+/// carries and is UnInit there. Phobos `AircraftClass__Mission_ParadropOverfly`
+/// lets the same arm take a plane still on Paradrop Overfly once its cargo
+/// is empty and `ParadropEndDelay=` is negative, so it flies straight off the
+/// map instead of coming round again.
+///
+/// This is the only route that removes such a plane: the `AircraftClass::AI`
+/// predicate (`0x0041B890`, [`aircraft_may_leave_map`]) still refuses both
+/// paradrop missions, and Phobos leaves it alone.
+fn paradrop_flies_off_map(
+    entity: &crate::sim::game_entity::GameEntity,
+    object: Option<&crate::rules::object_type::ObjectType>,
+    rules: &RuleSet,
+) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
+    if entity.mission.current() != MissionId::from_known(MissionType::ParadropOverfly) {
+        return false;
+    }
+    rules.paradrop_end_delay_for(object) < 0
+        && !entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| cargo.count() > 0)
 }
 
 /// `AircraftClass @ 0x0041B890` (vtable `+0x4DC`): whether an aircraft

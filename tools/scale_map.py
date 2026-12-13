@@ -62,6 +62,13 @@ power plant and three neutral pillboxes that name it as their
 `PowerPlantEnhancer.PowerPlants`, with `Amount`, `Factor` and `MaxCount` keys.
 Capturing them shows the output steps; see
 `tests/maps/phobos-power-plant-enhancer.md`.
+
+`--airburst-splits` (with exactly two starts) writes the Phobos airburst and
+split scene: a human MCV, one Grizzly firing a `Splits=yes` projectile and one
+IFV firing an `Airburst=yes` projectile, each beside a high-strength Neutral
+target. The parent projectile uses the Dreadnought missile voxel (`DMISL`) and
+the child is a Kirov bomb (`ZBOMB`) with an elite Kirov (`KTSTLEXP`) explosion;
+see `tests/maps/phobos-airburst-splits.md`.
 """
 
 import argparse
@@ -244,6 +251,7 @@ def build_map(
     sw_sidebar: bool = False,
     ore_spawners: bool = False,
     power_plant_enhancers: bool = False,
+    airburst_splits: bool = False,
 ) -> str:
     if cell_array_width is None:
         cell_array_width = 512 if size <= 256 else 1024
@@ -279,6 +287,11 @@ def build_map(
     if power_plant_enhancers and (battle is not None or airstrike or radiation or sw_sidebar
                                   or ore_spawners):
         raise ValueError('a power-plant-enhancer map cannot also be a battle or colour scene')
+    if airburst_splits and starts != 2:
+        raise ValueError('an airburst-splits map needs exactly two starts')
+    if airburst_splits and (battle is not None or airstrike or radiation or sw_sidebar
+                            or ore_spawners or power_plant_enhancers):
+        raise ValueError('an airburst-splits map cannot also be another scene')
     cells = bytearray()
     for y in range(1, 2 * size):
         for x in range(1, 2 * size):
@@ -297,6 +310,31 @@ def build_map(
             raise ValueError(f'{starts} starts on size {size} are {pitch:.1f} cells apart; '
                              f'a match base needs {MIN_PITCH}')
         ore, trees = match_layout(size, start_cells, pitch, ore_fields=ore_fields, ore_radius=ore_radius)
+        airburst_units = ()
+        if airburst_splits:
+            sx, sy = start_cells[0]
+            airburst_units = (
+                ('<human player>', 'AMCV', sx - 6, sy),
+                ('<human player>', 'MTNK', sx, sy + 2),
+                ('Neutral', 'HTNK', sx + 4, sy + 2),
+                ('<human player>', 'FV', sx, sy + 7),
+                ('Neutral', 'HTNK', sx + 4, sy + 7),
+            )
+            if not all(in_diamond(size, x, y) for _, _, x, y in airburst_units):
+                raise ValueError('an airburst-splits scene needs clear cells beside start 0')
+            # Keep the observation lanes free of ore and trees; the map's
+            # deterministic decoration would otherwise hide the impact cells.
+            for _, _, x, y in airburst_units:
+                ore.pop((x, y), None)
+                trees.pop((x, y), None)
+            keepalive = (sx + 12, sy + 20)
+            if not in_diamond(size, *keepalive):
+                raise ValueError('the airburst-splits keepalive building needs a clear cell')
+            ore.pop(keepalive, None)
+            trees.pop(keepalive, None)
+            yard = (sx, sy - 10)
+            ore.pop(yard, None)
+            trees.pop(yard, None)
         for (x, y), (kind, density) in ore.items():
             overlay[y * cell_array_width + x] = kind
             overlay_data[y * cell_array_width + x] = density
@@ -729,8 +767,210 @@ PowerPlantEnhancer.Amount=100
 PowerPlantEnhancer.Factor=2.0
 PowerPlantEnhancer.MaxCount=2
 '''
+    airburst_text = ''
+    if airburst_splits:
+        sx, sy = start_cells[0]
+        unit_lines = '\n'.join(
+            f'{index}={owner},{kind},256,{x},{y},64,Guard,None,0,-1,0,-1,1,1'
+            for index, (owner, kind, x, y) in enumerate(airburst_units)
+        )
+        name = 'VERA Phobos Airburst Splits Test'
+        home_cell = 'HomeCell=0\n'
+        airburst_text = f'''
+[Header]
+Width={2 * size}
+Height={2 * size}
+StartX={sx}
+StartY={sy}
+NumberStartingPoints=2
+
+[General]
+Phobos=yes
+
+[Houses]
+0=VERA-OBSERVER
+1=Neutral
+
+[VERA-OBSERVER]
+Country=Americans
+PlayerControl=yes
+IQ=0
+TechLevel=10
+Credits=10000
+Edge=North
+Allies=VERA-OBSERVER
+
+[Neutral]
+Country=Neutral
+PlayerControl=no
+MultiplayPassive=no
+IQ=0
+TechLevel=0
+Credits=0
+Edge=North
+Allies=Neutral
+
+[Units]
+{unit_lines}
+
+[Structures]
+0=Neutral,GAPOWR,256,{sx + 12},{sy + 20},0,None,1,0,1,0,0,None,None,None,0,0
+1=Neutral,GACNST,256,{sx},{sy - 10},0,None,1,0,1,0,0,None,None,None,0,0
+
+[GAPOWR]
+Strength=100000
+
+[GACNST]
+Strength=1000000
+
+[MTNK]
+Primary=AB_SPLIT_GUN
+Strength=3000
+Sight=10
+
+[FV]
+Primary=AB_AIRBURST_GUN
+Strength=3000
+Sight=10
+
+[HTNK]
+Strength=1000000
+Primary=None
+Secondary=None
+
+[AB_SPLIT_GUN]
+Projectile=AB_SPLIT_SHOT
+Warhead=AB_PARENT_WH
+Damage=0
+Range=9
+ROF=180
+Speed=12
+Anim=GUNFIRE
+Bright=yes
+
+[AB_SPLIT_SHOT]
+Image=DMISL
+ROT=25
+Color=Green
+VeryHigh=yes
+High=yes
+Proximity=yes
+Ranged=yes
+Splits=yes
+AirburstWeapon=AB_CHILD_GUN
+Cluster=8
+AirburstSpread=3.0
+Splits.TargetingDistance=5.0
+Splits.TargetCellRange=4
+Splits.AllowRepeatTargets=no
+Splits.UseWeaponTargeting=yes
+RetargetSelf=no
+AirburstWeapon.HeadToTarget=yes
+AirburstWeapon.RadialFireSegments=8
+AirburstWeapon.SourceScatterMin=2.0
+AirburstWeapon.SourceScatterMax=4.0
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=no
+
+[AB_AIRBURST_GUN]
+Projectile=AB_AIRBURST_SHOT
+Warhead=AB_PARENT_WH
+Damage=0
+Range=9
+ROF=180
+Speed=12
+Anim=GUNFIRE
+Bright=yes
+
+[AB_AIRBURST_SHOT]
+Image=DMISL
+ROT=25
+Color=Green
+Airburst=yes
+AirburstWeapon=AB_CHILD_GUN
+Cluster=12
+Airburst.UseCluster=yes
+AirburstSpread=4.0
+Airburst.RandomClusters=no
+AirburstWeapon.HeadToTarget=yes
+AirburstWeapon.RadialFireSegments=8
+AirburstWeapon.SourceScatterMin=2.0
+AirburstWeapon.SourceScatterMax=4.0
+RetargetSelf=no
+VeryHigh=yes
+High=yes
+AA=no
+Proximity=yes
+Ranged=yes
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=no
+
+[AB_PARENT_WH]
+CellSpread=3.0
+PercentAtMax=.5
+Wall=yes
+Wood=yes
+Verses=100%,90%,90%,90%,90%,90%,95%,90%,85%,80%,80%
+Conventional=yes
+Rocker=yes
+InfDeath=2
+AnimList=brrlexp1
+Deform=10%
+DeformThreshhold=300
+Tiberium=yes
+Sparky=no
+ProneDamage=70%
+
+[AB_CHILD_GUN]
+Projectile=AB_CHILD_SHOT
+Warhead=AB_KIROV_3STAR
+Damage=1
+Range=6
+ROF=45
+Speed=2
+Bright=yes
+Report=KirovAttack
+
+[AB_CHILD_SHOT]
+Image=ZBOMB
+Arm=1
+ROT=60
+Shadow=no
+Proximity=yes
+Ranged=yes
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=no
+
+[AB_KIROV_3STAR]
+CellSpread=3.0
+PercentAtMax=.5
+Wall=yes
+Wood=yes
+Verses=100%,90%,90%,90%,90%,90%,95%,90%,85%,80%,80%
+Conventional=yes
+Rocker=yes
+InfDeath=2
+AnimList=KTSTLEXP
+Deform=10%
+DeformThreshhold=300
+Tiberium=yes
+Sparky=no
+ProneDamage=70%
+ShakeXlo=4
+ShakeXhi=6
+ShakeYlo=4
+ShakeYhi=6
+WeaponShakeXlo=4
+WeaponShakeXhi=6
+WeaponShakeYlo=4
+WeaponShakeYhi=6
+IsLocalShake=yes
+'''
     if (cell_array_width > 512 and not airstrike and not radiation and not sw_sidebar
-            and not ore_spawners and not power_plant_enhancers):
+            and not ore_spawners and not power_plant_enhancers and not airburst_splits):
         name = f'Large Size {size}x{size} - {len(start_cells)} Starts'
     waypoints = '\n'.join(
         f'{index}={ry * 1000 + rx}'
@@ -738,10 +978,11 @@ PowerPlantEnhancer.MaxCount=2
     # VERA's lobby seats more than the eight retail starts only on a map that
     # declares them (`skirmish_player_capacity`: MaxPlayers 9 to 30).
     max_players = f'MaxPlayers={len(start_cells)}\n' if len(start_cells) > 8 else ''
+    fog_off = 'FogOfWar=no\n' if airburst_splits else ''
     margin = 4
     return f'''[Basic]
 Name={name}
-{home_cell}{max_players}NewINIFormat=4
+{home_cell}{max_players}{fog_off}NewINIFormat=4
 MultiplayerOnly=1
 Official=no
 
@@ -769,7 +1010,7 @@ Level=0.032
 
 [IsoMapPack5]
 {pack_lzo(bytes(cells))}
-{battle_text}{airstrike_text}{radiation_text}{ore_spawners_text}{sidebar_text}{enhancer_text}'''
+{battle_text}{airstrike_text}{radiation_text}{ore_spawners_text}{sidebar_text}{enhancer_text}{airburst_text}'''
 
 
 def main() -> None:
@@ -791,6 +1032,8 @@ def main() -> None:
                         help='with exactly two starts: the Phobos ore-spawner scene')
     parser.add_argument('--power-plant-enhancers', action='store_true',
                         help='with exactly two starts: the Phobos power-plant-enhancer scene')
+    parser.add_argument('--airburst-splits', action='store_true',
+                        help='with exactly two starts: the Phobos airburst and splits scene')
     parser.add_argument('--cell-array-width', type=int, choices=(512, 1024), default=None,
                         help='overlay encoding width (default: select from map Size)')
     parser.add_argument('--ore-fields', type=int, default=1,
@@ -827,6 +1070,12 @@ def main() -> None:
             args.battle is not None or args.airstrike or args.radiation or args.sw_sidebar
             or args.ore_spawners):
         parser.error('--power-plant-enhancers cannot be combined with --battle or colour scenes')
+    if args.airburst_splits and args.starts != 2:
+        parser.error('--airburst-splits needs exactly two starts')
+    if args.airburst_splits and (
+            args.battle is not None or args.airstrike or args.radiation or args.sw_sidebar
+            or args.ore_spawners or args.power_plant_enhancers):
+        parser.error('--airburst-splits cannot be combined with another scene')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Explicit LF: the map is committed and regenerated byte-identically, so
     # the writer must not follow the host platform's newline translation.
@@ -843,6 +1092,7 @@ def main() -> None:
             sw_sidebar=args.sw_sidebar,
             ore_spawners=args.ore_spawners,
             power_plant_enhancers=args.power_plant_enhancers,
+            airburst_splits=args.airburst_splits,
         ),
         encoding='ascii',
         newline='\n',

@@ -211,6 +211,24 @@ pub enum SpawnTransport {
     Relay(RelaySpawn),
     /// Desktop direct UDP between the listed endpoints (VERA LAN protocol).
     Direct(DirectSpawn),
+    /// *(VERA)* A launch file read only for what its match would play
+    /// ([`SpawnRequest::read_preview`], `--probe --start`): its transport
+    /// is not read, and it is never played.
+    Preview,
+}
+
+/// How a launch file's transport (`[Relay]`, else the `[OtherN]` peers) is
+/// read: for a launch, or not at all for a preview.
+type TransportReader = fn(&IniFile, &IniSection, &SkirmishLaunchSession) -> Result<SpawnTransport>;
+
+/// [`TransportReader`] of a preview: a launcher's start probe reads a
+/// launch file its lobby rendered without a relay grant.
+fn preview_transport(
+    _: &IniFile,
+    _: &IniSection,
+    _: &SkirmishLaunchSession,
+) -> Result<SpawnTransport> {
+    Ok(SpawnTransport::Preview)
 }
 
 /// The `game_started` identity and grant a launcher service handed over.
@@ -372,6 +390,19 @@ impl CampaignSpawn {
 
 impl SpawnRequest {
     pub fn read(path: &Path) -> Result<Self> {
+        Self::read_with(path, false)
+    }
+
+    /// *(VERA)* [`Self::read`] for a start probe (docs/en/spawn.md "Start
+    /// probe"): the same launch, map and modes, without its transport, so a
+    /// launcher can learn what the match would play before its lobby grants
+    /// a relay. A multiplayer launch reads as a network one whatever its
+    /// transport; it cannot play a `[Relay] Room`.
+    pub fn read_preview(path: &Path) -> Result<Self> {
+        Self::read_with(path, true)
+    }
+
+    fn read_with(path: &Path, preview: bool) -> Result<Self> {
         // The client writes UTF-8 and the Spawner explicitly decodes player
         // names as UTF-8. Retail IniFile::from_bytes instead widens bytes.
         let text = crate::util::file_system::read_to_string(path)
@@ -385,14 +416,19 @@ impl SpawnRequest {
             std::path::absolute(path)?
         };
         let directory = absolute.parent().context("launch file has no directory")?;
-        let ra2_room = peek_ra2_room(&text, directory);
-        let mut request = Self::parse_for_edition(&text, ra2_room)
+        // A preview rejects room launches without opening their room file.
+        let (ra2_room, read_transport): (bool, TransportReader) = if preview {
+            (false, preview_transport)
+        } else {
+            (peek_ra2_room(&text, directory), transport)
+        };
+        let mut request = Self::parse_for_edition(&text, ra2_room, read_transport)
             .with_context(|| format!("invalid CnCNet launch file {}", path.display()))?;
         if let Some(file) = request.room_file.take() {
-            let room = crate::app::spawn_room::SpawnRoom::read(&directory.join(file))?;
             let SpawnGame::Network(network) = &mut request.game else {
                 unreachable!("[Relay] makes a network launch");
             };
+            let room = crate::app::spawn_room::SpawnRoom::read(&directory.join(file))?;
             room.apply(&mut network.session)?;
             let SpawnTransport::Relay(relay) = &mut network.transport else {
                 unreachable!("[Relay] Room is read with the relay");
@@ -406,7 +442,7 @@ impl SpawnRequest {
                     SpawnTransport::Relay(relay) => {
                         relay.room.as_ref().and_then(|room| room.map_name())
                     }
-                    SpawnTransport::Direct(_) => None,
+                    SpawnTransport::Direct(_) | SpawnTransport::Preview => None,
                 };
                 resolve_client_map(directory, &mut network.session, room_map)?;
             }
@@ -449,10 +485,14 @@ impl SpawnRequest {
     /// GameMode: the rows are known once the game loaded them, when
     /// [`Self::admit_loaded_modes`] reads the launch again.
     pub fn parse(text: &str) -> Result<Self> {
-        Self::parse_for_edition(text, false)
+        Self::parse_for_edition(text, false, transport)
     }
 
-    fn parse_for_edition(text: &str, ra2_room: bool) -> Result<Self> {
+    fn parse_for_edition(
+        text: &str,
+        ra2_room: bool,
+        read_transport: TransportReader,
+    ) -> Result<Self> {
         Self::parse_with_modes(
             text,
             &|_| SkirmishLaunchMode::stock(crate::skirmish_launch::BATTLE_MODE_ID),
@@ -461,6 +501,7 @@ impl SpawnRequest {
             } else {
                 &SkirmishLaunchMode::stock
             },
+            read_transport,
         )
     }
 
@@ -482,6 +523,7 @@ impl SpawnRequest {
                 }
             },
             &SkirmishLaunchMode::stock,
+            transport,
         )?;
         if let SpawnGame::Skirmish(session) = &mut request.game {
             session.selected_map_file = admitted.selected_map_file.clone();
@@ -530,6 +572,7 @@ impl SpawnRequest {
         text: &str,
         offline_row: ModeRow<'_>,
         network_row: ModeRow<'_>,
+        read_transport: TransportReader,
     ) -> Result<Self> {
         let ini = IniFile::from_str(text.trim_start_matches('\u{feff}'));
         let settings = ini
@@ -627,7 +670,7 @@ impl SpawnRequest {
                 player_count,
                 network_row,
             )?;
-            let transport = transport(&ini, settings, &session)?;
+            let transport = read_transport(&ini, settings, &session)?;
             if let SpawnTransport::Relay(relay) = &transport {
                 // The relay runs the certificate's fixed clock; a different
                 // local speed would desynchronize every participant.
@@ -679,6 +722,16 @@ impl SpawnRequest {
                         Ok(file)
                     })
                     .transpose()?
+            }
+            // A room's rules come with its relay grant, which a preview
+            // leaves unread (`SpawnRequest::read_preview`).
+            SpawnGame::Network(network) if matches!(network.transport, SpawnTransport::Preview) => {
+                ensure!(
+                    !ini.section("Relay")
+                        .is_some_and(|relay| relay.is_present("Room")),
+                    "a start probe cannot play [Relay] Room"
+                );
+                None
             }
             _ => None,
         };

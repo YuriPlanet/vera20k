@@ -915,9 +915,10 @@ start play for its leader's team, and Team Starts seats the rest around them. Wh
 picks would leave a team no start, a team that picked several gives up the one the fewest
 people picked, until every team has one: the players there move together to another of
 their team's starts, so people who share a start still share one. An AI keeps a start it
-shares only with its own team. Turning Teams Off, or picking a map or mode with fewer
-seats, makes the people past the seats watch rather than leave the room, and the AI there
-leave.
+shares only with its own team. Turning Teams Off keeps people who share a
+numbered start together. A map change keeps that group if the new map has
+the same numbered start. Each shared army leaves room for another opponent.
+Any players who no longer fit watch, and AI without a start leave.
 Anyone who comes to watch holds no start. Nothing new travels: the
 host's options carry each player's row and start as before, and a room of mixed versions
 cannot start. Online the lobby checks the map's starts against the bases the room needs,
@@ -1430,15 +1431,19 @@ by the room agreement before either side can enter a continuation.
 
 ### Multiplayer Campaign rooms
 
-Choose an installed series and stage in the room’s mode and map controls. The
-host sets the difficulty and assigns a distinct role to every playing
-connection. Clients check the stage’s minimum and effective maximum player
-counts, then compile the same House bindings, rule policy and control grants.
-The effective maximum also respects the number of roles and the room
-capacity. With no roles, the map’s `[Basic] Player` supplies one playing House.
-The game numbers playing sources in canonical player-name order. Roles that
-share a House keep separate source numbers and grants. A watcher has no role
-and does not occupy a House. [Campaign authoring, local checks and setup](campaign-manifest.md)
+In a regular multiplayer room, choose another player's numbered start
+(marked `+`) to share their army and credits. This also works for both
+partners in Cooperative. Choosing the same country alone leaves two armies.
+
+The campaign picker lists installed game and mod campaigns alongside
+custom series. Choose the campaign, stage and difficulty. Without roles,
+all players control the House named by the map’s `[Basic] Player`. On stages
+with roles, the host can assign the same role to several players. They
+share the role’s House and grants. Every player keeps a separate command
+source, numbered in canonical player-name order. Empty seats and watchers
+get no command source. Clients check the stage limits, available roles and
+room capacity before building the same House bindings, rules and grants.
+[Campaign authoring, local checks and setup](campaign-manifest.md)
 
 #### Options and admission
 
@@ -1459,14 +1464,14 @@ The campaign room carries `series`, `stage`, `manifest_sha256`, `map_sha256`,
 `effective_map_digest`, `attempt`, `player_limit`, `difficulty`,
 `playing_sources` and `carry_over`. A playing row contains `player` and `role`.
 Players and watchers reconstruct from installed content. The manifest digest
-covers the exact `campaign.ini` bytes, the map digest covers the exact map
+covers the exact `campaign.ini` bytes or the mission list and routes built
+locally for an installed series. The map digest covers the exact map
 file, and the effective map digest covers the parsed map after INI includes.
 The launcher compares those proofs before admitting the start.
 
 Online, a campaign room needs a lobby that offers `campaign_rooms` (HostOptions
-`campaign` in [the lobby protocol](lobby-protocol.md)). VERA's lobby does not, so the
-game says there that online campaign rooms are unavailable. LAN remains available for
-the same installed series and matching builds.
+`campaign` in [the lobby protocol](lobby-protocol.md)). If the lobby does not advertise
+this feature, host on LAN with the same installed series and matching builds.
 
 #### Cutscenes and stage changes
 

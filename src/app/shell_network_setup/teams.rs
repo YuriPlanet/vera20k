@@ -742,11 +742,8 @@ mod tests {
 
     /// On a four-start map with Teams set, rows 0 and 1, the AI in row 2
     /// and a person seated past the map's seats in row 4 all hold start 3.
-    /// Turning Teams Off keeps it for the two who still play and sends the
-    /// AI back to Random: only Team Starts seats an AI beside others. The
-    /// person past the seats watches and holds no start, as does the guest
-    /// who then picks Watch: the launch would give a watcher's start to its
-    /// view and move the House that plays there.
+    /// Turning Teams Off keeps all three controllers and sends the AI
+    /// back to Random. A guest who then picks Watch releases the start.
     #[test]
     fn teams_off_keeps_a_start_people_share_and_a_watcher_holds_none() {
         use crate::app::match_runtime::session::NetworkReturnContext;
@@ -782,7 +779,7 @@ mod tests {
             [
                 (false, start),
                 (false, start),
-                (true, random),
+                (false, start),
                 (false, random)
             ]
         );
@@ -794,7 +791,7 @@ mod tests {
             [
                 (false, start),
                 (true, random),
-                (true, random),
+                (false, start),
                 (false, random)
             ]
         );

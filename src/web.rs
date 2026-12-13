@@ -702,6 +702,61 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
     serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
+/// docs/en/spawn.md "Start probe": the same report as desktop
+/// `vera20k --probe --start`, as a JSON string, for the launch file imported
+/// as `spawn_name` with `import_spawn_file` beside its map, read as a preview
+/// (its transport is not read), from the retail files mounted with
+/// `mount_retail` and the mod `set_mod` chose. Like `probe`, it needs no
+/// running engine and loads the rules synchronously (seconds).
+#[wasm_bindgen]
+pub fn probe_start(spawn_name: String) -> Result<String, JsValue> {
+    let error = |error: anyhow::Error| JsValue::from_str(&format!("{error:#}"));
+    relative_path(&spawn_name)?;
+    let path = format!("{SPAWN_DIRECTORY}/{spawn_name}");
+    if !crate::util::file_system::is_file(&path) {
+        return Err(JsValue::from_str(&format!(
+            "launch file not found: {spawn_name}"
+        )));
+    }
+    let request =
+        crate::app::frontend::cncnet_spawn::SpawnRequest::read_preview(std::path::Path::new(&path))
+            .map_err(error)?;
+    let config = crate::util::config::GameConfig::load().map_err(error)?;
+    let profile = crate::app::spawn_probe::existing_profile(config.paths.settings_dir());
+    crate::app::spawn_probe::init_probe_language(config.paths.settings_dir(), &profile, None);
+    let report = crate::app::spawn_probe::start_probe(
+        &config,
+        &profile,
+        crate::app::mods::launch_mod(&config.paths, None)
+            .map_err(|message| JsValue::from_str(&message))?,
+        None,
+        request,
+    )
+    .map_err(error)?;
+    serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// docs/en/spawn.md "Art check": the same report as desktop
+/// `vera20k --probe --art-check`, as a JSON string, from the retail files
+/// mounted with `mount_retail` and the mod `set_mod` chose. It needs no
+/// running engine and loads the rules once per theater (seconds).
+#[wasm_bindgen]
+pub fn probe_art() -> Result<String, JsValue> {
+    let error = |error: anyhow::Error| JsValue::from_str(&format!("{error:#}"));
+    let config = crate::util::config::GameConfig::load().map_err(error)?;
+    let profile = crate::app::spawn_probe::existing_profile(config.paths.settings_dir());
+    crate::app::spawn_probe::init_probe_language(config.paths.settings_dir(), &profile, None);
+    let report = crate::app::spawn_probe::art_probe(
+        &config,
+        &profile,
+        crate::app::mods::launch_mod(&config.paths, None)
+            .map_err(|message| JsValue::from_str(&message))?,
+        None,
+    )
+    .map_err(error)?;
+    serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 /// docs/en/spawn.md "Random maps": the random map a share code (`VR1-…`) or
 /// `.SED` text describes, made from the retail files mounted with
 /// `mount_retail` (never a mod), as `{ report, bytes }`: `report` is the JSON

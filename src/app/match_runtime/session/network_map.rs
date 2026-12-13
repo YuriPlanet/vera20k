@@ -332,11 +332,28 @@ impl MatchSession {
             .unwrap()
             .local_player()
             .raw_slot_index;
-        // A VERA room's players end at its player row limit, which the host's
-        // own observer row extends at every capacity. Its people past them
-        // watch there and its AI leave, unless it shares bases and keeps
-        // them.
-        candidate.keep_to_map_seats()?;
+        // Reset individual picks, but keep a shared army together when its
+        // numbered start still exists. Do this before counting free starts.
+        let launch = candidate.editable_network_setup()?;
+        let mut shared = [false; NETWORK_PLAYER_SLOT_COUNT];
+        if several && !launch.mode.class.uses_cooperative_setup() {
+            for (index, human, leader) in launch.humans_with_house_leaders() {
+                if index != leader
+                    && let crate::skirmish_launch::LaunchStartPosition::Position(start) =
+                        human.slot.start_position
+                    && i32::from(start) < new_capacity
+                {
+                    shared[index] = true;
+                    shared[leader] = true;
+                }
+            }
+        }
+        for (index, human) in launch.humans.iter_mut().enumerate() {
+            if !shared[index] {
+                human.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
+            }
+        }
+        let kept = candidate.keep_to_map_seats()?;
         let (old_rows, new_rows) = if several {
             (
                 i32::from(self.network_player_row_limit()),
@@ -361,7 +378,7 @@ impl MatchSession {
                     || setup.opponents.iter().any(|ai| ai.raw_slot_index == row);
                 let retained = (several || Some(row) == observer_row)
                     && candidate.network_row_for_observer(row)
-                    || candidate.network_shares_bases() && held;
+                    || kept[usize::from(row)] && held;
                 if Some(row) != local_row && !retained {
                     // Native's hidden eight-row suffix stays Open. Extended
                     // rows have no native slot and must remain closed until a
@@ -461,7 +478,9 @@ impl MatchSession {
         if let Some(row) =
             reserved.filter(|row| Some(*row) != local_row && i32::from(*row) > new_capacity)
         {
-            if !candidate.network_row_for_observer(row) {
+            if !candidate.network_row_for_observer(row)
+                && !(kept[usize::from(row)] && candidate.network_vacancy(row).is_none())
+            {
                 removed.extend(candidate.set_network_row_kind(row, NetworkRowKind::Closed)?);
             }
         }
@@ -485,7 +504,6 @@ impl MatchSession {
         let human_team = native_network_row_defaults(&launch.mode, false).team;
         let ai_team = native_network_row_defaults(&launch.mode, true).team;
         for human in &mut launch.humans {
-            human.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
             if !keep_teams {
                 human.slot.team = human_team;
             }

@@ -1451,10 +1451,91 @@ mod tests {
         assert!(!reaches(500., 651. + margin, 2000. + margin));
     }
 
+    fn fog_radar_projection() -> crate::render::radar::tracker::RadarProjectionFacts {
+        crate::render::radar::tracker::RadarProjectionFacts {
+            native_surface: None,
+            world_origin_x: 0.0,
+            world_origin_y: 0.0,
+            world_width: 1024.0,
+            world_height: 1024.0,
+            map_offset_x: 0.0,
+            map_offset_y: 0.0,
+            map_pixel_w: 128.0,
+            map_pixel_h: 128.0,
+        }
+    }
+
+    #[test]
+    fn a_map_reveal_shows_remote_mobiles_to_translucent_fog_draw_pick_and_radar() {
+        use crate::app::match_runtime::tactical_queries::{
+            translucent_fog_conceals_entity, translucent_fog_conceals_hostile_entity,
+        };
+        use crate::render::radar::visibility::{
+            RadarRegistrationVisibilityFacts, build_radar_object_update,
+        };
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::world::Simulation;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Clear]\nBuildable=yes\n[InfantryTypes]\n0=SCOUT\n[SCOUT]\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::with_seed(5883);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let viewer = sim.intern("Player");
+        let enemy = sim.intern("Other");
+        sim.register_house(HouseState::new(viewer, 0, None, true, 0, 10));
+        sim.register_house(HouseState::new(enemy, 1, None, false, 0, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(viewer));
+        *sim.fog_mut_for_test() = FogState::new(32, 32);
+        let unit = sim
+            .spawn_object("SCOUT", "Other", 12, 12, 0, &rules)
+            .unwrap();
+        let check = |sim: &Simulation, hidden| {
+            let entity = sim.entities().get(unit).unwrap();
+            assert!(!sim.fog().is_cell_visible(viewer, 12, 12));
+            assert_eq!(translucent_fog_conceals_entity(sim, viewer, entity), hidden);
+            assert_eq!(
+                translucent_fog_conceals_hostile_entity(sim, viewer, entity, true),
+                hidden
+            );
+            let radar = build_radar_object_update(
+                &ObjectRecord::of_test_in(entity, sim.resolved_terrain(), &rules),
+                Some(viewer),
+                sim.fog(),
+                sim.house_alliances(),
+                false,
+                &sim.control_projection(),
+                Some(&rules),
+                Some(sim.interner()),
+                fog_radar_projection(),
+                None,
+                None,
+                true,
+            );
+            let RadarRegistrationVisibilityFacts::Mobile(facts) = radar.visibility else {
+                panic!("expected a mobile contact");
+            };
+            assert_eq!(facts.shrouded, hidden);
+        };
+        sim.fog_mut_for_test()
+            .set_ground_bits_for_test(viewer, 12, 12, 0x08);
+        check(&sim, true);
+        sim.set_map_explored_for_test(viewer, true, &rules);
+        check(&sim, false);
+        sim.set_map_explored_for_test(viewer, false, &rules);
+        check(&sim, true);
+    }
+
     #[test]
     fn defeated_viewer_keeps_fogged_live_buildings_visible_for_draw_radar_and_pick() {
         use crate::app::input::entity_pick::{PickSource, no_selection_refuses_select};
-        use crate::render::radar::tracker::RadarProjectionFacts;
         use crate::render::radar::visibility::build_radar_object_update;
         use crate::rules::ini_parser::IniFile;
         use crate::rules::ruleset::RuleSet;
@@ -1498,17 +1579,7 @@ mod tests {
 
         let entity = sim.entities().get(bldg_id).unwrap();
         let record = ObjectRecord::of_test_in(entity, sim.resolved_terrain(), &rules);
-        let projection = RadarProjectionFacts {
-            native_surface: None,
-            world_origin_x: 0.0,
-            world_origin_y: 0.0,
-            world_width: 1024.0,
-            world_height: 1024.0,
-            map_offset_x: 0.0,
-            map_offset_y: 0.0,
-            map_pixel_w: 128.0,
-            map_pixel_h: 128.0,
-        };
+        let projection = fog_radar_projection();
 
         // Living viewer under FogOfWar=true: live fogged building is hidden
         // from tactical draw, radar, and no-selection pick (frozen snapshot draws).

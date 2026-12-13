@@ -421,7 +421,7 @@ fn end(mut child: std::process::Child) {
 /// Android or the child run on the desktop, or waits for its turn: the
 /// picture of its bytes as [`MapPictures::picture_for_map`] last read them,
 /// which a copy under another name shares. Meanwhile the menus' preview box
-/// shows the map's own preview, or black for a map without one.
+/// shows the map's own preview, or nothing for a map without one.
 pub fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
     let Some(identity) = pictures.identities.get(&file_name.to_ascii_lowercase()) else {
         return false;
@@ -459,7 +459,6 @@ pub fn stop_for_exit(pictures: &mut MapPictures) {
 mod tests {
     use super::*;
 
-    #[cfg(not(target_os = "android"))]
     #[test]
     fn corrupt_output_fails_the_render_and_blocks_another_worker() {
         let root = tempfile::tempdir().unwrap();
@@ -475,6 +474,7 @@ mod tests {
             MapPictureRequest::for_menus("map.yrm".into(), sha256, output),
         );
         assert!(pictures.wanted.is_none());
+        #[cfg(not(target_os = "android"))]
         assert!(pictures.running.is_none());
     }
 
@@ -496,7 +496,6 @@ mod tests {
         assert!(pictures.running.is_none());
     }
 
-    #[cfg(not(target_os = "android"))]
     #[test]
     fn a_complete_png_is_accepted_even_without_a_success_status() {
         let root = tempfile::tempdir().unwrap();

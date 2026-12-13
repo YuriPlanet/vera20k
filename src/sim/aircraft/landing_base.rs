@@ -63,6 +63,25 @@ pub(crate) fn landing_base(
     }
 }
 
+/// The building-side half of Phobos `AircraftExt::GetLandingDir`: an
+/// `AircraftDockingDir(N)` override for the aircraft's dock slot, or its slot-0
+/// fallback. The caller decides whether Phobos plays; production and Grand
+/// Opening use the same owner as a flight update.
+pub(crate) fn phobos_dock_direction(
+    building: &GameEntity,
+    aircraft_id: Option<u64>,
+    rules: &RuleSet,
+    interner: &StringInterner,
+) -> Option<u8> {
+    if building.category() != EntityCategory::Structure {
+        return None;
+    }
+    let object =
+        interner.object_type_in_category(building.type_ref(), building.category().into(), rules)?;
+    let slot = aircraft_id.and_then(|id| building.seldom.radio_contacts.find_slot(id));
+    object.phobos_aircraft_docking_dir(slot)
+}
+
 /// `AircraftClass::Landing_Direction @ 0x0041B760` (IFlyControl `+0x10`):
 /// the heading an aircraft lands facing, as a 16-bit word. In stock radio
 /// contact (`0x0065AE30`) it is the slot-0 contact's (`0x0065AD40`)
@@ -91,6 +110,10 @@ pub(crate) fn landing_direction(
     rules: &RuleSet,
     interner: &StringInterner,
 ) -> u16 {
+    let docking_dir = |building: &GameEntity| {
+        phobos_dock_direction(building, Some(entity.stable_id()), rules, interner)
+            .map(|dir| u16::from(dir) << 8)
+    };
     let dir8 = |facing: u16| u16::from(crate::util::direction_tables::dir_from_facing16(facing));
     let contact = entity
         .seldom
@@ -127,20 +150,8 @@ pub(crate) fn landing_direction(
 
     if let Some(contact) = contact {
         let building_dir = (contact.category() == EntityCategory::Structure)
-            .then(|| {
-                interner.object_type_in_category(
-                    contact.type_ref(),
-                    contact.category().into(),
-                    rules,
-                )
-            })
-            .flatten()
-            .and_then(|building| {
-                let slot = contact.seldom.radio_contacts.find_slot(entity.stable_id());
-                building
-                    .phobos_aircraft_docking_dir(slot)
-                    .map(|dir| u16::from(dir) << 8)
-            });
+            .then(|| docking_dir(contact))
+            .flatten();
         if let Some(dir) = building_dir {
             return dir;
         }
@@ -165,11 +176,12 @@ pub(crate) fn landing_direction(
     }
 
     // Phobos `GetLandingDir` has two defaults. A field landing (no dock or
-    // link) reads `PoseDir.Field`, whose default is 32 * `[AudioVisual]
-    // PoseDir` so the stock eight-way field heading is preserved. A dock or
-    // link landing reaches the shared `poseDir` byte instead.
+    // link) reads `PoseDir.Field` (`rules.pose_dir_field()`), whose default is
+    // 32 * `[AudioVisual] PoseDir` so the stock eight-way field heading is
+    // preserved. A dock or link landing reaches the shared `poseDir` byte
+    // instead.
     if contact.is_none() {
-        return u16::from(pose_dir.wrapping_mul(32) as u8) << 8;
+        return u16::from(rules.pose_dir_field()) << 8;
     }
     u16::from(pose_dir as u8) << 8
 }
