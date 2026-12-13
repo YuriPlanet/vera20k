@@ -66,6 +66,17 @@ pub(crate) fn abstract_type_stored_id(incoming: &str) -> String {
     incoming.chars().take(0x18).collect()
 }
 
+/// Read the same bounded house and country names for registration and roster
+/// construction. A house with no Country key uses the first registered country.
+pub fn scenario_house_rows(ini: &IniFile) -> impl Iterator<Item = (&str, &str, Option<&str>)> {
+    let houses = ini.section_or_empty("Houses");
+    houses.keys().filter_map(move |key| {
+        let house = houses.read_name(key, 20)?;
+        let country = ini.section_or_empty(house).read_name("Country", 128);
+        Some((key, house, country))
+    })
+}
+
 /// Runtime identity for one retained AnimType array slot. AbstractType410800
 /// stores24 bytes, but AnimFind428B80 compares the full input, so two objects
 /// can have the same stored name and different ART/read state. Name lookups

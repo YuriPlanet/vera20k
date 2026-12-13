@@ -570,10 +570,17 @@ fn fresh_campaign_rejects_an_absent_stock_roster_instead_of_fabricating_offline_
 }
 
 #[test]
-fn fresh_campaign_rejects_unknown_country_factory_before_house_construction() {
+fn fresh_campaign_constructs_missing_countries_before_their_first_house() {
+    for retail in [true, false] {
+        assert_campaign_country_registration(retail);
+    }
+}
+
+fn assert_campaign_country_registration(retail: bool) {
     let root = IniFile::from_str(
         "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
-         [Countries]\n0=Americans\n[Americans]\nColor=Gold\n\
+         [Countries]\n0=Americans\n[Americans]\nName=America\nColor=Gold\n\
+         [SuperWeaponTypes]\n0=KnownDispatch\n[KnownDispatch]\nType=PsychicReveal\n\
          [General]\nTeamDelays=1,1,1\n",
     );
     let mut process = NativeRulesProcessOwner::from_cold_start_sources(
@@ -584,38 +591,87 @@ fn fresh_campaign_rejects_unknown_country_factory_before_house_construction() {
         Default::default(),
     )
     .unwrap();
+    process.set_retail_pathfinding(retail);
     let map = MapFile::from_bytes(
         b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
-          [Houses]\n0=KnownHouse\n1=UnknownHouse\n\
-          [KnownHouse]\nCountry=Americans\n\
-          [UnknownHouse]\nCountry=UnregisteredCountry\n",
+          [Basic]\nPlayer=KnownHouse\n\
+          [Houses]\n0=KnownHouse\n1=Americans2 House\n2=Repeat\n3=Absent\n4=Long\n\
+          [KnownHouse]\nCountry=America\n\
+          [Americans2 House]\nCountry=Americans2\n\
+          [Americans2]\nColor=Gold\nMultiplayPassive=yes\nWallOwner=no\n\
+          [Repeat]\nCountry=AMERICANS2\n\
+          [Long]\nCountry=AnUnregisteredCountryLongerThanTheStoredName\n",
     )
     .unwrap();
     let (rules, _, _, receipt) = process
         .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
         .unwrap()
         .into_parts();
+    let restored = process
+        .project_saved_scenario_rules(process.saved_scenario_rules().unwrap())
+        .unwrap();
+    for projection in [&rules, &restored] {
+        assert_eq!(projection.general.astar_corridor, !retail);
+        assert_eq!(projection.country_index("Americans2").unwrap().0, 1);
+        assert_eq!(projection.country_color_scheme("Americans2"), 0);
+        assert!(!projection.country_multiplay_passive("Americans2"));
+        assert!(projection.country_wall_owner("Americans2"));
+        assert_eq!(
+            projection
+                .country_index("AnUnregisteredCountryLon")
+                .unwrap()
+                .0,
+            2
+        );
+    }
     let roster = parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
-    let result = ScenarioBootstrapRng::new(31).into_fresh_staged_simulation(
-        &ScenarioDescriptor::default(),
-        FreshScenarioPrefix::Campaign {
-            network: None,
-            native_rules_receipt: receipt,
-            rules: &rules,
-            map_data: &map,
-            house_roster: &roster,
-            difficulty: 1,
-            mission_counter: 1,
-            game_options: None,
-            campaign_index: 0,
-            restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-        },
+    let (sim, _) = ScenarioBootstrapRng::new(31)
+        .into_fresh_staged_simulation(
+            &ScenarioDescriptor {
+                seed: 31,
+                ..Default::default()
+            },
+            FreshScenarioPrefix::Campaign {
+                network: None,
+                native_rules_receipt: receipt,
+                rules: &rules,
+                map_data: &map,
+                house_roster: &roster,
+                difficulty: 1,
+                mission_counter: 1,
+                game_options: None,
+                campaign_index: 0,
+                restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+            },
+        )
+        .unwrap();
+    let houses: Vec<_> = sim
+        .houses
+        .order()
+        .iter()
+        .map(|id| &sim.houses[id])
+        .collect();
+    let countries: Vec<_> = houses
+        .iter()
+        .map(|house| sim.interner.resolve(house.country().unwrap()))
+        .collect();
+    assert_eq!(
+        countries,
+        [
+            "Americans",
+            "Americans2",
+            "Americans2",
+            "Americans",
+            "AnUnregisteredCountryLon"
+        ]
     );
-    assert!(matches!(
-        result,
-        Err(FreshScenarioPrefixError::UnsupportedCampaignCountryConstructor { house, country })
-            if house == "UnknownHouse" && country == "UnregisteredCountry"
-    ));
+    // One house and one super per row, plus a country only on rows 1 and 4.
+    let first = houses[0].native_unique_id().unwrap();
+    let offsets: Vec<_> = houses
+        .iter()
+        .map(|house| house.native_unique_id().unwrap() - first)
+        .collect();
+    assert_eq!(offsets, [0, 3, 5, 7, 10]);
 }
 
 fn authored_start(difficulty: i32) -> AuthoredCampaignStart {

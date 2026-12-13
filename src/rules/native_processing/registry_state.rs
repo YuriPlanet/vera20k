@@ -75,7 +75,6 @@ impl NativeTypeConstructionEvent {
         self.family
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn native_stored_id(&self) -> &str {
         &self.native_stored_id
     }
