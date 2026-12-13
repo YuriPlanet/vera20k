@@ -111,6 +111,29 @@ pub struct CratePlacement {
     pub visible: u32,
 }
 
+/// An object's upgrade levels by [`UpgradeKind`], for its presentation
+/// record (`presentation::upgrade_icons`).
+pub fn object_upgrade_levels(entity: &crate::sim::game_entity::GameEntity) -> [u16; UPGRADE_KINDS] {
+    let multipliers = &entity.seldom.crate_multipliers;
+    let mut levels = [0; UPGRADE_KINDS];
+    for (kind, level) in multipliers.upgrades() {
+        levels[kind as usize] = level;
+    }
+    // Without an Upgrade Crate Limit gamemd's own arms count nothing: a
+    // stock multiplier away from 1 is the one crate the object took.
+    for kind in [UpgradeKind::Armor, UpgradeKind::Firepower] {
+        if levels[kind as usize] == 0 && multipliers.stock_taken(kind) {
+            levels[kind as usize] = 1;
+        }
+    }
+    if levels[UpgradeKind::Speed as usize] == 0
+        && entity.foot_speed.crate_multiplier() != crate::util::native_x87::NativeF64Bits::ONE
+    {
+        levels[UpgradeKind::Speed as usize] = 1;
+    }
+    levels
+}
+
 /// `min(max(CrateMinimum, player_count), CrateMaximum)`.
 ///
 /// gamemd applies the floor first and the ceiling second, so a `CrateMaximum`

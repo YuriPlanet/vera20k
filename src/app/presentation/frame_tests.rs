@@ -25,7 +25,9 @@ fn the_draw_record_stays_under_its_ceiling() {
 // The Phobos shield (#5835) and AttachEffects (#5880) share one boxed record.
 // Custom insignia's current weapon slot and transport cargo also live in
 // `ModuleFacts`, so an object without them keeps the record's old size.
-const CEILING: usize = 832;
+// 856 since the upgrade crate levels by kind (`upgrades`, seven u16, read
+// for the symbols under every drawn unit): 14 bytes and the alignment.
+const CEILING: usize = 856;
 
 /// A record is found by its stable id and a missing id is not.
 #[test]
