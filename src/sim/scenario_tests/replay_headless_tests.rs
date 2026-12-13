@@ -250,6 +250,17 @@ fn authored_match_reconstructs(mode_id: i32) {
             .unwrap();
     assert_eq!(verified.checked_hashes, 33);
     assert_eq!(verified.final_state_hash, scene.sim().state_hash());
+    // A different byte stream must be rejected even if the changed
+    // line has no gameplay effect and the installed map still matches.
+    let mut changed = std::fs::read(&map).unwrap();
+    changed.extend_from_slice(b"\r\n; replay identity control\r\n");
+    std::fs::write(&map, changed).unwrap();
+    assert!(
+        crate::headless_scenario::verify_replay(&root, &decoded, Some(map.to_str().unwrap()))
+            .unwrap_err()
+            .to_string()
+            .contains("replay map bytes differ")
+    );
     let mut corrupted = decoded;
     corrupted.ticks[10].state_hash = Some(1);
     assert!(
