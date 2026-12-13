@@ -1311,6 +1311,7 @@ fn commit_entity(
             &world.substrate.entities,
             rules,
             &world.interner,
+            &world.house_alliances,
             &mut world.houses,
             current_tick,
         ) {

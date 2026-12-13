@@ -1066,6 +1066,22 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a building hit by its own house or by a house its owner counts
+    /// an ally leaves out the base-attack record (`House+0x54D8` and
+    /// `+0x54DC`) and RespondToBaseAttack, for every house: under
+    /// [`Self::fixes_original_bugs`] alone. Natively
+    /// `BuildingClass::ReceiveDamage @ 0x00442230` writes the record for any
+    /// attacker (`0x0044229C`, `0x004422B4`) before RespondToBaseAttack
+    /// (`0x00708080`) refuses an allied one at its first gate
+    /// (`0x007080DF..0x007080ED`), so a house's own splash on its own base
+    /// puts its AI in the base-attacked state, holds back rebuilds for
+    /// `AIRestrictReplaceTime=` and meets an Ares AI superweapon's
+    /// `attacked` constraint. Only the computer AI reads the record.
+    #[inline]
+    pub fn fixes_original_ai_friendly_base_attack(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a computer house's unit already attacking an object refuses
     /// to retaliate against an attacker whose threat score equals the
     /// target's, as Phobos's `TechnoClass_CanRetaliate_CheckThreat` (hook
