@@ -88,6 +88,7 @@ and executes the saved command before it accepts the fixture.
 | `astar-corridor.sav` | `07d5f2ed83` (vehicle approach and arrival orders) | `skirmish` |
 | `move-together.sav` | `15140f9f7f` (Move Together orders) | `skirmish` |
 | `adaptive-commander.sav` | `529628ff6f` (selectable VERA AI) | `skirmish` |
+| `ai-building-queue.sav` | `c7645db23c` (AI building queue and runtime structure queue gates) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

@@ -120,6 +120,7 @@ mod tests {
         let previous = save_codec::PreviousLayout {
             absent_fields: &[],
             common_absent_fields: &[],
+            always_absent_fields: &[],
             absent_fills: &[],
             removed_fields: &[("GameEntity", &["bomb", "miner", "slave_manager"])],
             absent_variants: &[],

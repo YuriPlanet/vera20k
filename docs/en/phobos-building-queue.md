@@ -24,6 +24,9 @@ factory's running or completed product instead of being dropped or replacing
 the held building. The queued building's construction starts only after the
 current completed building is placed. VERA's existing Shift-Click batch queue
 may also append multiple building copies when `[VERA] ShiftQueue=` is enabled.
+A computer house whose base planner runs without player rules also keeps a
+small tail of its next planned buildings, so the option changes AI pace as
+well as a human strip.
 
 Source: `HouseClass_BeginProduction` busy refusal is skipped at `0x4FA520`,
 `FactoryClass_QueueProduction`'s held-product abandon is skipped at `0x4C9C7B`,
@@ -39,44 +42,48 @@ and `SelectClass::Action`'s busy structure check is skipped at `0x6AB689`
 - `sim/production/factory_lifecycle.rs` — `enqueue_selected` gates the busy
   refusal and the held-product abandonment; the existing generic queue tail
   already starts the next building after placement.
+- `sim/snapshot/migration.rs` — the current layout id and the empty AI tail
+  every older save converts with.
+- `sim/ai_base_building.rs` — `HouseAiProduction` keeps up to four planned
+  building types behind the current choice, and `choose_building` fills that
+  tail only while the option is on. `advance_building_choice` promotes the
+  next type when the current building leaves the yard; an abandoned computer
+  build takes the same step. The queue stays part of the house state, so
+  saves and hashes see it.
+- `sim/production/factory_ai.rs` — a refused computer building start consumes
+  the queued head instead of wiping the tail; with the switch off it is the
+  stock clear.
 - `app/input/sidebar_eva.rs` — a busy structure strip accepts the press, and
   Shift repeat may append when the switch is on.
 - `app/input/dispatch.rs` — passes the rules switch to the click decision.
 - `app/presentation/sidebar_build.rs` — opens the Building/Defense queue-count
-  badge under the `phobos` feature or the rules switch.
+  badge when the runtime Phobos switch or the rules switch is on. The badge
+  lookup is unconditional in a Phobos game, so a default game that only
+  turns on the queue reads the same structure factory lookup.
 - `sim/production/factory.rs` — `cancel_one` follows Phobos'
   `HouseClass_AbandonProduction_RewriteForBuilding @ 0x004FAAD8`, which replaces
   vanilla's `BuildCat == DontCare` test so a structure cancel removes queued
   copies before the held product. The rewrite is unconditional in Phobos, and
-  the rules switch also enables it in a default build: `cancel_one` follows
-  either the `phobos` feature or `[General] BuildingProductionQueue=`. That is what makes Shift + right-click ABANDON_ALL drain every queued
-  copy of the clicked type (with `Shift-Click Batch Queue` also on) instead of
-  abandoning only the held building.
+  the rules switch also enables it in a default game: the caller combines
+  `rules.phobos()` with `[General] BuildingProductionQueue=`. That is what makes
+  Shift + right-click ABANDON_ALL drain every queued copy of the clicked type
+  (with `Shift-Click Batch Queue` also on) instead of abandoning only the held
+  building.
 
-## Residuals
+## Limits
 
-- The computer's base planner still requests one building at a time; the
-  switch does not add new AI planning or queue depth.
-- Queued building cameos use the existing generic queue count. The badge's
-  factory lookup resolves a structure's Factory only under Phobos'
-  `StripClass_DrawStrip_FindFactoryDehardCode @ 0x006A9C54`, which is
-  unconditional, so `shows_queue_badge` opens the Building/Defense categories
-  under the `phobos` feature or whenever the rules switch is on.
-- The rewrite sits in the shared `House::Abandon_Production` body, but of the
-  other `cancel_production_for_owner` callers only the factory building's
-  detach (`0x0044EE9E..0x0044EEC3`: `all = false` with the held type's index)
-  changes in a Phobos build: where a queued copy of the held type exists, it
-  now removes that copy and keeps the held product. The mobile delivery and
-  failed-delivery refund (`0x004FB663`) callers have no BuildCat and already
-  took this arm, and the abandon after a placement (`abandon_after_placement`)
-  runs after `complete_placement` cleared the held product, so Phobos' own
-  null-held skip keeps vanilla there. Only the sidebar
-  right-click path is covered by tests here.
-- The structure cancel order comes from the static decode of
-  `0x004FAAC4..0x004FAB2F`. `factory::tests` now executes the structure
-  ABANDON_ALL drain-then-abandon sequence (`cancel_all_structures_drain_the_queue_then_the_held_product`
-  and `building_queue_option_drains_copies_in_a_default_build`), so it is no
-  longer only instruction-supported.
+- The computer tail is deliberately four planned building types, not node
+  identities: a type is kept while any open plan node still wants it, so two
+  nodes of one type share one tail slot. It does not invent new plan nodes, skip
+  prerequisites, or raise `MaximumQueuedObjects`; a node it cannot place still
+  fails through the ordinary factory path.
+- Queued building cameos use the existing generic queue count.
+- A single structure cancel with a nonzero BuildCat removes one queued copy
+  and keeps the held product. The shared `Abandon_Production` body is tested
+  through `cancel_production_for_owner` on a queued structure; the other
+  callers keep their native selectors (mobile delivery and failed-delivery
+  refund have no BuildCat, and a post-placement abandon has no held product
+  and takes the null-held skip).
 - Shift-Click batching for buildings is VERA's convenience, not native
   behavior; it remains governed by `[VERA] ShiftQueue=` and
   `[General] MaximumQueuedObjects=`.
