@@ -2837,6 +2837,17 @@ pub struct ObjectType {
     /// `Overpowerable=` (`BuildingTypeClass+0x1575`, ReadINI `0x00460029`).
     /// Constructor default UNCHECKED; every stock author writes it explicitly.
     pub overpowerable: bool,
+    /// Phobos `Overpower.KeepOnline=` (`BuildingType`), the charge layers
+    /// needed to keep an `Overpowerable` building online while its house is
+    /// short of power. Default 2; a negative value never keeps it online.
+    /// The value is retained even when Phobos is off; `RuleSet::phobos()`
+    /// decides whether the custom threshold applies.
+    pub overpower_keep_online: i32,
+    /// Phobos `Overpower.ChargeWeapon=` (`BuildingType`), the charge layers
+    /// needed to switch an `Overpowerable` building to its secondary weapon.
+    /// Default 1; a negative value never switches. Retained like
+    /// [`Self::overpower_keep_online`].
+    pub overpower_charge_weapon: i32,
 
     /// TechnoType+6C0: ctor71117B=false, ReadBool71523D reads
     /// `AttackFriendlies` with the retained byte as default, no clamp.
