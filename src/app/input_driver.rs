@@ -2381,15 +2381,14 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         &state.settings,
     );
     // Minimap: gamemd re-centers only on press edges and ignores held motion
-    // (decompile 0x006539D0: `param_1 & 0x22` early-out). The touch HUD is the
-    // exception: a finger held on its small radar follows the finger, and the
-    // release only finishes that pan instead of issuing a minimap order.
+    // A finger drag on either Android radar or the browser HUD moves the
+    // camera and consumes the release without an order.
     #[cfg(any(
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
     if state.match_state.input.minimap_press_button() == Some(MouseButton::Left)
-        && crate::touch_hud::active()
+        && (cfg!(target_os = "android") || crate::touch_hud::active())
         && state.match_state.input.cursor_from_touch()
         && !state.match_state.is_input_locked()
     {

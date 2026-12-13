@@ -1583,6 +1583,7 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
     });
     #[cfg(target_os = "android")]
     {
+        out["cameraStick"] = json!(ctx.settings.touch_camera_stick());
         if let Some(aim_at) = aim_at(
             ctx.platform,
             ctx.renderer,
