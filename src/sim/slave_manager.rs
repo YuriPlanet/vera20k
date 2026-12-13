@@ -403,7 +403,8 @@ impl SlaveManagerStore {
 
 /// The link to the master, plus the storage of objects without a
 /// [`crate::sim::miner::Miner`]. Modded infantry with a miner record
-/// keep their cargo in that record, even when they have a master.
+/// keep their cargo in that record. Only a save made before the storage
+/// fix can leave surplus ore on the link until the next deposit.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SlaveLink {
     owner: Option<u64>,
@@ -433,6 +434,10 @@ impl SlaveLink {
     /// and [`crate::sim::world::ObjectSubstrate::add_storage_bales`].
     pub(crate) fn add_bales(&mut self, bale: CargoBale, amount: u16) {
         crate::sim::miner::add_amount(&mut self.cargo, bale, amount);
+    }
+
+    pub(crate) fn move_bales_to(&mut self, load: &mut Vec<CargoBale>, room: usize) {
+        load.extend(self.cargo.drain(..room.min(self.cargo.len())));
     }
 
     pub(crate) fn take_cargo(&mut self) -> Vec<CargoBale> {

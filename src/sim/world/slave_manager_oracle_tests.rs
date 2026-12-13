@@ -926,6 +926,95 @@ fn full_infantry_harvesters_have_one_load_from_reinforcement_through_deposit() {
 }
 
 #[test]
+fn legacy_overflow_survives_resave_and_is_paid_on_the_first_return() {
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+    use crate::sim::world::{SnapshotProcessState, retain_process_state_for_load};
+
+    let (row, _) = rows(corpus(), "slave_harvest")
+        .find(|(_, name)| name == "h_cut_ore")
+        .unwrap();
+    let mut s = row_scene_edited(&row["input"], |text, _| {
+        *text = text.replace("[SLAV]\n", "[SLAV]\nHarvester=yes\nPipScale=Tiberium\n");
+    });
+    let id = s.slaves[&0];
+    let ore = CargoBale {
+        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+        resource_type: ResourceType::Ore,
+        value: 25,
+    };
+    let sim = &mut s.scene.sim;
+    let owner = sim.entities().get(id).unwrap().owner();
+    let funds = sim.houses[&owner].economy().available_money();
+    sim.fill_reinforcement_storage(id, ore, 4);
+    // A previous build dug a fifth bale even with a full load.
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .seldom
+        .slave
+        .add_bales(ore, 1);
+    for _ in 0..2 {
+        let bytes = GameSnapshot::save(sim, 0, 0, "legacy ore", 0);
+        let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
+        retain_process_state_for_load(
+            &mut loaded.substrate.raw_cell_occupation,
+            &mut loaded.session,
+            &mut loaded.main_rng,
+            &mut loaded.mapgen_rng,
+            &mut loaded.map.resolved_terrain,
+            &mut loaded.map.shared_cell_dummy,
+            SnapshotProcessState::Live(sim),
+        );
+        loaded.map.resolved_terrain = sim.map.resolved_terrain.clone();
+        loaded.map.path_grid = sim.map.path_grid.clone();
+        loaded.restore_after_snapshot_load().unwrap();
+        loaded.resolve_type_handles(&s.scene.rules);
+        *sim = loaded;
+        assert_eq!(sim.substrate.miners.get(id).unwrap().cargo(), [ore; 4]);
+        assert_eq!(sim.entities().get(id).unwrap().seldom.slave.cargo(), [ore]);
+    }
+    assert_eq!(dig(&mut s, id), (1, true), "guard on the next visit");
+    let sim = &mut s.scene.sim;
+    sim.ore_growth_config = crate::sim::ore_growth::OreGrowthConfig::disabled();
+    let mut returning = false;
+    for _ in 0..600 {
+        let grid = path_grid_snapshot(&sim.map.path_grid);
+        sim.advance_tick(
+            &[],
+            Some(&s.scene.rules),
+            grid.as_deref(),
+            Some(registry()),
+            67,
+        );
+        let state = sim.substrate.slave_manager(s.master).unwrap().nodes()[0].state();
+        returning |= state == SlaveState::Returning;
+        if state == SlaveState::Reloading {
+            break;
+        }
+    }
+    assert!(returning);
+    assert_eq!(sim.houses[&owner].economy().available_money(), funds + 125);
+    assert_eq!(crate::sim::tiberium::test_support::bales_at(sim, 15, 15), 5);
+    assert!(sim.substrate.miners.get(id).unwrap().cargo().is_empty());
+    assert!(
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .seldom
+            .slave
+            .cargo()
+            .is_empty()
+    );
+    deposit(&mut s, id);
+    assert_eq!(
+        s.scene.sim.houses[&owner].economy().available_money(),
+        funds + 125
+    );
+}
+
+#[test]
 fn slave_mission_harvest_matches_the_original_dig() {
     let corpus = corpus();
     for (row, name) in rows(&corpus, "slave_harvest") {

@@ -48,6 +48,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
+use crate::sim::miner::CargoBale;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -73,6 +74,18 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::publish_tiberium_cells;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation};
 use crate::util::native_x87::MaskedX87Chop53 as X87;
+
+/// A spill or explosion includes the whole load, even the extra ore
+/// retained for deposit from an old save with two nonempty holds.
+fn stored_bales<'a>(
+    entity: &'a GameEntity,
+    miner: Option<&'a crate::sim::miner::Miner>,
+) -> impl Iterator<Item = &'a CargoBale> {
+    miner
+        .map_or(&[][..], |miner| miner.cargo())
+        .iter()
+        .chain(entity.seldom.slave.cargo())
+}
 
 /// [`crate::sim::tiberium::tiberium_cell_view`] for an Ares tiberium effect.
 /// A malformed native Image refuses the effect's read of this cell, as an
@@ -469,7 +482,7 @@ pub(crate) fn ares_spill_tiberium(
     if !object.techno_combat().tiberium().tiberium_spill() {
         return;
     }
-    let stored = entity.storage_bales(substrate.miners.get(id)).len() as i32;
+    let stored = stored_bales(entity, substrate.miners.get(id)).count() as i32;
     if entity.category() == EntityCategory::Structure || stored <= 0 || session.harvester_immune() {
         return;
     }
@@ -867,7 +880,7 @@ pub(crate) fn ares_unit_tiberium_explosive<'r>(
     }
     let (entity, status) = entities.get_with_status(id)?;
     let mut amounts = vec![0i32; rules.tiberium_types.len()];
-    for bale in entity.storage_bales(miners.get(id)) {
+    for bale in stored_bales(entity, miners.get(id)) {
         if let Some(amount) = amounts.get_mut(usize::from(bale.tiberium_type.0)) {
             *amount += 1;
         }

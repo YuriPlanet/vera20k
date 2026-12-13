@@ -86,22 +86,34 @@ impl ObjectSubstrate {
     }
 
     pub(crate) fn adopt_storage(&mut self, id: u64, miner: &mut Miner) {
-        if let Some(entity) = self
+        let Some(entity) = self
             .entities
             .get_mut_if(id, |entity| !entity.seldom.slave.cargo().is_empty())
-        {
-            miner.cargo.extend(entity.seldom.slave.take_cargo());
+        else {
+            return;
+        };
+        let link = &mut entity.seldom.slave;
+        if miner.cargo.is_empty() {
+            // A type gaining a miner keeps its whole load, even if its new
+            // capacity is smaller. This also covers a save with one load.
+            miner.cargo = link.take_cargo();
+        } else {
+            // Old saves could contain a full reinforcement plus extra cuts.
+            // Combining those into an overfull load would never satisfy the
+            // exact return condition. Keep any excess for the next deposit.
+            let room = usize::from(miner.capacity_bales()).saturating_sub(miner.cargo.len());
+            link.move_bales_to(&mut miner.cargo, room);
         }
     }
 
-    /// Take the whole load for infantry deposit, whichever role holds it.
+    /// Take one load, including any surplus already mined in an old save.
     pub(crate) fn take_storage_bales(&mut self, id: u64) -> Option<Vec<super::CargoBale>> {
-        self.update_miner(id, |miner| std::mem::take(&mut miner.cargo))
-            .or_else(|| {
-                self.entities
-                    .get_mut(id)
-                    .map(|e| e.seldom.slave.take_cargo())
-            })
+        let carried = self.entities.get_mut(id)?.seldom.slave.take_cargo();
+        let Some(mut load) = self.update_miner(id, |miner| std::mem::take(&mut miner.cargo)) else {
+            return Some(carried);
+        };
+        load.extend(carried);
+        Some(load)
     }
 
     /// Install a record built during construction or restored from a snapshot.
