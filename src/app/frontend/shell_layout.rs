@@ -161,7 +161,15 @@ pub fn shell_box_parts(
     gpu: &GpuContext,
     shell_box: &crate::ui::shell::modal::ShellBox,
 ) -> crate::ui::shell::modal::BoxParts {
-    on(gpu, |w, h, scale| shell_box.parts(w, h, scale))
+    shell_box_parts_at(shell_screen_size(gpu), shell_box)
+}
+
+/// The same mapping for a shell that already has its window dimensions.
+pub fn shell_box_parts_at(
+    size: (u32, u32),
+    shell_box: &crate::ui::shell::modal::ShellBox,
+) -> crate::ui::shell::modal::BoxParts {
+    shell_box.parts(size.0 as i32, size.1 as i32, shell_scale_for_screen(size))
 }
 
 /// The settings in VERA's Esc menu, on its message box's mapping.
@@ -615,9 +623,7 @@ mod tests {
             "Cancel".into(),
             String::new(),
         );
-        let parts = |(w, h): (u32, u32)| {
-            quit.parts(w as i32, h as i32, super::shell_scale_for_screen((w, h)))
-        };
+        let parts = |size| super::shell_box_parts_at(size, &quit);
         let layout = parts((2560, 1600));
         assert_eq!(layout.dialog, RectPx::new(456, 323, 1202, 869));
         let (ok, cancel) = (layout.button(0), layout.button(1));
@@ -629,6 +635,35 @@ mod tests {
             let layout = parts(size);
             assert_eq!((layout.dialog.w, layout.dialog.h), (451, 326));
             assert!(layout.scale.is_unscaled());
+        }
+    }
+
+    #[test]
+    fn choosing_a_smaller_map_scales_the_prompt_and_its_button_hits_together() {
+        use crate::ui::skirmish_shell::{ChooseMapPrompt, ChooseMapPromptKind, ChooseMapSelection};
+        let prompt = ChooseMapPrompt {
+            kind: ChooseMapPromptKind::EjectAi,
+            selection: ChooseMapSelection {
+                mode: 0.into(),
+                record_index: Some(0),
+            },
+        };
+        let question = prompt.shell_box("Remove players?".into(), "OK".into(), "Cancel".into());
+        let widgets = prompt.shell_box(String::new(), String::new(), String::new());
+        for size in [(640, 480), (800, 600), (1920, 1080), (2560, 1600)] {
+            let paint = super::shell_box_parts_at(size, &question);
+            let input = super::shell_box_parts_at(size, &widgets);
+            assert_eq!(paint.dialog, input.dialog);
+            for index in 0..2 {
+                let button = paint.button(index);
+                let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+                assert!(input.button(index).contains(x, y));
+                assert!(!input.button(1 - index).contains(x, y));
+            }
+            if size == (1920, 1080) {
+                assert!((810..=813).contains(&paint.dialog.w));
+                assert!((585..=588).contains(&paint.dialog.h));
+            }
         }
     }
 
