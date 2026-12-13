@@ -16,6 +16,15 @@ def job(number, *failures, name="build (macos-arm64)"):
             "steps": [{"name": step, "conclusion": "failure"} for step in failures]}
 
 
+class ApiTests(unittest.TestCase):
+    @patch.object(recovery.subprocess, "check_output", return_value=b"{}")
+    def test_merge_identity_and_dispatch_use_their_own_response_versions(self, request):
+        recovery.api("pulls/23")
+        self.assertIn("X-GitHub-Api-Version: 2022-11-28", request.call_args.args[0])
+        recovery.api("actions/workflows/release.yml/dispatches", data={"ref": "main"})
+        self.assertIn("X-GitHub-Api-Version: 2026-03-10", request.call_args.args[0])
+
+
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.common = self.enterContext(tempfile.TemporaryDirectory())
@@ -165,6 +174,14 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(recovery.retry(17, 1)["action"], "inspect-publication")
         self.assertRaises(recovery.Hold, recovery.restart, 17, 1, 23)
         self.assertFalse(self.writes)
+
+    def test_absent_or_null_merge_commit_holds_without_reserving_a_dispatch(self):
+        del self.pr["merge_commit_sha"]
+        self.assertRaises(recovery.Hold, recovery.restart, 17, 1, 23)
+        self.pr["merge_commit_sha"] = None
+        self.assertRaises(recovery.Hold, recovery.restart, 17, 1, 23)
+        self.assertFalse(self.writes)
+        self.assertFalse((Path(self.common) / "release-recovery/17").exists())
 
     def test_wrong_pr_checks_attempt_version_or_main_prevent_restart(self):
         for change in (dict(merged=False), dict(merge_commit_sha=OLD), dict(base={"ref": "elsewhere"}),

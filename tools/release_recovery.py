@@ -45,7 +45,10 @@ class Hold(Exception):
 
 
 def api(path: str, *, pages: bool = False, data: dict | None = None):
-    command = ["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10", f"repos/{REPO}/{path}"]
+    # The 2026 API omits merge_commit_sha from pull requests. Keep its
+    # workflow dispatch response, which includes the new run ID.
+    version = "2022-11-28" if re.fullmatch(r"pulls/[0-9]+", path) else "2026-03-10"
+    command = ["gh", "api", "-H", f"X-GitHub-Api-Version: {version}", f"repos/{REPO}/{path}"]
     if pages:
         command += ["--paginate", "--slurp"]
     if data is not None:
@@ -178,8 +181,8 @@ def repair_sha(run: dict, pr_number: int) -> str:
             and pr["head"]["ref"] == f"feature/release-fix-{run['id']}"
             and pr["user"]["login"] == run["actor"]["login"]):
         raise Hold("Expected a merged repair PR for this run from the initiating maintainer")
-    sha = pr["merge_commit_sha"]
-    if not re.fullmatch(r"[a-f0-9]{40}", sha) or sha == run["head_sha"]:
+    sha = pr.get("merge_commit_sha")
+    if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha) or sha == run["head_sha"]:
         raise Hold("A new repair commit is required")
     if api(f"compare/{run['head_sha']}...{sha}")["status"] != "ahead":
         raise Hold("The repair does not include the failed revision")
