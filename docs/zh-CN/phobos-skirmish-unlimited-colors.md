@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-在 Phobos 中，设置 `[General] SkirmishUnlimitedColors=yes` 后，开局生成器可以使用 `[Colors]` 中的任意条目作为玩家颜色。VERA20K 暂未支持此设置。
+在 Phobos 中，设置 `[General] SkirmishUnlimitedColors=yes` 后，开局生成器可以使用 `[Colors]` 中的更多条目作为玩家颜色。VERA20K 暂未支持此设置。
 
 ```ini
 [General]

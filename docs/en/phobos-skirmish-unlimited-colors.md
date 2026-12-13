@@ -10,8 +10,8 @@ support:
 
 # Optional Phobos unlimited skirmish colours
 
-In Phobos, `[General] SkirmishUnlimitedColors=yes` lets the spawner select any `[Colors]`
-entry as a player colour. VERA20K does not support this setting yet.
+In Phobos, `[General] SkirmishUnlimitedColors=yes` lets the spawner use additional
+`[Colors]` entries for player colours. VERA20K does not support this setting yet.
 
 ```ini
 [General]

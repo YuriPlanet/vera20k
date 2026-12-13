@@ -20,7 +20,7 @@ lang: zh-CN
 1. 如果 `[General]` 中设置了 `Phobos=yes`，则开启 Phobos。设置为 `Phobos=no` 则关闭。
 2. 如果没有设置这一项，VERA20K 会在规则、美术配置、游戏模式或地图中查找已支持的 Phobos 专用配置项或取值。例如，`Locomotor=Drive` 使用了 Phobos 的别名，会开启 Phobos。Ares 也会读取 `AllowParallelAIQueues`，所以单独设置这一项不会开启 Phobos。
 
-日志会记录决定开关状态的设置或配置项，例如 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。使用原版数据和默认设置时，Phobos 保持关闭。
+日志中可能会出现 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。使用原版数据和默认设置时，Phobos 保持关闭。
 
 存档和回放会保留处理后的规则。联机时，各方通过 `settings.phobos` 和约定的 INI 保持设置一致，详见[联机说明](Networking.md)。Phobos 可以独立使用，也可以和 [Ares](ares.md)、[NPatch](npatch.md#cross-extension-compatibility) 一起使用。
 
@@ -65,7 +65,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
 - [信标放置](phobos-beacon-placement.md)
 - [自定义水面尾迹](phobos-custom-wake.md)
-- [飞机攻击散布](phobos-firing-force-scatter.md)
+- [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
 - [移动时保留目标](phobos-keep-target-on-move.md)
@@ -151,7 +151,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Sidebar positions](phobos-sidebar-gdi.md)（每侧 GDI/NOD 侧边栏坐标）
-- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md)（生成器颜色索引可寻址任何`[Colors]`条目）
+- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md)（使用 `[Colors]` 中的更多玩家颜色）
 - [Selection flash](phobos-selection-flash.md)（`[AudioVisual] SelectionFlashDuration`在`[Phobos] ShowFlashOnSelecting`后面）
 
 ## 原始项目和作者

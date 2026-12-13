@@ -66,7 +66,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Per-aircraft CurleyShuffle](phobos-aircraft-curley-shuffle.md) (an AircraftType's nullable `CurleyShuffle` overrides the global attack-pass shuffle)
 - [Beacon placement](phobos-beacon-placement.md)
 - [Custom water wakes](phobos-custom-wake.md)
-- [Aircraft attack scatter](phobos-firing-force-scatter.md)
+- [Ground units scattering under air attack](phobos-firing-force-scatter.md)
 - [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
 - [Keeping targets while moving](phobos-keep-target-on-move.md)
@@ -151,7 +151,7 @@ These pages describe Phobos features that the VERA20K runtime switch cannot enab
 
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Sidebar positions](phobos-sidebar-gdi.md) (per-side GDI/NOD sidebar coordinates)
-- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (spawner colour indices address any `[Colors]` entry)
+- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (additional `[Colors]` entries as player colours)
 - [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` behind `[Phobos] ShowFlashOnSelecting`)
 
 ## Original project and authors

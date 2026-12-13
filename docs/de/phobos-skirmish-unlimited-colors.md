@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-In Phobos kann der Spawner mit `[General] SkirmishUnlimitedColors=yes` jeden Eintrag aus `[Colors]` als Spielerfarbe wählen. VERA20K unterstützt diese Einstellung noch nicht.
+In Phobos kann der Spawner mit `[General] SkirmishUnlimitedColors=yes` weitere Einträge aus `[Colors]` als Spielerfarben wählen. VERA20K unterstützt diese Einstellung noch nicht.
 
 ```ini
 [General]
