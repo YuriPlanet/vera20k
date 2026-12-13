@@ -1728,24 +1728,29 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
 
                     if !queued {
                         cost = apply_search_marker_cost(cost, marker_overlay, (nx, ny));
-                        // The original files disperse as they enter a bridge.
-                        // A retry can then mistake a short queue for a closed
-                        // road and send the tail all the way to another span.
-                        // Charge up to a marked traffic jam for a moving peer.
+                        // A short queue can cost less than driving to the
+                        // other end of a wall. Keep the penalty high enough
+                        // to prefer a side lane when there is room.
                         if WIDEN
-                            && has_bridges
                             && cost_class == 2
                             && urgency == 2
                             && !start_on_bridge
                             && !on_bridge
                             && !neighbor_use_bridge
-                            && *approaching_bridge.get_or_insert_with(|| {
-                                foot_entry.corridor_driver()
-                                    && Passage::bridge_ahead(grid, start, goal, passage::RADIUS)
-                            })
-                            && nearby_slot()
                         {
-                            cost = cost.min(CODE2_MULT_JAM * SEARCH_MARKER_COST_MULTIPLIER);
+                            if corridor::moving_column(foot_entry, start, goal, (nx, ny)) {
+                                cost = cost.min(2 * CODE2_MULT_JAM);
+                            } else if has_bridges
+                                && *approaching_bridge.get_or_insert_with(|| {
+                                    foot_entry.corridor_driver()
+                                        && Passage::bridge_ahead(grid, start, goal, passage::RADIUS)
+                                })
+                                && nearby_slot()
+                            {
+                                // The original files disperse near a ramp.
+                                // A single vehicle can still be in the queue.
+                                cost = cost.min(CODE2_MULT_JAM * SEARCH_MARKER_COST_MULTIPLIER);
+                            }
                         }
                     }
                     let mut edge = compass_edge_cost(cost, dir_index);

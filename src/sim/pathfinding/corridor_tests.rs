@@ -551,6 +551,58 @@ fn an_urgent_retry_only_counts_on_a_distant_driver_clearing_a_different_slot() {
 }
 
 #[test]
+fn an_urgent_retry_prices_a_moving_column_below_a_long_detour() {
+    struct Line {
+        ahead: (u16, u16),
+        other: Option<(u16, u16)>,
+        closed: bool,
+    }
+
+    impl SearchFootEntry for Line {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            match (layer, pos) {
+                (MovementLayer::Ground, (4, 18)) => Some(self.ahead),
+                (MovementLayer::Ground, (3, 17)) => self.other,
+                _ => None,
+            }
+        }
+
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((4, 18)) if !self.closed => 2,
+                SearchEntryCandidate::CopiedCoord((4, 1..=35)) => 7,
+                _ => 0,
+            })
+        }
+    }
+
+    let grid = PathGrid::new(32, 37);
+    let goal = (25, 18);
+    let through = |ahead, other, closed| {
+        let line = Line {
+            ahead,
+            other,
+            closed,
+        };
+        let path = search(&grid, (3, 18), goal, &line).unwrap();
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path.iter().any(|p| (p.rx, p.ry) == (4, 18))
+    };
+    let adjacent = Some((25, 17));
+    assert!(through((25, 19), adjacent, false));
+    assert!(!through((25, 19), None, false));
+    assert!(!through((25, 19), Some((3, 17)), false));
+    assert!(!through((1, 18), adjacent, false));
+    assert!(!through((4, 18), adjacent, false));
+    assert!(!through(goal, adjacent, false));
+    assert!(!through((25, 19), adjacent, true));
+}
+
+#[test]
 fn a_moving_bridge_queue_can_beat_a_long_retreat_on_an_urgent_retry() {
     struct Ramp {
         slot: (u16, u16),

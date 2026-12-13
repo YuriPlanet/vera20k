@@ -2056,6 +2056,24 @@ fn step_track_same_cell(
     first_dir: Option<u8>,
     allow_cross_cell: bool,
 ) -> Option<SameCellTrackStep> {
+    let budget = if family == TrackFamily::Drive
+        && view.rules.general.astar_corridor
+        && !status.on_bridge()
+        && let Some(batch) = view.path_batch
+    {
+        batch.column_budget(
+            entity,
+            &progress,
+            head,
+            first_dir,
+            budget,
+            view.entities,
+            view.occupancy,
+            super::SpeedRules::new(view.rules, view.interner, view.houses),
+        )
+    } else {
+        budget
+    };
     let mut call = TrackProcess::begin(family, &progress, budget, false);
     let chain_allowed =
         first_dir
@@ -2179,7 +2197,13 @@ fn step_track_same_cell(
             }
             unmark_handoff = Some(super::ground_pose::position_world_coord(&pos));
         }
-        if chain_allowed && call.is_at_chain_cursor(&progress) {
+        // The ordered pass owns the live cell checks at both forks.
+        if chain_allowed
+            && (call.is_at_chain_cursor(&progress)
+                || (family == TrackFamily::Drive
+                    && view.rules.general.astar_corridor
+                    && super::track_host::at_merge_fork(sample.raw_index, sample.cursor)))
+        {
             return None;
         }
         call.finish_surviving_point(&mut progress);

@@ -35,6 +35,47 @@ pub(super) fn distance(a: (u16, u16), b: (u16, u16)) -> u16 {
     a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
 }
 
+/// A retry at a busy opening should distinguish a moving column from a
+/// single obstruction. Require a leader advancing toward a different slot
+/// near ours and a second vehicle with a nearby destination. The live
+/// occupancy check still decides when the next step can start.
+pub(super) fn moving_column<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+    at: Point,
+) -> bool {
+    if !entry.corridor_driver() {
+        return false;
+    }
+    let peer = |cell| {
+        entry
+            .corridor_peer(cell, MovementLayer::Ground)
+            .filter(|&dest| {
+                dest != cell && dest != goal && distance(dest, goal) <= POSITIONING_RADIUS
+            })
+    };
+    let Some(target) = peer(at) else {
+        return false;
+    };
+    let (dx, dy) = delta(start, goal);
+    let (u, v) = delta(at, target);
+    if i64::from(dx) * i64::from(u) + i64::from(dy) * i64::from(v) <= 0 {
+        return false;
+    }
+    crate::util::direction::DIRECTION_DELTAS
+        .iter()
+        .any(|&(a, b)| {
+            let (Some(x), Some(y)) = (
+                at.0.checked_add_signed(a as i16),
+                at.1.checked_add_signed(b as i16),
+            ) else {
+                return false;
+            };
+            (x, y) != start && peer((x, y)).is_some()
+        })
+}
+
 /// Keep the straight portion of a shortest eight-way route available
 /// until the remaining horizontal and vertical distances are equal.
 /// A zone boundary by itself need not make a driver turn early.

@@ -54,6 +54,10 @@ use std::sync::Arc;
 #[path = "track_merge.rs"]
 mod track_merge;
 
+pub(super) fn at_merge_fork(raw: u8, cursor: i32) -> bool {
+    track_merge::at_fork(raw, cursor)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TrackWorldEvent {
     MarkRemove,
