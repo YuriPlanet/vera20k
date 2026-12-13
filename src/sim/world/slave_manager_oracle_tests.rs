@@ -927,6 +927,15 @@ fn full_infantry_harvesters_have_one_load_from_reinforcement_through_deposit() {
 
 #[test]
 fn legacy_overflow_survives_resave_and_is_paid_on_the_first_return() {
+    legacy_overflow_return(false);
+}
+
+#[test]
+fn legacy_overflow_counts_towards_a_larger_hold_before_and_after_resaving() {
+    legacy_overflow_return(true);
+}
+
+fn legacy_overflow_return(expand: bool) {
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
     use crate::sim::world::{SnapshotProcessState, retain_process_state_for_load};
@@ -934,8 +943,17 @@ fn legacy_overflow_survives_resave_and_is_paid_on_the_first_return() {
     let (row, _) = rows(corpus(), "slave_harvest")
         .find(|(_, name)| name == "h_cut_ore")
         .unwrap();
-    let mut s = row_scene_edited(&row["input"], |text, _| {
+    let mut s = row_scene_edited(&row["input"], |text, art| {
         *text = text.replace("[SLAV]\n", "[SLAV]\nHarvester=yes\nPipScale=Tiberium\n");
+        if expand {
+            *text = text.replace("0=SLAV\n", "0=SLAV\n1=BIGSLAV\n");
+            text.push_str(
+                "[BIGSLAV]\nStrength=125\nStorage=5\nHarvestRate=150\nSpeed=4\nSlaved=yes\n\
+                 Harvester=yes\nPipScale=Tiberium\nMovementZone=Infantry\n\
+                 Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
+            );
+            art.merge(&IniFile::from_str("[BIGSLAV]\nSequence=SlavSequence\n"));
+        }
     });
     let id = s.slaves[&0];
     let ore = CargoBale {
@@ -955,8 +973,13 @@ fn legacy_overflow_survives_resave_and_is_paid_on_the_first_return() {
         .seldom
         .slave
         .add_bales(ore, 1);
-    for _ in 0..2 {
-        let bytes = GameSnapshot::save(sim, 0, 0, "legacy ore", 0);
+    let mut first_visit = None;
+    for pass in 0..2 {
+        let bytes = GameSnapshot::save(&s.scene.sim, 0, 0, "legacy ore", 0);
+        if expand && pass == 1 {
+            first_visit = Some(dig(&mut s, id));
+        }
+        let sim = &mut s.scene.sim;
         let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
         retain_process_state_for_load(
             &mut loaded.substrate.raw_cell_occupation,
@@ -972,10 +995,28 @@ fn legacy_overflow_survives_resave_and_is_paid_on_the_first_return() {
         loaded.restore_after_snapshot_load().unwrap();
         loaded.resolve_type_handles(&s.scene.rules);
         *sim = loaded;
-        assert_eq!(sim.substrate.miners.get(id).unwrap().cargo(), [ore; 4]);
-        assert_eq!(sim.entities().get(id).unwrap().seldom.slave.cargo(), [ore]);
+        if pass == 0 || !expand {
+            assert_eq!(sim.substrate.miners.get(id).unwrap().cargo(), [ore; 4]);
+            assert_eq!(sim.entities().get(id).unwrap().seldom.slave.cargo(), [ore]);
+        }
+        if expand && pass == 0 {
+            let target = crate::rules::superweapon_type::DeliveryType {
+                category: crate::rules::object_type::ObjectCategory::Infantry,
+                id: "BIGSLAV".to_owned(),
+            };
+            assert!(sim.convert_techno_type(
+                id,
+                &target,
+                &s.scene.rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            ));
+        }
     }
-    assert_eq!(dig(&mut s, id), (1, true), "guard on the next visit");
+    let after_reload = dig(&mut s, id);
+    if let Some(before_reload) = first_visit {
+        assert_eq!(before_reload, after_reload, "resaving changed harvest");
+    }
+    assert_eq!(after_reload, (1, true), "guard on the next visit");
     let sim = &mut s.scene.sim;
     sim.ore_growth_config = crate::sim::ore_growth::OreGrowthConfig::disabled();
     let mut returning = false;

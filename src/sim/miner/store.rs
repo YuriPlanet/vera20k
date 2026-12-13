@@ -54,6 +54,33 @@ impl crate::sim::world::Simulation {
     }
 }
 
+impl Miner {
+    /// A larger hold immediately admits old surplus, just as loading a save does.
+    pub(crate) fn adopt_storage(
+        &mut self,
+        entities: &mut crate::sim::entity_store::EntityStore,
+        id: u64,
+    ) {
+        let Some(entity) =
+            entities.get_mut_if(id, |entity| !entity.seldom.slave.cargo().is_empty())
+        else {
+            return;
+        };
+        let link = &mut entity.seldom.slave;
+        if self.cargo.is_empty() {
+            // A type gaining a miner keeps its whole load, even if its new
+            // capacity is smaller. This also covers a save with one load.
+            self.cargo = link.take_cargo();
+        } else {
+            // Old saves could contain a full reinforcement plus extra cuts.
+            // Combining those into an overfull load would never satisfy the
+            // exact return condition. Keep any excess for the next deposit.
+            let room = usize::from(self.capacity_bales()).saturating_sub(self.cargo.len());
+            link.move_bales_to(&mut self.cargo, room);
+        }
+    }
+}
+
 impl ObjectSubstrate {
     /// The harvester record for `id`.
     #[cfg(test)]
@@ -85,27 +112,6 @@ impl ObjectSubstrate {
         self.miners.replace_records(records);
     }
 
-    pub(crate) fn adopt_storage(&mut self, id: u64, miner: &mut Miner) {
-        let Some(entity) = self
-            .entities
-            .get_mut_if(id, |entity| !entity.seldom.slave.cargo().is_empty())
-        else {
-            return;
-        };
-        let link = &mut entity.seldom.slave;
-        if miner.cargo.is_empty() {
-            // A type gaining a miner keeps its whole load, even if its new
-            // capacity is smaller. This also covers a save with one load.
-            miner.cargo = link.take_cargo();
-        } else {
-            // Old saves could contain a full reinforcement plus extra cuts.
-            // Combining those into an overfull load would never satisfy the
-            // exact return condition. Keep any excess for the next deposit.
-            let room = usize::from(miner.capacity_bales()).saturating_sub(miner.cargo.len());
-            link.move_bales_to(&mut miner.cargo, room);
-        }
-    }
-
     /// Take one load, including any surplus already mined in an old save.
     pub(crate) fn take_storage_bales(&mut self, id: u64) -> Option<Vec<super::CargoBale>> {
         let carried = self.entities.get_mut(id)?.seldom.slave.take_cargo();
@@ -133,7 +139,7 @@ impl ObjectSubstrate {
         if !self.miners.records.contains_key(&id) {
             let Some(kind) = kind else { return };
             let mut miner = Miner::new(kind, &MinerConfig::default(), object.storage.max(0) as u16);
-            self.adopt_storage(id, &mut miner);
+            miner.adopt_storage(&mut self.entities, id);
             self.install_miner_record(id, miner);
             return;
         }
@@ -141,6 +147,7 @@ impl ObjectSubstrate {
             return;
         };
         miner.rebind_type(kind, object);
+        miner.adopt_storage(&mut self.entities, id);
         self.entities.wake(id);
     }
 
