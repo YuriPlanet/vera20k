@@ -613,6 +613,48 @@ fn phobos_laser_position_update_tracks_firer_and_target() {
     assert!(!update.clear_shooter);
 }
 
+fn tracked_unit_beam(sim: &mut Simulation, rules: &RuleSet) -> LaserBirth {
+    *laser::create(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        rules,
+        1,
+        crate::sim::projectile::ProjectileTarget::Entity(2),
+        0,
+        rules.weapon("LaserProbe").unwrap(),
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn phobos_tracking_preserves_the_birth_point_when_the_local_sum_wraps() {
+    // The local height is exactly representable. Doubling it for tracking
+    // and adding the unit's elevation crosses the signed coordinate limit.
+    let height = 1_073_741_760;
+    let rules = fixture_rules(&json!({
+        "phobos": true,
+        "laser_position_update": "all",
+        "unit_flh": [0, 0, height],
+    }));
+    let mut sim = Simulation::new();
+    place(&mut sim, 1, "UNIT", EntityCategory::Unit, [3200, 3200, 256]);
+    place(&mut sim, 2, "TARGET", EntityCategory::Unit, [640, 640, 0]);
+    let birth = tracked_unit_beam(&mut sim, &rules);
+    let follow = birth.follow.unwrap();
+    assert_eq!(follow.local_flh.height, height);
+    assert_eq!(birth.from.z, height + 256);
+    assert_eq!(
+        sim.laser_tracking_update(&rules, &follow).from,
+        Some(birth.from)
+    );
+}
+
 #[test]
 fn phobos_tracking_rotates_the_frozen_local_offset_after_a_shot() {
     use crate::rules::flh::Flh;
@@ -636,22 +678,7 @@ fn phobos_tracking_rotates_the_frozen_local_offset_after_a_shot() {
                 .weapon_burst
                 .complete_shot(2);
         }
-        let birth = *laser::create(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.lifecycle_outputs,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.map.shared_cell_dummy,
-            &rules,
-            1,
-            crate::sim::projectile::ProjectileTarget::Entity(2),
-            0,
-            rules.weapon("LaserProbe").unwrap(),
-            None,
-        )
-        .unwrap();
+        let birth = tracked_unit_beam(&mut sim, &rules);
         let follow = birth.follow.unwrap();
         assert_eq!(follow.local_flh, Flh::from([0, 32, 0]));
         assert_eq!(follow.frozen_burst_index, burst);

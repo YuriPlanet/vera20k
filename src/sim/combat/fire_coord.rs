@@ -606,9 +606,9 @@ pub fn fire_coordinate(
 
     FireCoordinate {
         coord: ProjectileCoord::new(
-            (source_x + flh_delta.0).wrapping_add(voxel_x),
-            (source_y + flh_delta.1).wrapping_add(voxel_y),
-            source_z + flh_delta.2,
+            source_x.wrapping_add(flh_delta.0).wrapping_add(voxel_x),
+            source_y.wrapping_add(flh_delta.1).wrapping_add(voxel_y),
+            source_z.wrapping_add(flh_delta.2),
         ),
         source_z,
         aim_facing16,
@@ -1253,7 +1253,11 @@ fn open_topped_port_coordinate(
     .facings
     .aim;
     Some(FireCoordinate {
-        coord: ProjectileCoord::new(base.x + delta.0, base.y + delta.1, base.z + delta.2),
+        coord: ProjectileCoord::new(
+            base.x.wrapping_add(delta.0),
+            base.y.wrapping_add(delta.1),
+            base.z.wrapping_add(delta.2),
+        ),
         source_z: base.z,
         aim_facing16: rider_aim,
         offset_y: delta.1,
