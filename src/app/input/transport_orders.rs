@@ -14,16 +14,23 @@ use crate::sim::world::ControlProjection;
 
 /// A campaign can assign the player several houses through PlayerControl.
 /// A civilian building takes its first occupant's house when garrisoned.
+pub(super) fn controlled_garrison(
+    control: &ControlProjection<'_>,
+    entity: &GameEntity,
+) -> bool {
+    entity.category() == EntityCategory::Structure
+        && !entity.passenger_role().occupants().is_empty()
+        && control.can_order(entity.owner())
+}
+
+/// Preserve owner-based orders for transports and absorber cargo. Only an
+/// actual garrison can additionally be emptied through campaign control.
 pub(super) fn can_order_self(
     control: &ControlProjection<'_>,
     entity: &GameEntity,
     player: InternedId,
 ) -> bool {
-    if entity.category() == EntityCategory::Structure {
-        control.can_order(entity.owner())
-    } else {
-        control.can_order_from(entity.owner(), player)
-    }
+    control.can_order_from(entity.owner(), player) || controlled_garrison(control, entity)
 }
 
 /// Resolve self-click/cursor unload and the aircraft deploy key.

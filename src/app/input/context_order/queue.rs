@@ -859,7 +859,9 @@ fn queue_context_order(
             // can consume the click as an attack on itself.
             HoverTargetKind::EnemyStructure => {
                 current_objects.as_ref() != [target.stable_id]
-                    || !super::projected_actor_can_order(sim, &control, target.stable_id)
+                    || !sim.entities().get(target.stable_id).is_some_and(|entity| {
+                        super::super::transport_orders::controlled_garrison(&control, entity)
+                    })
             }
             _ => false,
         });
