@@ -2232,8 +2232,11 @@ pub fn spawn_pointer_world_point(
     Some(screen_point_to_world(input, x, y))
 }
 
-/// Whether the frame-pixel point lies inside the battlefield's rectangle.
-fn viewport_contains((left, top, width, height): (u32, u32, u32, u32), (x, y): (f32, f32)) -> bool {
+/// Whether a point lies inside a viewport in the same coordinate space.
+pub fn viewport_contains(
+    (left, top, width, height): (u32, u32, u32, u32),
+    (x, y): (f32, f32),
+) -> bool {
     let (x, y) = (x - left as f32, y - top as f32);
     x >= 0.0 && y >= 0.0 && x < width as f32 && y < height as f32
 }

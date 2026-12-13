@@ -615,3 +615,32 @@ fn interrupted_box_and_cancelled_contacts_leave_no_button_or_scroll() {
     assert_eq!(t.event(830, 1, Cancelled, 300., WORLD), Action::None);
     assert!(!t.touch.active() && !t.touch.aiming() && t.touch.scroll().is_none());
 }
+
+#[test]
+fn touches_on_black_bars_do_not_click_the_nearest_map_cell_or_control() {
+    let mut t = Trace::new();
+    assert_eq!(t.event(0, 1, Started, 0., Hit::Outside), Action::None);
+    assert_eq!(t.event(10, 2, Started, 400., WORLD), Action::None);
+    assert_eq!(t.event(40, 2, Ended, 400., WORLD), Action::None);
+    assert_eq!(t.event(50, 1, Ended, 0., Hit::Outside), Action::None);
+    t.event(100, 1, Started, 400., WORLD);
+    t.event(110, 2, Started, 0., Hit::Outside);
+    assert_eq!(t.event(150, 1, Ended, 400., WORLD), Action::None);
+    assert_eq!(t.event(160, 2, Ended, 0., Hit::Outside), Action::None);
+    t.event(240, 1, Started, 2., WORLD);
+    assert_eq!(t.event(280, 1, Ended, 0., Hit::Outside), Action::None);
+}
+
+#[test]
+fn a_paused_classic_drag_drops_the_synthetic_button_with_its_capture() {
+    let mut t = Trace::new();
+    t.event(0, 1, Started, 100., WORLD);
+    t.event(20, 1, Moved, 200., WORLD);
+    let mut input = MatchInputState::new(Default::default());
+    input.touch_mapper_mut().classic = t.touch;
+    assert!(input.tactical_mouse_mut().begin_left_press());
+    assert!(cancel_if_blocked(&mut input, false));
+    assert!(!input.tactical_mouse().left_held());
+    assert!(!input.tactical_mouse().is_captured());
+    assert!(!input.touch_mapper().classic.active());
+}

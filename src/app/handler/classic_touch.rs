@@ -1,13 +1,16 @@
-//! Android opt-in mapping for a match using the original sidebar. Resolve
-//! the two fingers independently through the live chrome, then reuse normal
-//! input dispatch for selection, production and orders.
+//! Android gestures for the classic sidebar. Translate through the live
+//! match geometry. The window handler owns delivery of the resulting events.
+
 use super::{
-    ActiveEventLoop, App, AppState, ApplicationHandler, ElementState, GameScreen, Instant,
-    MouseButton, WindowEvent, WindowId,
+    ElementState, GameScreen, Instant, MatchState, MouseButton, PlatformState, RendererState,
+    RetailOptionsProfile, WindowEvent,
 };
 use crate::app::input::{
     camera, chrome_input, dispatch, messages, sidebar_eva,
-    touch::classic::{Action, Context, Hit, cancel_if_blocked},
+    touch::{
+        TouchSynthetics,
+        classic::{Action, Context, Hit, cancel_if_blocked},
+    },
 };
 use crate::app::presentation::sidebar_render::current_sidebar_view;
 use winit::dpi::PhysicalPosition;
@@ -15,125 +18,286 @@ use winit::event::{Touch, TouchPhase};
 
 type Point = PhysicalPosition<f64>;
 
-/// Check on redraw as well as touch. A remote pause can take the map
-/// away while both fingers are resting and the camera is still moving.
-pub(super) fn route(state: &mut AppState, interactive: bool) -> bool {
-    let enabled = interactive
-        && *state.frontend.chrome.screen() == GameScreen::InGame
-        && state.persistence.pending_load.is_none()
-        && state.settings.classic_touch()
-        && !crate::touch_hud::active()
-        && !state.match_state.menus.is_open()
-        && !state.match_state.paused()
-        && !state.match_state.is_input_locked()
-        && state.match_state.input.touch_mapper().tracked_count() == 0;
-    if cancel_if_blocked(&mut state.match_state.input, enabled) {
-        chrome_input::cancel(&mut state.match_state.match_presentation);
+/// Recheck on redraw too. A remote pause can interrupt a stationary hold.
+pub(super) fn route(game: &mut MatchState, battlefield: bool) -> bool {
+    let enabled = battlefield
+        && !game.menus.is_open()
+        && !game.paused()
+        && !game.is_input_locked()
+        && !game.cheat_panel().is_open()
+        && !crate::app::input::layout_edit::active(&game.match_presentation)
+        && game.input.touch_mapper().tracked_count() == 0;
+    if cancel_if_blocked(&mut game.input, enabled) {
+        chrome_input::cancel(&mut game.match_presentation);
     }
     enabled
 }
 
-/// Window pixels, inclusive. Do not clamp a sidebar or letterbox touch
-/// into a battlefield hit, even with a custom sidebar width or UI scale.
-fn field_bounds(state: &AppState) -> [f64; 4] {
-    let screen = state.frontend.chrome.screen();
-    let (x, y, w, h) = camera::tactical_viewport_px(
-        &state.platform,
-        &state.renderer,
-        screen,
-        state.match_state.match_presentation.sidebar_layout_spec(),
-        &state.settings,
-    );
-    let (left, top, scale) = state
-        .renderer
-        .tactical_zoom(screen)
-        .map_or((0.0, 0.0, 1.0), |z| {
-            (z.origin.0 as f64, z.origin.1 as f64, f64::from(z.scale()))
-        });
-    [
-        left + f64::from(x) * scale,
-        top + f64::from(y) * scale,
-        left + f64::from(x + w) * scale - 1.0,
-        top + f64::from(y + h) * scale - 1.0,
-    ]
+pub(super) struct Surface<'a> {
+    pub platform: &'a PlatformState,
+    pub renderer: &'a RendererState,
+    pub settings: &'a RetailOptionsProfile,
 }
 
-fn hit(state: &AppState, p: Point) -> Hit {
-    let screen = state.frontend.chrome.screen();
-    let presentation = &state.match_state.match_presentation;
-    let window = (p.x as f32, p.y as f32);
-    let (x, y) = state
-        .renderer
-        .tactical_zoom(screen)
-        .map_or(window, |z| z.window_to_source(window.0, window.1));
-    let (x, y) = (x as i32, y as i32);
-    if let Some((gui, nodes)) = chrome_input::chrome(presentation)
-        && let Some(node) = gui.chrome_hit(x, y)
-    {
-        if node == nodes.minimap {
-            return Hit::Minimap;
-        }
-        if let Some(slot) = nodes.cameos.iter().position(|&id| id == node)
-            && let Some(item) =
-                current_sidebar_view(presentation).and_then(|view| view.items.get(slot))
+/// A ready icon must be pressed through the regular sidebar before the
+/// map can receive its preview. Re-enter with that pending placement only
+/// after the window handler has delivered the first batch.
+pub(super) enum Delivery {
+    Chat,
+    Mouse {
+        events: TouchSynthetics,
+        fire: bool,
+        placement: Option<(Point, bool)>,
+    },
+}
+
+impl Surface<'_> {
+    /// Window pixels, inclusive. Keep projected previews inside the field.
+    fn field_bounds(&self, game: &MatchState) -> [f64; 4] {
+        let (x, y, w, h) = camera::tactical_viewport_px(
+            self.platform,
+            self.renderer,
+            &GameScreen::InGame,
+            game.match_presentation.sidebar_layout_spec(),
+            self.settings,
+        );
+        let (left, top, scale) = self
+            .renderer
+            .tactical_zoom(&GameScreen::InGame)
+            .map_or((0.0, 0.0, 1.0), |z| {
+                (z.origin.0 as f64, z.origin.1 as f64, f64::from(z.scale()))
+            });
+        [
+            left + f64::from(x) * scale,
+            top + f64::from(y) * scale,
+            left + f64::from(x + w) * scale - 1.0,
+            top + f64::from(y + h) * scale - 1.0,
+        ]
+    }
+
+    fn hit(&self, game: &MatchState, p: Point) -> Hit {
+        let presentation = &game.match_presentation;
+        let window = (p.x as f32, p.y as f32);
+        let (x, y) = if let Some(z) = self.renderer.tactical_zoom(&GameScreen::InGame) {
+            // window_to_source clamps the black bars onto the outermost
+            // control or map cell. Reject them before that conversion.
+            let (w, h) = z.frame_size();
+            if !camera::viewport_contains((z.origin.0, z.origin.1, w, h), window) {
+                return Hit::Outside;
+            }
+            z.window_to_source(window.0, window.1)
+        } else {
+            window
+        };
+        let (x, y) = (x as i32, y as i32);
+        if let Some((gui, nodes)) = chrome_input::chrome(presentation)
+            && let Some(node) = gui.chrome_hit(x, y)
         {
-            return Hit::Cameo {
-                slot,
-                ready_building: !item.is_superweapon
-                    && item.is_ready
-                    && sidebar_eva::is_structure_strip(item.queue_category),
-            };
+            if node == nodes.minimap {
+                return Hit::Minimap;
+            }
+            if let Some(slot) = nodes.cameos.iter().position(|&id| id == node)
+                && let Some(item) =
+                    current_sidebar_view(presentation).and_then(|view| view.items.get(slot))
+            {
+                return Hit::Cameo {
+                    slot,
+                    ready_building: !item.is_superweapon
+                        && item.is_ready
+                        && sidebar_eva::is_structure_strip(item.queue_category),
+                };
+            }
+        }
+        let [left, top, right, bottom] = self.field_bounds(game);
+        if (left..=right).contains(&p.x)
+            && (top..=bottom).contains(&p.y)
+            && !chrome_input::control_at(presentation, x, y)
+        {
+            Hit::Battlefield
+        } else {
+            Hit::Control
         }
     }
-    let [left, top, right, bottom] = field_bounds(state);
-    if (left..=right).contains(&p.x)
-        && (top..=bottom).contains(&p.y)
-        && !chrome_input::control_at(presentation, x, y)
-    {
-        Hit::Battlefield
-    } else {
-        Hit::Control
-    }
-}
 
-/// Only the projected position can be sent to the tactical mouse. In
-/// particular, don't accidentally click a button floating over the map.
-fn map_target(state: &mut AppState, raw: Point, now: Instant) -> Option<Point> {
-    let bounds = field_bounds(state);
-    let p = state
-        .match_state
-        .input
-        .touch_mapper_mut()
-        .classic
-        .target_point(
+    /// Check the projected position too, in case a floating control covers it.
+    fn map_target(&self, game: &mut MatchState, raw: Point, now: Instant) -> Option<Point> {
+        let bounds = self.field_bounds(game);
+        let p = game.input.touch_mapper_mut().classic.target_point(
             raw,
-            state.settings.placement_offset(),
-            state.platform.window.scale_factor().max(1.0),
+            self.settings.placement_offset(),
+            self.platform.window.scale_factor().max(1.0),
             bounds,
             now,
         );
-    (hit(state, p) == Hit::Battlefield).then_some(p)
-}
-
-pub(super) fn poll_aim(state: &mut AppState) -> Option<WindowEvent> {
-    let now = Instant::now();
-    let (device_id, raw) = state
-        .match_state
-        .input
-        .touch_mapper_mut()
-        .classic
-        .poll(now)?;
-    if hit(state, raw) != Hit::Battlefield {
-        return None;
+        (self.hit(game, p) == Hit::Battlefield).then_some(p)
     }
-    Some(WindowEvent::CursorMoved {
-        device_id,
-        position: map_target(state, raw, now)?,
-    })
+
+    pub(super) fn poll_aim(&self, game: &mut MatchState) -> Option<WindowEvent> {
+        let now = Instant::now();
+        let (device_id, raw) = game.input.touch_mapper_mut().classic.poll(now)?;
+        if self.hit(game, raw) != Hit::Battlefield {
+            return None;
+        }
+        Some(WindowEvent::CursorMoved {
+            device_id,
+            position: self.map_target(game, raw, now)?,
+        })
+    }
+
+    fn step(&self, game: &mut MatchState, touch: &Touch, now: Instant) -> Action {
+        let target = self.hit(game, touch.location);
+        // Only a fresh press can use the chat shortcut. The lane also
+        // covers empty rows where ordinary map actions must still work.
+        let message_lane = touch.phase == TouchPhase::Started
+            && target == Hit::Battlefield
+            && !game.input.touch_mapper().classic.active()
+            && messages::lane_contains_window_px(
+                self.renderer,
+                &GameScreen::InGame,
+                &game.messages,
+                touch.location.x as i32,
+                touch.location.y as i32,
+            );
+        if message_lane && game.messages.editing() {
+            return Action::Chat;
+        }
+        let ctx = Context {
+            hit: target,
+            message_lane,
+            placing: game.input.armed_building_type().is_some(),
+            can_fire: target == Hit::Battlefield
+                && matches!(touch.phase, TouchPhase::Started | TouchPhase::Ended)
+                && can_fire(game),
+            zoom: self.settings.pinch_zoom(),
+            density: self.platform.window.scale_factor().max(1.0),
+        };
+        game.input.set_cursor_from_touch(true);
+        self.platform.window.request_redraw();
+        game.input.touch_mapper_mut().classic.step(touch, now, ctx)
+    }
+
+    pub(super) fn translate(
+        &self,
+        game: &mut MatchState,
+        touch: &Touch,
+        now: Instant,
+        placement: Option<(Point, bool)>,
+    ) -> Delivery {
+        let action = match placement {
+            Some((point, release)) => Action::Place {
+                icon: None,
+                point,
+                release,
+            },
+            None => self.step(game, touch, now),
+        };
+        let mut placement = None;
+        let cursor = |position| {
+            Some(WindowEvent::CursorMoved {
+                device_id: touch.device_id,
+                position,
+            })
+        };
+        let left = |state| {
+            Some(WindowEvent::MouseInput {
+                device_id: touch.device_id,
+                button: MouseButton::Left,
+                state,
+            })
+        };
+        let events = match action {
+            Action::Cursor(p) => [cursor(p), None, None],
+            Action::Click(p) => click(touch, p, MouseButton::Left),
+            Action::Right(p) => click(touch, p, MouseButton::Right),
+            Action::BeginDrag(origin, at) => {
+                [cursor(origin), left(ElementState::Pressed), cursor(at)]
+            }
+            Action::EndDrag(at) => [cursor(at), left(ElementState::Released), None],
+            Action::Place {
+                icon: Some(icon),
+                point,
+                release,
+            } => {
+                if matches!(
+                    self.hit(game, icon),
+                    Hit::Cameo {
+                        ready_building: true,
+                        ..
+                    }
+                ) {
+                    placement = Some((point, release));
+                    click(touch, icon, MouseButton::Left)
+                } else {
+                    Default::default()
+                }
+            }
+            Action::Place { .. } if game.input.armed_building_type().is_none() => {
+                Default::default()
+            }
+            Action::Aim { point, release } | Action::Place { point, release, .. } => {
+                match self.map_target(game, point, now) {
+                    Some(p) if release => click(touch, p, MouseButton::Left),
+                    Some(p) => [cursor(p), None, None],
+                    None => Default::default(),
+                }
+            }
+            Action::Camera(pinch) => {
+                let (input, world) = game.camera_mut();
+                camera::apply_touch_pinch(
+                    self.platform,
+                    self.renderer,
+                    &GameScreen::InGame,
+                    input,
+                    world,
+                    self.settings,
+                    false,
+                    pinch,
+                );
+                Default::default()
+            }
+            Action::CancelDrag => {
+                // Keep the remaining contacts for a possible two-finger pan.
+                game.input.cancel_minimap_press();
+                game.input.selection_state_mut().cancel_drag();
+                game.input.formation_line_mut().cancel();
+                game.input.tactical_mouse_mut().reset_on_focus_loss();
+                chrome_input::cancel(&mut game.match_presentation);
+                Default::default()
+            }
+            Action::CancelPlacement => {
+                game.input.cancel_building_placement();
+                Default::default()
+            }
+            Action::Chat => return Delivery::Chat,
+            Action::None => Default::default(),
+        };
+        Delivery::Mouse {
+            events,
+            fire: matches!(action, Action::Aim { release: true, .. }),
+            placement,
+        }
+    }
 }
 
-fn can_fire(state: &AppState) -> bool {
-    let game = &state.match_state;
+fn click(touch: &Touch, point: Point, button: MouseButton) -> TouchSynthetics {
+    let edge = |state| {
+        Some(WindowEvent::MouseInput {
+            device_id: touch.device_id,
+            button,
+            state,
+        })
+    };
+    [
+        Some(WindowEvent::CursorMoved {
+            device_id: touch.device_id,
+            position: point,
+        }),
+        edge(ElementState::Pressed),
+        edge(ElementState::Released),
+    ]
+}
+
+fn can_fire(game: &MatchState) -> bool {
     let gadgets = game.match_presentation.sidebar().gadgets();
     if game.messages.editing()
         || game.input.targeting_mode().is_some()
@@ -161,145 +325,4 @@ fn can_fire(state: &AppState) -> bool {
             rt.simulation
                 .local_techno_controllable_with(&control, id, rules)
         })
-}
-
-pub(super) fn handle(app: &mut App, event_loop: &ActiveEventLoop, id: WindowId, touch: &Touch) {
-    let Some(state) = app.state.as_mut() else {
-        return;
-    };
-    let target = hit(state, touch.location);
-    let density = state.platform.window.scale_factor().max(1.0);
-    // The message lane reserves space for every possible row even when empty.
-    // Only a fresh press can use its chat shortcut. The map remains underneath.
-    let message_lane = touch.phase == TouchPhase::Started
-        && target == Hit::Battlefield
-        && !state.match_state.input.touch_mapper().classic.active()
-        && messages::lane_contains_window_px(
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            &state.match_state.messages,
-            touch.location.x as i32,
-            touch.location.y as i32,
-        );
-    if message_lane
-        && state.match_state.messages.editing()
-        && crate::app::input_driver::chat_send_touch(state)
-    {
-        return;
-    }
-    let ctx = Context {
-        hit: target,
-        message_lane,
-        placing: state.match_state.input.armed_building_type().is_some(),
-        can_fire: target == Hit::Battlefield
-            && matches!(touch.phase, TouchPhase::Started | TouchPhase::Ended)
-            && can_fire(state),
-        zoom: state.settings.pinch_zoom(),
-        density,
-    };
-    let input = &mut state.match_state.input;
-    input.set_cursor_from_touch(true);
-    let now = Instant::now();
-    let action = input.touch_mapper_mut().classic.step(touch, now, ctx);
-    state.platform.window.request_redraw();
-    let cursor = |position| WindowEvent::CursorMoved {
-        device_id: touch.device_id,
-        position,
-    };
-    let button = |button, state| WindowEvent::MouseInput {
-        device_id: touch.device_id,
-        button,
-        state,
-    };
-    let click = |app: &mut App, point, which| {
-        app.window_event(event_loop, id, cursor(point));
-        app.window_event(event_loop, id, button(which, ElementState::Pressed));
-        app.window_event(event_loop, id, button(which, ElementState::Released));
-    };
-    app.dispatching_touch = true;
-    match action {
-        Action::None => {}
-        Action::Cursor(p) => app.window_event(event_loop, id, cursor(p)),
-        Action::Click(p) => click(app, p, MouseButton::Left),
-        Action::Right(p) => click(app, p, MouseButton::Right),
-        Action::Chat => {
-            crate::app::input_driver::chat_open_touch_edit(state);
-        }
-        Action::Aim { point, release } => {
-            if let Some(p) = map_target(state, point, now) {
-                if release {
-                    // Scope Ctrl to the click, including on a refused order.
-                    state.match_state.input.set_touch_force_fire(true);
-                    click(app, p, MouseButton::Left);
-                    if let Some(state) = app.state.as_mut() {
-                        state.match_state.input.set_touch_force_fire(false);
-                    }
-                } else {
-                    app.window_event(event_loop, id, cursor(p));
-                }
-            }
-        }
-        Action::BeginDrag(origin, at) => {
-            app.window_event(event_loop, id, cursor(origin));
-            app.window_event(
-                event_loop,
-                id,
-                button(MouseButton::Left, ElementState::Pressed),
-            );
-            app.window_event(event_loop, id, cursor(at));
-        }
-        Action::EndDrag(at) => {
-            app.window_event(event_loop, id, cursor(at));
-            app.window_event(
-                event_loop,
-                id,
-                button(MouseButton::Left, ElementState::Released),
-            );
-        }
-        Action::CancelDrag => {
-            input.cancel_minimap_press();
-            input.selection_state_mut().cancel_drag();
-            input.formation_line_mut().cancel();
-            input.tactical_mouse_mut().reset_on_focus_loss();
-            chrome_input::cancel(&mut state.match_state.match_presentation);
-        }
-        Action::CancelPlacement => {
-            input.cancel_building_placement();
-        }
-        Action::Place {
-            icon,
-            point,
-            release,
-        } => {
-            // Arm only upon leaving a ready icon for the map, never on the
-            // first contact: a second finger can still mean a queue action.
-            if let Some(icon) = icon {
-                click(app, icon, MouseButton::Left);
-            }
-            if let Some(state) = app.state.as_mut()
-                && state.match_state.input.armed_building_type().is_some()
-                && let Some(p) = map_target(state, point, now)
-            {
-                if release {
-                    click(app, p, MouseButton::Left);
-                } else {
-                    app.window_event(event_loop, id, cursor(p));
-                }
-            }
-        }
-        Action::Camera(pinch) => {
-            let (input, world) = state.match_state.camera_mut();
-            camera::apply_touch_pinch(
-                &state.platform,
-                &state.renderer,
-                &GameScreen::InGame,
-                input,
-                world,
-                &state.settings,
-                false,
-                pinch,
-            );
-        }
-    }
-    app.dispatching_touch = false;
 }

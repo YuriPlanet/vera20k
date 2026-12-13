@@ -38,6 +38,7 @@ pub fn cancel_if_blocked(input: &mut MatchInputState, enabled: bool) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    Outside,
     Battlefield,
     Minimap,
     Cameo { slot: usize, ready_building: bool },
@@ -162,7 +163,7 @@ impl ClassicTouch {
         matches!(self.phase, Phase::Aim)
     }
 
-    pub(super) fn dragging(&self) -> bool {
+    pub(crate) fn dragging(&self) -> bool {
         matches!(self.phase, Phase::Drag)
     }
 
@@ -311,6 +312,15 @@ impl ClassicTouch {
         });
         self.scroll = None;
         self.edge = None;
+        if ctx.hit == Hit::Outside {
+            let dragging = self.dragging();
+            self.phase = Phase::Spent;
+            return if dragging {
+                Action::CancelDrag
+            } else {
+                Action::None
+            };
+        }
         if index == 0 {
             let field = ctx.hit == Hit::Battlefield;
             if field && ctx.placing {
@@ -457,7 +467,10 @@ impl ClassicTouch {
         let moved_b = distance(b.anchor, b.at);
         pair.moved |= moved_a.max(moved_b) > SLOP * d;
         if up {
-            if pair.moved || !pair.can_tap || now.saturating_duration_since(pair.joined) > TAP_TIME
+            if ctx.hit == Hit::Outside
+                || pair.moved
+                || !pair.can_tap
+                || now.saturating_duration_since(pair.joined) > TAP_TIME
             {
                 return Action::None;
             }

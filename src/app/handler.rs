@@ -2958,12 +2958,46 @@ impl ApplicationHandler for App {
         #[cfg(target_os = "android")]
         let route_classic = matches!(event, WindowEvent::Touch(_) | WindowEvent::RedrawRequested)
             && self.state.as_mut().is_some_and(|state| {
-                classic_touch::route(state, !shell_capture_active && !hidden_run_active)
+                let screen = state.frontend.chrome.screen();
+                let battlefield = !shell_capture_active
+                    && !hidden_run_active
+                    && *screen == GameScreen::InGame
+                    && state.persistence.pending_load.is_none()
+                    && state.settings.classic_touch()
+                    && !crate::touch_hud::active()
+                    && !state.movie_player.is_playing()
+                    && crate::app::input::precedence::input_layer(
+                        &state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.chrome.shell_route(),
+                                screen,
+                            ),
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        ),
+                        &state.settings,
+                        &state.saved_games,
+                        &state.exit,
+                    ) == InputLayer::Screen(ScreenPage::Battlefield);
+                classic_touch::route(&mut state.match_state, battlefield)
             });
         #[cfg(target_os = "android")]
         if route_classic
             && matches!(event, WindowEvent::RedrawRequested)
-            && let Some(cursor) = self.state.as_mut().and_then(classic_touch::poll_aim)
+            && let Some(state) = self.state.as_mut()
+            && let Some(cursor) = (classic_touch::Surface {
+                platform: &state.platform,
+                renderer: &state.renderer,
+                settings: &state.settings,
+            })
+            .poll_aim(&mut state.match_state)
         {
             self.dispatching_touch = true;
             self.window_event(event_loop, _id, cursor);
@@ -3023,7 +3057,43 @@ impl ApplicationHandler for App {
                 let scale = state.platform.window.scale_factor();
                 #[cfg(target_os = "android")]
                 if route_classic {
-                    classic_touch::handle(self, event_loop, _id, touch);
+                    let now = Instant::now();
+                    let mut pending = None;
+                    while let Some(state) = self.state.as_mut() {
+                        let surface = classic_touch::Surface {
+                            platform: &state.platform,
+                            renderer: &state.renderer,
+                            settings: &state.settings,
+                        };
+                        let classic_touch::Delivery::Mouse {
+                            events,
+                            fire,
+                            placement,
+                        } = surface.translate(&mut state.match_state, touch, now, pending)
+                        else {
+                            if state.match_state.messages.editing() {
+                                crate::app::input_driver::chat_send_touch(state);
+                            } else {
+                                crate::app::input_driver::chat_open_touch_edit(state);
+                            }
+                            break;
+                        };
+                        if fire {
+                            state.match_state.input.set_touch_force_fire(true);
+                        }
+                        self.dispatching_touch = true;
+                        for event in events.into_iter().flatten() {
+                            self.window_event(event_loop, _id, event);
+                        }
+                        self.dispatching_touch = false;
+                        if fire && let Some(state) = self.state.as_mut() {
+                            state.match_state.input.set_touch_force_fire(false);
+                        }
+                        pending = placement;
+                        if pending.is_none() {
+                            break;
+                        }
+                    }
                     return;
                 }
                 #[cfg(any(

@@ -166,7 +166,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/frontend_layer/", Layer::Pages),
     ("app/graphics_lost.rs", Layer::Entry),
     ("app/graphics_recovery.rs", Layer::Entry),
-    ("app/handler.rs", Layer::Entry),
+    ("app/handler", Layer::Entry),
     ("app/headless.rs", Layer::Entry),
     ("app/hidden_run.rs", Layer::Entry),
     ("app/in_game.rs", Layer::Entry),
