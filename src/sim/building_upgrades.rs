@@ -179,8 +179,6 @@ mod tests {
         );
         host.set_type_ref_for_test(host_type);
         host.set_owner_for_test(owner);
-        host.health
-            .set_for_test(inputs["hp"].as_i64().unwrap_or(100) as i32);
         host.set_building_upgrades_for_test(inputs["count"].as_i64().unwrap_or(0) as i8, [None; 3]);
         let mut upgrade = GameEntity::test_default_of_category(
             upgrade_id,
@@ -197,6 +195,11 @@ mod tests {
             owner
         });
         sim.substrate.entities.insert(host);
+        sim.substrate
+            .entities
+            .health_mut_for_test(host_id)
+            .unwrap()
+            .set_for_test(inputs["hp"].as_i64().unwrap_or(100) as i32);
         sim.substrate.entities.insert(upgrade);
         (sim, rules, host_id, upgrade_id)
     }
@@ -223,13 +226,7 @@ mod tests {
             assert_eq!(actual.building_art.wall_tower_variant(), variant);
             assert_eq!(actual.building_upgrades().types()[0].is_some(), count == 1);
             assert!(actual.building_art.anim_slots()[9].is_none());
-            assert!(
-                !sim.substrate
-                    .entities
-                    .get(upgrade)
-                    .unwrap()
-                    .is_object_alive()
-            );
+            assert!(!sim.substrate.entities.is_object_alive(upgrade));
         }
     }
 
@@ -267,7 +264,7 @@ mod tests {
                 row["name"]
             );
             assert_eq!(
-                i64::from(actual.health.current()),
+                i64::from(sim.substrate.entities.health(host).unwrap().current()),
                 row["install"]["hp"].as_i64().unwrap(),
                 "{}",
                 row["name"]
@@ -285,9 +282,8 @@ mod tests {
                     row["name"]
                 );
             }
-            let temporary = sim.substrate.entities.get(upgrade).unwrap();
             assert_eq!(
-                !temporary.lifecycle.object_alive(),
+                !sim.substrate.entities.is_object_alive(upgrade),
                 row["admitted"] == true,
                 "{}",
                 row["name"]
@@ -764,7 +760,7 @@ fn power_up_building_upgrade(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -777,8 +773,8 @@ fn power_up_building_upgrade(
         .wall_tower
         .as_deref()
         .is_some_and(|name| name.eq_ignore_ascii_case(&object.id));
-    if entity.health.current() != strength {
-        substrate.entities.get_mut(id).unwrap().health.set(strength);
+    if core.health().current() != strength {
+        substrate.entities.health_mut(id).unwrap().set(strength);
         restore_building_art_after_power_up(
             object_placement_scope_depth,
             substrate,
@@ -836,7 +832,7 @@ fn power_up_building_upgrade(
             rules,
         );
     }
-    let entity = substrate.entities.get_mut(id).unwrap();
+    let (entity, health) = substrate.entities.get_mut_with_health(id).unwrap();
     if !entity.advance_building_upgrade_level(capacity, wall_tower) {
         return false;
     }
@@ -845,7 +841,7 @@ fn power_up_building_upgrade(
     }
     let slot = (entity.building_upgrades().count() - 1) as u8;
     let damaged = crate::sim::building_art::requested_damage_state(
-        entity.health,
+        *health,
         strength,
         rules.general.condition_yellow,
     );

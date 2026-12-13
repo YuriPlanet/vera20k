@@ -184,6 +184,76 @@ fn resume_client_player_file(
 
 /// Retail-free smoke test exercising `PreparedSavedGame::prepare_resources`
 /// and client local-view/sidebar/lighting/power-bar/radar-events round-trip
+/// through the shared engine restore owner on the frozen Milestone 2 epoch-3
+/// player save.
+#[cfg(not(any(feature = "phobos", feature = "verax")))]
+#[test]
+fn client_prepare_resources_resumes_epoch3_player_save() {
+    crate::test_fixture::on_game_stack(|| {
+        let fixture_path = crate::test_fixture::checkout_root()
+            .join("tools/save_compatibility/fixtures/m2-epoch3-skirmish.sav");
+        let bytes = std::fs::read(&fixture_path)
+            .unwrap_or_else(|error| panic!("{}: {error}", fixture_path.display()));
+        let directory = TestDirectory::new("client-restore-epoch3");
+        directory.write(
+            "COMPATGLOW.SHP",
+            crate::test_fixture::bytes("tools/save_compatibility/writer/COMPATGLOW.SHP"),
+        );
+        directory.write(
+            "temperatmd.ini",
+            b"[TileSet0000]\nFileName=clear\nTilesInSet=1\n",
+        );
+        for palette in ["isotem.pal", "unittem.pal", "temperat.pal"] {
+            directory.write(palette, &[0; 768]);
+        }
+        let mut tile = Vec::new();
+        for word in [1u32, 1, 8, 4, 20] {
+            tile.extend_from_slice(&word.to_le_bytes());
+        }
+        tile.resize(20 + 52 + 16, 0);
+        directory.write("clear01.tem", &tile);
+        let mut assets = AssetManager::from_loose_root_for_test(directory.path());
+        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+            IniFile::from_str(
+                "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\nWheel=100%\n\
+                 [VehicleTypes]\n0=APC\n[APC]\nStrength=100\nSpeed=8\nROT=32\nSight=4\n\
+                 Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+                 MovementZone=Normal\nSpeedType=Track\n\
+                 [BuildingTypes]\n0=POST\n[POST]\nStrength=200\n",
+            ),
+            None,
+            IniFile::from_str(""),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let repository = SaveRepository::at(directory.path().join("saves"));
+        let source = repository.write_named("epoch3.sav", &bytes).unwrap();
+        let initial_tick = GameSnapshot::read_metadata(&bytes).unwrap().tick;
+        resume_client_player_file(
+            &repository,
+            &source,
+            &mut assets,
+            &mut owner,
+            &MainRng::new(1),
+            |runtime| {
+                let due = runtime.simulation.take_due_commands();
+                runtime
+                    .advance_frame_for_tooling(&due, 67)
+                    .expect("advance client-resumed epoch3 save");
+                assert_eq!(runtime.simulation.session().tick(), initial_tick + 1);
+                assert_eq!(runtime.simulation.session().game_options().game_speed, 4);
+            },
+            |sim| {
+                assert_eq!(sim.session().tick(), initial_tick + 1);
+                assert_eq!(sim.session().game_options().game_speed, 4);
+            },
+        );
+    });
+}
+
+/// Retail-free smoke test exercising `PreparedSavedGame::prepare_resources`
+/// and client local-view/sidebar/lighting/power-bar/radar-events round-trip
 /// through the shared engine restore owner on both a migrated historical save
 /// and a current-layout frozen save.
 #[cfg(not(any(feature = "phobos", feature = "verax")))]

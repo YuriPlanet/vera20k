@@ -83,10 +83,10 @@ pub(super) fn approach(
     frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let frames = rules.general.spy_plane_camera_frames;
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    if !sim.substrate.entities.contains(id) {
         return frames;
-    };
-    let target = entity.attack_target.target();
+    }
+    let target = sim.substrate.entities.attack_target_of(id);
     let distance = super::target_distance(
         &sim.substrate.entities,
         &sim.terrain_objects,
@@ -191,10 +191,10 @@ pub(super) fn overfly(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
-    let Some(entity) = entities.get(id) else {
+    if !entities.contains(id) {
         return OVERFLY_FRAMES;
-    };
-    let target = entity.attack_target.target();
+    }
+    let target = entities.attack_target_of(id);
     let distance = super::target_distance(
         &*entities,
         terrain_objects,

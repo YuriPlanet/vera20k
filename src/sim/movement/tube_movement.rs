@@ -329,7 +329,10 @@ pub(super) fn enter_walk_or_hover_tube(
     let Some(terrain) = resolved_terrain.as_ref() else {
         return Ok(TubeEntry::Missing);
     };
-    let actor = substrate.entities.get_mut(id).ok_or("retired tube owner")?;
+    let (actor, status) = substrate
+        .entities
+        .get_mut_with_status(id)
+        .ok_or("retired tube owner")?;
     let Some((tube_id, tube)) = movement_tube_at(&actor.position, terrain) else {
         return Ok(TubeEntry::Missing);
     };
@@ -341,7 +344,7 @@ pub(super) fn enter_walk_or_hover_tube(
         .locomotor
         .as_ref()
         .is_some_and(|l| l.hover_runtime().is_some());
-    let on_bridge = actor.on_bridge();
+    let on_bridge = status.on_bridge();
     let target = walk_or_hover_tube_target(&mut actor.position, on_bridge, tube, terrain, hover)?;
     let location = ground_pose::position_world_coord(&actor.position);
     foot_mark_remove(
@@ -429,7 +432,7 @@ pub(crate) fn track_tube_head(
     let Some(terrain) = resolved_terrain.as_ref() else {
         return Ok(false);
     };
-    let Some(actor) = substrate.entities.get_mut(id) else {
+    let Some((actor, status)) = substrate.entities.get_mut_with_status(id) else {
         return Ok(false);
     };
     if actor
@@ -455,7 +458,7 @@ pub(crate) fn track_tube_head(
         if tube.path_len() == 0 {
             return Ok(false);
         }
-        let on_bridge = actor.on_bridge();
+        let on_bridge = status.on_bridge();
         let target = track_tube_target(&mut actor.position, on_bridge, tube, terrain)?;
         Some((tube_id, tube_exit_centre(tube), target))
     } else {
@@ -534,7 +537,7 @@ fn tick_active_tube_object(
     rules: &RuleSet,
     interner: &StringInterner,
 ) -> TubeTurn {
-    let Some(entity) = entities.get(entity_id) else {
+    let Some((entity, status)) = entities.get_with_status(entity_id) else {
         return TubeTurn::Inactive;
     };
     let Some(mut state) = entity.active_tube().copied() else {
@@ -562,7 +565,7 @@ fn tick_active_tube_object(
 
     // 0x00735A2F..0x00735A47: GetCoords (vt+0x48) less the target (+0x568),
     // through Distance3D.
-    let current = ground_pose::object_get_coords(entity, Some(terrain));
+    let current = ground_pose::object_get_coords(entity, status.on_bridge(), Some(terrain));
     let target = state.target();
     let distance = distance_3d_leptons(
         [current.x, current.y, current.z],
@@ -923,9 +926,9 @@ impl Simulation {
             rules,
             registry,
         );
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
+        if let Some((actor, status)) = self.substrate.entities.get_mut_with_status(id) {
             // VERA's level cache follows the Location.
-            let on_bridge = actor.on_bridge();
+            let on_bridge = status.on_bridge();
             actor.position.store_cell_level(level, on_bridge);
             actor.low_bridge_tube_state = None;
         }
@@ -1051,7 +1054,7 @@ impl Simulation {
             rules,
             &self.interner,
         );
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
+        if let Some((actor, status)) = self.substrate.entities.get_mut_with_status(id) {
             // VERA's spot and level caches follow the Location: the spot is
             // the one the raw receiver reads from it.
             actor
@@ -1063,7 +1066,7 @@ impl Simulation {
                         y: exit.y,
                     },
                 ));
-            let on_bridge = actor.on_bridge();
+            let on_bridge = status.on_bridge();
             actor.position.store_cell_level(level, on_bridge);
         }
         let forced = foot_force_immediate_destination(
@@ -1194,7 +1197,7 @@ fn update_unit_final_facing(
     terrain: &ResolvedTerrainGrid,
     native_frame: u32,
 ) {
-    let Some(entity) = entities.get_mut(entity_id) else {
+    let Some((entity, body_facing)) = entities.get_mut_with_body_facing(entity_id) else {
         return;
     };
     let Some(tube) = terrain
@@ -1205,7 +1208,7 @@ fn update_unit_final_facing(
         return;
     };
     let q32 = tube.direction.wrapping_shl(13).wrapping_sub(0x6001) & 0xffff_e000_u32 as i32;
-    entity.body_facing.snap(q32 as u16, native_frame);
+    body_facing.snap(q32 as u16, native_frame);
 }
 
 fn live_z_step(terrain: &ResolvedTerrainGrid, tube: &TubeFact) -> Option<i32> {
@@ -1300,12 +1303,12 @@ mod tests {
         )
     }
 
-    fn unit(id: u64) -> GameEntity {
+    fn unit(id: u64) -> (GameEntity, crate::sim::entity_store::HotRow) {
         unit_of(id, "MTNK")
     }
 
-    fn unit_of(id: u64, kind: &str) -> GameEntity {
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+    fn unit_of(id: u64, kind: &str) -> (GameEntity, crate::sim::entity_store::HotRow) {
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             0,
             0,
@@ -1319,8 +1322,6 @@ mod tests {
             5,
             true,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.lifecycle.set_cell_marked_for_test(true);
         entity.locomotor = Some(LocomotorState::for_test_kind(
             crate::rules::locomotor_type::LocomotorKind::Drive,
         ));
@@ -1329,7 +1330,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .ensure_installed_track_state();
-        entity
+        (entity, hot)
     }
 
     /// One walking infantryman (id 1, `Americans` `E1`) at the end of
@@ -1351,7 +1352,7 @@ mod tests {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("Americans");
         let kind = sim.interner.intern("E1");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             2,
             0,
@@ -1365,8 +1366,6 @@ mod tests {
             5,
             true,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.lifecycle.set_cell_marked_for_test(false);
         let spot = DriveCoord {
             x: 2 * 256 + 64,
             y: 192,
@@ -1386,7 +1385,12 @@ mod tests {
             2,
             spot,
         )));
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, hot));
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
         sim.map.resolved_terrain = Some(terrain);
         (sim, rules)
     }
@@ -1407,8 +1411,8 @@ mod tests {
     fn infantry_leaves_a_tube_at_the_floor_of_its_spot() {
         let (mut sim, rules) = infantry_at_tube_end();
         sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
-        let rider = sim.substrate.entities.get_mut(1).unwrap();
-        rider.set_in_playfield(false);
+        let (rider, rider_status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+        rider_status.set_in_playfield_for_test(false);
         rider
             .navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(3, 0)));
@@ -1424,7 +1428,7 @@ mod tests {
             .expect("tube turn");
         assert!(turn.per_cell_ran);
         assert_eq!(turn.movement.movers_total, 1);
-        let owner = sim.substrate.entities.get(1).unwrap();
+        let (owner, owner_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert!(owner.low_bridge_tube_state.is_none());
         assert_eq!(
             owner.locomotor.as_ref().unwrap().walk_animation_moving(),
@@ -1439,7 +1443,7 @@ mod tests {
                 z: 26
             }
         );
-        assert!(owner.lifecycle.cell_marked());
+        assert!(owner_status.cell_marked());
         assert!(sim.substrate.occupancy.contains_entity(2, 0, 1));
         assert_eq!(
             sim.substrate.raw_cell_occupation.bits_at(
@@ -1450,7 +1454,7 @@ mod tests {
         );
         assert_eq!(owner.foot_speed.applied_fraction(), SIM_ONE);
         assert!(owner.seldom.runtime_bridge_transition.pending_mismatch());
-        assert!(owner.in_playfield());
+        assert!(owner_status.in_playfield());
     }
 
     /// The infantryman of [`infantry_at_tube_end`], moved to spot 3 of cell
@@ -1504,7 +1508,7 @@ mod tests {
         let (mut sim, rules) = infantry_walking_into(0);
         let owner = sim.interner.intern("Americans");
         let kind = sim.interner.intern("E1");
-        let mut friend = GameEntity::new_at_frame_zero_for_test(
+        let (mut friend, hot) = GameEntity::new_at_frame_zero_for_test(
             2,
             2,
             0,
@@ -1524,7 +1528,7 @@ mod tests {
         friend.locomotor = Some(LocomotorState::for_test_kind(
             crate::rules::locomotor_type::LocomotorKind::Walk,
         ));
-        sim.substrate.entities.insert(friend);
+        sim.substrate.entities.insert_pair((friend, hot));
         sim.add_entity_occupancy(2);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
@@ -1625,14 +1629,13 @@ mod tests {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("Americans");
         let kind = sim.interner.intern("APC");
-        let mut vehicle = unit(1);
+        let (mut vehicle, mut hot) = unit(1);
         vehicle.set_owner_for_test(owner);
         vehicle.set_type_ref_for_test(kind);
-        vehicle.mission.set_current_for_test(
+        hot.mission_mut_for_test().set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
             0,
         );
-        vehicle.lifecycle.set_cell_marked_for_test(false);
         vehicle.position.put_location(DriveCoord::cell(rx, 0, 0));
         vehicle.navigation.set_path_replay_for_test(
             crate::sim::components::FootPathQueue::for_test(vec![8, 2], 0, Some((rx as i16, 0))),
@@ -1643,18 +1646,16 @@ mod tests {
         let locomotor = vehicle.locomotor.as_mut().unwrap();
         locomotor.store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(rx, 0, 0)));
         locomotor.store_track_valid(TrackFamily::Drive, true);
-        sim.substrate.entities.insert(vehicle);
+        sim.substrate.entities.insert_pair((vehicle, hot));
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
         sim.map.resolved_terrain = Some(terrain);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         sim.add_entity_occupancy(1);
-        assert!(
-            sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .lifecycle
-                .cell_marked()
-        );
+        assert!(sim.substrate.entities.status(1).unwrap().cell_marked());
         assert_ne!(vehicle_bits(&sim.substrate.raw_cell_occupation, rx), 0);
         (sim, rules)
     }
@@ -1721,7 +1722,7 @@ mod tests {
                 .turn_index(),
             -1
         );
-        assert!(!vehicle.lifecycle.cell_marked());
+        assert!(!sim.substrate.entities.status(1).unwrap().cell_marked());
         assert!(!sim.substrate.occupancy.contains_entity(0, 0, 1));
         assert_eq!(vehicle_bits(&sim.substrate.raw_cell_occupation, 0), 0);
         assert!(sim.substrate.entities.foot_occupation_enabled(1));
@@ -1838,7 +1839,7 @@ mod tests {
             2,
             DriveCoord::cell(2, 0, 0),
         )));
-        assert!(!vehicle.lifecycle.cell_marked());
+        assert!(!sim.substrate.entities.status(1).unwrap().cell_marked());
         assert_eq!(vehicle_bits(&sim.substrate.raw_cell_occupation, 2), 0);
         (sim, rules)
     }
@@ -1854,24 +1855,24 @@ mod tests {
         let (mut sim, rules) = unit_at_tube_end();
         sim.substrate
             .entities
-            .get_mut(1)
+            .status_mut_for_test(1)
             .unwrap()
-            .set_in_playfield(false);
+            .set_in_playfield_for_test(false);
         let turn = sim
             .tube_object_turn(1, &rules, None, &mut FrameEffects::default())
             .expect("tube turn");
         assert!(turn.per_cell_ran);
-        let vehicle = sim.substrate.entities.get(1).unwrap();
+        let (vehicle, vehicle_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert!(vehicle.low_bridge_tube_state.is_none());
         assert_eq!(
             ground_pose::position_world_coord(&vehicle.position),
             DriveCoord::cell(2, 0, 0)
         );
-        assert!(vehicle.lifecycle.cell_marked());
+        assert!(vehicle_status.cell_marked());
         assert!(sim.substrate.occupancy.contains_entity(2, 0, 1));
         assert_ne!(vehicle_bits(&sim.substrate.raw_cell_occupation, 2), 0);
         assert!(vehicle.seldom.runtime_bridge_transition.pending_mismatch());
-        assert!(vehicle.in_playfield());
+        assert!(vehicle_status.in_playfield());
         assert_eq!(vehicle.foot_speed.applied_fraction(), SIM_ONE);
         assert_eq!(
             vehicle.navigation.nav_com(),

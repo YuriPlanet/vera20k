@@ -1094,8 +1094,8 @@ impl SidebarModel {
             .next()
             .is_some();
         if let Some(held) = self.ready_buildings[slot]
-            && let Some(entity) = sim.entities().get(held)
-            && (!per_factory || entity.lifecycle.in_limbo())
+            && let Some((entity, status)) = sim.entities().get_with_status(held)
+            && (!per_factory || status.in_limbo())
         {
             return Some((entity.type_ref(), held));
         }

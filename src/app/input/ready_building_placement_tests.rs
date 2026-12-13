@@ -1328,13 +1328,13 @@ fn mixed_infantry_delivery_clears_old_cameo_before_same_factory_promotion() {
             break;
         }
     }
-    let delivered = fixture
+    let delivered_status = fixture
         .sim
         .entities()
-        .get(product)
+        .status(product)
         .expect("successful delivery retains the E1");
-    assert!(!delivered.lifecycle.in_limbo());
-    assert!(delivered.lifecycle.cell_marked());
+    assert!(!delivered_status.in_limbo());
+    assert!(delivered_status.cell_marked());
     assert_old_infantry_cameo_released(&mut fixture, order);
 }
 
@@ -1609,9 +1609,8 @@ fn assert_pending_repeat(name: &str, tab: SidebarTab) {
             fixture
                 .sim
                 .entities()
-                .get(stable_id)
+                .status(stable_id)
                 .unwrap()
-                .lifecycle
                 .in_limbo()
         );
     }
@@ -1857,18 +1856,16 @@ fn late_stationary_blocker_restores_saved_product_and_requests_preview_refresh()
         fixture
             .sim
             .entities()
-            .get(product)
+            .status(product)
             .unwrap()
-            .lifecycle
             .in_limbo()
     );
     assert!(
         !fixture
             .sim
             .entities()
-            .get(blocker)
+            .status(blocker)
             .unwrap()
-            .lifecycle
             .in_limbo()
     );
     assert_eq!(
@@ -1937,17 +1934,16 @@ fn same_frame_success_then_failure_clears_backup_in_both_building_orders() {
         let native = native_placement_after(history, "local_event_corridor", 0);
         assert_current_matches_native(&fixture, native);
         assert_saved_matches_native(&fixture, native);
-        let placed = fixture.sim.entities().get(first_id).unwrap();
-        assert!(!placed.lifecycle.in_limbo());
+        let (placed, placed_status) = fixture.sim.entities().get_with_status(first_id).unwrap();
+        assert!(!placed_status.in_limbo());
         assert_eq!((placed.position.rx(), placed.position.ry()), (8, 4));
         assert_eq!(ready_product(&fixture, orders[1].0), second_id);
         assert!(
             fixture
                 .sim
                 .entities()
-                .get(second_id)
+                .status(second_id)
                 .unwrap()
-                .lifecycle
                 .in_limbo()
         );
         let ready = production::ready_buildings_for_owner(

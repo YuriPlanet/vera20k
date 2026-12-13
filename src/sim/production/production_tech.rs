@@ -41,13 +41,13 @@ pub fn construction_options_for_owner(
     let selling =
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Selling);
     for &id in house.base_projection().buildings() {
-        let Some(building) = sim.entities().get(id) else {
+        let Some((building, hot)) = sim.entities().get_with_hot(id) else {
             continue;
         };
-        if building.is_object_alive()
-            && building.health.current() > 0
-            && building.mission.effective() != selling
-            && building.mission.queued() != selling
+        if hot.status().is_object_alive()
+            && hot.is_alive()
+            && hot.mission().effective() != selling
+            && hot.mission().queued() != selling
             && building.owner() == owner
         {
             append_construction_options(
@@ -114,7 +114,7 @@ fn append_construction_options(
     building_id: u64,
     additions: &mut Vec<BuildTypeId>,
 ) {
-    let Some(building) = entities.get(building_id) else {
+    let Some((building, status)) = entities.get_with_status(building_id) else {
         return;
     };
     // Ares 3.0 BuildingClass_UpdateConstructionOptions_ExcludeDisabled
@@ -122,7 +122,7 @@ fn append_construction_options(
     // Techno 0x0070EFD0: +0x504 > 0) to the limbo test.
     let disabled = rules.ares_form() && building.emp_remaining() > 0;
     if session.current_house() != Some(building.owner())
-        || building.lifecycle.in_limbo()
+        || status.in_limbo()
         || disabled
         || !building.seldom.discovery.discovered_by_current_house()
         || !building.building_online()
@@ -740,12 +740,13 @@ pub fn producer_candidates_for_owner_category(
     interner: &crate::sim::intern::StringInterner,
 ) -> Vec<(u64, u16, u16, String)> {
     let mut preferred_factories: Vec<(u64, u16, u16, String)> = Vec::new();
-    for e in entities.values() {
+    for (_, e, hot) in entities.iter_with_hot() {
+        let status = hot.status();
         // A Dying factory corpse must not be selected as a unit's producer/exit.
-        if e.death.is_dying() {
+        if status.is_dying() {
             continue;
         }
-        if e.lifecycle.in_limbo() {
+        if status.in_limbo() {
             continue;
         }
         if !interner.resolve(e.owner()).eq_ignore_ascii_case(owner) {
@@ -754,7 +755,7 @@ pub fn producer_candidates_for_owner_category(
         if e.category() != EntityCategory::Structure {
             continue;
         }
-        if e.building_up() {
+        if e.building_up(hot.mission()) {
             continue;
         }
         let type_ref_str = interner.resolve(e.type_ref());

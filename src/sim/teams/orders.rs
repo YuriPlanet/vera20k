@@ -404,8 +404,8 @@ pub fn team_member_set_archive_target(
 /// A standing member's turn to `desired` through its locomotor
 /// (`ILocomotion+0x4C`), as script action 42 asks it.
 pub fn team_member_turn(entities: &mut EntityStore, binary_frame: u32, id: u64, desired: u16) {
-    if let Some(entity) = entities.get_mut(id) {
-        crate::sim::movement::locomotor_do_turn(entity, desired, binary_frame);
+    if let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) {
+        crate::sim::movement::locomotor_do_turn(entity, body_facing, desired, binary_frame);
     }
 }
 

@@ -54,10 +54,10 @@ fn test_attack_move_command_chrono_miner_uses_ground_path() {
     );
     // No `Primary=` refuses the attack-move (`0x00711E90`), so
     // Assign_Target_Command answers Move and stores nothing.
-    let miner = sim.substrate.entities.get(entity).unwrap();
+    let (miner, miner_hot) = sim.substrate.entities.get_with_hot(entity).unwrap();
     assert!(!miner.seldom.mega_mission.is_attack_move());
     assert_eq!(
-        miner.mission.queued(),
+        miner_hot.mission().queued(),
         MissionId::from_known(MissionType::Move),
         "a Chrono Miner's attack-move is a plain Move"
     );
@@ -154,9 +154,9 @@ fn attack_move_fight(rules: &RuleSet) -> Simulation {
     for id in [1, 2] {
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .set_in_playfield(true);
+            .set_in_playfield_for_test(true);
     }
     sim
 }
@@ -179,16 +179,16 @@ fn an_attack_move_click_on_an_enemy_attacks_it_as_the_mega_target() {
         },
         Some(&rules),
     ));
-    let attacker = sim.substrate.entities.get(1).unwrap();
+    let (attacker, attacker_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert!(attacker.seldom.mega_mission.is_attack_move());
     assert!(attacker.seldom.mega_mission.targets(2));
     assert_eq!(attacker.seldom.mega_mission.destination(), None);
     assert_eq!(
-        attacker.mission.queued(),
+        attacker_hot.mission().queued(),
         MissionId::from_known(MissionType::Attack)
     );
     assert_eq!(
-        attacker.attack_target.target(),
+        sim.substrate.entities.attack_target_of(attacker.stable_id()),
         Some(crate::sim::combat::TargetKind::Entity(2))
     );
     assert_eq!(attacker.navigation.nav_com(), None);
@@ -205,9 +205,9 @@ fn an_attack_move_click_on_an_enemy_attacks_it_as_the_mega_target() {
         },
         Some(&rules),
     ));
-    let attacker = sim.substrate.entities.get(1).unwrap();
+    let (attacker, attacker_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert_eq!(
-        attacker.mission.queued(),
+        attacker_hot.mission().queued(),
         MissionId::from_known(MissionType::Move)
     );
     assert_eq!(attacker.seldom.mega_mission.destination(), None);
@@ -241,14 +241,14 @@ fn an_attack_move_click_over_an_object_keeps_it_the_mega_destination() {
     };
 
     assert!(attack_move_onto(&mut sim, mcv));
-    let attacker = sim.substrate.entities.get(1).unwrap();
+    let (attacker, attacker_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert!(attacker.seldom.mega_mission.is_attack_move());
     assert_eq!(
         attacker.seldom.mega_mission.destination(),
         Some(crate::sim::combat::TargetKind::Entity(mcv))
     );
     assert_eq!(
-        attacker.mission.queued(),
+        attacker_hot.mission().queued(),
         MissionId::from_known(MissionType::Move)
     );
     assert_eq!(
@@ -264,9 +264,8 @@ fn an_attack_move_click_over_an_object_keeps_it_the_mega_destination() {
 
     sim.substrate
         .entities
-        .get_mut(mcv)
+        .health_mut_for_test(mcv)
         .unwrap()
-        .health
         .set_for_test(0);
     assert!(!attack_move_onto(&mut sim, mcv));
     assert_eq!(
@@ -292,13 +291,13 @@ fn an_attack_move_click_over_an_object_keeps_it_the_mega_destination() {
         },
         Some(&rules),
     ));
-    let attacker = sim.substrate.entities.get(1).unwrap();
+    let (attacker, attacker_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert_eq!(
-        attacker.mission.queued(),
+        attacker_hot.mission().queued(),
         MissionId::from_known(MissionType::Attack)
     );
     assert!(attacker.seldom.mega_mission.is_attack_move());
-    assert!(attacker.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(1).is_none());
 }
 
 /// `TechnoClass::PointerExpired @ 0x007077C0` clears a listener's Target and,
@@ -330,17 +329,17 @@ fn test_lethal_hit_restore_refuses_the_dying_archived_target() {
     );
     sim.substrate
         .entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .unwrap()
-        .health
         .set_for_test(50);
     {
-        let tank = sim.substrate.entities.get_mut(1).unwrap();
-        tank.attack_target.set_for_test(Some(TargetKind::Entity(2)));
+        let (tank, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+        hot.attack_target_mut()
+            .set_for_test(Some(TargetKind::Entity(2)));
         tank.seldom
             .suspended_attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
-        tank.mission
+        hot.mission_mut()
             .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                 current: MissionId::from_known(MissionType::Attack),
                 suspended: MissionId::from_known(MissionType::Guard),
@@ -358,26 +357,33 @@ fn test_lethal_hit_restore_refuses_the_dying_archived_target() {
         if sim
             .substrate
             .entities
-            .get(2)
-            .is_some_and(|victim| victim.health.current() == 0)
+            .health(2)
+            .is_some_and(|health| health.current() == 0)
         {
             break;
         }
     }
 
-    let victim = sim
+    let victim_core = sim
         .substrate
         .entities
-        .get(2)
+        .core_of(2)
         .expect("the corpse stays stored for its die sequence");
-    assert_eq!(victim.health.current(), 0);
-    assert!(victim.lifecycle.object_alive());
-    let tank = sim.substrate.entities.get(1).expect("the killer survives");
+    assert_eq!(victim_core.health().current(), 0);
+    assert!(victim_core.status().is_object_alive());
+    let (tank, tank_hot) = sim
+        .substrate
+        .entities
+        .get_with_hot(1)
+        .expect("the killer survives");
     assert!(
-        tank.attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(1).is_none(),
         "Assign_Target refuses the dying archived target the Restore names"
     );
-    assert_eq!(tank.mission.current().known(), Some(MissionType::Guard));
+    assert_eq!(
+        tank_hot.mission().current().known(),
+        Some(MissionType::Guard)
+    );
     assert_eq!(tank.seldom.suspended_attack_target.target(), None);
 }
 
@@ -406,8 +412,8 @@ fn test_lethal_hit_stuns_the_dying_infantry() {
         Some(&rules),
     );
     {
-        let gi = sim.substrate.entities.get_mut(1).unwrap();
-        gi.attack_target.set_for_test(Some(TargetKind::Entity(2)));
+        let (gi, attack_target) = sim.substrate.entities.get_mut_with_attack_target(1).unwrap();
+        attack_target.set_for_test(Some(TargetKind::Entity(2)));
         gi.navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::Cell {
                 rx: 9,
@@ -434,15 +440,15 @@ fn test_lethal_hit_stuns_the_dying_infantry() {
         &mut crate::sim::world::FrameEffects::default(),
     );
 
-    let gi = sim
+    let (gi, gi_core) = sim
         .substrate
         .entities
-        .get(1)
+        .get_with_core(1)
         .expect("the corpse stays stored for its die sequence");
-    assert_eq!(gi.health.current(), 0);
-    assert!(gi.lifecycle.object_alive());
+    assert_eq!(gi_core.health().current(), 0);
+    assert!(gi_core.status().is_object_alive());
     assert!(
-        gi.attack_target.target().is_none(),
+        sim.substrate.entities.attack_target_of(1).is_none(),
         "TechnoClass::Stun Assign_Target(NULL)"
     );
     assert!(
@@ -476,18 +482,12 @@ fn test_stunning_a_building_detaches_its_attackers() {
     );
     sim.substrate
         .entities
-        .get_mut(2)
+        .attack_target_mut_for_test(2)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(1)));
     sim.stun(1, UninitContext::new(&rules));
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(2)
-            .unwrap()
-            .attack_target
-            .target(),
+        sim.substrate.entities.attack_target_of(2),
         None,
         "Detach_All(1) clears the tank's Target"
     );
@@ -518,10 +518,10 @@ fn test_area_guard_keeps_its_post_when_displaced_inside_the_native_leash() {
     let _ = sim.advance_tick(&[guard_cmd], Some(&rules), Some(&grid), None, 100);
 
     sim.remove_entity_occupancy(1);
-    if let Some(e) = sim.substrate.entities.get_mut(1) {
+    if let Some((e, attack_target)) = sim.substrate.entities.get_mut_with_attack_target(1) {
         e.position.set_rx_for_test(5);
         e.position.set_ry_for_test(2);
-        e.attack_target.set_for_test(None);
+        attack_target.set_for_test(None);
         e.navigation.set_nav_com_for_test(None);
     }
     sim.add_entity_occupancy(1);

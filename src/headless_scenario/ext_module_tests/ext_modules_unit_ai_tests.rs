@@ -159,9 +159,8 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
     let mission = scene
         .sim()
         .entities()
-        .get(attacker)
+        .mission(attacker)
         .expect("GI")
-        .mission
         .current()
         .raw();
     assert_eq!(mission, 0, "Sleep");
@@ -409,12 +408,13 @@ fn mission_step_picks_the_target_of_an_attacking_gi() {
     for _ in 0..200 {
         frame(&mut scene, std::mem::take(&mut orders));
         let asked = i32_at(&memory(&scene), 696);
-        let gi = scene.sim().entities().get(attacker).expect("GI");
+        let gi_hot = scene.sim().entities().get_with_hot(attacker).expect("GI").1;
         // A Guard body before the order may ask too; the order then resets
         // the target, so only a later Attack body's answer passes here.
         if asked >= 1
-            && gi.mission.current().known() == Some(crate::sim::mission::MissionType::Attack)
-            && gi.attack_target.target() == Some(crate::sim::combat::TargetKind::Entity(second))
+            && gi_hot.mission().current().known() == Some(crate::sim::mission::MissionType::Attack)
+            && gi_hot.attack_target().target()
+                == Some(crate::sim::combat::TargetKind::Entity(second))
         {
             picked = true;
             break;
@@ -449,14 +449,15 @@ fn mission_step_picks_the_target_of_a_hunting_gi() {
     for _ in 0..200 {
         frame(&mut scene, Vec::new());
         let asked = i32_at(&memory(&scene), 696);
-        let gi = scene.sim().entities().get(attacker).expect("GI");
+        let gi_hot = scene.sim().entities().get_with_hot(attacker).expect("GI").1;
         let hunting = matches!(
-            gi.mission.current().known(),
+            gi_hot.mission().current().known(),
             Some(crate::sim::mission::MissionType::Hunt | crate::sim::mission::MissionType::Attack)
         );
         if asked >= 1
             && hunting
-            && gi.attack_target.target() == Some(crate::sim::combat::TargetKind::Entity(second))
+            && gi_hot.attack_target().target()
+                == Some(crate::sim::combat::TargetKind::Entity(second))
         {
             picked = true;
             break;

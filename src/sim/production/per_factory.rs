@@ -37,9 +37,9 @@ use crate::sim::world::{
     owner_is_human,
 };
 
-fn is_entity_selling(entity: &GameEntity) -> bool {
+fn is_entity_selling(mission: crate::sim::mission::MissionCom) -> bool {
     let selling = MissionId::from_known(MissionType::Selling);
-    entity.mission.effective() == selling || entity.mission.queued() == selling
+    mission.effective() == selling || mission.queued() == selling
 }
 
 use super::CancelOutcome;
@@ -69,14 +69,14 @@ pub fn player_factory_slots_for_owner(
     };
     let mut slots = Vec::new();
     for &building_id in house.base_projection().buildings() {
-        let Some(entity) = sim.substrate.entities.get(building_id) else {
+        let Some((entity, hot)) = sim.substrate.entities.get_with_hot(building_id) else {
             continue;
         };
         if entity.category() != EntityCategory::Structure
             || entity.owner() != owner_id
-            || entity.lifecycle.in_limbo()
-            || !entity.lifecycle.object_alive()
-            || is_entity_selling(entity)
+            || hot.status().in_limbo()
+            || !hot.status().is_object_alive()
+            || is_entity_selling(hot.mission())
         {
             continue;
         }
@@ -449,12 +449,15 @@ fn pull(
         };
         let mut demand = sim.production.demand_mut().remove(index);
         demand.retain_scope(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|entity| {
-                entity.category() == EntityCategory::Structure
-                    && entity.owner() == owner
-                    && !entity.lifecycle.in_limbo()
-                    && entity.lifecycle.object_alive()
-            })
+            sim.substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(entity, status)| {
+                    entity.category() == EntityCategory::Structure
+                        && entity.owner() == owner
+                        && !status.in_limbo()
+                        && status.is_object_alive()
+                })
         });
         let chosen = idle_taker(
             sim,
@@ -483,19 +486,22 @@ fn any_idle_factory(
         return false;
     };
     house.base_projection().buildings().iter().any(|&id| {
-        sim.substrate.entities.get(id).is_some_and(|entity| {
-            entity.owner() == owner
-                && entity.lifecycle.object_alive()
-                && !entity.lifecycle.in_limbo()
-                && entity_object_type(&sim.interner, entity, rules)
-                    .and_then(factory_category_for_building)
-                    .is_some_and(|kind| {
-                        kind == category
-                            || (kind == ProductionCategory::Building
-                                && category == ProductionCategory::Defense)
-                    })
-                && factory_idle(sim, id, category)
-        })
+        sim.substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| {
+                entity.owner() == owner
+                    && status.is_object_alive()
+                    && !status.in_limbo()
+                    && entity_object_type(&sim.interner, entity, rules)
+                        .and_then(factory_category_for_building)
+                        .is_some_and(|kind| {
+                            kind == category
+                                || (kind == ProductionCategory::Building
+                                    && category == ProductionCategory::Defense)
+                        })
+                    && factory_idle(sim, id, category)
+            })
     })
 }
 
@@ -735,13 +741,17 @@ pub(super) fn promote_or_remove_holder(
     let FactoryHolder::PlayerBuilding(building_id, category) = holder else {
         return;
     };
-    let still_alive = sim.substrate.entities.get(building_id).is_some_and(|e| {
-        e.category() == EntityCategory::Structure
-            && e.owner() == owner_id
-            && !e.lifecycle.in_limbo()
-            && e.lifecycle.object_alive()
-            && !is_entity_selling(e)
-    });
+    let still_alive = sim
+        .substrate
+        .entities
+        .get_with_hot(building_id)
+        .is_some_and(|(e, hot)| {
+            e.category() == EntityCategory::Structure
+                && e.owner() == owner_id
+                && !hot.status().in_limbo()
+                && hot.status().is_object_alive()
+                && !is_entity_selling(hot.mission())
+        });
     if !still_alive
         || sim
             .production
@@ -813,13 +823,17 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             item.type_id,
             item.entity_id,
         );
-        let building_ok = sim.substrate.entities.get(building_id).is_some_and(|e| {
-            e.category() == EntityCategory::Structure
-                && e.owner() == owner_id
-                && !e.lifecycle.in_limbo()
-                && e.lifecycle.object_alive()
-                && !is_entity_selling(e)
-        });
+        let building_ok = sim
+            .substrate
+            .entities
+            .get_with_hot(building_id)
+            .is_some_and(|(e, hot)| {
+                e.category() == EntityCategory::Structure
+                    && e.owner() == owner_id
+                    && !hot.status().in_limbo()
+                    && hot.status().is_object_alive()
+                    && !is_entity_selling(hot.mission())
+            });
         if !building_ok {
             abandon_production(
                 &mut sim.substrate.call_follow_ups,
@@ -899,10 +913,12 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
         }
         if exit == BuildingExit::Placed {
             if owner_is_human(&sim.session, &sim.houses, owner_id)
-                && let Some(factory_entity) = sim.substrate.entities.get(delivery_building_id)
+                && let Some((factory_entity, factory_status)) =
+                    sim.substrate.entities.get_with_status(delivery_building_id)
             {
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
                     factory_entity,
+                    factory_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 );
                 sim.sound_events.emit(SimSoundEvent::UnitComplete {
@@ -1507,14 +1523,14 @@ mod tests {
             .entities
             .ids_of_categories(|c| c == EntityCategory::Unit)
             .into_iter()
-            .filter_map(|id| sim.substrate.entities.get(id))
-            .filter(|e| {
+            .filter_map(|id| sim.substrate.entities.get_with_status(id))
+            .filter(|(e, status)| {
                 e.type_ref() == mtnk_id
                     && e.owner() == owner
-                    && !e.lifecycle.in_limbo()
-                    && e.lifecycle.object_alive()
+                    && !status.in_limbo()
+                    && status.is_object_alive()
             })
-            .map(|e| (e.position.rx(), e.position.ry()))
+            .map(|(e, _)| (e.position.rx(), e.position.ry()))
             .collect();
         assert_eq!(live_tanks.len(), 2, "both factories must deliver a tank");
         assert!(
@@ -1589,12 +1605,12 @@ mod tests {
             .entities
             .ids_of_categories(|c| c == EntityCategory::Structure)
             .into_iter()
-            .filter_map(|id| sim.substrate.entities.get(id))
-            .filter(|e| {
+            .filter_map(|id| sim.substrate.entities.get_with_status(id))
+            .filter(|(e, status)| {
                 e.type_ref() == powr_id
                     && e.owner() == owner
-                    && !e.lifecycle.in_limbo()
-                    && e.lifecycle.object_alive()
+                    && !status.in_limbo()
+                    && status.is_object_alive()
             })
             .count();
         assert_eq!(

@@ -58,19 +58,23 @@ pub(crate) struct ParallelBulletView<'a> {
 }
 
 /// Deterministic Phase 4a plan for one active Bullet id.
+// This array is filled in place and nearly every slot is in flight. Inline
+// the result to avoid an allocation on a worker and a free on the owner
+// for every projectile on every tick.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub(crate) enum BulletPlan {
     /// Projectile is waiting on its `awaited_anim` and mutates no state.
     Waiting,
     /// Pure flight step with zero trailers, detonations, expirations, nukes, or
     /// fallback Dummy stamps.
-    PureFlight(Box<Projectile>),
+    PureFlight(Projectile),
     /// Needs serial `visit_logic_bullet` in exact `LogicVector` order.
     Deferred,
 }
 
-/// Evaluate all Phase 4a active Bullet ids in parallel inside
-/// `SharedCellDummy::detached_stamps`.
+/// One detached cell context per worker. Each projectile gets an
+/// independent stamp scope and writes one result in registration order.
 pub(crate) fn compute_bullet_batch(
     view: &ParallelBulletView<'_>,
     bullet_ids: &[u64],
@@ -80,11 +84,15 @@ pub(crate) fn compute_bullet_batch(
             .map(|_| BulletPlan::Deferred)
             .collect();
     }
-    crate::sim::parallel::filter_map_indices(bullet_ids.len(), |idx| {
-        let id = bullet_ids[idx];
-        let (plan, stamped) = view.dummy.detached_stamps(|| compute_bullet_one(view, id));
-        Some(if stamped { BulletPlan::Deferred } else { plan })
-    })
+    crate::sim::parallel::map_indices_with_worker_init(
+        bullet_ids.len(),
+        || view.dummy.detach(),
+        |detached, idx| {
+            let (plan, stamped) =
+                detached.scope_stamps(|| compute_bullet_one(view, bullet_ids[idx]));
+            if stamped { BulletPlan::Deferred } else { plan }
+        },
+    )
 }
 
 fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
@@ -179,7 +187,7 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         && !result.ares_firestormed
         && result.nuke_impacts().is_empty()
     {
-        BulletPlan::PureFlight(Box::new(local))
+        BulletPlan::PureFlight(local)
     } else {
         BulletPlan::Deferred
     }
@@ -196,7 +204,7 @@ pub(crate) fn apply_pure_bullet_batch(
     for (&id, plan) in bullet_ids.iter().zip(plans) {
         match plan {
             BulletPlan::Waiting => {}
-            BulletPlan::PureFlight(updated) => projectiles.commit_pure_flight(id, *updated),
+            BulletPlan::PureFlight(updated) => projectiles.commit_pure_flight(id, updated),
             BulletPlan::Deferred => deferred.push(id),
         }
     }

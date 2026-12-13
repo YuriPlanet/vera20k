@@ -1356,9 +1356,9 @@ mod tests {
         for id in [enemy, scout] {
             sim.substrate
                 .entities
-                .get_mut(id)
+                .status_mut_for_test(id)
                 .unwrap()
-                .set_in_playfield(true);
+                .set_in_playfield_for_test(true);
         }
         crate::sim::arena_fixture::discover(&mut sim, scout);
 

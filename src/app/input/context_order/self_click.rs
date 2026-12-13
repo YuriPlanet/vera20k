@@ -75,15 +75,16 @@ pub(in crate::app::input) fn self_detonates(
     // berserk and warp exits; the click's berserk and deactivation refusals
     // let Detonate through (0x51F1D8, 0x7388EB, 0x4D74EC: 10056BF0,
     // 10056DA0, 1004CBC0).
-    let exits = |entity: &crate::sim::game_entity::GameEntity| {
-        !rules.ares() && (entity.berserk.is_active() || entity.is_warped_out())
+    let exits = |entity: &crate::sim::game_entity::GameEntity,
+                 status: crate::sim::entity_store::HotStatus| {
+        !rules.ares() && (entity.berserk.is_active() || status.is_warped_out())
     };
     selected_ids == [target]
-        && sim.entities().get(target).is_some_and(|entity| {
+        && sim.entities().get_with_status(target).is_some_and(|(entity, status)| {
             matches!(
                 entity.category(),
                 EntityCategory::Infantry | EntityCategory::Unit
-            ) && !exits(entity)
+            ) && !exits(entity, status)
         })
         && sim.bomb_detonate_action(target, rules)
 }
@@ -114,10 +115,10 @@ pub(in crate::app::input) fn ares_deactivated_action(
     if !rules.ares() {
         return None;
     }
-    let actor = sim
+    let (actor, _) = sim
         .entities()
-        .get(actor)
-        .filter(|actor| actor.deactivated.is_offline())?;
+        .get_with_status(actor)
+        .filter(|(_, status)| status.is_offline())?;
     Some(if self_detonates(sim, rules, selected, target) {
         AresDeactivatedAction::Detonate
     } else if sim.entities().get(target).is_some_and(|target| {
@@ -196,8 +197,7 @@ pub(super) fn ares_head_hook_selection_click(
     let Some(target) = hover else {
         return sim
             .entities()
-            .get(best)
-            .is_some_and(|best| best.deactivated.is_offline())
+            .is_offline(best)
             .then_some(Ok(LeftRelease::Nothing));
     };
     if ares_emp_deployer_refuses_itself(sim, rules, best, target.stable_id) {
@@ -266,12 +266,7 @@ pub(in crate::app::input) fn self_click_command(
     // Deactivated object's What_Action over itself with GetDeactivatedAction
     // 10044AD0 (Detonate or Select), never Self, so it neither deploys nor
     // repacks.
-    if rules.ares()
-        && sim
-            .entities()
-            .get(target.stable_id)
-            .is_some_and(|entity| entity.deactivated.is_offline())
-    {
+    if rules.ares() && sim.entities().is_offline(target.stable_id) {
         return None;
     }
     self_action(sim, rules, local_owner, selected_ids, target)
@@ -319,9 +314,7 @@ pub(in crate::app::input) fn self_answers_no_deploy(
 /// which leaves it selected) answers 0 over itself, as it is selected, so it
 /// neither deploys nor answers NoDeploy.
 fn self_is_warped_out(sim: &crate::sim::world::Simulation, target: &HoverTargetKindWithId) -> bool {
-    sim.entities()
-        .get(target.stable_id)
-        .is_some_and(|entity| entity.is_warped_out())
+    sim.entities().is_warped_out(target.stable_id)
 }
 
 /// The release of the lone selected Unit or Infantryman `target` clicked by

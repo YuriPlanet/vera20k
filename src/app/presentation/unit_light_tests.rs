@@ -41,7 +41,7 @@ fn unit_body_light_matches_original_bridge_side_and_weather_controls() {
         let mut sim = Simulation::new();
         let owner = sim.intern("OWNER");
         let kind = sim.intern("TANK");
-        let mut unit = GameEntity::new_at_frame_zero_for_test(
+        let (mut unit, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             40,
             50,
@@ -61,8 +61,11 @@ fn unit_body_light_matches_original_bridge_side_and_weather_controls() {
             y: xyz[1].as_i64().unwrap() as i32,
             z: xyz[2].as_i64().unwrap() as i32,
         });
-        unit.set_on_bridge(flag("on_bridge"));
-        unit.lifecycle.set_cell_marked_for_test(flag("marked"));
+        let status = hot.status_mut_for_test();
+        status.set_on_bridge_for_test(flag("on_bridge"));
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(flag("marked"));
         let mut normal = ScenarioLightProfileUnits::normal_default();
         normal.level_units = int("level");
         let mut ion = ScenarioLightProfileUnits::ion_default();
@@ -82,7 +85,7 @@ fn unit_body_light_matches_original_bridge_side_and_weather_controls() {
         let hash = sim.state_hash();
         let dummy = terrain.shared_cell_dummy().snapshot();
         let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
-        let record = ObjectRecord::of_test_in(&unit, Some(&terrain), &rules);
+        let record = ObjectRecord::of_test_in_with_row(&unit, hot, Some(&terrain), &rules);
         let extra = body_extra_light(&record, &rules, &sim, Some(&cells));
         assert_eq!(
             int("word").wrapping_add(extra),
@@ -118,7 +121,7 @@ fn a_smoothed_tank_reads_its_side_cell_where_it_is_drawn() {
     let mut sim = Simulation::new();
     let owner = sim.intern("OWNER");
     let kind = sim.intern("TANK");
-    let mut unit = GameEntity::new_at_frame_zero_for_test(
+    let (mut unit, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         2,
         2,
@@ -138,7 +141,7 @@ fn a_smoothed_tank_reads_its_side_cell_where_it_is_drawn() {
         z: 0,
     });
     let cells = NativeCellQuery::isolated(&terrain);
-    let record = ObjectRecord::of_test_in(&unit, Some(&terrain), &rules);
+    let record = ObjectRecord::of_test_in_with_row(&unit, hot, Some(&terrain), &rules);
     let drawn_in_side_cell = DriveCoord {
         x: 3 * 256 + 16,
         y: 2 * 256 + 128,
@@ -191,7 +194,7 @@ fn a_smoothed_aircraft_reads_its_height_where_it_is_drawn() {
     );
     let owner = sim.intern("OWNER");
     let kind = sim.intern("PLANE");
-    let mut plane = GameEntity::new_at_frame_zero_for_test(
+    let (mut plane, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         2,
         2,
@@ -211,7 +214,7 @@ fn a_smoothed_aircraft_reads_its_height_where_it_is_drawn() {
         z: 1000,
     });
     let cells = NativeCellQuery::isolated(&terrain);
-    let record = ObjectRecord::of_test_in(&plane, Some(&terrain), &rules);
+    let record = ObjectRecord::of_test_in_with_row(&plane, hot, Some(&terrain), &rules);
     assert_eq!(record.place.flight_height, 1000);
     let over_the_cliff_top = DriveCoord {
         x: 3 * 256 + 16,
@@ -275,7 +278,10 @@ fn retail_mtnk_body_light_follows_bridge_arrival_and_ground_side_cell() {
                 coord[1].as_u64().unwrap() as u16,
             );
             assert_eq!((entity.position.rx(), entity.position.ry()), coord);
-            assert_eq!(entity.on_bridge(), case["on_bridge"].as_bool().unwrap());
+            assert_eq!(
+                sim.entities().on_bridge(id),
+                case["on_bridge"].as_bool().unwrap()
+            );
             let cell = terrain.cell(coord.0, coord.1).unwrap();
             // Compare only the flags this draw consumes; the source native
             // receipt stops before later gap/occupation publication.
@@ -286,7 +292,11 @@ fn retail_mtnk_body_light_follows_bridge_arrival_and_ground_side_cell() {
             );
             let cells = NativeCellQuery::isolated(terrain);
             assert_eq!(
-                crate::sim::movement::air_movement::queried_flight_height(entity, Some(&cells)),
+                crate::sim::movement::air_movement::queried_flight_height(
+                    entity,
+                    sim.entities().on_bridge(id),
+                    Some(&cells)
+                ),
                 0
             );
             let hash = sim.state_hash();
@@ -305,7 +315,7 @@ fn retail_mtnk_body_light_follows_bridge_arrival_and_ground_side_cell() {
             assert_eq!(terrain.shared_cell_dummy().snapshot(), dummy);
             eprintln!(
                 "retail MTNK {coord:?}: extra={extra}, on_bridge={}",
-                entity.on_bridge()
+                sim.entities().on_bridge(id)
             );
         };
     let id = {
@@ -331,7 +341,9 @@ fn retail_mtnk_body_light_follows_bridge_arrival_and_ground_side_cell() {
     let mut arrived = false;
     for _ in 0..512 {
         let entity = scene.sim().entities().get(id).unwrap();
-        if (entity.position.rx(), entity.position.ry()) == (76, 75) && entity.on_bridge() {
+        if (entity.position.rx(), entity.position.ry()) == (76, 75)
+            && scene.sim().entities().on_bridge(id)
+        {
             sample(&scene, id, &cases[1]);
             arrived = true;
             break;
@@ -363,7 +375,7 @@ fn ares_deactivate_dims_replace_the_stock_unit_halving() {
     for (id, name) in [(1, "TANK"), (2, "ROBO")] {
         let kind = sim.intern(name);
         sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 40,
                 50,
@@ -387,9 +399,10 @@ fn ares_deactivate_dims_replace_the_stock_unit_halving() {
     };
     assert_eq!(level(&sim, 1), 1000);
     for id in [1, 2] {
-        sim.entity_mut_for_test(id)
+        sim.entities_mut_for_test()
+            .status_mut_for_test(id)
             .unwrap()
-            .deactivated
+            .deactivated_mut_for_test()
             .set_for_test(true);
     }
     assert_eq!(level(&sim, 1), 250, "DeactivateDimPowered, not 500");

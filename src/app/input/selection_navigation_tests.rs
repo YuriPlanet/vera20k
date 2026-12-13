@@ -263,9 +263,10 @@ fn veterancy_navigation_keeps_shared_snapshot_without_pointer_expiry() {
         .type_select_mut()
         .finish_category_navigation(CategoryNavigationKind::Health, true);
     input.type_select_mut().set_across_map_for_test(true);
-    sim.entity_mut_for_test(20)
+    sim.entities_mut_for_test()
+        .status_mut_for_test(20)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
     sim.entity_mut_for_test(40)
         .unwrap()
@@ -354,7 +355,7 @@ fn assert_navigation_boundary(
         let id: u64 = id.parse().unwrap();
         // Removed registry storage is a declared input in one cleanup control;
         // native's still-mapped bytes do not prove a Rust destructor/free.
-        let Some(entity) = sim.entities().get(id) else {
+        let Some((entity, status)) = sim.entities().get_with_status(id) else {
             assert!(
                 !native["map_order"]
                     .as_array()
@@ -371,12 +372,12 @@ fn assert_navigation_boundary(
             "{label}: committed bit{id}"
         );
         assert_eq!(
-            entity.lifecycle.object_alive(),
+            status.is_object_alive(),
             actor["alive"].as_bool().unwrap(),
             "{label}: Alive{id}"
         );
         assert_eq!(
-            entity.lifecycle.in_limbo(),
+            status.in_limbo(),
             actor["limbo"].as_bool().unwrap(),
             "{label}: Limbo{id}"
         );
@@ -811,22 +812,32 @@ fn replay_category_history(
                     ));
             }
             "supply_actor_state" => {
-                let entity = sim
-                    .entity_mut_for_test(step["id"].as_u64().unwrap())
-                    .unwrap();
+                let id = step["id"].as_u64().unwrap();
                 for (field, value) in step["fields"].as_object().unwrap() {
                     match field.as_str() {
-                        "alive" => entity
-                            .lifecycle
+                        "alive" => sim
+                            .entities_mut_for_test()
+                            .status_mut_for_test(id)
+                            .unwrap()
+                            .lifecycle_mut_for_test()
                             .set_object_alive_for_test(value.as_bool().unwrap()),
-                        "limbo" => entity
-                            .lifecycle
+                        "limbo" => sim
+                            .entities_mut_for_test()
+                            .status_mut_for_test(id)
+                            .unwrap()
+                            .lifecycle_mut_for_test()
                             .set_in_limbo_for_test(value.as_bool().unwrap()),
-                        "selected" => entity
+                        "selected" => sim
+                            .entity_mut_for_test(id)
+                            .unwrap()
                             .seldom
                             .selection
                             .set_selected_for_test(value.as_bool().unwrap()),
-                        "health" => entity.health.set_for_test(value.as_i64().unwrap() as i32),
+                        "health" => sim
+                            .entities_mut_for_test()
+                            .health_mut_for_test(id)
+                            .unwrap()
+                            .set_for_test(value.as_i64().unwrap() as i32),
                         other => panic!("unsupported declared actor-state writer {other}"),
                     }
                 }
@@ -872,13 +883,16 @@ fn replay_category_history(
                     step,
                     &label,
                 );
-                let entity = sim.entity_mut_for_test(id).unwrap();
-                entity.lifecycle.set_object_alive_for_test(
+                let status = sim
+                    .entities_mut_for_test()
+                    .status_mut_for_test(id)
+                    .unwrap();
+                status.lifecycle_mut_for_test().set_object_alive_for_test(
                     step["actor_state"][id.to_string()]["alive"]
                         .as_bool()
                         .unwrap(),
                 );
-                entity.lifecycle.set_in_limbo_for_test(
+                status.lifecycle_mut_for_test().set_in_limbo_for_test(
                     step["actor_state"][id.to_string()]["limbo"]
                         .as_bool()
                         .unwrap(),
@@ -1143,12 +1157,15 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
                     continue;
                 }
                 let boundary = &cleanup["actor_state"][actor.id.to_string()];
-                let entity = sim.entity_mut_for_test(actor.id).unwrap();
-                entity
-                    .lifecycle
+                let (entity, status) = sim
+                    .entities_mut_for_test()
+                    .get_mut_with_status_for_test(actor.id)
+                    .unwrap();
+                status
+                    .lifecycle_mut_for_test()
                     .set_object_alive_for_test(boundary["alive"].as_bool().unwrap());
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(boundary["limbo"].as_bool().unwrap());
                 entity
                     .seldom
@@ -1261,8 +1278,11 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
         *input.type_select_mut() = boundary_mode(&history.steps[0]["before"]);
         input.replace_selection_order(history.selected.clone(), true);
-        let actor = sim.entity_mut_for_test(20).unwrap();
-        actor.lifecycle.set_in_limbo_for_test(true);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(20)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(true);
         let owner = sim.session().current_house().unwrap();
         let command = if queued_selection {
             Command::Select {
@@ -1835,7 +1855,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             other => panic!("unexpected native owner {other}"),
         };
         let type_ref = sim.intern(&format!("ACTOR{}", actor.id));
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
             actor.id,
             0,
             0,
@@ -1848,10 +1868,16 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             0,
             5,
             false,
+            0,
         );
-        entity.lifecycle.set_object_alive_for_test(actor.alive);
-        entity.lifecycle.set_in_limbo_for_test(actor.limbo);
-        entity.set_in_playfield(actor.in_playfield);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(actor.alive);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(actor.limbo);
+        hot.status_mut_for_test()
+            .set_in_playfield_for_test(actor.in_playfield);
         entity
             .seldom
             .discovery
@@ -1870,9 +1896,10 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             entity.seldom.mission_only.mark();
         }
         if actor.virtual_1d4 {
-            entity.set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-                999,
-            ));
+            entity.set_temporal_for_test(
+                hot.status_mut_for_test(),
+                crate::sim::temporal::TemporalState::warped_by_for_test(999),
+            );
         }
         if actor.slave {
             *entity.seldom.slave =
@@ -1890,7 +1917,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
         entity.position.put_location(DriveCoord { x, y, z });
         if actor.cell_building {
             let building_type = sim.intern("DOCKBUILDING");
-            let mut building = GameEntity::new_at_frame_zero_for_test(
+            let (building, mut building_hot) = GameEntity::new_at_frame_zero_for_test(
                 1000 + actor.id,
                 entity.position.rx(),
                 entity.position.ry(),
@@ -1904,11 +1931,16 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
                 0,
                 false,
             );
-            building.lifecycle.set_object_alive_for_test(true);
-            building.lifecycle.set_in_limbo_for_test(false);
-            sim.entities_mut_for_test().insert(building);
+            let status = building_hot.status_mut_for_test();
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(true);
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            sim.entities_mut_for_test()
+                .insert_pair((building, building_hot));
         }
-        sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test()
+            .insert_with_hot_for_test(entity, hot);
     }
     // Retained layer state is an input, independent of storage ID order and
     // current sort keys. Use its existing persisted representation. Native
@@ -1964,13 +1996,15 @@ fn next_previous_search_and_candidate_gates_match_original_execution() {
         );
         let control = sim.control_projection();
         for visit in &row.visits {
-            let entity = sim.entities().get(visit.id).unwrap();
+            let (entity, core) = sim.entities().get_with_core(visit.id).unwrap();
             let accepted = match visit.gate.as_str() {
                 "local_gate" => entity_pick::is_local_player_selectable_object(
                     sim.interner(),
                     &control,
                     Some(&rules),
                     entity,
+                    core.status(),
+                    core.health(),
                 ),
                 "dynamic_gate" => {
                     entity_pick::selection_dynamic_prefix(
@@ -2074,8 +2108,12 @@ fn execute_histories_match_selection_follow_modes_placement_and_camera() {
                 let coords: Vec<_> = ordered
                     .iter()
                     .map(|id| {
-                        let entity = sim.entities().get(*id).unwrap();
-                        let coord = ground_pose::object_location(entity, sim.resolved_terrain());
+                        let (entity, status) = sim.entities().get_with_status(*id).unwrap();
+                        let coord = ground_pose::object_location(
+                            entity,
+                            status.on_bridge(),
+                            sim.resolved_terrain(),
+                        );
                         (coord.x, coord.y, coord.z)
                     })
                     .collect();

@@ -100,8 +100,7 @@ impl PathBatch {
         rules: &RuleSet,
     ) {
         let goal = order.destination;
-        if !actor.is_live_on_map()
-            || actor.unit_follower().is_some()
+        if actor.unit_follower().is_some()
             || actor.navigation.nav_com() != Some(NavTargetRef::cell(goal.0, goal.1))
             || !actor.locomotor.as_ref().is_some_and(|l| {
                 matches!(l.active_kind(), LocomotorKind::Drive | LocomotorKind::Walk)
@@ -149,15 +148,15 @@ impl PathBatch {
         }
         let mut streams = BTreeMap::<Group, Stream>::new();
         self.paced.retain(|&id, member| {
-            let Some(actor) = entities.get(id) else {
+            let Some((actor, core)) = entities.get_with_core(id) else {
                 return false;
             };
             let goal = member.goal;
-            if !actor.is_live_on_map()
+            if !core.status().is_live_on_map(core.is_alive())
                 || actor.owner() != member.owner
                 || actor.navigation.nav_com() != Some(NavTargetRef::cell(goal.0, goal.1))
                 || actor.unit_follower().is_some()
-                || actor.attack_target.target().is_some()
+                || core.attack_target().target().is_some()
                 || !actor.locomotor.as_ref().is_some_and(|l| {
                     matches!(l.active_kind(), LocomotorKind::Drive | LocomotorKind::Walk)
                 })
@@ -225,7 +224,7 @@ impl PathBatch {
             if member.cruise > 0
                 && frame.wrapping_sub(member.moved) < STALLED
                 && actor.active_tube().is_none()
-                && !actor.on_bridge()
+                && !core.status().on_bridge()
                 && !self.files.contains_key(&id)
             {
                 let progress = member.initial - remaining;

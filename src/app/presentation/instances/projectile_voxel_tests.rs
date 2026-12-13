@@ -150,8 +150,8 @@ pub(crate) fn launched_stock_submarine_torpedo(
         assert_eq!(sim.interner().resolve(shot.weapon_id), weapon_name);
         assert_eq!(shot.weapon_slot, WeaponSlot::Primary);
         assert_eq!(shot.target, TargetKind::Entity(target));
-        assert!(sim.entities().get(source).unwrap().health.current() > 0);
-        assert!(sim.entities().get(target).unwrap().health.current() > 0);
+        assert!(sim.entities().health(source).unwrap().current() > 0);
+        assert!(sim.entities().health(target).unwrap().current() > 0);
         let (&id, bullet) = sim
             .projectiles()
             .iter()

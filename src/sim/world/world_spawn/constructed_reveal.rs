@@ -199,5 +199,6 @@ fn ruled_structure_facing(
     let entity = entities.get(stable_id)?;
     let object = entity_object_type(interner, entity, rules)?;
     structure_start_facing_applies(object, entity.category(), rules)
-        .then(|| entity.body_facing_dir(session.binary_frame()))
+        .then(|| entities.body_facing_dir(stable_id, session.binary_frame()))
+        .flatten()
 }

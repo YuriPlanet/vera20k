@@ -713,9 +713,8 @@ fn shared_house_udp_keeps_each_sources_third_party_scope() {
         );
         assert_eq!(
             sim.entities()
-                .get(power_plant)
+                .mission(power_plant)
                 .unwrap()
-                .mission
                 .effective()
                 .known(),
             Some(MissionType::Selling)

@@ -452,11 +452,7 @@ fn naval_rally_fast_path_cell(
         .get(candidate.0, candidate.1)
         .into_iter()
         .flat_map(|cell| cell.iter_layer(MovementLayer::Ground))
-        .any(|occupant| {
-            entities
-                .get(occupant.entity_id)
-                .is_some_and(|entity| entity.is_active())
-        });
+        .any(|occupant| entities.is_active(occupant.entity_id));
     if has_eligible_active_object {
         return None;
     }
@@ -759,10 +755,10 @@ mod tests {
             ),
             Some(stable_id)
         );
-        let entity = sim.substrate.entities.get(stable_id).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(stable_id).unwrap();
         // Original Foot4D9C60 changes only caller-local query outputs;
         // initialized native bridge_clear_ground_input retains OnBridge0.
-        assert!(!entity.on_bridge());
+        assert!(!status.on_bridge());
         assert_eq!(entity.position.exact_z_leptons(), Some(312));
         assert_eq!(
             sim.substrate.raw_cell_occupation.ground_bits(8, 8) & 0x20,

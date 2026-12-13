@@ -95,9 +95,9 @@ fn build_scene(
     world
         .substrate
         .entities
-        .get_mut(source)
+        .status_mut_for_test(source)
         .unwrap()
-        .set_in_playfield(true);
+        .set_in_playfield_for_test(true);
     let target = ProjectileTarget::Cell { rx, ry };
     let payload = ProjectilePayload::new(
         0,

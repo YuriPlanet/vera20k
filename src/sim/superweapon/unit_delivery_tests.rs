@@ -231,13 +231,13 @@ fn unit_delivery_pending_save_restores_deadline_payload_and_one_shot_completion(
         payloads(sim, "MTNK")
             .into_iter()
             .map(|id| {
-                let entity = sim.substrate.entities.get(id).unwrap();
+                let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
                 (
                     id,
                     entity.owner(),
                     entity.position.rx(),
                     entity.position.ry(),
-                    entity.mission.effective(),
+                    hot.mission().effective(),
                 )
             })
             .collect::<Vec<_>>()

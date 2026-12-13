@@ -264,10 +264,10 @@ pub(crate) fn live_cell_rejects_tiberium(
         return false;
     };
     for occupant in occupancy.iter() {
-        let Some(entity) = context.entities.get(occupant.entity_id) else {
+        let Some((entity, core)) = context.entities.get_with_core(occupant.entity_id) else {
             continue;
         };
-        if entity.category() != EntityCategory::Structure || !entity.is_alive() {
+        if entity.category() != EntityCategory::Structure || !core.is_alive() {
             continue;
         }
         let type_name = context.interner.resolve(entity.type_ref());

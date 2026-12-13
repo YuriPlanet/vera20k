@@ -595,12 +595,17 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
     }
     // Refinery state.
     {
-        let building = s.sim.substrate.entities.get_mut(refinery).unwrap();
-        building
-            .health
+        let (building, mut hot) = s
+            .sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(refinery)
+            .unwrap();
+        hot.health_mut()
             .set_for_test(input["refinery_health"].as_i64().unwrap_or(900) as i32);
         if input["online"] == false {
             building.set_temporal_for_test(
+                hot.status_mut(),
                 crate::sim::temporal::TemporalState::warped_by_for_test(other),
             );
         }
@@ -625,8 +630,13 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
     }
     // Miner state.
     {
-        let (entity, stage) = s.sim.substrate.entities.get_mut_with_stage(miner).unwrap();
-        entity.mission.set_handler_state(status);
+        let (entity, mut hot) = s
+            .sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(miner)
+            .unwrap();
+        hot.mission_mut().set_handler_state(status);
         if input["ready"]
             .as_array()
             .is_some_and(|r| r.first() == Some(&0.into()))
@@ -638,10 +648,6 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         if input["miner_tether"] == true {
             entity.seldom.tether.set_for_test(Some(refinery));
         }
-        let raw = input["facing"].as_u64().unwrap_or(0xC000) as u16;
-        let mut body = FacingClass::new(raw, 5);
-        body.set(raw, frame);
-        entity.body_facing = body;
         // refinery_dock.py supplies this paused state when `stage` is absent;
         // it is declared corpus input, separate from the native constructor.
         let raw_stage = input["stage"].as_array().map_or([0, -1, 0, 0], |stage| {
@@ -652,13 +658,23 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
                 stage[4].as_i64().unwrap() as i32,
             ]
         });
-        *stage = crate::sim::stage::StageClass::from_native_fixture(
+        *hot.stage_mut() = crate::sim::stage::StageClass::from_native_fixture(
             raw_stage[0],
             0,
             crate::sim::timer::CdTimer::from_raw(raw_stage[1], raw_stage[2]),
             raw_stage[3],
             1,
         );
+    }
+    {
+        let raw = input["facing"].as_u64().unwrap_or(0xC000) as u16;
+        let mut body = FacingClass::new(raw, 5);
+        body.set(raw, frame);
+        *s.sim
+            .substrate
+            .entities
+            .body_facing_mut_for_test(miner)
+            .unwrap() = body;
     }
     s.sim
         .substrate
@@ -736,7 +752,7 @@ pub(super) fn oracle_sends(row: &Value) -> Vec<Value> {
 /// The fields every row compares against the oracle's final state.
 fn compare_state(s: &Scene, row: &Value, context: &str) {
     let expected = &row["state"];
-    let miner = s.sim.substrate.entities.get(s.miner).unwrap();
+    let (miner, miner_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
     let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
     let other = s.sim.substrate.entities.get(s.other).unwrap();
     let idle = row["events"]
@@ -748,12 +764,12 @@ fn compare_state(s: &Scene, row: &Value, context: &str) {
         // The oracle observes Enter_Idle_Mode without running it; its
         // mission choice is pinned by `foot_enter_idle`.
         assert_eq!(
-            miner.mission.current().raw() as i64,
+            miner_hot.mission().current().raw() as i64,
             expected["miner_mission"].as_i64().unwrap(),
             "{context}: current mission"
         );
         assert_eq!(
-            miner.mission.queued().raw() as i64,
+            miner_hot.mission().queued().raw() as i64,
             expected["miner_queued"].as_i64().unwrap(),
             "{context}: queued mission"
         );
@@ -801,7 +817,13 @@ fn compare_state(s: &Scene, row: &Value, context: &str) {
         expected["refinery_tether"].as_u64().unwrap(),
         "{context}: refinery tether"
     );
-    let desired = miner.body_facing.destination();
+    let desired = s
+        .sim
+        .substrate
+        .entities
+        .body_facing(miner.stable_id())
+        .unwrap()
+        .destination();
     assert_eq!(
         u64::from(desired),
         expected["facing"]["desired"].as_u64().unwrap(),
@@ -841,9 +863,8 @@ pub(super) fn compare_delay(
                     .sim
                     .substrate
                     .entities
-                    .get(s.miner)
+                    .mission(s.miner)
                     .unwrap()
-                    .mission
                     .current();
                 s.rules
                     .mission_control

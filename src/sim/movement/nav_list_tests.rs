@@ -31,9 +31,8 @@ fn retail_world(human: bool) -> Option<(Simulation, RuleSet)> {
 fn set_mission(sim: &mut Simulation, id: u64, current: MissionType) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(current),
             suspended: MissionId::NONE,

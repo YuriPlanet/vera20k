@@ -119,6 +119,106 @@ fn make_entity(id: u64) -> GameEntity {
     GameEntity::test_default(id, "HTNK", "Americans", 10, 10)
 }
 
+#[test]
+fn sparse_and_paged_ids_survive_slot_moves_and_removal() {
+    let mut store = EntityStore::new();
+    let ids = [1, 63, 64, 65, 128, 1 << 24, (1 << 32) + 1, u64::MAX];
+    for id in ids.into_iter().rev() {
+        store.insert(make_entity(id));
+    }
+    let old = store.slot_of(65).unwrap();
+    for id in ids {
+        store.insert(make_entity(id));
+    }
+    assert_eq!(store.len(), ids.len());
+    assert_ne!(store.slot_of(65), Some(old));
+    let mut twin = store.clone();
+    for id in [63, 64, 65, 1 << 24, u64::MAX] {
+        assert!(store.remove(id).is_some());
+        assert!(!store.contains(id));
+        assert!(twin.contains(id));
+    }
+    store.compact();
+    store.insert(make_entity(64));
+    for id in [1, 64, 128, (1 << 32) + 1] {
+        assert_eq!(store.get(id).unwrap().stable_id(), id);
+    }
+    for id in ids {
+        twin.remove(id);
+    }
+    assert!(twin.is_empty());
+    assert_eq!(store.len(), 4);
+}
+
+#[test]
+fn hiding_building_wakes_only_actors_centred_in_the_changed_cells() {
+    use crate::rules::object_type::BuildingHiddenOccupancyProfile;
+    use crate::sim::occupancy::HiddenOccupationGrid;
+
+    let mut store = EntityStore::new();
+    for (id, x, y) in [(1, 10, 10), (2, 9, 9), (3, 7, 9), (4, 9, 10), (5, 6, 9)] {
+        let mut unit = make_entity(id);
+        unit.position.put_world_xy([x * 256 + 128, y * 256 + 128]);
+        store.insert(unit);
+        store.set_steady(id);
+    }
+    // A building's centre can be in a different cell than its origin.
+    let mut structure = GameEntity::test_default_of_category(
+        6,
+        "BASE",
+        "Americans",
+        8,
+        8,
+        EntityCategory::Structure,
+    );
+    structure
+        .position
+        .put_world_xy([8 * 256 + 128, 8 * 256 + 128]);
+    structure
+        .seldom
+        .type_facts
+        .set_foundation_for_test("3x3".into());
+    store.insert(structure);
+    store.sleep_until(6, 100, 1);
+    store.owe_visit(6);
+    let visits = store.mission_ai_counter(6);
+    store.begin_pass();
+
+    let mut grid = HiddenOccupationGrid::new();
+    let mut profile = BuildingHiddenOccupancyProfile {
+        occupy_height: 3,
+        ..BuildingHiddenOccupancyProfile::default()
+    };
+    profile.add_occupy[0] = Some((-3, -1));
+    profile.remove_occupy[1] = Some((-4, -1));
+    let foundation = "1x1".into();
+    let affected = grid
+        .enter_building((10, 10), &foundation, profile, Some((32, 32)), true)
+        .unwrap();
+    store.wake_hidden_cells(&affected);
+    assert!(!store.is_steady(1));
+    assert!(!store.is_steady(2));
+    assert!(!store.is_steady(3));
+    assert!(store.is_steady(4));
+    assert!(!store.is_steady(5));
+    assert_eq!(store.sleeps_until(6), None);
+    assert_eq!(store.mission_ai_counter(6), visits);
+    assert!(!store.written_this_pass(4));
+
+    for id in 1..=5 {
+        store.set_steady(id);
+    }
+    let affected = grid
+        .exit_building((10, 10), &foundation, profile, Some((32, 32)), true)
+        .unwrap();
+    store.wake_hidden_cells(&affected);
+    assert!(!store.is_steady(1));
+    assert!(!store.is_steady(2));
+    assert!(!store.is_steady(3));
+    assert!(store.is_steady(4));
+    assert!(store.is_steady(5), "the removal offset runs only on entry");
+}
+
 /// The owner walk on the worker pool picks what the owner walk on this
 /// thread selects, in the same ascending order: only the owners kept,
 /// an owner change seen, removed entities passed over.
@@ -230,9 +330,9 @@ fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
     earlier.set_category_for_test(EntityCategory::Structure);
     store.insert(earlier);
     store
-        .get_mut(3)
+        .status_mut_for_test(3)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
     assert_eq!(
         store.cols.building_registry,
@@ -271,14 +371,14 @@ fn infantry_registry_retains_uninit_compacts_and_rebuilds_after_restore() {
         store.insert(e);
     }
     store
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
     store
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert_eq!(store.infantry_registry_at(0), Some(1));
     store.remove(1);
@@ -445,7 +545,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     store.sleep_until(3, 80, 1);
     store.owe_visit(3);
     store.owe_visit(3);
-    let visits_before = store.get(3).unwrap().mission.ai_counter();
+    let visits_before = store.mission(3).unwrap().ai_counter();
     store.focus(3);
     store.body_frame_counter_mut(3).unwrap().set_for_test(33);
     store.last_fire_frame_mut(3).unwrap().set_for_test(333);
@@ -455,7 +555,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert!(store.sleeps_until(3).is_none());
     assert_eq!(store.owed_visits(3), 0);
     assert_eq!(
-        store.get(3).unwrap().mission.ai_counter(),
+        store.mission(3).unwrap().ai_counter(),
         visits_before + 2
     );
     store.focus(1);
@@ -893,7 +993,7 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     store.count_visit_and_tick_stage_at_slot(s20, 20, Some(18));
     assert_eq!(store.hand_outs(), hand_outs_before);
     assert_eq!(store.mission_ai_counter(20), Some(2));
-    assert_eq!(store.get(20).unwrap().mission.ai_counter(), 0);
+    assert_eq!(store.mission(20).unwrap().ai_counter(), 0);
     assert_eq!(store.stage(20).unwrap().value(), 6);
 
     // Reverting one visit decrements owed cleanly before any cold wake.
@@ -905,7 +1005,7 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
     assert_eq!(restored.stage(20), store.stage(20));
     assert_eq!(restored.mission_ai_counter(20), Some(1));
-    assert_eq!(restored.get(20).unwrap().mission.ai_counter(), 1);
+    assert_eq!(restored.mission(20).unwrap().ai_counter(), 1);
 
     // Compaction keeps the dense stage aligned with the shifted slot.
     store.remove(10);
@@ -914,9 +1014,9 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     assert_ne!(s20_after.index(), s20.index());
     assert_eq!(store.stage_at(s20_after).value(), 6);
 
-    // Waking via get_mut settles awake owed visits into GameEntity::mission.
-    let entity = store.get_mut(20).unwrap();
-    assert_eq!(entity.mission.ai_counter(), 1);
+    // Waking via get_mut settles awake owed visits into dense MissionCom.
+    let _ = store.get_mut(20).unwrap();
+    assert_eq!(store.mission(20).unwrap().ai_counter(), 1);
     assert_eq!(store.mission_ai_counter(20), Some(1));
 
     // Direct-slot estimated health recovery works with valid and stale slots.
@@ -942,12 +1042,12 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     assert_eq!(store.sleeps_until_at(s30), None);
     assert_eq!(store.cell(30).unwrap().fit_until, 0);
     assert_eq!(store.mission_ai_counter(30), Some(3));
-    assert_eq!(store.get(30).unwrap().mission.ai_counter(), 0);
+    assert_eq!(store.mission(30).unwrap().ai_counter(), 0);
     // While awake (wake_at == 0), fit_until is preserved when a cold wake
     // settles owed visits.
     store.fit_to_sleep(30, 120);
-    let entity30 = store.get_mut(30).unwrap();
-    assert_eq!(entity30.mission.ai_counter(), 3);
+    let _ = store.get_mut(30).unwrap();
+    assert_eq!(store.mission(30).unwrap().ai_counter(), 3);
     assert_eq!(store.cell(30).unwrap().fit_until, 121);
 }
 
@@ -1062,12 +1162,17 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     let obj = rules.object("MTNK").unwrap();
 
     let mut store = EntityStore::new();
-    let mut entity = GameEntity::test_default(10, "MTNK", "Americans", 2, 2);
-    entity.health.set_for_test(300);
+    let entity = GameEntity::test_default(10, "MTNK", "Americans", 2, 2);
     store.insert(entity);
+    store.health_mut_for_test(10).unwrap().set_for_test(300);
 
     let slot = store.slot_of(10).unwrap();
-    let summary = SteadySummary::of(store.get_slot(slot).unwrap(), obj, None);
+    let summary = SteadySummary::of(
+        store.get_slot(slot).unwrap(),
+        store.hot_at(slot),
+        obj,
+        None,
+    );
     assert!(summary.is_valid());
     assert_eq!(summary.health(), 300);
     assert!(!summary.is_hurt());
@@ -1090,12 +1195,12 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     assert!(store.is_steady_at(slot));
     assert_eq!(
         store.steady_summary_at(slot).dispatch_timer(),
-        store.get_slot(slot).unwrap().mission.dispatch_timer()
+        store.mission_at(slot).dispatch_timer()
     );
 
     // Pure ground move onto a bridge syncs on_bridge and may_be_high_or_offmap.
-    store.with_steady_preserving_mut_at_slot(slot, 10, true, None, |e| {
-        e.on_bridge.store(true);
+    store.with_steady_preserving_mut_hot_at_slot(slot, 10, true, None, |_e, mut hot| {
+        hot.status_mut().on_bridge_mut().store(true);
     });
     assert!(store.is_steady_at(slot));
     assert!(store.steady_summary_at(slot).on_bridge());
@@ -1122,7 +1227,11 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     );
     terrain.stamp_dummy_cell_requested_coord(-9, -9);
     let mut offmap = GameEntity::test_default(20, "MTNK", "Americans", 0, 0);
-    offmap.lifecycle.set_cell_marked_for_test(true);
+    let mut offmap_hot = crate::sim::entity_store::HotRow::default();
+    offmap_hot
+        .status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     offmap
         .position
         .put_location(crate::sim::components::DriveCoord {
@@ -1130,7 +1239,12 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
             y: 128,
             z: 0,
         });
-    let offmap_summary = SteadySummary::of(&offmap, obj, Some(&terrain));
+    let offmap_summary = SteadySummary::of(
+        &offmap,
+        offmap_hot,
+        obj,
+        Some(&terrain),
+    );
     assert!(offmap_summary.may_be_high_or_offmap());
     assert_eq!(terrain.dummy_cell_requested_coord(), (-9, -9));
 }

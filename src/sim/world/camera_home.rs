@@ -41,13 +41,13 @@ pub(crate) fn opening_view_on_player_technos(
     let entities = entity_store;
     let (mut sum_x, mut sum_y, mut count) = (0i32, 0i32, 0i32);
     for ordinal in 0..entities.techno_registry_len() {
-        let Some(entity) = entities
+        let Some((entity, status)) = entities
             .techno_registry_at(ordinal)
-            .and_then(|id| entities.get(id))
+            .and_then(|id| entities.get_with_status(id))
         else {
             continue;
         };
-        if entity.lifecycle.in_limbo() || !entity.seldom.discovery.owned_by_current_house() {
+        if status.in_limbo() || !entity.seldom.discovery.owned_by_current_house() {
             continue;
         }
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
@@ -131,23 +131,23 @@ pub fn home_camera_coordinate(
     let mut preferred = NO_COORD;
     let mut fallback = NO_COORD;
     for &id in house.base_projection().buildings().iter().rev() {
-        let Some(entity) = entities.get(id) else {
+        let Some((entity, status)) = entities.get_with_status(id) else {
             continue;
         };
-        if entity.lifecycle.in_limbo() {
+        if status.in_limbo() {
             continue;
         }
         let Some(kind) = interner.object_type(entity.type_ref(), rules) else {
             continue;
         };
         if kind.construction_yard {
-            let point = object_get_coords(entity, terrain);
+            let point = object_get_coords(entity, status.on_bridge(), terrain);
             preferred = [point.x, point.y, point.z];
             if production.is_primary_factory(id) {
                 break;
             }
         } else if fallback == NO_COORD {
-            let point = object_get_coords(entity, terrain);
+            let point = object_get_coords(entity, status.on_bridge(), terrain);
             fallback = [point.x, point.y, point.z];
         }
     }
@@ -155,9 +155,9 @@ pub fn home_camera_coordinate(
         // UnitClass::Array uses stable removal (7358B3..7358DE). The
         // store's monotone stable handles retain that order independently
         // of Logic's active-object order, including constructor Limbo.
-        for (_, entity) in entities.iter_sorted().rev() {
+        for (_, entity, status) in entities.iter_with_status().rev() {
             if entity.category() != EntityCategory::Unit
-                || entity.lifecycle.in_limbo()
+                || status.in_limbo()
                 || !house_is_human_player(session, houses, entity.owner())
                 || !rules.general.base_unit_types.iter().any(|name| {
                     interner
@@ -167,7 +167,7 @@ pub fn home_camera_coordinate(
             {
                 continue;
             }
-            let point = object_get_coords(entity, terrain);
+            let point = object_get_coords(entity, status.on_bridge(), terrain);
             preferred = [point.x, point.y, point.z];
             break;
         }

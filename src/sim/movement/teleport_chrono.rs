@@ -144,20 +144,21 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        let actor = self
+        let (actor, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .ok_or("ChronoWarpTo missing actor")?;
         if super::air_movement::is_high_flying(
             actor,
+            status,
             self.map.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         ) || crate::sim::superweapon::invulnerability::is_invulnerable(
             actor.invulnerability.as_ref(),
             self.session.binary_frame(),
         ) || actor.chrono_warp_latch()
-            || actor.is_warped_out()
+            || status.is_warped_out()
             || actor.is_warping_in()
         {
             return Ok(false);
@@ -352,9 +353,7 @@ fn foot(category: EntityCategory) -> bool {
 
 /// Object `+0x90`.
 fn chrono_owner_alive(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .is_some_and(|entity| !entity.death.is_dying() && entity.lifecycle.object_alive())
+    entities.is_active(id)
 }
 
 impl Simulation {
@@ -409,8 +408,8 @@ impl Simulation {
         }
         match warp.state() {
             0 => {
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.set_warped_out(true); // 7197D0
+                if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
+                    status.enter_warp_out(); // 7197D0
                     if let Some(warp) = entity.chrono_warp_mut() {
                         warp.set_bytes(true, false);
                         warp.start_timer(frame, CHRONO_WARP_OUT_FRAMES);
@@ -468,13 +467,13 @@ impl Simulation {
                     WarpSound::Out,
                     rules,
                 );
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.set_warped_out(false); // 7198EE, even when an erase head remains
+                if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id) {
+                    status.exit_warp_out(); // 7198EE, even when an erase head remains
                     if let Some(warp) = entity.chrono_warp_mut() {
                         warp.set_bytes(false, true);
                     }
                     // The warp-out's OnBridge clear (`0x007198FA`).
-                    entity.on_bridge.store(false);
+                    status.on_bridge_mut().store(false);
                     if let Some(locomotor) = entity.locomotor.as_mut() {
                         locomotor.store_ground_layer(false);
                     }
@@ -845,9 +844,9 @@ fn chrono_playfield_check(
         return;
     };
     if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(cell, playfield_bounds, terrain)
-        && let Some(entity) = entities.get_mut(id)
+        && let Some(status) = entities.status_mut(id)
     {
-        entity.in_playfield.leave();
+        status.in_playfield_mut().leave();
     }
 }
 
@@ -919,9 +918,10 @@ fn chrono_answer(
 /// Location while Marked is the null coordinate).
 fn chrono_location_and_marked(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> (DriveCoord, DriveCoord) {
-    let location = super::ground_pose::object_location(entity, terrain);
+    let location = super::ground_pose::object_location(entity, on_bridge, terrain);
     let marked = entity
         .locomotor
         .as_ref()
@@ -947,10 +947,11 @@ pub(crate) fn chrono_place(
     coord: DriveCoord,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    let (_, marked) = chrono_location_and_marked(entity, map.resolved_terrain.as_ref());
+    let (_, marked) =
+        chrono_location_and_marked(entity, status.on_bridge(), map.resolved_terrain.as_ref());
     Simulation::object_raw_receiver_at(
         &mut *substrate,
         &map.path_grid,
@@ -968,12 +969,12 @@ pub(crate) fn chrono_place(
             .then(|| super::ground_pose::deck_surface_z(&cells, cell, ground));
         (ground, deck)
     });
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((entity, status)) = substrate.entities.get_mut_with_status(id) else {
         return;
     };
-    let deck = if entity.on_bridge() { None } else { deck };
+    let deck = if status.on_bridge() { None } else { deck };
     let on_bridge = deck.is_some();
-    entity.on_bridge.store(on_bridge);
+    status.on_bridge_mut().store(on_bridge);
     let z = deck.unwrap_or(ground);
     let marked = DriveCoord {
         x: coord.x,
@@ -1282,10 +1283,11 @@ fn chrono_walk_tail(
             blocked = true;
         }
     }
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return !blocked;
     };
-    let (location, marked) = chrono_location_and_marked(entity, map.resolved_terrain.as_ref());
+    let (location, marked) =
+        chrono_location_and_marked(entity, status.on_bridge(), map.resolved_terrain.as_ref());
     if blocked {
         chrono_retarget_blocked(
             playfield_bounds,
@@ -1367,8 +1369,8 @@ fn ares_chrono_make_room(
         Some(id)
     } else if !protected && object_infantry && owner_infantry {
         other.filter(|&other| {
-            entities.get(other).is_some_and(|entity| {
-                super::ground_pose::object_get_coords(entity, terrain) == coord
+            entities.get_with_status(other).is_some_and(|(entity, status)| {
+                super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain) == coord
             })
         })
     } else if protected {
@@ -1404,7 +1406,7 @@ fn chrono_telefrag(
         return;
     };
     let frame = binary_frame;
-    let Some(entity) = entities.get(other) else {
+    let Some((entity, status)) = entities.get_with_status(other) else {
         return;
     };
     let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
@@ -1412,7 +1414,7 @@ fn chrono_telefrag(
         frame,
     );
     if !iron_curtained && entity.category() == EntityCategory::Infantry && owner_infantry {
-        let at = super::ground_pose::object_get_coords(entity, terrain);
+        let at = super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
         if at == coord {
             chrono_c4_kill(entities, call_follow_ups, interner, other, rules);
         }
@@ -1652,10 +1654,10 @@ impl Simulation {
         let hover = if rules.ares() {
             let unit = (water_tile && category == EntityCategory::Unit)
                 .then(|| {
-                    let entity = self.substrate.entities.get(id)?;
+                    let (entity, status) = self.substrate.entities.get_with_status(id)?;
                     let object = self.object_type(entity.type_ref(), rules)?;
                     Some((
-                        entity.deactivated.is_offline(),
+                        status.is_offline(),
                         object.speed_type == SpeedType::Hover && object.jumpjet,
                     ))
                 })

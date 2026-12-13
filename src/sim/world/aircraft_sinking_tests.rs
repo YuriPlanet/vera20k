@@ -61,9 +61,8 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(aircraft)
+            .health(aircraft)
             .unwrap()
-            .health
             .current(),
         50
     );
@@ -88,12 +87,12 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
         &mut super::super::techno_ai::ObjectAiCtx::default(),
     )
     .expect("lethal parasite in the ordinary Foot tail");
-    let actor = sim
+    let (actor, actor_status) = sim
         .substrate
         .entities
-        .get(aircraft)
+        .get_with_status(aircraft)
         .expect("deferred deletion until frame tail");
-    assert!(!actor.lifecycle.object_alive());
+    assert!(!actor_status.is_object_alive());
     assert!(sim.substrate.pending_delete.contains_object(&aircraft));
     assert_eq!(position_world_coord(&actor.position), before);
     assert_eq!(wake_count(&sim), wakes_before);

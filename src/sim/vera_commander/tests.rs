@@ -1278,7 +1278,7 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
         );
     }
     attach(&mut sim);
-    let initial_health = sim.entities().get(remote).unwrap().health.current();
+    let initial_health = sim.entities().health(remote).unwrap().current();
     let mut manned = false;
     for _ in 0..600 {
         let frame = sim
@@ -1326,8 +1326,8 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
         manned, !abilities_claimed,
         "only the controller that owns garrison orders assigns a defender"
     );
-    let untouched = sim.entities().get(remote).unwrap();
-    assert_eq!(untouched.health.current(), initial_health);
+    let (untouched, untouched_core) = sim.entities().get_with_core(remote).unwrap();
+    assert_eq!(untouched_core.health().current(), initial_health);
     assert!(untouched.passenger_role().occupants().is_empty());
 }
 
@@ -2195,7 +2195,7 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
         "ExpandBases=yes with a live MCV must not trigger no_factory all_to_hunt"
     );
     assert_ne!(
-        sim.entities().get(mcv).unwrap().mission.queued().known(),
+        sim.entities().mission(mcv).unwrap().queued().known(),
         Some(MissionType::Hunt),
         "ExpandBases=yes starting MCV must not be hijacked by house_strategy all_to_hunt"
     );
@@ -2212,7 +2212,7 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
         "Original AI must keep native no_factory all_to_hunt bias"
     );
     assert_eq!(
-        sim.entities().get(mcv).unwrap().mission.queued().known(),
+        sim.entities().mission(mcv).unwrap().queued().known(),
         Some(MissionType::Hunt),
         "Original AI must keep native no_factory all_to_hunt behavior"
     );
@@ -4579,7 +4579,7 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
             },
             Some(&rules),
         ));
-        let initial_hp = sim.entities().get(bunker).unwrap().health.current();
+        let initial_hp = sim.entities().health(bunker).unwrap().current();
         let mut fired_on_bunker = false;
         for _ in 0..240 {
             let frame = sim
@@ -4600,15 +4600,15 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
                 break;
             }
         }
-        let t = sim.entities().get(tank).unwrap();
+        let (t, t_hot) = sim.entities().get_with_hot(tank).unwrap();
         assert!(
             fired_on_bunker,
             "unsnapped AttackMove onto neutral bunker must reproduce Override(Attack) (hp={initial_hp}->{}, tank=({},{}), mission={:?}, target={:?}, nav={:?})",
-            sim.entities().get(bunker).unwrap().health.current(),
+            sim.entities().health(bunker).unwrap().current(),
             t.position.rx(),
             t.position.ry(),
-            t.mission.effective().known(),
-            t.attack_target.target(),
+            t_hot.mission().effective().known(),
+            sim.entities().attack_target_of(tank),
             t.navigation.nav_com(),
         );
     }
@@ -4628,7 +4628,7 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
     orders.attack_move(&mut state, &[tank_own], (18, 18));
     assert_eq!(orders.groups.len(), 1);
     assert!(sim.apply_command("Russians", &orders.groups[0][0].payload, Some(&rules)));
-    let initial_hp = sim.entities().get(bunker).unwrap().health.current();
+    let initial_hp = sim.entities().health(bunker).unwrap().current();
     for _ in 0..240 {
         let frame = sim
             .advance_app_frame(
@@ -4647,7 +4647,7 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
             "snapped AttackMove must never fire on the neutral bunker"
         );
     }
-    assert_eq!(sim.entities().get(bunker).unwrap().health.current(), initial_hp);
+    assert_eq!(sim.entities().health(bunker).unwrap().current(), initial_hp);
 
     // Passive-structure breakout: if a tank is latched onto the neutral bunker
     // via Override(Attack) or an evacuated garrison, Orders::attack_move pulls

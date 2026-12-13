@@ -428,7 +428,7 @@ fn crack_ice(
     cell: (u16, u16),
     breaker: Option<u64>,
 ) -> bool {
-    if breaker.is_some_and(|id| entities.get(id).is_some_and(|entity| entity.on_bridge())) {
+    if breaker.is_some_and(|id| entities.on_bridge(id)) {
         return false;
     }
     let tiles = run.tiles;
@@ -487,17 +487,17 @@ fn break_ice(
 ) -> bool {
     let row = match breaker {
         Some(id) => {
-            let Some(entity) = entities.get(id) else {
+            let Some(status) = entities.status(id) else {
                 return false;
             };
             // RESIDUAL: Techno vt+0xBC (0x5870a0) also refuses a unit
             // off a bridge whose centre stands over three levels above
             // its coordinate's ground on a bridge cell; OnBridge stands
             // in for it.
-            if entity.on_bridge() {
+            if status.on_bridge() {
                 return false;
             }
-            facing_eighth(entity.body_facing_current(binary_frame))
+            facing_eighth(entities.body_facing_current(id, binary_frame).unwrap_or(0))
         }
         None => 8,
     };
@@ -561,11 +561,11 @@ impl Simulation {
         })
         .collect();
         for id in occupants {
-            let Some(entity) = self.substrate.entities.get(id) else {
+            let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
                 continue;
             };
             // A dead object is already off its cell's list in Firestorm.
-            if !entity.category().is_foot() || !entity.lifecycle.object_alive() {
+            if !entity.category().is_foot() || !status.is_object_alive() {
                 continue;
             }
             let category = entity.category();
@@ -577,12 +577,7 @@ impl Simulation {
             match category {
                 EntityCategory::Infantry | EntityCategory::Aircraft => {
                     for event in [48, 29] {
-                        if self
-                            .substrate
-                            .entities
-                            .get(id)
-                            .is_some_and(|entity| entity.lifecycle.object_alive())
-                        {
+                        if self.substrate.entities.is_object_alive(id) {
                             self.dispatch_object_tag_event(
                                 id,
                                 event,

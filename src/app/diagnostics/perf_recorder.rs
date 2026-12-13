@@ -21,9 +21,38 @@ use crate::app::diagnostics::state::{RENDER_PHASE_KEYS, RenderPhases};
 use crate::app::process_stats::ProcessStatsSampler;
 use crate::util::time::Duration;
 
+/// Time spent executing on this thread. Reading the clock at the same
+/// boundaries as the wall timers separates CPU work from blocked time.
+pub struct CpuStart(Option<Duration>);
+
+impl CpuStart {
+    pub fn now() -> Self {
+        Self(super::thread_load::calling_thread_cpu())
+    }
+
+    pub fn elapsed(self) -> Option<Duration> {
+        Some(super::thread_load::calling_thread_cpu()?.saturating_sub(self.0?))
+    }
+}
+
 /// Per-frame particle and render-pass counters recorded by the `perf` build.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RenderPerfStats {
+    /// Draw start to hand-off, excluding simulation service.
+    pub picture_cpu: Option<Duration>,
+    /// Terrain, objects and other world preparation together.
+    pub world_cpu: Option<Duration>,
+    /// Encoding, including any submissions inside the draw.
+    pub encoding_cpu: Option<Duration>,
+    /// Elapsed time in surface acquisition.
+    pub acquire: Duration,
+    /// Waits on the preceding submission since the last picture. These can
+    /// occur before drawing starts or during acquisition and are not additive.
+    pub handoff_wait: Duration,
+    /// Number of planned parents emitted by the visible object walk.
+    pub object_plans: usize,
+    /// Display effects, including building animations and particles.
+    pub display_effects: Duration,
     pub render_particles: Duration,
     pub particles_drawn: usize,
     pub translucent_particles_drawn: usize,
@@ -264,6 +293,13 @@ impl PerfRecorder {
             "threads".to_owned(),
             "working_set_mb".to_owned(),
             "peak_working_set_mb".to_owned(),
+            "picture_cpu_ms".to_owned(),
+            "world_cpu_ms".to_owned(),
+            "encoding_cpu_ms".to_owned(),
+            "acquire_ms".to_owned(),
+            "handoff_wait_ms".to_owned(),
+            "object_plans".to_owned(),
+            "display_effects_ms".to_owned(),
             "gpu_ms".to_owned(),
         ]);
         format!("{}\n", columns.join(","))
@@ -335,6 +371,16 @@ impl PerfRecorder {
             format!("{:.1}", process.working_set_mb),
             format!("{:.1}", process.peak_working_set_mb),
         ]);
+        let render = sample.render_stats;
+        values.extend([
+            render.picture_cpu.map_or_else(String::new, ms),
+            render.world_cpu.map_or_else(String::new, ms),
+            render.encoding_cpu.map_or_else(String::new, ms),
+            ms(render.acquire),
+            ms(render.handoff_wait),
+            render.object_plans.to_string(),
+            ms(render.display_effects),
+        ]);
         values.push(
             sample
                 .gpu_ms
@@ -399,7 +445,7 @@ mod tests {
         let columns: Vec<&str> = header.trim_end().split(',').collect();
         assert_eq!(
             columns.len(),
-            5 + PHASE_KEYS.len() + 1 + RENDER_PHASE_KEYS.len() + 12 + 11 + 5 + 1
+            5 + PHASE_KEYS.len() + 1 + RENDER_PHASE_KEYS.len() + 12 + 11 + 5 + 7 + 1
         );
         assert_eq!(
             &columns[..5],
@@ -465,6 +511,13 @@ mod tests {
                 packed_waves: 3,
                 packed_passes: 6,
                 packed_pieces: 320,
+                picture_cpu: Some(Duration::from_micros(7200)),
+                world_cpu: Some(Duration::from_micros(4200)),
+                encoding_cpu: None,
+                acquire: Duration::from_micros(220),
+                handoff_wait: Duration::from_micros(80),
+                object_plans: 311,
+                display_effects: Duration::from_micros(865),
             },
             path: None,
             gpu_ms: Some(3.25),
@@ -496,6 +549,11 @@ mod tests {
                 "12", "340", "0.500", "0.750", "340", "320", "14", "1", "1", "3", "6", "320"
             ],
             "particle and packed-pass cells match recorded counters"
+        );
+        assert_eq!(cells.len(), PerfRecorder::header().split(',').count());
+        assert_eq!(
+            &cells[cells.len() - 8..],
+            ["7.200", "4.200", "", "0.220", "0.080", "311", "0.865", "3.250"]
         );
         let without = recorder.row(perf_row(false));
         let cells: Vec<&str> = without.trim_end().split(',').collect();

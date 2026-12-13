@@ -501,15 +501,12 @@ fn house_directive_transferred_base_dies_with_original_house() {
         true
     ));
     assert!(
-        sim.substrate
-            .entities
-            .get(ids[1])
-            .is_none_or(|entity| entity.health.current() <= 0),
+        !sim.substrate.entities.is_alive(ids[1]),
         "the original house's destruction must kill its transferred building"
     );
-    assert!(sim.substrate.entities.get(ids[2]).unwrap().health.current() > 0);
-    assert!(sim.substrate.entities.get(ids[0]).unwrap().health.current() > 0);
-    assert!(sim.substrate.entities.get(ids[3]).unwrap().health.current() > 0);
+    assert!(sim.substrate.entities.is_alive(ids[2]));
+    assert!(sim.substrate.entities.is_alive(ids[0]));
+    assert!(sim.substrate.entities.is_alive(ids[3]));
 }
 
 #[test]

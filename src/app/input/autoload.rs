@@ -237,10 +237,10 @@ fn collect_facts(
     let mut passengers = Vec::new();
     let mut transports = Vec::new();
     for &id in selected {
-        let Some(entity) = sim.entities().get(id) else {
+        let Some((entity, core)) = sim.entities().get_with_core(id) else {
             continue;
         };
-        if !entity.is_alive() || entity.death.is_dying() {
+        if !core.is_alive() || core.status().is_dying() {
             continue;
         }
         if entity.passenger_role().is_inside_transport() {

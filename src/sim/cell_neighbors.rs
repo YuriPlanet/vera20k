@@ -42,8 +42,13 @@ fn foot_neighbor_high_flight(
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> bool {
-    entities.get(id).is_some_and(|entity| {
-        crate::sim::movement::air_movement::is_high_flying(entity, terrain, Some((rules, interner)))
+    entities.get_with_status(id).is_some_and(|(entity, status)| {
+        crate::sim::movement::air_movement::is_high_flying(
+            entity,
+            status,
+            terrain,
+            Some((rules, interner)),
+        )
     })
 }
 
@@ -126,8 +131,8 @@ impl Simulation {
         if Self::foot_neighbor_position(substrate, id).is_none() {
             return;
         }
-        let entity = substrate.entities.get(id).unwrap();
-        if !entity.lifecycle.in_limbo() {
+        let (entity, status) = substrate.entities.get_with_status(id).unwrap();
+        if !status.in_limbo() {
             Self::adjust_foot_neighbors(
                 resolved_terrain,
                 overlay_grid,
@@ -277,10 +282,6 @@ mod tests {
             entity.set_category_for_test(EntityCategory::Aircraft);
             entity.set_type_ref_for_test(sim.intern("ORCA"));
             entity.set_owner_for_test(sim.intern("Americans"));
-            entity.lifecycle.set_in_limbo_for_test(false);
-            entity
-                .lifecycle
-                .set_cell_marked_for_test(input["marked"].as_bool().unwrap_or(true));
             entity
                 .position
                 .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap_or(0) as i32));
@@ -289,6 +290,11 @@ mod tests {
                 input["old"][1].as_i64().unwrap() as i16,
             ));
             sim.substrate.entities.insert(entity);
+            let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(input["marked"].as_bool().unwrap_or(true));
             let rules = input["rocket_phase"].as_u64().map(|phase| {
                 // The supplied phase is the installed Rocket's MissionState
                 // (+0x40); zero stands for no Rocket locomotor at all.

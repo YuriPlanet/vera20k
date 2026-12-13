@@ -42,7 +42,7 @@ fn scripted_result_win_survives_restore_then_admits_normal_match_exit() {
         "EOF is not held on Script7"
     );
     assert!(sim.team_script_vm().team_for_member(member).is_none());
-    assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
+    assert!(sim.entities().is_object_alive(member));
 }
 
 #[test]
@@ -105,5 +105,5 @@ fn scripted_result_loss_reaches_campaign_result_after_the_retail_delay() {
     );
     assert!(sim.team_script_vm().vm().team(team).is_none());
     assert!(sim.team_script_vm().team_for_member(member).is_none());
-    assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
+    assert!(sim.entities().is_object_alive(member));
 }

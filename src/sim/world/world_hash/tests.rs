@@ -3,6 +3,53 @@
 
 use super::*;
 
+#[test]
+fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() {
+    let mut sim = Simulation::new();
+    let store = &mut sim.substrate.entities;
+    for id in 1..=4224 {
+        store.insert(GameEntity::test_default(id, "MTNK", "Americans", 8, 8));
+        if id % 3 == 0 {
+            store.owe_visit(id);
+        }
+    }
+    for id in (1..=4224).step_by(59) {
+        store.remove(id);
+    }
+    let store = &sim.substrate.entities;
+    let (observed, retained) = entity_digests(
+        store,
+        &sim.substrate.slave_managers,
+        &sim.substrate.miners,
+        &sim.bombs,
+        &sim.session,
+        None,
+    );
+    let expected: Vec<_> = store
+        .values()
+        .map(|entity| {
+            let id = entity.stable_id();
+            let mut hasher = StateHasher::new();
+            hash_entity_owed(
+                entity,
+                store.hot_of(id).unwrap(),
+                &sim.substrate.slave_managers,
+                &sim.substrate.miners,
+                &sim.bombs,
+                sim.session.binary_frame(),
+                store.owed_visits(id),
+                &mut hasher,
+            );
+            if sim.session.execution_topology().is_lockstep() {
+                entity.seldom.discovery.hash_network(&mut hasher);
+            }
+            hasher.finish()
+        })
+        .collect();
+    assert!(!retained);
+    assert_eq!(observed, expected);
+}
+
 #[cfg(all(test, tests_sim_world_t_z))]
 mod retained_cell_hash_tests {
     use super::*;
@@ -25,14 +72,12 @@ mod retained_cell_hash_tests {
         // Every cell is deliberately unallocated. These different requested
         // coordinates retain the same process object; hashing may not stamp it.
         for retained_field in 0..8 {
-            entity.attack_target.set_for_test(None);
+            let mut attack_target = None;
             entity.seldom.suspended_attack_target.set_for_test(None);
             entity.set_archive_target(None);
             entity.navigation = Default::default();
             match retained_field {
-                0 => entity
-                    .attack_target
-                    .set_for_test(Some(TargetKind::Cell(1, 2))),
+                0 => attack_target = Some(TargetKind::Cell(1, 2)),
                 1 => entity
                     .seldom
                     .suspended_attack_target
@@ -56,6 +101,11 @@ mod retained_cell_hash_tests {
                 _ => unreachable!(),
             }
             sim.substrate.entities.insert(entity.clone());
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(attack_target);
             dummy.stamp_coord(99, 98);
             let before = sim.state_hash();
             assert_eq!(dummy.snapshot().coord, (99, 98));
@@ -786,23 +836,37 @@ mod lifecycle_hash_tests {
     #[test]
     fn lifecycle_authority_axes_and_pending_queue_change_state_hash() {
         {
-            assert_entity_mutation_changes_hash(|entity| {
-                entity
-                    .lifecycle
-                    .set_object_alive_for_test(!entity.lifecycle.object_alive());
+            let assert_status_mutation_changes_hash =
+                |mutate: fn(&mut crate::sim::entity_store::HotStatus)| {
+                    let mut sim = Simulation::new();
+                    sim.substrate
+                        .entities
+                        .insert(GameEntity::test_default(1, "E1", "Americans", 5, 5));
+                    let before = sim.state_hash();
+                    mutate(sim.substrate.entities.status_mut_for_test(1).unwrap());
+                    assert_ne!(sim.state_hash(), before);
+                };
+            assert_status_mutation_changes_hash(|status| {
+                let alive = status.is_object_alive();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(!alive);
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity
-                    .lifecycle
-                    .set_in_limbo_for_test(!entity.lifecycle.in_limbo());
+            assert_status_mutation_changes_hash(|status| {
+                let in_limbo = status.in_limbo();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(!in_limbo);
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity
-                    .lifecycle
-                    .set_cell_marked_for_test(!entity.lifecycle.cell_marked());
+            assert_status_mutation_changes_hash(|status| {
+                let marked = status.cell_marked();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_cell_marked_for_test(!marked);
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity.death.set_dying_for_test(!entity.death.is_dying());
+            assert_status_mutation_changes_hash(|status| {
+                let dying = status.is_dying();
+                status.death_mut_for_test().set_dying_for_test(!dying);
             });
             assert_entity_mutation_changes_hash(|entity| {
                 let eligible = entity.seldom.removal_facts.dirty_rect_eligible();
@@ -822,8 +886,9 @@ mod lifecycle_hash_tests {
                 let occupier = entity.seldom.removal_facts.occupier();
                 entity.seldom.removal_facts.set_occupier_for_test(!occupier);
             });
-            assert_entity_mutation_changes_hash(|entity| {
-                entity.set_in_playfield(!entity.in_playfield());
+            assert_status_mutation_changes_hash(|status| {
+                let in_playfield = status.in_playfield();
+                status.set_in_playfield_for_test(!in_playfield);
             });
             {
                 let mut mutated = Simulation::new();
@@ -879,9 +944,15 @@ mod mission_authority_hash_tests {
     }
 
     fn hash_mission(fixture: MissionTestFixture) -> u64 {
-        let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
-        entity.mission.apply_test_fixture(fixture);
-        hash_entity(entity)
+        let mut sim = Simulation::new();
+        let entity = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
+        sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(1)
+            .unwrap()
+            .apply_test_fixture(fixture);
+        sim.state_hash()
     }
 
     fn hash_leaf(leaf: MissionLeafState) -> u64 {
@@ -1830,7 +1901,10 @@ mod radio_contact_hash_tests {
     use crate::sim::combat::Health;
     use crate::sim::game_entity::GameEntity;
 
-    fn vehicle_entity(interner: &mut crate::sim::intern::StringInterner, id: u64) -> GameEntity {
+    fn vehicle_entity(
+        interner: &mut crate::sim::intern::StringInterner,
+        id: u64,
+    ) -> (GameEntity, crate::sim::entity_store::HotRow) {
         GameEntity::new_at_frame_zero_for_test(
             id,
             10,
@@ -1851,16 +1925,16 @@ mod radio_contact_hash_tests {
     fn live_radio_contacts_change_state_hash_per_mover() {
         let mut sim_a = Simulation::new();
         let mut sim_b = Simulation::new();
-        let mut contacted = vehicle_entity(&mut sim_a.interner, 1);
+        let (mut contacted, contacted_hot) = vehicle_entity(&mut sim_a.interner, 1);
         let unrelated = vehicle_entity(&mut sim_a.interner, 2);
         let contacted_b = vehicle_entity(&mut sim_b.interner, 1);
         let unrelated_b = vehicle_entity(&mut sim_b.interner, 2);
 
         contacted.mark_live_contact_with(100);
-        sim_a.substrate.entities.insert(contacted);
-        sim_a.substrate.entities.insert(unrelated);
-        sim_b.substrate.entities.insert(contacted_b);
-        sim_b.substrate.entities.insert(unrelated_b);
+        sim_a.substrate.entities.insert_pair((contacted, contacted_hot));
+        sim_a.substrate.entities.insert_pair(unrelated);
+        sim_b.substrate.entities.insert_pair(contacted_b);
+        sim_b.substrate.entities.insert_pair(unrelated_b);
 
         assert_ne!(
             sim_a.state_hash(),
@@ -1882,17 +1956,23 @@ mod radio_contact_hash_tests {
         let mut with_stale_contact = Simulation::new();
         let mut never_contacted = Simulation::new();
 
-        let mut removed = vehicle_entity(&mut with_stale_contact.interner, 1);
-        let mut survivor = vehicle_entity(&mut with_stale_contact.interner, 2);
+        let (mut removed, removed_hot) = vehicle_entity(&mut with_stale_contact.interner, 1);
+        let (mut survivor, survivor_hot) = vehicle_entity(&mut with_stale_contact.interner, 2);
         removed.mark_live_contact_with(2);
         survivor.mark_live_contact_with(1);
-        with_stale_contact.substrate.entities.insert(removed);
-        with_stale_contact.substrate.entities.insert(survivor);
+        with_stale_contact
+            .substrate
+            .entities
+            .insert_pair((removed, removed_hot));
+        with_stale_contact
+            .substrate
+            .entities
+            .insert_pair((survivor, survivor_hot));
 
         let removed_b = vehicle_entity(&mut never_contacted.interner, 1);
         let survivor_b = vehicle_entity(&mut never_contacted.interner, 2);
-        never_contacted.substrate.entities.insert(removed_b);
-        never_contacted.substrate.entities.insert(survivor_b);
+        never_contacted.substrate.entities.insert_pair(removed_b);
+        never_contacted.substrate.entities.insert_pair(survivor_b);
 
         for id in [1, 2] {
             assert!(matches!(
@@ -1995,7 +2075,7 @@ mod infantry_hash_tests {
     fn hash_entity(
         interner: &mut crate::sim::intern::StringInterner,
         category: EntityCategory,
-    ) -> GameEntity {
+    ) -> (GameEntity, crate::sim::entity_store::HotRow) {
         GameEntity::new_at_frame_zero_for_test(
             1,
             0,
@@ -2014,9 +2094,9 @@ mod infantry_hash_tests {
 
     fn hash_with_animation(category: EntityCategory, animation: Option<Animation>) -> u64 {
         let mut sim = Simulation::new();
-        let mut entity = hash_entity(&mut sim.interner, category);
+        let (mut entity, hot) = hash_entity(&mut sim.interner, category);
         entity.animation = animation;
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, hot));
         sim.state_hash()
     }
 
@@ -2065,7 +2145,7 @@ mod infantry_hash_tests {
         {
             let mut sim_a = Simulation::new();
             let mut sim_b = Simulation::new();
-            let mut a = hash_entity(&mut sim_a.interner, EntityCategory::Infantry);
+            let (mut a, a_hot) = hash_entity(&mut sim_a.interner, EntityCategory::Infantry);
             let b = hash_entity(&mut sim_b.interner, EntityCategory::Infantry);
             a.infantry = Some({
                 let mut runtime = InfantryRuntime::new();
@@ -2073,13 +2153,13 @@ mod infantry_hash_tests {
                 runtime.set_is_prone_for_test(false);
                 runtime
             });
-            sim_a.substrate.entities.insert(a);
-            sim_b.substrate.entities.insert(b);
+            sim_a.substrate.entities.insert_pair((a, a_hot));
+            sim_b.substrate.entities.insert_pair(b);
             assert_ne!(sim_a.state_hash(), sim_b.state_hash());
 
             let mut sim_a = Simulation::new();
             let mut sim_b = Simulation::new();
-            let mut a = hash_entity(&mut sim_a.interner, EntityCategory::Infantry);
+            let (mut a, a_hot) = hash_entity(&mut sim_a.interner, EntityCategory::Infantry);
             let b = hash_entity(&mut sim_b.interner, EntityCategory::Infantry);
             a.infantry = Some({
                 let mut runtime = InfantryRuntime::new();
@@ -2087,27 +2167,27 @@ mod infantry_hash_tests {
                 runtime.set_is_prone_for_test(true);
                 runtime
             });
-            sim_a.substrate.entities.insert(a);
-            sim_b.substrate.entities.insert(b);
+            sim_a.substrate.entities.insert_pair((a, a_hot));
+            sim_b.substrate.entities.insert_pair(b);
             assert_ne!(sim_a.state_hash(), sim_b.state_hash());
         }
         {
             let mut sim_a = Simulation::new();
             let mut sim_b = Simulation::new();
-            let mut a = hash_entity(&mut sim_a.interner, EntityCategory::Infantry);
+            let (mut a, a_hot) = hash_entity(&mut sim_a.interner, EntityCategory::Infantry);
             let b = hash_entity(&mut sim_b.interner, EntityCategory::Infantry);
             a.infantry = Some({
                 let mut runtime = InfantryRuntime::new();
                 runtime.set_cell_entry_blocked_for_test(true);
                 runtime
             });
-            sim_a.substrate.entities.insert(a);
-            sim_b.substrate.entities.insert(b);
+            sim_a.substrate.entities.insert_pair((a, a_hot));
+            sim_b.substrate.entities.insert_pair(b);
             assert_ne!(sim_a.state_hash(), sim_b.state_hash());
             // A clear byte folds nothing: prior streams keep their pins.
             let mut sim_c = Simulation::new();
             let c = hash_entity(&mut sim_c.interner, EntityCategory::Infantry);
-            sim_c.substrate.entities.insert(c);
+            sim_c.substrate.entities.insert_pair(c);
             assert_eq!(sim_b.state_hash(), sim_c.state_hash());
         }
     }
@@ -2118,7 +2198,7 @@ mod infantry_hash_tests {
         use crate::sim::timer::CdTimer;
         let mut sim = Simulation::new();
         let actor = hash_entity(&mut sim.interner, EntityCategory::Infantry);
-        sim.substrate.entities.insert(actor);
+        sim.substrate.entities.insert_pair(actor);
         let before = sim.state_hash();
         let mut retained = FootPathRuntime::at_frame(0);
         retained.set_movement_timer_for_test(CdTimer::from_raw(-1, -7));
@@ -2166,7 +2246,7 @@ mod infantry_hash_tests {
         // retained Foot state from that established load-time RNG change.
         sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let actor = hash_entity(&mut sim.interner, EntityCategory::Infantry);
-        sim.substrate.entities.insert(actor);
+        sim.substrate.entities.insert_pair(actor);
         let clear_hash = sim.state_hash();
         sim.substrate
             .entities
@@ -2228,7 +2308,7 @@ mod infantry_hash_tests {
             let type_ref = sim.interner.intern(type_name);
             sim.substrate
                 .entities
-                .insert(GameEntity::new_at_frame_zero_for_test(
+                .insert_pair(GameEntity::new_at_frame_zero_for_test(
                     1,
                     0,
                     0,
@@ -2287,9 +2367,9 @@ mod infantry_hash_tests {
         // retained-byte fixture at that same state so its full-hash assertion
         // isolates persistence, not the intentionally changed RNG future.
         sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-        let actor = hash_entity(&mut sim.interner, EntityCategory::Infantry);
+        let (actor, hot) = hash_entity(&mut sim.interner, EntityCategory::Infantry);
         assert_eq!(actor.navigation.path_runtime().scold_latch_raw(), 0);
-        sim.substrate.entities.insert(actor);
+        sim.substrate.entities.insert_pair((actor, hot));
         let clear_hash = sim.state_hash();
         let mut retained_hashes = vec![clear_hash];
         let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -2464,7 +2544,7 @@ mod rocking_hash_tests {
             5,
             true,
         );
-        sim.substrate.entities.insert(e);
+        sim.substrate.entities.insert_pair(e);
         sim
     }
 
@@ -2525,7 +2605,7 @@ mod c4_hash_tests {
             5,
             false,
         );
-        sim.substrate.entities.insert(e);
+        sim.substrate.entities.insert_pair(e);
         let h_initial = sim.state_hash();
 
         // Mutate pending_c4_detonation — hash must change.
@@ -2627,7 +2707,7 @@ mod bridge161_hash_projection_tests {
         let mut sim = Simulation::new();
         let owner = sim.intern("Americans");
         let type_ref = sim.intern("HASHFOOT");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             5,
             5,
@@ -2651,7 +2731,7 @@ mod bridge161_hash_projection_tests {
             assert!(locomotor.begin_piggyback(LocomotorKind::Teleport, 0));
         }
         entity.locomotor = Some(locomotor);
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, hot));
         sim
     }
 

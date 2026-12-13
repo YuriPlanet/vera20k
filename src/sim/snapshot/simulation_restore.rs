@@ -269,9 +269,14 @@ impl Simulation {
         // UnInit's. A live infantryman with it would take the vehicle death
         // path; his corpse is an ordinary IsAlive object at Health 0.
         for (object_id, entity) in self.substrate.entities.iter_sorted() {
+            let status = self
+                .substrate
+                .entities
+                .status(object_id)
+                .unwrap_or_default();
             if entity.category() == crate::map::entities::EntityCategory::Infantry
-                && entity.death.is_dying()
-                && entity.lifecycle.object_alive()
+                && status.is_dying()
+                && status.is_object_alive()
             {
                 return Err(SnapshotRestoreError::InvalidInfantryDyingMark { object_id });
             }
@@ -881,7 +886,7 @@ impl Simulation {
 /// dynamic queue stores and calls `InitGrowthQueues_All @ 0x00722D00` then
 /// `InitSpreadQueues_All @ 0x00722240`. Spread admission reads the ground
 /// CellClass object list, never the bridge/AltObject list.
-fn rebuild_native_tiberium_queues_after_snapshot_load(
+pub(super) fn rebuild_native_tiberium_queues_after_snapshot_load(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,

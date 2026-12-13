@@ -157,13 +157,14 @@ fn bias_base_center_to_spawn(sim: &mut Simulation, rules: &RuleSet, owner: Inter
     let mut yards = 0usize;
     let mut nearest: Option<(u16, u16)> = None;
     let mut nearest_distance = 131_072_i64;
-    for (_, entity) in sim.substrate.entities.iter_sorted() {
+    for (_, entity, core) in sim.substrate.entities.iter_with_core() {
+        let status = core.status();
         // `ConYards` holds `BuildingClass` objects; a unit whose type carries
         // `ConstructionYard=` is not one of them.
         if entity.owner() != owner
             || entity.category() != EntityCategory::Structure
-            || !entity.lifecycle.object_alive()
-            || entity.in_limbo()
+            || !status.is_object_alive()
+            || status.in_limbo()
         {
             continue;
         }
@@ -176,7 +177,7 @@ fn bias_base_center_to_spawn(sim: &mut Simulation, rules: &RuleSet, owner: Inter
         yards += 1;
         // Native's nearest pick repeats `Health > 0` on top of the vector's
         // alive, non-limbo entries.
-        if entity.health.current() <= 0 {
+        if !core.is_alive() {
             continue;
         }
         let (rx, ry) = (entity.position.rx(), entity.position.ry());
@@ -621,9 +622,9 @@ fn has_live_factory(
 ) -> bool {
     houses.get(&owner).is_some_and(|house| {
         house.base_projection().buildings().iter().any(|&id| {
-            entities.get(id).is_some_and(|building| {
-                building.is_ai_alive()
-                    && !building.lifecycle.in_limbo()
+            entities.get_with_core(id).is_some_and(|(building, core)| {
+                building.is_ai_alive_with(core.status(), core.health())
+                    && !core.status().in_limbo()
                     && interner
                         .object_type(building.type_ref(), rules)
                         .is_some_and(|ty| ty.has_factory())
@@ -651,12 +652,12 @@ fn commander_has_live_mcv(
     (0..entities.techno_registry_len()).any(|index| {
         entities
             .techno_registry_at(index)
-            .and_then(|id| entities.get(id))
-            .is_some_and(|entity| {
+            .and_then(|id| entities.get_with_core(id))
+            .is_some_and(|(entity, core)| {
                 entity.owner() == owner
                     && entity.category() == EntityCategory::Unit
-                    && entity.is_ai_alive()
-                    && !entity.lifecycle.in_limbo()
+                    && entity.is_ai_alive_with(core.status(), core.health())
+                    && !core.status().in_limbo()
                     && interner
                         .object_type(entity.type_ref(), rules)
                         .and_then(|ty| ty.deploys_into.as_deref())
@@ -697,9 +698,11 @@ pub(crate) fn fire_sale(
         else {
             break;
         };
-        let sells = sim.substrate.entities.get(id).is_some_and(|building| {
-            !building.lifecycle.in_limbo() && building.health.current() > 0
-        });
+        let sells = sim
+            .substrate
+            .entities
+            .core_of(id)
+            .is_some_and(|core| !core.status().in_limbo() && core.is_alive());
         if sells {
             sell_back(sim, rules, id, SellOrder::Computer, registry, frame_effects);
         }
@@ -741,11 +744,10 @@ pub(crate) fn all_to_hunt(
         let Some(id) = sim.substrate.entities.techno_registry_at(index) else {
             continue;
         };
-        let Some(techno) = sim.substrate.entities.get(id) else {
+        let Some((techno, status)) = sim.substrate.entities.get_with_status(id) else {
             continue;
         };
-        if techno.owner() != owner || !techno.lifecycle.cell_marked() || techno.lifecycle.in_limbo()
-        {
+        if techno.owner() != owner || !status.cell_marked() || status.in_limbo() {
             continue;
         }
         let dominated_strength = (techno.seldom.mind_control.permanent() && !human)

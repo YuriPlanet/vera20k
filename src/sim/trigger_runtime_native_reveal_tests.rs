@@ -58,7 +58,7 @@ fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch
         );
         let typ = sim.interner.intern("GTGCAN");
         let id = sim.substrate.allocate_stable_id();
-        let mut entity = GameEntity::new_at_frame_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_for_test(
             id,
             integer(&lead["cell"][0]) as u16,
             integer(&lead["cell"][1]) as u16,
@@ -74,7 +74,7 @@ fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch
             0,
         );
         entity.building_art.set_actually_placed_for_test(true);
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, hot));
         attach_object_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,

@@ -78,7 +78,7 @@ fn scene_with(mut rules: RuleSet) -> (RuleSet, Simulation, InternedId, u64, i32)
     let yard = sim
         .spawn_object_at_height("YARD", "house0", 10, 10, 0, 0, &rules)
         .expect("the PlaceAnywhere yard stands on its clear origin");
-    assert!(sim.entities().get(yard).unwrap().lifecycle.cell_marked());
+    assert!(sim.entities().status(yard).unwrap().cell_marked());
     let refund = production::techno_refund(
         &sim.substrate.entities,
         &sim.interner,
@@ -197,12 +197,13 @@ fn ares_forced_repack_put(fix: bool) {
         initial,
         "Ares refunds nothing"
     );
-    let mcv = sim
+    let (mcv, mcv_status) = sim
         .entities()
-        .values()
-        .find(|entity| sim.interner().resolve(entity.type_ref()) == "MCV")
+        .values_with_status()
+        .find(|(entity, _)| sim.interner().resolve(entity.type_ref()) == "MCV")
         .expect("Ares's forced Put places the MCV");
-    assert!(!mcv.lifecycle.in_limbo(), "the forced Put placed it");
+    let _ = mcv;
+    assert!(!mcv_status.in_limbo(), "the forced Put placed it");
     assert!(sim.entities().get(yard).is_none(), "the yard is gone");
     sim.check_defeat(Some(&rules), None);
     assert!(!sim.houses.get(&owner).unwrap().is_defeated());

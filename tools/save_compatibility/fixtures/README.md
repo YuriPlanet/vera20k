@@ -87,6 +87,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-deploy-direction.sav` | `6a94808c22` (Phobos vehicle deploy direction and animations, PR #6162) | `skirmish` |
 | `astar-corridor.sav` | `07d5f2ed83` (vehicle approach and arrival orders) | `skirmish` |
 | `move-together.sav` | `15140f9f7f` (Move Together orders) | `skirmish` |
+| `m2-epoch3-skirmish.sav` | First Milestone 2 epoch-3 save (live `APC` and `POST`) | `skirmish` |
+| `m2-epoch3-corridor.sav` | `f50478403a` (Milestone 2 with corridor orders, before group pacing) | `skirmish` |
 | `adaptive-commander.sav` | `529628ff6f` (selectable VERA AI) | `skirmish` |
 | `ai-building-queue.sav` | `c7645db23c` (AI building queue and runtime structure queue gates) | `skirmish` |
 | `classified-cameos.sav` | `c6f9726e24` (sidebar and factory orders retain their production class) | `skirmish` |

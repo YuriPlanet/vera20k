@@ -50,10 +50,7 @@ fn arena() -> (Simulation, RuleSet) {
 }
 
 fn alive(sim: &Simulation, id: u64) -> bool {
-    sim.substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| entity.lifecycle.object_alive())
+    sim.substrate.entities.is_object_alive(id)
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet, count: usize) {

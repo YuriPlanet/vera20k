@@ -63,18 +63,6 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     let mut entity = GameEntity::test_default(1, "ORCA", "Americans", 10, 10);
     entity.set_category_for_test(EntityCategory::Aircraft);
     entity.mission_leaf = MissionLeafState::aircraft_raw_for_test(0, 1);
-    entity
-        .mission
-        .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
-            current: crate::sim::mission::MissionId::from_raw(1),
-            suspended: crate::sim::mission::MissionId::NONE,
-            queued: crate::sim::mission::MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 4,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
-        });
     entity.install_ammo_for_test(Some(TechnoAmmo::new(2)));
     entity
         .ammo_mut()
@@ -83,11 +71,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     entity
         .veterancy
         .set_rank_for_test((input["veterancy"].as_u64().unwrap_or(0) * 100) as u16);
-    entity.body_facing = FacingClass::new(0, 5);
     entity.barrel_facing = Some(FacingClass::new(0, 5));
-    entity
-        .attack_target
-        .set_for_test(Some(TargetKind::Cell(10, 9)));
     entity.locomotor = Some(LocomotorState::from_object_type(
         rules.object("ORCA").unwrap(),
         0,
@@ -98,6 +82,26 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         entity.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
     }
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .mission_mut_for_test(1)
+        .unwrap()
+        .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
+            current: crate::sim::mission::MissionId::from_raw(1),
+            suspended: crate::sim::mission::MissionId::NONE,
+            queued: crate::sim::mission::MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 4,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
+        });
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(0, 5);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Cell(10, 9)));
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     sim.interner = test_interner();
     if passenger {
@@ -162,19 +166,19 @@ fn aircraft_release_control_matches_316_original_mission_suffixes() {
     for row in rows {
         let (mut sim, rules) = fixture(&row["input"]);
         let result = dispatch(&mut sim, &rules);
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, entity_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
         assert!(entity.ammo().unwrap().release_pending(), "{row}");
         assert_eq!(
             entity.ammo().unwrap().current(),
             row["input"]["ammo"].as_i64().unwrap() as i32,
             "{row}"
         );
-        let Some(sub_state) = crate::sim::aircraft::attack_state(entity) else {
+        let Some(sub_state) = crate::sim::aircraft::attack_state(entity, entity_hot.mission()) else {
             panic!("{row}")
         };
         assert_eq!(sub_state as u64, row["state"].as_u64().unwrap(), "{row}");
         assert_eq!(
-            entity.mission.dispatch_timer().delay() as i64,
+            entity_hot.mission().dispatch_timer().delay() as i64,
             row["delay"].as_i64().unwrap(),
             "{row}"
         );
@@ -199,9 +203,8 @@ fn aircraft_request_preserves_rearm_and_state3_does_not_fire_early() {
     let (mut sim, rules) = fixture(&serde_json::json!({"burst":2,"fighter":true}));
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Attack),
             3,
@@ -210,20 +213,16 @@ fn aircraft_request_preserves_rearm_and_state3_does_not_fire_early() {
     let frame = sim.session.binary_frame() as i32;
     sim.substrate
         .entities
-        .get_mut(1)
+        .rearm_timer_mut_for_test(1)
         .unwrap()
-        .seldom
-        .rearm_timer
         .set_for_test(crate::sim::timer::CdTimer::started(frame, 4));
     assert!(dispatch(&mut sim, &rules).is_empty());
     // The request leaves the object's own reload running.
     assert_eq!(
         sim.substrate
             .entities
-            .get(1)
+            .rearm_timer(1)
             .unwrap()
-            .seldom
-            .rearm_timer
             .remaining(frame),
         4
     );
@@ -293,10 +292,13 @@ fn aircraft_release_runs_through_advance_tick() {
     );
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert_eq!(sim.fire_events.len(), 2);
-    let entity = sim.substrate.entities.get(1).unwrap();
+    let (entity, entity_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert!(entity.ammo().unwrap().release_pending());
     assert_eq!(entity.ammo().unwrap().current(), 2);
-    assert_eq!(crate::sim::aircraft::attack_state(entity), Some(1));
+    assert_eq!(
+        crate::sim::aircraft::attack_state(entity, entity_hot.mission()),
+        Some(1)
+    );
 }
 
 /// A Fighter out of range (`0x00418544` then `0x0041874E`): state 4's
@@ -307,26 +309,31 @@ fn a_fighter_out_of_range_cycles_back_to_its_search() {
     let (mut sim, rules) = fixture(&serde_json::json!({"burst": 1, "fighter": true}));
     sim.substrate
         .entities
-        .get_mut(1)
+        .attack_target_mut_for_test(1)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Cell(10, 60)));
     assert!(dispatch(&mut sim, &rules).is_empty());
-    let entity = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(crate::sim::aircraft::attack_state(entity), Some(5));
-    assert_eq!(entity.mission.dispatch_timer().delay(), 1);
+    let (entity, entity_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+    assert_eq!(
+        crate::sim::aircraft::attack_state(entity, entity_hot.mission()),
+        Some(5)
+    );
+    assert_eq!(entity_hot.mission().dispatch_timer().delay(), 1);
 
     let before = sim.scenario_rng.clone();
     sim.session.set_binary_frame_for_test(1);
     assert!(dispatch(&mut sim, &rules).is_empty());
-    let entity = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(crate::sim::aircraft::attack_state(entity), Some(1));
+    let (entity, entity_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+    assert_eq!(
+        crate::sim::aircraft::attack_state(entity, entity_hot.mission()),
+        Some(1)
+    );
     let mut expected = before;
     let rate = rules
         .mission_control
         .rate_frames(crate::sim::mission::MissionType::Attack);
     assert_eq!(
-        entity.mission.dispatch_timer().delay(),
+        entity_hot.mission().dispatch_timer().delay(),
         rate + expected.next_range_i32_inclusive(0, 2)
     );
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
@@ -377,9 +384,12 @@ fn an_aircraft_carrying_a_passenger_drops_it_instead_of_firing() {
     let result = dispatch(&mut sim, &rules);
     assert!(result.is_empty(), "no shot");
     assert!(sim.projectiles.is_empty(), "no bullet");
-    let aircraft = sim.substrate.entities.get(1).unwrap();
+    let (aircraft, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert!(aircraft.passenger_role().cargo().unwrap().is_empty());
-    assert_eq!(crate::sim::aircraft::attack_state(aircraft), Some(5));
+    assert_eq!(
+        crate::sim::aircraft::attack_state(aircraft, aircraft_hot.mission()),
+        Some(5)
+    );
     let dropped = sim.substrate.entities.get(2).unwrap();
     assert!(!dropped.passenger_role().is_inside_transport(), "dropped");
 }
@@ -396,13 +406,16 @@ fn a_fighter_that_drops_its_last_ammo_with_a_passenger_leaves() {
         "ammo": 1,
     }));
     dispatch(&mut sim, &rules);
-    let aircraft = sim.substrate.entities.get(1).unwrap();
+    let (aircraft, aircraft_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert!(
         aircraft.passenger_role().cargo().unwrap().is_empty(),
         "dropped"
     );
     assert_eq!(aircraft.ammo().unwrap().current(), 0);
-    assert_eq!(crate::sim::aircraft::attack_state(aircraft), Some(10));
+    assert_eq!(
+        crate::sim::aircraft::attack_state(aircraft, aircraft_hot.mission()),
+        Some(10)
+    );
 }
 
 /// `0x0041631F..0x00416595`: a shot by a human player's aircraft flying at
@@ -458,8 +471,7 @@ fn a_kamikaze_missile_is_removed_after_its_shot() {
     assert!(sim.kamikaze.contains(1));
     let result = dispatch(&mut sim, &rules);
     assert_eq!(result.len(), 1, "it fires");
-    let missile = sim.substrate.entities.get(1).unwrap();
-    assert!(!missile.lifecycle.object_alive(), "UnInit");
+    assert!(!sim.substrate.entities.is_object_alive(1), "UnInit");
     assert!(sim.substrate.pending_delete.contains_object(&1));
 }
 
@@ -484,9 +496,8 @@ fn strike_at_occupied_target_cell(firing_force_scatter: bool) -> (Simulation, Ru
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(tank)
+        .mission_mut_for_test(tank)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     (sim, rules, tank)
 }
@@ -501,7 +512,7 @@ fn an_aircraft_strike_scatters_the_target_cell_away_from_the_aircraft() {
     let (mut sim, rules, tank) = strike_at_occupied_target_cell(true);
     let result = dispatch(&mut sim, &rules);
     assert_eq!(result.len(), 1, "one shot");
-    let tank = sim.substrate.entities.get(tank).unwrap();
+    let (tank, tank_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
     assert!(
         matches!(
             tank.navigation.nav_com(),
@@ -511,7 +522,7 @@ fn an_aircraft_strike_scatters_the_target_cell_away_from_the_aircraft() {
         tank.navigation.nav_com()
     );
     assert_eq!(
-        tank.mission.queued(),
+        tank_hot.mission().queued(),
         MissionId::from_known(MissionType::Move)
     );
 }
@@ -535,7 +546,14 @@ fn firing_force_scatter_no_leaves_the_target_cell_alone() {
         None,
         "no Scatter destination was written"
     );
-    assert_eq!(tank.mission.queued(), MissionId::NONE);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .mission(tank.stable_id())
+            .unwrap()
+            .queued(),
+        MissionId::NONE
+    );
 }
 
 /// The double shot through the production dispatch: a Harrier-like Fighter
@@ -557,29 +575,34 @@ fn fix_original_bugs_charges_a_fighters_follow_up_shot() {
         assert_eq!(rules.charges_follow_up_aircraft_shot(), fix);
         sim.substrate
             .entities
-            .get_mut(1)
+            .mission_mut_for_test(1)
             .unwrap()
-            .mission
             .set_handler_state(5);
         assert_eq!(
             dispatch(&mut sim, &rules).len(),
             1,
             "fix={fix}: state 5 fires"
         );
-        let entity = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(crate::sim::aircraft::attack_state(entity), Some(1));
+        let (entity, entity_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+        assert_eq!(
+            crate::sim::aircraft::attack_state(entity, entity_hot.mission()),
+            Some(1)
+        );
         assert_eq!(entity.ammo().unwrap().current(), 1, "fix={fix}");
         assert_eq!(entity.ammo().unwrap().release_pending(), fix);
 
-        let delay = entity.mission.dispatch_timer().delay();
+        let delay = entity_hot.mission().dispatch_timer().delay();
         sim.session.set_binary_frame_for_test(delay as u32);
         assert!(dispatch(&mut sim, &rules).is_empty());
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, entity_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
         assert!(!entity.ammo().unwrap().release_pending());
         // This map-less fixture finds no firing position, so the Harrier
         // with its round also ends its search (state 10); Ammo tells the
         // two apart.
-        assert_eq!(crate::sim::aircraft::attack_state(entity), Some(10));
+        assert_eq!(
+            crate::sim::aircraft::attack_state(entity, entity_hot.mission()),
+            Some(10)
+        );
         assert_eq!(
             entity.ammo().unwrap().current(),
             if fix { 0 } else { 1 },
@@ -616,13 +639,12 @@ fn per_aircraft_curley_shuffle_decides_the_state_five_branch() {
         );
         sim.substrate
             .entities
-            .get_mut(1)
-            .unwrap()
-            .mission
-            .set_handler_state(5);
+            .mission_mut(1)
+        .unwrap()
+        .set_handler_state(5);
         assert_eq!(dispatch(&mut sim, &rules).len(), 1);
         assert_eq!(
-            crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap()),
+            crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap(), sim.substrate.entities.mission(1).unwrap()),
             Some(if shuffle { 1 } else { 4 }),
             "type={type_value:?}, global={global}"
         );
@@ -641,13 +663,12 @@ fn per_aircraft_curley_shuffle_decides_the_state_five_branch() {
     );
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut(1)
         .unwrap()
-        .mission
         .set_handler_state(5);
     assert_eq!(dispatch(&mut sim, &rules).len(), 1);
     assert_eq!(
-        crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap()),
+        crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap(), sim.substrate.entities.mission(1).unwrap()),
         Some(1)
     );
 }

@@ -169,9 +169,9 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
         let mut qualified = false;
         let mut selling = false;
         for _ in 0..3000 {
-            let before = scene.sim().entities().get(building).unwrap();
-            let red_before = before.health.current() > 0
-                && before.health.current() < 125
+            let (before, before_hot) = scene.sim().entities().get_with_hot(building).unwrap();
+            let red_before = before_hot.health().current() > 0
+                && before_hot.health().current() < 125
                 && before.seldom.ai_sell_repair_for_test().was_attacked_by_enemy();
             let (output, roll) = frame(&mut scene, building);
             shots += output
@@ -181,17 +181,17 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
                     event.attacker_id == attacker && event.target == TargetKind::Entity(building)
                 })
                 .count();
-            let target = scene
+            let (target, target_hot) = scene
                 .sim()
                 .entities()
-                .get(building)
+                .get_with_hot(building)
                 .expect("shots must leave the barracks alive");
             assert_eq!(target.owner(), neutral);
-            assert!(target.health.current() > 0);
+            assert!(target_hot.health().current() > 0);
             assert_eq!(scene.sim().object_has_trigger_tag(building), tagged);
-            let red = target.health.current() < 125;
+            let red = target_hot.health().current() < 125;
             let hit = target.seldom.ai_sell_repair_for_test().was_attacked_by_enemy();
-            selling = target.mission.effective().known() == Some(MissionType::Selling);
+            selling = target_hot.mission().effective().known() == Some(MissionType::Selling);
             if red {
                 assert!(
                     shots > 0 && hit,

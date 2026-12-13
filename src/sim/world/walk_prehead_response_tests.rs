@@ -151,7 +151,11 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
         y: 2624,
         z: 260,
     });
-    let e = sim.substrate.entities.get_mut(id).unwrap();
+    let (e, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(id)
+        .unwrap();
     e.position.set_rx_for_test((current.x / 256) as u16);
     e.position.set_ry_for_test((current.y / 256) as u16);
     e.position
@@ -159,14 +163,19 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
     e.position
         .set_sub_y_for_test(SimFixed::from_num(current.y % 256));
     e.position.set_exact_z_leptons_for_test(Some(current.z));
-    e.set_on_bridge(false);
-    e.set_in_playfield(input["in_playfield"].as_bool().unwrap_or(false));
-    e.lifecycle.set_object_alive_for_test(true);
-    e.lifecycle.set_cell_marked_for_test(true);
+    hot.status_mut().set_on_bridge_for_test(false);
+    hot.status_mut()
+        .set_in_playfield_for_test(input["in_playfield"].as_bool().unwrap_or(false));
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     e.seldom
         .tether
         .set_for_test(input["tethered"].as_bool().unwrap_or(false).then_some(999));
-    e.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(before["mission"].as_i64().unwrap() as i32),
         queued: MissionId::from_raw(before["queued_mission"].as_i64().unwrap() as i32),
         suspended: MissionId::from_raw(before["suspended_mission"].as_i64().unwrap() as i32),
@@ -193,7 +202,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
     e.navigation
         .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 10, ry: 10 }));
     e.navigation.set_suspended_nav_com_for_test(None);
-    e.attack_target
+    hot.attack_target_mut()
         .set_for_test((input["attack_target"] == true).then_some(TargetKind::Cell(11, 10)));
     e.seldom.suspended_attack_target.set_for_test(None);
     e.navigation
@@ -236,16 +245,23 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
         input["candidate_raw"].as_u64().unwrap_or(0) as u8,
     );
     if let Some(other) = other {
-        let e = sim.substrate.entities.get_mut(other).unwrap();
+        let (e, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(other)
+            .unwrap();
         e.position
             .set_sub_x_for_test(SimFixed::from_num(current.x % 256));
         e.position
             .set_sub_y_for_test(SimFixed::from_num(current.y % 256));
         e.position.set_exact_z_leptons_for_test(Some(current.z));
-        e.lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(input["obstacle_alive"].as_bool().unwrap_or(true));
-        e.lifecycle.set_cell_marked_for_test(true);
-        e.set_on_bridge(input["obstacle_deck"] == true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
+        status.set_on_bridge_for_test(input["obstacle_deck"] == true);
         let mut cloak = CloakRuntime::new(0);
         cloak.set_state_for_test(input["cloak"].as_i64().unwrap_or(0) as i32);
         e.install_cloak(Some(Box::new(cloak)));
@@ -253,7 +269,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
             10,
             10,
             other,
-            if e.on_bridge() {
+            if status.on_bridge() {
                 MovementLayer::Bridge
             } else {
                 MovementLayer::Ground
@@ -279,7 +295,7 @@ fn native_target(target: Option<TargetKind>, other: Option<u64>) -> u64 {
 }
 
 fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row: &Value) {
-    let e = sim.substrate.entities.get(id).unwrap();
+    let (e, e_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let loco = e.locomotor.as_ref().unwrap();
     let nav = |n| match n {
         None => 0,
@@ -318,7 +334,7 @@ fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row:
         ("nav", json!(nav(e.navigation.nav_com()))),
         (
             "target",
-            json!(native_target(e.attack_target.target(), other)),
+            json!(native_target(sim.substrate.entities.attack_target_of(id), other)),
         ),
         (
             "suspended_nav",
@@ -331,9 +347,9 @@ fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row:
                 other
             )),
         ),
-        ("mission", json!(e.mission.current().raw())),
-        ("queued_mission", json!(e.mission.queued().raw())),
-        ("suspended_mission", json!(e.mission.suspended().raw())),
+        ("mission", json!(e_hot.mission().current().raw())),
+        ("queued_mission", json!(e_hot.mission().queued().raw())),
+        ("suspended_mission", json!(e_hot.mission().suspended().raw())),
         ("rng", json!(sim.scenario_rng.native_state_hex())),
     ] {
         assert_eq!(actual, expected[key], "{key}: {}", row["input"]);

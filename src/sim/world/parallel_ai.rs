@@ -52,7 +52,7 @@ use crate::sim::world::planning::PlanningState;
 use crate::sim::world::quiet_units::check_quiet;
 use crate::sim::world::steady_ai::{passive_block_due, steady_candidate, steady_visit_acts};
 use crate::sim::world::techno_ai::{
-    PassiveScanWorld, ScanBatch, SteadyHandler, commit_empty_passive_scan,
+    AdmissionScan, PassiveScanWorld, ScanBatch, SteadyHandler, commit_empty_passive_scan,
     passive_scan_finds_nothing, steady_due_handler,
 };
 use crate::sim::world::turn_streams::{enter_turn_stream, leave_turn_stream};
@@ -63,6 +63,8 @@ pub(super) const DEP_HAS_TARGET: u8 = 1 << 0;
 pub(super) const DEP_HAS_QUEUED: u8 = 1 << 1;
 pub(super) const DEP_HURT: u8 = 1 << 2;
 pub(super) const DEP_ON_BRIDGE: u8 = 1 << 3;
+/// The target must still exist, but its owner is the only field read.
+const DEP_TARGET_OWNER_ONLY: u8 = 1 << 4;
 
 /// Narrowed Phase 1 world invalidation flags sampled before committing one
 /// `PreMovePlan::SteadyFoot`.
@@ -76,6 +78,21 @@ pub(super) struct Phase1WorldInvalidation {
     pub(super) zone_grid_changed: bool,
     pub(super) house_heal_due: bool,
     pub(super) firestorm_active: bool,
+}
+
+impl Phase1WorldInvalidation {
+    #[inline]
+    fn affects(self, plan_deps: u8) -> bool {
+        (self.ownership_changed && (plan_deps & (DEP_HAS_TARGET | DEP_HAS_QUEUED | DEP_HURT)) != 0)
+            || (self.bridge_state_changed
+                && (plan_deps & (DEP_ON_BRIDGE | DEP_HAS_TARGET | DEP_HAS_QUEUED)) != 0)
+            || ((self.building_entries_changed || self.destroyed_structure)
+                && (plan_deps & DEP_HAS_QUEUED) != 0)
+            || (self.zone_grid_changed && (plan_deps & DEP_HAS_TARGET) != 0)
+            || (self.house_heal_due
+                && (self.building_entries_changed || self.destroyed_structure)
+                && (plan_deps & DEP_HURT) != 0)
+    }
 }
 
 /// Read-only world references needed only on the rare fallback path where
@@ -200,24 +217,33 @@ pub(super) enum PreMovePlan {
     DeferredFullAi,
 }
 
-/// Evaluate all Phase 1 `LogicVector` slots in parallel without mutating any
-/// simulation owner or stamping the shared cell Dummy.
+mod admission;
+pub(super) use admission::{Batch, Visit, WorkPage};
+
+/// Full plans for the field-by-field comparison tests.
 #[cfg(test)]
 pub(super) fn compute_pre_move_batch(
     view: &PreMoveView<'_>,
     logic_ids: &[u64],
 ) -> Vec<PreMovePlan> {
-    compute_pre_move_batch_with_slots(view, logic_ids, &[])
+    let decide = planner(view);
+    Batch::plan(logic_ids.len(), view.dummy, |index| {
+        decide(
+            logic_ids[index],
+            None,
+            AdmissionScan::Installed(view.scan_batch),
+        )
+    })
+    .ordered()
+    .map(Visit::expand)
+    .collect()
 }
 
-/// Evaluate all Phase 1 `LogicVector` slots in parallel using cached
-/// generational [`EntitySlot`] handles beside `logic_ids` to avoid per-object
-/// hash lookups.
-pub(super) fn compute_pre_move_batch_with_slots(
+/// Capture the owner thread's switches once, before distributing pages.
+/// A page's scans are independent of all other pages and of route searches.
+pub(super) fn planner(
     view: &PreMoveView<'_>,
-    logic_ids: &[u64],
-    logic_slots: &[Option<EntitySlot>],
-) -> Vec<PreMovePlan> {
+) -> impl Fn(u64, Option<EntitySlot>, AdmissionScan<'_>) -> PreMovePlan + Sync {
     let serial_handler = serial_move_handler();
     let serial_scan = serial_passive_scan();
     let counted_recover = super::steady_ai::counted_recover();
@@ -239,31 +265,23 @@ pub(super) fn compute_pre_move_batch_with_slots(
         view.rules,
     );
     let house_heal_due_frame = super::techno_ai::house_heal_frame(frame, view.rules);
-    crate::sim::parallel::map_indices_with_worker_init(
-        logic_ids.len(),
-        || view.dummy.detach(),
-        |detached, index| {
-            let stable_id = logic_ids[index];
-            let cached_slot = logic_slots.get(index).copied().flatten();
-            let (plan, stamped) = detached.scope_stamps(|| {
-                compute_pre_move_one(
-                    view,
-                    stable_id,
-                    cached_slot,
-                    serial_handler,
-                    serial_scan,
-                    counted_recover,
-                    target_check,
-                    observe_fire_visit,
-                    approach_oracle_active,
-                    firestorm_possible,
-                    radiation_possible,
-                    house_heal_due_frame,
-                )
-            });
-            if stamped { PreMovePlan::Deferred } else { plan }
-        },
-    )
+    move |stable_id, cached_slot, scan| {
+        compute_pre_move_one(
+            view,
+            stable_id,
+            cached_slot,
+            scan,
+            serial_handler,
+            serial_scan,
+            counted_recover,
+            target_check,
+            observe_fire_visit,
+            approach_oracle_active,
+            firestorm_possible,
+            radiation_possible,
+            house_heal_due_frame,
+        )
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -271,6 +289,7 @@ fn compute_pre_move_one(
     view: &PreMoveView<'_>,
     stable_id: u64,
     cached_slot: Option<EntitySlot>,
+    scan: AdmissionScan<'_>,
     serial_handler: bool,
     serial_scan: bool,
     counted_recover: bool,
@@ -389,26 +408,28 @@ fn compute_pre_move_one(
                             && let Some(object) =
                                 view.interner.object_type(entity.type_ref(), view.rules)
                         {
+                            let status = view.entities.status_at(slot);
                             debug_assert!(
-                                !entity.death.is_dying()
-                                    && entity.lifecycle.object_alive()
-                                    && !entity.ai_frozen()
+                                !status.is_dying()
+                                    && status.is_object_alive()
+                                    && !entity.ai_frozen(status)
                                     && entity.active_tube().is_none(),
                                 "steady entity {stable_id} failed basic steady invariants"
                             );
-                            debug_assert!(!entity.mission_handler_due(frame));
-                            debug_assert!(entity.attack_target.target().is_none());
-                            debug_assert_eq!(entity.mission.queued(), MissionId::NONE);
-                            debug_assert_eq!(entity.health.current(), actual_health);
+                            debug_assert!(!view.entities.mission_handler_due_at(slot, frame));
+                            debug_assert!(view.entities.attack_target_at(slot).target().is_none());
+                            debug_assert_eq!(view.entities.mission_at(slot).queued(), MissionId::NONE);
+                            debug_assert_eq!(view.entities.health_at(slot).current(), actual_health);
                             debug_assert_eq!(actual_health < object.strength, summary.is_hurt());
-                            debug_assert_eq!(entity.on_bridge(), summary.on_bridge());
+                            debug_assert_eq!(status.on_bridge(), summary.on_bridge());
                             debug_assert_eq!(object.is_gattling, summary.is_gattling());
                             debug_assert!(
                                 entered_quiet || entity.mission_leaf.foot_idle_entry_latch() == 0
                             );
-                            debug_assert!(entity.in_playfield() || !object.balloon_hover);
+                            debug_assert!(status.in_playfield() || !object.balloon_hover);
                             debug_assert!(!is_high_flying(
                                 entity,
+                                status,
                                 view.resolved_terrain,
                                 Some((view.rules, view.interner)),
                             ));
@@ -490,28 +511,30 @@ fn compute_pre_move_one(
             view.rules,
         );
     }
+    let ai = view.entities.ai_columns();
+    let status = ai.status(slot);
     // `ai_rests` guarantees alive, not dying, not warping/frozen, and no active
     // tube for every `already_steady || newly_steady` entity; keep a lightweight
     // guard only for tests that manually call `set_steady` without `SteadySummary`.
     if !newly_steady && !view.entities.steady_summary_at(slot).is_valid() {
-        if entity.death.is_dying()
-            || !entity.lifecycle.object_alive()
-            || (!entered_quiet && (entity.ai_frozen() || entity.active_tube().is_some()))
+        if status.is_dying()
+            || !status.is_object_alive()
+            || (!entered_quiet && (entity.ai_frozen(status) || entity.active_tube().is_some()))
         {
             return PreMovePlan::Deferred;
         }
     } else {
         debug_assert!(
-            !entity.death.is_dying()
-                && entity.lifecycle.object_alive()
-                && (entered_quiet || (!entity.ai_frozen() && entity.active_tube().is_none())),
+            !status.is_dying()
+                && status.is_object_alive()
+                && (entered_quiet || (!entity.ai_frozen(status) && entity.active_tube().is_none())),
             "steady entity {stable_id} violated basic ai_rests gates"
         );
     }
     // A due handler that only arms the dispatch timer (Move, Guard/Sticky, or
     // no-op Attack) is planned with the visit; any other due handler sends the
     // object to the serial walk.
-    let due_handler = if entity.mission_handler_due(frame) {
+    let due_handler = if view.entities.mission_handler_due_at(slot, frame) {
         if serial_handler {
             return PreMovePlan::DeferredFullAi;
         }
@@ -540,6 +563,8 @@ fn compute_pre_move_one(
             view.module_mission_step_active,
             view.overlay_registry,
             entity,
+            status,
+            view.entities.mission_at(slot),
             object,
             stable_id,
             view.rules,
@@ -612,7 +637,13 @@ fn compute_pre_move_one(
         view.rules,
     );
     if passive_scan
-        && (serial_scan || !passive_scan_finds_nothing(entity, view.scan_batch, view.rules))
+        && (serial_scan
+            || !passive_scan_finds_nothing(
+                entity,
+                view.entities.attack_target_at(slot),
+                scan,
+                view.rules,
+            ))
     {
         return PreMovePlan::DeferredFullAi;
     }
@@ -645,7 +676,7 @@ fn compute_pre_move_one(
     ) {
         return PreMovePlan::Deferred;
     }
-    if !entity.in_playfield() {
+    if !status.in_playfield() {
         let object =
             cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules));
         if object.is_some_and(|object| object.balloon_hover) {
@@ -655,6 +686,7 @@ fn compute_pre_move_one(
     }
     if is_high_flying(
         entity,
+        status,
         view.resolved_terrain,
         Some((view.rules, view.interner)),
     ) {
@@ -665,13 +697,14 @@ fn compute_pre_move_one(
     // The commit recovers the estimate (Techno6F9F6E) as the counted visit
     // does. An object no visit writes before its commit reads the same
     // estimate and health there.
-    let actual_health = entity.health.current();
+    let core = view.entities.core_at(slot);
+    let actual_health = core.health().current();
     let recovers = view
         .entities
         .estimated_health_at(slot)
         .recovers(actual_health, frame);
     let recover_health = recovers.then_some(actual_health);
-    let attack_target = entity.attack_target.target();
+    let attack_target = core.attack_target().target();
     let has_target = attack_target.is_some();
     let watch_target_id = match attack_target {
         Some(crate::sim::combat::TargetKind::Entity(tid)) => Some(tid),
@@ -681,10 +714,35 @@ fn compute_pre_move_one(
     let object_strength = cached_object
         .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
         .map_or(i32::MAX, |object| object.strength);
+    // Between legality checks a team member or a unit already navigating
+    // skips the reachability test. For a non-allied target the stock drop
+    // check then reads only ownership. Keep the full dependency for riders,
+    // extensions, handlers and Guard's weapon-dependent acquisition gate.
+    let mission = view.entities.mission_at(slot);
+    let owner_only = watch_target_id.is_some_and(|target| {
+        !target_check_counted
+            && matches!(due_handler, SteadyHandler::None)
+            && !passive_scan
+            && !view.rules.ares()
+            && mission.queued() == MissionId::NONE
+            && entity.passenger_role().transporter().is_none()
+            && (mission.known_current() != crate::sim::mission::MissionType::Guard
+                || !view.entities.passive_scan_at(slot).timer().due(frame))
+            && !super::techno_ai::target_reach_asks(view.teams, stable_id, entity)
+            && view.entities.owner_of(target).is_some_and(|owner| {
+                !crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(view.alliances),
+                    view.interner,
+                    entity.owner(),
+                    owner,
+                )
+            })
+    });
     let plan_deps = (u8::from(has_target) * DEP_HAS_TARGET)
-        | (u8::from(entity.mission.queued() != MissionId::NONE) * DEP_HAS_QUEUED)
+        | (u8::from(owner_only) * DEP_TARGET_OWNER_ONLY)
+        | (u8::from(mission.queued() != MissionId::NONE) * DEP_HAS_QUEUED)
         | (u8::from(actual_health < object_strength) * DEP_HURT)
-        | (u8::from(entity.on_bridge()) * DEP_ON_BRIDGE);
+        | (u8::from(status.on_bridge()) * DEP_ON_BRIDGE);
     // The handler's, the scan's and the recover's writes clear the quiet
     // mark, so the Process that follows reads the body frame counter as a
     // loud object's does.
@@ -705,7 +763,12 @@ fn compute_pre_move_one(
         cached_object
             .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
             .map(|object| {
-                crate::sim::entity_store::SteadySummary::of(entity, object, view.resolved_terrain)
+                crate::sim::entity_store::SteadySummary::of(
+                    entity,
+                    view.entities.hot_at(slot),
+                    object,
+                    view.resolved_terrain,
+                )
             })
     } else {
         None
@@ -893,17 +956,7 @@ pub(super) fn try_commit_pure_steady_foot(
     }
     // Narrowed world invalidation: only fall back when a world change earlier
     // in this Phase 1 pass could actually alter what this Foot's plan read.
-    let deps_invalidated = (invalidation.ownership_changed
-        && (plan_deps & (DEP_HAS_TARGET | DEP_HAS_QUEUED | DEP_HURT)) != 0)
-        || (invalidation.bridge_state_changed
-            && (plan_deps & (DEP_ON_BRIDGE | DEP_HAS_TARGET | DEP_HAS_QUEUED)) != 0)
-        || ((invalidation.building_entries_changed || invalidation.destroyed_structure)
-            && (plan_deps & DEP_HAS_QUEUED) != 0)
-        || (invalidation.zone_grid_changed && (plan_deps & DEP_HAS_TARGET) != 0)
-        || (invalidation.house_heal_due
-            && (invalidation.building_entries_changed || invalidation.destroyed_structure)
-            && (plan_deps & DEP_HURT) != 0);
-    if deps_invalidated
+    if invalidation.affects(plan_deps)
         || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id))
         || turn.as_ref().is_some_and(|turn| {
             !turn.turn_streams
@@ -950,10 +1003,11 @@ pub(super) fn try_commit_pure_steady_foot(
     if !entities.is_steady_at(actual_slot) {
         return None;
     }
-    if let Some(tid) = watch_target_id
-        && (entities.written_this_pass(tid) || !entities.contains(tid))
-    {
-        return None;
+    if let Some(tid) = watch_target_id {
+        let target = entities.slot_of(tid)?;
+        if plan_deps & DEP_TARGET_OWNER_ONLY == 0 && entities.written_this_pass_at(target) {
+            return None;
+        }
     }
     if let Some(turn_ref) = turn.as_ref() {
         let (target_id, nav_id, reads_approach) = match turn_ref.due_handler {
@@ -2245,6 +2299,36 @@ mod tests {
             .is_none(),
             "watch_target_id mutated earlier in Phase 1 must fall back even with SteadyHandler::None"
         );
+        // A non-dispatch turn that only checked the target's owner can
+        // tolerate an unrelated write. It must still reject a capture or
+        // the disappearance of that target.
+        let mut try_owner_only = |target, ownership_changed| {
+            try_commit_pure_steady_foot(
+                &mut sim.substrate.entities,
+                &sim.bombs,
+                &sim.unit_voice_visit_interest,
+                &mut sim.idle_sleep,
+                sim.session.binary_frame(),
+                Phase1WorldInvalidation {
+                    ownership_changed,
+                    ..Phase1WorldInvalidation::default()
+                },
+                None,
+                tank,
+                slot,
+                false,
+                false,
+                None,
+                false,
+                DEP_HAS_TARGET | DEP_TARGET_OWNER_ONLY,
+                Some(target),
+                Some(0),
+                None,
+            )
+        };
+        assert!(try_owner_only(foe, true).is_none());
+        assert!(try_owner_only(u64::MAX, false).is_none());
+        assert!(try_owner_only(foe, false).is_some());
         // `SteadyHandler::Cadence` with `nav_id != target_id` falls back when `nav_id` is written.
         sim.substrate.entities.begin_pass();
         let _ = sim.substrate.entities.get_mut(nav_ent);
@@ -2348,9 +2432,8 @@ mod tests {
             .expect("assign attack target");
             sim.substrate
                 .entities
-                .get_mut(atk)
+                .mission_mut_for_test(atk)
                 .unwrap()
-                .mission
                 .set_current_for_test(
                     MissionId::from_known(crate::sim::mission::MissionType::Attack),
                     0,
@@ -2555,12 +2638,12 @@ mod tests {
             .spawn_object("MTNK", "Russians", 18, 10, 0, &rules)
             .expect("spawn enemy");
         {
-            let entity = sim.substrate.entities.get_mut(unit).unwrap();
+            let health = sim.substrate.entities.health_mut_for_test(unit).unwrap();
             // A slightly damaged tank stays awake (never sleeps) while still
             // becoming STEADY, so its upcoming AreaGuard dispatch runs through
             // `compute_pre_move_one`'s steady due-handler arm -> DeferredFullAi.
-            let hp = entity.health.current();
-            entity.health.set_for_test(hp - 1);
+            let hp = health.current();
+            health.set_for_test(hp - 1);
         }
         let now = sim.session.binary_frame();
         let _ = sim.mission_queue_exact(
@@ -2587,9 +2670,8 @@ mod tests {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(unit)
+                .mission(unit)
                 .expect("unit alive")
-                .mission
                 .current()
                 .known(),
             Some(crate::sim::mission::MissionType::AreaGuard),
@@ -2649,9 +2731,8 @@ mod tests {
         );
         sim.substrate
             .entities
-            .get_mut(watcher_id)
+            .attack_target_mut_for_test(watcher_id)
             .expect("watcher")
-            .attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target_id)));
         let target_slot = sim.substrate.entities.slot_of(target_id).unwrap();
         let watcher_slot = sim.substrate.entities.slot_of(watcher_id).unwrap();

@@ -147,7 +147,7 @@ fn hit_by(
 }
 
 fn queued(sim: &Simulation, id: u64) -> MissionId {
-    sim.substrate.entities.get(id).unwrap().mission.queued()
+    sim.substrate.entities.mission(id).unwrap().queued()
 }
 
 fn nav_com(sim: &Simulation, id: u64) -> Option<NavTargetRef> {
@@ -179,10 +179,10 @@ fn gassed_computer_fortress_charges_the_chaos_drone() {
         600,
         false,
     );
-    let unit = sim.substrate.entities.get(fortress).unwrap();
+    let (unit, unit_core) = sim.substrate.entities.get_with_core(fortress).unwrap();
     assert!(unit.berserk.is_active());
     assert_eq!(
-        unit.health.current(),
+        unit_core.health().current(),
         rules.object("BFRT").unwrap().strength
     );
     assert_eq!(
@@ -208,8 +208,11 @@ fn damaged_computer_miner_heads_for_its_refinery() {
         let refinery = spawn(&mut sim, &rules, "NAREFN", "Russians", (14, 4));
         let miner = spawn(&mut sim, &rules, "HARV", "Russians", (12, 12));
         let tank = spawn(&mut sim, &rules, "MTNK", "Americans", (12, 14));
-        let entity = sim.substrate.entities.get_mut(miner).unwrap();
-        entity.health.set_for_test(health);
+        sim.substrate
+            .entities
+            .health_mut_for_test(miner)
+            .unwrap()
+            .set_for_test(health);
         sim.substrate.update_miner(miner, |record| {
             record.set_cargo_for_test(vec![
                 CargoBale {
@@ -280,9 +283,10 @@ fn damaged_miner_retreat_consumes_original_signed_storage_fill() {
             let refinery = spawn(&mut sim, rules, "NAREFN", "Russians", (14, 4));
             let miner = spawn(&mut sim, rules, "HARV", "Russians", (12, 12));
             let tank = spawn(&mut sim, rules, "MTNK", "Americans", (12, 14));
-            let entity = sim.substrate.entities.get_mut(miner).unwrap();
-            entity
-                .health
+            sim.substrate
+                .entities
+                .health_mut_for_test(miner)
+                .unwrap()
                 .set_for_test(rules.object("HARV").unwrap().strength / 2);
             sim.substrate.update_miner(miner, |record| {
                 record.set_cargo_for_test(vec![
@@ -336,13 +340,13 @@ fn vehicle_inside_its_war_factory_takes_no_hit() {
             ),
             Some(factory)
         );
-        let entity = sim.substrate.entities.get_mut(rhino).unwrap();
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(rhino).unwrap();
         entity.position.set_rx_for_test(inside.0);
         entity.position.set_ry_for_test(inside.1);
         entity.seldom.radio_contacts.insert(factory).unwrap();
-        let before = entity.health.current();
+        let before = health.current();
         hit_with(&mut sim, &rules, rhino, gi, 50, ignore_defenses);
-        before - sim.substrate.entities.get(rhino).unwrap().health.current()
+        before - sim.substrate.entities.health(rhino).unwrap().current()
     };
     assert_eq!(health_after(false), 0);
     assert!(health_after(true) > 0);

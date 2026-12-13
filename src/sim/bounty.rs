@@ -108,10 +108,11 @@ pub(crate) fn flush_bounty_display(
     ) else {
         return;
     };
-    let actor = entities.get(id).expect("borrowed actor exists");
+    let (actor, status) = entities.get_with_status(id).expect("borrowed actor exists");
     //10044531/10044568: virtual+48 is the foundation centre for a
     // building; its lift is the shared native Height*104 dimension.
-    let coord = crate::sim::movement::ground_pose::object_get_coords(actor, terrain);
+    let coord =
+        crate::sim::movement::ground_pose::object_get_coords(actor, status.on_bridge(), terrain);
     let lift = if actor.category() == EntityCategory::Structure {
         let Some(object) = interner.object_type(actor.type_ref(), rules) else {
             return;

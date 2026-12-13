@@ -4304,7 +4304,9 @@ mod tests {
             let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
             unit.berserk
                 .set_active_for_test(row["berzerk"].as_bool().unwrap());
-            unit.deactivated
+            let mut status = crate::sim::entity_store::HotStatus::default();
+            status
+                .deactivated_mut_for_test()
                 .set_for_test(row["deactivated"].as_bool().unwrap());
             unit.invulnerability = Some(
                 crate::sim::superweapon::invulnerability::InvulnerabilityState::with_tint(
@@ -4314,8 +4316,14 @@ mod tests {
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
             );
-            let record =
-                ObjectRecord::of_test(&unit).with_flashing_frames_for_test(int(&row["flash"]));
+            let record = ObjectRecord::of_test_in_with_hot(
+                &unit,
+                crate::sim::movement::FacingClass::default(),
+                status,
+                None,
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+            )
+            .with_flashing_frames_for_test(int(&row["flash"]));
             let intensity = int(&row["intensity"]);
             let light =
                 crate::render::palette_light::PaletteLight::color_scheme([1000; 3], intensity)
@@ -4399,10 +4407,9 @@ mod tests {
             let mut entity = GameEntity::test_default(1, "ORCA", "Americans", 10, 10);
             entity.set_category_for_test(EntityCategory::Aircraft);
             entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
-            entity
-                .body_facing
-                .snap(input["primary"].as_u64().unwrap() as u16, 0);
-            entity.ensure_fly_secondary_facing();
+            let mut body_facing = crate::sim::movement::FacingClass::default();
+            body_facing.snap(input["primary"].as_u64().unwrap() as u16, 0);
+            entity.ensure_fly_secondary_facing(body_facing);
             entity
                 .barrel_facing
                 .as_mut()
@@ -4410,7 +4417,11 @@ mod tests {
                 .snap(input["secondary"].as_u64().unwrap() as u16, 0);
             assert_eq!(
                 crate::render::vxl_raster::voxel_facing_step_u16(
-                    crate::app::presentation::render_pose::body_draw_facing(&entity, 0)
+                    crate::app::presentation::render_pose::body_draw_facing(
+                        &entity,
+                        body_facing,
+                        0,
+                    )
                 ) * 8,
                 native_key as u8,
                 "{input}"

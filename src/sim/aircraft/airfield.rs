@@ -74,14 +74,14 @@ pub(crate) fn aircraft_find_nearest_friendly_airfield(
     rules: &RuleSet,
 ) -> (i16, i16) {
     let terrain = resolved_terrain;
-    let entity = entities
-        .get(id)
+    let (entity, entity_status) = entities
+        .get_with_status(id)
         .expect("Find_Nearest_Friendly_Airfield owner");
     let owner = entity.owner();
-    let own = ground_pose::object_get_coords(entity, terrain);
+    let own = ground_pose::object_get_coords(entity, entity_status.on_bridge(), terrain);
     let own_cell = map_coords(entity);
-    let distance = |other: &crate::sim::game_entity::GameEntity| {
-        let coords = ground_pose::object_get_coords(other, terrain);
+    let distance = |other: &crate::sim::game_entity::GameEntity, on_bridge: bool| {
+        let coords = ground_pose::object_get_coords(other, on_bridge, terrain);
         distance_3d_leptons([own.x, own.y, own.z], [coords.x, coords.y, coords.z])
     };
     let docks = interner
@@ -93,13 +93,13 @@ pub(crate) fn aircraft_find_nearest_friendly_airfield(
             .get(&owner)
             .map_or(&[][..], |house| house.base_projection().buildings());
         for &building in buildings {
-            let Some(building) = entities.get(building) else {
+            let Some((building, status)) = entities.get_with_status(building) else {
                 continue;
             };
-            if building.lifecycle.in_limbo() {
+            if status.in_limbo() {
                 continue;
             }
-            let mut d = distance(building);
+            let mut d = distance(building, status.on_bridge());
             if interner
                 .resolve(building.type_ref())
                 .eq_ignore_ascii_case(first)
@@ -150,11 +150,11 @@ pub(crate) fn aircraft_find_nearest_friendly_airfield(
             None => {}
         }
     }
-    for other in entities.values() {
-        if other.stable_id() == id || other.lifecycle.in_limbo() || other.owner() != owner {
+    for (other, status) in entities.values_with_status() {
+        if other.stable_id() == id || status.in_limbo() || other.owner() != owner {
             continue;
         }
-        let d = distance(other);
+        let d = distance(other, status.on_bridge());
         if best.is_some_and(|(best, _)| d >= best) {
             continue;
         }

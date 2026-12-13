@@ -56,7 +56,10 @@
 //! measured part loses nothing or the battle falls under `--battle-units`
 //! mobile objects ([`BATTLE_UNITS`] by default), so a timing never comes from
 //! a battle that stopped. A smaller map of the same kind takes a smaller
-//! floor.
+//! floor. For a separate workload check, `--battle-audit` checks the floor
+//! and all seated houses on every measured frame. It also reports how many
+//! surviving units change position, how many have targets and how many shots
+//! are in flight. Leave it off for timings since the scan warms the caches.
 //!
 //! `--watchers N` (skirmish only) plays the match VERA's room starts when
 //! everyone in it watches while only AI play: the launch seats N watching
@@ -179,6 +182,7 @@
 //! Build with `cargo build --release -p vera20k-core --bin sim-bench`; timings from a debug
 //! build are not meaningful.
 
+mod sim_bench_audit;
 mod sim_bench_isolation;
 mod sim_bench_match;
 
@@ -283,6 +287,7 @@ struct Args {
     presentation_frame: bool,
     threads: Option<usize>,
     battle_units: usize,
+    battle_audit: bool,
     skirmish_replay: Option<PathBuf>,
     verify_recording: bool,
     isolation_report: Option<PathBuf>,
@@ -344,6 +349,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         presentation_frame: false,
         threads: None,
         battle_units: BATTLE_UNITS,
+        battle_audit: false,
         skirmish_replay: None,
         verify_recording: false,
         isolation_report: None,
@@ -514,6 +520,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--no-sleep" => args.no_sleep = true,
             "--sleep-check" => args.sleep_check = true,
             "--presentation-frame" => args.presentation_frame = true,
+            "--battle-audit" => args.battle_audit = true,
             "--battle-units" => args.battle_units = number(value()?)? as usize,
             "--threads" => {
                 args.threads = Some(
@@ -579,6 +586,9 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
     let marched = args.scenario == ScenarioKind::March;
     if marched && args.computers.is_some() && args.isolation_report.is_none() {
         return Err("--computers is a match, skirmish and battle option".to_string());
+    }
+    if args.battle_audit && args.scenario != ScenarioKind::Battle {
+        return Err("--battle-audit needs --scenario battle".into());
     }
     if args.scenario == ScenarioKind::Battle && args.houses.is_some() {
         return Err("the battle seats every start: --computers sets how many".to_string());
@@ -825,6 +835,7 @@ enum Plan {
 /// held.
 #[derive(Default)]
 struct Battle {
+    audit: Option<Box<sim_bench_audit::BattleAudit>>,
     /// The mobile objects' ids at the last progress line, ascending.
     mobile: Vec<u64>,
     /// `Simulation::next_stable_object_id` at the last progress line.
@@ -847,13 +858,13 @@ fn mobile_ids(runtime: &SimRuntime) -> Vec<u64> {
     runtime
         .simulation
         .entities()
-        .values()
-        .filter(|entity| {
+        .iter_with_hot()
+        .filter(|(_, entity, hot)| {
             entity.category() != EntityCategory::Structure
-                && entity.is_alive()
-                && !entity.in_limbo()
+                && hot.is_alive()
+                && !hot.status().in_limbo()
         })
-        .map(|entity| entity.stable_id())
+        .map(|(id, _, _)| id)
         .collect()
 }
 
@@ -1238,11 +1249,11 @@ fn print_computer_houses(runtime: &SimRuntime, computers: usize) {
     // its buildings stand.
     let mut counts = vec![(0usize, 0usize); houses.len()];
     let mut standing: Vec<Vec<String>> = vec![Vec::new(); houses.len()];
-    for entity in sim.entities().values() {
+    for (_, entity, hot) in sim.entities().iter_with_hot() {
         let Some(index) = houses.iter().position(|&owner| owner == entity.owner()) else {
             continue;
         };
-        if entity.is_alive() && !entity.in_limbo() {
+        if hot.is_alive() && !hot.status().in_limbo() {
             match entity.category() {
                 EntityCategory::Structure => {
                     counts[index].0 += 1;
@@ -1361,6 +1372,11 @@ impl Frames for Bench<'_> {
     }
 
     fn completed(&mut self, tick: u64, times: &[Duration]) {
+        if let Plan::Battle(battle) = &mut *self.plan
+            && let Some(audit) = &mut battle.audit
+        {
+            audit.observe(self.runtime, tick + 1);
+        }
         if let Some(pass) = self.runtime.simulation.path_batch_stats() {
             self.paths.add(pass);
         }
@@ -1569,7 +1585,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
                  [--fix-original-bugs (skirmish)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
-                 [--client-timing] [--threads N] [--battle-units 20000 (battle)] \
+                 [--client-timing] [--threads N] [--battle-units 20000 (battle)] [--battle-audit] \
                  [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording]] \
                  [--state-isolation-report <new.json> --prior-map <map> \
                  --isolation-mode lan|wol --isolation-humans 1|2]"
@@ -1700,7 +1716,13 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             // The local house plays: its start's army fights as the others do.
             let houses = scenario.runtime.simulation.houses().order().len();
             let ticks = args.ticks.map_or(BATTLE_TICKS, NonZeroU64::get);
-            let battle = Battle::start(&scenario.runtime, args.battle_units);
+            let mut battle = Battle::start(&scenario.runtime, args.battle_units);
+            if args.battle_audit {
+                battle.audit = Some(Box::new(sim_bench_audit::BattleAudit::new(
+                    &scenario.runtime,
+                    computers,
+                )));
+            }
             (houses, 0, Plan::Battle(battle), ticks)
         }
     };
@@ -1855,6 +1877,9 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             battle.lost,
             battle.made
         );
+        if let Some(audit) = &battle.audit {
+            audit.report(battle.floor, computers + 1)?;
+        }
         battle.verdict()?;
     }
     Ok(())

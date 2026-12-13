@@ -73,10 +73,9 @@ impl VisceroidScene {
     }
 
     pub(crate) fn type_name(&self, id: u64) -> Option<String> {
-        let entity = self.sim.substrate.entities.get(id)?;
-        entity
-            .lifecycle
-            .object_alive()
+        let (entity, status) = self.sim.substrate.entities.get_with_status(id)?;
+        status
+            .is_object_alive()
             .then(|| self.sim.interner.resolve(entity.type_ref()).to_owned())
     }
 
@@ -157,6 +156,5 @@ fn small_visceroids_merge_into_a_large_one() {
     }
     assert_eq!(scene.type_name(seeker), None, "the seeker merged");
     assert_eq!(scene.type_name(target).as_deref(), Some("VISC_LRG"));
-    let large = scene.sim.substrate.entities.get(target).unwrap();
-    assert_eq!(large.health.current(), 500);
+    assert_eq!(scene.sim.substrate.entities.health(target).unwrap().current(), 500);
 }

@@ -577,9 +577,9 @@ fn a_shroud_reset_shows_a_computer_superweapon_still_building_up() {
         !sim.fog.by_owner().contains_key(&russians),
         "a computer house has no map"
     );
-    let building = sim.substrate.entities.get(id).unwrap();
+    let (building, building_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     assert_eq!((building.position.rx(), building.position.ry()), SITE);
-    assert!(building.building_up());
+    assert!(building.building_up(building_hot.mission()));
     assert!(!building.building_art.actually_placed());
     assert!(sim.fog.alternate_sight_admissions_for_test().is_empty());
 

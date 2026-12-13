@@ -284,7 +284,7 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
         };
         let mover = EntryMover::new(
             &live,
-            90,
+            sim.substrate.entities.slot_of(90).unwrap(),
             sim.substrate.entities.get(90).unwrap(),
             rules.object("MOVER").unwrap(),
         );

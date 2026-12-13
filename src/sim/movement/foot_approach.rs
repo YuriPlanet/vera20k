@@ -358,7 +358,7 @@ fn approach_crush(
     rules: &RuleSet,
 ) -> Option<(ApproachCrush, u64)> {
     let actor = entities.get(id)?;
-    let TargetKind::Entity(target) = actor.attack_target.target()? else {
+    let TargetKind::Entity(target) = entities.attack_target_of(id)? else {
         return None;
     };
     if actor.category() != EntityCategory::Unit || !entities.contains(target) {
@@ -545,7 +545,7 @@ pub(crate) fn balloon_hover_approach(
     rules: &RuleSet,
 ) -> Option<NavTargetRef> {
     let actor = entities.get(id)?;
-    let target = actor.attack_target.target()?;
+    let target = entities.attack_target_of(id)?;
     let object = interner.object_type(actor.type_ref(), rules)?;
     if actor.category() != EntityCategory::Unit || !object.balloon_hover {
         return None;
@@ -590,7 +590,11 @@ pub(super) fn foot_target_weapon<'r>(
         rules,
         actor,
         object,
-        &combat::combat_weapon::attacker_facts(actor, object),
+        &combat::combat_weapon::attacker_facts(
+            actor,
+            entities.mission(actor.stable_id()).unwrap_or_default(),
+            object,
+        ),
         Some(&target),
         entities,
         terrain_objects,
@@ -742,9 +746,13 @@ impl Simulation {
         }
         // 0x0052234C..0x0052236A: an infantryman with a Target in a deploy
         // action (Doing 27..30) takes the deploy arm and never the Foot body.
-        if self.substrate.entities.get(id).is_some_and(|actor| {
-            actor.attack_target.target().is_some() && actor.infantry_deploy_doing()
-        }) {
+        if self.substrate.entities.attack_target_of(id).is_some()
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|actor| actor.infantry_deploy_doing())
+        {
             approach_infantry_deploy_arm(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -944,7 +952,7 @@ fn approach_infantry_deploy_arm(
     // CanFireAt answers true for a null Target (`0x006F77BB..0x006F77C6`),
     // which only the Phobos re-entry after a Foot body that cleared it
     // can bring here.
-    let in_reach = actor.attack_target.target().is_none_or(|target| {
+    let in_reach = substrate.entities.attack_target_of(id).is_none_or(|target| {
         crate::sim::world::can_fire_at(
             &substrate.occupancy,
             &substrate.entities,
@@ -1118,7 +1126,7 @@ pub(crate) fn owns_foot_approach(
     let Some(actor) = entities.get(id) else {
         return false;
     };
-    let Some(target) = actor.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return false;
     };
     matches!(
@@ -1194,10 +1202,10 @@ pub(crate) fn approach_target_is_noop(
     {
         return false;
     }
-    let Some(actor) = entities.get(id) else {
+    let Some((actor, actor_status)) = entities.get_with_status(id) else {
         return true;
     };
-    let Some(target) = actor.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return true;
     };
     if actor.infantry_deploy_doing() {
@@ -1295,7 +1303,7 @@ pub(crate) fn approach_target_is_noop(
             Some(&target),
         ),
     };
-    let mission = actor.mission.current().known();
+    let mission = entities.mission(id).and_then(|m| m.current().known());
     let human = houses
         .get(&actor.owner())
         .is_none_or(|h| h.is_controlled_by_human(session.rule_policy()));
@@ -1341,8 +1349,13 @@ pub(crate) fn approach_target_is_noop(
         }
     }
     (actor.navigation.nav_com().is_some()
-        && !super::air_movement::is_high_flying_in_query(actor, &cells, Some((rules, interner))))
-        || (can_fire && actor.in_playfield())
+        && !super::air_movement::is_high_flying_in_query(
+            actor,
+            actor_status,
+            &cells,
+            Some((rules, interner)),
+        ))
+        || (can_fire && actor_status.in_playfield())
 }
 
 impl Simulation {
@@ -1380,7 +1393,7 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return Ok(None);
         };
-        let Some(target) = actor.attack_target.target() else {
+        let Some(target) = self.substrate.entities.attack_target_of(id) else {
             return Ok(None);
         };
         // 4D56A1..56B1: a Magnetron holding its target (+2AC == TarCom)
@@ -1468,7 +1481,11 @@ impl Simulation {
                 Some(&target),
             ),
         };
-        let mission = actor.mission.current().known();
+        let mission = self
+            .substrate
+            .entities
+            .mission(id)
+            .and_then(|m| m.current().known());
         let human = self
             .houses
             .get(&actor.owner())
@@ -1536,16 +1553,12 @@ impl Simulation {
         let stop_key = approach_stop_when_in_range(object, rules);
         let in_limbo = self
             .substrate
-            .entities
-            .get(id)
-            .is_some_and(|actor| actor.lifecycle.in_limbo());
+            .entities.in_limbo(id);
         //0x4D5A1A: an in-range mover outside the playfield skips the epilogue
         // at 0x4D5A34 and takes the NavQueue arm, so the stop hook never runs.
         let in_playfield = self
             .substrate
-            .entities
-            .get(id)
-            .is_some_and(|actor| actor.in_playfield());
+            .entities.in_playfield(id);
         let open_topped_passengers = object.open_topped
             && self
                 .substrate
@@ -1563,13 +1576,18 @@ impl Simulation {
                 // take the world themselves, so this body stays here rather
                 // than in a world-taking helper the object-pass knot counts.
                 let frame = self.session.binary_frame();
-                let moving = self.substrate.entities.get(id).is_some_and(|actor| {
-                    super::motion_query::is_really_moving_now(
-                        actor,
-                        super::SpeedRules::new(rules, &self.interner, &self.houses),
-                        frame,
-                    )
-                });
+                let moving =
+                    self.substrate
+                        .entities
+                        .get_with_core(id)
+                        .is_some_and(|(actor, core)| {
+                            super::motion_query::is_really_moving_now(
+                                actor,
+                                core.body_facing(),
+                                super::SpeedRules::new(rules, &self.interner, &self.houses),
+                                frame,
+                            )
+                        });
                 if moving {
                     if let Err(cause) = self.locomotor_stop_moving(id, rules) {
                         log::debug!("Phobos Approach stop for {id}: {cause}");
@@ -1627,16 +1645,17 @@ impl Simulation {
                 .navigation
                 .stop_moving();
         }
-        let actor = self.substrate.entities.get(id).unwrap();
+        let (actor, actor_status) = self.substrate.entities.get_with_status(id).unwrap();
         let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
         if actor.navigation.nav_com().is_some()
             && !super::air_movement::is_high_flying_in_query(
                 actor,
+                actor_status,
                 &cells,
                 Some((rules, &self.interner)),
             )
-            || can_fire && actor.in_playfield()
+            || can_fire && actor_status.in_playfield()
         {
             return Ok(None);
         }
@@ -1721,9 +1740,14 @@ impl Simulation {
         // building has no Foot flag, even when its coordinate lies on a bridge.
         let target_bridge = match target {
             TargetKind::Cell(..) => cells.flags(identity.unwrap()) & 0x100 != 0,
-            TargetKind::Entity(id) => self.substrate.entities.get(id).is_some_and(|target| {
-                target.category() != EntityCategory::Structure && target.on_bridge()
-            }),
+            TargetKind::Entity(id) => {
+                self.substrate
+                    .entities
+                    .get_with_status(id)
+                    .is_some_and(|(target, target_status)| {
+                        target.category() != EntityCategory::Structure && target_status.on_bridge()
+                    })
+            }
         };
         let category = actor.category();
         //4D5909..590D: a mover whose locomotor is Jumpjet flies there, so
@@ -1826,17 +1850,17 @@ impl Simulation {
         let approach_speed_type = object.speed_type;
         let playfield_bounds = self.playfield_bounds();
         let (owner, coeff, actor_on_bridge, actor_in_tube) = {
-            let actor = self
+            let (actor, actor_status) = self
                 .substrate
                 .entities
-                .get(id)
+                .get_with_status(id)
                 .ok_or("Approach actor retired")?;
             (
                 actor.owner(),
                 actor
                     .navigation
                     .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id)),
-                actor.on_bridge(),
+                actor_status.on_bridge(),
                 actor.active_tube().is_some(),
             )
         };
@@ -2674,7 +2698,9 @@ fn approach_cell_is_clear(
     rules: &RuleSet,
     cells: &NativeCellQuery<'_>,
 ) -> Result<bool, String> {
-    let actor = entities.get(id).ok_or("Approach actor retired")?;
+    let (actor, actor_status) = entities
+        .get_with_status(id)
+        .ok_or("Approach actor retired")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
         .ok_or("Approach mover type absent")?;
@@ -2685,7 +2711,7 @@ fn approach_cell_is_clear(
             cells.terrain(),
             (source.0 as u16, source.1 as u16),
             object.movement_zone,
-            actor.on_bridge(),
+            actor_status.on_bridge(),
             Some(cells),
         )
         .ok_or("Approach source zone absent")?;
@@ -2714,6 +2740,8 @@ fn build_approach_key(
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     actor: &crate::sim::game_entity::GameEntity,
+    actor_status: crate::sim::entity_store::HotStatus,
+    actor_mission: crate::sim::mission::MissionCom,
     object: &crate::rules::object_type::ObjectType,
     id: u64,
     target: TargetKind,
@@ -2748,18 +2776,23 @@ fn build_approach_key(
     );
     let source_nav = foot_navigation_coordinate(entities, Some(terrain), id).ok()?;
     let cells = NativeCellQuery::canonical(terrain);
-    let is_high_flying =
-        super::air_movement::is_high_flying_in_query(actor, &cells, Some((rules, interner)));
+    let is_high_flying = super::air_movement::is_high_flying_in_query(
+        actor,
+        actor_status,
+        &cells,
+        Some((rules, interner)),
+    );
     let (target_coord, target_on_bridge, target_owner, target_type_ref, target_cloaked) =
         match target {
             TargetKind::Entity(tid) => {
-                if let Some(t) = entities.get(tid) {
-                    if !t.is_alive() || t.in_limbo() {
+                if let Some((t, t_core)) = entities.get_with_core(tid) {
+                    let t_status = t_core.status();
+                    if !t_core.is_alive() || t_status.in_limbo() {
                         return None;
                     }
                     (
                         Some(super::ground_pose::position_world_coord(&t.position)),
-                        t.category() != EntityCategory::Structure && t.on_bridge(),
+                        t.category() != EntityCategory::Structure && t_status.on_bridge(),
                         Some(t.owner()),
                         Some(t.type_ref()),
                         t.cloak().is_some_and(|c| c.is_fully_cloaked()),
@@ -2808,13 +2841,13 @@ fn build_approach_key(
         type_ref: actor.type_ref(),
         actor_coord: super::ground_pose::position_world_coord(&actor.position),
         source_nav,
-        actor_on_bridge: actor.on_bridge(),
+        actor_on_bridge: actor_status.on_bridge(),
         actor_in_tube: actor.active_tube().is_some(),
-        actor_in_playfield: actor.in_playfield(),
+        actor_in_playfield: actor_status.in_playfield(),
         active_locomotor: actor.locomotor.as_ref().map(|l| l.active_kind()),
         is_high_flying,
         lift_target: actor.lift.target(),
-        mission: actor.mission.current().known(),
+        mission: actor_mission.current().known(),
         target,
         nav_com,
         nav_queue_empty: actor.navigation.nav_queue().is_empty(),
@@ -2881,8 +2914,9 @@ fn plan_foot_approach_readonly(
     {
         return None;
     }
+    let target = entities.attack_target_at(slot).target()?;
+    let actor_status = entities.status_at(slot);
     let actor = entities.get_slot(slot)?;
-    let target = actor.attack_target.target()?;
     if actor.infantry_deploy_doing()
         || !actor.navigation.nav_queue().is_empty()
         || matches!(target, TargetKind::Entity(tid) if actor.lift.target() == Some(tid))
@@ -2989,7 +3023,14 @@ fn plan_foot_approach_readonly(
             Some(&target),
         ),
     };
-    let mission = actor.mission.current().known();
+    // A queued attack can start and dispatch in the same visit. Model the
+    // promotion on a copy. The commit checks the actual mission, weapon,
+    // target, navigation and world again, so a held order cannot use it.
+    let mut actor_mission = entities.mission_at(slot);
+    if actor_mission.queued().known() == Some(MissionType::Attack) {
+        actor_mission.promote_queue(binary_frame);
+    }
+    let mission = actor_mission.current().known();
     let human = houses
         .get(&actor.owner())
         .is_none_or(|h| h.is_controlled_by_human(session.rule_policy()));
@@ -3032,6 +3073,8 @@ fn plan_foot_approach_readonly(
         overlays,
         binary_frame,
         actor,
+        actor_status,
+        actor_mission,
         object,
         id,
         target,
@@ -3039,8 +3082,13 @@ fn plan_foot_approach_readonly(
     )?;
     let has_nav_after_clear = !clear_nav && actor.navigation.nav_com().is_some();
     if has_nav_after_clear
-        && !super::air_movement::is_high_flying_in_query(actor, &cells, Some((rules, interner)))
-        || can_fire && actor.in_playfield()
+        && !super::air_movement::is_high_flying_in_query(
+            actor,
+            actor_status,
+            &cells,
+            Some((rules, interner)),
+        )
+        || can_fire && actor_status.in_playfield()
     {
         return (!clear_nav).then_some(BatchedApproach {
             key,
@@ -3067,8 +3115,10 @@ fn plan_foot_approach_readonly(
     let target_bridge = match target {
         TargetKind::Cell(..) => cells.flags(identity?) & 0x100 != 0,
         TargetKind::Entity(tid) => entities
-            .get(tid)
-            .is_some_and(|t| t.category() != EntityCategory::Structure && t.on_bridge()),
+            .get_with_status(tid)
+            .is_some_and(|(t, t_status)| {
+                t.category() != EntityCategory::Structure && t_status.on_bridge()
+            }),
     };
     let category = actor.category();
     let flies = actor
@@ -3107,7 +3157,7 @@ fn plan_foot_approach_readonly(
         &cells,
         source_nav,
         source,
-        actor.on_bridge(),
+        actor_status.on_bridge(),
         actor.active_tube().is_some(),
     )
     .ok()?;
@@ -3115,7 +3165,7 @@ fn plan_foot_approach_readonly(
         terrain,
         (start.0 as u16, start.1 as u16),
         approach_movement_zone,
-        actor.on_bridge(),
+        actor_status.on_bridge(),
         Some(&cells),
     )?;
     let coeff = actor
@@ -3382,24 +3432,26 @@ pub(crate) fn answer_batched_approaches(
         if !matches!(cat, EntityCategory::Unit | EntityCategory::Infantry) {
             continue;
         }
+        let Some(target) = entities.attack_target_at(slot).target() else {
+            continue;
+        };
+        let status = entities.status_at(slot);
+        if !status.is_object_alive() || status.in_limbo() || status.is_dying() {
+            continue;
+        }
         let Some(entity) = entities.get_slot(slot) else {
             continue;
         };
-        let Some(target) = entity.attack_target.target() else {
-            continue;
-        };
-        if !entity.lifecycle.object_alive()
-            || entity.lifecycle.in_limbo()
-            || entity.death.is_dying()
-            || entity.infantry_deploy_doing()
+        if entity.infantry_deploy_doing()
             || !entity.navigation.nav_queue().is_empty()
             || matches!(target, TargetKind::Entity(tid) if entity.lift.target() == Some(tid))
         {
             continue;
         }
-        let mission = entity.mission.current().known();
-        let handler_due = entity.mission.queued() == MissionId::NONE
-            && entity.mission_handler_due(frame)
+        let actor_mission = entities.mission_at(slot);
+        let mission = actor_mission.current().known();
+        let handler_due = actor_mission.queued() == MissionId::NONE
+            && entities.mission_handler_due_at(slot, frame)
             && matches!(
                 mission,
                 Some(
@@ -3412,7 +3464,8 @@ pub(crate) fn answer_batched_approaches(
             );
         let reach_block_due =
             entity.navigation.nav_com().is_none() && teams.team_of(id).is_none();
-        if !handler_due && !reach_block_due {
+        let queued_attack = actor_mission.queued().known() == Some(MissionType::Attack);
+        if !handler_due && !reach_block_due && !queued_attack {
             continue;
         }
         let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -3573,8 +3626,10 @@ fn take_validated_batched_approach(
     {
         return None;
     }
-    let actor = entities.get(id)?;
-    let target = actor.attack_target.target()?;
+    let (actor, core, mission) = entities.get_with_core_and_mission(id)?;
+    let actor_status = core.status();
+    let actor_mission = *mission;
+    let target = core.attack_target().target()?;
     if actor.infantry_deploy_doing() {
         return None;
     }
@@ -3591,6 +3646,8 @@ fn take_validated_batched_approach(
         overlay_grid,
         session.binary_frame(),
         actor,
+        actor_status,
+        actor_mission,
         object,
         id,
         target,
@@ -3669,7 +3726,9 @@ fn approach_fallback(
     cells: &NativeCellQuery<'_>,
 ) -> Result<Option<(u16, u16)>, String> {
     use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-    let actor = entities.get(id).ok_or("Approach actor retired")?;
+    let (actor, actor_status) = entities
+        .get_with_status(id)
+        .ok_or("Approach actor retired")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
         .ok_or("Approach mover type absent")?;
@@ -3680,7 +3739,7 @@ fn approach_fallback(
         cells,
         source,
         super::ground_pose::position_world_coord(&actor.position),
-        actor.on_bridge(),
+        actor_status.on_bridge(),
         actor.active_tube().is_some(),
     )?;
     let source = coord_cell(source);

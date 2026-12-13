@@ -30,9 +30,8 @@ fn retail_world() -> Option<(Simulation, RuleSet)> {
 fn set_missions(sim: &mut Simulation, id: u64, current: MissionType, queued: MissionId) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(current),
             suspended: MissionId::NONE,
@@ -244,9 +243,8 @@ fn an_idle_arrival_guards_and_a_queued_mission_commences_at_once() {
             "target" | "queued" | "sticky" => {
                 sim.substrate
                     .entities
-                    .get_mut(man)
+                    .attack_target_mut_for_test(man)
                     .unwrap()
-                    .attack_target
                     .set_for_test(Some(TargetKind::Entity(barracks)));
             }
             "contact" => send(&mut sim, &rules, man, barracks, RadioMessage::Hello),
@@ -268,7 +266,7 @@ fn an_idle_arrival_guards_and_a_queued_mission_commences_at_once() {
 
         arrive(&mut sim, &rules, man);
 
-        let mission = &sim.substrate.entities.get(man).unwrap().mission;
+        let mission = sim.substrate.entities.mission(man).unwrap();
         let expected = match case {
             "idle" => MissionType::Guard,
             "queued" | "sticky" => MissionType::Attack,
@@ -327,9 +325,9 @@ fn a_capturer_with_no_destination_idles_and_scatters_off_a_building() {
 
         arrive(&mut sim, &rules, man);
 
-        let entity = sim.substrate.entities.get(man).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(man).unwrap();
         assert_eq!(
-            entity.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::Guard),
             "on_building={on_building}"
         );

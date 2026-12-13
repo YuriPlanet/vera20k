@@ -492,9 +492,13 @@ fn a_launch_asks_the_missiles_aircraft_entry_query() {
                 &mut crate::sim::world::FrameEffects::default(),
             );
         }
-        let child = sim.substrate.entities.get(child_id).expect("child alive");
+        let (child, child_status) = sim
+            .substrate
+            .entities
+            .get_with_status(child_id)
+            .expect("child alive");
         (
-            child.lifecycle.in_limbo(),
+            child_status.in_limbo(),
             position_world_coord(&child.position) == before,
             (child.position.rx(), child.position.ry()),
         )
@@ -682,8 +686,11 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
                 child
             })
             .unwrap();
-        let aircraft = sim.substrate.entities.get_mut(child).unwrap();
-        aircraft.health.set_for_test(1);
+        sim.substrate
+            .entities
+            .health_mut_for_test(child)
+            .unwrap()
+            .set_for_test(1);
         *sim.substrate
             .entities
             .estimated_health_mut_for_test(child)
@@ -697,8 +704,7 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
             &mut crate::sim::world::FrameEffects::default(),
         );
 
-        let aircraft = sim.substrate.entities.get(child).unwrap();
-        assert_eq!(aircraft.health.current(), strength);
+        assert_eq!(sim.substrate.entities.health(child).unwrap().current(), strength);
         assert_eq!(
             sim.substrate
                 .entities
@@ -977,8 +983,8 @@ fn retail_launches(
         let child = owner_entity.spawn_manager().unwrap().slots[slot]
             .spawn
             .expect("the slot keeps its missile");
-        let missile = sim.substrate.entities.get(child).unwrap();
-        assert!(!missile.lifecycle.in_limbo(), "slot {slot} launched");
+        let (missile, missile_status) = sim.substrate.entities.get_with_status(child).unwrap();
+        assert!(!missile_status.in_limbo(), "slot {slot} launched");
         launches.push((
             child,
             RetailLaunch {
@@ -986,11 +992,20 @@ fn retail_launches(
                 missile_exact_z: missile.position.exact_z_leptons(),
                 missile_height: crate::sim::movement::air_movement::current_fly_height(
                     missile,
+                    missile_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 ),
                 owner: position_world_coord(&owner_entity.position),
-                owner_facing: owner_entity.body_facing.current(frame),
-                owner_dir: owner_entity.body_facing_dir(frame),
+                owner_facing: sim
+                    .substrate
+                    .entities
+                    .body_facing_current(owner, frame)
+                    .unwrap(),
+                owner_dir: sim
+                    .substrate
+                    .entities
+                    .body_facing_dir(owner, frame)
+                    .unwrap(),
                 owner_burst: owner_entity.seldom.weapon_burst.index(),
             },
         ));
@@ -1119,14 +1134,7 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
     let missile = docked(&sim).expect("a docked missile");
     sim.detach_all_pointer_expired(v3, &rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(docked(&sim), Some(missile));
-    assert!(
-        sim.substrate
-            .entities
-            .get(missile)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(missile));
 }
 
 /// Phobos `BuildingExt::ApplyPoweredKillSpawns` (hook `0x0043FBEF`): a
@@ -1181,10 +1189,7 @@ fn powered_kill_spawns_destroys_out_aircraft_after_blackout() {
     assert_eq!(manager.queued_target, None);
     for child in [attacking, coming_home] {
         assert!(
-            sim.substrate
-                .entities
-                .get(child)
-                .is_none_or(|entity| !entity.lifecycle.object_alive()),
+            !sim.substrate.entities.is_object_alive(child),
             "the out child {child} is killed"
         );
     }
@@ -1241,10 +1246,7 @@ fn powered_kill_spawns_counts_a_toggled_off_building() {
     );
     for child in [attacking, coming_home] {
         assert!(
-            sim.substrate
-                .entities
-                .get(child)
-                .is_none_or(|entity| !entity.lifecycle.object_alive()),
+            !sim.substrate.entities.is_object_alive(child),
             "the out child {child} is killed"
         );
     }
@@ -1302,10 +1304,7 @@ fn powered_kill_spawns_runs_through_the_building_ai_shell() {
     assert_eq!(manager.queued_target, None);
     for child in [attacking, coming_home] {
         assert!(
-            sim.substrate
-                .entities
-                .get(child)
-                .is_none_or(|entity| !entity.lifecycle.object_alive()),
+            !sim.substrate.entities.is_object_alive(child),
             "the building AI hook kills out child {child}"
         );
     }
@@ -1358,10 +1357,7 @@ fn powered_kill_spawns_is_inert_without_power_off_key_or_phobos() {
 
         for child in [attacking, coming_home] {
             assert!(
-                sim.substrate
-                    .entities
-                    .get(child)
-                    .is_some_and(|entity| entity.lifecycle.object_alive()),
+                sim.substrate.entities.is_object_alive(child),
                 "{name}: child {child} survives"
             );
         }
@@ -1405,7 +1401,7 @@ fn launched_missile_destination(rules: &RuleSet, target_type: &str) -> (NavTarge
         .expect("launched missile");
     let missile = sim.substrate.entities.get(child).expect("missile alive");
     assert!(
-        !missile.lifecycle.in_limbo(),
+        !sim.substrate.entities.in_limbo(child),
         "the missile left its launcher"
     );
     (

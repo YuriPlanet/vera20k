@@ -94,14 +94,12 @@ fn fighters(rules: &RuleSet, steady: bool) -> Simulation {
         .unwrap()
         .grant_self_heal(1, 1);
     sim.entities_mut_for_test()
-        .get_mut(TANK)
+        .health_mut_for_test(TANK)
         .unwrap()
-        .health
         .set_for_test(200);
     sim.entities_mut_for_test()
-        .get_mut(GI)
+        .health_mut_for_test(GI)
         .unwrap()
-        .health
         .set_for_test(60);
     sim.assign_target_represented(
         TANK,
@@ -134,12 +132,14 @@ fn hurt_steady_objects_holding_a_target_match_their_twins_frame_by_frame() {
             "the twins differ after step {step}"
         );
     }
-    let tank = steady.entities().get(TANK).unwrap();
     assert!(
-        tank.attack_target.target().is_some(),
+        steady.entities().attack_target_of(TANK).is_some(),
         "the tank held its target"
     );
-    assert!(tank.health.current() > 200, "the house healed the tank");
+    assert!(
+        steady.entities().health(TANK).unwrap().current() > 200,
+        "the house healed the tank"
+    );
     let counted = steady.steady_ai_visits();
     assert!(counted > 300, "{counted} visits counted");
 }
@@ -210,8 +210,8 @@ fn a_steady_tank_lets_go_of_a_curtained_target_on_the_next_sixteenth_frame() {
                 if dropped_at.is_none()
                     && sim
                         .entities()
-                        .get(TANK)
-                        .is_some_and(|tank| tank.attack_target.target().is_none())
+                        .attack_target(TANK)
+                        .is_some_and(|tar_com| tar_com.target().is_none())
                 {
                     dropped_at = Some(now);
                 }
@@ -263,8 +263,8 @@ fn every_sixteenth_frame_a_steady_tank_would_count_changes_only_its_counters() {
     }
     assert!(
         sim.entities()
-            .get(TANK)
-            .is_some_and(|tank| tank.attack_target.target().is_none()),
+            .attack_target(TANK)
+            .is_some_and(|tar_com| tar_com.target().is_none()),
         "the tank let go of its curtained target"
     );
     assert!(sim.steady_ai_visits() > 200);

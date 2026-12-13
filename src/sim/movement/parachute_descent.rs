@@ -154,8 +154,8 @@ impl crate::sim::world::Simulation {
             Self::wind_down_parachute_anim(&mut self.substrate, id);
             //5F3FA4..5F3FFA: PerCell can Limbo the object. The landing
             // frame updates and retains FallRate only after that callback.
-            if let Some(entity) = self.substrate.entities.get_mut(id)
-                && !entity.lifecycle.in_limbo()
+            if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id)
+                && !status.in_limbo()
             {
                 entity.advance_fall_rate(
                     rules.general.parachute_max_fall_rate,
@@ -168,12 +168,7 @@ impl crate::sim::world::Simulation {
                 );
             }
         }
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|e| e.lifecycle.in_limbo())
-        {
+        if self.substrate.entities.in_limbo(id) {
             self.substrate.display.remove(id);
             return Ok((landed, changed));
         }
@@ -201,16 +196,16 @@ impl crate::sim::world::Simulation {
         if let Some((health, type_ref, rx, ry, emp_remaining, is_infantry, is_unit, source)) = self
             .substrate
             .entities
-            .get(id)
-            .filter(|e| {
-                !e.lifecycle.in_limbo()
+            .get_with_core(id)
+            .filter(|(e, core)| {
+                !core.status().in_limbo()
                     && !e.is_falling_down()
                     && e.was_dropped_as_bomb()
-                    && e.health.current() > 0
+                    && core.health().current() > 0
             })
-            .map(|e| {
+            .map(|(e, core)| {
                 (
-                    e.health.current(),
+                    core.health().current(),
                     e.type_ref(),
                     e.position.rx(),
                     e.position.ry(),
@@ -312,17 +307,18 @@ impl crate::sim::world::Simulation {
             }
             // Phobos `Hooks.cpp` 1095-1130: `damage == 0` or a hit that leaves
             // the object alive runs the landing cleanup.
-            let alive =
-                self.substrate.entities.get(id).is_some_and(|entity| {
-                    !entity.lifecycle.in_limbo() && entity.health.current() > 0
-                });
+            let alive = self
+                .substrate
+                .entities
+                .core_of(id)
+                .is_some_and(|core| !core.status().in_limbo() && core.health().current() > 0);
             if custom && alive {
                 let (doing, layer) = self
                     .substrate
                     .entities
-                    .get_mut(id)
-                    .filter(|entity| !entity.lifecycle.in_limbo())
-                    .map(|entity| {
+                    .get_mut_with_status(id)
+                    .filter(|(_, status)| !status.in_limbo())
+                    .map(|(entity, _)| {
                         entity.clear_dropped_as_bomb();
                         let doing = if is_infantry {
                             entity.mission_leaf.set_infantry_pending_deploy(0);
@@ -842,7 +838,7 @@ pub(crate) fn advance_fall(
     rules: &crate::rules::ruleset::RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some(entity) = substrate.entities.get(stable_id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(stable_id) else {
         return false;
     };
     let Some(rate) = entity.is_falling_down().then(|| entity.fall_rate()) else {
@@ -850,10 +846,11 @@ pub(crate) fn advance_fall(
     };
     let z = crate::sim::movement::ground_pose::object_world_z_leptons(
         entity,
+        status.on_bridge(),
         resolved_terrain.as_ref(),
     )
     .wrapping_add(rate);
-    let marked = entity.lifecycle.cell_marked();
+    let marked = status.cell_marked();
     let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
     if marked {
         unmark_entity_remove(
@@ -901,11 +898,13 @@ pub(crate) fn advance_fall(
         );
     }
     let terrain = resolved_terrain.as_ref();
-    let Some(entity) = substrate.entities.get_mut(stable_id) else {
+    let Some((entity, status)) = substrate.entities.get_mut_with_status(stable_id) else {
         return false;
     };
-    if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0 {
-        if !entity.lifecycle.in_limbo() {
+    if crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain)
+        > 0
+    {
+        if !status.in_limbo() {
             entity.advance_fall_rate(
                 max_fall_rate,
                 rules.general.no_parachute_max_fall_rate,
@@ -995,9 +994,9 @@ mod canopy_tests {
             .insert(GameEntity::test_default(id, "E1", "Americans", 10, 11));
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
         assert!(begin_parachute_descent(
             &mut sim.substrate.entities,
@@ -1120,11 +1119,12 @@ mod canopy_tests {
         // Entity serde is the production snapshot payload. Keep this regression
         // on the new retained field rather than synthetic envelope metadata.
         let bytes = serde_json::to_vec(sim.entities().get(id).unwrap()).unwrap();
+        let hot = sim.entities().hot_of(id).unwrap();
         let expected = sim.state_hash();
         sim.notify_anim_pointer_expired(canopy);
         assert_ne!(sim.state_hash(), expected);
         let restored: GameEntity = serde_json::from_slice(&bytes).unwrap();
-        sim.substrate.entities.insert(restored);
+        sim.substrate.entities.insert_with_hot_for_test(restored, hot);
         assert_eq!(sim.state_hash(), expected);
         assert_eq!(
             sim.entities().get(id).unwrap().parachute_animation(),
@@ -1412,9 +1412,9 @@ mod canopy_tests {
         );
         sim.substrate
             .entities
-            .get_mut(infantry)
+            .status_mut_for_test(infantry)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
         let anim_id = attach_parachute_anim(
             sim.object_placement_scope_depth(),
@@ -1461,9 +1461,9 @@ mod canopy_tests {
             ));
         sim.substrate
             .entities
-            .get_mut(vehicle_id)
+            .status_mut_for_test(vehicle_id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
         let fallback = attach_parachute_anim(
             sim.object_placement_scope_depth(),

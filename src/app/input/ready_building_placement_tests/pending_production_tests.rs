@@ -156,7 +156,7 @@ fn pending_first_e2_right_holds_one_real_head_then_resumes_its_paid_exit() {
             assert!(factory.suspended && !factory.is_running());
             assert_eq!(factory.progress, 0);
             assert!(factory.queue.is_empty());
-            assert!(fixture.sim.entities().get(held_id).unwrap().in_limbo());
+            assert!(fixture.sim.entities().in_limbo(held_id));
             assert_eq!(
                 fixture
                     .projection
@@ -247,8 +247,8 @@ fn pending_first_e2_right_holds_one_real_head_then_resumes_its_paid_exit() {
                 if fixture
                     .sim
                     .entities()
-                    .get(held_id)
-                    .is_some_and(|entity| !entity.in_limbo())
+                    .status(held_id)
+                    .is_some_and(|status| !status.in_limbo())
                 {
                     delivered = true;
                     break;
@@ -289,10 +289,11 @@ fn pending_first_e2_right_holds_one_real_head_then_resumes_its_paid_exit() {
                 .unwrap();
             assert!(!cameo.is_on_hold && !cameo.is_ready && !cameo.is_building_this_type);
             assert_eq!(cameo.queued_count, 0);
-            let delivered = fixture.sim.entities().get(held_id).unwrap();
+            let (delivered, delivered_core) =
+                fixture.sim.entities().get_with_core(held_id).unwrap();
             assert_eq!(delivered.type_ref(), e2);
             assert_eq!(delivered.owner(), owner);
-            assert!(delivered.is_alive());
+            assert!(delivered_core.is_alive());
             assert_eq!(
                 fixture
                     .sim

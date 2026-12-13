@@ -389,7 +389,7 @@ const ADAPTIVE_COMMANDER: u32 = 0xA4AA_8C96;
 // writer stored no tail, so a converted save starts with an empty queue and
 // the planner refills it on the next tick.
 const AI_BUILDING_QUEUE: u32 = 0x9B31_5227;
-const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
+pub(super) const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
     "HouseAiProduction",
     &["queued_buildings", "queued_buildings_len"],
 );
@@ -4798,10 +4798,10 @@ mod tests {
         use crate::sim::temporal::TemporalState;
 
         let mut objects = crate::sim::entity_store::EntityStore::default();
-        let mut target = GameEntity::test_default(1, "MTNK", "Americans", 5, 6);
+        objects.insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 6));
         let head = 2;
-        target.set_temporal_for_test(TemporalState::warped_by_for_test(head));
-        objects.insert(target);
+        let (target, status) = objects.get_mut_with_status_for_test(1).unwrap();
+        target.set_temporal_for_test(status, TemporalState::warped_by_for_test(head));
         objects.insert(GameEntity::test_default(head, "CLEG", "Russians", 5, 7));
 
         // The frame-60000 ALL06 save uses this layout. Its target holds +278
@@ -4815,8 +4815,8 @@ mod tests {
         assert!(rest.is_empty());
         let target = restored.get(1).unwrap();
         assert_eq!(target.temporal.chain_head(), Some(head));
-        assert!(target.is_warped_out());
-        assert!(!restored.get(head).unwrap().is_warped_out());
+        assert!(restored.is_warped_out(1));
+        assert!(!restored.is_warped_out(head));
     }
 
     #[test]

@@ -1227,8 +1227,8 @@ impl crate::sim::world::ObjectSubstrate {
     /// The receiver then captures this hit's credit, awards experience
     /// (702FF0), and consumes the score record (703003..7031DC) before Destroy.
     pub(crate) fn begin_receiver_kill_record(&mut self, id: u64) {
-        if let Some(entity) = self.entities.get_mut(id) {
-            debug_assert_eq!(entity.health.current(), 0);
+        if let Some((entity, health)) = self.entities.get_mut_with_health(id) {
+            debug_assert_eq!(health.current(), 0);
             entity.seldom.kill_record.clear();
         }
     }

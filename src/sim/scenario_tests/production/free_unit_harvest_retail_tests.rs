@@ -153,7 +153,7 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
                     Some((rx, ry)) => {
                         let held = ready_building_entity_for_owner(sim, rules, owner, type_id)
                             .expect("ordinary paid Factory has a completed held product");
-                        assert!(sim.entities().get(held).unwrap().lifecycle.in_limbo());
+                        assert!(sim.entities().in_limbo(held));
                         assert!(
                             placement_preview_for_owner_with_overlays(
                                 sim,
@@ -191,7 +191,8 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
         frame(&mut scene, owner, command);
         let sim = scene.sim();
         if let Some(id) = refinery {
-            saw_buildup |= sim.entities().get(id).unwrap().building_up();
+            let (e, hot) = sim.entities().get_with_hot(id).unwrap();
+            saw_buildup |= e.building_up(hot.mission());
         }
         let born: Vec<_> = sim
             .entities()
@@ -211,37 +212,41 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
         "real charging and finite buildup precede birth"
     );
     let tank = tank.expect("actual refinery completion created its single MTNK");
-    let building = scene.sim().entities().get(refinery.unwrap()).unwrap();
-    assert!(building.building_art.actually_placed() && !building.building_up());
-    let actor = scene.sim().entities().get(tank).unwrap();
+    let (building, building_hot) = scene.sim().entities().get_with_hot(refinery.unwrap()).unwrap();
+    assert!(building.building_art.actually_placed() && !building.building_up(building_hot.mission()));
+    let (actor, actor_hot) = scene.sim().entities().get_with_hot(tank).unwrap();
+    let actor_status = actor_hot.status();
+    let actor_mission = actor_hot.mission();
     assert_eq!(actor.category(), EntityCategory::Unit);
     assert!(
-        actor.is_alive() && !actor.lifecycle.in_limbo() && scene.sim().miner_of(actor).is_none()
+        actor_hot.is_alive() && !actor_status.in_limbo() && scene.sim().miner_of(actor).is_none()
     );
-    assert!(actor.lifecycle.cell_marked() && scene.sim().logic_order().contains(&tank));
-    assert_eq!(actor.mission.current().known(), Some(MissionType::Harvest));
-    assert_eq!(actor.mission.queued(), MissionId::NONE);
-    assert_eq!(actor.mission.handler_state(), 0);
+    assert!(actor_status.cell_marked() && scene.sim().logic_order().contains(&tank));
+    assert_eq!(actor_mission.current().known(), Some(MissionType::Harvest));
+    assert_eq!(actor_mission.queued(), MissionId::NONE);
+    assert_eq!(actor_mission.handler_state(), 0);
 
     // Newly appended Logic entries may already run in the birth frame. Observe
     // the actual timer rather than assuming that first visit is next frame.
     for _ in 0..2 {
         frame(&mut scene, owner, None);
     }
-    let actor = scene.sim().entities().get(tank).unwrap();
     let counter = scene.sim().entities().mission_ai_counter(tank).unwrap();
     assert!(counter > 0);
-    let first_dispatch = actor.mission.dispatch_timer();
+    let first_dispatch = scene.sim().entities().mission(tank).unwrap().dispatch_timer();
     assert_eq!(first_dispatch.delay(), 450);
     let mut redispatched = false;
     for _ in 0..450 {
         frame(&mut scene, owner, None);
-        let actor = scene.sim().entities().get(tank).unwrap();
-        assert_eq!(actor.mission.current().known(), Some(MissionType::Harvest));
-        assert_eq!(actor.mission.queued(), MissionId::NONE);
-        assert_eq!(actor.mission.handler_state(), 0);
-        assert!(actor.attack_target.target().is_none() && actor.navigation.nav_com().is_none());
-        let timer = actor.mission.dispatch_timer();
+        let (actor, actor_hot) = scene.sim().entities().get_with_hot(tank).unwrap();
+        let actor_mission = actor_hot.mission();
+        assert_eq!(actor_mission.current().known(), Some(MissionType::Harvest));
+        assert_eq!(actor_mission.queued(), MissionId::NONE);
+        assert_eq!(actor_mission.handler_state(), 0);
+        assert!(
+            actor_hot.attack_target().target().is_none() && actor.navigation.nav_com().is_none()
+        );
+        let timer = actor_mission.dispatch_timer();
         assert_eq!(timer.delay(), 450);
         if timer.start_frame() != first_dispatch.start_frame() {
             assert_eq!(timer.start_frame(), first_dispatch.start_frame() + 450);

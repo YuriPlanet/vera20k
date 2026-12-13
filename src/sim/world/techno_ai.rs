@@ -47,7 +47,7 @@ pub(super) use common_body::{
     allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord,
     behind_indicator_may_act, combat_damage_heals, house_heal_frame, house_heals,
     illegal_target_drop_frame, illegal_target_drops, off_mission_clear_drops, stage_step,
-    target_reach_acts,
+    target_reach_acts, target_reach_asks,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
@@ -62,6 +62,7 @@ pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
 pub(crate) use scan_batch::ScanBatch;
+pub(in crate::sim::world) use scan_batch::{AdmissionScan, ScanAnswer};
 pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
@@ -183,20 +184,27 @@ pub(crate) fn wave_update_context(
 
     // WaveClass keeps raw owner/target pointers through the represented
     // dying interval. Only PointerExpired makes either identity null.
-    let owner = wave.owner_id().and_then(|owner_id| entities.get(owner_id));
+    let owner_with_status = wave
+        .owner_id()
+        .and_then(|owner_id| entities.get_with_status(owner_id));
+    let owner = owner_with_status.map(|(entity, _)| entity);
     // The tracking distance reads Location (`0x00762BB4`), independently
     // of the GetFLH(0, null) geometry call (`0x00762AF0`).
-    let owner_position = owner.map(|entity| {
-        let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let owner_position = owner_with_status.map(|(entity, status)| {
+        let location =
+            crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         ProjectileCoord::new(location.x, location.y, location.z)
     });
-    let owner_current_target = owner.and_then(|entity| entity.attack_target.target());
+    let owner_current_target = wave
+        .owner_id()
+        .and_then(|owner_id| entities.attack_target_of(owner_id));
     let owner_fire_coordinate = owner.and_then(|entity| {
         let object = interner.object_type(entity.type_ref(), rules)?;
         // GetFLH(0, null) still mirrors by the owner's current burst
         // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does; the full
         // burst index also selects a Phobos extra turret.
         let burst_index = entity.seldom.weapon_burst.index();
+        let body_facing = entities.body_facing(entity.stable_id())?;
         Some(
             crate::sim::combat::fire_coord::fire_coordinate(
                 entities,
@@ -205,7 +213,11 @@ pub(crate) fn wave_update_context(
                 terrain,
                 session.binary_frame(),
                 rules,
-                &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
+                &crate::sim::combat::fire_coord::FireSource::of_entity(
+                    entity,
+                    body_facing,
+                    owner_current_target,
+                ),
                 object,
                 flh_index(entity),
                 burst_index,
@@ -408,10 +420,10 @@ pub(crate) fn object_ai_post_movement_promote_one(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    if entity.death.is_dying()
+    if status.is_dying()
         || !matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
@@ -1198,9 +1210,11 @@ impl Simulation {
                 );
             }
         }
-        let Some((entity, quiet)) = self.substrate.entities.get_and_quiet(id) else {
+        let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
             return ObjectAiOutcome::default();
         };
+        let status = self.substrate.entities.status_at(slot);
+        let quiet = self.substrate.entities.is_quiet_at(slot);
         // A member past its UnInit (`+0x90` clear) that Logic still holds: a
         // rider killed inside an open-topped transport stays in the vector
         // until its destructor (`0x005F3D75`). `FootClass::AI @ 0x004DA530`
@@ -1216,12 +1230,12 @@ impl Simulation {
         // Logic slot with that timer due; effect: the Scenario stream differs
         // from gamemd's by those draws, every other write lands on an object
         // freed at this frame's drain; rare; VERA peers stay in step.
-        if !entity.lifecycle.object_alive() {
+        if !status.is_object_alive() {
             return outcome;
         }
         // An infantry corpse is no dying object: it keeps IsAlive at Health 0
         // and takes the ordinary visit below (`world::infantry_death`).
-        if entity.death.is_dying() {
+        if status.is_dying() {
             let sequence_set = self.interner.animation_sequence(entity.type_ref(), rules);
             let finished = crate::sim::animation::tick_dying_animation(
                 self.substrate
@@ -1329,13 +1343,11 @@ impl crate::sim::world::ObjectSubstrate {
     /// using the resulting native Mission+AC, including when an order interrupts
     /// Attack. It neither reads nor clears the separate readiness latch+6D2.
     fn aircraft_ammo_after_commence(&mut self, id: u64) {
-        if let Some(ammo) = self
-            .entities
-            .get_mut_if(id, |entity| {
-                entity.category() == EntityCategory::Aircraft && entity.mission.current().raw() != 1
-            })
-            .and_then(GameEntity::ammo_mut)
-        {
+        let due = self.entities.slot_of(id).is_some_and(|slot| {
+            self.entities.category_at(slot) == EntityCategory::Aircraft
+                && self.entities.mission_at(slot).current().raw() != 1
+        });
+        if due && let Some(ammo) = self.entities.get_mut(id).and_then(GameEntity::ammo_mut) {
             ammo.consume_release(false);
         }
     }
@@ -1362,9 +1374,9 @@ fn techno_ai_shell(
     // AircraftClass::AI's first act, ahead of its TemporalClass::Update
     // (`0x00414BB9..0x00414BD4`): the `+0x6D2` latch clear.
     if category == EntityCategory::Aircraft
-        && let Some(entity) = sim.substrate.entities.get_mut(id)
+        && let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(id)
     {
-        crate::sim::aircraft::ai_head_latch_clear(entity);
+        crate::sim::aircraft::ai_head_latch_clear(entity, *mission);
     }
     // Each leaf runs its chain head's TemporalClass::Update first (Unit
     // 0x00736204, Infantry 0x0051BB6E, Aircraft 0x00414BDB; a Building after
@@ -1564,8 +1576,8 @@ fn techno_ai_shell(
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf
     // before this common owner. Actual health and this retained estimate differ.
     let frame = sim.session.binary_frame();
-    if let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) {
-        let actual_health = entity.health.current();
+    if let Some(slot) = sim.substrate.entities.slot_of(id) {
+        let actual_health = sim.substrate.entities.health_at(slot).current();
         if sim
             .substrate
             .entities
@@ -1798,8 +1810,8 @@ fn techno_ai_shell(
             if sim
                 .substrate
                 .entities
-                .get(id)
-                .is_none_or(|entity| entity.death.is_dying())
+                .status(id)
+                .is_none_or(crate::sim::entity_store::HotStatus::is_dying)
             {
                 return;
             }
@@ -1868,8 +1880,8 @@ fn techno_ai_shell(
             if sim
                 .substrate
                 .entities
-                .get(id)
-                .is_some_and(|entity| entity.health.current() == 0)
+                .health(id)
+                .is_some_and(|health| health.current() == 0)
             {
                 clear_building_damage_fire_slots(
                     sim.object_placement_scope_depth(),
@@ -1976,12 +1988,18 @@ fn techno_ai_shell(
             // Building4401A3..4401AF: allegiance belongs to this object's
             // AI tail, before repair/power and factory work. Earlier
             // native returns admit only a live, nonzero-health building.
-            if sim.substrate.entities.get(id).is_some_and(|entity| {
-                entity.lifecycle.object_alive()
-                    && entity.health.current() != 0
-                    && !entity.is_warped_out()
-                    && !entity.is_warping_in()
-            }) {
+            if sim
+                .substrate
+                .entities
+                .get_with_core(id)
+                .is_some_and(|(entity, core)| {
+                    let status = core.status();
+                    status.is_object_alive()
+                        && core.health().current() != 0
+                        && !status.is_warped_out()
+                        && !entity.is_warping_in()
+                })
+            {
                 outcome.ownership_changed |=
                     crate::sim::passenger::reconcile_civilian_garrison_owner_for_building(
                         sim,
@@ -2156,9 +2174,9 @@ fn techno_ai_shell(
                 return;
             }
             techno_common_post(sim, id, rules, &mut ctx.effects);
-            // Phobos AircraftClass_Update_UnlandableDamage (0x414DA8, hook
-            // 0x414DA8) runs after FootClass_Update.
-            aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
+            if rules.phobos() {
+                aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
+            }
         }
     }
 }
@@ -2227,7 +2245,7 @@ pub use common_body::object_seen_by;
 pub(crate) use common_body::object_visible_on_known_cell;
 #[cfg(any(test, feature = "test-support"))]
 pub use mission_handlers::infantry_idle_guard_pick_for_test;
-pub(crate) use scan_batch::answer_batched_direct_scans;
+pub(in crate::sim::world) use scan_batch::admission_view;
 pub use scan_batch::batch_target_scans;
 pub(in crate::sim::world) use scan_batch::batched_scan_objects;
 pub(in crate::sim::world) use scan_batch::batched_scans;
@@ -2237,6 +2255,7 @@ pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
+pub use scan_batch::{PatrolReads, PatrolScans};
 pub use target_scan::engage_check;
 pub(crate) use target_scan::greatest_threat_represented;
 pub use target_scan::selected_weapon_fire_error;
