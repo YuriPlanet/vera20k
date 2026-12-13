@@ -84,6 +84,7 @@ def main():
     commits["07d5f2ed83210f5a6a592d3b29e231a3cafb4f1b"] = "astar-corridor"
     commits["15140f9f7f9ac6f12eab53d4154651412b1dfdb9"] = "move-together"
     commits["529628ff6f3fb287a840f37f1be318982098d177"] = "adaptive-commander"
+    commits["c6f9726e24ae701799f8244c9570873929017c8e"] = "classified-cameos"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")
