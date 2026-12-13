@@ -99,7 +99,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Set [Paths] GameDir in VERA.INI to your game folder before running.
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 The game should now start up. Have fun developing and testing!

@@ -99,7 +99,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Çalıştırmadan önce VERA.INI dosyasını düzenleyip GameDir değerini oyun klasörünüz olarak ayarlayın:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 Oyun artık açılmalı. Geliştirirken ve test ederken iyi eğlenceler!
