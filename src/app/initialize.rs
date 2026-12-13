@@ -561,10 +561,11 @@ impl App {
             .with_fullscreen(fullscreen)
             .with_visible(window_visible && !show_when_placed)
             .with_active(window_visible);
-        // A player window shrinks no further than gamemd's smallest mode,
-        // 640x480, the view every zoom step keeps.
+        // A player window shrinks no further than VERA's smallest offered
+        // window size, 800x600. Internal retail 640x480 art remains available
+        // to the startup shell and sealed capture paths.
         if !capture {
-            window_attrs = window_attrs.with_min_inner_size(winit::dpi::LogicalSize::new(640, 480));
+            window_attrs = window_attrs.with_min_inner_size(winit::dpi::LogicalSize::new(800, 600));
         }
         // The Wayland app ID and X11 class, which the AppImage's desktop entry
         // names (StartupWMClass), so docks show its icon for the window.

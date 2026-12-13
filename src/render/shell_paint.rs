@@ -197,6 +197,54 @@ pub fn push_tinted_entry(
     ));
 }
 
+/// One chrome atlas entry as a horizontal 3-slice over `rect`: its `caps`
+/// (left, right) native columns at whole-pixel scale, and its middle
+/// stretched to fill the rest, so a face keeps its bevel ends at any width.
+pub fn push_entry_sliced(
+    out: &mut Vec<SpriteInstance>,
+    entry: ChromeAtlasEntry,
+    rect: RectPx,
+    caps: (i32, i32),
+    scale: ShellScale,
+    depth: f32,
+) {
+    let (native_w, native_h) = entry.native_size();
+    if native_w <= 0 || native_h <= 0 || rect.w <= 0 {
+        return;
+    }
+    let grow = |n: i32| (n as f32 * scale.factor()).round() as i32;
+    let (mut left, mut right) = (grow(caps.0), grow(caps.1));
+    if left + right > rect.w {
+        // Too narrow for both caps: share what there is.
+        let total = (left + right).max(1);
+        left = left * rect.w / total;
+        right = rect.w - left;
+    }
+    let middle = rect.w - left - right;
+    let ux = entry.uv_size[0] / native_w as f32;
+    let mut push = |x: i32, w: i32, source_x: i32, source_w: i32| {
+        if w <= 0 || source_w <= 0 {
+            return;
+        }
+        let uv_origin = [
+            entry.uv_origin[0] + source_x as f32 * ux,
+            entry.uv_origin[1],
+        ];
+        let uv_size = [source_w as f32 * ux, entry.uv_size[1]];
+        out.push(quad(
+            [x as f32, rect.y as f32],
+            [w as f32, rect.h as f32],
+            (uv_origin, uv_size),
+            [1.0; 3],
+            1.0,
+            depth,
+        ));
+    };
+    push(rect.x, left, 0, caps.0);
+    push(rect.x + left, middle, caps.0, native_w - caps.0 - caps.1);
+    push(rect.x + left + middle, right, native_w - caps.1, caps.1);
+}
+
 /// One chrome atlas entry at its native size, top-left at `(x, y)`.
 pub fn push_entry_native(
     out: &mut Vec<SpriteInstance>,

@@ -46,6 +46,7 @@ use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
+use crate::skirmish_launch::LaunchStartPosition;
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
@@ -139,8 +140,21 @@ pub fn render_multiplayer_setup(
         session,
         session_mode,
     );
-    let layout = crate::app::input::multiplayer_setup::layout_of(&renderer.gpu, &view)
-        .with_touch_send(platform.touch_send());
+    let now = crate::util::time::Instant::now();
+    let expanded = multiplayer_setup
+        .as_ref()
+        .is_some_and(|ui| ui.chat_log_expanded);
+    let progress = multiplayer_setup
+        .as_ref()
+        .map(|ui| ui.chat_log_expansion_progress(now))
+        .unwrap_or(if expanded { 1.0 } else { 0.0 });
+    let layout = crate::app::input::multiplayer_setup::layout_of_with_chat_progress(
+        &renderer.gpu,
+        &view,
+        expanded,
+        progress,
+    )
+    .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
     let screen_size = renderer.window_chrome_size(chrome.screen());
     let (width, height) = screen_size;
@@ -435,7 +449,13 @@ pub fn render_multiplayer_setup(
         ..room_style
     };
     if !leaving && ui.notice.is_none() {
-        let statics = paint_node(nodes.labels, room_text);
+        let statics = paint_node(
+            nodes.labels,
+            GuiStyle {
+                fit_text: true,
+                ..room_text
+            },
+        );
         texts.extend(statics.texts);
         if view.pages.len() > 1 {
             // Ordinary MNBTTN buttons, as Game Options' OK; one with no page
@@ -454,6 +474,35 @@ pub fn render_multiplayer_setup(
         if layout.roster {
             let headers = paint_node(nodes.headers, room_text);
             texts.extend(headers.texts);
+            // Each group's Join (or Watch) is a small MNBTTN button at its
+            // header's right end, the whole button the click target: its
+            // caption yellow, white under the pointer or press, dim while it
+            // does nothing now.
+            for row in 0..MODERN_SETUP_ROWS {
+                let Some(header) = view.headers[row]
+                    .as_ref()
+                    .filter(|header| header.join.is_some())
+                else {
+                    continue;
+                };
+                let join = team_join(row);
+                let lit = look.pressed(join) || look.target == Some(join);
+                let style = GuiStyle {
+                    buttons: ButtonArt::ModalSliced,
+                    grey_disabled_sliced_buttons: true,
+                    rgb: if !header.join_enabled {
+                        ROOM_CLOSED_TEXT_RGB
+                    } else if lit {
+                        [1.0, 1.0, 1.0]
+                    } else {
+                        ROOM_TEXT_RGB
+                    },
+                    ..room_style
+                };
+                let button = paint_ids(page_root, &[join], scale, style);
+                controls.extend(button.lane(Material::Controls).copied());
+                texts.extend(button.texts);
+            }
             // A box shows round each group with a header.
             let boxes = paint_node(nodes.boxes, frames);
             controls.extend(boxes.lane(Material::Controls).copied());
@@ -507,7 +556,8 @@ pub fn render_multiplayer_setup(
         // the disabled colour.
         let shown: Vec<&SetupCombo> = view.combos.iter().filter(|combo| combo.visible).collect();
         let faced = |id: u16| {
-            !layout.roster || matches!(id, TEAM_MENU | SEAT_MENU | CAMPAIGN_SERIES | CAMPAIGN_STAGE)
+            view.combo(id)
+                .is_some_and(|combo| !layout.roster || roster_cell_faced(&view, combo))
         };
         let team_bar = |id: u16| layout.roster && matches!(id, TEAM_MENU | SEAT_MENU);
         let rows_of = |id: i32| {
@@ -520,6 +570,22 @@ pub fn render_multiplayer_setup(
             };
             Some(combo.choices.iter().map(row).collect())
         };
+        let centred_roster_face = |raw_id: i32| {
+            let Some(id) = u16::try_from(raw_id).ok() else {
+                return false;
+            };
+            let Some((column, _)) = SetupColumn::decode(id) else {
+                return false;
+            };
+            let Some(choice) = view
+                .combo(id)
+                .and_then(|combo| combo.selected.and_then(|row| combo.choices.get(row)))
+            else {
+                return false;
+            };
+            matches!(column, SetupColumn::Start | SetupColumn::Team)
+                || roster_random_marker(column, choice)
+        };
         // VERA's roster's cells show only their value or swatch.
         let combo_style = GuiStyle {
             combos: match layout.roster {
@@ -528,6 +594,7 @@ pub fn render_multiplayer_setup(
             },
             rows_of: Some(&rows_of),
             rgb_of: Some(&rgb_of),
+            text_rgb_of: Some(&rgb_of),
             text_factor: layout.roster.then(|| scale.factor() * ROSTER_TEXT_SCALE),
             rgb: label_rgb,
             ..room_style
@@ -544,8 +611,11 @@ pub fn render_multiplayer_setup(
         // size), their open lists in the room's text at the roster's size.
         let face_style = GuiStyle {
             combos: ComboArt::Plain,
+            slice_face: true,
+            centred_faces: Some(&centred_roster_face),
             ..combo_style
         };
+        let colour = |id: u16| matches!(SetupColumn::decode(id), Some((SetupColumn::Color, _)));
         for (ids, style) in [
             (ids(&|id| !faced(id)), combo_style),
             (
@@ -555,7 +625,17 @@ pub fn render_multiplayer_setup(
                     ..face_style
                 },
             ),
-            (ids(&|id| faced(id) && !team_bar(id)), face_style),
+            (
+                ids(&|id| faced(id) && !team_bar(id) && colour(id)),
+                GuiStyle {
+                    square_swatch: false,
+                    ..face_style
+                },
+            ),
+            (
+                ids(&|id| faced(id) && !team_bar(id) && !colour(id)),
+                face_style,
+            ),
         ] {
             let combos = paint_ids(page_root, &ids, scale, style);
             controls.extend(combos.lane(Material::Controls).copied());
@@ -597,6 +677,17 @@ pub fn render_multiplayer_setup(
             controls.extend(bar.lane(Material::Controls).copied());
             texts.extend(bar.texts);
         }
+        // The host's Auto-ready checkbox on the team bar, greyed: it is
+        // always on for now. Its label at the roster's text size.
+        if layout.auto_ready.is_some() {
+            let style = GuiStyle {
+                text_factor: Some(scale.factor() * ROSTER_TEXT_SCALE),
+                ..room_style
+            };
+            let check = paint_ids(page_root, &[AUTO_READY], scale, style);
+            controls.extend(check.lane(Material::Controls).copied());
+            texts.extend(check.texts);
+        }
         // A cooperative map's description and Difficulty's words.
         let notes = paint_node(nodes.notes, room_style);
         texts.extend(notes.texts);
@@ -608,6 +699,10 @@ pub fn render_multiplayer_setup(
         let chat_edit = GuiStyle {
             focus_of: Some(&chat_focus),
             caret_of: Some(&chat_caret),
+            // A whole authored pixel scales to two device pixels at 1.8x,
+            // but the reference leaves a one-device-pixel-wide frame
+            // adjustment beyond the 1.2x layout.
+            edit_frame_right_px: (scale.factor() - 1.2).max(0.0).round() as i32,
             #[cfg(not(target_os = "android"))]
             ime_target: Some(crate::app::types::ImeTarget::SetupChat),
             rgb: label_rgb,
@@ -624,14 +719,31 @@ pub fn render_multiplayer_setup(
         };
         let chat_style = GuiStyle {
             rows_of: Some(&chat_rows),
-            control_lists: true,
+            solid_lists: false,
             text_factor: Some(scale.factor() * layout.chat_text_scale()),
             rgb: label_rgb,
             ..GuiStyle::default()
         };
-        let chat = paint_ids(page_root, &[CHAT_LOG], scale, chat_style);
-        controls.extend(chat.lane(Material::Controls).copied());
-        texts.extend(chat.texts);
+        if layout.chat_log.h > 0 {
+            if layout.chat_log_expanded() {
+                // Text is composited after control sprites, so the shade
+                // cannot darken roster labels underneath it: darken their
+                // glyphs under the panel as the shade would. The chat's own
+                // rows are appended after and stay bright.
+                shade_texts_under(&mut texts, layout.chat_log, CHAT_DRAWER_SHADE);
+            }
+            if let Some(pixel) = atlas.white_pixel {
+                controls.push(crate::render::shell_paint::wide_shade(
+                    pixel,
+                    layout.chat_log,
+                    CHAT_DRAWER_SHADE,
+                    SHELL_CONTROL_DEPTH + 0.00001,
+                ));
+            }
+            let chat = paint_ids(page_root, &[CHAT_LOG], scale, chat_style);
+            controls.extend(chat.lane(Material::Controls).copied());
+            texts.extend(chat.texts);
+        }
         if !sliding {
             if let Some(preview) = shell_art.map_preview() {
                 let picture = preview.size();
@@ -983,9 +1095,6 @@ fn push_room_spread(
     }
 }
 
-/// The box around a group of VERA's roster, while a press in it does not
-/// join the group.
-const ROSTER_BOX_RGB: [f32; 3] = [96.0 / 255.0, 96.0 / 255.0, 96.0 / 255.0];
 /// BC/BD/C2/C9 draw the starts over the fitted preview in destination coordinates.
 fn room_preview_starts(
     bounds: &PreviewSourceBounds,
@@ -1015,10 +1124,27 @@ fn room_preview_starts(
 /// A roster row's height in 800x600 pixels, for the name a drag carries.
 const ROSTER_LINE_H: f32 = 20.0;
 
-/// VERA's room's own text: green, where the shell's is yellow, and a dim
-/// green, where the shell's is dark red, on what is closed.
-const ROOM_TEXT_RGB: [f32; 3] = [0.0, 0.75, 0.0];
-const ROOM_CLOSED_TEXT_RGB: [f32; 3] = [0.0, 0.5, 0.0];
+/// VERA: how dark the open chat drawer's backing is over the roster; the
+/// roster still shows faintly through it.
+const CHAT_DRAWER_SHADE: f32 = 0.82;
+
+/// Darkens the glyphs of `texts` whose centre lies under `panel` (screen
+/// pixels) as a black shade of opacity `shade` drawn over them would.
+fn shade_texts_under(texts: &mut [shell_text::ShellTextDraw], panel: RectPx, shade: f32) {
+    let keep = 1.0 - shade.clamp(0.0, 1.0);
+    for glyph in texts.iter_mut().flat_map(|draw| draw.instances.iter_mut()) {
+        let cx = (glyph.position[0] + glyph.size[0] * 0.5) as i32;
+        let cy = (glyph.position[1] + glyph.size[1] * 0.5) as i32;
+        if panel.contains(cx, cy) {
+            glyph.tint = glyph.tint.map(|c| c * keep);
+        }
+    }
+}
+
+/// VERA's room's own text: the shell's yellow, and a dim yellow on what is
+/// closed or busy (the roster's redesign).
+const ROOM_TEXT_RGB: [f32; 3] = SHELL_LABEL_TEXT_RGB;
+const ROOM_CLOSED_TEXT_RGB: [f32; 3] = [0.6, 0.6, 0.0];
 
 /// The local player's row in VERA's roster: a dark red band behind it.
 const ROSTER_OWN_ROW_RGB: [f32; 3] = [90.0 / 255.0, 10.0 / 255.0, 4.0 / 255.0];
@@ -1038,19 +1164,20 @@ fn room_rgb(
         let header = view.headers[row].as_ref()?;
         return team_caption_tint(rules, &header.member_colors);
     }
-    if let Some(row) = painted_row(id, JOIN_CAPTION) {
-        let join = team_join(row);
-        return Some(if !view.enabled(join) {
-            ROOM_CLOSED_TEXT_RGB
-        } else if look.pressed(join) || look.target == Some(join) {
-            [1.0, 1.0, 1.0]
-        } else {
-            ROOM_TEXT_RGB
-        });
-    }
     let combo = view.combo(id)?;
     let pointed =
         look.target == Some(id) || look.open.as_ref().is_some_and(|(open, _)| *open == id);
+    // A busy player's name is dim yellow until the pointer lights it.
+    if let Some((SetupColumn::Player, row)) = SetupColumn::decode(id) {
+        let busy = view
+            .row_icons
+            .get(row)
+            .and_then(|icon| icon.as_ref())
+            .is_some_and(|icon| icon.busy.is_some());
+        if busy && !pointed {
+            return Some(ROOM_CLOSED_TEXT_RGB);
+        }
+    }
     (pointed && view.enabled(id) && roster_cell_opens(combo)).then_some([1.0, 1.0, 1.0])
 }
 
@@ -1067,9 +1194,7 @@ fn room_frame(
     match id {
         ROSTER_SCROLL => return Some(FrameArt::ListBar),
         TEAM_BAR_BOX => {
-            return Some(FrameArt::Outline {
-                rgb: ROSTER_BOX_RGB,
-            });
+            return Some(FrameArt::Groove { inner: None });
         }
         _ => {}
     }
@@ -1086,25 +1211,57 @@ fn room_frame(
         || header.join.is_some()
             && view.enabled(join)
             && (look.target == Some(join) || look.pressed(join));
-    let rgb = if lit { ROOM_TEXT_RGB } else { ROSTER_BOX_RGB };
-    Some(FrameArt::Outline { rgb })
+    Some(FrameArt::Groove {
+        inner: lit.then_some(ROOM_TEXT_RGB),
+    })
 }
 
-/// The room's pictures by node: the emote button's, a player's badge, a
-/// row's host or accepted icon (its flag is its node's `Art`).
+/// The room's pictures by node: the emote button's, a player's badge, its
+/// side picture ([`SetupRowIcon::country`]), the busy hourglass and ping of
+/// VERA's roster, and a row's host or accepted icon.
 fn room_picture(view: &SetupView, id: i32) -> Option<Picture> {
     let id = u16::try_from(id).ok()?;
     if id == EMOTE {
         return Some(Picture::Emote);
     }
+    if let Some(row) = painted_row(id, ROW_PING) {
+        let icon = view.row_icons[row].as_ref()?;
+        if icon.ai {
+            return None;
+        }
+        icon.ping_ms?;
+        return Some(Picture::Ping(ping_level(icon.ping_ms)));
+    }
+    if let Some(row) = painted_row(id, ROW_STATUS) {
+        let icon = view.row_icons[row].as_ref()?;
+        // VERA's roster: the busy hourglass, else the host's or accepted icon.
+        if view.dialog.modern && icon.busy.is_some() {
+            let now = crate::util::time::SystemTime::now()
+                .duration_since(crate::util::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis();
+            let frame = ((now / HOURGLASS_FRAME_MS) % 4) as usize;
+            return Some(Picture::Hourglass(frame));
+        }
+        return Some(Picture::Status {
+            host: icon.host,
+            accepted: icon.accepted,
+        });
+    }
     if let Some(row) = painted_row(id, BADGE) {
         return Some(Picture::Badge(view.row_icons[row].as_ref()?.badge?));
     }
-    let icon = view.row_icons[painted_row(id, ROW_STATUS)?].as_ref()?;
-    Some(Picture::Status {
-        host: icon.host,
-        accepted: icon.accepted,
-    })
+    None
+}
+
+/// Random colour and Auto Start use a single centred question mark in the
+/// narrow roster fields instead of the wider generic random label.
+fn roster_random_marker(column: SetupColumn, choice: &SetupChoice) -> bool {
+    match column {
+        SetupColumn::Color => choice.swatch.is_none(),
+        SetupColumn::Start => choice.value == LaunchStartPosition::Auto.shell_value(),
+        _ => false,
+    }
 }
 
 /// The room's own texts for its widgets: the lists' faces, the page
@@ -1143,12 +1300,17 @@ fn widget_text(
     if let Some(row) = painted_row(id, HEADER_CAPTION) {
         return Some(view.headers[row].as_ref()?.caption.clone());
     }
-    if let Some(row) = painted_row(id, JOIN_CAPTION) {
-        return view.headers[row].as_ref()?.join.clone();
+    if let Some(row) = team_join_row(id) {
+        return view.headers.get(row)?.as_ref()?.join.clone();
     }
     // A list's face shows its pick, a colour as its swatch alone.
     if let Some(combo) = view.combo(id) {
         let selected = combo.selected.and_then(|row| combo.choices.get(row));
+        if selected.is_some_and(|choice| {
+            SetupColumn::decode(id).is_some_and(|(column, _)| roster_random_marker(column, choice))
+        }) {
+            return Some("?".into());
+        }
         return Some(
             selected
                 .filter(|choice| choice.swatch.is_none())?
@@ -1211,6 +1373,51 @@ mod tests {
     use super::*;
     use crate::map::preview::PreviewStartPoint;
 
+    /// Roster text under the open chat drawer stays drawn, darkened as the
+    /// drawer's shade darkens what is under it; text beside it is untouched.
+    /// The drawer used to drop every text whose clip touched it.
+    #[test]
+    fn open_chat_drawer_darkens_roster_text_under_it_without_hiding_it() {
+        let glyph = |x: f32| SpriteInstance {
+            position: [x, 100.0],
+            size: [8.0, 12.0],
+            tint: [1.0, 1.0, 0.0],
+            alpha: 1.0,
+            ..SpriteInstance::default()
+        };
+        let mut texts = vec![shell_text::ShellTextDraw {
+            // One clip across the whole roster, as a row's text has.
+            scissor: shell_text::ScissorRect { x: 0, y: 90, w: 800, h: 30 },
+            instances: vec![glyph(100.0), glyph(500.0)],
+        }];
+        shade_texts_under(&mut texts, RectPx::new(400, 40, 380, 300), CHAT_DRAWER_SHADE);
+        assert_eq!(texts[0].instances.len(), 2, "no text is dropped");
+        let [beside, under] = [texts[0].instances[0], texts[0].instances[1]];
+        assert_eq!(beside.tint, [1.0, 1.0, 0.0]);
+        assert!(under.tint[0] > 0.0 && under.tint[0] < 0.25, "{:?}", under.tint);
+        assert_eq!(under.tint[2], 0.0);
+    }
+
+    #[test]
+    fn random_colour_and_auto_start_use_a_single_question_mark() {
+        let choice = |value, swatch| SetupChoice {
+            value,
+            text: "???".into(),
+            swatch,
+            greyed: false,
+        };
+        assert!(roster_random_marker(
+            SetupColumn::Start,
+            &choice(LaunchStartPosition::Auto.shell_value(), None)
+        ));
+        assert!(!roster_random_marker(SetupColumn::Start, &choice(1, None)));
+        assert!(roster_random_marker(SetupColumn::Color, &choice(-2, None)));
+        assert!(!roster_random_marker(
+            SetupColumn::Color,
+            &choice(0, Some(0))
+        ));
+    }
+
     #[test]
     fn room_preview_numbers_are_visible_on_the_right_side_of_the_screen() {
         let font = crate::render::bit_font::tests::make_test_font(
@@ -1254,5 +1461,98 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The busy hourglass, the ping bars and the country flag resolve from a
+    /// row's test data, and an unknown locale shows no flag.
+    #[test]
+    fn busy_ping_and_country_icons_resolve_to_their_pictures() {
+        let view = |locale| SetupView {
+            campaign: false,
+            first_row: 0,
+            row_count: 8,
+            pages: vec![0],
+            places: Vec::new(),
+            page_len: 8,
+            country_flags: false,
+            vera_pathfinding: true,
+            roster_scroll: (0, 0),
+            dialog: SetupDialog {
+                host: true,
+                flavor: SetupFlavor::Wol,
+                modern: true,
+            },
+            locked: false,
+            short_game_locked: false,
+            team_header: true,
+            accept_enabled: false,
+            start_rules_ready: true,
+            players_ready: true,
+            start_label: None,
+            start_requested: false,
+            combos: Vec::new(),
+            trackbars: Vec::new(),
+            checks: [false; 5],
+            session_checks: [false; 5],
+            room_checks: [false; 9],
+            row_icons: std::array::from_fn(|row| {
+                (row == 0).then_some(SetupRowIcon {
+                    country: None,
+                    host: false,
+                    accepted: false,
+                    badge: Some("badge-12"),
+                    busy: Some(RoomBusy::ScoreScreen),
+                    ai: false,
+                    ping_ms: Some(400),
+                    locale,
+                    local: false,
+                })
+            }),
+            headers: std::array::from_fn(|_| None),
+            lobby_enabled: false,
+            drag_rows: Vec::new(),
+            mode_label: String::new(),
+            map_label: String::new(),
+            selected_map_index: None,
+            cooperative: false,
+            cooperative_description: None,
+        };
+        let known = view(Some(2));
+        assert!(matches!(
+            room_picture(&known, i32::from(ROW_STATUS)),
+            Some(Picture::Hourglass(_))
+        ));
+        assert!(matches!(
+            room_picture(&known, i32::from(ROW_PING)),
+            Some(Picture::Ping(1))
+        ));
+        let mut no_ping = known.clone();
+        no_ping.row_icons[0].as_mut().unwrap().ping_ms = None;
+        assert!(room_picture(&no_ping, i32::from(ROW_PING)).is_none());
+        let mut ai_ping = known.clone();
+        let ai = ai_ping.row_icons[0].as_mut().unwrap();
+        ai.ai = true;
+        ai.ping_ms = Some(400);
+        assert!(room_picture(&ai_ping, i32::from(ROW_PING)).is_none());
+        assert!(matches!(
+            room_picture(&known, i32::from(BADGE)),
+            Some(Picture::Badge("badge-12"))
+        ));
+        for busy in [
+            RoomBusy::ScoreScreen,
+            RoomBusy::Joining,
+            RoomBusy::MapDownload,
+            RoomBusy::InMatch,
+        ] {
+            let mut sample = view(Some(2));
+            sample.row_icons[0].as_mut().unwrap().busy = Some(busy);
+            assert!(matches!(
+                room_picture(&sample, i32::from(ROW_STATUS)),
+                Some(Picture::Hourglass(_))
+            ));
+            assert!(!busy.label_key().is_empty());
+        }
+        let unknown = view(Some(99));
+        assert!(room_picture(&unknown, i32::from(ROW_COUNTRY)).is_none());
     }
 }

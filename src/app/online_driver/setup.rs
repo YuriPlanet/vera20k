@@ -199,7 +199,88 @@ pub(crate) fn acknowledge_notice(state: &mut AppState) {
 }
 
 /// Apply one setup control action and execute any Entry transition it requests.
+/// VERA's room host's Start runs its countdown first ([`toggle_start_countdown`]).
 pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
+    if matches!(action, SetupAction::Start) && toggle_start_countdown(state) {
+        return;
+    }
+    run_action(state, action);
+}
+
+/// VERA's room: the host's Start begins a countdown the room hears about in
+/// its chat, and a second press cancels it; [`poll`] starts the match when it
+/// runs out. Whether the press was taken here.
+fn toggle_start_countdown(state: &mut AppState) -> bool {
+    let dialog = shell_network_setup::dialog(
+        state.frontend.wol.as_ref(),
+        &state.shell_layout,
+        &state.match_state.session,
+        state.match_state.session_mode(),
+    );
+    if !dialog.modern || !dialog.host {
+        return false;
+    }
+    let Some(ui) = state.frontend.multiplayer_setup.as_mut() else {
+        return false;
+    };
+    // After the countdown the start is under way; another press does nothing.
+    let counting = ui.start_counting();
+    if !counting
+        && shell_network_setup::start_phase(state.frontend.network_setup_protocol.as_ref())
+            .in_progress()
+    {
+        return true;
+    }
+    ui.toggle_start_countdown(Instant::now());
+    if counting {
+        if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+            protocol.abort_start();
+        }
+        let line = crate::i18n::tr("VERA:StartCancelled");
+        run_action(state, SetupAction::Chat(line.encode_utf16().collect()));
+        return true;
+    }
+    // The settings are confirmed and the guests accept while it counts; the
+    // lobby's `start` waits for its end.
+    if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+        protocol.hold_start(true);
+    }
+    run_action(state, SetupAction::Start);
+    let started = shell_network_setup::start_phase(state.frontend.network_setup_protocol.as_ref())
+        .in_progress();
+    if !started {
+        // Start was refused (its reason is in the room): no countdown.
+        if let Some(ui) = state.frontend.multiplayer_setup.as_mut() {
+            ui.toggle_start_countdown(Instant::now());
+        }
+        if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+            protocol.hold_start(false);
+        }
+        return true;
+    }
+    // The first second's line goes out on the next poll ([`countdown_notice`]).
+    true
+}
+
+/// Whether a running countdown has lost the start it prepared.
+fn start_phase_lost(state: &AppState) -> bool {
+    state
+        .frontend
+        .multiplayer_setup
+        .as_ref()
+        .is_some_and(|ui| ui.start_counting())
+        && !shell_network_setup::start_phase(state.frontend.network_setup_protocol.as_ref())
+            .in_progress()
+}
+
+/// One second of the countdown, sent to the whole room as a chat line
+/// ("Game is starting in 5..."): guests hear of it only through the room's chat.
+fn countdown_notice(state: &mut AppState, left: u64) {
+    let line = crate::i18n::tr_fill("VERA:StartCountdown", &[("seconds", &left)]);
+    run_action(state, SetupAction::Chat(line.encode_utf16().collect()));
+}
+
+fn run_action(state: &mut AppState, action: SetupAction) {
     let session_mode = state.match_state.session_mode();
     let route = state.frontend.chrome.shell_route();
     let rules_source =
@@ -777,6 +858,14 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     let Some((view, _)) = synced_room(state, true) else {
         return;
     };
+    // VERA's room: Enter opens the chat drawer, as a press on it does.
+    if view.dialog.modern
+        && code == Some(KeyCode::Enter)
+        && let Some(ui) = state.frontend.multiplayer_setup.as_mut()
+        && !ui.chat_log_expanded
+    {
+        ui.set_chat_log_expanded(true, crate::util::time::Instant::now());
+    }
     // NewEdit consumes all keyboard input while chat has focus. Escape is
     // inert there; a free Escape opens VERA's Esc menu before it gets here.
     // Enter appends CRLF before shared 5EDD00/5DE360 submission.
@@ -887,7 +976,46 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     let (view, _) = synced_room(state, false)?;
     let deadline = multiplayer_setup::poll_room(&mut state.dialogs, &view)?;
     handle_events(state, &view);
-    deadline
+    let animation_deadline = state
+        .frontend
+        .multiplayer_setup
+        .as_mut()
+        .and_then(|ui| ui.poll_chat_log_expansion(Instant::now()));
+    // The host's start countdown: the next second's label, or the start.
+    let (start_due, countdown_deadline) = state
+        .frontend
+        .multiplayer_setup
+        .as_mut()
+        .map_or((false, None), |ui| ui.poll_start_countdown(Instant::now()));
+    // The start fell through while it counted (a guest left, the settings
+    // were not agreed): the countdown ends with it.
+    if start_phase_lost(state) {
+        if let Some(ui) = state.frontend.multiplayer_setup.as_mut() {
+            ui.toggle_start_countdown(Instant::now());
+        }
+        if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+            protocol.hold_start(false);
+        }
+        return deadline;
+    }
+    let tick = state
+        .frontend
+        .multiplayer_setup
+        .as_mut()
+        .and_then(|ui| ui.countdown_tick(Instant::now()));
+    if let Some(left) = tick {
+        countdown_notice(state, left);
+    }
+    if start_due {
+        // The start was prepared while it counted; let the lobby's `start` go.
+        if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+            protocol.hold_start(false);
+        }
+    }
+    [deadline, animation_deadline, countdown_deadline]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// Route wheel input to VERA's room when it owns the pointer.
