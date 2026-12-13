@@ -302,10 +302,6 @@ impl Args {
     }
 }
 
-fn parse_args() -> Result<Args, String> {
-    parse_args_from(std::env::args().skip(1))
-}
-
 fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
         ra2_dir: std::env::var_os("RA2_DIR")
@@ -1545,12 +1541,17 @@ fn report(out: &mut impl Write, measured: &Measured, warmup: u64) -> std::io::Re
     Ok(())
 }
 
+#[cfg(not(vera20k_pgo_train))]
 fn main() -> Result<(), String> {
+    run(std::env::args().skip(1))
+}
+
+pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     // `RUST_LOG=vera_ai=info` prints VERA AI's decisions, among others.
     if std::env::var_os("RUST_LOG").is_some() {
         let _ = vera20k_core::util::logging::init_stderr_logger("warn");
     }
-    let mut args = match parse_args() {
+    let mut args = match parse_args_from(argv) {
         Ok(args) => args,
         Err(error) => {
             eprintln!("{error}");
