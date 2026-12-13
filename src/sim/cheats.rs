@@ -45,6 +45,9 @@ pub struct CheatFlags {
     /// ore field never runs dry. Only the harvest path reads it; craters and
     /// other reduction sources still remove ore.
     pub infinite_ore: bool,
+    /// Repair the local house's damaged structures by one percent of their
+    /// strength each tick, free, while the switch is on.
+    pub auto_repair: bool,
     /// Percent of a refinery deposit a computer house is paid. `None` keeps the
     /// retail payment, so older payloads and snapshots decode unchanged.
     pub ai_income_pct: Option<u16>,
@@ -86,6 +89,7 @@ impl CheatFlags {
             || self.build_anywhere
             || self.instant_superweapons
             || self.infinite_ore
+            || self.auto_repair
             || self.ai_income_percent() != 100
     }
 }
@@ -965,6 +969,57 @@ impl Simulation {
         }
         if pending & 16 != 0 {
             self.reveal_map_for_owner(owner, rules);
+        }
+    }
+
+    /// Per-frame trainer effects. They run only from the master frame, so an
+    /// immediate apply after a flag or command change cannot heal a building
+    /// outside a tick.
+    pub(crate) fn apply_debug_tools_tick(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+        if !self.debug_tools.flags.auto_repair {
+            return;
+        }
+        let Ok(owner) = trainer_write_owner(&self.session, &self.debug_tools, &self.houses) else {
+            return;
+        };
+        if self.debug_tools.owner != Some(owner) {
+            return;
+        }
+        // One percent of strength per tick keeps a bombarded building standing
+        // without making it invincible between ticks, and unlike the charged
+        // wrench it costs the house nothing.
+        let mut healed_structure = false;
+        let (entities, interner) =
+            entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
+        entities.for_each_entry_mut(
+            |cat| cat == crate::map::entities::EntityCategory::Structure,
+            |entry| {
+                let status = entry.status();
+                let health = entry.health();
+                let entity = entry.get();
+                if entity.owner() != owner
+                    || !status.is_object_alive()
+                    || status.is_dying()
+                    || !health.is_alive()
+                {
+                    return;
+                }
+                let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+                    return;
+                };
+                if object.strength <= health.current() {
+                    return;
+                }
+                let step = (object.strength / 100).max(1);
+                let (_, mut hot) = entry.into_hot_mut();
+                hot.health_mut()
+                    .set((health.current() + step).min(object.strength));
+                healed_structure = true;
+            },
+        );
+        if healed_structure {
+            self.note_revision();
+            Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         }
     }
 }
@@ -2294,6 +2349,54 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             sim.trainer_set_ai_difficulty("Computer1", HouseDifficulty::Easy, rules),
             Err(DebugToolsError::Unavailable)
         );
+    }
+
+    #[test]
+    fn auto_repair_heals_a_damaged_structure_each_tick() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=1000\n",
+            ))
+            .unwrap();
+        let (mut sim, _owner, _computer) = with_computer();
+        let own = sim
+            .spawn_object("GAPOWR", "Allies", 4, 4, 0, &rules)
+            .unwrap();
+        let enemy = sim
+            .spawn_object("GAPOWR", "Computer1", 8, 8, 0, &rules)
+            .unwrap();
+        let damage = |sim: &mut Simulation, id: u64, health: i32| {
+            let (_, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(id)
+                .unwrap();
+            hot.health_mut().set(health);
+        };
+        for id in [own, enemy] {
+            damage(&mut sim, id, 500);
+        }
+        let health =
+            |sim: &Simulation, id: u64| sim.substrate.entities.health(id).unwrap().current();
+        sim.set_cheat_flags(CheatFlags {
+            auto_repair: true,
+            ..Default::default()
+        })
+        .unwrap();
+        // The immediate apply after a flag change is not a tick.
+        sim.apply_debug_tools(&rules);
+        assert_eq!((health(&sim, own), health(&sim, enemy)), (500, 500));
+        sim.apply_debug_tools_tick(&rules);
+        assert_eq!((health(&sim, own), health(&sim, enemy)), (510, 500));
+        for _ in 0..60 {
+            sim.apply_debug_tools_tick(&rules);
+        }
+        assert_eq!((health(&sim, own), health(&sim, enemy)), (1000, 500));
+        // Switching the repair off stops the tick heal.
+        sim.set_cheat_flags(CheatFlags::default()).unwrap();
+        damage(&mut sim, own, 900);
+        sim.apply_debug_tools_tick(&rules);
+        assert_eq!(health(&sim, own), 900);
     }
 
     #[test]
