@@ -540,6 +540,34 @@ pub fn install_external_setup(
     context: crate::app::match_runtime::session::NetworkReturnContext,
     room_map: Option<&str>,
 ) -> anyhow::Result<()> {
+    accept_external_launch(
+        game_config,
+        session,
+        process_assets,
+        launch,
+        context,
+        room_map,
+    )?;
+    *protocol = Some(dialogless_for_context(
+        wol,
+        shell_layout,
+        session.host(),
+        context,
+    ));
+    Ok(())
+}
+
+/// The session an external launch plays, with its map as this client's
+/// source ([`install_external_setup`] without the dialog): a launcher's start
+/// probe (`app::start_probe`) reads the launch the same way.
+pub fn accept_external_launch(
+    game_config: Option<&GameConfig>,
+    session: &mut MatchSession,
+    process_assets: &ProcessAssets,
+    launch: SkirmishLaunchSession,
+    context: crate::app::match_runtime::session::NetworkReturnContext,
+    room_map: Option<&str>,
+) -> anyhow::Result<()> {
     // The parser resolved the launcher's map beside spawn.ini to a local
     // path. Participants keep it in different directories, and the world
     // hashes the map name, so load that file as this client's physical
@@ -574,12 +602,6 @@ pub fn install_external_setup(
     launch.selected_map_file = Some(logical);
     accept_external_session(session, launch, context)?;
     session.accept_external_network_map_source(loaded.source, effective)?;
-    *protocol = Some(dialogless_for_context(
-        wol,
-        shell_layout,
-        session.host(),
-        context,
-    ));
     Ok(())
 }
 
