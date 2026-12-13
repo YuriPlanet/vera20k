@@ -1059,7 +1059,7 @@ pub fn view(
             options.harvester_truce,
             options.no_harvester_auto_attack,
         ],
-        retail_pathfinding: options.host_rules.retail_pathfinding,
+        vera_pathfinding: !options.host_rules.retail_pathfinding,
         room_checks: [
             options.bridges_destroyable,
             options.ally_change_allowed,

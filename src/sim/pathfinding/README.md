@@ -133,8 +133,8 @@ changes routes, so the two planners have separate compatibility identities.
 
 ## Corridor A*
 
-**Game Options → Pathfinding** offers **VERA20K** (Corridor A*, the default)
-and **Retail** (original RA2/YR routing). Skirmish stores the latter as
+**Game Options → VERA20K Pathfinding** enables Corridor A* by default.
+Turn it off for original RA2/YR routing. Skirmish stores this choice as
 `[VERA] RetailPathfinding=yes` in VERA.INI. In a LAN or online room the host
 chooses for all players. The replay stores the match's choice.
 

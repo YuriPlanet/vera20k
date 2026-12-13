@@ -1785,16 +1785,19 @@ impl WolCapture {
                             == Some(crate::ui::multiplayer_setup::RoomBox::GameOptions),
                         "Game Options did not turn back to its first page"
                     );
-                    use crate::ui::skirmish_shell::game_options::pathfinder;
+                    use crate::ui::multiplayer_setup::VERA_PATHFINDING;
                     ensure!(
-                        !setup_view(host)?.retail_pathfinding,
+                        setup_view(host)?.vera_pathfinding,
                         "room inherited Retail"
                     );
-                    for id in [pathfinder::RETAIL, pathfinder::VERA, pathfinder::RETAIL] {
-                        setup_click(host, layout.control_rect(id).context("pathfinder choice")?);
+                    let checkbox = layout
+                        .control_rect(VERA_PATHFINDING)
+                        .context("VERA20K Pathfinding checkbox")?;
+                    for enabled in [false, true, false] {
+                        setup_click(host, checkbox);
                         ensure!(
-                            setup_view(host)?.retail_pathfinding == (id == pathfinder::RETAIL),
-                            "pathfinder selection did not reach the room"
+                            setup_view(host)?.vera_pathfinding == enabled,
+                            "pathfinder toggle did not reach the room"
                         );
                     }
                     self.event(frame, "Game Options selected Retail pathfinding");

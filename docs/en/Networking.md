@@ -1132,7 +1132,7 @@ Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
 [Building Production Queue](phobos-building-queue.md) and
 [Fix Original Gameplay Bugs](original-bug-fixes.md). They open as the
 host's skirmish Game Options and Options page have them, and the host can change them in
-the room's Game Options. The host also chooses **Pathfinding** for the whole room.
+the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
 Each room starts on VERA20K, independent of the last skirmish.
 These choices travel with the host's options, online as
 `launch.options.host_rules` ([lobby protocol](lobby-protocol.md)) and on LAN as
@@ -1211,7 +1211,7 @@ covers it. An older guest cannot read options that carry it, and an older LAN gu
 refused at the build check. The host's game drops this switch on refusal after trying
 the default pathfinder.
 
-**Pathfinding** sends `host_rules.retail_pathfinding` only for Retail. Every peer applies
+Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the
 rules digest. Map and mode rules retain their usual precedence. Changing the choice
 clears guest readiness. Replays record the match choice. A lobby that refuses the
