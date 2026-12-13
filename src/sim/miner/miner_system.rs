@@ -1062,8 +1062,8 @@ fn harvest_looking(
 /// VERA improvement (docs/en/vera-ai.md, "Harvesters from its war factory"):
 /// whether a house that takes the no-ore fixes
 /// ([`super::no_ore_rescan::takes_no_ore_fixes`]: VERA AI, and under Fix
-/// Original Gameplay Bugs Original AI too) leaves its no-ore latch (`House+0x242`, RA2
-/// `+0x189`) alone for a miss by miner `id`: one whose radio contact 0 is
+/// Original Gameplay Bugs, Original AI too) leaves its no-ore latch
+/// (`House+0x242`, RA2 `+0x189`) alone for a miss by miner `id`: one whose radio contact 0 is
 /// still the war factory it leaves, the test of the Unit setter's
 /// WeaponsFactory arm (`0x00742D46`, RA2 `0x00706601`; mission Harvest is
 /// never its Enter exception).

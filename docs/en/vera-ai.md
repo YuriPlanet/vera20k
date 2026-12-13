@@ -30,12 +30,11 @@ Brutal always uses the original AI. The **Original AI** option applies that
 controller to the other choices in offline skirmish as well. A VERA AI seat
 then plays Original AI at Hard difficulty.
 
-[Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes) also fixes bugs
-in the original AI's code for every computer, Original AI included, without
-changing its decisions.
-
 Campaign missions, human houses and map-defined houses keep the original
-game's rules. Mods that provide their own `rulesmd.ini` use the original AI
+game's rules. [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
+fixes code bugs in the original AI for every computer house, Original AI and
+map-defined houses included: code that does not do what it plainly means,
+not the AI's choices themselves. Mods that provide their own `rulesmd.ini` use the original AI
 unless they opt in with `[General] VeraAI=yes`. A mod that only supplies maps
 or artwork keeps the usual computer opponents.
 

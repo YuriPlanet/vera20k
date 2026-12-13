@@ -1031,7 +1031,8 @@ impl RuleSet {
     /// mean, for every computer house: under [`Self::fixes_original_bugs`]
     /// alone. Natively the three reads take the searching house's own
     /// centre (`EBX` for the candidate's `ESI`), so every distance is zero
-    /// and the first house in HouseClass::Array takes the anger point.
+    /// and the first house in HouseClass::Array that is not the house, not
+    /// passive and not defeated takes the anger point.
     #[inline]
     pub fn fixes_original_ai_enemy_search(&self) -> bool {
         self.fixes_original_bugs()

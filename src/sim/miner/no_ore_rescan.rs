@@ -1,8 +1,9 @@
 //! VERA improvement (docs/en/vera-ai.md, "Harvesters from its war factory"):
 //! a computer house that takes the no-ore fixes ([`takes_no_ore_fixes`]: VERA
-//! AI, and under Fix Original Gameplay Bugs Original AI too) whose no-ore latch (`House+0x242`, RA2 `+0x189`,
-//! [`HouseState::harvester_no_ore`]) is set looks for ore again every
-//! [`RESCAN_FRAMES`] frames and clears the latch once ore lies in reach.
+//! AI, and under Fix Original Gameplay Bugs, Original AI too) whose no-ore
+//! latch (`House+0x242`, RA2 `+0x189`, [`HouseState::harvester_no_ore`]) is
+//! set looks for ore again every [`RESCAN_FRAMES`] frames and clears the
+//! latch once ore lies in reach.
 //!
 //! The original game has no clearing writer: once one harvester misses, the
 //! house chooses no harvester again (`AI_Choose_Unit`'s harvester branch) and
@@ -68,8 +69,9 @@ pub(crate) const RESCAN_FRAMES: u32 = 450;
 /// Whether `house` is a computer that takes VERA's no-ore fixes: one on VERA
 /// AI, or on Original AI where Fix Original Gameplay Bugs is on
 /// ([`RuleSet::fixes_original_ai_no_ore_latch`], docs/en/original-bug-fixes.md).
-/// Human houses, and without the switch Original AI, campaign and map houses,
-/// keep the original game's latch.
+/// Human houses keep the original game's latch, and so, without the switch,
+/// do Original AI, campaign and map-defined houses; with it, those take the
+/// fixes too.
 pub(crate) fn takes_no_ore_fixes(house: &HouseState, rules: &RuleSet) -> bool {
     !house.is_human()
         && (house.ai_profile() != crate::rules::vera_ai::AiProfile::Original

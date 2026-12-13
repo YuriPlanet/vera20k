@@ -94,11 +94,13 @@ intent shows in the original itself: the code path it has, the value it reads or
 sibling case that works. A choice that only looks weak, such as never mending a bridge or aiming
 a superweapon at a factory, stays as it is.
 
-With the box, every computer plays them: Brutal, a computer on Original AI because of the
-Options' Original AI box or a mod's `[General] VeraAI=no`, and Easy, Medium and VERA AI. VERA AI
-and the Easy and Medium computers already play the two harvester fixes in every game ([VERA
-AI](vera-ai.md#harvesters-from-its-war-factory)); the box adds them to Original AI. The enemy
-search follows the box for every computer. Human houses are not affected.
+With the box, every computer house plays them: Brutal, a computer on Original AI because of the
+Options' Original AI box or a mod's `[General] VeraAI=no`, Easy, Medium and VERA AI, and a
+map's own computer houses. VERA AI and the Easy and Medium computers already play the two
+harvester fixes in every game ([VERA AI](vera-ai.md#harvesters-from-its-war-factory)); the box
+adds them to Original AI. The enemy search follows the box for every computer. Human houses are
+not affected. A save or replay recorded with the box on by an earlier build can go out of sync
+once a computer plays one of these fixes; such recordings are not converted.
 
 | Bug | Original | Fixed | The intent in the original |
 | --- | --- | --- | --- |
@@ -107,9 +109,11 @@ search follows the box for every computer. Human houses are not affected.
 | Every computer starts against the first house in the list (YR) | A computer without an enemy measures each house's distance from its own base (`HouseClass::AI_Building_Strategy`, `0x004FD538..0x004FD71E`), but the three reads at `0x004FD63A`, `0x004FD649` and `0x004FD651` take the searching house's own base centre where they mean the candidate's. Every distance is zero, so the first house in the house list, usually a human, takes the anger point. | Those three reads take the candidate's centre, so the nearest house takes the point, the earlier on a tie. Allies, equal anger and the computers banding together (`Computer_Paranoid`) stay as the original has them ([nearest enemy](ai-nearest-enemy.md)). | The search measures each distance (`0x004FD6A5..0x004FD6F1`) and keeps the least (`0x004FD6F6..0x004FD6FC`), and Red Alert 2's same search (game.exe `0x004E8990`) reads each candidate's centre. RA2 Mode plays that search, so the fix changes nothing there. |
 
 The enemy search fix changes how a match feels. Human players come first in the house list, so
-with the original's search every computer starts with a human as its enemy. With the fix each
+with the original's search a computer usually starts with a human as its enemy. With the fix each
 computer starts against the house whose base is nearest its own, so in a free-for-all the
-computers also fight each other from the start. `[General] AINearestEnemy=yes` goes further, as
+computers also fight each other from the start. The search still counts allies, as the original
+does: in a team game a computer whose nearest house is an ally gives that ally the anger point
+and, as when the original's first house is an ally, has no enemy until another house angers it. `[General] AINearestEnemy=yes` goes further, as
 its page says, and its own search decides where it is on.
 
 ## Rules data fixes
