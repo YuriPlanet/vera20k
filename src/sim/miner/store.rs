@@ -80,16 +80,12 @@ impl ObjectSubstrate {
         Some(result)
     }
 
-    /// On older saves an infantry harvester could have cargo in both
-    /// locations. Retain all bales in the same hold that the pips display.
-    pub(crate) fn restore_miners(&mut self, mut records: BTreeMap<u64, Miner>) {
-        for (&id, miner) in &mut records {
-            self.adopt_storage(id, miner);
-        }
+    /// Install the snapshot's records. A load does not wake anything.
+    pub(crate) fn restore_miners(&mut self, records: BTreeMap<u64, Miner>) {
         self.miners.replace_records(records);
     }
 
-    fn adopt_storage(&mut self, id: u64, miner: &mut Miner) {
+    pub(crate) fn adopt_storage(&mut self, id: u64, miner: &mut Miner) {
         if let Some(entity) = self
             .entities
             .get_mut_if(id, |entity| !entity.seldom.slave.cargo().is_empty())

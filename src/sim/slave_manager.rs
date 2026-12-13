@@ -401,12 +401,9 @@ impl SlaveManagerStore {
     }
 }
 
-/// The slave side, on the slave itself: SlaveOwner (`TechnoClass+0x2DC`),
-/// the master whose manager holds it, and its Storage (`+0x33C`), one bale
-/// per level of ore or gems. The cargo is the Storage of every object
-/// without a [`crate::sim::miner::Miner`], which covers all infantry, a
-/// freed slave and a Full team's masterless SLAV or WEEDGUY. Only this
-/// module writes it.
+/// The link to the master, plus the storage of objects without a
+/// [`crate::sim::miner::Miner`]. Modded infantry with a miner record
+/// keep their cargo in that record, even when they have a master.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SlaveLink {
     owner: Option<u64>,

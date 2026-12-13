@@ -870,8 +870,8 @@ fn full_infantry_harvesters_have_one_load_from_reinforcement_through_deposit() {
         .seldom
         .slave
         .add_bales(ore, 3);
-    let saved = sim.substrate.miners.records().clone();
-    sim.substrate.restore_miners(saved);
+    let mut saved = crate::sim::snapshot_restore::ManagerStores::capture(sim);
+    saved.install_decoded(sim);
     assert!(
         sim.substrate
             .entities
