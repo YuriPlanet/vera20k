@@ -235,7 +235,9 @@ fn original_ai_clears_no_ore_under_fix_original_bugs() {
 #[test]
 fn the_no_ore_fixes_follow_the_profile_and_fix_original_bugs() {
     use super::no_ore_rescan::{rescan_due, takes_no_ore_fixes};
+    use crate::rules::rule_policy::RulePolicy;
     use crate::sim::house_state::HouseState;
+    let policy = RulePolicy::stock_multiplayer();
     let mut interner = crate::sim::intern::StringInterner::default();
     let name = interner.intern("H0");
     for fix in [false, true] {
@@ -248,16 +250,39 @@ fn the_no_ore_fixes_follow_the_profile_and_fix_original_bugs() {
                 house.play_ai_profile(profile, &rules, 0, 0);
                 let expected = !human && (fix || profile != AiProfile::Original);
                 let case = format!("fix {fix}, {profile:?}, human {human}");
-                assert_eq!(takes_no_ore_fixes(&house, &rules), expected, "{case}");
-                assert!(!rescan_due(&house, 0, 0, &rules), "{case}: no latch");
+                assert_eq!(takes_no_ore_fixes(&house, &rules, policy), expected, "{case}");
+                assert!(!rescan_due(&house, 0, 0, &rules, policy), "{case}: no latch");
                 house.set_harvester_no_ore_for_test(true);
-                assert_eq!(rescan_due(&house, 0, 0, &rules), expected, "{case}");
-                assert!(!rescan_due(&house, 0, 1, &rules), "{case}: off period");
+                assert_eq!(rescan_due(&house, 0, 0, &rules, policy), expected, "{case}");
+                assert!(!rescan_due(&house, 0, 1, &rules, policy), "{case}: off period");
                 house.set_is_defeated_for_test(true);
-                assert!(!rescan_due(&house, 0, 0, &rules), "{case}: defeated");
+                assert!(!rescan_due(&house, 0, 0, &rules, policy), "{case}: defeated");
             }
         }
     }
+}
+
+#[test]
+fn original_ai_ore_fixes_respect_campaign_player_control() {
+    use super::no_ore_rescan::{rescan_due, takes_no_ore_fixes};
+    use crate::rules::rule_policy::RulePolicy;
+    use crate::sim::house_state::HouseState;
+
+    let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
+    rules.general.fix_original_bugs = true;
+    let mut interner = crate::sim::intern::StringInterner::default();
+    let mut house = HouseState::new(interner.intern("H0"), 0, None, false, 0, 10);
+    house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
+    house.set_player_control_for_test(true);
+    house.set_harvester_no_ore_for_test(true);
+
+    let campaign = RulePolicy::stock_campaign();
+    let multiplayer = RulePolicy::stock_multiplayer();
+    assert!(!takes_no_ore_fixes(&house, &rules, campaign));
+    assert!(!rescan_due(&house, 0, 0, &rules, campaign));
+    assert!(rescan_due(&house, 0, 0, &rules, multiplayer));
+    house.set_player_control_for_test(false);
+    assert!(rescan_due(&house, 0, 0, &rules, campaign));
 }
 
 /// Ore across water lies in another zone: the latch holds. Ore on the

@@ -1090,8 +1090,9 @@ fn ignores_factory_miss(
     house: &crate::sim::house_state::HouseState,
     id: u64,
     rules: &RuleSet,
+    policy: crate::rules::rule_policy::RulePolicy,
 ) -> bool {
-    super::no_ore_rescan::takes_no_ore_fixes(house, rules)
+    super::no_ore_rescan::takes_no_ore_fixes(house, rules, policy)
         && entities
             .get(id)
             .and_then(|miner| miner.seldom.radio_contacts.slot(0))
@@ -1141,10 +1142,16 @@ fn harvest_looking_missed(
             entity.set_useless(true);
         }
         snap.state = MinerState::WaitNoOre;
-        if let Some(house) = houses
-            .get_mut(&snap.owner)
-            .filter(|house| !ignores_factory_miss(&substrate.entities, interner, house, id, rules))
-        {
+        if let Some(house) = houses.get_mut(&snap.owner).filter(|house| {
+            !ignores_factory_miss(
+                &substrate.entities,
+                interner,
+                house,
+                id,
+                rules,
+                session.rule_policy(),
+            )
+        }) {
             // `MOV byte ptr [ECX+0x242], 1` at `0x0073E911`, gated on
             // `UnitType+0xE0E` (`Harvester=yes`) — true for every kind
             // dispatched here (slave hosts never reach this handler).

@@ -41,6 +41,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
@@ -72,10 +73,14 @@ pub(crate) const RESCAN_FRAMES: u32 = 450;
 /// Human houses keep the original game's latch, and so, without the switch,
 /// do Original AI, campaign and map-defined houses; with it, those take the
 /// fixes too.
-pub(crate) fn takes_no_ore_fixes(house: &HouseState, rules: &RuleSet) -> bool {
-    !house.is_human()
-        && (house.ai_profile() != crate::rules::vera_ai::AiProfile::Original
-            || rules.fixes_original_ai_no_ore_latch())
+pub(crate) fn takes_no_ore_fixes(house: &HouseState, rules: &RuleSet, policy: RulePolicy) -> bool {
+    if house.ai_profile() == crate::rules::vera_ai::AiProfile::Original {
+        // Campaign maps can give a house to the player through PlayerControl.
+        rules.fixes_original_ai_no_ore_latch() && !house.is_controlled_by_human(policy)
+    } else {
+        // Preserve the existing VERA AI eligibility with either switch setting.
+        !house.is_human()
+    }
 }
 
 /// Whether the house at position `index` of the house array rescans in
@@ -84,10 +89,16 @@ pub(crate) fn takes_no_ore_fixes(house: &HouseState, rules: &RuleSet) -> bool {
 /// frames. The array position staggers the houses, so two houses never
 /// rescan in the same frame while there are fewer than [`RESCAN_FRAMES`] of
 /// them.
-pub(crate) fn rescan_due(house: &HouseState, index: usize, frame: u32, rules: &RuleSet) -> bool {
+pub(crate) fn rescan_due(
+    house: &HouseState,
+    index: usize,
+    frame: u32,
+    rules: &RuleSet,
+    policy: RulePolicy,
+) -> bool {
     house.harvester_no_ore()
         && !house.is_defeated()
-        && takes_no_ore_fixes(house, rules)
+        && takes_no_ore_fixes(house, rules, policy)
         && frame.wrapping_add(index as u32) % RESCAN_FRAMES == 0
 }
 
@@ -273,7 +284,7 @@ impl Simulation {
         let Some(house) = self.houses.get(&owner) else {
             return;
         };
-        if !rescan_due(house, index, frame, rules) {
+        if !rescan_due(house, index, frame, rules, self.session.rule_policy()) {
             return;
         }
         let found = OreReach {
