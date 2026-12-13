@@ -66,14 +66,11 @@ pub struct QueueItemView {
     pub source: QueueItemSource,
     /// Factory progress in steps (`0..=PRODUCTION_STEPS`, Factory `+0x24`, read by
     /// the sidebar through `0x004CA120`); `0` for a queued item.
-    #[cfg(any(test, feature = "test-support"))]
     pub progress: u16,
 }
 
 impl QueueItemView {
-    /// One queued item. `progress` is kept only where `progress` exists, in
-    /// test builds: the field's gate is this crate's, so the simulation above
-    /// builds the view here instead of naming the field under its own gate.
+    /// One queued item.
     pub fn new(
         type_id: InternedId,
         display_name: String,
@@ -82,15 +79,12 @@ impl QueueItemView {
         source: QueueItemSource,
         progress: u16,
     ) -> Self {
-        #[cfg(not(any(test, feature = "test-support")))]
-        let _ = progress;
         Self {
             type_id,
             display_name,
             queue_category,
             state,
             source,
-            #[cfg(any(test, feature = "test-support"))]
             progress,
         }
     }

@@ -2933,6 +2933,26 @@ impl ApplicationHandler for App {
                 }
                 _ => state.platform.redraw_gate.note_input(),
             }
+            // The observer's statistics panel: the cursor for its hover and
+            // its dropdown's clicks, while this game watches its match.
+            if let WindowEvent::CursorMoved { position, .. } = &event {
+                state
+                    .match_state
+                    .observer_stats
+                    .cursor(position.x as f32, position.y as f32);
+            }
+            if let WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: winit::event::MouseButton::Left,
+                ..
+            } = &event
+                && *state.frontend.chrome.screen() == GameScreen::InGame
+                && state.match_state.observer_stats.active()
+                && state.match_state.observer_stats.click()
+            {
+                state.platform.window.request_redraw();
+                return;
+            }
         }
         // docs/en/sim-thread.md: an event may write the world, which takes it
         // back from a tick still on the simulation thread. The browser's main
@@ -3336,6 +3356,17 @@ impl ApplicationHandler for App {
                 WindowEvent::KeyboardInput { event, .. } => {
                     if let PhysicalKey::Code(code) = event.physical_key {
                         let pressed = event.state.is_pressed();
+                        // The observer's statistics tables (F1-F9, no
+                        // modifier) while this game watches its match.
+                        if in_game
+                            && pressed
+                            && !event.repeat
+                            && state.platform.modifiers.live().is_empty()
+                            && state.match_state.observer_stats.key(code)
+                        {
+                            state.platform.window.request_redraw();
+                            return;
+                        }
                         // The modules' hotkeys read Shift/Ctrl/Alt from the
                         // key edges, as a player's keys do below.
                         state.match_state.input.record_modifier_key_event(

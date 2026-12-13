@@ -330,7 +330,7 @@ impl MatchAtlases {
         self.bridge_atlas.as_ref()
     }
 
-    pub(crate) fn sidebar_cameo_atlas(&self) -> Option<&SidebarCameoAtlas> {
+    pub fn sidebar_cameo_atlas(&self) -> Option<&SidebarCameoAtlas> {
         self.sidebar_cameo_atlas.as_ref()
     }
 

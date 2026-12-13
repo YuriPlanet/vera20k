@@ -3838,6 +3838,34 @@ impl App {
                 offset_px,
             );
         }
+        if *state.frontend.chrome.screen() == GameScreen::InGame {
+            // The observer's statistics panel over the finished picture
+            // (`observer_stats`), below the performance overlay's rows.
+            let watching = state.match_state.is_watching()
+                || state.match_state.match_diagnostics.is_replay_playback();
+            let match_state = &mut state.match_state;
+            let view = crate::app::observer_stats::MatchView {
+                runtime: match_state.sim_runtime.runtime(),
+                house_colors: match_state.match_presentation.house_color_map(),
+                cameos: match_state
+                    .match_presentation
+                    .atlases()
+                    .sidebar_cameo_atlas(),
+            };
+            let stats = &mut match_state.observer_stats;
+            stats.update(view, watching);
+            stats.draw(
+                view,
+                &state.renderer.bit_font,
+                state.renderer.performance_overlay.message_top() as f32,
+                &state.renderer.gpu,
+                &state.renderer.batch_renderer,
+                &mut encoder,
+                &output.texture,
+            );
+        } else {
+            state.match_state.observer_stats.update_outside_match();
+        }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),
