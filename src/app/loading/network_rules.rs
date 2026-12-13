@@ -74,7 +74,8 @@ fn bind(
     seats_computers: bool,
     mod_ai_seats: usize,
 ) -> Result<RuleSet> {
-    use crate::sim::scenario_session::{BootstrapRuleProfile, SessionMode};
+    use crate::app::match_runtime::session::SessionMode;
+    use crate::rules::rule_policy::BootstrapRuleProfile;
     let (assets, owner, _) = process.manager_and_rules_with_tile_cache();
     let assets = assets.context("retail assets are unavailable")?;
     let owner = owner.context("the game's Rules are not loaded")?;
