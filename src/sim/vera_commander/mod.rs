@@ -30,6 +30,7 @@
 mod army;
 mod groups;
 pub(crate) mod model;
+pub(crate) mod paradrop;
 mod production;
 mod route;
 mod view;
@@ -414,6 +415,21 @@ fn think(
             &state.memory,
             profiles,
         ));
+    // A paradrop that is ready and its own to drop (`ParaDrops=`).
+    let paradrop = if controls_forces {
+        paradrop::land(&view, &state.memory, tuning, &mut state.army);
+        paradrop::ready_drop(
+            sim.interner(),
+            sim.houses(),
+            sim.ext_modules(),
+            sim.super_weapons(),
+            rules,
+            tuning,
+            owner,
+        )
+    } else {
+        None
+    };
     if tuning.next_gen
         && controls_forces
         && !module_claims(
@@ -445,6 +461,20 @@ fn think(
                 &mut orders,
                 &mut log,
             );
+            if let Some(sw) = paradrop {
+                paradrop::drop(
+                    sim.interner(),
+                    rules,
+                    &view,
+                    &state.memory,
+                    profiles,
+                    tuning,
+                    &state.army,
+                    sw,
+                    &mut orders,
+                    &mut log,
+                );
+            }
             report(sim, owner, frame, log);
             return orders.groups;
         }
@@ -463,6 +493,20 @@ fn think(
             &mut dice,
             &mut log,
         );
+        if let Some(sw) = paradrop {
+            paradrop::drop(
+                sim.interner(),
+                rules,
+                &view,
+                &state.memory,
+                profiles,
+                tuning,
+                &state.army,
+                sw,
+                &mut orders,
+                &mut log,
+            );
+        }
     }
     let orders = orders.without_structure_avoidance();
     if state.army.explore_again {
