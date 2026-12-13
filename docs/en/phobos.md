@@ -26,6 +26,7 @@ match reach the same answer from the same rules, mode and map
 - [Global default values](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` and `MindControlRingOffset`)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`[General]` and per-type `SubterraneanHeight` / `SubterraneanSpeed`)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
+- [Building damage sound gate](phobos-disable-damage-sound.md) (`DisableDamageSound` on a BuildingType mutes its own and the global struck cue)
 - [The image swap](phobos-art-image-swap.md) (`[General] ArtImageSwap`)
 - [Damaged speed](phobos-damaged-speed.md) (`[General]`/`[TechnoType] DamagedSpeed`)
 - [Airstrike flare](phobos-airstrike-flare.md)
