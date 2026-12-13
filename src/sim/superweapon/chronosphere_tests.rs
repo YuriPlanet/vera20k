@@ -429,6 +429,52 @@ fn retail_chrono_warp_telefrags_the_unit_at_the_destination() {
     assert_eq!(cell(&sim, tank), TARGET);
 }
 
+/// A unit warped onto an Iron-Curtained one is killed by it (Update_Position
+/// `0x0071840F`), and Update_Position's tail still puts its raw occupation
+/// down (`0x0071872C..0x00718789`) after the kill's UnInit took it off the
+/// map, so its vehicle bit stays behind with nobody to clear it: an
+/// invisible obstacle. Under Fix Original Gameplay Bugs the tail skips the
+/// put for a dead owner, as Phobos's
+/// `TeleportLocomotionClass_MakeRoom_OccupationFix` (hook `0x71872C`).
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn fix_original_bugs_a_chrono_warp_killed_by_the_iron_curtain_leaves_no_mark() {
+    for fix in [false, true] {
+        let Some(mut rules) = retail_rules() else {
+            return;
+        };
+        rules.general.fix_original_bugs = fix;
+        assert_eq!(rules.chrono_walk_skips_dead_owner_mark(), fix);
+        let (rules, mut sim, americans) = world_with(rules, 64, &[]);
+        let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+        let victim = spawn(&mut sim, &rules, "HTNK", "Russians", TARGET);
+        let frame = sim.session.binary_frame();
+        crate::sim::superweapon::invulnerability::apply_invulnerability(
+            sim.substrate.entities.get_mut(victim).unwrap(),
+            frame,
+            10_000,
+            crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+        );
+        charge_chronosphere(&mut sim, americans);
+        click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
+        click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
+        for _ in 0..90 {
+            step(&mut sim, &rules);
+        }
+        assert!(dead(&sim, tank), "the Iron Curtain kills the warped tank");
+        assert!(!dead(&sim, victim));
+        // The tail puts the mark at the coordinate the tank left: off, its
+        // vehicle bit stays there with no one on the cell.
+        assert_eq!(
+            sim.substrate
+                .raw_cell_occupation
+                .ground_bits(SOURCE.0, SOURCE.1),
+            if fix { 0 } else { 0x20 },
+            "fix {fix}"
+        );
+    }
+}
+
 /// Two Foots on the destination: vanilla reads each object's successor
 /// after its kill (`0x0071842F`), which the first one's UnInit has cleared,
 /// so the walk ends and the second lives. Ares's MakeRoom (`1004B980`) read

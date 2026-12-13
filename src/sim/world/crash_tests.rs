@@ -1147,3 +1147,65 @@ fn campaign_player_controlled_house_hears_voice_crashing() {
         super::SimSoundEvent::VocAt { sound_id, audible_to: None, .. } if sound_id.name_in(&rules) == "OrcaFalls"
     )));
 }
+
+/// A Fly wreck past the map's `Size=` diamond: the fall block drops it only
+/// over a cell `MapClass::In_Bounds` admits (`0x004CD748`), so natively it
+/// never reaches the ground and stays, still crashing, for good. Under Fix
+/// Original Gameplay Bugs (`RuleSet::lands_off_map_fly_wreck`) it meets its
+/// impact at once and is removed; over the map it falls the same frames
+/// either way.
+#[test]
+fn fix_original_bugs_lands_a_fly_wreck_off_the_map() {
+    use crate::sim::combat::combat_aoe::AreaDamageReceiver;
+    let frames_to_land = |fix: bool, off_map: bool| {
+        let (mut sim, mut rules) =
+            fixture(&serde_json::json!({"health": 150, "crashing": 0, "moving": 0}));
+        rules.general.fix_original_bugs = fix;
+        let soviets = sim.interner.intern("Soviets");
+        let warhead = sim.interner.intern("CrashWH");
+        let hit = crate::sim::combat::EntityDamageEvent::area(
+            1,
+            200,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            Some(soviets),
+            warhead,
+        );
+        sim.commit_noncombat_aoe_receivers(
+            &rules,
+            None,
+            &[AreaDamageReceiver::Entity(hit)],
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert!(sim.substrate.entities.get(1).unwrap().crash.is_crashing());
+        if off_map {
+            // The diamond's far diagonal x + y = 64 + 2 * 10 = 84 is short of
+            // the wreck's cell (52, 52).
+            sim.playfield_size_height = Some(10);
+            assert!(!sim.map_cell_in_bounds((52, 52)));
+        }
+        let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
+        for frame in 1..=600 {
+            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            if !sim
+                .substrate
+                .entities
+                .hot_of(1)
+                .is_some_and(|hot| hot.status().lifecycle().object_alive())
+            {
+                return Some(frame);
+            }
+        }
+        assert!(sim.substrate.entities.get(1).unwrap().crash.is_crashing());
+        None
+    };
+    let on_map = frames_to_land(false, false).expect("a wreck over the map lands");
+    assert_eq!(frames_to_land(true, false), Some(on_map));
+    assert_eq!(
+        frames_to_land(false, true),
+        None,
+        "off: the original's wreck stays"
+    );
+    let off_map = frames_to_land(true, true).expect("on: the wreck off the map lands");
+    assert!(off_map <= 2, "on: lands at once, frame {off_map}");
+}

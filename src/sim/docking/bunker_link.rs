@@ -2374,6 +2374,60 @@ mod tests {
             "sell/destroy teardown emits no wall anim (UndockUnit)"
         );
     }
+
+    /// A Magnetron's beam that lands on a tank in a Tank Bunker. Assign_Target
+    /// turns an IsLocomotor weapon's bunkered target into its bunker
+    /// (`0x006FCE4B..0x006FCEB5`), but the detonation's locomotor arm refuses
+    /// only a unit still in its war factory (`0x0046953E..0x004695E6`), so a
+    /// tank that entered the bunker while a Magnetron aimed at it is lifted
+    /// out with its bunker link kept. Under Fix Original
+    /// Gameplay Bugs (`RuleSet::refuses_lift_from_bunker`) the arm refuses a
+    /// bunkered unit as it does one in its factory, as Phobos's fix (hook
+    /// `0x46954C`).
+    #[test]
+    fn fix_original_bugs_keeps_a_bunkered_tank_from_a_magnetron_lift() {
+        use crate::sim::locomotor_lift::LocomotorShotTarget;
+        for fix in [false, true] {
+            let mut sim = installed_sim();
+            let mut rules = rules();
+            rules.general.fix_original_bugs = fix;
+            spawn_tank(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                4,
+                "Russians",
+                "TANK",
+            );
+            sim.locomotor_detonation(
+                4,
+                LocomotorShotTarget::Object(1),
+                1000,
+                crate::rules::locomotor_type::LocomotorKind::Jumpjet,
+                &crate::rules::jumpjet_params::JumpjetOverride::default(),
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            );
+            let held = sim.substrate.entities.get(4).unwrap().lift.target();
+            if fix {
+                assert_eq!(held, None, "on: the bunkered tank is not lifted");
+                assert_eq!(
+                    sim.substrate.entities.get(1).unwrap().bunker.link(),
+                    BunkerLink::Installed(2)
+                );
+                assert_eq!(
+                    sim.substrate.entities.get(2).unwrap().bunker.occupant(),
+                    Some(1)
+                );
+            } else {
+                assert_eq!(
+                    held,
+                    Some(1),
+                    "off: the original lifts it out of its bunker"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)] // shared by test groups
