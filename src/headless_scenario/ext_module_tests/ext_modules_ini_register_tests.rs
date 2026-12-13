@@ -134,7 +134,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
     let (bx, by, owner) = sim
         .entities()
         .iter_sorted()
-        .find(|(_, e)| !e.lifecycle.in_limbo())
+        .find(|&(id, _)| !sim.entities().in_limbo(id))
         .map(|(_, e)| {
             let owner = sim.interner().resolve(e.owner()).to_string();
             (e.position.rx(), e.position.ry(), owner)

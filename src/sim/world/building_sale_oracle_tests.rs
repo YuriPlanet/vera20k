@@ -214,9 +214,13 @@ fn crew_scene(input: &Value) -> (SlaveScene, Vec<u64>) {
         refinery,
         crate::sim::building_construction::BuildingDown::commenced(0, false),
     );
-    let building = sim.substrate.entities.get_mut(refinery).unwrap();
-    assert!(building.building_down(), "the sale commenced");
-    building.mission.set_handler_state(1);
+    let (building, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(refinery)
+        .unwrap();
+    assert!(building.building_down(hot.mission()), "the sale commenced");
+    hot.mission_mut().set_handler_state(1);
     sim.scenario_rng = SimRng::new(seed);
     sim.sound_events.clear_for_test();
     (s, passengers)
@@ -224,7 +228,8 @@ fn crew_scene(input: &Value) -> (SlaveScene, Vec<u64>) {
 
 fn compare_infantry(s: &SlaveScene, id: u64, expected: &Value, context: &str) {
     let sim = &s.scene.sim;
-    let entity = sim.substrate.entities.get(id).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let status = hot.status();
     assert_eq!(
         sim.interner.resolve(entity.type_ref()),
         expected["type"].as_str().unwrap(),
@@ -236,7 +241,7 @@ fn compare_infantry(s: &SlaveScene, id: u64, expected: &Value, context: &str) {
         "{context}: owner"
     );
     assert_eq!(
-        u64::from(entity.lifecycle.in_limbo()),
+        u64::from(status.in_limbo()),
         expected["limbo"].as_u64().unwrap(),
         "{context}: limbo"
     );
@@ -253,7 +258,7 @@ fn compare_infantry(s: &SlaveScene, id: u64, expected: &Value, context: &str) {
     };
     assert_eq!(nav, expected["nav"], "{context}: NavCom");
     assert_eq!(
-        entity.mission.queued().raw() as i64,
+        hot.mission().queued().raw() as i64,
         expected["queued"].as_i64().unwrap(),
         "{context}: queued"
     );
@@ -377,9 +382,9 @@ fn replay_crew_row(row: &Value) {
         assert_eq!(played, native, "{context}: sounds");
     }
 
-    let building = sim.substrate.entities.get(refinery).unwrap();
+    let (building, building_hot) = sim.substrate.entities.get_with_hot(refinery).unwrap();
     assert_eq!(
-        i64::from(building.mission.handler_state()),
+        i64::from(building_hot.mission().handler_state()),
         row["building"]["status"].as_i64().unwrap(),
         "{context}: Sell's stage"
     );
@@ -534,9 +539,9 @@ fn sales_through_the_frame_visit_on_the_original_frames() {
                 completed = true;
                 break;
             }
-            let entity = s.sim.substrate.entities.get(building).expect(&context);
+            let (entity, entity_hot) = s.sim.substrate.entities.get_with_hot(building).expect(&context);
             assert_eq!(
-                i64::from(entity.mission.handler_state()),
+                i64::from(entity_hot.mission().handler_state()),
                 frame["status"].as_i64().unwrap(),
                 "{context}: Sell stage"
             );
@@ -615,7 +620,7 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
         house.set_authored_iq_for_test(int("authored_iq"));
         sim.houses.register(house);
         let kind = sim.interner.intern("YAREFN");
-        let mut building = GameEntity::new_at_frame_zero_for_test(
+        let (mut building, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             12,
             12,
@@ -629,8 +634,6 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
             5,
             false,
         );
-        building.lifecycle.set_in_limbo_for_test(false);
-        building.set_in_playfield(true);
         building
             .seldom
             .ai_sell_repair
@@ -640,18 +643,24 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
             .ai_sell_repair
             .set_ai_sellable_for_test(input["ai_sellable"] == true);
         let install_up = input["mission"] == "construction" || input["queued"] == "construction";
-        building.mission.apply_test_fixture(MissionTestFixture {
-            current: mission(&input["mission"]),
-            suspended: MissionId::NONE,
-            queued: mission(&input["queued"]),
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
-        let selling_before = building.mission.effective().known() == Some(MissionType::Selling);
-        sim.substrate.entities.insert(building);
+        hot.mission_mut_for_test()
+            .apply_test_fixture(MissionTestFixture {
+                current: mission(&input["mission"]),
+                suspended: MissionId::NONE,
+                queued: mission(&input["queued"]),
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 0,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::at_frame(0),
+            });
+        let selling_before = hot.mission().effective().known() == Some(MissionType::Selling);
+        sim.substrate.entities.insert_pair((building, hot));
+        {
+            let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            status.set_in_playfield_for_test(true);
+        }
         if install_up {
             let now = sim.session.binary_frame() as i32;
             sim.substrate.entities.install_building_up_for_test(
@@ -720,9 +729,8 @@ fn the_computers_low_credit_sale_matches_the_original_admission() {
         let selling = sim
             .substrate
             .entities
-            .get(1)
+            .mission(1)
             .unwrap()
-            .mission
             .effective()
             .known()
             == Some(MissionType::Selling);

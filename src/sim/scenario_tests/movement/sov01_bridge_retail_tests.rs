@@ -26,13 +26,7 @@ fn sov01_transport_crosses_water_below_golden_gate() {
         .expect("authored collapsed bridge segment")
         .stable_id();
     assert_eq!(
-        scenario
-            .sim()
-            .entities()
-            .get(collapsed)
-            .unwrap()
-            .health
-            .current(),
+        scenario.sim().entities().health(collapsed).unwrap().current(),
         0
     );
     let id = {
@@ -114,8 +108,8 @@ fn sov01_transport_crosses_water_below_golden_gate() {
                     y,
                     crate::sim::movement::locomotor::MovementLayer::Ground,
                 )
-                .and_then(|id| sim.entities().get(id))
-                .map(|b| (sim.test_parts().interner.resolve(b.type_ref()), b.health.current()));
+                .and_then(|id| sim.entities().get_with_hot(id))
+                .map(|(b, hot)| (sim.test_parts().interner.resolve(b.type_ref()), hot.health().current()));
             println!(
                 "cell=({}, {y}) land={} zone={} flags={:#x} level={} slope={} groundzone={} entry={entry} building={building:?}",
                 start.0,
@@ -155,8 +149,8 @@ fn sov01_transport_crosses_water_below_golden_gate() {
         scenario
             .sim()
             .entities()
-            .get(collapsed)
-            .is_none_or(|b| b.lifecycle.in_limbo()),
+            .status(collapsed)
+            .is_none_or(|status| status.in_limbo()),
         "the initial zero-HP segment must release its foundation on its first AI visit"
     );
     let rows = record_until(&mut scenario, id, goal);

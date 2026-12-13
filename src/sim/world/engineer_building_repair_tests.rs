@@ -20,7 +20,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::{HouseState, MatchStatistics};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::state::MissionTestFixture;
-use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::mission::{MissionCom, MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::run_walk_boundary;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::native_identity::NativeUniqueIdCursor;
@@ -67,8 +67,8 @@ fn assert_rng(sim: &Simulation, native: &Value, boundary: &str) {
     }
 }
 
-fn install_mission(entity: &mut GameEntity, native: &Value) {
-    entity.mission.apply_test_fixture(MissionTestFixture {
+fn install_mission(entity: &mut GameEntity, mission: &mut MissionCom, native: &Value) {
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(int(&native["current_mission"])),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(int(&native["queued_mission"])),
@@ -226,15 +226,20 @@ impl Fixture {
             .unwrap();
         let before = &route["arrivals"][0]["before"]["building"];
         {
-            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
-            entity.finish_building_construction_for_test(stage);
+            let (entity, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(building)
+                .unwrap();
+            let (stage, mission) = hot.stage_and_mission_mut();
+            entity.finish_building_construction_for_test(stage, mission);
             entity.position.put_location(coord(&before["position"]));
-            entity.health.set_for_test(int(&before["actual_hp"]));
+            hot.health_mut().set_for_test(int(&before["actual_hp"]));
             entity
                 .building
                 .repairing
                 .set_for_test(before["paid_repair"] == 1);
-            entity.sample_building_health_for_power();
+            entity.sample_building_health_for_power(hot.health());
         }
         sim.substrate
             .entities
@@ -332,16 +337,16 @@ impl Fixture {
             // The native command witness follows Event4C6CB0 with the
             // ordinary Mission5B3570 Commence receiver before its snapshot.
             sim.substrate.mission_commence_exact(id, 0).unwrap();
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
             assert_eq!(
-                entity.mission.effective().raw(),
+                mission.effective().raw(),
                 int(&command["delivered_mission"])
             );
             assert_eq!(
                 entity.navigation.nav_com(),
                 Some(NavTargetRef::object(building))
             );
-            install_mission(entity, &route["before_arrivals"][index]["engineer"]);
+            install_mission(entity, mission, &route["before_arrivals"][index]["engineer"]);
             engineers.push(id);
         }
         let new_owner = houses
@@ -360,7 +365,11 @@ impl Fixture {
                 Some(&registry),
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(building).unwrap();
+            let (entity, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(building)
+                .unwrap();
             entity
                 .building
                 .repairing
@@ -368,11 +377,20 @@ impl Fixture {
             entity.building.has_been_captured.set_for_test(false);
             // The preceding fixture transfer is supplied setup, not this
             // arrival. Consume its identical idle request through the owner.
-            entity.apply_queued_building_body(stage, 0, sim.session.game_options());
+            let mission = hot.mission();
+            entity.apply_queued_building_body(
+                hot.stage_mut(),
+                mission,
+                0,
+                sim.session.game_options(),
+            );
         }
         if name == "enemy_selling_refusal" {
-            let entity = sim.substrate.entities.get_mut(building).unwrap();
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            sim.substrate
+                .entities
+                .mission_mut_for_test(building)
+                .unwrap()
+                .apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_known(MissionType::Selling),
                 suspended: MissionId::NONE,
                 queued: MissionId::NONE,
@@ -383,13 +401,15 @@ impl Fixture {
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
         } else if name == "enemy_warped_refusal" {
-            sim.substrate
+            let (entity, status) = sim
+                .substrate
                 .entities
-                .get_mut(building)
-                .unwrap()
-                .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-                    0xf001,
-                ));
+                .get_mut_with_status_for_test(building)
+                .unwrap();
+            entity.set_temporal_for_test(
+                status,
+                crate::sim::temporal::TemporalState::warped_by_for_test(0xf001),
+            );
         } else if name == "missing_physical_building" {
             for y in 10..12 {
                 for x in 10..12 {
@@ -403,7 +423,7 @@ impl Fixture {
             let other_owner = sim.interner.intern("UnregisteredPrior");
             let type_ref = sim.interner.intern("GAPOWR");
             let other = 90_000;
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let entity = GameEntity::new_at_frame_zero_for_test(
                 other,
                 10,
                 10,
@@ -417,9 +437,12 @@ impl Fixture {
                 5,
                 false,
             );
-            entity.lifecycle.set_object_alive_for_test(true);
-            entity.lifecycle.set_in_limbo_for_test(false);
-            sim.substrate.entities.insert(entity);
+            sim.substrate.entities.insert_pair(entity);
+            {
+                let status = sim.substrate.entities.status_mut_for_test(other).unwrap();
+                status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+                status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+            }
             sim.substrate.occupancy.remove(10, 10, building);
             for id in [other, building] {
                 sim.substrate.occupancy.add(
@@ -486,9 +509,15 @@ impl Fixture {
     }
 
     fn assert_building(&self, native: &Value, boundary: &str) {
-        let entity = self.sim.substrate.entities.get(self.building).unwrap();
+        let (entity, core) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_core(self.building)
+            .unwrap();
+        let status = core.status();
         assert_eq!(
-            entity.health.current(),
+            core.health().current(),
             int(&native["actual_hp"]),
             "{boundary}: actual HP"
         );
@@ -553,7 +582,11 @@ impl Fixture {
             "{boundary}: ART foundation"
         );
         assert_eq!(
-            ground_pose::object_get_coords(entity, self.sim.map.resolved_terrain.as_ref()),
+            ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                self.sim.map.resolved_terrain.as_ref()
+            ),
             coord(&native["get_coords"]),
             "{boundary}: Building GetCoords"
         );
@@ -696,8 +729,8 @@ impl Fixture {
             &self.rules,
             Some(&self.registry),
         );
-        let entity = self.sim.substrate.entities.get_mut(id).unwrap();
-        install_mission(entity, &native["engineer"]);
+        let (entity, mission) = self.sim.substrate.entities.get_mut_with_mission(id).unwrap();
+        install_mission(entity, mission, &native["engineer"]);
         let locomotor = entity.locomotor.as_mut().unwrap();
         assert_eq!(
             locomotor.walk_is_moving(),
@@ -712,25 +745,26 @@ impl Fixture {
         self.assert_building(&native["building"], boundary);
         self.assert_houses(&native["houses"], boundary);
         let id = self.engineers[index];
-        let entity = self.sim.substrate.entities.get(id).unwrap();
+        let (entity, hot) = self.sim.substrate.entities.get_with_hot(id).unwrap();
+        let status = hot.status();
         let expected = &native["engineer"];
         assert_eq!(
-            entity.health.current(),
+            hot.health().current(),
             int(&expected["actual_hp"]),
             "{boundary}: Engineer HP"
         );
         assert_eq!(
-            entity.lifecycle.object_alive(),
+            status.is_object_alive(),
             expected["alive"] == 1,
             "{boundary}: Engineer alive"
         );
         assert_eq!(
-            entity.lifecycle.in_limbo(),
+            status.in_limbo(),
             expected["limbo"] == 1,
             "{boundary}: Engineer limbo"
         );
         assert_eq!(
-            entity.lifecycle.cell_marked(),
+            status.cell_marked(),
             expected["marked"] == 1,
             "{boundary}: cell mark"
         );
@@ -750,12 +784,12 @@ impl Fixture {
             "{boundary}: physical position"
         );
         assert_eq!(
-            entity.mission.current().raw(),
+            hot.mission().current().raw(),
             int(&expected["current_mission"]),
             "{boundary}: current mission"
         );
         assert_eq!(
-            entity.mission.queued().raw(),
+            hot.mission().queued().raw(),
             int(&expected["queued_mission"]),
             "{boundary}: queued mission"
         );
@@ -775,12 +809,12 @@ impl Fixture {
             );
         }
         assert_eq!(
-            entity.mission.dispatch_timer().start_frame(),
+            hot.mission().dispatch_timer().start_frame(),
             int(&expected["mission_timer"][0]),
             "{boundary}: mission timer anchor"
         );
         assert_eq!(
-            entity.mission.dispatch_timer().delay(),
+            hot.mission().dispatch_timer().delay(),
             int(&expected["mission_timer"][2]),
             "{boundary}: mission timer delay"
         );
@@ -845,9 +879,8 @@ fn original_half_threshold_and_friendly_repair_object_actions() {
             .sim
             .substrate
             .entities
-            .get_mut(fixture.building)
+            .health_mut_for_test(fixture.building)
             .unwrap()
-            .health
             .set_for_test(int(&row["actual_hp"]));
         let before = fixture.sim.state_hash();
         let expected = match int(&row["action"]) {

@@ -93,7 +93,7 @@ fn recoil_original_histories_cover_fire_hold_recovery_and_refire() {
                     entity.fire_voxel_recoil(true);
                 }
             }
-            if let Some(recoil) = &entity.voxel_recoil {
+            if let Some(recoil) = &entity.attachments().voxel_recoil {
                 for (part, expected) in recoil.parts.iter().zip(expected.as_array().unwrap()) {
                     assert_part(part, expected, &format!("{name} update{frame}"));
                 }
@@ -127,7 +127,7 @@ fn recoil_original_fireat_gates() {
             if phase == "tick" {
                 entity.update_voxel_recoil();
             }
-            if let Some(recoil) = &entity.voxel_recoil {
+            if let Some(recoil) = &entity.attachments().voxel_recoil {
                 for (part, expected) in recoil.parts.iter().zip(row[phase].as_array().unwrap()) {
                     assert_part(part, expected, phase);
                 }
@@ -151,7 +151,7 @@ fn boxed_recoil_keeps_the_record_ceiling_and_old_wire_encoding() {
     entity.initialize_voxel_recoil(config(&native, "control-3"));
     entity.fire_voxel_recoil(true);
     entity.update_voxel_recoil();
-    let boxed = entity.voxel_recoil.clone();
+    let boxed = entity.attachments().voxel_recoil.clone();
     let inline = boxed.as_deref().cloned();
     assert_eq!(
         crate::util::save_codec::serialize(&inline).unwrap(),
@@ -160,12 +160,12 @@ fn boxed_recoil_keeps_the_record_ceiling_and_old_wire_encoding() {
     let bytes = crate::util::save_codec::serialize(&inline).unwrap();
     let loaded: Option<Box<VoxelRecoil>> = crate::util::save_codec::deserialize(&bytes).unwrap();
     let mut restored = GameEntity::test_default(2, "control-3", "French", 10, 10);
-    restored.voxel_recoil = loaded;
+    restored.attachments_mut().voxel_recoil = loaded;
     assert_eq!(restored.voxel_recoil(), entity.voxel_recoil());
 
     let disabled = GameEntity::test_default(3, "T", "French", 10, 10);
     assert_eq!(
-        crate::util::save_codec::serialize(&disabled.voxel_recoil).unwrap(),
+        crate::util::save_codec::serialize(&disabled.attachments().voxel_recoil).unwrap(),
         crate::util::save_codec::serialize(&Option::<VoxelRecoil>::None).unwrap()
     );
 }

@@ -416,9 +416,10 @@ fn constructor_side_admission_matches_original_foot_receiver() {
             .set_sub_y_for_test(SimFixed::from_num(y % 256));
         actor.position.set_z_for_test((z / 104) as u8);
         actor.position.set_exact_z_leptons_for_test(Some(z));
-        actor.set_on_bridge(native["on_bridge"].as_bool().unwrap());
-        actor.set_in_playfield(native["in_playfield"].as_bool().unwrap());
         sim.substrate.entities.insert(actor);
+        let actor_status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        actor_status.set_on_bridge_for_test(native["on_bridge"].as_bool().unwrap());
+        actor_status.set_in_playfield_for_test(native["in_playfield"].as_bool().unwrap());
         sim.substrate
             .mission_assign_exact(
                 id,

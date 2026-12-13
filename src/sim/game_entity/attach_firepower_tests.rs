@@ -391,7 +391,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
         sim.entities().estimated_health(dummy).unwrap().get(),
         estimated_before - estimate
     );
-    let hp = sim.entities().get(dummy).unwrap().health.current();
+    let hp = sim.entities().health(dummy).unwrap().current();
     let bullet = shoot(&mut sim, &rules, firer, dummy, 0);
     assert_eq!(
         sim.projectiles.get(bullet).unwrap().payload().base_damage,
@@ -399,7 +399,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
     );
     sim.object_ai_visit_one(bullet, Some(&rules), &mut ObjectAiCtx::default());
     assert_eq!(
-        sim.entities().get(dummy).unwrap().health.current(),
+        sim.entities().health(dummy).unwrap().current(),
         hp - estimate
     );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "attached firepower", 0);

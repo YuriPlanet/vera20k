@@ -47,7 +47,10 @@ fn gsi_04_05_attack_frame_rules_with_general(general: &str) -> RuleSet {
 fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     let rules = gsi_04_05_attack_frame_rules();
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
     for (id, type_name) in [
         (2, "NORMAL"),
         (3, "MOD1X1"),
@@ -57,15 +60,18 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     ] {
         let mut target = make_entity_owned(id, type_name, id as u16 + 3, 4, 100, "Victim");
         target.set_category_for_test(EntityCategory::Structure);
-        entities.insert(target);
+        insert_live(&mut entities, target);
     }
     let mut unit_target = make_entity_owned(7, "SOURCE", 10, 4, 100, "Victim");
     unit_target.set_category_for_test(EntityCategory::Unit);
-    entities.insert(unit_target);
-    entities.insert(make_entity_owned(8, "SOURCE", 11, 4, 100, "Victim"));
+    insert_live(&mut entities, unit_target);
+    insert_live(
+        &mut entities,
+        make_entity_owned(8, "SOURCE", 11, 4, 100, "Victim"),
+    );
     let mut dead_target = make_entity_owned(9, "NORMAL", 12, 4, 0, "Victim");
     dead_target.set_category_for_test(EntityCategory::Structure);
-    entities.insert(dead_target);
+    insert_live(&mut entities, dead_target);
 
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
@@ -244,10 +250,13 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
 fn gsi_04_05_building_attack_frame_precedes_immune_receiver_exit() {
     let rules = gsi_04_05_attack_frame_rules();
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
     let mut target = make_entity_owned(2, "IMMUNE", 5, 4, 100, "Victim");
     target.set_category_for_test(EntityCategory::Structure);
-    entities.insert(target);
+    insert_live(&mut entities, target);
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
     let source_owner = interner.intern("Enemy");
@@ -265,7 +274,7 @@ fn gsi_04_05_building_attack_frame_precedes_immune_receiver_exit() {
         Some(&mut trace_hook),
     );
 
-    assert_eq!(entities.get(2).unwrap().health.current(), 100);
+    assert_eq!(entities.health(2).unwrap().current(), 100);
     assert_eq!(
         trace_hook.entries,
         vec![BaseDefenseResponseTraceEntry {
@@ -301,10 +310,13 @@ fn laser_fence_building_returns_before_techno_damage_without_ignore_defenses() {
     .expect("LaserFence rules parse");
     assert!(rules.object("FENCE").unwrap().laser_fence);
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
     let mut fence = make_entity_owned(2, "FENCE", 5, 4, 100, "Victim");
     fence.set_category_for_test(EntityCategory::Structure);
-    entities.insert(fence);
+    insert_live(&mut entities, fence);
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
     let source_owner = interner.intern("Enemy");
@@ -320,7 +332,7 @@ fn laser_fence_building_returns_before_techno_damage_without_ignore_defenses() {
         70,
         None,
     );
-    assert_eq!(entities.get(2).unwrap().health.current(), 100);
+    assert_eq!(entities.health(2).unwrap().current(), 100);
     assert_eq!(
         houses[&victim_owner]
             .strategy_emergency()
@@ -349,7 +361,7 @@ fn laser_fence_building_returns_before_techno_damage_without_ignore_defenses() {
         71,
         None,
     );
-    assert_eq!(entities.get(2).unwrap().health.current(), 90);
+    assert_eq!(entities.health(2).unwrap().current(), 90);
 }
 
 /// The protected-Techno call is the tail of result 1's own arm (switch
@@ -361,7 +373,10 @@ fn laser_fence_building_returns_before_techno_damage_without_ignore_defenses() {
 fn gsi_04_05_protected_techno_response_runs_only_on_result_one() {
     let rules = gsi_04_05_attack_frame_rules();
     let mut entities = EntityStore::new();
-    entities.insert(make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"));
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
     for id in 2..=6 {
         let owner = if id == 6 { "Ally" } else { "Victim" };
         let mut victim = make_entity_owned(id, "PROTECTED", id as u16 + 3, 4, 100, owner);
@@ -371,7 +386,7 @@ fn gsi_04_05_protected_techno_response_runs_only_on_result_one() {
                 crate::rules::locomotor_type::LocomotorKind::Drive,
             ),
         );
-        entities.insert(victim);
+        insert_live(&mut entities, victim);
     }
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
@@ -417,7 +432,7 @@ fn gsi_04_05_protected_techno_response_runs_only_on_result_one() {
         }],
         "only the computer's result-1 hit reaches the protected-Techno call"
     );
-    let health = |id| entities.get(id).map_or(0, |entity| entity.health.current());
+    let health = |id| entities.health(id).map_or(0, Health::current);
     assert_eq!(
         [health(2), health(3), health(4), health(5), health(6)],
         [90, 40, 20, 0, 90]
@@ -445,9 +460,9 @@ fn sourceless_infantry_hit_takes_the_refused_scatter_arm_and_the_fear_ladder() {
                 crate::rules::locomotor_type::LocomotorKind::Walk,
             ),
         );
-        set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
+        set_mission(victim.hot.mission_mut_for_test(), MissionType::Guard, MissionId::NONE);
         let mut entities = EntityStore::new();
-        entities.insert(victim);
+        insert_live(&mut entities, victim);
         let mut interner = test_interner();
         let owner = interner.intern("Test");
         let wh = interner.intern("HITWH");
@@ -477,8 +492,8 @@ fn sourceless_infantry_hit_takes_the_refused_scatter_arm_and_the_fear_ladder() {
             &mut None,
         );
 
-        let victim = entities.get(2).unwrap();
-        assert_eq!(victim.health.current(), 90);
+        let (victim, victim_core) = entities.get_with_core(2).unwrap();
+        assert_eq!(victim_core.health().current(), 90);
         assert_eq!(
             victim.infantry.as_ref().unwrap().fear_level(),
             12,
@@ -514,9 +529,9 @@ fn retail_damage_scatter_tail_admits_by_rank_ability_and_ownership() {
         let id = sim
             .spawn_object(type_id, "Americans", 10, 10, 0, &rules)
             .unwrap();
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
+        let (actor, actor_mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
         assert_eq!(
-            actor.mission.current(),
+            actor_mission.current(),
             MissionId::from_known(MissionType::Guard)
         );
         actor.veterancy.set_rank_for_test(rank);
@@ -543,8 +558,8 @@ fn retail_damage_scatter_tail_admits_by_rank_ability_and_ownership() {
             None,
             &mut Vec::new(),
         );
-        let actor = sim.substrate.entities.get(id).unwrap();
-        assert!(actor.health.current() < rules.object(type_id).unwrap().strength);
+        let (actor, actor_core) = sim.substrate.entities.get_with_core(id).unwrap();
+        assert!(actor_core.health().current() < rules.object(type_id).unwrap().strength);
         (sim.scenario_rng.state() != rng, actor.navigation.nav_com())
     };
     let (drew, nav) = run("TANY", true, 100, false);
@@ -655,9 +670,9 @@ fn retail_damage_scatter_tail_follows_the_retaliation_answer() {
         );
         let tanya = sim.substrate.entities.get(ids[0]).unwrap();
         (
-            tanya
-                .attack_target
-                .target()
+            sim.substrate
+                .entities
+                .attack_target_of(ids[0])
                 .is_some_and(|target| target == TargetKind::Entity(ids[1])),
             tanya.navigation.nav_com().is_some(),
             sim.scenario_rng.state() != rng,
@@ -695,10 +710,10 @@ fn retail_fraidycat_hit_by_a_source_scatters_twice() {
             sourced,
             |_, _| {},
         );
-        let civilian = sim.substrate.entities.get(ids[0]).unwrap();
+        let (civilian, civilian_hot) = sim.substrate.entities.get_with_hot(ids[0]).unwrap();
         (
             civilian.navigation.nav_com(),
-            civilian.mission.queued().known(),
+            civilian_hot.mission().queued().known(),
             sim.scenario_rng.state(),
             rng,
         )
@@ -744,15 +759,15 @@ fn retail_gassed_infantry_scatters_and_fears() {
             ("PsychGasCreate", 600),
             |sim, ids| {
                 if let Some(mission) = mission {
-                    let victim = sim.substrate.entities.get_mut(ids[0]).unwrap();
-                    set_mission(victim, mission, MissionId::NONE);
+                    let victim_mission = sim.substrate.entities.mission_mut_for_test(ids[0]).unwrap();
+                    set_mission(victim_mission, mission, MissionId::NONE);
                 }
             },
         );
-        let victim = sim.substrate.entities.get(ids[0]).unwrap();
+        let (victim, victim_hot) = sim.substrate.entities.get_with_hot(ids[0]).unwrap();
         assert!(victim.berserk.is_active(), "{type_id} goes berserk");
         assert_eq!(
-            victim.health.current(),
+            victim_hot.health().current(),
             rules.object(type_id).unwrap().strength,
             "gas does no damage"
         );
@@ -760,7 +775,7 @@ fn retail_gassed_infantry_scatters_and_fears() {
         (
             victim.infantry.as_ref().map(|man| man.fear_level()),
             victim.navigation.nav_com().is_some(),
-            victim.mission.queued().known(),
+            victim_hot.mission().queued().known(),
             sim.sound_events().iter().any(|event| {
                 matches!(
                     event,
@@ -806,9 +821,12 @@ fn retail_gassed_infantry_drops_its_fire_and_path() {
         false,
         ("PsychGasCreate", 600),
         |sim, ids| {
-            let man = sim.substrate.entities.get_mut(ids[0]).unwrap();
-            man.attack_target
-                .set_for_test(Some(TargetKind::Entity(ids[1])));
+            let (man, attack_target) = sim
+                .substrate
+                .entities
+                .get_mut_with_attack_target(ids[0])
+                .unwrap();
+            attack_target.set_for_test(Some(TargetKind::Entity(ids[1])));
             man.mission_leaf.set_infantry_doing_verified(0).unwrap();
             man.mission_leaf.set_foot_firing_sequence(1);
             man.navigation
@@ -819,7 +837,7 @@ fn retail_gassed_infantry_drops_its_fire_and_path() {
     );
     let man = sim.substrate.entities.get(ids[0]).unwrap();
     assert!(man.berserk.is_active());
-    assert!(man.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(ids[0]).is_none());
     assert_eq!(man.mission_leaf.foot_firing_sequence_latch(), 0);
     assert!(
         man.navigation
@@ -848,13 +866,14 @@ fn retail_berserk_gi_calms_down_in_the_frame_its_time_ends() {
     sim.substrate.entities.get_mut(gi).unwrap().berserk = berserk(true, 2);
     let frame = |sim: &mut Simulation| {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
-        let gi = sim.substrate.entities.get(gi).unwrap();
+        let (gi, gi_hot) = sim.substrate.entities.get_with_hot(gi).unwrap();
         (
             gi.berserk,
-            gi.mission
+            gi_hot
+                .mission()
                 .queued()
                 .known()
-                .or_else(|| gi.mission.current().known()),
+                .or_else(|| gi_hot.mission().current().known()),
         )
     };
     assert_eq!(frame(&mut sim).0, berserk(true, 1));
@@ -1040,8 +1059,8 @@ fn retail_berserk_gi_shoots_its_own_house() {
     let shot = |sim: &Simulation| {
         sim.substrate
             .entities
-            .get(friend)
-            .is_none_or(|man| man.health.current() < strength)
+            .health(friend)
+            .is_none_or(|health| health.current() < strength)
     };
     for _ in 0..150 {
         if shot(&sim) {
@@ -1058,7 +1077,7 @@ fn gsi_04_05_building_self_damage_return_zero_stops_receiver_commit() {
     let mut entities = EntityStore::new();
     let mut target = make_entity_owned(5, "SELFNO", 5, 4, 100, "Victim");
     target.set_category_for_test(EntityCategory::Structure);
-    entities.insert(target);
+    insert_live(&mut entities, target);
     let mut interner = test_interner();
     let victim_owner = interner.intern("Victim");
     let wh = interner.intern("HITWH");
@@ -1084,7 +1103,7 @@ fn gsi_04_05_building_self_damage_return_zero_stops_receiver_commit() {
         None,
     );
 
-    assert_eq!(entities.get(5).unwrap().health.current(), 100);
+    assert_eq!(entities.health(5).unwrap().current(), 100);
     assert_eq!(
         houses[&victim_owner]
             .strategy_emergency()

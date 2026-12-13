@@ -100,10 +100,10 @@ impl crate::sim::world::Simulation {
         sound: WarpSound,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
         };
-        let world = super::ground_pose::object_location(entity, terrain).into();
+        let world = super::ground_pose::object_location(entity, status.on_bridge(), terrain).into();
         let object = interner.object_type(entity.type_ref(), rules);
         let name = match sound {
             WarpSound::Out => object
@@ -148,10 +148,11 @@ pub(crate) fn teleport_warp_out(
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    let location = super::ground_pose::object_location(entity, resolved_terrain.as_ref());
+    let location =
+        super::ground_pose::object_location(entity, status.on_bridge(), resolved_terrain.as_ref());
     let world = crate::sim::anim_class::AnimWorldCoord {
         x: location.x,
         y: location.y,
@@ -403,9 +404,9 @@ pub(crate) fn teleport_move_to(
     use crate::sim::movement::locomotor::MovementLayer;
 
     let target = ((requested.x / 256) as u16, (requested.y / 256) as u16);
-    let actor = substrate
+    let (actor, status) = substrate
         .entities
-        .get(id)
+        .get_with_status(id)
         .ok_or("Teleport MoveTo lost owner")?;
     if actor
         .locomotor
@@ -420,7 +421,7 @@ pub(crate) fn teleport_move_to(
     // locomotor is powered off, refuses too. Then the owner's vt+0x37C
     // (`0x0071810D`), its vt+0x380 and the warp bytes.
     let ares_refuses = rules.ares_form()
-        && (actor.deactivated.is_offline()
+        && (status.is_offline()
             || !actor
                 .locomotor
                 .as_ref()
@@ -433,7 +434,7 @@ pub(crate) fn teleport_move_to(
                 .unwrap_or_default(),
         )
         || actor.parasite.is_paralyzed(session.binary_frame())
-        || actor.is_warped_out()
+        || status.is_warped_out()
         || actor.is_warping_in()
     {
         // The refusal's NavCom store (`0x00718213`).
@@ -635,9 +636,9 @@ pub(crate) fn teleport_move_to(
         // placement into their live object target. Pure Cell NavCom
         // has no RTTI receiver and keeps priority0. Original executed
         // object controls: infantry_teleport_destination transport_rows.
-        let priority = substrate.entities.get(id).is_some_and(|actor| {
+        let priority = substrate.entities.get_with_hot(id).is_some_and(|(actor, hot)| {
             if !matches!(
-                actor.mission.effective().known(),
+                hot.mission().effective().known(),
                 Some(
                     crate::sim::mission::MissionType::Enter
                         | crate::sim::mission::MissionType::Eaten
@@ -819,8 +820,11 @@ pub(crate) fn teleport_move_to(
         true,
         rules.ares_form(),
     );
+    let (entity, status) = substrate.entities.get_mut_with_status(id).unwrap();
+    let on_bridge = status.on_bridge();
     Ok(arm_teleport(
-        substrate.entities.get_mut(id).unwrap(),
+        entity,
+        on_bridge,
         resolved,
         resolved_terrain.as_ref(),
         &rules.general,
@@ -1285,8 +1289,8 @@ impl crate::sim::world::Simulation {
         id: u64,
         ares: bool,
     ) {
-        let Some(coord) = substrate.entities.get(id).and_then(|entity| {
-            (!entity.lifecycle.in_limbo() && teleport_process_active(entity))
+        let Some(coord) = substrate.entities.get_with_status(id).and_then(|(entity, status)| {
+            (!status.in_limbo() && teleport_process_active(entity))
                 .then(|| super::ground_pose::position_world_coord(&entity.position))
         }) else {
             return;
@@ -1332,12 +1336,13 @@ pub(crate) fn warp_destination_reached(
 /// at the request, from the same coordinates while the owner stays put.
 fn arm_teleport(
     entity: &mut crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     destination: DriveCoord,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &GeneralRules,
     is_harvester: bool,
 ) -> bool {
-    let owner = super::ground_pose::object_get_coords(entity, terrain);
+    let owner = super::ground_pose::object_get_coords(entity, on_bridge, terrain);
     let distance_leptons = crate::util::native_x87::sqrt_approx_length([
         owner.x.wrapping_sub(destination.x),
         owner.z.wrapping_sub(destination.z),
@@ -1430,8 +1435,8 @@ impl crate::sim::world::Simulation {
         if self
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|entity| entity.attack_target.target().is_none())
+            .attack_target(id)
+            .is_some_and(|tar_com| tar_com.target().is_none())
         {
             self.shorten_passive_scan_timer(id);
             if !crate::sim::world::passive_target_acquire(self, id, rules, ctx) {
@@ -1492,7 +1497,7 @@ pub(crate) fn process_teleport(
     let reached = entities
         .get(id)
         .is_some_and(|entity| warp_destination_reached(entity, terrain));
-    let Some(entity) = entities.get_mut(id) else {
+    let Some((entity, status)) = entities.get_mut_with_status(id) else {
         return false;
     };
     // Temporarily take the same owned warp while committing Object coordinates.
@@ -1543,16 +1548,16 @@ pub(crate) fn process_teleport(
                     (destination.x / 256) as i16,
                     (destination.y / 256) as i16,
                 ));
-                entity
-                    .on_bridge
+                status
+                    .on_bridge_mut()
                     .store(terrain.native_cell_flags(cell) & 0x100 != 0);
                 entity.position.store_cell_level_on_deck(
                     terrain.native_cell_ground_fields(cell).0,
-                    entity.on_bridge(),
+                    status.on_bridge(),
                     terrain.corrected_high_bridge_deck_at(cell),
                 );
             }
-            let on_bridge = entity.on_bridge();
+            let on_bridge = status.on_bridge();
             entity.position.set_height(on_bridge, 0, terrain, None);
             // The path layer follows the destination's OnBridge. The cell
             // lists move through the caller's Mark pair around this
@@ -1651,19 +1656,11 @@ mod tests {
             let mut sim = crate::sim::world::Simulation::new();
             let mut actor = teleport_owner(1, "CLEG", 5, 5);
             actor.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
-            actor
-                .lifecycle
-                .set_in_limbo_for_test(input["in_limbo"].as_bool().unwrap());
             if input["in_open_transport"].as_bool().unwrap() {
                 actor.set_passenger_role_for_test(
                     crate::sim::passenger::PassengerRole::inside_for_test(3, true),
                 );
             }
-            // Like the native control, a non-null TarCom avoids the separate
-            // scan/idle callback path. Production boarding tests cover it.
-            actor
-                .attack_target
-                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
             actor.install_teleport_state_for_test(Some(TeleportState::new(
                 TeleportPhase::ChronoDelay,
                 Some(DriveCoord::cell(5, 5, 0)),
@@ -1675,6 +1672,19 @@ mod tests {
             sim.session
                 .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
             sim.substrate.entities.insert(actor);
+            sim.substrate
+                .entities
+                .status_mut_for_test(1)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(input["in_limbo"].as_bool().unwrap());
+            // Like the native control, a non-null TarCom avoids the separate
+            // scan/idle callback path. Production boarding tests cover it.
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
             let mut bridge_changed = false;
             assert!(!sim.temporal_ai_prologue(
                 1,
@@ -1682,19 +1692,19 @@ mod tests {
                 &mut crate::sim::world::ObjectAiCtx::default(),
                 &mut bridge_changed,
             ));
-            let actor = sim.substrate.entities.get(1).unwrap();
+            let (actor, actor_status) = sim.substrate.entities.get_with_status(1).unwrap();
             assert_eq!(
                 actor.is_warping_in(),
                 row["output"]["warping_in"].as_bool().unwrap(),
                 "{row}"
             );
             assert_eq!(
-                actor.attack_target.target().unwrap(),
+                sim.substrate.entities.attack_target_of(1).unwrap(),
                 crate::sim::combat::TargetKind::Entity(2)
             );
             assert_eq!((actor.position.rx(), actor.position.ry()), (5, 5));
             assert_eq!(
-                actor.lifecycle.in_limbo(),
+                actor_status.in_limbo(),
                 input["in_limbo"].as_bool().unwrap()
             );
             assert!(!bridge_changed);
@@ -1708,9 +1718,10 @@ mod tests {
             .entities
             .insert(teleport_owner(1, "CLEG", 5, 5));
         let rules = default_rules();
-        let owner = sim.substrate.entities.get_mut(1).unwrap();
+        let (owner, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
         assert!(arm_teleport(
             owner,
+            status.on_bridge(),
             DriveCoord::cell(20, 20, 0),
             None,
             &rules,
@@ -1721,6 +1732,7 @@ mod tests {
 
         assert!(arm_teleport(
             owner,
+            status.on_bridge(),
             DriveCoord::cell(20, 20, 0),
             None,
             &rules,
@@ -1757,6 +1769,7 @@ mod tests {
             let [x, y, z] = destination;
             assert!(arm_teleport(
                 &mut entity,
+                false,
                 DriveCoord { x, y, z },
                 None,
                 &rules,
@@ -1782,8 +1795,10 @@ mod tests {
             .insert(teleport_owner(1, "CMIN", 5, 5));
         let rules = default_rules();
 
+        let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
         assert!(arm_teleport(
-            sim.substrate.entities.get_mut(1).unwrap(),
+            entity,
+            status.on_bridge(),
             DriveCoord::cell(20, 20, 0),
             None,
             &rules,
@@ -1825,8 +1840,10 @@ mod tests {
         sim.substrate
             .entities
             .insert(teleport_owner(1, "CMIN", 20, 20));
+        let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
         assert!(arm_teleport(
-            sim.substrate.entities.get_mut(1).unwrap(),
+            entity,
+            status.on_bridge(),
             DriveCoord::cell(10, 9, 0),
             None,
             &default_rules(),
@@ -1835,9 +1852,9 @@ mod tests {
 
         process(&mut sim, 1);
 
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!((entity.position.rx(), entity.position.ry()), (10, 9));
-        assert!(entity.on_bridge());
+        assert!(status.on_bridge());
         assert_eq!(entity.position.z(), 9);
     }
 
@@ -1850,8 +1867,10 @@ mod tests {
         sim.substrate.entities.insert(e);
         let rules = default_rules();
 
+        let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
         assert!(arm_teleport(
-            sim.substrate.entities.get_mut(1).unwrap(),
+            entity,
+            status.on_bridge(),
             DriveCoord::cell(20, 20, 0),
             None,
             &rules,

@@ -492,20 +492,30 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
             }
             // The floating radar layout has no visible desktop grid. Read
             // exactly the same strips as the drawer, refreshed on the press.
-            let item = live_strip_items(&mut ctx.match_state)
-                .into_iter()
-                .find(|item| !item.is_superweapon && item.type_id == id)?;
-            let rules = crate::app::shell_rules::active_rules(
-                ctx.frontend.rules_source,
-                ctx.shell_rules,
-                ctx.match_state.sim_runtime.rules(),
-            )?;
-            let category = crate::sim::production::category_for_object(rules.object(&id)?);
+            let items = live_strip_items(&mut ctx.match_state);
+            let rules = &ctx.match_state.sim_runtime.presentation()?.resources.rules;
+            let item = items.into_iter().find(|item| {
+                !item.is_superweapon
+                    && crate::render::sidebar_cameo_atlas::touch_cameo_id(
+                        rules,
+                        item.queue_category.object_category(),
+                        &item.type_id,
+                    )
+                    .as_deref()
+                        == Some(id.as_str())
+            })?;
+            let category = item.queue_category;
+            let id = item.type_id;
             if batch || endless {
                 if right || batch == endless || !ctx.settings.shift_queue() {
                     return None;
                 }
-                let stopping = endless && ctx.match_state.input.build_repeat().is_repeating(&id);
+                let stopping = endless
+                    && ctx
+                        .match_state
+                        .input
+                        .build_repeat()
+                        .is_repeating(&id, item.queue_category);
                 if !crate::app::input::build_repeat::accepts_hud_quantity(
                     category,
                     item.enabled,
@@ -524,6 +534,7 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
             return Some(HudStep::Action(HudDispatch::Sidebar(
                 SidebarAction::CameoPress {
                     type_id: id,
+                    category: item.queue_category,
                     right,
                     shift: batch,
                     endless,
@@ -826,8 +837,8 @@ fn select_all_type(ctx: &mut MobileHudCtx<'_>, type_name: &str) {
     );
     let ids: Vec<u64> = sim
         .entities()
-        .values_sorted()
-        .filter(|entity| {
+        .iter_with_core()
+        .filter(|&(_, entity, core)| {
             sim.interner()
                 .resolve(entity.type_ref())
                 .eq_ignore_ascii_case(type_name)
@@ -837,9 +848,11 @@ fn select_all_type(ctx: &mut MobileHudCtx<'_>, type_name: &str) {
                     &control,
                     rules,
                     entity,
+                    core.status(),
+                    core.health(),
                 )
         })
-        .map(|entity| entity.stable_id())
+        .map(|(id, _, _)| id)
         .collect();
     if !ids.is_empty() {
         select(ctx, ids);
@@ -1672,12 +1685,12 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
         // a building and whether it deploys.
         let mut groups: Vec<(String, String, usize, f32, bool, bool)> = Vec::new();
         for id in &selected {
-            let Some(entity) = sim.entities().get(*id) else {
+            let Some((entity, core)) = sim.entities().get_with_core(*id) else {
                 continue;
             };
             let type_name = sim.interner().resolve(entity.type_ref());
             let object = rules.object(type_name);
-            let ratio = health_ratio(entity, object);
+            let ratio = health_ratio(core.health(), object);
             if let Some(group) = groups
                 .iter_mut()
                 .find(|group| group.0.eq_ignore_ascii_case(type_name))
@@ -1732,17 +1745,17 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
             crate::app::input::commands::preferred_local_owner_name(match_view.sim_runtime)
                 .and_then(|owner| sim.interner().get(&owner));
         let shown = hud(|hud| hud.info)
-            .and_then(|id| Some((id, sim.entities().get(id)?)))
-            .filter(|(_, entity)| entity.health.current() > 0);
+            .and_then(|id| Some((id, sim.entities().get_with_core(id)?)))
+            .filter(|(_, (_, core))| core.health().current() > 0);
         match shown {
-            Some((id, entity)) => {
+            Some((id, (entity, core))) => {
                 let type_name = sim.interner().resolve(entity.type_ref());
                 let object = rules.object(type_name);
                 out["info"] = json!({
                     "id": id,
                     "type": type_name,
                     "name": ui_name(object, type_name, csf),
-                    "hp": entity.health.current().max(0),
+                    "hp": core.health().current().max(0),
                     "max": object.map_or(0, |object| object.strength),
                     "mine": owner == Some(entity.owner()),
                     "building": entity.category() == crate::map::entities::EntityCategory::Structure,
@@ -1771,14 +1784,14 @@ fn ui_name(
 
 /// Health over the type's Strength, 0 to 1.
 fn health_ratio(
-    entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
     object: Option<&crate::rules::object_type::ObjectType>,
 ) -> f32 {
     let max = object.map_or(0, |object| object.strength);
     if max <= 0 {
         return 1.0;
     }
-    (entity.health.current() as f32 / max as f32).clamp(0.0, 1.0)
+    (health.current() as f32 / max as f32).clamp(0.0, 1.0)
 }
 
 /// A touch drawer spans the full strips, including rows outside the desktop grid.
@@ -1877,15 +1890,22 @@ fn strip_items(
             }));
             continue;
         }
-        let Some(object) = rules.object(&item.type_id) else {
+        let category = item.queue_category;
+        let Some(id) = crate::render::sidebar_cameo_atlas::touch_cameo_id(
+            rules,
+            category.object_category(),
+            &item.type_id,
+        ) else {
             continue;
         };
-        let category = crate::sim::production::category_for_object(object);
         let tab = SidebarTab::for_category_in_mode(category, six_tabs).tab_index();
-        let repeating = match_state.input.build_repeat().is_repeating(&item.type_id);
+        let repeating = match_state
+            .input
+            .build_repeat()
+            .is_repeating(&item.type_id, item.queue_category);
         items.push(json!({
             "tab": tab,
-            "id": item.type_id,
+            "id": id,
             "name": item.display_name,
             "cost": item.cost,
             "progress": item.progress,

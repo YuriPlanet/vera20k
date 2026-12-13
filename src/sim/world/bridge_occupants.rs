@@ -156,8 +156,8 @@ impl BridgeOccupantHost for Occupants<'_, '_> {
                 .sim
                 .substrate
                 .entities
-                .get(id)
-                .map_or(0, |e| e.health.current()),
+                .health(id)
+                .map_or(0, |h| h.current()),
             CellObjectMember::Terrain(id) => self
                 .live
                 .sim

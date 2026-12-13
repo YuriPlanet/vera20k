@@ -5,8 +5,10 @@
 //! storage and the Drive/Ship speed prefix. Storage operations do not
 //! duplicate native movement ports.
 
+use super::FacingClass;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::components::FootSpeedState;
+#[cfg(any(test, feature = "test-support"))]
 use crate::sim::game_entity::GameEntity;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::fixed_math::SimFixed;
@@ -31,8 +33,8 @@ pub(super) const CRUSH_SLOWDOWN_CAP: NativeF64Bits =
 /// The active-slot adapter calls this same delegate; Drive Process also
 /// calls its concrete owner directly. A repeated destination retains its
 /// running timer (tools/mcv_deploy_oracle.json turns).
-pub(crate) fn drive_do_turn(entity: &mut GameEntity, desired: u16, frame: u32) {
-    entity.body_facing.set(desired, frame);
+pub(crate) fn drive_do_turn(body_facing: &mut FacingClass, desired: u16, frame: u32) {
+    body_facing.set(desired, frame);
 }
 
 /// The live inputs of one Drive/Ship speed prefix (Drive 0x004B0F20..0x004B1295,

@@ -183,21 +183,34 @@ fn attack_rejects_limbo_and_shrouded_targets() {
     let mut actor = GameEntity::test_default(1, "MTNK", "Player", 4, 4);
     actor.set_owner_for_test(player);
     actor.set_type_ref_for_test(tank_type);
-    actor.lifecycle.set_object_alive_for_test(true);
-    actor.lifecycle.set_in_limbo_for_test(false);
     sim.entities_mut_for_test().insert(actor);
+    let actor_status = sim.entities_mut_for_test().status_mut_for_test(1).unwrap();
+    actor_status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    actor_status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 
     let mut limbo_target = GameEntity::test_default(2, "MTNK", "Enemy", 5, 5);
     limbo_target.set_owner_for_test(enemy);
     limbo_target.set_type_ref_for_test(tank_type);
-    limbo_target.lifecycle.set_in_limbo_for_test(true);
     sim.entities_mut_for_test().insert(limbo_target);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(2)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
 
     let mut shrouded_target = GameEntity::test_default(3, "MTNK", "Enemy", 6, 6);
     shrouded_target.set_owner_for_test(enemy);
     shrouded_target.set_type_ref_for_test(tank_type);
-    shrouded_target.lifecycle.set_in_limbo_for_test(false);
     sim.entities_mut_for_test().insert(shrouded_target);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(3)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
 
     let mut session = Session::from_runtime(SimRuntime::from_simulation(sim), player, None);
     for target in [2, 3] {

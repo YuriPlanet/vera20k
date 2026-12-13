@@ -1176,8 +1176,8 @@ impl Simulation {
                 rules,
                 overlay_registry,
             );
-            if let Some(entity) = self.substrate.entities.get_mut(infantry) {
-                entity.on_bridge.store(true);
+            if let Some(status) = self.substrate.entities.status_mut(infantry) {
+                status.on_bridge_mut().store(true);
             }
             foot_mark_put(
                 self.playfield_bounds(),
@@ -1204,9 +1204,12 @@ impl Simulation {
             .houses
             .get(&owner)
             .is_some_and(|house| house.is_human());
-        if !human && let Some(entity) = self.substrate.entities.get_mut(infantry) {
+        if !human
+            && let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(infantry)
+        {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                mission,
                 crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Hunt),
             );
         }
@@ -2048,9 +2051,11 @@ pub(super) fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObje
 /// unless the anim is bouncing (`+0x194`, the constructor's byte, which a
 /// `Next=` switch keeps), before the boundary tail.
 pub(super) fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
-    middle_frame(config)
-        .is_some_and(|middle| config.start.wrapping_add(anim.runtime.current_frame) == middle)
-        && anim.bounce.is_none()
+    anim.bounce.is_none() && is_middle_frame(config, anim.runtime.current_frame)
+}
+
+pub(super) fn is_middle_frame(config: &AnimTypeRuntimeConfig, frame: i32) -> bool {
+    middle_frame(config).is_some_and(|middle| config.start.wrapping_add(frame) == middle)
 }
 
 /// `AnimClass::Middle @ 0x00424F00`'s height gate (`0x00425057`).
@@ -2127,26 +2132,42 @@ pub(super) fn advance_anim_boundary(
     anim: &mut AnimObject,
     config: &AnimTypeRuntimeConfig,
 ) -> AnimBoundary {
-    let stage = anim.runtime.current_frame;
-    let last_loop = anim.runtime.loop_remaining <= 1;
-    let loop_end = anim.effective_loop_end.wrapping_sub(config.start);
+    advance_runtime_boundary(
+        &mut anim.runtime,
+        anim.effective_end,
+        anim.effective_loop_end,
+        config,
+    )
+}
+
+/// A frame boundary advances only the clock. Owner links, visuals and
+/// ordered callbacks remain with the animation store and the caller.
+pub(super) fn advance_runtime_boundary(
+    runtime: &mut super::AnimRuntime,
+    effective_end: i32,
+    effective_loop_end: i32,
+    config: &AnimTypeRuntimeConfig,
+) -> AnimBoundary {
+    let stage = runtime.current_frame;
+    let last_loop = runtime.loop_remaining <= 1;
+    let loop_end = effective_loop_end.wrapping_sub(config.start);
 
     // 0x0042468C..0x004246DC: ping-pong has its own lower-end equality test,
     // returns immediately after NEG, and does not consume a loop.
     if config.ping_pong
         && if last_loop {
-            stage >= anim.effective_end || stage == 0
+            stage >= effective_end || stage == 0
         } else {
             stage >= loop_end || stage == config.start
         }
     {
-        anim.runtime.frame_step = anim.runtime.frame_step.wrapping_neg();
+        runtime.frame_step = runtime.frame_step.wrapping_neg();
         return AnimBoundary::Bounce;
     }
 
-    let reverse = config.reverse || anim.runtime.constructor_reverse;
+    let reverse = config.reverse || runtime.constructor_reverse;
     let upper_end = if last_loop {
-        anim.effective_end
+        effective_end
     } else {
         loop_end
     };
@@ -2158,16 +2179,16 @@ pub(super) fn advance_anim_boundary(
     {
         return AnimBoundary::Continue;
     }
-    if anim.runtime.loop_remaining != 0 && anim.runtime.loop_remaining != u8::MAX {
-        anim.runtime.loop_remaining -= 1;
+    if runtime.loop_remaining != 0 && runtime.loop_remaining != u8::MAX {
+        runtime.loop_remaining -= 1;
     }
-    if anim.runtime.loop_remaining == 0 {
+    if runtime.loop_remaining == 0 {
         return AnimBoundary::Complete;
     }
     // 0x0042477B..0x004247AB: reset from the two reverse flags, independently of
     // the current (possibly ping-pong-negated) frame step.
-    anim.runtime.current_frame = if reverse {
-        anim.effective_loop_end
+    runtime.current_frame = if reverse {
+        effective_loop_end
     } else {
         config.loop_start.wrapping_sub(config.start)
     };

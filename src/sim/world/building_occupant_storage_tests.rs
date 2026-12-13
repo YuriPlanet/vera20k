@@ -92,6 +92,15 @@ impl Scene {
         self.0.simulation.entities().get(id).expect("stored actor")
     }
 
+    fn health(&self, id: u64) -> i32 {
+        self.0
+            .simulation
+            .entities()
+            .health(id)
+            .expect("stored actor")
+            .current()
+    }
+
     fn command(&mut self, owner: &str, command: Command) {
         assert!(self.0.apply_command_for_test(owner, &command));
     }
@@ -151,7 +160,7 @@ impl Scene {
         self.until(|scene| {
             scene.actor(id).passenger_role().inside_transport_id() == Some(building)
         });
-        assert!(self.actor(id).lifecycle.in_limbo());
+        assert!(self.0.simulation.entities().in_limbo(id));
         id
     }
 
@@ -316,14 +325,7 @@ fn captured_stock_bio_reactor_retains_absorber_cargo_without_publishing_occupant
             .resolve(scene.actor(reactor).owner())
             == "Americans"
     });
-    assert!(
-        scene
-            .0
-            .simulation
-            .entities()
-            .get(engineer)
-            .is_none_or(|actor| !actor.is_object_alive())
-    );
+    assert!(!scene.0.simulation.entities().is_object_alive(engineer));
     assert_eq!(scene.cargo(reactor), [second, first]);
     scene.until(|scene| scene.output("Americans") == 550 && scene.output("Russians") == 150);
     // GetOccupantCount4581F0 and Threat708B40 read Building+694, not Cargo.
@@ -373,6 +375,8 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     assert_eq!(
         crate::sim::building_art::current_body_frame(
             scene.actor(reactor),
+            scene.0.simulation.entities().health(reactor).unwrap(),
+            scene.0.simulation.entities().mission(reactor).unwrap(),
             scene
                 .0
                 .simulation
@@ -448,6 +452,8 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     assert_eq!(
         crate::sim::building_art::current_body_frame(
             scene.actor(reactor),
+            scene.0.simulation.entities().health(reactor).unwrap(),
+            scene.0.simulation.entities().mission(reactor).unwrap(),
             scene
                 .0
                 .simulation
@@ -466,7 +472,7 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
         scene.0.resources.rules.object("YAPOWR").unwrap()
     ));
     for id in [gi, conscript, second] {
-        assert!(!scene.actor(id).lifecycle.in_limbo());
+        assert!(!scene.0.simulation.entities().in_limbo(id));
         assert_eq!(scene.actor(id).passenger_role().inside_transport_id(), None);
     }
     assert_eq!(
@@ -476,7 +482,7 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     assert_eq!(scene.threat(reactor), 0);
     assert_eq!(scene.output("Americans"), 450);
     scene.until(|scene| scene.cargo(reactor).is_empty());
-    assert!(!scene.actor(first).lifecycle.in_limbo());
+    assert!(!scene.0.simulation.entities().in_limbo(first));
     assert_eq!(scene.output("Americans"), 350);
 }
 
@@ -584,9 +590,9 @@ mod extra_upgrade_crates {
                 );
             }
             let kirov = scene.spawn("ZEP", "Russians", (19, 14));
-            let before = scene.actor(kirov).health.current();
+            let before = scene.health(kirov);
             fired.push(shots(&mut scene, bunker, kirov, 240));
-            damage.push(before - scene.actor(kirov).health.current());
+            damage.push(before - scene.health(kirov));
         }
         assert!(fired[1] > fired[0], "bunker AA shots {fired:?}");
         let per_shot = |i: usize| damage[i] as f64 / fired[i].max(1) as f64;
@@ -613,9 +619,9 @@ mod extra_upgrade_crates {
                 return;
             };
             let target = scene.spawn("SMCV", "Russians", (21, 14));
-            let before = scene.actor(target).health.current();
+            let before = scene.health(target);
             fired.push(shots(&mut scene, reactor, target, 300));
-            damage.push(before - scene.actor(target).health.current());
+            damage.push(before - scene.health(target));
         }
         assert!(fired[1] > fired[0], "shots {fired:?}");
         let per_shot = |i: usize| damage[i] as f64 / fired[i].max(1) as f64;
@@ -631,38 +637,51 @@ mod extra_upgrade_crates {
             gi.seldom
                 .crate_multipliers
                 .set_level_for_test(UpgradeKind::Healing, 3);
-            gi.health.heal(-60);
         }) else {
             return;
         };
+        scene
+            .0
+            .simulation
+            .substrate
+            .entities
+            .health_mut_for_test(gi)
+            .unwrap()
+            .heal(-60);
         let ifv = scene.spawn("FV", "Americans", (10, 20));
         let rider = scene.enter("E1", "Americans", ifv, false);
         let walker = scene.spawn("E1", "Americans", (8, 8));
         let tank = scene.spawn("MTNK", "Americans", (12, 8));
         for id in [rider, walker, tank] {
-            let e = scene.0.simulation.substrate.entities.get_mut(id).unwrap();
+            let (e, health) = scene
+                .0
+                .simulation
+                .substrate
+                .entities
+                .get_mut_with_health(id)
+                .unwrap();
             e.seldom
                 .crate_multipliers
                 .set_level_for_test(UpgradeKind::Healing, 3);
-            e.health.heal(-60);
+            health.heal(-60);
         }
         // Real matches enable idle sleep, quiet units, and steady AI visits.
         scene.0.simulation.sleep_idle_objects(true);
         scene.0.simulation.check_idle_sleep(true);
         let ids = [gi, rider, walker, tank];
-        let before = ids.map(|id| scene.actor(id).health.current());
+        let before = ids.map(|id| scene.health(id));
         for _ in 0..100 {
             scene.frame();
         }
-        assert!(scene.actor(gi).lifecycle.in_limbo());
-        assert!(scene.actor(rider).lifecycle.in_limbo());
+        assert!(scene.0.simulation.entities().in_limbo(gi));
+        assert!(scene.0.simulation.entities().in_limbo(rider));
         // 3 crates heal 6% of 125 (7) every 45 frames: twice in 100.
         for (n, id) in ids.into_iter().enumerate() {
             assert!(
-                scene.actor(id).health.current() >= before[n] + 14,
+                scene.health(id) >= before[n] + 14,
                 "{n}: {} -> {}",
                 before[n],
-                scene.actor(id).health.current()
+                scene.health(id)
             );
         }
     }

@@ -93,10 +93,12 @@ fn pointer_expiry_clears_live_target_and_navigation_refs() {
     insert_entity(&mut sim, 2, EntityCategory::Unit);
     let _ = sim.try_reveal_entity(2, request(9, 11, PlacementEvidence::MarkSucceeded));
 
-    let listener = sim.substrate.entities.get_mut(1).unwrap();
-    listener
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(2)));
+    let listener = sim.substrate.entities.get_mut(1).unwrap();
     listener
         .seldom
         .suspended_attack_target
@@ -118,7 +120,7 @@ fn pointer_expiry_clears_live_target_and_navigation_refs() {
     sim.uninit(2);
 
     let listener = sim.substrate.entities.get(1).unwrap();
-    assert!(listener.attack_target.target().is_none());
+    assert!(sim.substrate.entities.attack_target_of(1).is_none());
     assert!(listener.seldom.suspended_attack_target.target().is_none());
     assert!(listener.navigation.suspended_nav_com().is_none());
     assert!(listener.navigation.nav_com_aux().is_none());
@@ -139,10 +141,12 @@ fn target_expiry_rearms_passive_scan_and_restores_suspended_mission() {
     let _ = sim.try_reveal_entity(2, request(9, 11, PlacementEvidence::MarkSucceeded));
     sim.session.set_binary_frame_for_test(105);
 
-    let listener = sim.substrate.entities.get_mut(1).unwrap();
-    listener
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(2)));
+    let (listener, mission) = sim.substrate.entities.get_mut_with_mission(1).unwrap();
     listener
         .seldom
         .suspended_attack_target
@@ -150,7 +154,7 @@ fn target_expiry_rearms_passive_scan_and_restores_suspended_mission() {
     listener
         .navigation
         .set_suspended_nav_com_for_test(Some(NavTargetRef::Cell { rx: 7, ry: 8 }));
-    listener.mission.apply_test_fixture(MissionTestFixture {
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Attack),
         suspended: MissionId::from_known(MissionType::Guard),
         queued: MissionId::NONE,
@@ -171,16 +175,19 @@ fn target_expiry_rearms_passive_scan_and_restores_suspended_mission() {
     let delay = expected_rng.next_range_u32_inclusive(4, 8);
     sim.uninit_with_rules(2, &rules);
 
-    let listener = sim.substrate.entities.get(1).unwrap();
+    let (listener, listener_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     let scan = sim.substrate.entities.passive_scan(1).unwrap();
     assert_eq!(scan.timer().start_frame(), 105);
     assert_eq!(scan.timer().duration(), delay);
     assert_eq!(
-        listener.mission.current(),
+        listener_hot.mission().current(),
         MissionId::from_known(MissionType::Guard)
     );
-    assert_eq!(listener.mission.suspended(), MissionId::NONE);
-    assert_eq!(listener.attack_target.target(), Some(TargetKind::Entity(3)));
+    assert_eq!(listener_hot.mission().suspended(), MissionId::NONE);
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(1),
+        Some(TargetKind::Entity(3))
+    );
     assert_eq!(
         listener.navigation.nav_com(),
         Some(NavTargetRef::Cell { rx: 7, ry: 8 })

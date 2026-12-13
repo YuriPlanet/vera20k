@@ -213,14 +213,18 @@ impl Actors {
 }
 
 fn install_actor_boundary(sim: &mut Simulation, id: u64, native: &Value) {
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let (actor, rearm_timer) = sim
+        .substrate
+        .entities
+        .get_mut_with_rearm_timer(id)
+        .unwrap();
     // The declared initial burst, including signed overflow controls, is a
     // native saved-state boundary. Do not simulate extra shots to obtain it.
     actor.seldom.weapon_burst = serde_json::from_value(json!({
         "index": signed(&native["burst_index"]), "radial_index": 0
     }))
     .unwrap();
-    actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
+    rearm_timer.set_for_test(CdTimer::from_raw(
         signed(&native["rearm"][0]),
         signed(&native["rearm"][1]),
     ));
@@ -251,13 +255,15 @@ fn install_temporal_boundary(sim: &mut Simulation, actors: &Actors, native: &Val
         .as_bool()
         .unwrap()
         .then(|| actors.id(owner.expect("native head has a link owner")));
-    sim.substrate
+    let (victim, victim_status) = sim
+        .substrate
         .entities
-        .get_mut(actors.victim)
-        .unwrap()
-        .set_temporal_for_test(
-            serde_json::from_value(json!({"link": null, "head": head})).unwrap(),
-        );
+        .get_mut_with_status_for_test(actors.victim)
+        .unwrap();
+    victim.set_temporal_for_test(
+        victim_status,
+        serde_json::from_value(json!({"link": null, "head": head})).unwrap(),
+    );
 }
 
 fn assert_state(sim: &Simulation, actors: &Actors, native: &Value, label: &str) {
@@ -270,11 +276,13 @@ fn assert_state(sim: &Simulation, actors: &Actors, native: &Value, label: &str) 
             signed(&expected["burst_index"]),
             "{label} {role} burst"
         );
+        let rearm = sim
+            .substrate
+            .entities
+            .rearm_timer(actors.id(role))
+            .unwrap();
         assert_eq!(
-            [
-                actor.seldom.rearm_timer.start_frame(),
-                actor.seldom.rearm_timer.duration()
-            ],
+            [rearm.start_frame(), rearm.duration()],
             [signed(&expected["rearm"][0]), signed(&expected["rearm"][1])],
             "{label} {role} rearm"
         );

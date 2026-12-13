@@ -107,8 +107,11 @@ fn fixture_with_anim_keys(
     );
     building.set_type_ref_for_test(sim.intern(building_name));
     building.set_owner_for_test(sim.intern("A"));
-    building.health.set_for_test(if damaged { 40 } else { 100 });
     sim.entities_mut_for_test().insert(building);
+    sim.entities_mut_for_test()
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(if damaged { 40 } else { 100 });
     let slots: &[u8] = if building_name == "NATBNK" {
         &[10, 11]
     } else {

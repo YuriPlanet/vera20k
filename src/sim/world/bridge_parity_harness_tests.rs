@@ -827,11 +827,11 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
             &due,
             &draws,
         );
-        let entity = rec
+        let (entity, status) = rec
             .test_parts()
             .substrate
             .entities
-            .get(TANK_ID)
+            .get_with_status(TANK_ID)
             .expect("the crossing tank must stay alive for the whole run");
         // Nodes of the route the first Find_Path installed: the start cell
         // plus one Foot+5E0 word per later cell.
@@ -850,7 +850,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
             tick,
             cell,
             z: entity.position.z(),
-            on_bridge: entity.on_bridge(),
+            on_bridge: status.on_bridge(),
             terrain_level: facts.signed_level(),
             structural: facts.has_structural_bridge(),
         });

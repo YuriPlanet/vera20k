@@ -177,7 +177,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
     let neutral = sim.interner().get("Neutral").unwrap();
     assert_eq!(sim.session().current_house(), Some(americans));
     assert_eq!(sim.entities().get(stallone).unwrap().owner(), neutral);
-    let starting_hp = sim.entities().get(victim).unwrap().health.current();
+    let starting_hp = sim.entities().health(victim).unwrap().current();
     let attacked_tag = sim.trigger_runtime().attachments_for_test()[&TagAttachment::Object(victim)];
     let start = live_trigger_of_type(&sim, trigger_type_index(&sim, "08E32CFC"));
     let discovered = live_trigger_of_type(&sim, trigger_type_index(&sim, "065C3EDC"));
@@ -243,9 +243,12 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
         }
     }
 
-    let tank = sim.entities().get(victim).expect("captured tank survives");
+    let (tank, tank_core) = sim
+        .entities()
+        .get_with_core(victim)
+        .expect("captured tank survives");
     assert_eq!(
-        tank.health.current(),
+        tank_core.health().current(),
         starting_hp,
         "MindControl does not damage the tank"
     );

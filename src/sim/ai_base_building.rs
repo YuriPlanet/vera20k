@@ -2047,10 +2047,11 @@ fn open_site(
     }
     // A distant expansion or an allied construction area may be the first
     // part of this house's build area to reach a usable shore.
-    substrate.entities.iter_sorted().find_map(|(_, provider)| {
+    substrate.entities.iter_sorted().find_map(|(id, provider)| {
+        let status = substrate.entities.status(id)?;
         if provider.category() != EntityCategory::Structure
-            || provider.lifecycle.in_limbo()
-            || provider.death.is_dying()
+            || status.in_limbo()
+            || status.is_dying()
         {
             return None;
         }
@@ -2278,11 +2279,11 @@ fn place_building(
     // The choice clear at `0x0044531F` compares the product with the choice
     // the exit cleared at its start; nothing in between sets it.
     let now = sim.session.binary_frame();
-    if let Some(building) = sim.substrate.entities.get_mut(product)
-        && building.mission.current() == MissionId::NONE
-        && building.mission.queued() == MissionId::from_known(MissionType::Construction)
+    if let Some((building, mission)) = sim.substrate.entities.get_mut_with_mission(product)
+        && mission.current() == MissionId::NONE
+        && mission.queued() == MissionId::from_known(MissionType::Construction)
     {
-        crate::sim::mission::authority::commence_entity_mission(building, now);
+        crate::sim::mission::authority::commence_entity_mission(building, mission, now);
     }
     // Ares BuildingClass_KickOutUnit_Firewall (10014A50, hook 0x445355):
     // a firestorm wall section fills the gaps to the sections it links to.
@@ -2438,14 +2439,14 @@ pub(crate) fn con_yard_count(
     owner: InternedId,
 ) -> usize {
     entities
-        .iter_sorted()
-        .filter(|(_, entity)| {
+        .values_with_status()
+        .filter(|(entity, status)| {
             entity.owner() == owner
                 && entity.category() == EntityCategory::Structure
-                && entity.lifecycle.object_alive()
-                && !entity.in_limbo()
+                && status.is_object_alive()
+                && !status.in_limbo()
         })
-        .filter(|(_, entity)| {
+        .filter(|(entity, _)| {
             interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|ty| ty.construction_yard)

@@ -611,16 +611,21 @@ mod tests {
         let mut actor = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
         actor.set_owner_for_test(owner);
         actor.set_type_ref_for_test(sim.intern("MTNK"));
-        actor.lifecycle.set_in_limbo_for_test(false);
         actor.position.put_location(start);
-        actor
-            .mission
-            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
         actor
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(14, 10)));
         actor.seldom.selection.set_selected_for_test(true);
-        sim.entities_mut_for_test().insert(actor);
+        let id = sim.entities_mut_for_test().insert(actor);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test()
+            .mission_mut_for_test(id)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
 
         let frame = PresentationFrame::of_test(&sim, RuleSet::empty_for_test());
         let graph = &frame

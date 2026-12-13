@@ -565,7 +565,7 @@ fn an_enslaved_unit_refuses_its_own_orders_and_bunker_ejection() {
         crate::sim::slave_manager::SlaveLink::for_test(Some(free), Vec::new());
     // EjectBunker names the bunker but issues the order to its occupant.
     let bunker_type = sim.interner.intern("GAPOWR");
-    sim.substrate.entities.insert(
+    sim.substrate.entities.insert_pair(
         crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             3,
             12,

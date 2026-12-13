@@ -198,9 +198,9 @@ fn airborne_cell_tag_reuses_marked_and_relative_height_admission() {
         );
         sim.substrate
             .entities
-            .get_mut(actor)
+            .status_mut_for_test(actor)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(marked);
         raise(&mut sim, &rules, actor);
         assert_eq!(
@@ -239,7 +239,7 @@ fn airborne_cell_tag_uses_physical_cell_and_ignores_arrival_bridge_suppression()
         ),
         (15, 15)
     );
-    assert!(!sim.substrate.entities.get(actor).unwrap().on_bridge());
+    assert!(!sim.substrate.entities.on_bridge(actor));
     raise(&mut sim, &rules, actor);
     assert!(trigger_local_is_set_for_test(&sim.trigger_runtime, 7));
 }
@@ -306,12 +306,7 @@ fn airborne_cell_tag_damage_and_remaining_actions_run_synchronously() {
         trigger_local_is_set_for_test(&sim.trigger_runtime, 9),
         "the surviving dispatcher continues its action list"
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(actor)
-            .is_none_or(|entity| !entity.lifecycle.object_alive())
-    );
+    assert!(!sim.substrate.entities.is_object_alive(actor));
 }
 
 #[test]
@@ -359,8 +354,10 @@ fn retail_rocketeer_move_reaches_airborne_cell_tag_and_camera_effect_once() {
         }]
     );
     assert_eq!(sim.substrate.entities.get(actor).unwrap().position.rx(), 17);
+    let (actor_entity, actor_status) = sim.substrate.entities.get_with_status(actor).unwrap();
     assert!(crate::sim::movement::air_movement::is_high_flying(
-        sim.substrate.entities.get(actor).unwrap(),
+        actor_entity,
+        actor_status,
         sim.map.resolved_terrain.as_ref(),
         Some((&rules, &sim.interner))
     ));
@@ -377,8 +374,10 @@ fn retail_rocketeer_move_reaches_airborne_cell_tag_and_camera_effect_once() {
 fn stationary_hostile_rocketeer_raises_the_airborne_cell_tag_on_frame_16() {
     let (mut sim, rules, registry, actor) = scene();
     sim.session.set_binary_frame_for_test(16);
+    let (actor_entity, actor_status) = sim.substrate.entities.get_with_status(actor).unwrap();
     assert!(crate::sim::movement::air_movement::is_high_flying(
-        sim.substrate.entities.get(actor).unwrap(),
+        actor_entity,
+        actor_status,
         sim.map.resolved_terrain.as_ref(),
         Some((&rules, &sim.interner)),
     ));

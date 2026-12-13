@@ -120,9 +120,9 @@ fn mind_control_tag_ingress_matches_original_callbacks_and_live_trigger_state() 
         // replay. Native reads ObjectAlive independently of positive HP.
         sim.substrate
             .entities
-            .get_mut(victim)
+            .status_mut_for_test(victim)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(flag("alive"));
         let detonation = mind_control_tag_projectile(
             &mut sim,

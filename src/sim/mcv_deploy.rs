@@ -169,7 +169,7 @@ pub(crate) fn ai_queue_hunt(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return;
     };
     let hunts = deploys_into_build_const(interner, entity, rules)
@@ -179,7 +179,7 @@ pub(crate) fn ai_queue_hunt(
             house.build_const_order().is_empty() && !house.commander_expands_bases(rules)
         })
         && !matches!(
-            entity.mission.current().known(),
+            hot.mission().current().known(),
             Some(MissionType::Hunt | MissionType::Unload)
         );
     if hunts {
@@ -215,7 +215,7 @@ pub(crate) fn hunt_deploys(
     };
     deploys_into(interner, entity, rules).is_some_and(|yard| {
         yard.build_const_eligible()
-            || entity.attack_target.target().is_some()
+            || entities.attack_target_of(id).is_some()
             || owner_is_human(session, houses, entity.owner())
     })
 }
@@ -235,22 +235,22 @@ pub(crate) fn mission_hunt_deploy(
     match sim
         .substrate
         .entities
-        .get(id)
-        .map(|e| e.mission.handler_state())
+        .mission(id)
+        .map(|mission| mission.handler_state())
     {
         Some(0) => {
             if try_to_deploy(sim, id, rules, registry, effects)
                 && sim.deploy_mcv(id, rules, registry, effects)
-                && let Some(entity) = sim.substrate.entities.get_mut(id)
+                && let Some(mission) = sim.substrate.entities.mission_mut(id)
             {
-                entity.mission.set_handler_state(1);
+                mission.set_handler_state(1);
             }
         }
         Some(1) => {
-            if let Some(entity) = sim.substrate.entities.get_mut(id)
+            if let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(id)
                 && !entity.seldom.mcv_deploy_pending.is_pending()
             {
-                entity.mission.set_handler_state(0);
+                mission.set_handler_state(0);
             }
         }
         _ => {}
@@ -502,8 +502,9 @@ pub(crate) fn yield_base_hunts(
         .iter()
         .copied()
         .filter(|&id| {
-            entities.get(id).is_some_and(|entity| {
-                (entity.mission.current() == hunt || entity.mission.queued() == hunt)
+            entities.get_with_hot(id).is_some_and(|(entity, hot)| {
+                let mission = hot.mission();
+                (mission.current() == hunt || mission.queued() == hunt)
                     && deploys_into_build_const(interner, entity, rules)
             })
         })
@@ -588,8 +589,8 @@ pub(crate) fn mission_unload(
     let state = sim
         .substrate
         .entities
-        .get(id)
-        .map(|e| e.mission.handler_state());
+        .mission(id)
+        .map(|mission| mission.handler_state());
     if state == Some(0) {
         // 0x0073DD82..0x0073DD98: OVER_OUT to radio contact 0, then state 1.
         crate::sim::radio::transmit_object_message_to_contact(
@@ -606,10 +607,10 @@ pub(crate) fn mission_unload(
             crate::sim::radio::RadioMessage::Break,
             rules,
         );
-        if let Some(e) = sim.substrate.entities.get_mut(id) {
+        if let Some((e, mission)) = sim.substrate.entities.get_mut_with_mission(id) {
             // `Path[0] = -1`, the empty queue (`0x0073DD8E`).
             e.navigation.path_replay_mut().exhaust();
-            e.mission.set_handler_state(1);
+            mission.set_handler_state(1);
         }
         // Native state 0 falls through to state 1 in this same invocation.
     }
@@ -625,7 +626,11 @@ pub(crate) fn mission_unload(
             if moving {
                 // 0x0073DE20..0x0073DE34: a queued mission other than Unload
                 // commences while the unit still drives.
-                let queued = sim.substrate.entities.get(id).map(|e| e.mission.queued());
+                let queued = sim
+                    .substrate
+                    .entities
+                    .mission(id)
+                    .map(|mission| mission.queued());
                 if queued.is_some_and(|queued| {
                     queued != MissionId::NONE
                         && queued != MissionId::from_known(MissionType::Unload)
@@ -692,9 +697,12 @@ pub(crate) fn finish_initial_attempt(
     id: u64,
     rules: &RuleSet,
 ) {
-    if let Some(e) = entities.get(id).filter(|e| !e.death.is_dying()) {
+    if let Some((e, _)) = entities
+        .get_with_status(id)
+        .filter(|(_, status)| !status.is_dying())
+    {
         if e.seldom.mcv_deploy_pending.is_pending() {
-            entities.get_mut(id).unwrap().mission.set_handler_state(2);
+            entities.mission_mut(id).unwrap().set_handler_state(2);
         } else {
             // VERA: not for a house whose `Production` a Wasm module claimed
             // (RFC 0001 6i): its MCV guards and deploys again by order.
@@ -752,8 +760,8 @@ pub(crate) fn per_cell_process(
     // 0x739EEC..0x739EF8 has no current-mission guard. Stop and Move do not
     // erase pending intent; native Deploy decides whether NavCom allows it.
     if entities
-        .get(id)
-        .is_some_and(|e| !e.death.is_dying() && e.seldom.mcv_deploy_pending.is_pending())
+        .get_with_status(id)
+        .is_some_and(|(e, status)| !status.is_dying() && e.seldom.mcv_deploy_pending.is_pending())
     {
         call_follow_ups.push(CallFollowUp::McvDeploy {
             id,

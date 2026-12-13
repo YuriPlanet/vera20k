@@ -21,8 +21,11 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
             .spawn_object("MTNK", "Americans", start.0, start.1, 0, &rules)
             .unwrap();
         let frame = sim.session.binary_frame();
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.body_facing.snap(0x4000, frame);
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(id)
+            .unwrap()
+            .snap(0x4000, frame);
         let goal = DriveCoord::cell(goal_cell.0, goal_cell.1, 0);
         let request = FootPathRequest::track(
             &sim.substrate.entities,
@@ -33,14 +36,7 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
         )
         .unwrap();
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .lifecycle
-                .cell_marked()
-        );
+        assert!(sim.substrate.entities.status(id).unwrap().cell_marked());
         assert!(
             sim.substrate
                 .occupancy
@@ -60,11 +56,8 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
             rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng
         );
-        let actor = sim.substrate.entities.get(id).unwrap();
-        assert!(
-            actor.lifecycle.cell_marked(),
-            "Mark1 must restore the actor"
-        );
+        let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        assert!(status.cell_marked(), "Mark1 must restore the actor");
         assert!(
             sim.substrate
                 .occupancy

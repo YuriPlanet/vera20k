@@ -17,6 +17,9 @@
 //! - Part of sim/ — depends on sim/pathfinding, sim/locomotor.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+#[path = "zone_map_history.rs"]
+mod history;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -389,49 +392,11 @@ impl ZoneGrid {
         // so an existing dimension assignment cannot leave a stale cache.
         self.width.hash(hasher);
         self.height.hash(hasher);
-        self.navigation_history_hash
-            .get_or_init(|| self.compute_navigation_history_hash())
-            .hash(hasher);
+        self.history_digest().hash(hasher);
     }
 
     fn invalidate_navigation_history(&mut self) {
         self.navigation_history_hash.take();
-    }
-
-    fn compute_navigation_history_hash(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        fn fold_slice<T: Hash>(values: &[T], hasher: &mut impl Hasher) {
-            (values.len() as u64).hash(hasher);
-            for value in values {
-                value.hash(hasher);
-            }
-        }
-
-        let mut hasher = crate::util::state_hasher::StateHasher::new();
-        self.base_topology
-            .native_bridge_source_size
-            .hash(&mut hasher);
-        self.native_bridge_source_size.hash(&mut hasher);
-        fold_slice(&self.bridge_records, &mut hasher);
-        fold_slice(&self.base_topology.movement_classes, &mut hasher);
-        fold_slice(&self.base_topology.levels, &mut hasher);
-        fold_slice(&self.base_topology.zone_ids, &mut hasher);
-        for row in &self.base_topology.raw_zone_ids_by_row {
-            fold_slice(row, &mut hasher);
-        }
-        (self.maps.len() as u64).hash(&mut hasher);
-        for (movement_zone, map) in &self.maps {
-            (movement_zone.matrix_row().expect("concrete movement row") as u32).hash(&mut hasher);
-            map.width.hash(&mut hasher);
-            map.height.hash(&mut hasher);
-            fold_slice(&map.zone_ids, &mut hasher);
-            map.bridge_redirect.is_some().hash(&mut hasher);
-            if let Some(redirect) = &map.bridge_redirect {
-                fold_slice(redirect, &mut hasher);
-            }
-        }
-        self.hierarchy.fold_history_hash(&mut hasher);
-        hasher.finish()
     }
 
     /// Build zone maps from resolved terrain with no playfield bounds and no

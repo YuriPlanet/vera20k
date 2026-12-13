@@ -18,7 +18,7 @@ use crate::sim::house_eva::{self, EVA_LOW_POWER};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::state::MissionTestFixture;
-use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::mission::{MissionCom, MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::power_system::{self, PowerState};
 use crate::sim::production::{self, ProductionCategory};
 use crate::sim::timer::CdTimer;
@@ -46,8 +46,8 @@ fn flag(input: &Value, key: &str, default: bool) -> bool {
     input[key].as_bool().unwrap_or(default)
 }
 
-fn mission(entity: &mut GameEntity, current: i32, queued: i32) {
-    entity.mission.apply_test_fixture(MissionTestFixture {
+fn mission(mission: &mut MissionCom, current: i32, queued: i32) {
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(current),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(queued),
@@ -61,7 +61,7 @@ fn mission(entity: &mut GameEntity, current: i32, queued: i32) {
 
 fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health: i32) {
     let type_ref = sim.interner.intern(kind);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
         id,
         id as u16,
         5,
@@ -75,19 +75,22 @@ fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health
         5,
         false,
     );
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     // The original fixture supplies +41B=1 for the plant, drain and radar
     // providers (house_power_consumers.py:51/59/70).
     entity
         .seldom
         .discovery
         .set_discovered_by_current_house_for_test(true);
-    entity.set_in_playfield(true);
     entity.building_art.set_actually_placed_for_test(true);
-    mission(&mut entity, MissionType::Guard as i32, -1);
-    sim.substrate.entities.insert(entity);
+    mission(hot.mission_mut_for_test(), MissionType::Guard as i32, -1);
+    sim.substrate.entities.insert_with_hot_for_test(entity, hot);
+    {
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status.set_in_playfield_for_test(true);
+    }
     sim.substrate
         .entities
         .finish_building_construction_for_test(id);
@@ -225,8 +228,8 @@ fn assert_power(sim: &Simulation, owner: InternedId, native: &Value, boundary: &
 
 fn assert_joined(sim: &Simulation, rules: &RuleSet, owner: InternedId, native: &Value) {
     let boundary = format!("{}@{}", native["phase"], native["frame"]);
-    let plant = sim.substrate.entities.get(PLANT).unwrap();
-    assert_eq!(plant.health.current(), int(&native["health"]), "{boundary}");
+    let (plant, plant_core) = sim.substrate.entities.get_with_core(PLANT).unwrap();
+    assert_eq!(plant_core.health().current(), int(&native["health"]), "{boundary}");
     assert_eq!(
         plant.building_power_health_sample(),
         Some(int(&native["sampled_health"])),
@@ -325,7 +328,7 @@ fn settled_repair_native_health_sample_factory_cadence_radar_and_later_advice() 
         let product_id = PRODUCER + 1;
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 product_id,
                 0,
                 0,
@@ -533,17 +536,22 @@ fn native_local_radar_projection_uses_represented_provider_predicates_and_house_
                 vec![PLANT, DRAIN, SECOND_RADAR, RADAR, PRODUCER]
             );
         }
-        let provider = sim.substrate.entities.get_mut(RADAR).unwrap();
+        let (_, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(RADAR)
+            .unwrap();
         mission(
-            provider,
+            hot.mission_mut(),
             input["mission"].as_i64().unwrap_or(5) as i32,
             input["queued"].as_i64().unwrap_or(-1) as i32,
         );
-        provider
-            .lifecycle
+        let status = hot.status_mut();
+        status
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(flag(input, "marked", true));
-        provider
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(flag(input, "limbo", false));
         let power = input["power"].as_array();
         let mut state = PowerState::default();

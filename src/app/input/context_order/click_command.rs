@@ -205,8 +205,8 @@ pub(super) fn object_key_action_with(
     modifier: OrderModifier,
     force_move_key: bool,
 ) -> Option<ObjectKeyAction> {
-    let actor = sim.entities().get(actor_id)?;
-    if actor.berserk.is_active() || actor.is_warped_out() {
+    let (actor, status) = sim.entities().get_with_status(actor_id)?;
+    if actor.berserk.is_active() || status.is_warped_out() {
         return None;
     }
     let human = control.can_order(actor.owner());

@@ -307,28 +307,14 @@ pub fn visit_starting_mtnk_concrete_attack(
             }
             if phase == 1 {
                 assert!(
-                    scene
-                        .sim()
-                        .entities()
-                        .get(source)
-                        .unwrap()
-                        .attack_target
-                        .target()
-                        .is_some(),
+                    scene.sim().entities().attack_target_of(source).is_some(),
                     "first damage leaves a live bridge target"
                 );
                 label = Some("damaged");
             } else {
                 assert!(shots > 0, "real AP fire reaches the bridge controller");
                 assert!(
-                    scene
-                        .sim()
-                        .entities()
-                        .get(source)
-                        .unwrap()
-                        .attack_target
-                        .target()
-                        .is_none(),
+                    scene.sim().entities().attack_target_of(source).is_none(),
                     "70D4A0 clears the Cell target synchronously with collapse"
                 );
                 collapsed_at = Some(step);
@@ -336,11 +322,11 @@ pub fn visit_starting_mtnk_concrete_attack(
             }
         }
         if let Some(collapsed_at) = collapsed_at {
-            let actor = scene.sim().entities().get(source).unwrap();
-            assert!(actor.is_alive());
-            assert!(actor.attack_target.target().is_none());
-            guarding |=
-                actor.mission.current().known() == Some(crate::sim::mission::MissionType::Guard);
+            let (_, actor_hot) = scene.sim().entities().get_with_hot(source).unwrap();
+            assert!(actor_hot.is_alive());
+            assert!(actor_hot.attack_target().target().is_none());
+            guarding |= actor_hot.mission().current().known()
+                == Some(crate::sim::mission::MissionType::Guard);
             if step >= collapsed_at + 32 {
                 assert!(guarding, "Attack null-target handling reaches Guard");
                 visit(Some("settled"), &mut scene, Some(&output));
@@ -725,12 +711,7 @@ fn repair_ordinary_bridge(
             )
             .unwrap();
         published |= output.tick.bridge_state_changed;
-        if scene
-            .sim()
-            .entities()
-            .get(engineer)
-            .is_none_or(|e| !e.lifecycle.object_alive())
-        {
+        if !scene.sim().entities().is_object_alive(engineer) {
             consumed = true;
             eprintln!(
                 "BRIDGE_ENGINEER hut{hut_coord:?} consumed frame{}",

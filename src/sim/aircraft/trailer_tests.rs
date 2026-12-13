@@ -100,7 +100,7 @@ fn authored_retail_trailer_keeps_global_cadence_and_outlives_its_aircraft() {
 
     // Final AI-entry pose is outside Size. PDPLANE's constructor supplied
     // mission-only, and its earlier inside visit supplied the playfield latch.
-    assert!(sim.substrate.entities.get(plane).unwrap().in_playfield());
+    assert!(sim.substrate.entities.in_playfield(plane));
     sim.substrate
         .entities
         .get_mut(plane)

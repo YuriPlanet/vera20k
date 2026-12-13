@@ -536,10 +536,9 @@ impl ZoneHierarchy {
                     edge.flag.hash(hasher);
                 }
             }
-            (graph.cell_zone_ids.len() as u64).hash(hasher);
-            for id in &graph.cell_zone_ids {
-                id.hash(hasher);
-            }
+            crate::util::state_hasher::hash_records(&graph.cell_zone_ids, hasher, |id| {
+                id.to_le_bytes()
+            });
             (graph.native_padding_zone_ids.len() as u64).hash(hasher);
             for (index, id) in &graph.native_padding_zone_ids {
                 (*index as u64).hash(hasher);

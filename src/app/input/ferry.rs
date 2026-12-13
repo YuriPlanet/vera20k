@@ -524,7 +524,12 @@ impl FerryState {
             }
             let facts = TransportFacts {
                 cell: (entity.position.rx(), entity.position.ry()),
-                idle: at_rest(entity),
+                idle: at_rest(
+                    entity,
+                    sim.entities()
+                        .mission(entity.stable_id())
+                        .unwrap_or_default(),
+                ),
                 passengers: cargo.map_or(0, PassengerCargo::count),
                 full: cargo.map_or(0, PassengerCargo::total_size) >= object.passengers,
                 boarding,
@@ -638,18 +643,18 @@ impl FerryState {
 
 /// On Guard with no destination and a locomotor at rest: a unit that has
 /// come to a stop.
-fn at_rest(entity: &GameEntity) -> bool {
-    entity.mission.current().known() == Some(MissionType::Guard)
+fn at_rest(entity: &GameEntity, mission: crate::sim::mission::MissionCom) -> bool {
+    mission.current().known() == Some(MissionType::Guard)
         && entity.navigation.nav_com().is_none()
         && crate::sim::movement::motion_query::is_moving(entity) != Some(true)
 }
 
 /// A living unit outside any transport whose mission is Enter.
 fn on_the_way_aboard(sim: &Simulation, id: u64) -> bool {
-    sim.entities().get(id).is_some_and(|entity| {
-        entity.is_alive()
+    sim.entities().get_with_hot(id).is_some_and(|(entity, hot)| {
+        hot.is_alive()
             && !entity.passenger_role().is_inside_transport()
-            && entity.mission.current().known() == Some(MissionType::Enter)
+            && hot.mission().current().known() == Some(MissionType::Enter)
     })
 }
 
@@ -662,9 +667,9 @@ fn ferry_transport<'a>(
     id: u64,
     owner: InternedId,
 ) -> Option<(&'a GameEntity, &'a ObjectType)> {
-    let entity = sim.entities().get(id)?;
-    if !entity.is_alive()
-        || entity.death.is_dying()
+    let (entity, core) = sim.entities().get_with_core(id)?;
+    if !core.is_alive()
+        || core.status().is_dying()
         || !control.can_order_from(entity.owner(), owner)
         || !matches!(
             entity.category(),
@@ -816,16 +821,16 @@ fn board_orders(
                 let CellObjectMember::Entity(id) = member else {
                     continue;
                 };
-                let Some(entity) = sim.entities().get(id) else {
+                let Some((entity, hot)) = sim.entities().get_with_hot(id) else {
                     continue;
                 };
                 let category = entity.category();
                 if !control.can_order_from(entity.owner(), owner)
-                    || !entity.is_alive()
-                    || entity.death.is_dying()
+                    || !hot.is_alive()
+                    || hot.status().is_dying()
                     || !matches!(category, EntityCategory::Infantry | EntityCategory::Unit)
                     || entity.passenger_role().is_inside_transport()
-                    || !at_rest(entity)
+                    || !at_rest(entity, hot.mission())
                     || ferrying.contains(&id)
                     || boarders.iter().any(|boarder| boarder.unit == id)
                     || waiting.iter().any(|&(_, seen, _)| seen == id)

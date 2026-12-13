@@ -248,7 +248,8 @@ impl TerrainCells {
 
     /// Write the recalc's copy back if it changed; an unchanged cell marks
     /// no chunk for the presentation copy to take.
-    pub(super) fn end_shadow(&mut self) {
+    pub(super) fn end_shadow(&mut self) -> bool {
+        let mut published = false;
         if let Some((index, cell)) = self.shadow.take() {
             let stored = &self.cells[index];
             let unchanged = recalc_fields_eq(&cell, stored);
@@ -260,12 +261,18 @@ impl TerrainCells {
             if !unchanged {
                 let hot_entry = HotTerrainCell::of(&cell);
                 self.cells[index] = cell;
+                published = true;
                 if let Some(dst) = self.hot.get_mut(index) {
                     *dst = hot_entry;
                 }
             }
         }
         self.hot_fast_valid = !self.hot_all_dirty && self.hot_dirty_indices.is_empty();
+        published
+    }
+
+    pub(super) fn is_shadowed(&self, index: usize) -> bool {
+        self.shadow.as_ref().is_some_and(|(slot, _)| *slot == index)
     }
 
     /// Bring `mirror`, the presentation copy, up to these cells.

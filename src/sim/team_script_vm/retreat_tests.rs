@@ -127,9 +127,9 @@ fn retail_guard_retreat(ramp: bool) {
             "survivors must fall back to their unarmed base: ({x},{y})"
         );
         for member in &state.members {
-            let entity = sim.entities().get(member.id).unwrap();
+            let (entity, entity_hot) = sim.entities().get_with_hot(member.id).unwrap();
             assert_eq!(
-                entity.mission.effective(),
+                entity_hot.mission().effective(),
                 MissionId::from_known(MissionType::Move)
             );
             assert_eq!(
@@ -339,14 +339,17 @@ fn retreat_building_selection_matches_original_controls() {
                     &rules,
                 )
                 .unwrap();
-            let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
+            let (entity, status) = sim
+                .entities_mut_for_test()
+                .get_mut_with_status_for_test(id)
+                .unwrap();
             entity.position.put_location(DriveCoord {
                 x: coords[0],
                 y: coords[1],
                 z: coords[2],
             });
             if building["limbo"] == true {
-                entity.lifecycle.set_in_limbo_for_test(true);
+                status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
             }
             let actual = team_target_coord(
                 sim.entities(),

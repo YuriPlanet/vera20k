@@ -48,7 +48,7 @@ fn retail_attack_acknowledgement_spends_the_original_singleton_main_draw() {
     let type_ref = sim.interner.intern("MTNK");
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -344,7 +344,7 @@ fn scene_for_rules(
     let id = 1;
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             id,
             0,
             0,
@@ -714,7 +714,7 @@ fn attack_voice_matches_native_target_slots_rng_and_queue_admission() {
             };
             sim.substrate
                 .entities
-                .insert(GameEntity::new_at_frame_zero_for_test(
+                .insert_pair(GameEntity::new_at_frame_zero_for_test(
                     2,
                     4,
                     0,
@@ -904,7 +904,7 @@ fn attack_voice_selects_for_the_committed_target_without_retargeting_the_actor()
         let kind = sim.interner.intern(type_name);
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 id as u16,
                 0,
@@ -952,7 +952,7 @@ fn attack_voice_selects_for_the_committed_target_without_retargeting_the_actor()
         );
         assert_eq!(request, Some(expected), "committed target {target:?}");
         assert_eq!(
-            sim.entities().get(actor).unwrap().attack_target.target(),
+            sim.entities().attack_target(actor).unwrap().target(),
             Some(TargetKind::Entity(2))
         );
         assert_eq!(
@@ -1049,7 +1049,7 @@ fn phobos_voice_pickup_replaces_the_carryall_move_line() {
     let unit_type = sim.interner.intern("MTNK");
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             1,
             5,
             5,
@@ -1065,7 +1065,7 @@ fn phobos_voice_pickup_replaces_the_carryall_move_line() {
         ));
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             3,
             4,
             5,
@@ -1081,7 +1081,7 @@ fn phobos_voice_pickup_replaces_the_carryall_move_line() {
         ));
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             2,
             6,
             5,

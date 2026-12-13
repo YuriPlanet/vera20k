@@ -66,7 +66,7 @@ fn hit(world: &mut Simulation, rules: &RuleSet, building: u64, amount: i32) {
 }
 
 fn cross_yellow(world: &mut Simulation, rules: &RuleSet, building: u64) {
-    let strength = world.entities().get(building).unwrap().health.current();
+    let strength = world.entities().health(building).unwrap().current();
     hit(world, rules, building, strength - strength / 2 + 1);
 }
 
@@ -119,7 +119,7 @@ fn sparky_hit_uses_the_foundation_floor_and_does_not_repeat_without_a_crossing()
     hit(&mut world, &rules, building, 1);
     assert_eq!(fire_ids(&world, &rules), fires);
     assert_eq!(world.scenario_rng.logical_state(), rng);
-    let health = world.entities().get(building).unwrap().health.current();
+    let health = world.entities().health(building).unwrap().current();
     hit(&mut world, &rules, building, health - 1);
     assert!(
         fire_ids(&world, &rules).len() > fires.len(),

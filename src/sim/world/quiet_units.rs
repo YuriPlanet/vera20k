@@ -86,7 +86,13 @@ pub(super) fn quiet_candidate(
         rules,
         bombs.has_bomb(id),
     )
-    .then(|| crate::sim::movement::motion_query::ground_process_rests(entity, frame))
+    .then(|| {
+        crate::sim::movement::motion_query::ground_process_rests(
+            entity,
+            entities.body_facing_at(slot),
+            frame,
+        )
+    })
 }
 
 /// Whether `entity` (a Unit of type `object`) cannot become quiet until a
@@ -99,21 +105,24 @@ pub(super) fn quiet_candidate(
 /// time-dependent fields or other external stores such as `bombs`.
 pub(super) fn quiet_impossible(
     entity: &GameEntity,
+    core: crate::sim::entity_store::HotCore,
     object: &ObjectType,
     rules: &RuleSet,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
 ) -> bool {
+    let status = core.status();
+    let health = core.health();
     object.is_gattling
         || object.turret_spins
         || object.idle_rate != 0
         || object.deploy_to_land
-        || entity.attack_target.target().is_some()
+        || core.attack_target().target().is_some()
         || entity.navigation.nav_com().is_some()
-        || entity.health.current() != object.strength
-        || !entity.lifecycle.object_alive()
-        || entity.lifecycle.in_limbo()
-        || entity.death.is_dying()
+        || health.current() != object.strength
+        || !status.is_object_alive()
+        || status.in_limbo()
+        || status.is_dying()
         || entity.active_tube().is_some()
         || slave_managers.get(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
@@ -124,7 +133,7 @@ pub(super) fn quiet_impossible(
         || miners
             .get(entity.stable_id())
             .is_some_and(|miner| miner.harvesting())
-        || extension_ai_acts(entity, object, rules)
+        || extension_ai_acts(entity, health, object, rules)
 }
 
 /// Debug builds: a quiet unit still rests as [`rests`] asks.
@@ -188,9 +197,11 @@ pub(crate) fn rests(
     rules: &RuleSet,
     bombed: bool,
 ) -> bool {
+    let ai = entities.ai_columns();
     let ares = rules.ares();
+    let health = ai.health(slot);
     entity.category() == EntityCategory::Unit
-        && !extension_ai_acts(entity, object, rules)
+        && !extension_ai_acts(entity, health, object, rules)
         // The fire visit (`UnitClass::AI @ 0x007365E1`, `0x007365E8`): no
         // Gattling stage to wind down and no spinning turret.
         && !object.is_gattling
@@ -200,23 +211,31 @@ pub(crate) fn rests(
         && object.idle_rate == 0
         && !object.deploy_to_land
         // The fire visit again: no target and no NavCom.
-        && entity.attack_target.target().is_none()
+        && ai.attack_target(slot).target().is_none()
         && entity.navigation.nav_com().is_none()
         // Both self-heal steps leave an object at its type's Strength.
-        && entity.health.current() == object.strength
+        && health.current() == object.strength
         // The body counter again: the unit does not walk, so the move sound
         // sees no change, and it holds no move sound to count down.
-        && !crate::sim::movement::motion_query::is_moving_now(entity, speed, frame)
-        && !entities.move_sound_at(slot).is_active()
-        && entity.lifecycle.object_alive()
-        && !entity.lifecycle.in_limbo()
-        && !entity.death.is_dying()
-        // The prologue also advances an erase head when the tank can act.
-        && !entity.needs_warp_ai()
+        && !crate::sim::movement::motion_query::is_moving_now(
+            entity,
+            ai.body_facing(slot),
+            speed,
+            frame,
+        )
+        && !ai.move_sound(slot).is_active()
+        && {
+            let status = ai.status(slot);
+            status.is_object_alive()
+                && !status.in_limbo()
+                && !status.is_dying()
+                // The prologue also advances an erase head when the tank can act.
+                && !entity.needs_warp_ai(status)
+        }
         // The tube tests (`UnitClass::AI @ 0x007360C0`) and the death count
         // (`0x0073635B`).
         && entity.active_tube().is_none()
-        && !entities.unit_death_counter_at(slot).running()
+        && !ai.unit_death_counter(slot).running()
         // Both drain steps.
         && entity.drain.is_idle()
         // The tint step: no curtain, or a spent one at stage 0.
@@ -245,7 +264,7 @@ pub(crate) fn rests(
         && entity.cloak().is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, ares)
         // The common stage clock.
-        && entities.stage_at(slot).rests()
+        && ai.stage(slot).rests()
         // FootClass::AI's idle-entry latch clear.
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         // FootClass::AI's pending entry and the eater's ParasiteClass AI.
@@ -258,7 +277,8 @@ pub(crate) fn rests(
         // The fire visit's Facing slot has nothing to do.
         && super::unit_post::facing_rests(
             entity,
-            entities.turret_rotation_latch_at(slot),
+            ai.body_facing(slot),
+            ai.turret_rotation_latch(slot),
             object.turret_rot,
             frame,
             rules.ra2(),

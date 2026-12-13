@@ -49,9 +49,7 @@ fn step(sim: &mut Simulation, rules: &RuleSet) -> SimFrameOutput {
 }
 
 fn health(sim: &Simulation, id: u64) -> i32 {
-    sim.entities()
-        .get(id)
-        .map_or(0, |unit| unit.health.current())
+    sim.entities().health(id).map_or(0, Health::current)
 }
 
 #[test]
@@ -92,7 +90,7 @@ fn a_neutral_map_guard_draws_return_fire_on_guard_and_attack_move() {
             .unwrap()
             .stable_id();
         set_mission(
-            sim.substrate.entities.get_mut(guard).unwrap(),
+            sim.substrate.entities.mission_mut_for_test(guard).unwrap(),
             MissionType::Sleep,
             MissionId::NONE,
         );
@@ -195,9 +193,10 @@ fn infantry_returns_fire_on_a_slave_freed_to_neutral() {
     );
     let slave = sim
         .entities()
-        .values()
-        .find(|unit| unit.seldom.slave.owner() == Some(miner) && !unit.lifecycle.in_limbo())
+        .values_with_status()
+        .find(|(unit, status)| unit.seldom.slave.owner() == Some(miner) && !status.in_limbo())
         .expect("a slave outside its miner")
+        .0
         .stable_id();
     // Superweapon damage carries a house but has no attacking unit for the slave to join.
     let blast = EntityDamageEvent::direct_receiver(
@@ -488,9 +487,8 @@ fn mobile_slave_miner_returns_fire_on_neutral_slave_without_stopping_move() {
     // weapon range at the destination.
     sim.substrate
         .entities
-        .get_mut(slave)
+        .health_mut_for_test(slave)
         .unwrap()
-        .health
         .set_for_test(1000);
     let move_order = Command::Move {
         entity_id: smin,
@@ -515,7 +513,7 @@ fn mobile_slave_miner_returns_fire_on_neutral_slave_without_stopping_move() {
         if !nav_preserved_on_hit && health(&sim, smin) < smin_start {
             let entity = sim.entities().get(smin).unwrap();
             assert_eq!(
-                entity.mission.current().known(),
+                sim.entities().mission(smin).unwrap().current().known(),
                 Some(MissionType::Move),
                 "SMIN must stay on Move mission when returning fire"
             );
@@ -550,7 +548,7 @@ fn mobile_slave_miner_returns_fire_on_neutral_slave_without_stopping_move() {
         let smin_entity = sim.entities().get(smin).unwrap();
         if (smin_entity.position.rx(), smin_entity.position.ry()) == (24, 16) {
             arrived = true;
-            if smin_entity.attack_target.target().is_none() {
+            if sim.entities().attack_target_of(smin).is_none() {
                 dropped_out_of_range_target = true;
                 break;
             }
@@ -598,7 +596,7 @@ fn slave_miner_returns_fire_on_no_harvester_auto_attack_slave_and_ignores_out_of
         step(&mut sim, &rules);
     }
     assert_eq!(
-        sim.entities().get(yarefn).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(yarefn),
         None,
         "No Harvester Auto-Attack must still spare peaceful enemy SLAV from passive scans"
     );
@@ -651,7 +649,7 @@ fn slave_miner_returns_fire_on_no_harvester_auto_attack_slave_and_ignores_out_of
         "neutral sniper must land a hit from out of SMIN range"
     );
     assert_eq!(
-        far_sim.entities().get(smin).unwrap().attack_target.target(),
+        far_sim.entities().attack_target_of(smin),
         None,
         "SMIN must not lock onto an out-of-range attacker"
     );
@@ -687,7 +685,7 @@ fn slave_miner_return_fire_skips_packing_refinery_and_unloading_miner() {
         &crate::sim::mission::authority::LiveReadyInputProvider { rules: &rules },
     );
     assert_eq!(
-        sim.entities().get(yarefn).unwrap().mission.queued().known(),
+        sim.entities().mission(yarefn).unwrap().queued().known(),
         Some(MissionType::Selling),
         "test setup must leave Selling queued (not yet commenced)"
     );

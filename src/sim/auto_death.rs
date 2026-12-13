@@ -188,21 +188,20 @@ impl Simulation {
             // membership byte, which `ObjectClass::Conceal`
             // (`sim::world::lifecycle`) clears, and the visit itself may kill
             // the object.
-            let visitable = self.substrate.entities.get(id).is_some_and(|entity| {
-                entity.lifecycle.object_alive() && !entity.seldom.in_logic_vector.is_member()
-            });
+            let visitable = self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(entity, status)| {
+                    status.is_object_alive() && !entity.seldom.in_logic_vector.is_member()
+                });
             if visitable {
                 self.check_auto_death(id, rules);
                 self.apply_call_follow_ups(rules, effects);
             }
         }
         let mut survivors = pending;
-        survivors.retain(|id| {
-            self.substrate
-                .entities
-                .get(*id)
-                .is_some_and(|entity| entity.lifecycle.object_alive())
-        });
+        survivors.retain(|id| self.substrate.entities.is_object_alive(*id));
         self.auto_death_objects.finish_sweep(survivors);
     }
 }
@@ -296,7 +295,7 @@ fn auto_death_verdict(
         money_min,
         should_be_dead,
     ) = {
-        let entity = entities.get(id)?;
+        let (entity, status) = entities.get_with_status(id)?;
         let object = interner.object_type(entity.type_ref(), rules)?;
         let settings = object.phobos_auto_death();
         (
@@ -304,7 +303,7 @@ fn auto_death_verdict(
             settings
                 .allow_limboed
                 .unwrap_or(rules.combat_damage.auto_death_allow_limboed),
-            entity.lifecycle.in_limbo(),
+            status.in_limbo(),
             settings.after_delay,
             settings.on_ammo_depletion,
             settings.player_power_state,
@@ -504,14 +503,15 @@ fn vanish_self(
     rules: &RuleSet,
     id: u64,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return true;
     };
     let owner = entity.owner();
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return true;
     };
-    let coords = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let coords =
+        crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
     let structure_with_bunker = entity.category()
         == crate::map::entities::EntityCategory::Structure
         && entity.bunker.occupant().is_some();
@@ -572,9 +572,8 @@ fn sell_self(
                 .is_some_and(|object| rules.has_buildup(&object.id))
     });
     if sellable {
-        let selling = substrate.entities.get(id).is_some_and(|entity| {
-            entity.mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
-        });
+        let selling = substrate.entities.current_mission(id)
+            == Some(crate::sim::mission::MissionType::Selling);
         if !selling {
             crate::sim::production::begin_selling(
                 substrate,

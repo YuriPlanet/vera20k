@@ -265,13 +265,13 @@ fn retail_builds_step_at_the_native_frames() {
         spawn_structure(&mut sim, &rules, 5, "Americans", "GAPOWR", 30, 10);
         // Full-strength buildings, so the plants give their retail 200 each.
         for id in 1..=5 {
-            let entity = sim.substrate.entities.get_mut(id).expect("structure");
+            let (entity, health) = sim.substrate.entities.get_mut_with_health(id).expect("structure");
             let strength = sim
                 .interner
                 .object_type(entity.type_ref(), &rules)
                 .expect("retail building")
                 .strength;
-            entity.health.set_for_test(strength);
+            health.set_for_test(strength);
         }
         let type_id = sim.interner.intern(unit);
 
@@ -325,12 +325,12 @@ fn retail_builds_step_at_the_native_frames() {
                     object, held,
                     "{unit}: completion preserves the held identity"
                 );
-                let entity = sim
+                let (entity, entity_status) = sim
                     .substrate
                     .entities
-                    .get(held.unwrap())
+                    .get_with_status(held.unwrap())
                     .expect("held head");
-                assert!(entity.lifecycle.in_limbo() && !entity.seldom.in_logic_vector.is_member());
+                assert!(entity_status.in_limbo() && !entity.seldom.in_logic_vector.is_member());
                 break;
             }
         }

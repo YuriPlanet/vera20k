@@ -198,13 +198,7 @@ fn assert_collapsed_bridge_restores(
         "restored navigation must use the collapsed deck"
     );
     assert!(
-        restored
-            .entities()
-            .get(attacker)
-            .unwrap()
-            .attack_target
-            .target()
-            .is_none(),
+        restored.entities().attack_target_of(attacker).is_none(),
         "save/load must not reacquire the released Cell target"
     );
     assert_eq!(
@@ -559,10 +553,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             || scenario
                 .sim()
                 .entities()
-                .get(attacker)
-                .unwrap()
-                .attack_target
-                .target()
+                .attack_target_of(attacker)
                 .is_none()
         {
             issued = true;
@@ -737,10 +728,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
                 scenario
                     .sim()
                     .entities()
-                    .get(attacker)
-                    .unwrap()
-                    .attack_target
-                    .target()
+                    .attack_target_of(attacker)
                     .is_none(),
                 "successful bridge destruction must detach the force-fire Cell target"
             );

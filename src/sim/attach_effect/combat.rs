@@ -246,11 +246,12 @@ pub(crate) fn apply_unkillable_clamp(
     if !rules.phobos() {
         return false;
     }
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, target_core)) = entities.get_with_core(target_id) else {
         return false;
     };
+    let target_health = target_core.health().current();
     // With the Wasm module `Unkillable` modifiers composed on.
-    if !target.effect_unkillable() || target.health.current() <= 0 || input == 0 {
+    if !target.effect_unkillable() || target_health <= 0 || input == 0 {
         return false;
     }
     let Some(warhead) = interner.warhead_type(event.warhead_ref, rules) else {
@@ -283,13 +284,13 @@ pub(crate) fn apply_unkillable_clamp(
         session.no_damage(),
         rules.combat_damage.max_damage,
     );
-    if total < target.health.current() {
+    if total < target_health {
         return false;
     }
-    let target = entities
-        .get_mut(target_id)
-        .expect("the gated target still exists");
-    target.health.set(1);
+    entities
+        .health_mut(target_id)
+        .expect("the gated target still exists")
+        .set(1);
     entities
         .estimated_health_mut(target_id)
         .expect("the gated target still exists")
@@ -521,8 +522,8 @@ pub(super) fn attach_effect_weapon_detonation(
     let weapon = rules.weapon(&shot.weapon)?;
     let warhead_name = weapon.warhead.as_deref()?;
     let impact = {
-        let target = entities.get(target_id)?;
-        crate::sim::movement::ground_pose::object_get_coords(target, terrain)
+        let (target, status) = entities.get_with_status(target_id)?;
+        crate::sim::movement::ground_pose::object_get_coords(target, status.on_bridge(), terrain)
     };
     let warhead_ref = interner.intern(warhead_name);
     let weapon_ref = interner.intern(&weapon.id);
@@ -565,8 +566,8 @@ fn attach_effect_warhead_detonation(
 )> {
     let warhead = rules.warhead(warhead_name)?;
     let impact = {
-        let target = entities.get(target_id)?;
-        crate::sim::movement::ground_pose::object_get_coords(target, terrain)
+        let (target, status) = entities.get_with_status(target_id)?;
+        crate::sim::movement::ground_pose::object_get_coords(target, status.on_bridge(), terrain)
     };
     let warhead_ref = interner.intern(warhead_name);
     Some((

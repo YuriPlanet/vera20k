@@ -28,10 +28,11 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 /// structure still blocks until the lifecycle owner unmarks it.
 fn marked_structure_movement_cells<'a>(
     entity: &'a GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     interner: &StringInterner,
     rules: &'a RuleSet,
 ) -> impl Iterator<Item = (u16, u16)> + 'a {
-    let marked = entity.category() == EntityCategory::Structure && entity.lifecycle.cell_marked();
+    let marked = entity.category() == EntityCategory::Structure && status.cell_marked();
     marked
         .then(|| {
             let object_type = interner.object_type(entity.type_ref(), rules);
@@ -59,8 +60,10 @@ pub(super) fn structure_movement_cells<'a>(
     terrain: &'a ResolvedTerrainGrid,
 ) -> impl Iterator<Item = (u16, u16)> + 'a {
     entities
-        .values_of_category(EntityCategory::Structure)
-        .flat_map(move |entity| marked_structure_movement_cells(entity, interner, rules))
+        .values_of_category_with_status(EntityCategory::Structure)
+        .flat_map(move |(entity, status)| {
+            marked_structure_movement_cells(entity, status, interner, rules)
+        })
         .filter_map(move |coord| terrain.allocated_cell_coord(coord))
 }
 

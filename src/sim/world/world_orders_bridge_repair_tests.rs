@@ -121,7 +121,7 @@ fn spawn_seal(sim: &mut Simulation, rx: u16, ry: u16) -> u64 {
         5,
         false,
     );
-    sim.substrate.entities.insert(e);
+    sim.substrate.entities.insert_pair(e);
     assert!(matches!(sim.reveal(id), RevealOutcome::Revealed { .. }));
     id
 }
@@ -145,7 +145,7 @@ fn spawn_cabhut(sim: &mut Simulation, rx: u16, ry: u16) -> u64 {
         5,
         false,
     );
-    sim.substrate.entities.insert(e);
+    sim.substrate.entities.insert_pair(e);
     assert!(matches!(sim.reveal(id), RevealOutcome::Revealed { .. }));
     id
 }
@@ -316,9 +316,8 @@ fn ordinary_friendly_repair_uses_capture_event_without_hut_exception() {
         // ordinary building flags/HP and action/event admission are compared.
         sim.substrate
             .entities
-            .get_mut(target)
+            .health_mut_for_test(target)
             .unwrap()
-            .health
             .set_for_test(
                 row["arrivals"][0]["before"]["building"]["actual_hp"]
                     .as_i64()
@@ -353,14 +352,14 @@ fn ordinary_friendly_repair_uses_capture_event_without_hut_exception() {
             .is_ok(),
             "target_owner={target_owner}"
         );
-        let actor = sim.substrate.entities.get(engineer).unwrap();
+        let (actor, actor_hot) = sim.substrate.entities.get_with_hot(engineer).unwrap();
         assert_eq!(
             actor.navigation.nav_com(),
             Some(NavTargetRef::object(target)),
             "target_owner={target_owner}"
         );
         assert_eq!(
-            i64::from(actor.mission.queued().raw()),
+            i64::from(actor_hot.mission().queued().raw()),
             row["commands"][0]["delivered_mission"].as_i64().unwrap(),
             "native event requests Capture"
         );
@@ -422,7 +421,7 @@ fn c4_on_cabhut_without_a_collapsible_bridge_changes_nothing() {
         let (mut sim, rules) = build_sim();
         let cabhut = spawn_cabhut(&mut sim, 9, 10);
         let seal = spawn_seal(&mut sim, 10, 10);
-        let cabhut_max_hp = sim.substrate.entities.get(cabhut).unwrap().health.current();
+        let cabhut_max_hp = sim.substrate.entities.health(cabhut).unwrap().current();
         seed(&mut sim);
         let anchor_state = fallback_anchor_state(&sim);
         plant_c4(&mut sim, &rules, cabhut, seal);
@@ -431,9 +430,9 @@ fn c4_on_cabhut_without_a_collapsible_bridge_changes_nothing() {
 
         assert!(!bridge_state_changed_seen, "{case}: no bridge-state change");
         assert_eq!(fallback_anchor_state(&sim), anchor_state, "{case}");
-        let hut = sim.substrate.entities.get(cabhut).unwrap();
-        assert_eq!(hut.health.current(), cabhut_max_hp, "{case}");
-        assert!(!hut.death.is_dying(), "{case}");
+        let (hut, hut_core) = sim.substrate.entities.get_with_core(cabhut).unwrap();
+        assert_eq!(hut_core.health().current(), cabhut_max_hp, "{case}");
+        assert!(!hut_core.status().is_dying(), "{case}");
         assert!(
             hut.building.pending_c4_detonation.pending().is_none(),
             "{case}"
@@ -458,7 +457,7 @@ fn c4_on_cabhut_collapses_concrete_and_wooden_strips_even_when_invulnerable() {
         let seal = sim
             .spawn_object_at_height("GHOST", "Americans", 16, 15, 0, 0, &rules)
             .expect("SEAL must be constructed with a Walk locomotor in the adjacent cell");
-        let hut_hp = sim.substrate.entities.get(cabhut).unwrap().health.current();
+        let hut_hp = sim.substrate.entities.health(cabhut).unwrap().current();
         plant_c4(&mut sim, &rules, cabhut, seal);
         if invulnerable {
             sim.substrate
@@ -478,9 +477,9 @@ fn c4_on_cabhut_collapses_concrete_and_wooden_strips_even_when_invulnerable() {
         for _ in 0..=rules.c4_delay_frames() {
             changed |= step_with_overlay_registry(&mut sim, &rules, &registry).bridge_state_changed;
         }
-        let hut = sim.substrate.entities.get(cabhut).unwrap();
-        assert_eq!(hut.health.current(), hut_hp, "overlay {overlay:#x}");
-        assert!(!hut.death.is_dying(), "overlay {overlay:#x}");
+        let (hut, hut_core) = sim.substrate.entities.get_with_core(cabhut).unwrap();
+        assert_eq!(hut_core.health().current(), hut_hp, "overlay {overlay:#x}");
+        assert!(!hut_core.status().is_dying(), "overlay {overlay:#x}");
         assert!(
             hut.building.pending_c4_detonation.pending().is_none(),
             "overlay {overlay:#x}"

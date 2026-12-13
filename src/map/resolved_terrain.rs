@@ -921,11 +921,9 @@ pub struct ResolvedTerrainGrid {
     /// scenario construction. Synthetic constructors own a fresh detached
     /// handle; derived clones share it.
     shared_cell_dummy: SharedCellDummy,
-    /// Bumped on every `cell_mut` access. Many internal writers index `cells`
-    /// directly and do not bump it; the one production writer of
-    /// `terrain_object_occupation` (the movement blocker plane's only terrain
-    /// input) goes through `cell_mut`. A bump without a change only costs a
-    /// rebuild.
+    /// Bumped by direct cell edits and once for a recalc that publishes
+    /// a changed cell. The terrain-object occupation writer uses this
+    /// channel. Other direct indexing requires tracking `cells_writes` too.
     mutation_epoch: u64,
     /// Transient memo of cells whose `recalculate_track_cell` is already clean
     /// for the current map/overlay/structure/navigation stamp.
@@ -1698,21 +1696,21 @@ impl ResolvedTerrainGrid {
         self.cells.all()
     }
 
-    /// Mutable cell access that moves `mutation_epoch`, private to this
-    /// module: no other module writes a cell. The terrain-object
-    /// occupation writer (`set_terrain_object_occupation`) goes through here,
-    /// and that occupation flag is the only terrain field the movement
-    /// blocker-plane cache (`MovementPassCache`) reads, so the epoch is a
-    /// sound key for that cache; other internal writers index `cells`
-    /// directly and do not move it (see the field note), which stays fine
-    /// only while the plane reads no other terrain field. The bump has to
-    /// run in game builds as well as tests: a tree destroyed mid-match must
-    /// invalidate the plane in the shipped binary. An earlier revision bumped
-    /// only a `cfg(test)` body, which the suite could not detect.
+    /// Direct writers can change terrain-object occupation, so the movement
+    /// cache must see them even in game builds. A recalc edits a private
+    /// copy and publishes its own change notification at the end.
     fn cell_mut(&mut self, rx: u16, ry: u16) -> Option<&mut ResolvedTerrainCell> {
         let idx = self.index(rx, ry)?;
-        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        if !self.cells.is_shadowed(idx) {
+            self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        }
         self.cells.get_mut(idx)
+    }
+
+    fn finish_cell_recalc(&mut self) {
+        if self.cells.end_shadow() {
+            self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+        }
     }
 
     /// [`Self::cell_mut`] for fixtures outside this module. A fixture may
@@ -1950,6 +1948,27 @@ impl ResolvedTerrainCell {
 #[cfg(all(test, tests_map))]
 mod mutation_epoch_tests {
     use super::*;
+
+    #[test]
+    fn only_a_published_recalc_invalidates_movement_reads() {
+        let mut grid =
+            ResolvedTerrainGrid::from_cells(1, 1, vec![ResolvedTerrainCell::clear_for_test(0, 0)]);
+        let before = (grid.mutation_epoch(), grid.cells_writes());
+        let level = grid.cells()[0].level;
+        grid.cells.begin_shadow(0);
+        grid.cell_mut(0, 0).unwrap().level = level.wrapping_add(1);
+        grid.cell_mut(0, 0).unwrap().level = level;
+        grid.finish_cell_recalc();
+        assert_eq!((grid.mutation_epoch(), grid.cells_writes()), before);
+
+        grid.cells.begin_shadow(0);
+        grid.cell_mut(0, 0).unwrap().level = level.wrapping_add(1);
+        grid.cell_mut(0, 0).unwrap().level = level.wrapping_add(2);
+        grid.finish_cell_recalc();
+        assert_eq!(grid.mutation_epoch(), before.0 + 1);
+        assert_eq!(grid.cells_writes(), before.1 + 1);
+        assert_eq!(grid.hot_cell(0).level, level.wrapping_add(2));
+    }
 
     /// The production terrain-object writer must move the epoch the movement
     /// blocker-plane cache keys on. `set_terrain_object_occupation` is compiled

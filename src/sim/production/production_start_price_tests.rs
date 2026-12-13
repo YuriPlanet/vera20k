@@ -146,8 +146,9 @@ fn create_distinct_plants(runtime: &mut SimRuntime, owner: InternedId) {
         .iter_sorted()
         .filter_map(|(id, entity)| {
             (entity.owner() == owner && sim.resolve(entity.type_ref()) == "NAINDP").then(|| {
-                assert!(entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo());
-                assert!(entity.lifecycle.cell_marked());
+                let status = sim.entities().status(id).unwrap();
+                assert!(status.is_object_alive() && !status.in_limbo());
+                assert!(status.cell_marked());
                 id
             })
         })

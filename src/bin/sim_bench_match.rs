@@ -848,8 +848,8 @@ impl MatchScenario {
         runtime
             .simulation
             .entities()
-            .get(id)
-            .is_some_and(|entity| entity.is_alive() && !entity.in_limbo())
+            .get_with_hot(id)
+            .is_some_and(|(_, hot)| hot.is_alive() && !hot.status().in_limbo())
     }
 
     /// The `nth` living house on `house`'s fronts, counting round them.
@@ -1013,7 +1013,7 @@ impl MatchScenario {
                 let entities = runtime.simulation.entities();
                 self.houses[index]
                     .aircraft
-                    .retain(|&plane| entities.get(plane).is_some_and(|plane| plane.is_alive()));
+                    .retain(|&plane| entities.is_alive(plane));
                 let planes = self.houses[index].aircraft.iter().copied();
                 Self::attack(&mut orders, runtime, id, at, planes, building);
             }
@@ -1086,20 +1086,20 @@ impl MatchScenario {
                 };
                 let fresh: Vec<(u64, bool)> = sim
                     .entities()
-                    .values()
-                    .filter(|entity| {
+                    .iter_with_hot()
+                    .filter(|(_, entity, hot)| {
                         entity.owner() == id
-                            && entity.is_alive()
-                            && !entity.in_limbo()
+                            && hot.is_alive()
+                            && !hot.status().in_limbo()
                             && entity.category() != EntityCategory::Structure
                             && sim.miner_of(entity).is_none()
                             && Some(entity.type_ref()) != slave
                             && !house.known.contains(&entity.stable_id())
                             && selectable(entity.type_ref())
                     })
-                    .map(|entity| {
+                    .map(|(sid, entity, _)| {
                         (
-                            entity.stable_id(),
+                            sid,
                             entity.category() == EntityCategory::Aircraft,
                         )
                     })
@@ -1153,8 +1153,8 @@ impl MatchScenario {
         let sim = &runtime.simulation;
         let ids: BTreeSet<InternedId> = self.houses.iter().map(|house| house.id).collect();
         let mut counts = [0usize; 4];
-        for entity in sim.entities().values() {
-            if entity.is_alive() && !entity.in_limbo() && ids.contains(&entity.owner()) {
+        for (_, entity, hot) in sim.entities().iter_with_hot() {
+            if hot.is_alive() && !hot.status().in_limbo() && ids.contains(&entity.owner()) {
                 counts[match entity.category() {
                     EntityCategory::Infantry => 0,
                     EntityCategory::Unit => 1,

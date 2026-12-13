@@ -56,15 +56,9 @@ impl SimTeamCoordinateMove for Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let vm = self.team_script_vm_mut().vm_mut();
-        let Some(team) = vm.teams.get_mut(&team_id) else {
+        let Some(team) = vm.teams.focused_team(team_id, true) else {
             return;
         };
-        if team.members.is_empty() {
-            return;
-        }
-        if team.focus.is_none() {
-            team.focus = team.mission_target;
-        }
         let Some(focus) = team.focus else {
             return;
         };
@@ -100,22 +94,29 @@ impl SimTeamCoordinateMove for Simulation {
                 let Some(team) = vm.teams.get(&team_id) else {
                     break 'walk;
                 };
-                let Some(mut entity) = self.entities().get(member) else {
+                let Some((mut entity, mut core, mut mission)) =
+                    self.entities().get_with_core_and_mission(member)
+                else {
                     continue;
                 };
                 let mut initiated = team.member_initiated(position, member);
                 let mut stray = base_stray;
-                if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
+                if member_awaits_join_up(
+                    core.status(),
+                    core.health(),
+                    initiated,
+                    self.object_placement_scope_active(),
+                ) {
                     let sent = self.team_member_join_up(team_id, position, member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     cached_focus = None;
                     if sent {
                         finished = false;
                     }
-                    let Some(joining) = self.entities().get(member) else {
+                    let Some(joined) = self.entities().get_with_core_and_mission(member) else {
                         continue;
                     };
-                    entity = joining;
+                    (entity, core, mission) = joined;
                     initiated = team_member_initiated(
                         self.team_script_vm().vm(),
                         team_id,
@@ -125,15 +126,18 @@ impl SimTeamCoordinateMove for Simulation {
                     base_stray = team_stray(self.team_script_vm().vm(), team_id, rules);
                     stray = base_stray;
                 }
+                let status = core.status();
                 let unload = MissionType::Unload as i32;
-                let unloading = entity.mission.effective().raw() == unload
-                    || entity.mission.queued().raw() == unload;
+                let unloading = mission.effective().raw() == unload
+                    || mission.queued().raw() == unload;
                 if unloading {
                     finished = false;
                 }
                 if unloading
                     || !member_is_live_joined(
                         entity,
+                        status,
+                        core.health(),
                         initiated,
                         self.object_placement_scope_active(),
                     )
@@ -143,6 +147,7 @@ impl SimTeamCoordinateMove for Simulation {
                 let terrain = self.resolved_terrain();
                 if crate::sim::movement::air_movement::is_high_flying(
                     entity,
+                    status,
                     terrain,
                     Some((rules, self.interner())),
                 ) {
@@ -156,7 +161,7 @@ impl SimTeamCoordinateMove for Simulation {
                     });
                     match endpoint {
                         Some((to, foundation)) => {
-                            let from = object_get_coords(entity, terrain);
+                            let from = object_get_coords(entity, status.on_bridge(), terrain);
                             crate::util::native_x87::object_distance(
                                 [from.x, from.y, from.z],
                                 [to.x, to.y, to.z],
@@ -177,7 +182,11 @@ impl SimTeamCoordinateMove for Simulation {
                 };
                 let mut near = distance <= stray;
                 if near
-                    && crate::sim::movement::air_movement::current_fly_height(entity, terrain) < 0
+                    && crate::sim::movement::air_movement::current_fly_height(
+                        entity,
+                        status.on_bridge(),
+                        terrain,
+                    ) < 0
                     && next_action != 3
                 {
                     near = false;
@@ -191,7 +200,8 @@ impl SimTeamCoordinateMove for Simulation {
                         },
                         |terrain| {
                             let cells = NativeCellQuery::canonical(terrain);
-                            let coord = object_get_coords(entity, Some(terrain));
+                            let coord =
+                                object_get_coords(entity, status.on_bridge(), Some(terrain));
                             let current = cells.lookup_world(coord.x, coord.y);
                             focus.target_kind().cell_identity(terrain) == Some(current)
                         },
@@ -201,7 +211,7 @@ impl SimTeamCoordinateMove for Simulation {
                     }
                 }
                 if near {
-                    if entity.mission.effective() == MissionId::from_known(MissionType::Move) {
+                    if mission.effective() == MissionId::from_known(MissionType::Move) {
                         let still_moving = entity.navigation.nav_com().is_some_and(|nav| {
                             team_member_distance(
                                 self.entities(),
@@ -214,7 +224,7 @@ impl SimTeamCoordinateMove for Simulation {
                                 || crate::sim::movement::motion_query::is_moving(entity)
                                     == Some(true)
                         });
-                        if !still_moving && entity.attack_target.target().is_none() {
+                        if !still_moving && core.attack_target().target().is_none() {
                             self.team_member_set_destination(member, None, rules);
                             self.apply_call_follow_ups(rules, frame_effects);
                             crate::sim::world::enter_idle_mode(
@@ -232,7 +242,7 @@ impl SimTeamCoordinateMove for Simulation {
                         }
                     }
                 } else {
-                    if aggressive && entity.attack_target.target().is_some() {
+                    if aggressive && core.attack_target().target().is_some() {
                         if !entity.tesla_charger_active() {
                             continue;
                         }
@@ -241,12 +251,15 @@ impl SimTeamCoordinateMove for Simulation {
                         self.team_member_clear_target(member, rules);
                         self.apply_call_follow_ups(rules, frame_effects);
                         cached_focus = None;
-                        let Some(recalled) = self.entities().get(member) else {
+                        let Some((recalled, _, new_mission)) =
+                            self.entities().get_with_core_and_mission(member)
+                        else {
                             continue;
                         };
                         entity = recalled;
+                        mission = new_mission;
                     }
-                    if entity.mission.effective() != MissionId::from_known(MissionType::Move) {
+                    if mission.effective() != MissionId::from_known(MissionType::Move) {
                         self.team_member_queue_mission(member, MissionType::Move, rules);
                         self.team_member_commence(member, rules);
                         cached_focus = None;
@@ -340,9 +353,9 @@ impl SimTeamCoordinateMove for Simulation {
                     }
                 }
             }
-            if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
-                && found
+            if found
                 && finished
+                && let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
                 && team.formed
             {
                 team.advance_pending = true;

@@ -34,7 +34,11 @@ pub(crate) fn landing_base(
         .passenger_role()
         .cargo()
         .is_some_and(|cargo| cargo.count() != 0);
-    if !loaded && entity.mission.effective() == MissionId::from_known(MissionType::Enter) {
+    if !loaded
+        && entities
+            .mission(entity.stable_id())
+            .is_some_and(|mission| mission.effective() == MissionId::from_known(MissionType::Enter))
+    {
         //65AD40 reads raw slot0, not the first live contact. A hole must not
         // promote another dock to this special ground-level landing case.
         let docking_at_ground = entity
@@ -122,7 +126,7 @@ pub(crate) fn landing_direction(
         .and_then(|id| entities.get(id));
     let stock = || -> u16 {
         if let Some(contact) = contact {
-            return dir8(contact.body_facing.current(frame)).wrapping_shl(13);
+            return dir8(entities.body_facing_current(contact.stable_id(), frame).expect("live contact")).wrapping_shl(13);
         }
         if entity
             .passenger_role()
@@ -160,7 +164,7 @@ pub(crate) fn landing_direction(
         // `DirType` is the high byte of the 16-bit facing, not stock's
         // three-bit octant.
         if contact.category() != EntityCategory::Structure && !airport_bound {
-            return contact.body_facing.current(frame) & 0xFF00;
+            return entities.body_facing_current(contact.stable_id(), frame).expect("live contact") & 0xFF00;
         }
     }
 
@@ -172,7 +176,7 @@ pub(crate) fn landing_direction(
         // AirportBound=false and LandingDir < 0: land on the current heading.
         // `GetDir()` quantizes PrimaryFacing to its direction byte; the raw
         // 16-bit word can carry lower bits, so mask it like the DirType cast.
-        return entity.body_facing.current(frame) & 0xFF00;
+        return entities.body_facing_current(entity.stable_id(), frame).expect("live aircraft") & 0xFF00;
     }
 
     // Phobos `GetLandingDir` has two defaults. A field landing (no dock or
@@ -217,7 +221,6 @@ mod tests {
             EntityCategory::Aircraft,
         );
         plane.set_type_ref_for_test(plane_ref);
-        plane.body_facing = FacingClass::new(body_facing, 4);
         plane.seldom.radio_contacts.set_capacity(1);
         let mut pad = GameEntity::test_default_of_category(
             2,
@@ -230,6 +233,7 @@ mod tests {
         pad.set_type_ref_for_test(pad_ref);
         pad.seldom.radio_contacts.set_capacity(2);
         sim.substrate.entities.insert(plane);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(body_facing, 4);
         sim.substrate.entities.insert(pad);
         sim
     }

@@ -112,20 +112,23 @@ impl Simulation {
         stable_id: u64,
     ) {
         let Some((owner, type_index, packed_cell, is_base_defense, in_limbo)) =
-            substrate.entities.get(stable_id).and_then(|entity| {
-                (entity.category() == EntityCategory::Structure
-                    && entity.seldom.type_facts.base_plan_type_index() >= 0)
-                    .then_some((
-                        entity.owner(),
-                        entity.seldom.type_facts.base_plan_type_index(),
-                        crate::sim::base_plan::pack_base_plan_cell(
-                            i32::from(entity.position.rx()),
-                            i32::from(entity.position.ry()),
-                        ),
-                        entity.seldom.type_facts.base_plan_is_defense(),
-                        entity.lifecycle.in_limbo,
-                    ))
-            })
+            substrate
+                .entities
+                .get_with_status(stable_id)
+                .and_then(|(entity, status)| {
+                    (entity.category() == EntityCategory::Structure
+                        && entity.seldom.type_facts.base_plan_type_index() >= 0)
+                        .then_some((
+                            entity.owner(),
+                            entity.seldom.type_facts.base_plan_type_index(),
+                            crate::sim::base_plan::pack_base_plan_cell(
+                                i32::from(entity.position.rx()),
+                                i32::from(entity.position.ry()),
+                            ),
+                            entity.seldom.type_facts.base_plan_is_defense(),
+                            status.in_limbo(),
+                        ))
+                })
         else {
             return;
         };
@@ -482,7 +485,7 @@ fn finish_building_put(
             LifecycleTestEvent::RawOccupationListLinked,
         );
         if layer == crate::sim::movement::locomotor::MovementLayer::Ground
-            && hidden_profile.is_some_and(|profile| {
+            && let Some(affected) = hidden_profile.and_then(|profile| {
                 hidden_occupation.enter_building(
                     current_cell,
                     &foundation,
@@ -492,9 +495,7 @@ fn finish_building_put(
                 )
             })
         {
-            // A sleeping object reads its cell's hidden state only in a
-            // turn (`world::idle_sleep`).
-            entities.wake_all();
+            entities.wake_hidden_cells(&affected);
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut *lifecycle_test_events,
@@ -577,8 +578,8 @@ fn finish_building_put(
         }
     }
     entities
-        .get(stable_id)
-        .is_some_and(|entity| entity.lifecycle.cell_marked)
+        .status(stable_id)
+        .is_some_and(|status| status.cell_marked())
 }
 
 /// Outcome of [`begin_mark_entity_put`].
@@ -620,16 +621,16 @@ fn begin_building_put(
     terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
 ) -> Option<BuildingPut> {
-    let entity = entities.get_mut(stable_id)?;
-    if entity.lifecycle.cell_marked {
+    let (entity, status) = entities.get_mut_with_status(stable_id)?;
+    if status.cell_marked() {
         return None;
     }
-    entity.lifecycle.cell_marked = true;
+    status.lifecycle_mut().cell_marked = true;
     let foundation = entity.seldom.type_facts.foundation().to_owned();
     let (width, height) = foundation.dimensions();
     Some(BuildingPut {
         cells: entity_occupancy_cells(entity),
-        layer: cell_list_layer_for_entity(entity, terrain),
+        layer: cell_list_layer_for_entity(entity, *status, terrain),
         insertion: CellListInsertion::from_category(entity.category()),
         hidden_profile: entity.seldom.type_facts.building_hidden_occupancy(),
         current_cell: (entity.position.rx(), entity.position.ry()),
@@ -814,17 +815,17 @@ fn base_reservation_writer(
     terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
 ) -> Option<(InternedId, CellRect)> {
-    let entity = entities.get(stable_id)?;
+    let (entity, status) = entities.get_with_status(stable_id)?;
     let spacing = entity.seldom.type_facts.base_reservation_spacing()?;
     // Ares IsBaseNormal (10011810, hooks 0x00440C08 Unlimbo and
     // 0x00456370 the neighbour repair): a delivered building marked
     // NoBaseNormal reserves no base space.
     (entity.category() == EntityCategory::Structure
         && entity.unit_delivery_provides_base_space()
-        && entity.lifecycle.object_alive
-        && !entity.lifecycle.in_limbo
-        && entity.lifecycle.cell_marked
-        && cell_list_layer_for_entity(entity, terrain)
+        && status.is_object_alive()
+        && !status.in_limbo()
+        && status.cell_marked()
+        && cell_list_layer_for_entity(entity, status, terrain)
             == Some(crate::sim::movement::locomotor::MovementLayer::Ground))
     .then(|| {
         (
@@ -849,7 +850,7 @@ pub(super) fn clear_building_base_reservation_and_repair(
     stable_id: u64,
     mut context: UninitContext<'_>,
 ) -> bool {
-    let Some(entity) = substrate.entities.get(stable_id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(stable_id) else {
         return false;
     };
     let Some(spacing) = entity.seldom.type_facts.base_reservation_spacing() else {
@@ -859,9 +860,12 @@ pub(super) fn clear_building_base_reservation_and_repair(
     // skips the clear.
     if entity.category() != EntityCategory::Structure
         || !entity.unit_delivery_provides_base_space()
-        || !entity.lifecycle.cell_marked
-        || cell_list_layer_for_entity(entity, context.terrain().or(resolved_terrain.as_ref()))
-            != Some(crate::sim::movement::locomotor::MovementLayer::Ground)
+        || !status.cell_marked()
+        || cell_list_layer_for_entity(
+            entity,
+            status,
+            context.terrain().or(resolved_terrain.as_ref()),
+        ) != Some(crate::sim::movement::locomotor::MovementLayer::Ground)
     {
         return false;
     }
@@ -981,7 +985,7 @@ pub(crate) fn unmark_entity_remove(
     stable_id: u64,
     context: UninitContext<'_>,
 ) -> bool {
-    let Some(entity) = substrate.entities.get_mut(stable_id) else {
+    let Some((entity, status)) = substrate.entities.get_mut_with_status(stable_id) else {
         return false;
     };
     if entity.category() != EntityCategory::Structure {
@@ -1000,12 +1004,16 @@ pub(crate) fn unmark_entity_remove(
             context.registry(),
         );
     }
-    if !entity.lifecycle.cell_marked {
+    if !status.cell_marked() {
         return false;
     }
-    entity.lifecycle.cell_marked = false;
+    status.lifecycle_mut().cell_marked = false;
     let cells = entity_occupancy_cells(entity);
-    let layer = cell_list_layer_for_entity(entity, context.terrain().or(resolved_terrain.as_ref()));
+    let layer = cell_list_layer_for_entity(
+        entity,
+        *status,
+        context.terrain().or(resolved_terrain.as_ref()),
+    );
     let foundation = entity.seldom.type_facts.foundation().to_owned();
     let hidden_profile = entity.seldom.type_facts.building_hidden_occupancy();
     let current_cell = (entity.position.rx(), entity.position.ry());
@@ -1021,7 +1029,7 @@ pub(crate) fn unmark_entity_remove(
             LifecycleTestEvent::RawOccupationListUnlinked,
         );
         if layer == crate::sim::movement::locomotor::MovementLayer::Ground
-            && hidden_profile.is_some_and(|profile| {
+            && let Some(affected) = hidden_profile.and_then(|profile| {
                 substrate.hidden_occupation.exit_building(
                     current_cell,
                     &foundation,
@@ -1031,7 +1039,7 @@ pub(crate) fn unmark_entity_remove(
                 )
             })
         {
-            substrate.entities.wake_all();
+            substrate.entities.wake_hidden_cells(&affected);
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut *lifecycle_test_events,
@@ -1133,15 +1141,16 @@ pub(crate) fn drop_as_bomb(
 ) {
     let rules = context.rules;
     use crate::sim::movement::locomotor::MovementLayer;
-    let Some(entity) = substrate.entities.get(stable_id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(stable_id) else {
         return;
     };
     let cells = entity_occupancy_cells(entity);
     let sub_cell = entity.sub_cell();
     let insertion = CellListInsertion::from_category(entity.category());
-    let old_layer = cell_list_layer_for_entity(entity, resolved_terrain.as_ref());
+    let old_layer = cell_list_layer_for_entity(entity, status, resolved_terrain.as_ref());
     let world_z = crate::sim::movement::ground_pose::object_world_z_leptons(
         entity,
+        status.on_bridge(),
         resolved_terrain.as_ref(),
     );
     substrate
@@ -1181,11 +1190,11 @@ pub(crate) fn drop_as_bomb(
         }
     }
     substrate.display.remove(stable_id);
-    let entity = substrate
+    let (entity, status) = substrate
         .entities
-        .get_mut(stable_id)
+        .get_mut_with_status(stable_id)
         .expect("member remains represented");
-    entity.on_bridge.store(false);
+    status.on_bridge_mut().store(false);
     entity.position.put_z(world_z);
     Simulation::submit_entity_display(
         interner,
@@ -1271,8 +1280,8 @@ impl Simulation {
     /// (`0x005F5854`), so this clears InLimbo first.
     #[cfg(any(test, feature = "test-support"))]
     pub fn add_entity_occupancy(&mut self, stable_id: u64) {
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.lifecycle.in_limbo = false;
+        if let Some(status) = self.substrate.entities.status_mut(stable_id) {
+            status.lifecycle_mut().in_limbo = false;
         }
         let _ = self.mark_entity_put(stable_id, UninitContext::default());
     }

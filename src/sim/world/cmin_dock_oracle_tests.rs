@@ -191,7 +191,12 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
     }
     let nav = input.get("nav").filter(|n| !n.is_null()).map(cell);
     let terrain = s.sim.map.resolved_terrain.clone();
-    let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
+    let (entity, status) = s
+        .sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(s.miner)
+        .unwrap();
     if input["loco"] == "drive_piggy" {
         assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(entity, frame));
         if input["moving"] == true {
@@ -233,9 +238,10 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
             .set_paralysis_for_test(crate::sim::timer::CdTimer::started(frame as i32, 30));
     }
     if input["warp_out"] == true {
-        entity.set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-            s.other,
-        ));
+        entity.set_temporal_for_test(
+            status,
+            crate::sim::temporal::TemporalState::warped_by_for_test(s.other),
+        );
     }
     if input["latch_27c"] == true {
         // Techno+0x27C, which only the Chronosphere's warp writes in VERA:
@@ -284,7 +290,7 @@ fn kind_name(kind: LocomotorKind) -> &'static str {
 
 /// The CMIN state every row compares (`state` is the oracle's final state).
 fn compare_cmin(s: &Scene, state: &Value, context: &str, mission_body_executed: bool) {
-    let entity = s.sim.substrate.entities.get(s.miner).unwrap();
+    let (entity, entity_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
     let nav = match entity.navigation.nav_com() {
         Some(NavTargetRef::Cell { rx, ry }) => serde_json::json!([rx, ry]),
         None => Value::Null,
@@ -344,12 +350,12 @@ fn compare_cmin(s: &Scene, state: &Value, context: &str, mission_body_executed: 
     }
     if mission_body_executed {
         assert_eq!(
-            entity.mission.current().raw() as i64,
+            entity_hot.mission().current().raw() as i64,
             state["mission"].as_i64().unwrap(),
             "{context}: mission"
         );
         assert_eq!(
-            entity.mission.queued().raw() as i64,
+            entity_hot.mission().queued().raw() as i64,
             state["queued"].as_i64().unwrap(),
             "{context}: queued mission"
         );
@@ -374,7 +380,13 @@ fn compare_cmin(s: &Scene, state: &Value, context: &str, mission_body_executed: 
         location,
         "{context}: location"
     );
-    let desired = entity.body_facing.destination();
+    let desired = s
+        .sim
+        .substrate
+        .entities
+        .body_facing(s.miner)
+        .unwrap()
+        .destination();
     assert_eq!(
         u64::from(desired),
         state["facing"]["desired"].as_u64().unwrap(),
@@ -595,10 +607,12 @@ fn teleport_warp_matches_the_original_process() {
             .unwrap()
         );
         {
-            let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
             // Armed by a direct Move_To, as the oracle does; the mission waits.
-            entity
-                .mission
+            s.sim
+                .substrate
+                .entities
+                .mission_mut_for_test(s.miner)
+                .unwrap()
                 .write_dispatch_epilogue(frame as i32, 100_000);
         }
         let origin = {
@@ -682,13 +696,13 @@ fn teleport_warp_matches_the_original_process() {
                     && event[2].as_u64() == Some(1)
             });
             compare_cmin(&s, state, &context, mission_body_executed);
-            let entity = s.sim.substrate.entities.get(s.miner).unwrap();
+            let (entity, entity_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
             if !mission_body_executed {
                 // Rust integration, not a native golden: the legacy native
                 // callback is a recorded no-effect seam, while production
                 // executes the existing Unit idle owner after TimerCheck.
                 assert_eq!(
-                    entity.mission.current(),
+                    entity_hot.mission().current(),
                     crate::sim::mission::MissionId::from_known(
                         crate::sim::mission::MissionType::Guard,
                     ),

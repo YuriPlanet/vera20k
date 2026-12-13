@@ -370,9 +370,9 @@ fn retail_soviet_siege_chopper_team_holds_then_attacks_undeployed() {
     // the moving byte set (State 1 passes through State 2 at lift-off);
     // the team recruits the choppers on its first frames.
     let holding = |sim: &Simulation, id: u64| {
-        sim.entities().get(id).is_some_and(|entity| {
+        sim.entities().get_with_hot(id).is_some_and(|(entity, hot)| {
             let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-            entity.mission.current().known() == Some(MissionType::Move)
+            hot.mission().current().known() == Some(MissionType::Move)
                 && entity.navigation.nav_com().is_some()
                 && entity
                     .locomotor
@@ -431,16 +431,20 @@ fn retail_soviet_siege_chopper_team_holds_then_attacks_undeployed() {
     // The phase of each chopper's jumpjet, its height, whether it is
     // deployed and its mission.
     let state = |sim: &Simulation, id: u64| {
-        let entity = sim.entities().get(id).expect("the chopper lives");
+        let (entity, hot) = sim.entities().get_with_hot(id).expect("the chopper lives");
         (
             entity
                 .locomotor
                 .as_ref()
                 .and_then(|locomotor| locomotor.jumpjet_runtime())
                 .map(|jumpjet| jumpjet.phase()),
-            crate::sim::movement::air_movement::current_fly_height(entity, sim.resolved_terrain()),
+            crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                hot.status().on_bridge(),
+                sim.resolved_terrain(),
+            ),
             entity.is_deployed(),
-            entity.mission.current().known(),
+            hot.mission().current().known(),
         )
     };
     let (mut on_9, mut past, mut attacking) = (None, None, None);
@@ -542,15 +546,15 @@ fn retail_computer_rhino_runs_at_the_gi_that_shoots_it() {
             target_id: rhino,
         },
     ));
-    let full = sim.entities().get(rhino).unwrap().health.current();
+    let full = sim.entities().health(rhino).unwrap().current();
     let move_mission = MissionId::from_known(MissionType::Move);
     let (mut hit, mut charged, mut moved, mut died) = (None, None, None, None);
     let (mut gi_cell, mut crushed) = (None, false);
     for frame in 1..=600u32 {
         let output = tick_with_due_commands(&mut scenario);
         let sim = scenario.sim();
-        let entity = sim.entities().get(rhino).expect("the Rhino lives");
-        if hit.is_none() && entity.health.current() < full {
+        let (entity, hot) = sim.entities().get_with_hot(rhino).expect("the Rhino lives");
+        if hit.is_none() && hot.health().current() < full {
             assert!(
                 sim.team_script_vm().team_for_member(rhino).is_none(),
                 "the Rhino joined a team before the hit"
@@ -559,7 +563,7 @@ fn retail_computer_rhino_runs_at_the_gi_that_shoots_it() {
         }
         if charged.is_none()
             && entity.navigation.nav_com() == Some(NavTargetRef::object(gi))
-            && (entity.mission.queued() == move_mission || entity.mission.current() == move_mission)
+            && (hot.mission().queued() == move_mission || hot.mission().current() == move_mission)
         {
             charged = Some(frame);
         }
@@ -571,10 +575,10 @@ fn retail_computer_rhino_runs_at_the_gi_that_shoots_it() {
         }
         match sim
             .entities()
-            .get(gi)
-            .filter(|gi| !gi.death.is_dying() && gi.health.current() > 0)
+            .get_with_core(gi)
+            .filter(|(_, core)| !core.status().is_dying() && core.health().current() > 0)
         {
-            Some(gi) => gi_cell = Some((gi.position.rx(), gi.position.ry())),
+            Some((gi, _)) => gi_cell = Some((gi.position.rx(), gi.position.ry())),
             None => {
                 died = Some(frame);
                 // The per-cell crush plays the victim's `CrushSound=` at

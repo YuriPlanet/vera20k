@@ -152,10 +152,10 @@ fn infantry_fire_frame_rules_with(patch: &str) -> RuleSet {
 fn align_attackers_to_targets(store: &mut EntityStore) {
     for id in store.keys_sorted() {
         let desired = {
-            let Some(entity) = store.get(id) else {
+            let Some((slot, entity)) = store.get_in_hot_slot(id) else {
                 continue;
             };
-            let Some(attack) = entity.attack_target.target() else {
+            let Some(attack) = store.attack_target_at(slot).target() else {
                 continue;
             };
             // Author this phase fixture's guaranteed Techno/Cell aim through
@@ -181,8 +181,8 @@ fn align_attackers_to_targets(store: &mut EntityStore) {
                 sub_y,
             )
         };
-        if let Some(entity) = store.get_mut(id) {
-            entity.body_facing.snap(desired & 0xFF00, 0);
+        if let Some((entity, body_facing)) = store.get_mut_with_body_facing(id) {
+            body_facing.snap(desired & 0xFF00, 0);
             if let Some(ref mut barrel) = entity.barrel_facing {
                 barrel.snap(desired, 0);
             }
@@ -190,11 +190,69 @@ fn align_attackers_to_targets(store: &mut EntityStore) {
     }
 }
 
-fn make_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> GameEntity {
-    let mut e = GameEntity::test_default(id, type_ref, "Test", rx, ry);
-    e.health = Health::new(hp);
-    e.lifecycle.set_in_limbo_for_test(false);
-    e
+/// Test-only pair of a [`GameEntity`] and its [`HotRow`] so fixtures can
+/// configure both cold entity fields (via [`std::ops::DerefMut`]) and hot SoA
+/// columns (`health`, `mission`) before calling [`insert_live`] or [`insert_marked`].
+pub(super) struct TestEntity {
+    pub(super) entity: GameEntity,
+    pub(super) hot: crate::sim::entity_store::HotRow,
+}
+
+impl TestEntity {
+    pub(super) fn into_pair(self) -> (GameEntity, crate::sim::entity_store::HotRow) {
+        (self.entity, self.hot)
+    }
+}
+
+impl std::ops::Deref for TestEntity {
+    type Target = GameEntity;
+
+    fn deref(&self) -> &GameEntity {
+        &self.entity
+    }
+}
+
+impl std::ops::DerefMut for TestEntity {
+    fn deref_mut(&mut self) -> &mut GameEntity {
+        &mut self.entity
+    }
+}
+
+impl From<GameEntity> for TestEntity {
+    fn from(entity: GameEntity) -> Self {
+        Self {
+            entity,
+            hot: crate::sim::entity_store::HotRow::constructed(0, 100),
+        }
+    }
+}
+
+fn insert_live(store: &mut EntityStore, entity: impl Into<TestEntity>) -> u64 {
+    let pair = entity.into();
+    let id = store.insert_pair((pair.entity, pair.hot));
+    store
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    id
+}
+
+fn insert_marked(store: &mut EntityStore, entity: impl Into<TestEntity>) -> u64 {
+    let id = insert_live(store, entity);
+    store
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
+    id
+}
+
+fn make_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> TestEntity {
+    TestEntity {
+        entity: GameEntity::test_default(id, type_ref, "Test", rx, ry),
+        hot: crate::sim::entity_store::HotRow::constructed(0, hp),
+    }
 }
 
 fn make_entity_owned(
@@ -204,15 +262,15 @@ fn make_entity_owned(
     ry: u16,
     hp: i32,
     owner: &str,
-) -> GameEntity {
-    let mut e = GameEntity::test_default(id, type_ref, owner, rx, ry);
-    e.health = Health::new(hp);
-    e.lifecycle.set_in_limbo_for_test(false);
-    e
+) -> TestEntity {
+    TestEntity {
+        entity: GameEntity::test_default(id, type_ref, owner, rx, ry),
+        hot: crate::sim::entity_store::HotRow::constructed(0, hp),
+    }
 }
 
 /// [`make_entity`] carrying `owner` and `type_ref` from the test's own
-/// interner, marked into the cell lists.
+/// interner, to be inserted via [`insert_marked`].
 fn marked_entity(
     id: u64,
     type_name: &str,
@@ -221,11 +279,10 @@ fn marked_entity(
     hp: i32,
     owner: InternedId,
     type_ref: InternedId,
-) -> GameEntity {
+) -> TestEntity {
     let mut entity = make_entity(id, type_name, rx, ry, hp);
     entity.set_owner_for_test(owner);
     entity.set_type_ref_for_test(type_ref);
-    entity.lifecycle.set_cell_marked_for_test(true);
     entity
 }
 
@@ -392,10 +449,14 @@ fn commit_hits(
     );
 }
 
-/// Put `entity` on `current` with `suspended` behind it; its queue, handler
+/// Put `mission` on `current` with `suspended` behind it; its queue, handler
 /// state and dispatch timer at rest.
-fn set_mission(entity: &mut GameEntity, current: MissionType, suspended: MissionId) {
-    entity.mission.apply_test_fixture(MissionTestFixture {
+fn set_mission(
+    mission: &mut crate::sim::mission::MissionCom,
+    current: MissionType,
+    suspended: MissionId,
+) {
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(current),
         suspended,
         queued: MissionId::NONE,
@@ -422,7 +483,7 @@ fn register_computer_houses(houses: &mut crate::sim::houses::Houses, owners: &[I
     }
 }
 
-fn make_infantry_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> GameEntity {
+fn make_infantry_entity(id: u64, type_ref: &str, rx: u16, ry: u16, hp: i32) -> TestEntity {
     let mut e = make_entity(id, type_ref, rx, ry, hp);
     e.set_category_for_test(EntityCategory::Infantry);
     e.mission_leaf =
@@ -439,12 +500,11 @@ fn make_structure_entity(
     rx: u16,
     ry: u16,
     current: i32,
-    max: i32,
-) -> GameEntity {
-    let mut entity = make_entity(id, type_ref, rx, ry, max);
+    _max: i32,
+) -> TestEntity {
+    let mut entity = make_entity(id, type_ref, rx, ry, current);
     entity.set_category_for_test(EntityCategory::Structure);
     entity.set_is_voxel_for_test(false);
-    entity.health = Health::new(current);
     entity
 }
 
@@ -582,17 +642,20 @@ fn npatch_building_hit_landing_exactly_on_yellow_plays_the_damage_cue() {
     };
     let hit = |damage: i32| -> (Vec<SimSoundEvent>, i32) {
         let mut entities = EntityStore::new();
-        let mut attacker = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
-        attacker.lifecycle.set_in_limbo_for_test(false);
-        attacker.set_in_playfield(true);
-        entities.insert(attacker);
+        let attacker = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+        insert_live(&mut entities, attacker);
+        entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .set_in_playfield_for_test(true);
         let mut victim = GameEntity::test_default(2, "GAPOWR", "Soviet", 4, 7);
         victim.set_category_for_test(EntityCategory::Structure);
-        victim.health = Health::new(100);
         victim.position.put_location(coordinate);
-        victim.lifecycle.set_in_limbo_for_test(false);
-        victim.set_in_playfield(true);
-        entities.insert(victim);
+        insert_live(&mut entities, victim);
+        entities
+            .status_mut_for_test(2)
+            .unwrap()
+            .set_in_playfield_for_test(true);
 
         let mut interner = test_interner();
         let allies = interner.intern("Americans");
@@ -638,7 +701,7 @@ fn npatch_building_hit_landing_exactly_on_yellow_plays_the_damage_cue() {
             &mut hooks,
             &mut sound_sink,
         );
-        let hp = entities.get(2).map_or(0, |victim| victim.health.current());
+        let hp = entities.health(2).map_or(0, Health::current);
         (collected, hp)
     };
 

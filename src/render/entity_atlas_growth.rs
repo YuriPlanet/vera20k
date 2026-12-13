@@ -283,10 +283,12 @@ impl EntityAtlasGrowth {
     /// atlas as it was, such as an abandoned SHP refresh, is not published;
     /// the sim tick's next refresh retries it, so a waiting publish never
     /// restarts it for ever.
-    pub fn publish(
+    /// Obtain the queue only at upload. Looking it up can block on the
+    /// previous picture's submission, even when no growth was requested.
+    pub fn publish<'q>(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: impl FnOnce() -> &'q wgpu::Queue,
         batch: &BatchRenderer,
         sprite_atlas: &mut Option<SpriteAtlas>,
         wait: bool,
@@ -294,7 +296,7 @@ impl EntityAtlasGrowth {
         let published = self.published;
         if let Some((growth, output)) = finished(&mut self.sprite, wait)
             && growth.publish("Sprite", output, |upload, output| {
-                upload.finish(device, queue, batch, output, sprite_atlas)
+                upload.finish(device, queue(), batch, output, sprite_atlas)
             })
         {
             self.published += 1;

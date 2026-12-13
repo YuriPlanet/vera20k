@@ -104,7 +104,7 @@ pub fn publish_entity_atlas_growth(
         let gpu = &renderer.gpu;
         if !presentation.atlases_mut().publish_growth(
             gpu.device(),
-            gpu.queue(),
+            || gpu.queue(),
             &renderer.batch_renderer,
             wait,
         ) {

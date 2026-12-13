@@ -74,35 +74,33 @@ fn shielded_dolphin_rules(general_extra: &str) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&text)).expect("shielded dolphin fixture")
 }
 
-fn live(mut entity: GameEntity) -> GameEntity {
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.set_in_playfield(true);
-    entity
+fn insert_live(store: &mut EntityStore, entity: GameEntity) {
+    let id = store.insert(entity);
+    let status = store.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.set_in_playfield_for_test(true);
 }
 
 /// Entity 1 is the attacker (`attacker_type`), entity 2 a fully cloaked DLPH
 /// one cell east. Both belong to `attacker_owner` / `Soviet` respectively.
 fn store(attacker_type: &str, attacker_owner: &str) -> EntityStore {
     let mut store = EntityStore::new();
-    store.insert(live(GameEntity::test_default(
-        1,
-        attacker_type,
-        attacker_owner,
-        10,
-        10,
-    )));
-    let mut victim = live(GameEntity::test_default(2, "DLPH", "Soviet", 11, 10));
+    insert_live(
+        &mut store,
+        GameEntity::test_default(1, attacker_type, attacker_owner, 10, 10),
+    );
+    let mut victim = GameEntity::test_default(2, "DLPH", "Soviet", 11, 10);
     let mut cloak = CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
     victim.install_cloak(Some(Box::new(cloak)));
-    store.insert(victim);
+    insert_live(&mut store, victim);
     store
 }
 
 fn store_with_shield(attacker_type: &str, attacker_owner: &str) -> EntityStore {
     let mut store = store(attacker_type, attacker_owner);
-    let victim = store.get_mut(2).expect("victim");
-    victim.health.set_for_test(600);
+    let (victim, victim_health) = store.get_mut_with_health(2).expect("victim");
+    victim_health.set_for_test(600);
     victim.seldom.shield = Some(Box::new(ShieldState::new(
         "TestShield".to_owned(),
         100,
@@ -183,11 +181,13 @@ fn hit_records(
         &mut sound_sink,
     );
 
-    let victim = entities.get(2).expect("victim survives the fixture");
+    let (victim, victim_core) = entities
+        .get_with_core(2)
+        .expect("victim survives the fixture");
     Landed {
         cloak_state: victim.cloak().map_or(-1, |cloak| cloak.state()),
         sounds: collected,
-        victim_hp: victim.health.current(),
+        victim_hp: victim_core.health().current(),
     }
 }
 
@@ -208,9 +208,8 @@ fn a_hit_on_an_already_dead_cloaked_dolphin_never_reaches_the_uncloak() {
     let rules = dolphin_rules();
     let mut entities = store("DEST", "Americans");
     entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .expect("victim present")
-        .health
         .set_for_test(0);
     let landed = hit(&mut entities, &rules, "SonicWH", &HouseAllianceMap::new());
 
@@ -234,9 +233,8 @@ fn phobos_decloak_damaged_targets_no_keeps_a_surviving_cloaked_victim_hidden() {
     let rules = phobos_dolphin_rules();
     let mut entities = store("DEST", "Americans");
     entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .expect("victim present")
-        .health
         .set_for_test(600);
 
     let hidden = hit(
@@ -269,9 +267,8 @@ fn phobos_global_decloak_no_keeps_a_surviving_cloaked_victim_hidden() {
     let rules = dolphin_rules_with("DecloakDamagedTargets=no\n");
     let mut entities = store("DEST", "Americans");
     entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .expect("victim present")
-        .health
         .set_for_test(600);
 
     let hidden = hit(&mut entities, &rules, "SonicWH", &HouseAllianceMap::new());
@@ -291,9 +288,8 @@ fn stock_damage_still_uncloaks_against_a_phobos_no_warhead() {
     let rules = dolphin_rules_with("Phobos=no\n");
     let mut entities = store("DEST", "Americans");
     entities
-        .get_mut(2)
+        .health_mut_for_test(2)
         .expect("victim present")
-        .health
         .set_for_test(600);
 
     let surfaced = hit(

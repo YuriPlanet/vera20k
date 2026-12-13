@@ -158,8 +158,13 @@ pub fn take() -> Option<CredentialResult> {
 mod tests {
     use super::*;
 
+    // These two tests use the same provider state across several calls.
+    // Keep each sequence intact while the rest of the suite runs in parallel.
+    static DIGEST_TEST: Mutex<()> = Mutex::new(());
+
     #[test]
     fn loaded_digest_suppresses_identical_resave_only() {
+        let _guard = DIGEST_TEST.lock().unwrap();
         clear_loaded();
         note_loaded("Tanya", "s3cret-pw");
         let same = LOADED_DIGEST
@@ -178,6 +183,7 @@ mod tests {
 
     #[test]
     fn clear_loaded_and_empty_inputs_behave_safely() {
+        let _guard = DIGEST_TEST.lock().unwrap();
         clear_loaded();
         note_loaded("Tanya", "s3cret-pw");
         clear_loaded();

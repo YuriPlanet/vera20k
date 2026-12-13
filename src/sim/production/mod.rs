@@ -73,8 +73,9 @@ pub use self::per_factory::{
     player_factory_slots_for_owner, queue_demand,
 };
 pub(crate) use self::per_factory::{
-    deliver_completed_per_factory_mobiles, publish_completed_per_factory_buildings,
-    pull_waiting_demands, suspend_at_factory,
+    cancel_object_demand, deliver_completed_per_factory_mobiles,
+    publish_completed_per_factory_buildings, pull_waiting_demands, queue_object_demand,
+    suspend_at_factory,
 };
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub use self::production_placement::place_production_with_overlays;

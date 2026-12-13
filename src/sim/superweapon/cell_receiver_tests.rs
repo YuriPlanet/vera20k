@@ -177,19 +177,11 @@ fn held_infantry_survives_launch(name: &str) {
     assert!(
         sim.substrate
             .entities
-            .get(marked)
+            .status(marked)
             .unwrap()
-            .lifecycle
             .cell_marked()
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(sim.substrate.entities.in_limbo(held));
     assert!(!sim.substrate.occupancy.contains_entity(0, 0, held));
     assert!(!sim.substrate.occupancy.contains_entity(0, 0, twin));
     assert!(
@@ -209,28 +201,29 @@ fn held_infantry_survives_launch(name: &str) {
         .collect::<Vec<_>>();
     launch_command(&mut sim, &rules, name, 0, 0);
     for id in [held, twin] {
-        let object = sim
+        let (object, core) = sim
             .substrate
             .entities
-            .get(id)
+            .get_with_core(id)
             .expect("unmarked object retained");
+        let status = core.status();
         assert_eq!(
-            object.health.current(),
+            core.health().current(),
             100,
             "{name} must use marked cell membership: {id}"
         );
-        assert!(!object.death.is_dying());
+        assert!(!status.is_dying());
         assert!(
-            object.lifecycle.in_limbo()
-                && !object.lifecycle.cell_marked()
+            status.in_limbo()
+                && !status.cell_marked()
                 && !object.seldom.in_logic_vector.is_member()
         );
     }
     assert!(
         sim.substrate
             .entities
-            .get(marked)
-            .is_none_or(|object| object.health.current() == 0),
+            .health(marked)
+            .is_none_or(|health| health.current() == 0),
         "marked control receives the launch"
     );
     assert_eq!(
@@ -280,22 +273,17 @@ fn animated_mutation_victim_retires(explosion: bool) {
     let victim = sim
         .spawn_object_at_height("E1", "Americans", 5, 5, 0, 0, &rules)
         .unwrap();
-    let object = sim.substrate.entities.get(victim).unwrap();
+    let (object, object_status) = sim.substrate.entities.get_with_status(victim).unwrap();
     assert_eq!(
         sim.substrate.entities.infantry_sprite_pose(victim),
         Some((-1, 0))
     );
     assert!(object.animation.is_none(), "Doing owns the Infantry pose");
-    assert!(object.lifecycle.cell_marked() && object.seldom.in_logic_vector.is_member());
+    assert!(object_status.cell_marked() && object.seldom.in_logic_vector.is_member());
     launch_command(&mut sim, &rules, "GM", 5, 5);
     // InfDeath 9's admitted arm UnInits the victim inside its receiver
     // (`0x005185F1`); no death sequence keeps a corpse.
-    assert!(
-        sim.substrate
-            .entities
-            .get(victim)
-            .is_none_or(|object| !object.lifecycle.object_alive())
-    );
+    assert!(!sim.substrate.entities.is_object_alive(victim));
     assert!(!sim.substrate.occupancy.contains_entity(5, 5, victim));
     assert!(!sim.live_object_order_snapshot().contains(&victim));
     sim.advance_tick(&[], Some(&rules), None, None, 100);
@@ -333,8 +321,8 @@ fn infantry_effect_only_cleanup_follows_recursive_deaths() {
     // Techno701900 receiver's recursive DeathWeapon has completed.
     assert_eq!(uninit_order, [child, parent]);
     for id in [parent, child] {
-        let entity = sim.substrate.entities.get(id).unwrap();
-        assert!(entity.lifecycle.in_limbo() && !entity.seldom.in_logic_vector.is_member());
+        let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        assert!(status.in_limbo() && !entity.seldom.in_logic_vector.is_member());
     }
     sim.advance_tick(&[], Some(&rules), None, None, 100);
     assert!(!sim.substrate.entities.contains(parent));
@@ -417,14 +405,18 @@ fn iron_curtain_command_selects_deck_members_and_overlapping_foundation() {
         )
         .unwrap();
     {
-        let actor = sim.substrate.entities.get_mut(deck).unwrap();
+        let (actor, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(deck)
+            .unwrap();
         actor.position.put_location(DriveCoord {
             x: 1408,
             y: 1408,
             z: 416,
         });
         actor.position.set_z_for_test(4);
-        actor.set_on_bridge(true);
+        status.set_on_bridge_for_test(true);
     }
     sim.reveal(deck);
     let big = sim
@@ -574,22 +566,25 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         )
         .unwrap();
     {
-        let actor = sim.substrate.entities.get_mut(tank).unwrap();
+        let (actor, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(tank)
+            .unwrap();
         actor.position.put_location(DriveCoord {
             x: 1408,
             y: 1408,
             z: 728,
         });
         actor.position.set_z_for_test(7);
-        actor.set_on_bridge(true);
+        status.set_on_bridge_for_test(true);
     }
     sim.reveal(tank);
     // Keep it alive through the nested DeathWeapon without setting IC first.
     sim.substrate
         .entities
-        .get_mut(tank)
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(10_000);
     let boomer = sim
         .construct_object_limbo_at_height(
@@ -604,14 +599,18 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         )
         .unwrap();
     {
-        let actor = sim.substrate.entities.get_mut(boomer).unwrap();
+        let (actor, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(boomer)
+            .unwrap();
         actor.position.put_location(DriveCoord {
             x: 1408,
             y: 1408,
             z: 728,
         });
         actor.position.set_z_for_test(7);
-        actor.set_on_bridge(true);
+        status.set_on_bridge_for_test(true);
     }
     sim.reveal(boomer);
     assert_eq!(
@@ -635,23 +634,27 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         )
         .unwrap();
     {
-        let actor = sim.substrate.entities.get_mut(unmarked).unwrap();
+        let (actor, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(unmarked)
+            .unwrap();
         actor.position.put_location(DriveCoord {
             x: 1408,
             y: 1408,
             z: 728,
         });
         actor.position.set_z_for_test(7);
-        actor.set_on_bridge(true);
+        status.set_on_bridge_for_test(true);
     }
     launch_command(&mut sim, &rules, "IC", 5, 5);
-    let current = sim.substrate.entities.get(boomer).unwrap();
+    let current_core = sim.substrate.entities.core_of(boomer).unwrap();
     assert!(
-        current.health.current() == 0 && !current.on_bridge(),
+        current_core.health().current() == 0 && !current_core.status().on_bridge(),
         "nested fallout relayers the retained current receiver"
     );
-    let recipient = sim.substrate.entities.get(tank).unwrap();
-    assert!(!recipient.on_bridge() && recipient.health.current() > 0);
+    let (recipient, recipient_core) = sim.substrate.entities.get_with_core(tank).unwrap();
+    assert!(!recipient_core.status().on_bridge() && recipient_core.health().current() > 0);
     assert!(
         recipient.invulnerability.is_none(),
         "native deck traversal prepends tank after boomer; current boomer then has no successor"
@@ -663,8 +666,8 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         .unwrap()
         .snapshot_layer(MovementLayer::Ground);
     assert_eq!(ground, vec![tank, boomer]);
-    let twin = sim.substrate.entities.get(unmarked).unwrap();
-    assert!(twin.on_bridge() && twin.lifecycle.in_limbo() && !twin.lifecycle.cell_marked());
+    let (twin, twin_status) = sim.substrate.entities.get_with_status(unmarked).unwrap();
+    assert!(twin_status.on_bridge() && twin_status.in_limbo() && !twin_status.cell_marked());
     assert_eq!(
         twin.position.z(),
         7,

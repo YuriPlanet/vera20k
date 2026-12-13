@@ -79,5 +79,5 @@ fn ares_gas_damage_range_reaches_the_next_cell() {
         .damage_counter = 1;
     sim.session.set_binary_frame_for_test(1);
     super::system_ai::tick_particle_systems(&mut sim, &rules);
-    assert!(sim.entities().get(target).unwrap().health.current() < 1000);
+    assert!(sim.entities().health(target).unwrap().current() < 1000);
 }

@@ -327,11 +327,11 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
             &rules,
         )
         .expect("spawn stock GACNST through lifecycle authority");
-    let provider = sim
+    let (provider, provider_status) = sim
         .entities()
-        .get(provider_id)
+        .get_with_status(provider_id)
         .expect("spawned provider retained");
-    assert!(provider.lifecycle.cell_marked());
+    assert!(provider_status.cell_marked());
     assert!(provider.seldom.in_logic_vector.is_member());
     assert_eq!(provider.seldom.type_facts.foundation().name(), "4x4");
 
@@ -385,8 +385,8 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
         ready_buildings_for_owner(sim.interner(), sim.production(), &rules, OWNER).len(),
         1
     );
-    let held = sim.entities().get(held_id).unwrap();
-    assert!(held.lifecycle.in_limbo() && !held.lifecycle.cell_marked());
+    let held_status = sim.entities().status(held_id).unwrap();
+    assert!(held_status.in_limbo() && !held_status.cell_marked());
 
     let blocked_cells = rect_cells(fixture.blocked, 2, 2);
     let overlay_before: BTreeMap<(u16, u16), (Option<u8>, u8)> = blocked_cells
@@ -504,10 +504,10 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
     assert!(tick.spawned_entities);
     assert!(ready_buildings_for_owner(sim.interner(), sim.production(), &rules, OWNER).is_empty());
 
-    let placed = sim
+    let (placed, placed_status) = sim
         .entities()
-        .values()
-        .find(|entity| {
+        .values_with_status()
+        .find(|(entity, _)| {
             entity.type_ref() == gapowr_id
                 && entity.position.rx() == fixture.valid.0
                 && entity.position.ry() == fixture.valid.1
@@ -515,12 +515,13 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
         .expect("accepted command spawned stock GAPOWR");
     assert_eq!(placed.category(), EntityCategory::Structure);
     assert_eq!(placed.seldom.type_facts.foundation().name(), "2x2");
-    assert_eq!(placed.health.current(), 750);
-    assert_eq!(rules.object("GAPOWR").unwrap().strength, 750);
-    assert!(placed.lifecycle.cell_marked());
-    assert!(placed.seldom.in_logic_vector.is_member());
-    assert!(placed.building_up());
     let placed_id = placed.stable_id();
+    let placed_hot = sim.entities().get_with_hot(placed_id).unwrap().1;
+    assert_eq!(placed_hot.health().current(), 750);
+    assert_eq!(rules.object("GAPOWR").unwrap().strength, 750);
+    assert!(placed_status.cell_marked());
+    assert!(placed.seldom.in_logic_vector.is_member());
+    assert!(placed.building_up(placed_hot.mission()));
     assert_eq!(
         placed_id, held_id,
         "placement reuses the completed identity"
@@ -549,8 +550,8 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
     assert!(!power.is_low_power());
     assert!(
         sim.entities()
-            .get(placed_id)
-            .is_some_and(|entity| entity.building_up()),
+            .get_with_hot(placed_id)
+            .is_some_and(|(entity, hot)| entity.building_up(hot.mission())),
         "power must be live during the visible buildup"
     );
 }

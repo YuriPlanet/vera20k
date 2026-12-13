@@ -105,8 +105,8 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     let product =
         crate::sim::production::ready_building_entity_for_owner(sim, rules, owner, wall_type)
             .expect("normal charging must finish the second paid wall");
-    let held = sim.entities().get(product).unwrap();
-    assert!(held.lifecycle.object_alive() && held.lifecycle.in_limbo());
+    let held_status = sim.entities().status(product).unwrap();
+    assert!(held_status.is_object_alive() && held_status.in_limbo());
     let credits = sim.test_parts_mut().houses[&owner].economy().credits();
     assert!(sim.test_parts().substrate.pending_delete.is_empty());
     assert!(
@@ -125,11 +125,11 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     );
     // Observe the production call before the ordinary frame's shared drain.
     // No health, rule, pose, timer or RNG input is overridden by this witness.
-    let held = sim
+    let (held, held_status) = sim
         .entities()
-        .get(product)
+        .get_with_status(product)
         .expect("successful wall Unlimbo retains the paid constructor until725C70");
-    assert!(!held.lifecycle.object_alive() && held.lifecycle.in_limbo());
+    assert!(!held_status.is_object_alive() && held_status.in_limbo());
     assert_eq!(
         crate::sim::movement::ground_pose::position_world_coord(&held.position),
         crate::sim::components::DriveCoord { x: 0, y: 0, z: 0 }
@@ -149,8 +149,8 @@ fn retail_paid_two_gap_wall_retains_constructor_identities_until_deferred_drain(
     assert_eq!(pending.len(), buildings.len());
     assert_eq!(pending[0], product);
     for &id in &buildings {
-        let object = sim.entities().get(id).unwrap();
-        assert!(!object.lifecycle.object_alive() && object.lifecycle.in_limbo());
+        let (object, object_status) = sim.entities().get_with_status(id).unwrap();
+        assert!(!object_status.is_object_alive() && object_status.in_limbo());
         assert!(pending.contains(&id));
         assert_eq!(
             crate::sim::movement::ground_pose::position_world_coord(&object.position),
@@ -302,7 +302,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
             .as_ref()
             .unwrap()
             .cell(source.0, source.1);
-        let target = sim.entities().get(attacker).unwrap().attack_target.target();
+        let target = sim.entities().attack_target_of(attacker);
         let ready = crate::sim::production::ready_building_entity_for_owner(
             sim,
             &scene.runtime.resources.rules,
@@ -330,8 +330,8 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
                 "replacement preview: {preview:?}"
             );
             let product = ready.unwrap();
-            let held = sim.entities().get(product).unwrap();
-            assert!(held.lifecycle.object_alive() && held.lifecycle.in_limbo());
+            let held_status = sim.entities().status(product).unwrap();
+            assert!(held_status.is_object_alive() && held_status.in_limbo());
             replacement = Some((
                 product,
                 sim.test_parts().houses[&owner].economy().credits(),
@@ -380,7 +380,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
                 ))
             );
             assert_ne!(
-                sim.entities().get(attacker).unwrap().attack_target.target(),
+                sim.entities().attack_target_of(attacker),
                 Some(TargetKind::Cell(source.0, source.1)),
                 "House4FD018 must Restore/retest/clear the old Cell target before new Mark"
             );
@@ -398,13 +398,7 @@ fn retail_paid_owned_wall_replacement_clears_the_old_cell_attack_target() {
                         .any(|event| event.attacker_id == attacker)
                 );
                 assert_ne!(
-                    scene
-                        .sim()
-                        .entities()
-                        .get(attacker)
-                        .unwrap()
-                        .attack_target
-                        .target(),
+                    scene.sim().entities().attack_target_of(attacker),
                     Some(TargetKind::Cell(source.0, source.1)),
                 );
             }

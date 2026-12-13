@@ -49,9 +49,8 @@ fn start_mission(sim: &mut Simulation, id: u64, mission: MissionType) {
 fn target(sim: &mut Simulation, id: u64, target: u64) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .attack_target_mut_for_test(id)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target)));
 }
 
@@ -308,7 +307,7 @@ fn a_hunting_rhino_approaches_its_quarry_and_stops_in_range() {
         "the tank came in range between cell centres"
     );
     assert_eq!(
-        sim.substrate.entities.get(rhino).unwrap().mission.current(),
+        sim.substrate.entities.mission(rhino).unwrap().current(),
         MissionId::from_known(MissionType::Hunt)
     );
 }
@@ -374,8 +373,7 @@ fn a_rhino_stops_short_of_its_approach_cell_when_its_target_closes_in() {
         "came to rest at {cell:?}, stopped at {:?}",
         (x, y)
     );
-    let entity = sim.substrate.entities.get(rhino).unwrap();
-    assert!(entity.attack_target.target().is_some());
+    assert!(sim.substrate.entities.attack_target_of(rhino).is_some());
 }
 
 /// A Rhino on Area Guard with a Target out of range approaches it the same
@@ -411,7 +409,7 @@ fn an_area_guarding_rhino_approaches_its_target_and_stops_in_range() {
     assert!(stop.at_cell_centre(), "stopped mid-cell at {:?}", stop.at);
     assert!(stop.distance <= reach, "{stop:?}");
     assert_eq!(
-        sim.substrate.entities.get(rhino).unwrap().mission.current(),
+        sim.substrate.entities.mission(rhino).unwrap().current(),
         MissionId::from_known(MissionType::AreaGuard)
     );
 }
@@ -650,10 +648,10 @@ fn a_brute_beside_a_tank_takes_the_spot_in_his_cell_nearer_it() {
         Some(NavTargetRef::cell(tank_cell.0, tank_cell.1))
     );
     // Through the frame he steps onto that spot and smashes the tank from it.
-    let strength = sim.substrate.entities.get(tank).unwrap().health.current();
+    let strength = sim.substrate.entities.health(tank).unwrap().current();
     for _ in 0..120 {
         step(&mut sim, &rules);
-        if sim.substrate.entities.get(tank).unwrap().health.current() < strength {
+        if sim.substrate.entities.health(tank).unwrap().current() < strength {
             assert_eq!(frame(&sim, brute, tank).cell(), (10, 10));
             assert_eq!(spot(&sim, brute), free);
             return;

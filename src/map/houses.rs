@@ -227,22 +227,14 @@ pub fn parse_house_roster(
     schemes: &[ColorSchemeEntry],
     rules: Option<&RuleSet>,
 ) -> HouseRoster {
-    let houses_section = match ini.section("Houses") {
-        Some(s) => s,
-        None => {
-            log::info!("No [Houses] section in map â€” all entities use default Gold color");
-            return HouseRoster::default();
-        }
-    };
+    if ini.section("Houses").is_none() {
+        log::info!("No [Houses] section in map, all entities use default Gold color");
+        return HouseRoster::default();
+    }
 
     let mut houses = Vec::new();
 
-    // [Houses] has numbered keys: 0=Americans, 1=Russians, etc. `0x005009B0`
-    // walks them by index, each value a 0x14-byte ReadString.
-    for key in houses_section.keys() {
-        let Some(house_name) = houses_section.read_name(key, 0x14) else {
-            continue;
-        };
+    for (key, house_name, country) in crate::rules::native_processing::scenario_house_rows(ini) {
         // gamemd's campaign reader, `HouseClass::Read_INI @ 0x005009B0`,
         // constructs a House for every entry, a repeated name included: the
         // copy is a whole House read from the same section, at the next
@@ -269,7 +261,7 @@ pub fn parse_house_roster(
         // section; `Country` is the 0x80-byte index read at `0x00500A05`.
         let section = ini.section(&house_name);
         let fields = section.unwrap_or(IniSection::empty());
-        let country = fields.read_name("Country", 0x80).map(str::to_string);
+        let country = country.map(str::to_string);
         let current_color = rules.map_or((DEFAULT_SCHEME_ENTRY * 2 + 1) as i32, |rules| {
             rules
                 .scenario_country_name(country.as_deref())

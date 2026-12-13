@@ -11,7 +11,7 @@ use crate::assets::csf_file::{CsfFile, test_csf};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
-use crate::sim::production::{BuildOption, all_build_options_for_owner};
+use crate::sim::production::{BuildOption, ProductionCategory, all_build_options_for_owner};
 use crate::sim::world::{LifecycleOutput, Simulation};
 use crate::ui::sidebar::cameo_order::{Cameo, CameoId, CameoReconcile};
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
@@ -292,6 +292,152 @@ fn native_history_world() -> (Simulation, RuleSet, InternedId, CsfFile, Value) {
     (sim, rules, owner, csf, expected)
 }
 
+#[test]
+fn shared_name_keeps_each_class_on_its_tab_through_click_flash_and_load() {
+    use crate::sim::command::{ProductionEvent, ProductionRecord};
+    use crate::sim::snapshot::{SavedCameoId, SavedSidebarOrder};
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n[Sides]\nGDI=Americans\n[Americans]\nSide=GDI\n\
+             [BuildingTypes]\n0=YARD\n1=SHARED\n[VehicleTypes]\n0=SHARED\n\
+             [AircraftTypes]\n0=OTHER\n1=SHARED\n[SHARED]\nCost=100\nTechLevel=1\n\
+             Strength=100\nSpeed=5\nOwner=Americans\n",
+        ),
+        &crate::rules::ini_parser::IniFile::empty(),
+    )
+    .unwrap();
+    let (mut sim, owner) = world(&rules, &[]);
+    let name = sim.interner().get("SHARED").unwrap();
+    let mut options: Vec<_> = all_build_options_for_owner(&sim, &rules, "Americans")
+        .into_iter()
+        .filter(|item| item.type_id == name)
+        .collect();
+    assert_eq!(options.len(), 3);
+    for option in &mut options {
+        option.enabled = true;
+        option.reason = None;
+    }
+    let candidates = cameo_candidates(&sim, &rules, None, owner, &options, &[]);
+    let mut projection = SidebarProjectionState::default();
+    projection
+        .model
+        .reconcile_fixture(owner, &candidates, 3, false);
+    let vehicle = ProductionCategory::Vehicle;
+    projection
+        .model
+        .flash_cameo(vehicle, 0, 40, 123, sim.interner(), &rules);
+    projection.model.set_cameo_frame(123);
+    let mut touch_ids = std::collections::BTreeSet::new();
+    for (category, tab, rtti, index) in [
+        (ProductionCategory::Building, SidebarTab::Building, 7, 1),
+        (vehicle, SidebarTab::Vehicle, 40, 0),
+        (ProductionCategory::Aircraft, SidebarTab::Vehicle, 3, 1),
+    ] {
+        let drawn = view(&sim, &options, &projection, tab, 600.);
+        let item = drawn
+            .items
+            .iter()
+            .find(|item| item.queue_category == category)
+            .unwrap();
+        let touch_id = crate::render::sidebar_cameo_atlas::touch_cameo_id(
+            &rules,
+            item.queue_category.object_category(),
+            &item.type_id,
+        )
+        .unwrap();
+        assert!(touch_ids.insert(touch_id.into_owned()));
+        assert_eq!(item.type_id, "SHARED");
+        assert_eq!(item.flash_darkened, category == vehicle);
+        let SidebarAction::CameoPress {
+            category: clicked, ..
+        } = hit_test_item(item, false, false)
+        else {
+            panic!("expected a production button");
+        };
+        assert_eq!(clicked, category);
+        let click = clicked.build_type(name);
+        for event in [
+            ProductionEvent::Produce,
+            ProductionEvent::Suspend,
+            ProductionEvent::Abandon,
+            ProductionEvent::AbandonAll,
+        ] {
+            let record = sim
+                .encode_cameo_record(owner, event, click, &rules)
+                .unwrap();
+            let decoded = ProductionRecord::decode(&record).unwrap();
+            assert_eq!(
+                (decoded.event, decoded.rtti, decoded.type_index),
+                (event, rtti, index)
+            );
+        }
+        assert!(
+            sim.production_mut_for_test()
+                .factories_mut_for_test()
+                .test_enqueue_kernel(owner, category, name, 0, 100)
+        );
+        let construction_order = sim
+            .production()
+            .factories()
+            .view(owner, category)
+            .unwrap()
+            .construction_order();
+        projection.model.apply_lifecycle_output(
+            &LifecycleOutput::ProductionFactoryLinked {
+                owner,
+                type_id: name,
+                category,
+                construction_order,
+            },
+            Some(owner),
+            false,
+        );
+    }
+    let saved = projection.model.saved_order().unwrap();
+    let saved: SavedSidebarOrder =
+        save_codec::deserialize(&save_codec::serialize(&saved).unwrap()).unwrap();
+    let restored =
+        super::sidebar_projection::prepare_saved_order(Some(saved.clone()), &sim, &rules).unwrap();
+    let mut loaded = SidebarProjectionState::default();
+    loaded.model.restore_order(restored);
+    loaded.model.set_cameo_frame(123);
+    assert_eq!(loaded.model.saved_order(), Some(saved));
+    for option in &options {
+        let key = option.build_type();
+        let link = loaded.model.cameo_factory(&sim, owner, key).unwrap();
+        let factory = sim
+            .production()
+            .factories()
+            .view(owner, option.queue_category)
+            .unwrap();
+        assert_eq!(link.construction_order(), factory.construction_order());
+        assert_eq!(
+            loaded
+                .model
+                .cameo_strips()
+                .flash_darkened(CameoId::Object(key)),
+            option.queue_category == vehicle
+        );
+    }
+    let legacy_name = sim.interner().get("YARD").unwrap();
+    let legacy = SavedSidebarOrder::new(
+        owner,
+        [
+            vec![SavedCameoId::Object(legacy_name)],
+            vec![],
+            vec![],
+            vec![],
+        ],
+    );
+    loaded.model.restore_order(
+        super::sidebar_projection::prepare_saved_order(Some(legacy), &sim, &rules).unwrap(),
+    );
+    assert_eq!(
+        loaded.model.cameo_strips().items(SidebarTab::Building)[0].id,
+        CameoId::Object(ProductionCategory::Building.build_type(legacy_name))
+    );
+}
+
 // The native insertion order and top row: Ares 3.0 inserts at its own
 // lower bound (1002C2D0, hook 0x6A8710) and keeps the top cameo row after
 // a removal (1002C660, hook 0x6AA600); see docs/en/ares-sidebar-ui-hooks.md.
@@ -356,7 +502,12 @@ fn trigger_cameo_flash_reaches_view_and_survives_projection_save_lifecycle() {
     let mut removed = candidates.clone();
     removed
         .iter_mut()
-        .find(|item| item.id == CameoId::Object(sim.interner().get("ORCA").unwrap()))
+        .find(|item| {
+            item.id
+                == CameoId::Object(
+                    ProductionCategory::Aircraft.build_type(sim.interner().get("ORCA").unwrap()),
+                )
+        })
         .unwrap()
         .available = false;
     loaded.model.apply_lifecycle_output(
@@ -428,7 +579,7 @@ fn original_post_removal_scroll_reaches_view_and_hit_test() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|name| name.as_str().unwrap() == sim.interner().resolve(id));
+            .any(|name| name.as_str().unwrap() == sim.interner().resolve(id.id));
     }
     projection.model.apply_lifecycle_output(
         &LifecycleOutput::SidebarRecalculated { owner },
@@ -466,7 +617,7 @@ fn production_projection_uses_rule_side_category_flags_and_csf_utf16_inputs() {
             let CameoId::Object(id) = item.id else {
                 panic!("ordinary type fixture")
             };
-            (id, &item.key)
+            (id.id, &item.key)
         })
         .collect();
     // Rules may have interned an ID with different display casing already.
@@ -566,6 +717,7 @@ fn native_order_reaches_localized_views_scrolling_and_click_identity() {
                     hit_test_item(item, false, false),
                     SidebarAction::CameoPress {
                         type_id: item.type_id.clone(),
+                        category: item.queue_category,
                         right: false,
                         shift: false,
                         endless: false,
@@ -597,7 +749,9 @@ fn only_an_accepted_new_object_in_the_same_house_announces_construction_options(
         let options = all_build_options_for_owner(&sim, &rules, "Americans");
         let candidates = cameo_candidates(&sim, &rules, Some(&csf), owner, &options, &[]);
         let mut initial = candidates.clone();
-        let tank = CameoId::Object(sim.interner().get("tank").unwrap());
+        let tank = CameoId::Object(
+            ProductionCategory::Vehicle.build_type(sim.interner().get("tank").unwrap()),
+        );
         initial
             .iter_mut()
             .find(|item| item.id == tank)
@@ -939,22 +1093,34 @@ fn busy_strip_draw_matches_native_pending_and_linked_controls() {
                     category,
                     Some(type_id),
                     None,
-                    projection.model.cameo_request(type_id),
+                    projection.model.cameo_request(category.build_type(type_id)),
                     crate::app::input::sidebar_eva::CameoPress::Left,
                     false,
                 );
-                projection.model.record_cameo_click(&sim, &rules, owner, type_id, click);
+                projection.model.record_cameo_click(
+                    &sim,
+                    &rules,
+                    owner,
+                    category.build_type(type_id),
+                    click,
+                );
                 if state == "pending_hold" {
                     let click = crate::app::input::sidebar_eva::cameo_click(
                         &[],
                         category,
                         Some(type_id),
                         None,
-                        projection.model.cameo_request(type_id),
+                        projection.model.cameo_request(category.build_type(type_id)),
                         crate::app::input::sidebar_eva::CameoPress::Right { shift: false },
                         false,
                     );
-                    projection.model.record_cameo_click(&sim, &rules, owner, type_id, click);
+                    projection.model.record_cameo_click(
+                        &sim,
+                        &rules,
+                        owner,
+                        category.build_type(type_id),
+                        click,
+                    );
                 }
             } else if state == "building" {
                 assert!(

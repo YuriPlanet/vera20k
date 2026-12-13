@@ -427,7 +427,7 @@ pub(crate) fn supplied_fixture(row: &Value) -> SuppliedFixture {
                 let id = 1000 + i as u64;
                 let owner = interner.intern("OWNER");
                 let typ = interner.intern("BLOCK");
-                entities.insert(GameEntity::new_at_frame_zero_for_test(
+                entities.insert_pair(GameEntity::new_at_frame_zero_for_test(
                     id,
                     cell.0,
                     cell.1,
@@ -458,7 +458,7 @@ pub(crate) fn supplied_fixture(row: &Value) -> SuppliedFixture {
         let id = 2000 + i as u64;
         let owner = interner.intern("OWNER");
         let typ = interner.intern("UNIT");
-        entities.insert(GameEntity::new_at_frame_zero_for_test(
+        entities.insert_pair(GameEntity::new_at_frame_zero_for_test(
             id,
             cell.0,
             cell.1,
