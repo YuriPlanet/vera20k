@@ -1226,6 +1226,22 @@ impl RuleSet {
         self.npatch_fixes() || self.fixes_original_bugs()
     }
 
+    /// Whether a unit that deploys into a building (`DeploysInto=`) or a
+    /// building that undeploys into a unit (`UndeploysInto=`) keeps its
+    /// share of Strength rounded to the nearest point
+    /// ([`crate::sim::conversion_health::rounded_health`]): under
+    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
+    /// it (Phobos does, hooks `0x5F5C80`, `0x44A010`, `0x73992B`). Natively
+    /// `UnitClass::Deploy` (`0x0073992B..0x00739953`) and
+    /// `BuildingClass::Mission_Selling` (`0x00449E64..0x00449E74`,
+    /// `0x0044A010..0x0044A039`) scale Health by the ratio of the Strengths
+    /// under the chop control word and truncate, so a damaged MCV, Slave
+    /// Miner or Construction Yard loses a point at nearly every conversion.
+    #[inline]
+    pub fn rounds_deploy_health(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a naval factory's rally point accepts only a water cell, as
     /// NPatch's fix (issue #2953): under NPatch's fixes or
     /// [`Self::fixes_original_bugs`]. Natively `SetRallyPoint @
