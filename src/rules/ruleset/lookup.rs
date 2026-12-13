@@ -1243,6 +1243,22 @@ impl RuleSet {
         self.npatch_fixes() || self.fixes_original_bugs()
     }
 
+    /// Whether an `IsLocomotor=` detonation (the Magnetron's beam) refuses a
+    /// unit installed in a Tank Bunker as it refuses one still in its war
+    /// factory: under [`Self::fixes_original_bugs`] alone, as neither Ares
+    /// nor NPatch fixes it (Phobos does, hook `0x46954C`). Natively
+    /// Assign_Target turns an IsLocomotor weapon's bunkered target into its
+    /// bunker (`0x006FCE4B..0x006FCEB5`), but the detonation's arm refuses
+    /// only the war factory (`0x0046953E..0x004695E6`). Installing a tank
+    /// in a bunker leaves those aiming at it on it, so a Magnetron that was
+    /// aiming at the tank before it drove in lifts it out with its bunker
+    /// link kept. A Magnetron still aiming at it keeps firing to no effect,
+    /// as under Phobos's fix.
+    #[inline]
+    pub fn refuses_lift_from_bunker(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether an ordinary capture of a mind-controlled building ends the
     /// controller's link, as NPatch's fix (issue #2969): under NPatch's fixes or
     /// [`Self::fixes_original_bugs`]. Natively

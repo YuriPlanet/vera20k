@@ -302,7 +302,8 @@ impl Simulation {
     /// owner (`+0x2B0`); a lifted Foot owner (`+0x6AD`). An owner holding
     /// another object then lets it go (`0x004695FD`, [`Self::release_locomotor`])
     /// before the rest are tested: no target object, a Unit target still in
-    /// its war factory ([`Self::unit_in_contact_war_factory`]), a target not in the
+    /// its war factory ([`Self::unit_in_contact_war_factory`]) or, under
+    /// [`RuleSet::refuses_lift_from_bunker`], in a Tank Bunker, a target not in the
     /// Ground layer (`vt+0x78`), not a Foot, Iron Curtained (`vt+0x160`), not
     /// a Unit or Aircraft (`0x0046967E..0x0046969C`), already lifted, or one
     /// whose type's `Size=` the shot does not exceed (`FCOMP` at `0x004696BD`,
@@ -350,7 +351,12 @@ impl Simulation {
                 &self.interner,
                 id,
                 rules,
-            )
+            ) || (rules.refuses_lift_from_bunker()
+                && self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .is_some_and(|unit| unit.bunker.link().installed_in().is_some()))
         });
         if firer.lift.target().is_some() {
             self.release_locomotor(owner, false, rules, registry, effects);

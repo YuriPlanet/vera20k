@@ -313,6 +313,115 @@ fn stock_tank_bunker_stop_releases_the_approach_for_another_tank() {
     );
 }
 
+/// A Magnetron ordered at a tank that then drives into a Tank Bunker.
+/// Assign_Target turns an IsLocomotor weapon's bunkered target into its
+/// bunker (`0x006FCE4B..0x006FCEB5`), but this target was assigned before
+/// the tank went in, and the installation does not turn it away, so the
+/// Magnetron reaches range still aimed at the tank. The beam's detonation
+/// refuses only a unit still in its war factory (`0x0046953E..0x004695E6`),
+/// so natively it lifts the tank out with its bunker link kept. Under Fix
+/// Original Gameplay Bugs (`RuleSet::refuses_lift_from_bunker`, Phobos's
+/// hook `0x46954C`) it refuses the bunkered tank too.
+fn magnetron_at_a_tank_that_drives_into_a_bunker(fix: bool) {
+    let Some(mut rules) = retail_bunker_rules() else {
+        return;
+    };
+    rules.general.fix_original_bugs = fix;
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x46954C);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    let bunker = sim
+        .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("LTNK", "Americans", 4, 10, 0, &rules)
+        .unwrap();
+    let magnetron = sim
+        .spawn_object("TELE", "Russians", 29, 29, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::clicked_mission(
+            tank,
+            MissionType::Enter,
+            crate::sim::combat::TargetKind::Entity(bunker),
+        ),
+        Some(&rules),
+    ));
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::Attack {
+            attacker_id: magnetron,
+            target_id: tank,
+        },
+        Some(&rules),
+    ));
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(magnetron),
+        Some(crate::sim::combat::TargetKind::Entity(tank)),
+        "the tank is not yet bunkered, so the Magnetron aims at the tank"
+    );
+    let held = |sim: &Simulation| {
+        sim.substrate.entities.get(magnetron).unwrap().lift.target() == Some(tank)
+    };
+    let mut installed = false;
+    for _ in 0..900 {
+        advance(&mut sim, &rules);
+        assert!(!held(&sim), "the tank installs before the beam reaches it");
+        if sim.substrate.entities.get(tank).unwrap().bunker.link() == BunkerLink::Installed(bunker)
+        {
+            installed = true;
+            break;
+        }
+    }
+    assert!(installed, "the tank installs in the bunker");
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(magnetron),
+        Some(crate::sim::combat::TargetKind::Entity(tank)),
+        "the installation leaves the Magnetron aimed at the tank"
+    );
+    let mut lifted = false;
+    for _ in 0..900 {
+        advance(&mut sim, &rules);
+        if held(&sim) {
+            lifted = true;
+            break;
+        }
+    }
+    let unit = sim.substrate.entities.get(tank).unwrap();
+    if fix {
+        assert!(!lifted, "on: the beam refuses the bunkered tank");
+        assert_eq!(unit.bunker.link(), BunkerLink::Installed(bunker));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(bunker)
+                .unwrap()
+                .bunker
+                .occupant(),
+            Some(tank)
+        );
+    } else {
+        assert!(lifted, "off: the original lifts the tank out of its bunker");
+        assert_eq!(unit.lift.source(), Some(magnetron));
+        assert_eq!(
+            unit.bunker.link(),
+            BunkerLink::Installed(bunker),
+            "off: the lifted tank keeps its bunker link"
+        );
+    }
+}
+
+#[test]
+fn magnetron_lifts_a_tank_that_drove_into_a_bunker() {
+    magnetron_at_a_tank_that_drives_into_a_bunker(false);
+}
+
+#[test]
+fn fix_original_bugs_magnetron_leaves_a_tank_that_drove_into_a_bunker() {
+    magnetron_at_a_tank_that_drives_into_a_bunker(true);
+}
+
 fn int(value: &Value) -> i32 {
     value.as_i64().unwrap() as i32
 }

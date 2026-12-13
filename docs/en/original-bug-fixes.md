@@ -19,10 +19,10 @@ so a mod that changed one of these keys keeps its own value.
 ## Engine fixes
 
 Each fix was already ported for Ares or NPatch games, except the aircraft double shot, the hover
-wall slide, the captured War Factory and the building frozen in fog, which are VERA's own, and the
-two-barrelled vehicle's
-single shots, VERA's narrower form of NPatch's fix; the switch turns on the same code without the
-rest of either extension.
+wall slide, the captured War Factory and the building frozen in fog, which are VERA's own, the
+two-barrelled vehicle's single shots, VERA's narrower form of NPatch's fix, and the fixes whose last
+column names Phobos, which VERA writes after Phobos's and plays only under this box; the switch turns
+on the same code without the rest of either extension.
 
 Until this box existed, VERA played the last three fixes in the table in every game. They now follow
 the box like the rest, so a game without it plays the original: a captured War Factory keeps its
@@ -57,6 +57,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A shipyard's rally point can be set on land, and the ships beach | `BuildingClass::SetRallyPoint @ 0x00443860` resolves the click in the Amphibious zone, so a land cell is accepted. | A naval factory's rally point takes only a water cell. | NPatch plays the same fix (#2953). |
 | A War Factory still being built lets out a finished vehicle, which sticks in it | `BuildingClass::Exit_Object @ 0x00443C60` does not ask the build state, which `Factory_AI` asks only when production starts. | An unfinished War Factory holds its vehicle until it is built. | NPatch plays the same fix (#2954). |
 | Ordering a garrison out with no free cell around kills it silently | The no-exit branch of the unload (`0x00458180`) calls `KillOccupants(NULL)`: the occupants vanish with no kill record. | The occupants stay inside. | NPatch plays the same fix (#2967). |
+| A Magnetron lifts a tank out of a Tank Bunker | `TechnoClass::Assign_Target` turns an `IsLocomotor=` weapon's target in a Tank Bunker into the bunker (`0x006FCE4B..0x006FCEB5`), but the beam's detonation refuses only a vehicle still in its war factory (`BulletClass::DetonateAtCoord`, `0x0046953E..0x004695E6`). Installing a tank in a bunker does not turn away those already aiming at it, so a Magnetron that was aiming at the tank before it drove in lifts it out, and the tank keeps its bunker link. | The beam refuses a tank in a Tank Bunker as it refuses one in its war factory. A Magnetron still aiming at the tank keeps firing to no effect, as under Phobos's fix. | Neither fixes it (Phobos does, hook `0x46954C`). |
 | An engineer's capture of a mind-controlled building leaves the controller's link | `TechnoClass::ChangeOwner @ 0x007017A0` clears only `+0x2E0`, so the old Yuri keeps the building on his control ring and in his control count. | The capture ends the mind control first. | NPatch plays the same fix (#2969). |
 | Units keep attacking a building their house has just captured, and an ally can plant C4 on it | ChangeOwner resets only the captured building's own orders (`0x00448CEF`), so others keep it as their target, and a C4 charge is not refused on an ally's building. | A captured building is dropped as a target, and a demolition unit refuses an ally's building. | NPatch plays the same fix (#2973). |
 | A built Psychic Sensor detects nothing, and removing it takes away detection it never added | `BuildingClass::AddSensorArrayAt @ 0x00455820` refuses the Construction mission the new building still holds, so nothing is stamped; removal re-reads the owner and radius and subtracts them anyway, so the count goes negative or wipes a captor's coverage. | The built sensor stamps its circles, and removal takes back exactly what was stamped. | NPatch plays the same fix (#2972). A game whose Rules are read the Ares way counts `SensorArray=` activations instead (`BuildingClass_SensorArrayActivate`, hook `0x455828`) and keeps that; its `DetectDisguise=` circle keeps the native path, so that half of the bug stays there. |
@@ -169,6 +170,30 @@ against `[AAGattling3]`'s 40).
   Gattling Cannon never gains veterancy (`Trainable=` defaults to no for buildings, and `[YAGGUN]`
   does not set it), so this matters only when a mod makes it trainable (`Trainable=yes`).
 - `[ASWLauncher] Range=-2 ; infinite` is intended, as its comment says.
+- A vehicle a Magnetron drops onto infantry clears the whole cell (`CellClass::RemoveContent`,
+  `0x0047EAF7`). Phobos withdrew its own fix for this, which left invisible blocked cells in
+  multiplayer games, so the intended clean-up is unclear; Fix Original Gameplay Bugs leaves it.
+- A vehicle's own Drive, Ship, Jumpjet or Teleport locomotor is not powered on again when a
+  Magnetron's lift ends (`0x004AF94D`, `0x0054DADC`, `0x0069F05D`, `0x00719F17`). Only a
+  deactivated unit has its locomotor off, and in retail data that is only the Robot Tank, which
+  is Hover (an Ares game's EMP can deactivate others); Fix Original Gameplay Bugs leaves it.
+- A hover unit a Magnetron lifts from a high bridge is said to become unselectable and
+  undamageable. Phobos clears its bridge state when it is lifted (hook `0x710352`); VERA has not
+  reproduced it, so it is left until it is.
+- Two entry bugs from the same list are not reproduced in VERA either, so they are left until
+  they are: a Bio Reactor said to take more infantry than its five seats, as an arriving
+  infantryman is let into a building without CAN_LOAD (`0x0051A298`; with one seat free, one of
+  three Initiates sent gets in), and the first soldier said to give up boarding an Amphibious
+  Transport afloat, as `FootClass::Mission_Enter` takes the transport's DOCKING answer as a
+  refusal (`0x004D92CE`; five soldiers on the bank all board one on a river).
+- Selling a vehicle that stands on a wall through the sell cursor (`0x00692AD6`, `0x004C6F55`)
+  does not happen in VERA: its wall-selling cursor refuses a cell with an object on it, and a
+  unit is sold only in an Ares game, at a building that takes it. There is nothing to fix.
+- A mind-controlled Slave Miner that deploys becomes its controller's for good, as the refinery
+  it becomes has no mind control to keep. A mind-controlled MCV cannot deploy at all
+  (`UnitClass::CanDeploy`, `0x00700ED0`), and a Psychic Dominator's control is permanent anyway.
+  Keeping the control would need mind-controlled buildings, a new feature (Phobos adds them), so
+  Fix Original Gameplay Bugs leaves it.
 - The veterancy rate bonus (`ROF` in `VeteranAbilities=`) does not reach a sonic weapon, such as
   the Dolphin's, or a weapon with a live spark, fire or railgun particle system:
   `TechnoClass::GetROF @ 0x006FCFA0` returns early for them (`0x006FCFE0..0x006FD036`). NPatch
