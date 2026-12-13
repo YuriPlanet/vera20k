@@ -469,7 +469,22 @@ impl Simulation {
             }
             _ => None,
         };
-        let cmd = if let Some(record) = native_mission {
+        let together = match cmd {
+            Command::SynchronizedRecord { record } => {
+                crate::sim::command::MoveTogetherRecord::decode(record)
+            }
+            _ => None,
+        };
+        let cmd = if let Some(order) = together {
+            // Use the ordinary Move receiver for ownership, eligibility,
+            // planning cancellation and the destination itself.
+            decoded_native = Command::Move {
+                entity_id: u64::from(order.actor),
+                target_rx: order.destination.0,
+                target_ry: order.destination.1,
+            };
+            &decoded_native
+        } else if let Some(record) = native_mission {
             let Some((typed, _)) = MegaMissionRecord::decode_planned(record) else {
                 return Err(CommandRefusal::Other);
             };
@@ -617,7 +632,7 @@ impl Simulation {
                 actor,
             );
         }
-        match cmd {
+        let result = match cmd {
             Command::OpenOptions => {
                 // Execute_DoList64C8D8..64C911 dispatches OPTIONS only for
                 // the current House. Event4C7929 suppresses playback, then
@@ -2399,7 +2414,50 @@ impl Simulation {
                     frame_effects,
                 ))
             }
+        };
+        if result.is_ok()
+            && let Some(actor) = ordinary_actor
+            && let Some(batch) = self.path_batch.as_mut()
+        {
+            batch.cancel_arrival(actor);
+            batch.cancel_pace(actor);
+            if let Some(order) = together
+                && !house_order
+                && let Some(unit) = self.substrate.entities.get(actor)
+            {
+                batch.join_move(
+                    unit,
+                    order,
+                    self.session.binary_frame(),
+                    &self.interner,
+                    rules,
+                );
+            }
+            if rules.general.astar_corridor
+                && !planned
+                && !house_order
+                && matches!(
+                    cmd,
+                    Command::Move { .. }
+                        | Command::MegaMission {
+                            mission: MissionType::Move,
+                            target: None,
+                            destination: Some(combat::TargetKind::Cell(..)),
+                            ..
+                        }
+                )
+                && let Some(unit) = self.substrate.entities.get(actor)
+            {
+                batch.prepare_move(
+                    unit,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &self.interner,
+                    rules,
+                );
+            }
         }
+        result
     }
 
     /// A superweapon command for `owner`. A refusal is `Prerequisite` when

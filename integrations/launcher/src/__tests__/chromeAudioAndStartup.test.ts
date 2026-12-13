@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HdMapPreview, LocalMapEntry } from '../backend/tauriBridge';
-import { AUDIO_CUE_ORDER, AUDIO_CUE_SPECS, LOOKAHEAD_SEC, LobbyAudioCueManager, MASTER_GAIN_SCALE, areAllRoomHumansReady, clampAudioVolume, computeToneEnvelope, isWhisperOrMention, shouldTriggerAllReadyCue, type AudioContextLike } from '../features/audioCues';
+import { AUDIO_CUE_ORDER, AUDIO_CUE_SPECS, LOOKAHEAD_SEC, LobbyAudioCueManager, MASTER_GAIN_SCALE, clampAudioVolume, computeToneEnvelope, isWhisperOrMention, type AudioContextLike } from '../features/audioCues';
 import { installCustomSelects } from '../features/customSelect';
 import {
   assertNoDuplicateIds, flushAsync, indexHtml, mockEarthCtrl, mocks, mountFreshDom, repoRoot, resetLauncherState,
@@ -134,32 +134,6 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     expect(isWhisperOrMention('@Halvor准备了吗', 'Halvor', false)).toBe(true);
     expect(isWhisperOrMention('Halvor在吗', 'Halvor', false)).toBe(true);
     expect(isWhisperOrMention('你好Halvor在吗', 'Halvor', false)).toBe(true);
-
-    expect(areAllRoomHumansReady([{ isAi: false, isHost: true, ready: false }])).toBe(false);
-    expect(
-      areAllRoomHumansReady([
-        { isAi: false, isHost: true, ready: false },
-        { isAi: true, isHost: false, ready: true },
-      ])
-    ).toBe(false);
-    expect(
-      areAllRoomHumansReady([
-        { isAi: false, isHost: true, ready: false },
-        { isAi: false, isHost: false, ready: true },
-      ])
-    ).toBe(true);
-    expect(
-      shouldTriggerAllReadyCue(false, [
-        { isAi: false, isHost: true, ready: false },
-        { isAi: false, isHost: false, ready: true },
-      ])
-    ).toBe(true);
-    expect(
-      shouldTriggerAllReadyCue(true, [
-        { isAi: false, isHost: true, ready: false },
-        { isAi: false, isHost: false, ready: true },
-      ])
-    ).toBe(false);
 
     // 2. Manager synthesis, gating, cooldowns, AudioContext states & attention routing
     let nowMs = 10_000;
@@ -543,6 +517,8 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     // Volume slider change persists AND immediately updates top-bar button tooltip
     const volSlider = document.querySelector<HTMLInputElement>('#modal-root #ln-audio-vol')!;
     volSlider.value = '85';
+    volSlider.dispatchEvent(new Event('input'));
+    expect(volSlider.style.getPropertyValue('--pos')).toBe('85%');
     volSlider.dispatchEvent(new Event('change'));
     expect(app.state.engine.audioCuesVolume).toBe(85);
     expect(audioBtn.title).toContain('85%');
@@ -781,61 +757,40 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     });
     expect(triggerSpy).not.toHaveBeenCalled();
 
-    // Opponent marks ready -> transitions room to all-ready -> allReady cue
-    app.applyLobbyEvents({
-      cursor: 5002,
-      events: [
-        {
-          sequence: 5002,
-          kind: 'ready',
-          payload: { from: 'Tanya', ready: true },
-        },
-      ],
-    });
-    expect(triggerSpy).toHaveBeenCalledWith(
-      'allReady',
-      expect.any(Object),
-      expect.objectContaining({ isUnfocused: true })
-    );
+    // A spectator must finish their map check before the sound or chat announces readiness.
+    vi.useFakeTimers();
+    try {
+      const room = app.state.online.room;
+      room.hostName = 'Halvor';
+      room.hostOptions = { map_metadata: { source_sha256: 'a'.repeat(64) } };
+      room.members.push({ name: 'Observer', flags: 0, player_id: 'p4' });
+      app.state.activeRoom.spectators = [{ name: 'Observer', id: 'spec', isMe: false, os: 12 }];
+      const report = (from: string, status: number) => ({ kind: 'map_status', payload: { from, status } });
+      const ready = (from: string, ready = true) => ({ kind: 'ready', payload: { from, ready } });
+      const cues = () => triggerSpy.mock.calls.filter(([kind]) => kind === 'allReady');
+      app.applyLobbyEvents({ cursor: 5002, events: [
+        report('Halvor', 1), report('Tanya', 1), ready('Tanya'), report('Observer', 2), ready('Observer'),
+      ] });
+      vi.advanceTimersByTime(1000);
+      expect(cues()).toHaveLength(0);
+      app.applyLobbyEvents({ cursor: 5003, events: [report('Observer', 1)] });
+      vi.advanceTimersByTime(1000);
+      expect(cues()).toHaveLength(1);
+      expect(triggerSpy).toHaveBeenCalledWith(
+        'allReady', expect.any(Object), expect.objectContaining({ isUnfocused: true })
+      );
 
-    // Cosmetic room options revision (same roster & map) followed by guest re-ready must NOT spam allReady
-    triggerSpy.mockClear();
-    app.audioCueManager.resetCooldowns();
-    app.applyLobbyEvents({
-      cursor: 50021,
-      events: [
-        {
-          sequence: 50021,
-          kind: 'options',
-          payload: {
-            revision: 2,
-            options: {
-              launch: { selected_map_file: 'heck.map' },
-              slots: [
-                { name: 'Halvor', ai: false, country: 0, color_index: 0 },
-                { name: 'Tanya', ai: false, country: 1, color_index: 1 },
-              ],
-            },
-          },
-        },
-        {
-          sequence: 50022,
-          kind: 'ready',
-          payload: { from: 'Tanya', ready: true },
-        },
-      ],
-    });
-    expect(triggerSpy).not.toHaveBeenCalledWith('allReady', expect.any(Object), expect.any(Object));
-
-    // Explicit unready -> ready DOES trigger allReady again
-    app.applyLobbyEvents({
-      cursor: 50023,
-      events: [
-        { sequence: 50023, kind: 'ready', payload: { from: 'Tanya', ready: false } },
-        { sequence: 50024, kind: 'ready', payload: { from: 'Tanya', ready: true } },
-      ],
-    });
-    expect(triggerSpy).toHaveBeenCalledWith('allReady', expect.any(Object), expect.any(Object));
+      // Reconfirming unchanged settings stays quiet. An explicit unready/ready counts again.
+      app.audioCueManager.resetCooldowns();
+      app.applyLobbyEvents({ cursor: 5004, events: [ready('Tanya'), report('Tanya', 1)] });
+      vi.advanceTimersByTime(1000);
+      expect(cues()).toHaveLength(1);
+      app.applyLobbyEvents({ cursor: 5005, events: [ready('Tanya', false), ready('Tanya')] });
+      vi.advanceTimersByTime(1000);
+      expect(cues()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // host_changed to another player does not fire & resets seat.ready; host_changed back to ME fires playerJoined
     triggerSpy.mockClear();
@@ -1090,12 +1045,12 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     app.openAccountModal('install');
     expect(document.getElementById('lang-menu-popover')).toBeNull();
     expect(langBtn.getAttribute('aria-expanded')).toBe('false');
-    expect(document.getElementById('modal-root')!.textContent).toContain('Installation & Pfade');
+    expect(document.getElementById('modal-root')!.textContent).toContain('Spiel einrichten');
     app.closeModal();
 
     // Engine settings tab + Create Room + Online Auth modals render cleanly in German
     app.openAccountModal('engine');
-    expect(document.getElementById('modal-root')!.textContent).toContain('Engine & Grafik');
+    expect(document.getElementById('modal-root')!.textContent).toContain('Erweitert');
     app.closeModal();
     app.openOnlineAuthModal('signin');
     expect(document.getElementById('modal-root')!.textContent).toContain('Protokoll v4');
@@ -1374,7 +1329,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
       { top: 'multiplayer', sub: 'watch', expectText: 'LIVE-MATCHES ANSEHEN' },
       { top: 'multiplayer', sub: 'leaderboard', expectText: 'RANGLISTE' },
       { top: 'multiplayer', sub: 'profile', expectText: 'Porträt:' },
-      { top: 'library', sub: 'maps', expectText: 'ONLINE-KARTENBIBLIOTHEK' },
+      { top: 'library', sub: 'maps', expectText: 'Lokale Karten' },
       { top: 'library', sub: 'mods', expectText: 'MODS & REGELPRÜFUNG' },
       { top: 'replays', sub: 'replays', expectText: 'LETZTE REPLAYS' },
       { top: 'campaign', sub: 'campaign', expectText: 'KAMPAGNE' },
@@ -1820,6 +1775,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     expect(app.state.engine.menuMusicVolume).toBe(35);
     expect(volSlider.value).toBe('35');
     expect(document.getElementById('ln-music-vol-val')!.textContent).toBe('35%');
+    expect(volSlider.style.getPropertyValue('--pos')).toBe('35%');
     expect(musicCb.checked).toBe(true);
     expect(mocks.saveConfig).toHaveBeenLastCalledWith(
       expect.objectContaining({ menuMusicEnabled: true, menuMusicVolume: 35, menuMusicExtraTracks: true })
@@ -2222,7 +2178,7 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     app.setTopSection('library', 'mods');
     const probeBtn = document.getElementById('rerun-probe-btn') as HTMLButtonElement;
     expect(probeBtn.classList.contains('stable-label-btn')).toBe(true);
-    expect(probeBtn.dataset.sizeLabel).toBe('Re-run Probe');
+    expect(probeBtn.dataset.sizeLabel).toBe('Check rules');
 
     app.state.chatUnread.lobby = true;
     app.renderAll();
@@ -2695,5 +2651,116 @@ describe('Startup reveal', () => {
     } finally {
       quiet.mockRestore();
     }
+  });
+});
+
+describe('Docked chat and online players', () => {
+  const el = (id: string) => document.getElementById(id)!;
+  const key = (target: HTMLElement, key: string) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+  it('opens a third column in multiplayer and remembers its visibility independently of Skirmish', async () => {
+    await app.boot();
+    app.setTopSection('multiplayer', 'lobbies');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    expect(el('main-stage').querySelectorAll('.match-columns > .floating-glass')).toHaveLength(2);
+    app.setTopSection('skirmish');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    expect(el('main-stage').querySelector('.match-columns')).toBeNull();
+    app.setTopSection('multiplayer', 'room');
+    expect(el('main-stage').querySelectorAll('.match-columns > .floating-glass')).toHaveLength(2);
+    expect(el('ctab-room').getAttribute('aria-pressed')).toBe('true');
+    el('chat-close-btn').click();
+    app.renderAll();
+    app.setTopSection('skirmish');
+    el('players-toggle-btn').click();
+    app.setTopSection('multiplayer', 'lobbies');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    expect(el('players-drawer').classList.contains('hidden')).toBe(true);
+    app.setTopSection('skirmish');
+    expect(el('players-drawer').classList.contains('hidden')).toBe(false);
+  });
+
+  it('adds chat after connecting without duplicating the sign-in prompt or discarding a collapsed column', () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.isSimulatedLobby.mockReturnValue(false);
+    app.state.online.connected = false;
+    app.setTopSection('multiplayer', 'lobbies');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    app.state.online.connected = true;
+    app.renderAll();
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    app.toggleChatDrawer(false);
+    app.state.online.connected = false;
+    app.renderAll();
+    app.state.online.connected = true;
+    app.renderAll();
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+  });
+
+  it('shares space with the current page and preserves a draft through switching, rerenders and Escape', async () => {
+    await app.boot();
+    app.setTopSection('multiplayer', 'lobbies');
+    const stage = el('main-stage');
+    const layout = el('play-layout');
+    const input = el('bottom-chat-input') as HTMLInputElement;
+    const search = el('lobby-filter-input');
+    for (const id of ['main-stage', 'players-drawer', 'chat-drawer', 'social-bar']) {
+      expect(el(id).parentElement).toBe(layout);
+    }
+    input.focus();
+    input.value = 'Next map?';
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    expect(el('chat-toggle-btn').getAttribute('aria-expanded')).toBe('true');
+    el('players-toggle-btn').click();
+    expect(el('players-drawer').classList.contains('hidden')).toBe(false);
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    expect(el('chat-channel-prefix').getAttribute('aria-expanded')).toBe('false');
+    el('chat-toggle-btn').click();
+    expect(el('players-toggle-btn').getAttribute('aria-expanded')).toBe('false');
+    expect(el('lobby-filter-input')).toBe(search);
+
+    app.setTopSection('skirmish');
+    expect(el('main-stage')).toBe(stage);
+    expect(el('bottom-chat-input')).toBe(input);
+    expect(input.value).toBe('Next map?');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    el('chat-toggle-btn').click();
+    el('sk-change-map').click();
+    expect(el('modal-root').classList.contains('hidden')).toBe(false);
+    key(window.document.body, 'Escape');
+    expect(el('modal-root').classList.contains('hidden')).toBe(true);
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    input.focus();
+    key(input, 'Escape');
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(true);
+    expect(document.activeElement).toBe(el('chat-toggle-btn'));
+    input.focus();
+    expect(el('chat-drawer').classList.contains('hidden')).toBe(false);
+    expect(input.value).toBe('Next map?');
+    app.toggleChatDrawer(false);
+  });
+
+  it('resizes on the current axis and restores automatic sizing independently', async () => {
+    await app.boot();
+    app.toggleChatDrawer(true);
+    const layout = el('play-layout');
+    const panel = el('chat-drawer');
+    const grip = el('chat-resize-handle');
+    Object.defineProperties(panel, { offsetWidth: { value: 440 }, offsetHeight: { value: 200 } });
+    Object.defineProperties(grip, { offsetWidth: { value: 440, configurable: true }, offsetHeight: { value: 12 } });
+    grip.focus();
+    key(grip, 'ArrowUp');
+    expect(layout.style.getPropertyValue('--dock-height')).toBe('224px');
+    Object.defineProperty(grip, 'offsetWidth', { value: 8 });
+    key(grip, 'ArrowRight');
+    expect(layout.style.getPropertyValue('--dock-width')).toBe('416px');
+    key(grip, 'Home');
+    expect(layout.style.getPropertyValue('--dock-width')).toBe('');
+    expect(layout.style.getPropertyValue('--dock-height')).toBe('224px');
+    el('players-toggle-btn').click();
+    el('players-resize-handle').dispatchEvent(new MouseEvent('dblclick'));
+    expect(layout.style.getPropertyValue('--dock-height')).toBe('');
+    app.togglePlayersDrawer(false);
   });
 });

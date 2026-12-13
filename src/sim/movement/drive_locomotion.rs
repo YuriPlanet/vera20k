@@ -196,7 +196,7 @@ pub(super) fn track_speed_prefix(
     unchanged_target(None)
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_motion))]
 mod tests {
     use super::*;
     use crate::rules::locomotor_type::LocomotorKind;

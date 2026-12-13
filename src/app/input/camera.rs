@@ -173,16 +173,9 @@ pub fn restore_tactical_view(
     input.set_camera_position(point.0, point.1);
 }
 
-/// Whether the player zooms the camera: by the wheel (`MouseWheelZoom=`), or
-/// by Android's touch pinch ([`apply_touch_pinch`]) under Touch Controls,
-/// which zooms whether or not that is on. With neither, the view keeps the
-/// stock scale: turning the wheel off and loading a save both reset it.
+/// Keep the saved view distance while any available zoom control is enabled.
 pub fn player_zooms(settings: &RetailOptionsProfile) -> bool {
-    #[cfg(target_os = "android")]
-    if crate::touch_hud::active() {
-        return true;
-    }
-    settings.mouse_wheel_zoom()
+    settings.mouse_wheel_zoom() || (cfg!(target_os = "android") && settings.pinch_zoom())
 }
 
 /// Restore the local camera transaction before the map-specific clamp. The
@@ -1705,6 +1698,24 @@ fn mouse_scroll_step(
     if scroll_input_locked(world) {
         return (0.0, 0.0);
     }
+    // Sample both touch scroll modes on the PC scroll clock so they keep
+    // working while the fingers rest.
+    #[cfg(any(target_os = "android", test))]
+    {
+        let classic = &input.touch_mapper().classic;
+        if let Some((dx, dy)) = classic.scroll() {
+            let axis =
+                |n| right_drag_axis_distance(n, world.scroll_rate) as f32 / input.zoom_level();
+            return (axis(dx), axis(dy));
+        }
+        if classic.active()
+            && let Some((vx, vy)) = classic.edge_velocity(crate::util::time::Instant::now())
+        {
+            let scale = renderer.tactical_zoom(screen).map_or(1.0, |z| z.scale());
+            let step = SCROLL_STEP_US as f32 / 1_000_000.0 / scale / input.zoom_level();
+            return (vx * step, vy * step);
+        }
+    }
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
 
@@ -1934,10 +1945,8 @@ pub fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
 /// The map point under the fingers' previous centroid lands under the new
 /// one at the zoom times the spread's change, so both fingers stay on the
 /// map points they put down on until a zoom limit or the map edge stops the
-/// view. Continuous, unlike the wheel's notches. The spread zooms only on
-/// Android and only where the player zooms ([`player_zooms`]: Touch Controls
-/// or the wheel setting); elsewhere the two fingers pan, since a load or the
-/// wheel setting would reset a zoom made here.
+/// view. Android's pinch setting applies with either sidebar. Other
+/// touchscreens keep two-finger panning.
 // Its caller is the touch handler, which Linux builds without.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn apply_touch_pinch(
@@ -1969,7 +1978,7 @@ pub fn apply_touch_pinch(
     {
         return;
     }
-    let pinch = if cfg!(target_os = "android") && player_zooms(settings) {
+    let pinch = if cfg!(target_os = "android") && settings.pinch_zoom() {
         pinch
     } else {
         crate::app::input::touch::Pinch {
@@ -2012,6 +2021,19 @@ fn pinch_starts_on_battlefield(
     )
 }
 
+/// Pan by a displacement in physical window pixels. Convert through both
+/// the Options frame scale and tactical zoom. Carry any running zoom ease
+/// along so that the next frame does not undo the movement.
+pub fn pan_window_pixels(input: &mut MatchInputState, frame_scale: f32, dx: f32, dy: f32) {
+    let scale = frame_scale * input.zoom_level();
+    if !scale.is_finite() || scale <= 0.0 || !dx.is_finite() || !dy.is_finite() {
+        return;
+    }
+    let (x, y) = (dx / scale, dy / scale);
+    input.offset_zoom_anchor_world(x, y);
+    set_camera_position(input, (input.camera_x() + x, input.camera_y() + y));
+}
+
 /// [`apply_touch_pinch`] on the camera alone. The fingers are in window
 /// pixels; the Options zoom (`zoom`) scales the match frame the camera's
 /// pixels are counted in, so they go into frame pixels first, unclamped: a
@@ -2024,6 +2046,16 @@ fn pinch_view(
     pinch: crate::app::input::touch::Pinch,
     min_zoom: f32,
 ) {
+    let scale = pinch.scale as f32;
+    if scale == 1.0 || !scale.is_finite() || scale <= 0.0 {
+        pan_window_pixels(
+            input,
+            zoom.map_or(1.0, |geometry| geometry.scale()),
+            (pinch.from.x - pinch.to.x) as f32,
+            (pinch.from.y - pinch.to.y) as f32,
+        );
+        return;
+    }
     let frame = |point: winit::dpi::PhysicalPosition<f64>| {
         let point = (point.x as f32, point.y as f32);
         zoom.map_or(point, |zoom| {
@@ -2034,29 +2066,13 @@ fn pinch_view(
         })
     };
     let (from, to) = (frame(pinch.from), frame(pinch.to));
-    let scale = pinch.scale as f32;
     let zoom = input.zoom_level();
     let world = (
         from.0 / zoom + input.camera_x(),
         from.1 / zoom + input.camera_y(),
     );
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
-    if scale == 1.0 {
-        // A plain pan leaves a running zoom ease (the wheel, a reset) alone
-        // and carries its anchor along, so the ease does not pull the map
-        // back.
-        let moved = ((from.0 - to.0) / zoom, (from.1 - to.1) / zoom);
-        input.offset_zoom_anchor_world(moved.0, moved.1);
-    } else {
-        // No ease: the view follows the hand, so the target is where it is.
-        let zoom = (zoom * scale).clamp(min_zoom.min(MAX_ZOOM), MAX_ZOOM);
-        input.set_zoom_immediate(zoom);
-    }
-    let zoom = input.zoom_level();
+    let zoom = (zoom * scale).clamp(min_zoom.min(MAX_ZOOM), MAX_ZOOM);
+    input.set_zoom_immediate(zoom);
     set_camera_position(input, (world.0 - to.0 / zoom, world.1 - to.1 / zoom));
 }
 
@@ -2216,8 +2232,11 @@ pub fn spawn_pointer_world_point(
     Some(screen_point_to_world(input, x, y))
 }
 
-/// Whether the frame-pixel point lies inside the battlefield's rectangle.
-fn viewport_contains((left, top, width, height): (u32, u32, u32, u32), (x, y): (f32, f32)) -> bool {
+/// Whether a point lies inside a viewport in the same coordinate space.
+pub fn viewport_contains(
+    (left, top, width, height): (u32, u32, u32, u32),
+    (x, y): (f32, f32),
+) -> bool {
     let (x, y) = (x - left as f32, y - top as f32);
     x >= 0.0 && y >= 0.0 && x < width as f32 && y < height as f32
 }
@@ -3366,6 +3385,24 @@ mod tests {
     const SIDEBAR_W: f32 = 168.0;
     const TACTICAL_W: f32 = WINDOW_W - SIDEBAR_W;
     const TACTICAL_H: f32 = WINDOW_H - crate::ui::sidebar::BOTTOM_STRIP_HEIGHT_PX as f32;
+
+    #[test]
+    fn pan_distance_on_screen_is_independent_of_both_zooms() {
+        for density in [1.0, 2.0, 2.625] {
+            for frame in [1.0, 2.0, 2.25] {
+                for tactical in [0.5, 1.0, 2.0, 4.0] {
+                    let mut input = MatchInputState::new(Default::default());
+                    input.set_zoom_immediate(tactical);
+                    // A tenth of a second at full stick travel, or the same
+                    // physical pixel delta from the pen or two fingers.
+                    pan_window_pixels(&mut input, frame, 40.0 * density, -12.0 * density);
+                    let to_dp = frame * tactical / density;
+                    assert!((input.camera_x() * to_dp - 40.0).abs() < 0.001);
+                    assert!((input.camera_y() * to_dp + 12.0).abs() < 0.001);
+                }
+            }
+        }
+    }
 
     /// Screen position the batch shader gives a world point for a camera.
     fn screen_of(world: (f32, f32), camera: (f32, f32), zoom: f32) -> (f32, f32) {

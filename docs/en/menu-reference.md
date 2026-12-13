@@ -22,7 +22,7 @@ Where the code disagrees with this page, the code is right; fix this page in the
 Launch
 ├─ EA logo / intro movie (only Esc skips them; the intro plays on the first launch only)
 ├─ Startup splash (at least 6 s, no controls)
-├─ Startup failure card (game files not found / menu failed to load / config.toml unreadable / settings folder unusable)
+├─ Startup failure card (game files not found / menu failed to load / VERA.INI unreadable / settings folder unusable)
 │   ├─ Quit
 │   └─ Import Game Files (Android only) → Choose Folder / Choose ZIP / Cancel / Close
 ├─ Update offer (desktop only, appears before the main menu at startup, or once it is idle): Update or Download / Skip Version【[VERA] SkipUpdate】/ Later
@@ -46,7 +46,8 @@ Launch
     │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] TechLevel / Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
     │   │   │     No Harvester Auto-Attack【[Skirmish] NoHarvesterAutoAttack】, Terrain Deformation【[VERA] TerrainDeformation】,
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
-    │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】, OK
+    │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】,
+    │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, OK
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites), map list, search field, Add/Remove Favorite【MapFavorites.txt】
     │   │       ├─ Use Map / Cancel
@@ -91,7 +92,7 @@ Launch
     │   ├─ Co-op difficulty, chat; with a missing map: Download / Leave
     │   └─ Room Game Options popup, two pages:
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
-    │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack; More Options
+    │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options
     │       └─ Superweapon Limit, Destroyable Bridges, In-game Allying, No Yuri, No France, No Spy, No Stolen Tech,
     │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs; Main Options
     │       【retail items in [LAN] or [WonlinePref]; VERA's additions this run only】
@@ -100,7 +101,7 @@ Launch
     │
     ├─ Options (6 pages, see the table below)
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
-    │   ├─ Mods (not in the web build): mod list, Use This Mod【config.toml [paths] mod; restarts】,
+    │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
@@ -119,7 +120,7 @@ Launch
 | **Game Options** | Difficulty【[Options] Difficulty】*(locked in a match)*, Shift-Click Batch Queue【[VERA] ShiftQueue】, Building Production Queue【[VERA] BuildingProductionQueue】*(next game)*, Original AI【[VERA] OriginalAI】*(next skirmish; [VERA AI](vera-ai.md))*, Auto Repair【[VERA] AutoRepair】, Ares (Auto/On/Off)【[VERA] Ares】*(next launch)*, Custom End Game Banner / Score / Movie【[VERA] CustomEndGameBanner / Score / Movie】, Commander Clips【[VERA] CommanderFeedback】 |
 | **UI Options** | Sidebar size (Normal/Large/XL)【[VERA] Sidebar】, Sidebar Columns 2–5【[VERA] SidebarColumns】, HD Radar【[VERA] HdRadar】, Smooth Sidebar【[VERA] SmoothSidebar】, Health Bars (Original/All Units/All Units Not Full)【[VERA] HealthBars】, Tooltips【[Options] ToolTips】, Target Lines【[Options] UnitActionLines】, See Hidden Objects【[Options] ShowHidden】, Compact Super Timers【[VERA] CompactSuperTimers】, Grouped Super Timers【[VERA] GroupedSuperTimers】, Detailed EVA Text【[VERA] DetailedEvaText】, Convenience Help【[VERA] ConvenienceHelp】; button: Edit Layout *(match only)* |
 | **Audio Options** | Output Device【[VERA] AudioOutput】*(not in the web build)*, Music Volume【[Audio] ScoreVolume】, Sound Volume【[Audio] SoundVolume】, Voice Volume【[Audio] VoiceVolume】 |
-| **Controls** | Scroll Rate【[Options] ScrollRate】, Right-Click Orders【[VERA] RightClickOrders】, Minimap Beacons【[VERA] MinimapBeacons】, Mouse Wheel Zoom【[VERA] MouseWheelZoom】, Touch Controls【[VERA] TouchControls】*(Android only, next battle)*, Lock Cursor to Window【[VERA] LockCursorInMatch】*(during a match; the browser page's `?lock-cursor=on|off`, or `VERA20K_LOCK_CURSOR=on|off` when the game starts, sets it and saves it)* |
+| **Controls** | Scroll Rate【[Options] ScrollRate】, Right-Click Orders【[VERA] RightClickOrders】, Minimap Beacons【[VERA] MinimapBeacons】, Mouse Wheel Zoom【[VERA] MouseWheelZoom】, Touch Controls【[VERA] TouchControls】*(Android only, next battle)*, Lock Cursor to Window【[VERA] LockCursorInMatch】*(during a match, freed while the in-game menu is open; the browser page's `?lock-cursor=on|off`, or `VERA20K_LOCK_CURSOR=on|off` when the game starts, sets it and saves it)* |
 | **General** | Language【[VERA] Language】, Original YR Style【[VERA] YROriginalStyle】, Smooth unit movement【[VERA] RenderInterpolation】, Smooth Online Menus【[VERA] SmoothOnlineMenus】, HD Map Previews【[VERA] HdMapPreviews】*(not in the web build)*, VERA Icon【[VERA] VeraIcon】, Skip Intro【[VERA] SkipIntro】*(next launch)*, Show String Keys【[VERA] ShowStringKeys】; button: Check for Updates *(locked in a match, not in the web build)* |
 
 High refresh rate in battle is off by default. Turn it on in Display or set `HighRefreshRateInBattle=yes` under `[VERA]` in `VERA.INI`. With VSync on or off, the battlefield can draw at the monitor's refresh rate when drawing is fast enough. This can make unit movement smoother and use more GPU time.
@@ -132,16 +133,20 @@ The Audio page's Output Device list picks where the music and sound play. Its fi
 
 ## 2. In a match
 
+In campaign and skirmish, open **Game Controls** to see all seven tabs on the right. You can switch directly between settings. **Sound** opens Themes and the volume sliders. Choose the output device beside Language in **General** on supported platforms. Network matches keep the five shortcuts and the full Options pages.
+
 ```
 In a match
 ├─ In-game menu (Esc or the sidebar Options tab; pauses the local game while open)
-│   ├─ Game Controls page (always shown first)
-│   │   Game Speed【[Options] GameSpeed】, Scroll Rate, the three volumes, Target Lines, See Hidden Objects, Tooltips
-│   │   Buttons: Set Window Size (desktop only), Keyboard, Sound
-│   ├─ Options column: Keyboard + the 6 Options pages above (no Mods) + Back
-│   │   Online matches add "Internet Game Controls": Connection, Game Speed (this run only, sent on Resume)
-│   ├─ Sound page: the three volumes, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】, track list, Play, Stop, Back
-│   ├─ Keyboard page (same as the front end)
+│   ├─ Game Controls → Game Speed【[Options] GameSpeed】, Scroll Rate, Target Lines, See Hidden Objects, Tooltips
+│   │   ├─ Sound → Themes, music, sound and voice volume, track list, Play / Stop【[Audio] InGameMusic】, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】
+│   │   ├─ Keyboard → key bindings
+│   │   ├─ Display → Display Options, including Set Window Size beside Zoom (desktop)
+│   │   ├─ Gameplay → Game Options, including Connection and Game Speed in non-relay Internet matches (sent on Resume)
+│   │   ├─ General → language, menus, startup, Experimental and the audio output device in single player
+│   │   ├─ Interface (single player) → radar, health bars, timers and Edit Layout
+│   │   ├─ Mouse (single player, Controls on Android) → scrolling, orders, beacons, wheel zoom and queues
+│   │   └─ Back → Game Controls from a settings tab, then the pause menu
 │   ├─ Load / Save / Delete Game (single player only): save list, save name, confirmation
 │   ├─ Abort Mission → Leave / Restart (campaign) or Observe (network) / Resume Mission
 │   │      In a WOL tournament this is Surrender instead: OK / Cancel
@@ -180,21 +185,22 @@ Remove an item here once it is fixed.
 
 **One setting, several entry points**
 
-- The three volumes appear in 4 places: the Audio Options page, the in-match Game Controls page, the Sound page, and Sound Options under WOL Options.
+- Audio Options, Themes and WOL Sound Options share the three volume sliders.
 - Scroll Rate, Target Lines, See Hidden Objects and Tooltips appear on both Game Controls and an Options page.
-- In a match, the Keyboard page has 3 entry points.
+- In network matches, the Controls and Audio Options pages also open Keyboard and Themes.
 - Full Screen, Performance Stats and Language are in both the front-end Esc menu and Options.
 - Online matches have two Game Speed sliders that apply differently and have different ranges.
 
 **One rule set, saved three times**
 
 - Skirmish, LAN rooms and online rooms each keep their own Short Game, Crates, Credits and so on: in `[Skirmish]`, `[LAN]` and `[WonlinePref]`.
+- **VERA20K Pathfinding** is on by default. Turn it off for original RA2/YR movement. Skirmish remembers the choice. Each LAN or custom online room starts on VERA20K and the host chooses for everyone. Retail games are unranked. Quick Match uses VERA20K.
 - The room's own additions (country bans, bridges, allying, No Harvester Auto-Attack) and its Superweapon Limit, Terrain Deformation, Building Production Queue and Fix Original Gameplay Bugs are never saved when changed in the room.
 - Room name, ranked game, lobby watching and max players reset when the game restarts.
 
 **Changes not saved, or shown state out of date**
 
-- Changes on the in-match Sound page are not written to VERA.INI right away; they wait for a later full save.
+- Changes on the Themes page take effect immediately. The next full settings save writes them to VERA.INI.
 - After Ctrl+Alt+L locks the cursor, the Options checkbox does not follow.
 - The online lobby's Observe checkbox is saved only by WOL Options OK.
 - Going from Options to Keyboard and back does not write earlier Options changes to the file.

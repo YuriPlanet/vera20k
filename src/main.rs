@@ -41,6 +41,40 @@ fn run() -> Result<i32> {
     // anything else runs, so no process this game starts inherits it.
     // SAFETY: nothing has started a thread yet; the worker pool starts below.
     unsafe { vera20k::util::launch_ticket::take_from_env() };
+    // Training starts its own simulation pool. The final installer build
+    // has neither this switch nor the benchmark code.
+    #[cfg(vera20k_pgo_train)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--pgo-train")
+    {
+        vera20k_core::run_pgo_training(std::env::args().skip(2)).map_err(anyhow::Error::msg)?;
+        return Ok(0);
+    }
+    let mut args = Vec::new();
+    let mut input = std::env::args_os().skip(1);
+    while let Some(arg) = input.next() {
+        if arg == "--settings-dir" {
+            let folder = input
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("--settings-dir needs a folder"))?;
+            vera20k::util::config::set_settings_dir(folder.into())?;
+        } else {
+            args.push(arg);
+        }
+    }
+    // The Windows installer delegates byte-preserving profile updates to the
+    // same code the desktop folder picker uses, before the game opens a window.
+    if args.first().is_some_and(|arg| arg == "--set-game-dir") {
+        anyhow::ensure!(
+            args.len() == 2 && !args[1].is_empty(),
+            "--set-game-dir needs one folder"
+        );
+        let directory = vera20k::util::config::requested_settings_dir()
+            .ok_or_else(|| anyhow::anyhow!("--set-game-dir requires --settings-dir"))?;
+        vera20k::util::config::select_game_folder(directory, &std::path::absolute(&args[1])?)?;
+        return Ok(0);
+    }
     // Before any switch below simulates: the pool's workers take simulation
     // items and need the game's stack (`sim::parallel::worker_pool`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -50,37 +84,29 @@ fn run() -> Result<i32> {
     // resolves the same roots. The saved edition is read with VERA.INI
     // (`GameConfig::use_ra2_mode`).
     {
-        let args: Vec<_> = std::env::args_os().skip(1).collect();
         let refs: Vec<_> = args.iter().map(std::ffi::OsString::as_os_str).collect();
         vera20k::util::ra2_launch::configure(&refs);
     }
-    if let Some(result) =
-        vera20k::app::frontend::launch::try_replay_verify(std::env::args_os().skip(1))
+    if let Some(result) = vera20k::app::frontend::launch::try_replay_verify(args.iter().cloned()) {
+        return result;
+    }
+    if let Some(result) = vera20k::app::frontend::launch::try_game_data_check(args.iter().cloned())
     {
         return result;
     }
-    if let Some(result) =
-        vera20k::app::frontend::launch::try_game_data_check(std::env::args_os().skip(1))
-    {
-        return result;
-    }
-    if let Some(result) =
-        vera20k::app::frontend::launch::try_language_check(std::env::args_os().skip(1))
-    {
+    if let Some(result) = vera20k::app::frontend::launch::try_language_check(args.iter().cloned()) {
         return result;
     }
     // docs/en/spawn.md "Version": this build's version; JSON on stdout.
-    if let Some(result) = vera20k::app::frontend::launch::try_version(std::env::args_os().skip(1)) {
+    if let Some(result) = vera20k::app::frontend::launch::try_version(args.iter().cloned()) {
         return result;
     }
     // docs/en/spawn.md: headless launch compatibility probe; JSON on stdout.
-    if let Some(result) = vera20k::app::frontend::launch::try_probe(std::env::args_os().skip(1)) {
+    if let Some(result) = vera20k::app::frontend::launch::try_probe(args.iter().cloned()) {
         return result;
     }
     // docs/en/spawn.md "Random maps": headless random-map file; JSON on stdout.
-    if let Some(result) =
-        vera20k::app::frontend::launch::try_generate_map(std::env::args_os().skip(1))
-    {
+    if let Some(result) = vera20k::app::frontend::launch::try_generate_map(args.iter().cloned()) {
         return result;
     }
     // A launch from the macOS app bundle or the Linux AppImage works in the
@@ -89,5 +115,5 @@ fn run() -> Result<i32> {
     let log_path = vera20k::entry::init_logging();
     vera20k::entry::log_banner(log_path.as_deref());
 
-    vera20k::entry::finish(vera20k::entry::run(app_bundle))
+    vera20k::entry::finish(vera20k::entry::run_with_args(app_bundle, args))
 }

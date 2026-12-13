@@ -64,6 +64,7 @@ pub fn saved_game_layout(
         convert: (mode == SavedSeedMode::Load).then(|| column_button(CONVERT_DLU_TOP)),
         load: None,
         delete: None,
+        replays: None,
         // 609730 ->60B350: bottom button follows the SIDE3 upper edge.
         back: shell.lower_button_rect(width, button_size),
         // Active60B550 uses parent left+10 and bottom-existingheight-1.
@@ -76,6 +77,7 @@ pub fn saved_game_layout(
 /// Load `0x40F`: the only top button of `0xB7` (`0x006091A5`).
 pub const LOAD_BUTTON: u16 = 0x040F;
 pub const CONVERT_BUTTON: u16 = 0x7503;
+pub const REPLAYS: u16 = 0x7FA1;
 /// Back `0x686`, the bottom button (`0x00609844`).
 pub const BACK_BUTTON: u16 = 0x0686;
 /// The template's third stacked tile (`0x006091A5` places only the first).
@@ -102,6 +104,8 @@ pub const LOAD_SAVED_GAME_PAGE: MenuPageSpec = MenuPageSpec {
         // VERA: the third tile deletes the selected save, after the shared
         // browser's confirmation box (`SavedSeedOutcome::Delete`).
         MenuPageButtonSpec::new(DELETE, DELETE_DLU_TOP, "GUI:Delete", "VERA:DeleteSaveHelp"),
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        MenuPageButtonSpec::new(REPLAYS, 203, "VERA:Replays", "VERA:ReplaysHelp"),
     ],
     back: MenuPageButtonSpec::new(BACK_BUTTON, 346, "GUI:Back", "STT:LoadButtonBack").returning(2),
 };
@@ -155,7 +159,7 @@ fn saved_game_layout_on(
 ) -> MainMenuSavedGameLayout {
     if mode != SavedSeedMode::Load {
         page.buttons
-            .retain(|button| button.id != CONVERT_BUTTON && button.id != DELETE);
+            .retain(|button| matches!(button.id, LOAD_BUTTON | BACK_BUTTON));
     }
     let rect = |id| {
         let dlu = template(mode, id);
@@ -180,6 +184,7 @@ fn saved_game_layout_on(
         convert: page.button_rect(CONVERT_BUTTON),
         load: None,
         delete: page.button_rect(DELETE),
+        replays: page.button_rect(REPLAYS),
         back: button(BACK_BUTTON),
         blank: page.status_help,
         scale: page.scale,
@@ -249,6 +254,33 @@ mod tests {
                 main_menu_saved_game_layout(mode, 800, 600).browser.delete,
                 None,
                 "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    fn replays_follows_delete_only_on_the_load_page() {
+        for layout in [
+            main_menu_saved_game_layout(SavedSeedMode::Load, 800, 600),
+            geom::fit_window(640, 480, |w, h| {
+                main_menu_saved_game_layout(SavedSeedMode::Load, w, h)
+            }),
+            wide_main_menu_saved_game_layout(SavedSeedMode::Load, 1600, 900).unwrap(),
+        ] {
+            let delete = layout.browser.delete.unwrap();
+            let replays = layout.browser.replays.unwrap();
+            assert_eq!(Some(replays), layout.page.button_rect(REPLAYS));
+            assert_eq!((replays.x, replays.w), (delete.x, delete.w));
+            assert!(delete.y + delete.h <= replays.y);
+            assert!(replays.y + replays.h <= layout.browser.back.y);
+        }
+        for mode in [SavedSeedMode::Save, SavedSeedMode::Delete] {
+            assert!(
+                main_menu_saved_game_layout(mode, 800, 600)
+                    .browser
+                    .replays
+                    .is_none()
             );
         }
     }

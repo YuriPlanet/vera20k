@@ -1236,6 +1236,7 @@ impl Simulation {
             &sim.interner,
             rules,
             &sim.houses,
+            sim.path_batch.as_ref(),
         );
         // Process_Movement's no-queue request and the Process_Track after it.
         // When the active-track Process_Track(0) ends its track, the same
@@ -1273,6 +1274,7 @@ impl Simulation {
                         sim.session.binary_frame(),
                         movement::movement_tick::MoverReentry::FootPath(request),
                         rules,
+                        sim.path_batch.as_ref(),
                     );
                 }
             }
@@ -1305,6 +1307,28 @@ impl Simulation {
                 // immediately; it must not run the common rest-speed tail.
                 if out {
                     process_tail = false;
+                }
+                // A follower can reach the end of a step just before
+                // the leader frees the next one. Leave the unused part of
+                // this step for the next turn. A full blocked turn still
+                // clears it, so waiting can never accumulate movement.
+                if retry
+                    && !out
+                    && sim
+                        .path_batch
+                        .as_ref()
+                        .is_some_and(|batch| batch.in_file(id))
+                    && let Some(actor) = sim.substrate.entities.get(id)
+                    && actor.locomotor.as_ref().is_some_and(|l| {
+                        l.track_progress(family)
+                            .is_some_and(|pr| pr.turn_index() == -1)
+                    })
+                    && sim
+                        .path_batch
+                        .as_ref()
+                        .is_some_and(|batch| batch.rolling_file(actor))
+                {
+                    break;
                 }
                 if !out
                     && sim
@@ -1349,16 +1373,32 @@ impl Simulation {
             )
             .map_err(|cause| frame_error(sim, cause))?
             {
-                Some(fresh_budget) => sim
-                    .try_run_track_points_observed(
+                Some(fresh_budget) => {
+                    let budget = if let Some(batch) = sim.path_batch.as_ref() {
+                        batch.deck_budget(
+                            invocation.entity_id,
+                            fresh_budget,
+                            &sim.substrate.entities,
+                            &sim.substrate.occupancy,
+                            movement::SpeedRules::new(rules, &sim.interner, &sim.houses),
+                        )
+                    } else {
+                        fresh_budget
+                    };
+                    sim.try_run_track_points_observed(
                         invocation,
-                        fresh_budget,
+                        movement::path_batch::group_pace::limit(
+                            sim.path_batch.as_ref(),
+                            invocation.entity_id,
+                            budget,
+                        ),
                         rules,
                         overlay_registry,
                         &mut |_, _, _| {},
                         effects,
                     )
-                    .map_err(|cause| frame_error(sim, cause))?,
+                    .map_err(|cause| frame_error(sim, cause))?
+                }
                 None => Default::default(),
             };
             outcome.bridge_state_changed |= pass.bridge_state_changed;
@@ -1403,6 +1443,7 @@ impl Simulation {
                 sim.session.binary_frame(),
                 movement::movement_tick::MoverReentry::AfterTrackEnd(invocation.entity_id),
                 rules,
+                sim.path_batch.as_ref(),
             );
             retry = true;
         }
@@ -1810,9 +1851,38 @@ impl Simulation {
         let mut walked = Ok(());
         if !self.turn_streams || self.idle_sleep.check {
             let mut walk = super::sim_object_admission::LiveObjectWalk::default();
-            while let Some(stable_id) =
-                next_live_object(&self.substrate.logic, &self.substrate.entities, &mut walk)
-            {
+            // Match the movement pass's order even if some vehicles have
+            // already parked. Only participating slots change places. An
+            // object removed and reinserted takes its new slot normally.
+            let mark = self.substrate.logic.append_watermark();
+            let mut files = self
+                .path_batch
+                .as_ref()
+                .map(|batch| batch.file_turns())
+                .unwrap_or_default();
+            loop {
+                let logic = &self.substrate.logic;
+                let slot = next_live_object(logic, &self.substrate.entities, &mut walk);
+                let present = |id| logic.first_append_number(id).is_some_and(|n| n < mark);
+                let stable_id = match (slot, self.path_batch.as_ref()) {
+                    (Some(id), Some(batch)) if batch.in_file(id) && present(id) => {
+                        let Some(next) = files.take_slot(batch, id) else {
+                            continue;
+                        };
+                        if !present(next) {
+                            continue;
+                        }
+                        next
+                    }
+                    (Some(id), _) => id,
+                    (None, _) => {
+                        let Some(next) = files.remaining() else { break };
+                        if !present(next) {
+                            continue;
+                        }
+                        next
+                    }
+                };
                 #[cfg(any(test, feature = "test-support"))]
                 let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                 // The slot's visit, and everything it calls, draws from its
@@ -2386,7 +2456,7 @@ impl Simulation {
                         movement::parallel_pass::compute_movement_batch(&view, &candidates)
                     };
                     let mut move_stats = movement::MovementTickStats::default();
-                    let (mut admitted, deferred) =
+                    let (mut admitted, mut deferred) =
                         movement::parallel_pass::apply_pure_movement_batch(
                             &mut self.substrate.entities,
                             &mut self.substrate.occupancy,
@@ -2403,6 +2473,9 @@ impl Simulation {
                             &candidates,
                             &plans,
                         );
+                    if let Some(batch) = &self.path_batch {
+                        batch.order_files(&mut deferred, |idx| candidates[idx].id);
+                    }
                     let mut ended = vec![false; candidates.len()];
                     for (turn, &idx) in deferred.iter().enumerate() {
                         // VERA-only (sim-scale, results unchanged): ask for the
@@ -2901,6 +2974,28 @@ impl Simulation {
             self.substrate.logic.flush_deferred_removals();
             scratch.clear();
             self.pass_scratch = scratch;
+        }
+        if let Some(batch) = self.path_batch.as_mut() {
+            use crate::sim::mission::{MissionId, MissionType};
+            let now = self.session.binary_frame();
+            let moves = batch.formation_moves(
+                &self.substrate.entities,
+                &self.substrate.occupancy,
+                self.map.path_grid.as_deref(),
+                &*self.team_script_vm,
+                now,
+                rules,
+            );
+            for (id, target) in moves {
+                if self.set_unit_destination(id, target, rules, false, effects)
+                    && let Some(actor) = self.substrate.entities.get_mut(id)
+                    && actor.mission.effective().known() == Some(MissionType::Guard)
+                {
+                    actor
+                        .mission
+                        .assign_transition(MissionId::from_known(MissionType::Move), now);
+                }
+            }
         }
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();

@@ -353,7 +353,7 @@ of the player's own, so it brings the mod a launch plays:
 - `import_mod_file(folder, name, bytes)` puts one file of a mod at
   `/mods/<folder>/<name>`. Between launches, as `import_spawn_file`.
 - `set_mod(folder)` chooses the mod the next `start_spawn`, `start_game` or
-  `probe` plays (`null` for none). It is config.toml's `[paths] mod` on the
+  `probe` plays (`null` for none). It is VERA.INI's `[Paths] Mod` on the
   desktop, so a missing folder or a `Needs=` above this version starts the
   original game and says why. `probe` then reports the mod's rules digest and
   campaigns.

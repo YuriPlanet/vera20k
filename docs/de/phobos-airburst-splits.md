@@ -137,16 +137,17 @@ Warhead-Körper die Bedingungen `AffectsAbovePercent`/`AffectsBelowPercent`,
 `AffectsVeterancy`, neutral und `AffectsInvokerOnly`; bei Fehlschlag springt
 die Detonation zu den Einschlag-Extras (`0x469AA4`).
 
-## Restpunkte
+## Verhalten und Zahlenpolitik
 
 - Die Zufalls-Zellphase wählt eine Zelle, kein Objekt; ein Gebäude in dieser
   Zelle kann daher auch mit `Shrapnel.IgnoreHitBuildings=yes` getroffen werden.
-  Auch Phobos' Fallback filtert keine Objekte, das ist also das native/
-  Phobos-Verhalten und keine zusätzlich fehlende Prüfung.
-- `Splits.UseWeaponTargeting` wendet `AA`/`AAOnly` des Kindprojektils nach den
-  Waffenfiltern an; der Shrapnel-Zweig liest nur die Kindwaffe.
+  Auch Phobos' Fallback filtert keine Objekte; das ist natives/Phobos-Verhalten,
+  das VERA beibehält.
+- `SplitsProjectileCheck` läuft vor `IsAllowedSplitsTarget`, wie in Phobos;
+  der Shrapnel-Zweig liest nur die Kindwaffe. Beide sind reine `&&`-Gates.
 - Ein `Gravity=`, dessen binary32-Cast unendlich ist (etwa `1e39`), wird als
-  Autorwert gelesen und gehasht, aber VERA lehnt ihn zur Laufzeit ab und fällt
-  auf `[AudioVisual] Gravity=` zurück, weil seine finite x87-Teilmenge keine
-  Unendlichkeit darstellt. Phobos würde die Unendlichkeit in die
-  Startberechnung übernehmen.
+  Autorwert gelesen und gehasht. VERA klemmt ihn für die finiten x87-Pfade auf
+  `i32::MAX` (`2147483647`, binary64 `0x41df_ffff_ffc0_0000`) statt auf
+  `[AudioVisual] Gravity=` zurückzufallen. Phobos würde die Unendlichkeit in
+  die Startberechnung übernehmen; die Klemmung hält den Autorwert endlich und
+  deterministisch.

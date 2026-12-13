@@ -417,6 +417,7 @@ pub(super) fn arm_build_via(
     }
 }
 
+#[cfg(tests_sim_production)]
 #[test]
 fn exit_coord_parsed_and_used_for_spawn() {
     let rules = factory_rules();
@@ -453,6 +454,7 @@ fn exit_coord_parsed_and_used_for_spawn() {
     );
 }
 
+#[cfg(tests_sim_production)]
 #[test]
 fn war_factory_spawn_contact_is_marked_per_produced_mover() {
     let rules = factory_rules();
@@ -509,6 +511,7 @@ fn war_factory_spawn_contact_is_marked_per_produced_mover() {
     );
 }
 
+#[cfg(tests_sim_production)]
 #[test]
 fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     let rules = RuleSet::from_ini_with_fixed_art_for_test(&IniFile::from_str(
@@ -718,6 +721,7 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     );
 }
 
+#[cfg(tests_sim_production)]
 #[test]
 fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
     let rules = naval_production_rules();
@@ -880,6 +884,7 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
     assert_eq!(sim.houses[&americans].stats().built(), 0);
 }
 
+#[cfg(tests_sim_production)]
 #[test]
 fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     let rules = naval_production_rules();
@@ -1125,6 +1130,7 @@ fn deliver_naval_yard_ship(sim: &mut Simulation, rules: &RuleSet) -> (u16, u16) 
 /// Techno in the rally walk's water cell, with no alive or Health test: an
 /// infantry corpse on its Die1 sequence there refuses the fast path, as a
 /// living swimmer would, and the ship leaves by another cell.
+#[cfg(tests_sim_production)]
 #[test]
 fn an_infantry_corpse_in_the_rally_cell_refuses_the_naval_fast_path() {
     let rules = naval_rules_with_infantry("0=E1\n", "[E1]\nImage=GI\nStrength=100\n");
@@ -1155,6 +1161,7 @@ fn an_infantry_corpse_in_the_rally_cell_refuses_the_naval_fast_path() {
     assert_eq!(deliver_naval_yard_ship(&mut clear, &rules), (14, 12));
 }
 
+#[cfg(tests_sim_production)]
 #[test]
 fn naval_delivery_success_uses_producer_rally_then_move_and_recentres() {
     let rules = naval_production_rules();

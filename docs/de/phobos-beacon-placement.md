@@ -116,21 +116,22 @@ TaranDahl).
   gehasht werden; ein Spiel mit einer der beiden Tasten trägt sie daher im
   Mehrspieler-Regeldigest.
 
-## Restabweichungen
+## Unterschied zu Phobos
+
+- Wenn kein Eintrag die Reihenfolge 1 trägt, behält VERA die Vanilla-Ablehnung
+  und lässt den Platzierungsmodus aus; nativ bleibt das Modusbyte an, sodass
+  ein Platzierungsmodus erscheinen kann, der nichts platzieren kann. Auch das
+  `Unselect_All` des Eintritts läuft nicht, eine bestehende Auswahl bleibt.
+- VERA behandelt die Reihenfolge 1 nur dann als den ältesten Eintrag, wenn
+  der Platz noch einen Eintrag hält. Nativ wählt den genannten Platz ohne
+  diese Prüfung, ein durch Paketverlust geleerter Platz hätte dort keinen
+  Eintrag.
+
+## Geltungsbereich und Implementierung
 
 - Die Entfernung betrifft nur das House des lokalen Spielers, wie nativ
   `PlayerPtr`s House gelesen wird. Ein Zuschauer oder ein besiegter Spieler
   hat keine Entfernung.
-- Der native Hook lässt das Modusbyte auch dann an, wenn kein Eintrag die
-  Reihenfolge 1 trägt; das kann nur nach dem Ersetzen eines belegten Platzes
-  passieren (praktische Ursache ist ein verlorenes Paket). VERA behält dann
-  die Vanilla-Ablehnung, der Modus bleibt also aus, statt einen
-  Platzierungsmodus zu zeigen, der nichts platzieren kann; auch das
-  `Unselect_All` des Eintritts läuft nicht, eine bestehende Auswahl bleibt.
-- `earliest` behandelt die Reihenfolge 1 nur dann als den ältesten Eintrag,
-  wenn der Platz noch einen Eintrag hält; nativ wählt den genannten Platz ohne
-  diese Prüfung, ein durch Paketverlust geleerter Platz hätte dort keinen
-  Eintrag.
 - Die Darstellungsänderung folgt `rules.phobos()`, nicht einer der beiden
   Tasten, weil Phobos das Gate bedingungslos patcht. Ein Phobos-Spiel ohne die
   Hotkey-Taste stellt eine Offline-Platzierung der Schaltfläche daher
@@ -138,12 +139,15 @@ TaranDahl).
 - Die Reihenfolge ist clientlokaler Zustand neben den Leuchtfeuereinträgen:
   Sie wird nicht gespeichert, nicht geladen und nie gesendet. Ein Peer hört nur
   die gewöhnliche Löschung.
+- Nativ ruft vor dem Auswählen des ältesten Eintrags `MapClass::UnselectAll`
+  auf. VERA löscht nur die Auswahlflags der Leuchtfeuer; bei einem normalen
+  Eintritt räumt das `unselect_all` des Eintritts dann die Objektauswahl auf,
+  sodass der Spieler dasselbe Ergebnis sieht.
+
+## Kompatibilität
+
 - Beide Tasten reisen in `PhobosGlobals`, dessen Digest-Tag jetzt
   `phobos-globals-v3` lautet. Ein vor dieser Änderung gebauter Stand berechnet
   für jedes Spiel mit einem Nicht-Standardwert in `PhobosGlobals` einen
   anderen Regeldigest, sodass die ältere Seite die Partie als Regelunterschied
   ablehnt.
-- Nativ ruft vor dem Auswählen des ältesten Eintrags `MapClass::UnselectAll`
-  auf. VERA löscht nur die Auswahlflags der Leuchtfeuer; bei einem normalen
-  Eintritt räumt das `unselect_all` des Eintritts dann die Objektauswahl auf,
-  sodass der Spieler dasselbe Ergebnis sieht.

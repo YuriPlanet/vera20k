@@ -6,6 +6,9 @@ support:
   - extension: Phobos
     state: implemented
     optional: true
+differences:
+  - With no record carrying order 1, VERA keeps the stock refusal and leaves the placement mode off; native leaves the mode byte on.
+  - VERA treats order 1 as the oldest only while its slot still holds a record; native selects the slot the order names without checking it.
 ---
 
 # Beacon placement options
@@ -107,29 +110,33 @@ TaranDahl).
   whose non-default values hash under the `phobos-globals-v3` tag, so a game
   that sets either carries them in the multiplayer rules digest.
 
-## Residuals
+## Difference from Phobos
+
+- With no record carrying order 1, VERA keeps the stock refusal and leaves the
+  placement mode off; native leaves the mode byte on, so it can show a placement
+  mode that cannot place anything. The entry's own `Unselect_All` does not run
+  either, so an existing selection stays.
+- VERA treats order 1 as the oldest only while its slot still holds a record.
+  Native selects the slot the order names without checking it, so a slot emptied
+  by packet-loss drift has no record there.
+
+## Scope and implementation
 
 - The removal only touches the local player's House, as native reads
   `PlayerPtr`'s House. A spectator or a defeated player has no removal.
-- Native's hook leaves the mode byte on even when no record carries order 1,
-  which can only happen after a record replaced an occupied slot (a lost
-  packet is the practical cause). VERA then keeps the stock refusal, so the
-  mode stays off instead of showing a placement mode that cannot place
-  anything; the entry's own `Unselect_All` does not run either, so an existing
-  selection stays.
-- `earliest` treats order 1 as the oldest only while its slot still holds a
-  record; native selects the slot the order names without checking it, so a
-  slot emptied by packet-loss drift has no record there.
 - The presentation change follows `rules.phobos()`, not either key, because
   Phobos patches the gate unconditionally. A Phobos game without the hotkey
   key therefore still presents an offline button placement.
 - The order is client-local state beside the beacon records: it is not saved,
   not loaded, and never sent. A peer hears only the ordinary deletion.
-- Both keys ride in `PhobosGlobals`, whose digest tag is now
-  `phobos-globals-v3`. A build made before this change computes a different
-  rules digest for any game that sets a non-default `PhobosGlobals` value, so
-  the older side refuses the match as a rules difference.
 - Native calls `MapClass::UnselectAll` before selecting the oldest record.
   VERA clears the beacon selection flags only; on a normal entry its own
   `unselect_all` then clears object selection, so the player sees the same
   result.
+
+## Compatibility
+
+- Both keys ride in `PhobosGlobals`, whose digest tag is now
+  `phobos-globals-v3`. A build made before this change computes a different
+  rules digest for any game that sets a non-default `PhobosGlobals` value, so
+  the older side refuses the match as a rules difference.

@@ -327,7 +327,7 @@ fn apply_saved_seed_outcome(
 ) {
     match outcome {
         SavedSeedOutcome::Close => close_saved_seed_browser(game_config, skirmish_shell),
-        SavedSeedOutcome::BeginConvert(_) => {}
+        SavedSeedOutcome::BeginConvert(_) | SavedSeedOutcome::OpenReplays => {}
         SavedSeedOutcome::Load(file_name) => load_random_map_seed(
             game_config,
             chrome,

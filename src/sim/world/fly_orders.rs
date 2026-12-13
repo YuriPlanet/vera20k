@@ -463,23 +463,7 @@ impl Simulation {
                     MissionType::Enter
                 }
                 None => {
-                    destination = Some(aircraft_nearest_friendly_airfield_cell(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &self.substrate.occupancy,
-                        &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.houses,
-                        self.map.zone_grid.as_ref(),
-                        self.map.path_grid.as_deref(),
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        self.session.binary_frame(),
-                        id,
-                        rules,
-                    ));
+                    destination = Some(self.aircraft_nearest_friendly_airfield_cell(id, rules));
                     MissionType::Move
                 }
             };

@@ -1,63 +1,21 @@
 //! Profile data stays with the installed engine. The launcher supplies monitor
 //! names and sizes and relays the versioned options request over a pipe.
 use super::{process, RunningEngine};
-use crate::config::{is_macos_app_bundle_exe, vera_data_dir};
+use crate::config::vera_config_root;
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use tauri::{State, WebviewWindow};
 
-fn config_root(exe: &str) -> PathBuf {
-    let path = Path::new(exe);
-    let home = vera_data_dir(Some(exe));
-    let bin = path.parent().unwrap_or(&home);
-    if !is_macos_app_bundle_exe(path) && bin.join("config.toml").is_file() {
-        bin.to_path_buf()
-    } else if home.is_dir() {
-        home
-    } else {
-        bin.to_path_buf()
-    }
-}
-
 pub(super) fn probe_command(exe: &str) -> Command {
     let mut cmd = process::new_headless_command(exe);
-    if Path::new(exe).is_absolute() {
-        cmd.current_dir(config_root(exe));
+    let root = vera_config_root(Some(exe));
+    if Path::new(exe).is_absolute() && root.is_dir() {
+        cmd.current_dir(&root);
     }
+    cmd.env("VERA20K_SETTINGS_DIR", root);
     cmd
-}
-
-/// Preserve the same INI roots and settings directory as the probe. Resolve
-/// a relative profile against the original configuration before staging it.
-pub(super) fn inherit_profile(exe: &str, generated: &mut String) -> Result<(), String> {
-    let root = config_root(exe);
-    let source = match std::fs::read_to_string(root.join("config.toml")) {
-        Ok(source) => source,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("Cannot read engine configuration: {e}")),
-    };
-    let doc = source
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|_| "Cannot read engine configuration")?;
-    let mut run = generated
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|_| "Cannot read generated launch configuration")?;
-    if let Some(dir) = doc
-        .get("paths")
-        .and_then(|p| p.get("settings_dir"))
-        .and_then(|s| s.as_str())
-    {
-        let path = root.join(dir);
-        let value = path.to_str().ok_or("Unsupported profile path")?;
-        run["paths"]["settings_dir"] = toml_edit::value(value);
-    }
-    if let Some(ini) = doc.get("ini").filter(|item| item.is_table()) {
-        run["ini"] = ini.clone();
-    }
-    *generated = run.to_string();
-    Ok(())
 }
 
 fn game_options(
@@ -148,6 +106,22 @@ fn game_options(
     Ok(response)
 }
 
+fn displays(window: &WebviewWindow) -> Vec<Value> {
+    let mut monitors = window.available_monitors().unwrap_or_default();
+    if let Ok(Some(primary)) = window.primary_monitor() {
+        monitors.sort_by_key(|m| m.position() != primary.position());
+    }
+    monitors
+        .iter()
+        .filter_map(|m| {
+            Some(json!({
+                "id":m.name()?, "width":m.size().width, "height":m.size().height,
+                "scale":m.scale_factor(),
+            }))
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub async fn vera_game_options(
     window: WebviewWindow,
@@ -158,21 +132,10 @@ pub async fn vera_game_options(
     lang: String,
     mut request: Value,
 ) -> Result<Value, String> {
-    let mut monitors = window.available_monitors().unwrap_or_default();
-    if let Ok(Some(primary)) = window.primary_monitor() {
-        monitors.sort_by_key(|m| m.position() != primary.position());
-    }
-    let displays: Vec<_> = monitors
-        .iter()
-        .filter_map(|m| {
-            Some(json!({
-                "id":m.name()?, "width":m.size().width, "height":m.size().height,
-                "scale":m.scale_factor(),
-            }))
-        })
-        .collect();
     let map = request.as_object_mut().ok_or("Invalid options request")?;
-    map.insert("displays".into(), json!(displays));
+    if map.get("defaultsOnly") != Some(&Value::Bool(true)) {
+        map.insert("displays".into(), Value::Array(displays(&window)));
+    }
     let running = running.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         game_options(
@@ -195,26 +158,22 @@ mod tests {
     fn options_and_launched_game_keep_the_same_custom_profile() {
         let outer = std::env::temp_dir().join(format!("launcher-options-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&outer).unwrap();
-        std::fs::write(
-            outer.join("config.toml"),
-            "[paths]\nsettings_dir='custom profile'\nra2_dir='previous'\n[ini]\nprofile='ra2'\nrules='custom.ini'\n",
-        )
-        .unwrap();
-        let exe = outer.join("game");
-        let mut generated = "[paths]\nra2_dir='game files'\n".to_string();
-        inherit_profile(exe.to_str().unwrap(), &mut generated).unwrap();
-        let parsed = generated.parse::<toml_edit::DocumentMut>().unwrap();
-        assert_eq!(parsed["paths"]["ra2_dir"].as_str(), Some("game files"));
-        assert_eq!(parsed["ini"]["profile"].as_str(), Some("ra2"));
-        assert_eq!(parsed["ini"]["rules"].as_str(), Some("custom.ini"));
-        assert_eq!(
-            parsed["paths"]["settings_dir"].as_str(),
-            outer.join("custom profile").to_str()
-        );
-        assert_eq!(
-            probe_command(exe.to_str().unwrap()).get_current_dir(),
-            Some(outer.as_path())
-        );
+        let profile = outer.join("VERA.INI");
+        let text = "[Paths]\nSettingsDir=custom profile\n";
+        std::fs::write(&profile, text).unwrap();
+        let executable = outer.join("game");
+        let exe = executable.to_str().unwrap();
+        let probe = probe_command(exe);
+        let mut game = Command::new(exe);
+        super::super::game_directory(&mut game, exe, "retail");
+        for command in [&probe, &game] {
+            let root = command.get_envs()
+                .find(|(key, _)| *key == "VERA20K_SETTINGS_DIR")
+                .and_then(|(_, value)| value);
+            assert_eq!(root, Some(outer.as_os_str()));
+        }
+        assert_eq!(probe.get_current_dir(), Some(outer.as_path()));
+        assert_eq!(std::fs::read_to_string(&profile).unwrap(), text);
         std::fs::remove_dir_all(outer).unwrap();
     }
     #[test]

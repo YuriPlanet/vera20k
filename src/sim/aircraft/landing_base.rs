@@ -64,11 +64,21 @@ pub(crate) fn landing_base(
 }
 
 /// `AircraftClass::Landing_Direction @ 0x0041B760` (IFlyControl `+0x10`):
-/// the direction of eight an aircraft lands facing. In radio contact
-/// (`0x0065AE30`) it is the slot-0 contact's (`0x0065AD40`) PrimaryFacing
-/// (`+0x388`) current value; with passengers (`+0x118`) the aircraft's own
-/// Secondary (`+0x3A0`); otherwise Rules PoseDir (`+0x44`), returned raw.
-/// A facing rounds as `((raw >> 12) + 1) >> 1`, low three bits.
+/// the heading an aircraft lands facing, as a 16-bit word. In stock radio
+/// contact (`0x0065AE30`) it is the slot-0 contact's (`0x0065AD40`)
+/// PrimaryFacing (`+0x388`) current value rounded to eight directions and
+/// shifted by 13; with passengers (`+0x118`) the aircraft's own Secondary
+/// (`+0x3A0`) rounded the same way; otherwise Rules PoseDir (`+0x44`), shifted
+/// by 13 from its raw small integer.
+///
+/// With Phobos on, this is the stock `Landing_Direction` plus
+/// `AircraftExt::GetLandingDir` at the flight-update hook `0x4CF31C`:
+/// a building link's `AircraftDockingDir(N)` (slot 0 when the linked slot has
+/// no override) wins, then the aircraft's `LandingDir`; a negative
+/// `LandingDir` on an `AirportBound=false` aircraft returns the current body
+/// heading. A dock or link landing defaults to PoseDir as a 256-way byte
+/// (`byte << 8`); a field landing defaults to `PoseDir.Field`, whose default
+/// is 32 × PoseDir so the stock eight-way field heading is preserved.
 ///
 /// A contact in a later slot with slot 0 empty would make native read a
 /// facing at address `0x388`; aircraft radios hold one slot, so VERA reads
@@ -78,34 +88,306 @@ pub(crate) fn landing_direction(
     entities: &EntityStore,
     frame: u32,
     pose_dir: i32,
-) -> i32 {
-    let dir8 = |facing: u16| i32::from(crate::util::direction_tables::dir_from_facing16(facing));
-    if !entity.seldom.radio_contacts.is_empty()
-        && let Some(contact) = entity
-            .seldom
-            .radio_contacts
-            .slot(0)
-            .and_then(|id| entities.get(id))
-    {
-        return dir8(contact.body_facing.current(frame));
+    rules: &RuleSet,
+    interner: &StringInterner,
+) -> u16 {
+    let dir8 = |facing: u16| u16::from(crate::util::direction_tables::dir_from_facing16(facing));
+    let contact = entity
+        .seldom
+        .radio_contacts
+        .slot(0)
+        .and_then(|id| entities.get(id));
+    let stock = || -> u16 {
+        if let Some(contact) = contact {
+            return dir8(contact.body_facing.current(frame)).wrapping_shl(13);
+        }
+        if entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| cargo.count() != 0)
+        {
+            return entity
+                .barrel_facing
+                .as_ref()
+                .map_or(0, |facing| dir8(facing.current(frame)))
+                .wrapping_shl(13);
+        }
+        pose_dir.wrapping_shl(13) as u16
+    };
+    if !rules.phobos() {
+        return stock();
     }
-    if entity
-        .passenger_role()
-        .cargo()
-        .is_some_and(|cargo| cargo.count() != 0)
-    {
-        return entity
-            .barrel_facing
-            .as_ref()
-            .map_or(0, |facing| dir8(facing.current(frame)));
+
+    let Some(object) =
+        interner.object_type_in_category(entity.type_ref(), entity.category().into(), rules)
+    else {
+        return stock();
+    };
+    let airport_bound = object.airport_bound;
+
+    if let Some(contact) = contact {
+        let building_dir = (contact.category() == EntityCategory::Structure)
+            .then(|| {
+                interner.object_type_in_category(
+                    contact.type_ref(),
+                    contact.category().into(),
+                    rules,
+                )
+            })
+            .flatten()
+            .and_then(|building| {
+                let slot = contact.seldom.radio_contacts.find_slot(entity.stable_id());
+                building
+                    .phobos_aircraft_docking_dir(slot)
+                    .map(|dir| u16::from(dir) << 8)
+            });
+        if let Some(dir) = building_dir {
+            return dir;
+        }
+        // Phobos returns the link's facing for a non-building link on an
+        // AirportBound=false aircraft before consulting LandingDir. Its
+        // `DirType` is the high byte of the 16-bit facing, not stock's
+        // three-bit octant.
+        if contact.category() != EntityCategory::Structure && !airport_bound {
+            return contact.body_facing.current(frame) & 0xFF00;
+        }
     }
-    pose_dir
+
+    if let Some(dir) = object.phobos_landing_dir {
+        if dir >= 0 || airport_bound {
+            // DirStruct(DirType) is a 256-way byte, not stock's 8-way index.
+            return u16::from(dir as u8) << 8;
+        }
+        // AirportBound=false and LandingDir < 0: land on the current heading.
+        // `GetDir()` quantizes PrimaryFacing to its direction byte; the raw
+        // 16-bit word can carry lower bits, so mask it like the DirType cast.
+        return entity.body_facing.current(frame) & 0xFF00;
+    }
+
+    // Phobos `GetLandingDir` has two defaults. A field landing (no dock or
+    // link) reads `PoseDir.Field`, whose default is 32 * `[AudioVisual]
+    // PoseDir` so the stock eight-way field heading is preserved. A dock or
+    // link landing reaches the shared `poseDir` byte instead.
+    if contact.is_none() {
+        return u16::from(pose_dir.wrapping_mul(32) as u8) << 8;
+    }
+    u16::from(pose_dir as u8) << 8
 }
 
 #[cfg(all(test, tests_sim_a_b))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
+    use crate::rules::object_type::ObjectType;
+    use crate::sim::movement::FacingClass;
+    use crate::sim::world::Simulation;
+
+    fn rules(pose_dir: i32, aircraft: &str, building: &str) -> RuleSet {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[AudioVisual]\nPoseDir={pose_dir}\n\
+             [AircraftTypes]\n0=PLANE\n[BuildingTypes]\n0=PAD\n\
+             [PLANE]\nStrength=100\n{aircraft}\
+             [PAD]\nStrength=100\n{building}"
+        )))
+        .unwrap()
+    }
+
+    fn scene(body_facing: u16) -> Simulation {
+        let mut sim = Simulation::with_seed(0);
+        let plane_ref = sim.interner.intern("PLANE");
+        let pad_ref = sim.interner.intern("PAD");
+        let mut plane = GameEntity::test_default_of_category(
+            1,
+            "PLANE",
+            "Americans",
+            5,
+            5,
+            EntityCategory::Aircraft,
+        );
+        plane.set_type_ref_for_test(plane_ref);
+        plane.body_facing = FacingClass::new(body_facing, 4);
+        plane.seldom.radio_contacts.set_capacity(1);
+        let mut pad = GameEntity::test_default_of_category(
+            2,
+            "PAD",
+            "Americans",
+            5,
+            5,
+            EntityCategory::Structure,
+        );
+        pad.set_type_ref_for_test(pad_ref);
+        pad.seldom.radio_contacts.set_capacity(2);
+        sim.substrate.entities.insert(plane);
+        sim.substrate.entities.insert(pad);
+        sim
+    }
+
+    fn direction(sim: &Simulation, rules: &RuleSet, frame: u32) -> u16 {
+        let plane = sim.substrate.entities.get(1).unwrap();
+        landing_direction(
+            plane,
+            &sim.substrate.entities,
+            frame,
+            rules.general.pose_dir,
+            rules,
+            &sim.interner,
+        )
+    }
+
+    fn object<'a>(rules: &'a RuleSet, id: &str) -> &'a ObjectType {
+        rules.object(id).unwrap()
+    }
+
+    #[test]
+    fn phobos_reads_landing_and_docking_directions() {
+        let rules = rules(
+            7,
+            "AirportBound=yes\nLandingDir=17\n",
+            "NumberOfDocks=3\nAircraftDockingDir=5\nAircraftDockingDir0=9\nAircraftDockingDir1=44\nAircraftDockingDir2=300\n",
+        );
+        assert!(rules.phobos());
+        let plane = object(&rules, "PLANE");
+        assert_eq!(plane.phobos_landing_dir, Some(17));
+        assert!(plane.airport_bound);
+        let pad = object(&rules, "PAD");
+        assert_eq!(
+            pad.phobos_aircraft_docking_dirs,
+            vec![Some(9), Some(44), None],
+            "slot 0 is AircraftDockingDir0, an invalid 300 is ignored"
+        );
+        assert_eq!(pad.phobos_aircraft_docking_dir(Some(1)), Some(44));
+        assert_eq!(pad.phobos_aircraft_docking_dir(Some(2)), Some(9));
+        assert_eq!(pad.phobos_aircraft_docking_dir(None), Some(9));
+    }
+
+    #[test]
+    fn nonpositive_docks_leave_no_docking_direction() {
+        let rules = rules(7, "", "NumberOfDocks=0\nAircraftDockingDir=9\n");
+        assert!(
+            object(&rules, "PAD")
+                .phobos_aircraft_docking_dirs
+                .is_empty()
+        );
+        assert_eq!(
+            object(&rules, "PAD").phobos_aircraft_docking_dir(Some(0)),
+            None
+        );
+    }
+
+    #[test]
+    fn building_slot_direction_overrides_the_aircraft_landing_dir() {
+        let rules = rules(
+            1,
+            "AirportBound=yes\nLandingDir=17\n",
+            "NumberOfDocks=2\nAircraftDockingDir0=33\n",
+        );
+        let mut sim = scene(0);
+        // Link the aircraft in building slot 1; slot 1 has no own key and
+        // must fall back to AircraftDockingDir0.
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(1, 1);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 2);
+        assert_eq!(direction(&sim, &rules, 0), 33u16 << 8);
+    }
+
+    #[test]
+    fn aircraft_docking_dir_alone_is_slot_zero() {
+        let rules = rules(
+            1,
+            "AirportBound=yes\nLandingDir=17\n",
+            "NumberOfDocks=2\nAircraftDockingDir=33\n",
+        );
+        let mut sim = scene(0);
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 1);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 2);
+        let pad = object(&rules, "PAD");
+        assert_eq!(pad.phobos_aircraft_docking_dirs, vec![Some(33), None]);
+        assert_eq!(pad.phobos_aircraft_docking_dir(Some(1)), Some(33));
+        assert_eq!(direction(&sim, &rules, 0), 33u16 << 8);
+    }
+
+    #[test]
+    fn aircraft_landing_dir_is_a_256_way_heading() {
+        let rules = rules(1, "AirportBound=yes\nLandingDir=17\n", "");
+        let sim = scene(0);
+        assert!(rules.phobos());
+        assert_eq!(direction(&sim, &rules, 0), 17u16 << 8);
+    }
+
+    #[test]
+    fn positive_landing_dir_applies_to_non_airport_bound_aircraft() {
+        let rules = rules(1, "AirportBound=no\nLandingDir=64\n", "");
+        let sim = scene(0x2000);
+        assert_eq!(direction(&sim, &rules, 0), 64u16 << 8);
+    }
+
+    #[test]
+    fn negative_landing_dir_on_a_non_airport_bound_aircraft_keeps_current_heading() {
+        let rules = rules(1, "AirportBound=no\nLandingDir=-1\n", "");
+        let sim = scene(0x21AB);
+        assert_eq!(direction(&sim, &rules, 0), 0x2100);
+    }
+
+    #[test]
+    fn phobos_dock_default_is_pose_dir_as_a_256_way_byte() {
+        let rules = rules(3, "", "NumberOfDocks=2\nAircraftDockingDir1=5\n");
+        let mut sim = scene(0);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 2);
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 1);
+        assert!(rules.phobos());
+        assert_eq!(direction(&sim, &rules, 0), 3u16 << 8);
+    }
+
+    #[test]
+    fn phobos_field_default_scales_pose_dir_by_32() {
+        let rules = rules(3, "", "AircraftDockingDir=0\n");
+        let sim = scene(0);
+        assert!(rules.phobos());
+        assert_eq!(direction(&sim, &rules, 0), (3u16 * 32) << 8);
+    }
+
+    #[test]
+    fn stock_landing_direction_keeps_the_eight_way_pose_shift() {
+        let rules = rules(3, "", "");
+        let sim = scene(0);
+        assert!(!rules.phobos());
+        assert_eq!(direction(&sim, &rules, 0), 3u16 << 13);
+    }
 
     #[test]
     fn carryall_reader_matches_original() {

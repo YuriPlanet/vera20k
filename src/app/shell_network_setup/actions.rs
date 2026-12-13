@@ -645,6 +645,10 @@ fn toggle(
             let rules = &mut options.host_rules;
             rules.fix_original_bugs = !rules.fix_original_bugs;
         }
+        VERA_PATHFINDING => {
+            let rules = &mut options.host_rules;
+            rules.retail_pathfinding = !rules.retail_pathfinding;
+        }
         _ => anyhow::bail!("unknown setup checkbox"),
     }
     session.set_network_options(options)?;
@@ -971,6 +975,7 @@ fn select(
             4 => NetworkRowKind::Ai(AiDifficulty::Easy),
             5 => NetworkRowKind::Ai(AiDifficulty::Normal),
             6 => NetworkRowKind::Ai(AiDifficulty::Hard),
+            8 => NetworkRowKind::Ai(AiDifficulty::Vera),
             7 => NetworkRowKind::OpenObserver,
             _ => anyhow::bail!("unknown setup row type"),
         };
@@ -1362,6 +1367,7 @@ fn add_ai(
         4 => AiDifficulty::Easy,
         5 => AiDifficulty::Normal,
         6 => AiDifficulty::Hard,
+        8 => AiDifficulty::Vera,
         _ => anyhow::bail!("unknown AI difficulty"),
     };
     anyhow::ensure!(

@@ -1769,6 +1769,13 @@ impl HouseState {
         !self.is_human && self.vera_commander.is_some()
     }
 
+    pub(crate) fn commander_last_stand(&self) -> bool {
+        self.plays_commander()
+            && self.vera_commander().is_some_and(|commander| {
+                commander.army.strategy.approach == crate::sim::commander_state::Approach::LastStand
+            })
+    }
+
     pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
         policy.vera_commander_player_rules() && self.plays_commander()
     }
@@ -1876,7 +1883,7 @@ impl HouseState {
         rules: &'r crate::rules::ruleset::RuleSet,
     ) -> crate::rules::vera_ai::AiRules<'r> {
         // A sim-bench seat's own VERA AI values (`BenchHandicap::vera_seat`).
-        if self.ai_profile == crate::rules::vera_ai::AiProfile::Vera
+        if self.ai_profile != crate::rules::vera_ai::AiProfile::Original
             && let Some(vera) = crate::rules::vera_ai::seat_override(self.bench_handicap.vera_seat)
         {
             return crate::rules::vera_ai::AiRules::with_vera(rules, vera);
@@ -3022,15 +3029,57 @@ impl HouseState {
         array_index: i32,
         frame: i32,
     ) {
+        self.write_difficulty_row(difficulty, general, country, policy);
+        let team_delay = self
+            .difficulty_value(&general.team_delays)
+            .wrapping_add(Self::team_phase(general, array_index));
+        self.team_creation.restart(frame, team_delay);
+    }
+
+    /// Writes the selected row's enum, multipliers and delays. The caller owns
+    /// the team timer: the launch path restarts it from the row, a live switch
+    /// keeps its current deadline.
+    fn write_difficulty_row(
+        &mut self,
+        difficulty: HouseDifficulty,
+        general: &crate::rules::ruleset::GeneralRules,
+        country: crate::rules::ruleset::CountryDifficultyBiases,
+        policy: RulePolicy,
+    ) {
         self.difficulty = difficulty;
         let row = general.difficulty_rows[difficulty.table_index()];
         self.set_difficulty_multipliers(difficulty, general, country, policy);
         self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(row.repair_delay.to_bits());
         self.difficulty_biases.build_delay = NativeF64Bits::from_bits(row.build_delay.to_bits());
-        let team_delay = self
-            .difficulty_value(&general.team_delays)
-            .wrapping_add(Self::team_phase(general, array_index));
-        self.team_creation.restart(frame, team_delay);
+    }
+
+    /// Reapplies a difficulty chosen while the match is running. The team timer
+    /// keeps its current deadline: restarting it would push the next team out by
+    /// the new row's full delay, which a downgrade must not do. Later restarts
+    /// read the new row. A VERA profile also takes its own `RepairDelay=` for
+    /// the new row, as [`Self::play_ai_profile`] installs it at launch. Leaving
+    /// Hard drops the Brutal VERA commander, a Hard-only seat; returning to Hard
+    /// does not reseat it, because the seat's previous team AI is not retained.
+    pub(crate) fn set_difficulty_live(
+        &mut self,
+        difficulty: HouseDifficulty,
+        rules: &crate::rules::ruleset::RuleSet,
+        country: crate::rules::ruleset::CountryDifficultyBiases,
+        policy: RulePolicy,
+    ) {
+        self.write_difficulty_row(difficulty, &rules.general, country, policy);
+        if self.ai_profile != crate::rules::vera_ai::AiProfile::Original {
+            let ai = self.ai_rules(rules);
+            if let Some(&delay) = ai
+                .vera_repair_delay()
+                .and_then(|delays| delays.get(self.difficulty.table_index()))
+            {
+                self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(delay.to_bits());
+            }
+        }
+        if difficulty != HouseDifficulty::Hard {
+            self.keep_team_ai();
+        }
     }
 
     /// [`Self::set_difficulty`], as the scenario's House creation calls it.

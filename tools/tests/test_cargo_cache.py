@@ -3,7 +3,7 @@
 Synthetic binaries below exercise retention policy, not executable-format parity.
 Dependency inspector tests are separate and do not mock the parser being tested.
 """
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tools import _cargo_cache as cache
-from tools import cargo_run
+from tools import cargo_run, storage_maintenance
 
 
 class CacheTests(unittest.TestCase):
@@ -87,6 +87,65 @@ class CacheTests(unittest.TestCase):
         self.assertTrue(receipt['dry_run'])
         self.assertEqual(receipt['state'], 'planned')
 
+    def test_prebuild_preview_checks_space_without_joining_queue_or_creating_target(self):
+        os.environ['CARGO_TARGET_DIR'] = str(self.root / 'new-target')
+        stdout = io.StringIO()
+        with patch.object(Path, 'cwd', return_value=self.root), \
+             patch.object(cargo_run, 'build_lock', side_effect=AssertionError('joined the queue')), \
+             patch.object(cache, 'trim_locked', side_effect=AssertionError('inventoried cache')), \
+             redirect_stdout(stdout):
+            status = cargo_run.main(['--trim-cache', '--dry-run', '--if-low-space', '--min-free-gib', '0'])
+        check = json.loads(stdout.getvalue())
+        self.assertEqual(status, 0)
+        self.assertEqual(check['state'], 'reserve_met')
+        self.assertEqual(check['min_free_bytes'], 0)
+        self.assertEqual(set(check['free_bytes']), {'target', 'store'})
+        self.assertFalse((self.root / 'new-target').exists())
+        self.assertFalse(self.store.exists())
+
+    def test_prebuild_preview_remeasures_both_volumes_after_waiting(self):
+        policy = cache.CachePolicy(0, 0, 100)
+        for before in ((99, 100), (100, 99)):
+            with self.subTest(before=before), \
+                 patch.object(cache, '_free_bytes', side_effect=[*before, 100, 100]) as measure, \
+                 patch.object(cargo_run, 'build_lock', wraps=cargo_run.build_lock) as lock, \
+                 patch.object(cache, 'trim_locked', side_effect=AssertionError('already recovered')):
+                check = cache.trim(self.root, policy, 0, dry_run=True, if_low_space=True)
+                self.assertEqual(check['state'], 'reserve_met')
+                self.assertEqual([call.args[0] for call in measure.call_args_list], [self.target, self.store] * 2)
+                lock.assert_called_once()
+
+    def test_prebuild_preview_short_reserve_runs_full_plan_and_apply_rechecks(self):
+        orphan = self.write('debug/deps/orphan.rcgu.o')
+        policy = cache.CachePolicy(0, 0, 100, 0)
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=99)):
+            plan = cache.trim(self.root, policy, 0, dry_run=True, if_low_space=True)
+        self.assertEqual(plan['state'], 'planned', plan)
+        self.assertEqual(plan['prebuild_check']['state'], 'reserve_short')
+        self.assertEqual(plan['selected_files'], [str(orphan)])
+        self.assertTrue(orphan.exists())
+        self.label()
+        applied = self.trim(dependencies=lambda _: {orphan})
+        self.assertEqual(applied['state'], 'trimmed', applied)
+        self.assertTrue(orphan.exists())
+        self.assertEqual(applied['removed_files'], [])
+
+    def test_prebuild_preview_fails_closed_on_measurement_error_and_cannot_apply(self):
+        with patch.object(cache.shutil, 'disk_usage', side_effect=PermissionError('unreadable')), \
+             patch.object(cache, 'trim_locked', side_effect=AssertionError('unexpected trim')):
+            with self.assertRaises(PermissionError):
+                cache.trim(self.root, cache.CachePolicy(), 0, dry_run=True, if_low_space=True)
+            with self.assertRaises(ValueError):
+                cache.trim(self.root, cache.CachePolicy(), 0, if_low_space=True)
+
+    def test_prebuild_preview_reports_shortfall_even_for_an_unregistered_volume(self):
+        os.environ['CARGO_TARGET_DIR'] = str(self.root / 'new-target')
+        with patch.object(cache, '_free_bytes', side_effect=[80, 110, 90, 110]):
+            plan = cache.trim(self.root, cache.CachePolicy(0, 0, 100), 0, dry_run=True, if_low_space=True)
+        self.assertEqual(plan['roots'], [])
+        self.assertEqual(plan['prebuild_check']['free_bytes'], {'target': 90, 'store': 110})
+        self.assertEqual(plan['prebuild_check']['state'], 'reserve_short')
+
     def test_labelled_libtest_preserves_required_object_and_all_other_inputs(self):
         binary, manifest = self.label()
         dependency = self.write('debug/deps/required.rcgu.o')
@@ -150,6 +209,46 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(second['degraded_debug_inputs'], {})
         self.assertNotIn(str(missing), second['selected_files'])
         self.assertEqual(second['inspection_cache']['hits'], 1)
+
+    def test_inspector_versions_reuse_only_their_own_references_and_stay_bounded(self):
+        binary, _ = self.label()
+        objects = {rev: self.write(f'debug/deps/{rev}.rcgu.o') for rev in 'abc'}
+        legacy = self.store / 'inspections' / (hashlib.sha256(str(binary).encode()).hexdigest() + '.json')
+        for revision, hits in [('a', 0), ('b', 0), ('a', 1), ('b', 1), ('c', 0), ('a', 0)]:
+            with self.subTest(revision=revision), patch.object(cache, '_inspection_revision', return_value=revision):
+                result = self.trim(dry_run=True, dependencies=lambda _: {objects[revision]})
+                self.assertEqual(result['state'], 'planned', result)
+                self.assertEqual(result['inspection_cache']['hits'], hits)
+                self.assertEqual(set(result['selected_files']),
+                                 {str(path) for name, path in objects.items() if name != revision})
+                # A checkout using the old format still replaces its own record.
+                legacy.write_text(json.dumps({'binary': str(binary), 'revision': 'legacy'}))
+
+    def test_full_preview_builds_matching_digest_without_a_second_directory_walk(self):
+        self.label()
+        self.write('debug/incremental/crate-1/s-final/object.o')
+        self.write('debug/deps/orphan.rcgu.o')
+        with patch.object(cache, '_cache_state', side_effect=AssertionError('walked the cache twice')):
+            preview = self.trim(dry_run=True)
+        self.assertEqual(preview['state'], 'planned', preview)
+        self.assertEqual(preview['cache_state'], cache._cache_state(self.root, self.store))
+        self.write('debug/deps/new.rcgu.o')
+        self.assertNotEqual(preview['cache_state'], cache._cache_state(self.root, self.store))
+
+    def test_changed_label_checksum_invalidates_both_inspector_results(self):
+        binary, manifest = self.label()
+        orphan = self.write('debug/deps/orphan.rcgu.o')
+        for revision in ('a', 'b'):
+            with patch.object(cache, '_inspection_revision', return_value=revision):
+                self.assertEqual(self.trim(dry_run=True)['state'], 'planned')
+        changed = json.loads(manifest.read_text())
+        changed['artifacts'][0]['sha256'] = '0' * 64
+        manifest.write_text(json.dumps(changed))
+        for revision in ('a', 'b'):
+            with patch.object(cache, '_inspection_revision', return_value=revision):
+                result = self.trim()
+            self.assert_blocked(result, orphan, binary)
+            self.assertIn('SHA-256 mismatch', result['errors'][0])
 
     def test_missing_dependency_appearing_during_inspection_blocks_deletion(self):
         binary, _ = self.label()
@@ -353,8 +452,12 @@ class CacheTests(unittest.TestCase):
 
     def sessions(self, target, profile):
         """The newest finalized session of two crates in one cache profile."""
-        return [self.put(target, f'{profile}/incremental/{crate}/s-final/object.o')
-                for crate in ('crate-1', 'crate-2')]
+        paths = [self.put(target, f'{profile}/incremental/{crate}/s-final/object.o')
+                 for crate in ('crate-1', 'crate-2')]
+        # A warm no-op build updates the registry without rewriting its files.
+        for path in paths:
+            os.utime(path, (100, 100))
+        return paths
 
     def test_budgets_evict_idle_profiles_whole_and_least_recently_used_first(self):
         hour = cache.ACTIVE_PROFILE_SECONDS
@@ -387,43 +490,98 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(set(result['removed_files']), set(map(str, sessions['older'])), result)
         self.assertTrue(all(path.exists() for path in sessions['newer'] + sessions['current']))
 
-    def test_near_the_headroom_target_preserve_the_next_active_working_set(self):
+    def test_low_space_keeps_recent_working_sets_even_when_below_the_floor(self):
         older = self.sessions(self.target, 'debug')
-        recent = self.sessions(self.target, 'fast')
         self.used('debug', 120)
-        self.used('fast', 30)
-        size = cache._allocated(older[0].stat())
-        # Free space starts half a session below the floor. Evicting debug
-        # recovers that plus exactly three quarters of the requested headroom.
-        policy = cache.CachePolicy(0, 0, 100 + size // 2, 2 * size)
+        checkout, other = self.worktree('other')
+        recent = self.sessions(other, 'fast')
+        self.used('fast', 30, checkout=checkout, target=other)
+        policy = cache.CachePolicy(0, 0, 200, 1 << 30)
         with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)):
-            plan = self.trim(policy, dry_run=True)
-            below = self.trim(cache.CachePolicy(0, 0, policy.min_free_bytes + 1, 2 * size), dry_run=True)
-        self.assertEqual(set(plan['selected_files']), set(map(str, older)))
-        self.assertEqual(set(below['selected_files']), set(map(str, older + recent)))
-        with patch.object(cache.shutil, 'disk_usage',
-                          side_effect=lambda _: SimpleNamespace(
-                              free=100 + sum(size for path in older if not path.exists()))):
-            result = self.trim(policy)
-        self.assertEqual(result['errors'], [])
-        self.assertEqual(set(result['removed_files']), set(map(str, older)))
-        self.assertTrue(all(path.exists() for path in recent))
+            for preview in (True, False):
+                result = self.trim(policy, dry_run=preview)
+                self.assertEqual(result['errors'], [])
+                self.assertEqual(result['removable_groups'], 0)
+                self.assertEqual(result['selected_files'], [])
+                self.assertEqual(result['evicted_profiles'], [])
+                self.assertEqual(set(result['unmet_targets']['free_bytes'].values()), {100})
+        self.assertTrue(all(path.exists() for path in older + recent))
 
-    def test_short_reserve_evicts_whole_profiles_least_recently_used_first(self):
-        sessions = {profile: self.sessions(self.target, profile) for profile in ('fast', 'debug')}
-        self.used('fast', 120)
+    def test_cold_profile_can_restore_reserve_without_sacrificing_warm_one_for_headroom(self):
+        cold = self.sessions(self.target, 'fast')
+        warm = self.sessions(self.target, 'debug')
+        self.used('fast', 2 * cache.ACTIVE_PROFILE_SECONDS)
         self.used('debug', 60)
-        size = cache._allocated(sessions['fast'][0].stat())
-        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)):
-            intact = self.trim(cache.CachePolicy(0, 0, 100))
-            # The first removal restores the reserve; the rest of its profile goes too.
-            plan = self.trim(cache.CachePolicy(1 << 40, 1 << 40, 100 + size, 0), dry_run=True)
-        self.assertEqual(intact['removed_files'], [], intact)
-        self.assertEqual(set(plan['selected_files']), set(map(str, sessions['fast'])), plan)
-        self.assertEqual(plan['evicted_profiles'], [str(self.target / 'fast')], plan)
+        size = cache._allocated(cold[0].stat())
+        policy = cache.CachePolicy(0, 0, 100 + size, 10 * size)
+        def available(_):
+            return SimpleNamespace(free=100 + sum(size for path in cold if not path.exists()))
+        with patch.object(cache.shutil, 'disk_usage', side_effect=available):
+            plan = self.trim(policy, dry_run=True)
+            result = self.trim(policy)
+        self.assertEqual(set(plan['selected_files']), set(map(str, cold)), plan)
+        self.assertEqual(plan['evicted_profiles'], [str(self.target / 'fast')])
+        self.assertEqual(result['removed_files'], plan['selected_files'])
+        self.assertEqual(set(result['unmet_targets']['free_bytes'].values()), {0})
+        self.assertTrue(all(path.exists() for path in warm))
         self.assertEqual(plan['profile_last_use'][str(self.target / 'debug')],
                          json.loads((self.store / 'cache-roots.json').read_text())['roots'][
                              str(self.target)]['profile_use_unix']['debug'])
+
+    def test_shortfall_after_disposal_never_falls_back_to_recent_sessions(self):
+        recent = self.sessions(self.target, 'debug')
+        orphan = self.write('debug/deps/orphan.rcgu.o')
+        self.used('debug', 60)
+        # Shared blocks can make a deletion release less than the plan predicted.
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)):
+            result = self.trim(cache.CachePolicy(0, 0, 101, 0))
+        self.assertEqual(result['removed_files'], [str(orphan)], result)
+        self.assertEqual(set(result['unmet_targets']['free_bytes'].values()), {1})
+        self.assertTrue(all(path.exists() for path in recent))
+
+    def test_queued_checkout_protects_its_idle_incremental_sessions(self):
+        kept = self.sessions(self.target, 'debug')
+        self.used('debug', 7200)
+        with cargo_run.file_lock(self.store / 'checkouts' / f'{self.namespace}.lock', time.monotonic() + 1):
+            result = self.trim(cache.CachePolicy(0, 0, 0))
+        self.assertEqual(result['removed_files'], [])
+        self.assertEqual(result['lock_protected_namespaces'], [self.namespace])
+        self.assertTrue(all(path.exists() for path in kept))
+
+    def test_build_queuing_during_inspection_stops_cleanup_before_any_unlink(self):
+        kept = self.sessions(self.target, 'debug')
+        orphan = self.write('debug/deps/orphan.rcgu.o')
+        self.used('debug', 7200)
+        self.label()
+        lock = self.store / 'checkouts' / f'{self.namespace}.lock'
+        lock.parent.mkdir(exist_ok=True)
+        lock.touch()
+        for preview in (True, False):
+            with self.subTest(preview=preview), ExitStack() as queued:
+                def inspect(binary):
+                    queued.enter_context(cargo_run.file_lock(lock, time.monotonic()))
+                    return set()
+                with patch.object(cache, '_inspection_revision', return_value=str(preview)):
+                    result = self.trim(dry_run=preview, dependencies=inspect)
+                self.assert_blocked(result, orphan, *kept)
+                self.assertIn('requested an idle cache', result['errors'][0])
+        self.assertEqual(self.trim()['state'], 'trimmed')
+        self.assertFalse(any(path.exists() for path in [orphan, *kept]))
+
+    def test_checkout_reserved_through_working_set_deletion_and_released_afterward(self):
+        kept = self.sessions(self.target, 'debug')
+        self.used('debug', 7200)
+        unlink = Path.unlink
+        reserved = []
+        def verify_lock(path, *args, **kwargs):
+            if path in kept:
+                reserved.append(cache._checkout_running(self.store, self.namespace))
+            return unlink(path, *args, **kwargs)
+        with patch.object(Path, 'unlink', new=verify_lock):
+            result = self.trim()
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(reserved, [True, True])
+        self.assertFalse(cache._checkout_running(self.store, self.namespace))
 
     def test_short_reserve_clears_an_idle_profile(self):
         hour = cache.ACTIVE_PROFILE_SECONDS
@@ -444,6 +602,7 @@ class CacheTests(unittest.TestCase):
         active = self.write('fast/deps/libcrate-0123456789abcdef.rlib')
         checkout, busy = self.worktree('busy')
         running = self.put(busy, 'debug/deps/libcrate-0123456789abcdef.rlib')
+        os.utime(running, (100, 100))
         self.used('debug', 2 * hour)
         self.used('fast', 60)
         self.used('debug', 2 * hour, checkout=checkout, target=busy)
@@ -467,6 +626,224 @@ class CacheTests(unittest.TestCase):
         # No empty fingerprint tree is left to pass for a seed source (_cargo_seed).
         self.assertFalse((self.target / 'debug' / '.fingerprint').exists())
 
+    def test_idle_maintenance_preserves_whole_recent_checkout_and_saved_inputs(self):
+        old = self.write('debug/deps/libold.rlib')
+        needed = self.write('debug/deps/saved.rcgu.o')
+        self.write('debug/.fingerprint/crate/fingerprint')
+        self.used('debug', 7200)
+        label, _ = self.label()
+        active, target = self.worktree('active')
+        cached = [self.put(target, 'debug/deps/orphan.rcgu.o'), *self.sessions(target, 'debug')]
+        self.used('debug', 20, checkout=active, target=target)
+        self.put(target, 'debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(cache, '_dependencies', side_effect=lambda binary: {needed}):
+            preview = storage_maintenance.maintain(self.root, dry_run=True)
+            self.assertEqual(preview['state'], 'planned', preview)
+            self.assertTrue(old.exists())
+            result = storage_maintenance.maintain(self.root)
+            self.assertEqual(result['state'], 'trimmed', result)
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'cooldown')
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in [label, needed, *cached]))
+        self.assertIsNone(cache._last_applied_pass(self.store))
+        self.assertEqual(json.loads(Path(result['receipt']).read_text())['removed_count'], 2)
+
+    def test_recent_incremental_file_protects_profile_with_stale_registration(self):
+        self.used('debug', 7200)
+        library = self.write('debug/deps/libold.rlib')
+        fingerprint = self.write('debug/.fingerprint/crate/fingerprint')
+        graph = self.write('debug/incremental/crate-1/s-final/dep-graph.bin',
+                           age=time.time() - 60)
+        with (patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)),
+              patch.object(storage_maintenance, '_open_roots', return_value=set())):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['removed_bytes'], 0)
+        self.assertTrue(all(path.exists() for path in (library, fingerprint, graph)))
+
+    def test_idle_maintenance_never_queues_or_scans_above_trigger(self):
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=30_000_000_000)), \
+                patch.object(cargo_run, 'build_store', side_effect=AssertionError):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'reserve_met')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                cargo_run.file_lock(self.store / 'cargo.lock', time.monotonic() + 1):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'busy')
+            self.assertFalse(list((self.store / 'cargo.waiters').glob('*.wait')))
+        with patch.object(cache.shutil, 'disk_usage', side_effect=[
+                SimpleNamespace(free=1), SimpleNamespace(free=30_000_000_000)]):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'reserve_met')
+
+    def test_maintenance_joins_fifo_only_with_sustained_pressure_and_cold_cache(self):
+        self.used('debug', 7200)
+        self.write('debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=27_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(cargo_run, 'build_processes', return_value=['cargo']), \
+                patch.object(cargo_run, 'build_lock', side_effect=TimeoutError) as lock:
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'busy')
+            lock.assert_not_called()
+            self.assertEqual(storage_maintenance.maintain(self.root, sustained=True)['state'], 'busy')
+            lock.assert_called_once_with(self.store / 'cargo.lock', 1800)
+
+    def test_queued_visit_refreshes_measurements_and_honors_a_new_sweep(self):
+        self.used('debug', 7200)
+        queued = []
+        low = SimpleNamespace(free=24_000_000_000)
+        high = SimpleNamespace(free=34_000_000_000)
+        with patch.object(cache.shutil, 'disk_usage', side_effect=[low, high]), \
+                patch.object(storage_maintenance, '_cold_roots', return_value={self.target}), \
+                patch.object(cargo_run, 'build_lock', side_effect=TimeoutError):
+            result = storage_maintenance.maintain(self.root, sustained=True, on_queue=queued.append)
+            self.assertEqual(queued, [dict(state='queued', free_bytes=low.free)])
+            self.assertEqual(result, dict(state='reserve_met', free_bytes=high.free))
+
+        @contextmanager
+        def wait_for_sweep(path, seconds):
+            cache._write(self.store / 'idle-sweep.json', {})
+            yield
+
+        with patch.object(cache.shutil, 'disk_usage', return_value=low), \
+                patch.object(storage_maintenance, '_cold_roots', return_value={self.target}), \
+                patch.object(cargo_run, 'build_lock', side_effect=wait_for_sweep), \
+                patch.object(cache, 'trim_locked', side_effect=AssertionError):
+            result = storage_maintenance.maintain(self.root, sustained=True)
+            self.assertEqual(result['state'], 'cooldown')
+
+    @unittest.skipUnless(os.name == 'posix', 'lsof process inspection')
+    def test_development_server_protects_only_its_checkout(self):
+        target = self.target.with_name('other')
+        checkouts = {self.target: self.root, target: self.root.with_name('linked')}
+        other = checkouts[target]
+        names = [other / 'launcher/node_modules/server', self.store / 'cargo.lock',
+                 self.target.with_name('unrelated') / 'debug/game', self.root.with_name(self.root.name + '2')]
+        output = b''.join(b'fcwd\0n' + os.fsencode(name) + b'\0\n' for name in names)
+        with patch.object(subprocess, 'check_output', return_value=output):
+            self.assertEqual(storage_maintenance._open_roots(checkouts), {target})
+        with patch.object(subprocess, 'check_output', return_value=b'n' + os.fsencode(self.target / 'debug/app')):
+            self.assertEqual(storage_maintenance._open_roots(checkouts), {self.target})
+
+    def test_maintenance_observes_distinct_abandoned_and_live_grace_periods(self):
+        gone = self.abandoned()
+        recent = self.abandoned('recent', idle=cache.ABANDONED_SECONDS - 60)
+        timing = self.abandoned('timing')
+        self.used('debug', 1200)
+        self.put(timing, 'cargo-timings/report.html')
+        for target in (gone, recent, self.target):
+            self.put(target, 'debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()):
+            result = storage_maintenance.maintain(self.root)
+            self.assertEqual(result['state'], 'trimmed', result)
+        self.assertFalse(gone.exists())
+        self.assertTrue(all(path.exists() for path in (recent, timing, self.target)))
+
+    def test_idle_maintenance_skips_open_and_locked_caches(self):
+        self.used('debug', 7200)
+        file = self.write('debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                patch.object(storage_maintenance, '_open_roots', return_value={self.target}):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'no_idle_cache')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                cargo_run.file_lock(self.store / 'checkouts' / f'{self.namespace}.lock', time.monotonic() + 1):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'no_idle_cache')
+        self.assertTrue(file.exists())
+
+    def _variants(self, ages, profile='debug', name='example'):
+        self.write(f'{profile}/.fingerprint/crate/fingerprint')
+        result = []
+        for i, seconds in enumerate(ages):
+            path = f'{profile}/incremental/{name}-{i:013d}/s-hp0mw9luv5-02f270t-3ng930jof3hmy262n56hrmjzq'
+            for marker in ('query-cache.bin', 'dep-graph.bin', 'work-products.bin'):
+                self.write(f'{path}/{marker}', content=b'RSIC' + bytes(8192), age=100000 - seconds)
+            result.append(self.target / path)
+        self.used(profile, 1200)
+        return result
+
+    def test_old_variants_never_evict_profile_or_two_newest_hashes(self):
+        old, middle, newest = self._variants([12000, 11000, 10000])
+        other = self._variants([14000], name='unrelated')
+        fast = self._variants([13000, 12000], profile='fast')
+        kept = self.write('debug/deps/current.rcgu.o')
+        fingerprint = self.target / 'debug/.fingerprint/crate/fingerprint'
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1):
+            preview = storage_maintenance.maintain(self.root, dry_run=True)
+            self.assertEqual(preview['state'], 'planned', preview)
+            self.assertTrue(old.is_dir())
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['profiles'], [])
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in (middle, newest, *other, *fast, kept, fingerprint)))
+        receipt = json.loads(Path(result['receipt']).read_text())
+        self.assertEqual(receipt['eligible_old_variants'], [str(old)])
+        self.assertEqual(receipt['removed_count'], 3)
+
+    def test_old_variants_require_age_unambiguous_order_and_complete_sessions(self):
+        now = 100000
+        old, middle, newest = self._variants([9000, 9000, 7200])
+        def eligible():
+            return storage_maintenance._variant_sessions(self.target / 'debug', now)
+        self.assertEqual(eligible(), {})
+        os.utime(middle / 'work-products.bin', (now - 8000, now - 8000))
+        self.assertEqual(set(eligible()), {old})
+        extra = old.parent / 's-hp0mw9luv5-02f270t-working'
+        extra.mkdir()
+        self.assertEqual(eligible(), {})
+        extra.rmdir()
+        os.utime(old / 'dep-graph.bin', (now - 1200, now - 1200))
+        # The refreshed graph becomes newest, making the former middle
+        # hash the only candidate. None qualify within the hour.
+        self.assertEqual(set(eligible()), {middle})
+        self.assertEqual(storage_maintenance._variant_sessions(self.target / 'debug', now - 5400), {})
+        os.utime(old / 'dep-graph.bin', (now - 9000, now - 9000))
+        (newest / 'work-products.bin').unlink()
+        self.assertEqual(eligible(), {})
+
+    def test_old_variant_policy_respects_minimum_backoff_locks_and_open_handles(self):
+        old, _, _ = self._variants([20000, 12000, 7000])
+        def query():
+            return storage_maintenance._old_variants(self.root, self.store, time.time())
+        self.assertEqual(query(), set())
+        with patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()) as opened:
+            self.assertEqual(query(), {old})
+            with cargo_run.file_lock(self.store / 'checkouts' / (self.namespace + '.lock'), time.monotonic()):
+                self.assertEqual(query(), set())
+            opened.return_value = {self.target}
+            self.assertEqual(query(), set())
+            opened.return_value = set()
+            self.used('debug', 120)
+            self.assertEqual(query(), set())
+
+    def test_opening_checkout_during_inspection_cancels_variant_removal(self):
+        old, _, _ = self._variants([20000, 12000, 7000])
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', side_effect=[set(), {self.target}]), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'blocked')
+        self.assertTrue(old.is_dir())
+        self.assertIn('activity changed', result['errors'][0])
+
+    def test_old_variant_with_label_input_or_recent_object_stays_whole(self):
+        required, warm, _, _ = self._variants([22000, 20000, 12000, 7000])
+        label, _ = self.label()
+        dependency = self.write(required.relative_to(self.target) / 'required.o')
+        recent = self.write(warm.relative_to(self.target) / 'new.o', age=time.time())
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1), \
+                patch.object(cache, '_dependencies', side_effect=lambda binary: {dependency}):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['removed_bytes'], 0)
+        self.assertTrue(all(path.exists() for path in (recent, dependency, label,
+                                                       required / 'dep-graph.bin', warm / 'dep-graph.bin')))
+
     def test_a_cleared_profile_leaves_no_directory_so_its_next_build_seeds(self):
         # rustc keeps a lock file beside each session, and a stopped build leaves
         # its session -working; cargo_run seeds only a missing profile directory.
@@ -489,6 +866,8 @@ class CacheTests(unittest.TestCase):
             checkout, target = self.worktree(name)
             outputs[name] = [self.put(target, relative) for relative in (
                 'debug/deps/libcrate-0123456789abcdef.rlib', 'debug/.fingerprint/crate-0123/lib-crate')]
+            for path in outputs[name]:
+                os.utime(path, (100, 100))
             self.used('debug', ago, checkout=checkout, target=target)
         size = sum(cache._allocated(path.stat()) for path in outputs['older'])
         with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)):
@@ -757,6 +1136,19 @@ class CacheTests(unittest.TestCase):
         for path, contents in kept.items():
             self.assertEqual(path.read_bytes(), contents)
         self.assertEqual(dependency.stat().st_nlink, 1)
+
+    def test_same_session_hardlinks_release_once_in_plan_and_actual_trim(self):
+        obj = self.write('debug/incremental/crate-1/s-final/first.o')
+        os.link(obj, obj.with_name('second.o'))
+        size = cache._allocated(obj.stat())
+        plan = self.trim(dry_run=True)
+        self.assertEqual(plan['projected_removed_allocated_bytes'], size)
+        self.assertEqual(plan['projected_remaining_incremental_bytes'], 0)
+        self.assertEqual(plan['projected_remaining_cache_bytes'], 0)
+        actual = self.trim()
+        self.assertEqual(actual['removed_files'], plan['selected_files'])
+        self.assertEqual(actual['removed_allocated_bytes'], size)
+        self.assertEqual(actual['remaining_incremental_allocated_bytes'], 0)
 
     def test_known_hardlinks_release_allocation_only_after_last_alias(self):
         first = self.write('debug/deps/first.rcgu.o', age=10)
@@ -1168,6 +1560,38 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(automatic.call_count, 1)
             self.assertFalse((self.store / 'artifacts').exists())
 
+    def test_runner_blocks_before_cargo_instead_of_deleting_its_own_warm_cache(self):
+        kept = self.sessions(self.target, 'debug')
+        self.used('debug', 7200)
+        policy = cache.CachePolicy()
+        with (patch.object(cache.shutil, 'disk_usage',
+                           return_value=SimpleNamespace(free=policy.min_free_bytes - 1)),
+              patch.object(cargo_run, 'source_identity', side_effect=AssertionError('admitted Cargo')),
+              redirect_stderr(io.StringIO()), self.assertRaisesRegex(ValueError, 'Build blocked')):
+            cargo_run.run(self.root, ['check'], None, 0, policy=policy)
+        self.assertTrue(all(path.exists() for path in kept))
+        _, receipt, _ = cache._last_applied_pass(self.store)
+        self.assertEqual(receipt['state'], 'trimmed', receipt)
+        self.assertEqual(receipt['evicted_profiles'], [])
+
+    def test_fresh_output_overrides_stale_registration_until_it_ages_out(self):
+        kept = self.sessions(self.target, 'debug')
+        self.used('debug', 7200)
+        now = time.time()
+        marker = self.write('debug/.fingerprint/crate/fingerprint', age=now - 60)
+        policy = cache.CachePolicy(0, 0, 200)
+        def automatic():
+            with (patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)),
+                  redirect_stderr(io.StringIO())):
+                cache.automatic_locked(self.root, self.store, policy, [self.target])
+            return len(list((self.store / 'retention').glob('*.json')))
+        self.assertEqual(automatic(), 1)
+        self.assertEqual(automatic(), 1)
+        self.assertTrue(all(p.exists() for p in [marker, *kept]))
+        with patch.object(cache.time, 'time', return_value=now + cache.ACTIVE_PROFILE_SECONDS):
+            self.assertEqual(automatic(), 2)
+        self.assertFalse(any(p.exists() for p in [marker, *kept]))
+
     def test_retention_free_space_failure_blocks_cargo_admission(self):
         real_popen = subprocess.Popen
         launched = []
@@ -1299,7 +1723,8 @@ class CacheTests(unittest.TestCase):
     def test_a_pass_the_reserve_did_not_start_never_skips_a_short_reserve(self):
         kept, automatic = self.futile_working_set()
         self.assertEqual(automatic(4095), 2)
-        self.assertFalse(kept.exists())
+        self.assertTrue(kept.exists())
+        self.assertEqual(automatic(4095), 2)
 
     def test_a_profile_going_idle_makes_a_futile_pass_worth_repeating(self):
         kept, automatic = self.futile_working_set()
@@ -1407,6 +1832,9 @@ class CacheTests(unittest.TestCase):
 
     def test_cli_rejects_ambiguous_retention_and_build_or_resolve_requests(self):
         for arguments in (
+            ['--if-low-space', '--', 'build'],
+            ['--trim-cache', '--if-low-space'],
+            ['--retire-label', 'old', '--dry-run', '--if-low-space'],
             ['--dry-run', '--', 'build'],
             ['--retire-label', 'old', '--', 'build'],
             ['--retire-label', 'old', '--cache-gib', '0'],

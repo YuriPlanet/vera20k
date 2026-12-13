@@ -295,7 +295,7 @@ impl TacticalCaptureSession {
             let config = owners
                 .config
                 .game_config()
-                .context("tactical capture requires a loaded config.toml")?;
+                .context("tactical capture requires a loaded VERA.INI")?;
             ensure!(
                 config.graphics.extra_animations == capture.extra_animations,
                 "live graphics toggles differ from the sealed tactical profile"
@@ -315,14 +315,14 @@ impl TacticalCaptureSession {
                 cwd.is_absolute(),
                 "tactical child working directory is not absolute"
             );
-            let config_path = cwd.join("config.toml");
+            let config_path = cwd.join("VERA.INI");
             let executable_path =
                 std::env::current_exe().context("resolve tactical child executable")?;
             let archive_path = config.paths.ra2_dir.join(&profile.fixture.archive_name);
             let font = &profile.pixel_inputs.bitmap_font;
             let font_archive_path = config.paths.ra2_dir.join(&font.archive_name);
 
-            let config_identity = artifact(&config_path, "config.toml")?;
+            let config_identity = artifact(&config_path, "VERA.INI")?;
             let executable_identity = artifact(&executable_path, "tactical executable")?;
             let archive_identity = artifact(&archive_path, "retail tactical archive")?;
             let font_archive_identity =

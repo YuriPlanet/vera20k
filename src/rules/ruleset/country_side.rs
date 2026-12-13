@@ -725,6 +725,33 @@ impl RuleSet {
         )
     }
 
+    /// Phobos `FiringForceScatter`, resolved the way the Mission_Attack hooks
+    /// at `0x0041847E`, `0x004186DD`, `0x0041882C`, `0x0041893B`,
+    /// `0x00418A4A` and `0x00418B46` resolve it: the AircraftType's own
+    /// value, then `[General] AircraftFiringForceScatter`, whose constructor
+    /// default is true. `false` skips the forced Scatter; Phobos off keeps
+    /// retail.
+    pub fn firing_force_scatter_for(&self, ty: &ObjectType) -> bool {
+        crate::rules::phobos_firing_force_scatter::resolve(
+            self.phobos(),
+            ty.firing_force_scatter(),
+            self.aircraft_firing_force_scatter,
+        )
+    }
+
+    /// Phobos `AircraftTypeExt::CurleyShuffle`, resolved the way the
+    /// Mission_Attack hooks at `0x4183C3`, `0x418671`, `0x418733` and
+    /// `0x418782` resolve it: the aircraft type's own nullable value, then
+    /// `[General] CurleyShuffle`. With Phobos off the type key is inert and the
+    /// retail global answers.
+    pub fn curley_shuffle_for(&self, ty: &ObjectType) -> bool {
+        crate::rules::phobos_aircraft_curley_shuffle::resolve(
+            self.phobos(),
+            ty.curley_shuffle,
+            self.general.curley_shuffle,
+        )
+    }
+
     /// Phobos `[General] FixRepairStepCost`: share the type's cost over the
     /// fractional `Strength / RepairStep` step count instead of the truncated
     /// integer one retail `0x007120D0` uses. Only while Phobos plays and the

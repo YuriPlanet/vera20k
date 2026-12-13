@@ -201,7 +201,7 @@ fn reject_ambient_write() -> Result<(), String> {
 #[cfg(test)]
 fn required_corpus() -> AssetManager {
     reject_ambient_write().expect("read-only retail validation");
-    // Tests run from this crate's folder, so the checkout's config.toml is
+    // Tests run from this crate's folder, so the checkout's VERA.INI is
     // read from the checkout root rather than the working directory.
     let configured = std::env::var("RA2_DIR")
         .ok()
@@ -212,7 +212,7 @@ fn required_corpus() -> AssetManager {
                 .ok()
                 .map(|config| config.paths.ra2_dir)
         })
-        .expect("retail corpus requires RA2_DIR or the checkout's config.toml");
+        .expect("retail corpus requires RA2_DIR or the checkout's VERA.INI");
     let (root, _) = super::root::resolve_ra2_dir(Some(&configured))
         .expect("retail corpus requires an existing retail directory");
     super::root::open_manager(

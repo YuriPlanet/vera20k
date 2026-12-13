@@ -3,6 +3,9 @@
 //! Event priority and consumption order are player-visible contracts; this
 //! module keeps the original handler body intact.
 
+#[cfg(target_os = "android")]
+mod classic_touch;
+
 use super::audio_runtime::AppAudioRuntime;
 use super::diagnostics::state::DiagnosticsState;
 use super::frame::{FramePass, FrameRenderOutcome};
@@ -411,7 +414,7 @@ impl App {
     /// The screen page's pointer route: a move (`edge` `None`) or a button
     /// edge. A page reading only the left button takes its moves as `None`
     /// and its left edges as `Some(pressed)`.
-    fn screen_pointer(
+    pub(super) fn screen_pointer(
         state: &mut AppState,
         screen: ScreenPage,
         edge: Option<(MouseButton, winit::event::ElementState)>,
@@ -2674,14 +2677,6 @@ impl App {
     }
 }
 
-/// Camera displacement in screen pixels. The normal camera clamp runs per frame.
-#[cfg(target_os = "android")]
-fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
-    let zoom = input.zoom_level().max(0.01);
-    let position = (input.camera_x() + dx / zoom, input.camera_y() + dy / zoom);
-    crate::app::input::camera::set_camera_position(input, position);
-}
-
 /// Android: turns the activity's queued pointing-device events into window events.
 #[cfg(target_os = "android")]
 fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
@@ -2961,6 +2956,55 @@ impl ApplicationHandler for App {
         let from_touch = self.dispatching_touch;
 
         #[cfg(target_os = "android")]
+        let route_classic = matches!(event, WindowEvent::Touch(_) | WindowEvent::RedrawRequested)
+            && self.state.as_mut().is_some_and(|state| {
+                let screen = state.frontend.chrome.screen();
+                let battlefield = !shell_capture_active
+                    && !hidden_run_active
+                    && *screen == GameScreen::InGame
+                    && state.persistence.pending_load.is_none()
+                    && state.settings.classic_touch()
+                    && !crate::touch_hud::active()
+                    && !state.movie_player.is_playing()
+                    && crate::app::input::precedence::input_layer(
+                        &state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.chrome.shell_route(),
+                                screen,
+                            ),
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        ),
+                        &state.settings,
+                        &state.saved_games,
+                        &state.exit,
+                    ) == InputLayer::Screen(ScreenPage::Battlefield);
+                classic_touch::route(&mut state.match_state, battlefield)
+            });
+        #[cfg(target_os = "android")]
+        if route_classic
+            && matches!(event, WindowEvent::RedrawRequested)
+            && let Some(state) = self.state.as_mut()
+            && let Some(cursor) = (classic_touch::Surface {
+                platform: &state.platform,
+                renderer: &state.renderer,
+                settings: &state.settings,
+            })
+            .poll_aim(&mut state.match_state)
+        {
+            self.dispatching_touch = true;
+            self.window_event(event_loop, _id, cursor);
+            self.dispatching_touch = false;
+        }
+
+        #[cfg(target_os = "android")]
         if let WindowEvent::PanGesture { delta, .. } = &event {
             if !shell_capture_active
                 && !hidden_run_active
@@ -2969,7 +3013,12 @@ impl ApplicationHandler for App {
                 && !state.match_state.paused()
                 && state.persistence.pending_load.is_none()
             {
-                pan_touch_camera(&mut state.match_state.input, -delta.x, -delta.y);
+                crate::app::input::camera::pan_window_pixels(
+                    &mut state.match_state.input,
+                    state.renderer.frame_scale(state.frontend.chrome.screen()),
+                    -delta.x,
+                    -delta.y,
+                );
                 state.platform.window.request_redraw();
             }
             return;
@@ -3006,6 +3055,47 @@ impl ApplicationHandler for App {
                 }
                 let in_game = *state.frontend.chrome.screen() == GameScreen::InGame;
                 let scale = state.platform.window.scale_factor();
+                #[cfg(target_os = "android")]
+                if route_classic {
+                    let now = Instant::now();
+                    let mut pending = None;
+                    while let Some(state) = self.state.as_mut() {
+                        let surface = classic_touch::Surface {
+                            platform: &state.platform,
+                            renderer: &state.renderer,
+                            settings: &state.settings,
+                        };
+                        let classic_touch::Delivery::Mouse {
+                            events,
+                            fire,
+                            placement,
+                        } = surface.translate(&mut state.match_state, touch, now, pending)
+                        else {
+                            if state.match_state.messages.editing() {
+                                crate::app::input_driver::chat_send_touch(state);
+                            } else {
+                                crate::app::input_driver::chat_open_touch_edit(state);
+                            }
+                            break;
+                        };
+                        if fire {
+                            state.match_state.input.set_touch_force_fire(true);
+                        }
+                        self.dispatching_touch = true;
+                        for event in events.into_iter().flatten() {
+                            self.window_event(event_loop, _id, event);
+                        }
+                        self.dispatching_touch = false;
+                        if fire && let Some(state) = self.state.as_mut() {
+                            state.match_state.input.set_touch_force_fire(false);
+                        }
+                        pending = placement;
+                        if pending.is_none() {
+                            break;
+                        }
+                    }
+                    return;
+                }
                 #[cfg(any(
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -4164,10 +4254,11 @@ impl ApplicationHandler for App {
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.
-            // The cursor lock holds only during a match (`OsPointer::in_match`).
-            state
-                .platform
-                .follow_match_screen(*state.frontend.chrome.screen() == GameScreen::InGame);
+            // The cursor lock holds only during play: in a match with the
+            // in-game menu closed (`OsPointer::in_match`).
+            let in_play = *state.frontend.chrome.screen() == GameScreen::InGame
+                && !state.match_state.menus.is_open();
+            state.platform.follow_match_screen(in_play);
             state.platform.reassert_cursor_confinement();
             // Captures keep their sealed input; they never ask for an IME.
             // The browser's composed text waits with the window events a

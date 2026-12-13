@@ -36,6 +36,8 @@ use crate::skirmish_modes::{ModeStartEffect, SkirmishGameMode, mode_by_id};
 pub struct SpawnRequest {
     pub game: SpawnGame,
     pub game_speed: i32,
+    /// Optional per-launch choice, admitted only for offline games.
+    pub offline_cheats: Option<bool>,
     pub seed: Option<u32>,
     /// *(VERA)* Optional `[Settings] Expected*` values a launcher read from
     /// `vera20k --probe`; the launch is rejected at start when they differ.
@@ -683,6 +685,9 @@ impl SpawnRequest {
         Ok(Self {
             game,
             game_speed,
+            offline_cheats: (!multiplayer && settings.is_present("OfflineCheats"))
+                .then(|| boolean(settings, "OfflineCheats", false))
+                .transpose()?,
             seed,
             expected,
             ares_setting,
@@ -887,8 +892,8 @@ fn skirmish(
         let key = format!("Multi{}", raw_slot + 1);
         let difficulty = integer(handicaps, &key, -1)?;
         ensure!(
-            (-1..=2).contains(&difficulty),
-            "[HouseHandicaps] {key} must be -1 or 0..2"
+            difficulty == -1 || AiDifficulty::from_seat_code(difficulty).is_some(),
+            "[HouseHandicaps] {key} must be -1 or 0..3"
         );
         if difficulty < 0 {
             ensure!(
@@ -917,12 +922,8 @@ fn skirmish(
                 &mut held_starts,
             )?,
             team: LaunchTeam::None,
-            difficulty: match difficulty {
-                0 => AiDifficulty::Hard,
-                1 => AiDifficulty::Normal,
-                2 => AiDifficulty::Easy,
-                _ => unreachable!("active AI difficulty was validated"),
-            },
+            difficulty: AiDifficulty::from_seat_code(difficulty)
+                .expect("active AI difficulty was validated"),
         });
     }
     ensure!(

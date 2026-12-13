@@ -14,9 +14,11 @@ use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
-    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, LeftSupportPowerLayout,
-    LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
+    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId,
+    LeftSupportPowerLayout, LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
 };
+#[cfg(target_os = "android")]
+use crate::ui::main_menu_dialogs::options::{DEFAULT_PLACEMENT_OFFSET, PLACEMENT_OFFSET_LIMIT};
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
 use crate::ui::wol_options::WolPreferences;
@@ -99,6 +101,12 @@ pub fn player_launch_window_size(startup_shell_screen: ScreenSize) -> ScreenSize
 /// loaded without silently becoming a second settings authority.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RetailOptionsProfile {
+    // A spawned session may have a host-selected speed or a mission-specific
+    // difficulty. Keep them available to pause/restart without changing the
+    // two [Options] defaults written by formatted_sections.
+    launch_speed: Option<i32>,
+    launch_difficulty: Option<i32>,
+    launch_cheats: Option<bool>,
     // [Options]
     game_speed: i32,
     difficulty: i32,
@@ -195,6 +203,12 @@ pub struct RetailOptionsProfile {
     /// applies from the next battle. On by default; no other build attaches
     /// that overlay, so elsewhere it does nothing.
     touch_controls: bool,
+    touch_camera_stick: bool,
+    pinch_zoom: bool,
+    #[cfg(target_os = "android")]
+    classic_touch: bool,
+    #[cfg(target_os = "android")]
+    placement_offset: [i32; 2],
     /// `[VERA] RightClickOrders=`: left selects, right issues context orders,
     /// and a double-click on an object selects its type on screen (the T key's
     /// screen pass, done without the key). VERA-only input preference; off by
@@ -306,6 +320,8 @@ pub struct RetailOptionsProfile {
     /// ([`crate::rules::personal_rules::PersonalRules::set_fix_original_bugs`]).
     /// Off by default.
     fix_original_bugs: bool,
+    /// [VERA] RetailPathfinding remembers the skirmish choice only.
+    retail_pathfinding: bool,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
     wasm_budget: u32,
@@ -514,6 +530,9 @@ pub struct RetailOptionsProfile {
     /// multi-silo slots in the experimental left support powers sidebar.
     /// Default off.
     left_support_power_numbers: bool,
+    /// `[VERA] BuildPerimeter=`: draw the build area perimeter when placing a
+    /// building. Client presentation only.
+    build_perimeter: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -533,6 +552,9 @@ impl Default for RetailOptionsProfile {
         // Retail provenance: Options profile defaults —
         // `OptionsClass__SetDefaults` @ `0x005FA350`.
         Self {
+            launch_speed: None,
+            launch_difficulty: None,
+            launch_cheats: None,
             game_speed: 3,
             difficulty: 1,
             // Native relies on the static object's zero initialization for
@@ -575,6 +597,12 @@ impl Default for RetailOptionsProfile {
             mouse_wheel_zoom: false,
             scroll_wheel_queue: false,
             touch_controls: true,
+            touch_camera_stick: true,
+            pinch_zoom: true,
+            #[cfg(target_os = "android")]
+            classic_touch: false,
+            #[cfg(target_os = "android")]
+            placement_offset: DEFAULT_PLACEMENT_OFFSET,
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
@@ -597,6 +625,7 @@ impl Default for RetailOptionsProfile {
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
             fix_original_bugs: false,
+            retail_pathfinding: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
         superweapon_limits: std::collections::BTreeMap::new(),
@@ -639,6 +668,7 @@ impl Default for RetailOptionsProfile {
             left_support_power_layout: LeftSupportPowerLayout::default(),
             left_support_power_scale: LeftSupportPowerScale::default(),
             left_support_power_numbers: false,
+            build_perimeter: true,
         }
     }
 }
@@ -655,7 +685,8 @@ pub struct FormattedProfileSections {
     pub audio: [(&'static str, String); 7],
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub vera: [(&'static str, String); 72],
+    /// Android also stores the gesture choice and the two targeting offsets.
+    pub vera: [(&'static str, String); 76 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -903,6 +934,16 @@ impl RetailOptionsProfile {
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
             self.scroll_wheel_queue = vera.read_bool("ScrollWheelQueue", self.scroll_wheel_queue);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
+            self.touch_camera_stick = vera.read_bool("TouchCameraStick", self.touch_camera_stick);
+            self.pinch_zoom = vera.read_bool("PinchZoom", self.pinch_zoom);
+            #[cfg(target_os = "android")]
+            {
+                self.classic_touch = vera.read_bool("ClassicTouch", self.classic_touch);
+                self.choose_placement_offset([
+                    vera.read_int("PlacementOffsetX", self.placement_offset[0]),
+                    vera.read_int("PlacementOffsetY", self.placement_offset[1]),
+                ]);
+            }
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             // A `LockCursor=yes` from before the lock held only during a match
             // was the player's choice; its `no` was what every save wrote.
@@ -949,6 +990,7 @@ impl RetailOptionsProfile {
                 &vera.read_string("SuperweaponLimits", "", 512),
             );
             self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
+            self.retail_pathfinding = vera.read_bool("RetailPathfinding", self.retail_pathfinding);
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
@@ -998,6 +1040,9 @@ impl RetailOptionsProfile {
             ));
             self.left_support_power_numbers =
                 vera.read_bool("LeftSupportPowerNumbers", self.left_support_power_numbers);
+            // The retired Always value and unknown values read as off.
+            self.build_perimeter =
+                vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1196,6 +1241,17 @@ impl RetailOptionsProfile {
                     "TouchControls",
                     format_bool(self.touch_controls).to_string(),
                 ),
+                #[cfg(target_os = "android")]
+                ("ClassicTouch", format_bool(self.classic_touch).to_string()),
+                #[cfg(target_os = "android")]
+                ("PlacementOffsetX", self.placement_offset[0].to_string()),
+                #[cfg(target_os = "android")]
+                ("PlacementOffsetY", self.placement_offset[1].to_string()),
+                (
+                    "TouchCameraStick",
+                    format_bool(self.touch_camera_stick).to_string(),
+                ),
+                ("PinchZoom", format_bool(self.pinch_zoom).to_string()),
                 (
                     "RightClickOrders",
                     format_bool(self.right_click_orders).to_string(),
@@ -1301,6 +1357,10 @@ impl RetailOptionsProfile {
                     format_bool(self.left_support_power_numbers).to_string(),
                 ),
                 (
+                    "BuildPerimeter",
+                    i32::from(self.build_perimeter).to_string(),
+                ),
+                (
                     "TerrainDeformation",
                     format_bool(self.terrain_deformation).to_string(),
                 ),
@@ -1314,6 +1374,10 @@ impl RetailOptionsProfile {
                 (
                     "FixOriginalBugs",
                     format_bool(self.fix_original_bugs).to_string(),
+                ),
+                (
+                    "RetailPathfinding",
+                    format_bool(self.retail_pathfinding).to_string(),
                 ),
                 ("WasmBudget", self.wasm_budget.to_string()),
                 (
@@ -1517,10 +1581,10 @@ impl RetailOptionsProfile {
 impl RetailOptionsProfile {
     // [Options]
     pub fn game_speed(&self) -> i32 {
-        self.game_speed
+        self.launch_speed.unwrap_or(self.game_speed)
     }
     pub fn difficulty(&self) -> i32 {
-        self.difficulty
+        self.launch_difficulty.unwrap_or(self.difficulty)
     }
     pub fn scroll_rate(&self) -> i32 {
         self.scroll_rate
@@ -1601,6 +1665,26 @@ impl RetailOptionsProfile {
     pub fn touch_controls(&self) -> bool {
         self.touch_controls
     }
+    #[cfg(target_os = "android")]
+    pub fn touch_camera_stick(&self) -> bool {
+        self.touch_camera_stick
+    }
+    pub fn pinch_zoom(&self) -> bool {
+        self.pinch_zoom
+    }
+    #[cfg(target_os = "android")]
+    pub fn classic_touch(&self) -> bool {
+        self.classic_touch
+    }
+    #[cfg(target_os = "android")]
+    pub fn placement_offset(&self) -> [i32; 2] {
+        self.placement_offset
+    }
+    #[cfg(target_os = "android")]
+    pub fn choose_placement_offset(&mut self, offset: [i32; 2]) {
+        self.placement_offset =
+            offset.map(|n| n.clamp(-PLACEMENT_OFFSET_LIMIT, PLACEMENT_OFFSET_LIMIT));
+    }
     pub fn right_click_orders(&self) -> bool {
         self.right_click_orders
     }
@@ -1658,6 +1742,7 @@ impl RetailOptionsProfile {
             rules.set_superweapon_limit_for(name, i32::from(*limit));
         }
         rules.set_fix_original_bugs(self.fix_original_bugs());
+        rules.set_retail_pathfinding(self.retail_pathfinding());
         rules.set_building_production_queue(self.building_production_queue());
         rules.set_original_ai(self.original_ai());
         rules.set_per_factory_queues(self.effective_per_factory_queues());
@@ -1669,7 +1754,7 @@ impl RetailOptionsProfile {
         self.terrain_deformation
     }
     pub fn skirmish_cheats(&self) -> bool {
-        self.skirmish_cheats
+        self.launch_cheats.unwrap_or(self.skirmish_cheats)
     }
     pub fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
@@ -1688,6 +1773,10 @@ impl RetailOptionsProfile {
     }
     pub fn fix_original_bugs(&self) -> bool {
         self.fix_original_bugs
+    }
+
+    pub fn retail_pathfinding(&self) -> bool {
+        self.retail_pathfinding
     }
     pub fn wasm_budget(&self) -> u32 {
         self.wasm_budget
@@ -1824,6 +1913,16 @@ impl RetailOptionsProfile {
         self.left_support_power_numbers
     }
 
+    pub fn build_perimeter(&self) -> bool {
+        self.build_perimeter
+    }
+
+    /// Whether the experimental build area perimeter draws while its master
+    /// switch and its own tick are both on.
+    pub fn effective_build_perimeter(&self) -> bool {
+        self.experimental_master && self.build_perimeter
+    }
+
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
     pub fn box_ticked(&self, id: LauncherCheckboxId) -> bool {
@@ -1903,6 +2002,12 @@ macro_rules! stored_box {
             C::ScrollWheelQueue => $($borrow)+ $profile.scroll_wheel_queue,
             #[cfg(target_os = "android")]
             C::TouchControls => $($borrow)+ $profile.touch_controls,
+            #[cfg(target_os = "android")]
+            C::TouchCameraStick => $($borrow)+ $profile.touch_camera_stick,
+            #[cfg(target_os = "android")]
+            C::PinchZoom => $($borrow)+ $profile.pinch_zoom,
+            #[cfg(target_os = "android")]
+            C::ClassicTouch => $($borrow)+ $profile.classic_touch,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
             C::MinimapBeacons => $($borrow)+ $profile.minimap_beacons,
             C::LockCursor => $($borrow)+ $profile.lock_cursor,
@@ -1934,6 +2039,7 @@ macro_rules! stored_box {
             C::PerFactoryQueues => $($borrow)+ $profile.per_factory_queues,
             C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
             C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
+            C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
@@ -2052,9 +2158,22 @@ impl RetailOptionsProfile {
         changed
     }
 
-    /// The difficulty the Options page, the campaign's difficulty choice or a
-    /// spawned campaign chose.
+    /// External launch choices only apply to this game's session.
+    pub fn use_launch_speed(&mut self, speed: i32) {
+        self.launch_speed = Some(speed);
+    }
+
+    pub fn use_launch_difficulty(&mut self, difficulty: i32) {
+        self.launch_difficulty = Some(difficulty);
+    }
+
+    pub fn use_launch_cheats(&mut self, enabled: Option<bool>) {
+        self.launch_cheats = enabled;
+    }
+
+    /// Explicit edits in the game's own controls still update the preference.
     pub fn choose_difficulty(&mut self, difficulty: i32) {
+        self.launch_difficulty = None;
         self.difficulty = difficulty;
     }
 
@@ -2063,8 +2182,9 @@ impl RetailOptionsProfile {
         self.scroll_rate = rate;
     }
 
-    /// The game speed the in-game Game Controls page or a spawned match chose.
+    /// The game speed explicitly chosen in Game Options.
     pub fn choose_game_speed(&mut self, speed: i32) {
+        self.launch_speed = None;
         self.game_speed = speed;
     }
 
@@ -2176,11 +2296,13 @@ impl RetailOptionsProfile {
         superweapon_limit: u8,
         terrain_deformation: bool,
         fix_original_bugs: bool,
+        retail_pathfinding: bool,
         skirmish_cheats: bool,
     ) {
         self.superweapon_limit = superweapon_limit;
         self.terrain_deformation = terrain_deformation;
         self.fix_original_bugs = fix_original_bugs;
+        self.retail_pathfinding = retail_pathfinding;
         self.skirmish_cheats = skirmish_cheats;
     }
 
@@ -2996,6 +3118,23 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     }
 
     #[test]
+    fn touch_camera_preferences_are_independent_of_sidebar_and_wheel() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"[VERA]\nTouchControls=no\nMouseWheelZoom=no\n")
+            .retained_profile;
+        assert!(profile.touch_camera_stick && profile.pinch_zoom());
+        profile.touch_camera_stick = false;
+        profile.mouse_wheel_zoom = true;
+        for pinch in [true, false] {
+            profile.pinch_zoom = pinch;
+            let written = profile.transform_settings(b"[VERA]\n");
+            let saved = load_snapshot(&startup, &written).retained_profile;
+            assert_eq!(saved.pinch_zoom(), pinch);
+            assert!(!saved.touch_camera_stick && !saved.touch_controls && saved.mouse_wheel_zoom());
+        }
+    }
+
+    #[test]
     fn mouse_wheel_zoom_preference_round_trips_in_the_existing_vera_section() {
         let startup = RetailStartupOptions::default();
         assert!(
@@ -3494,7 +3633,10 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let defaults = read(b"");
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
         assert!(!defaults.fix_original_bugs);
-        let mut profile = read(b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\n");
+        assert!(!defaults.retail_pathfinding);
+        let mut profile =
+            read(b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nRetailPathfinding=yes\n");
+        assert!(profile.personal_rules().retail_pathfinding());
         assert!(profile.terrain_deformation && profile.fix_original_bugs);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
@@ -3502,12 +3644,15 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let enabled = read(&written);
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
         assert!(enabled.fix_original_bugs);
+        assert!(enabled.retail_pathfinding);
         profile.terrain_deformation = false;
         profile.fix_original_bugs = false;
+        profile.retail_pathfinding = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
         assert!(!disabled.fix_original_bugs);
+        assert!(!disabled.retail_pathfinding);
     }
 
     #[test]
@@ -3597,5 +3742,36 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             reloaded.left_support_power_scale(),
             LeftSupportPowerScale::Full100
         );
+    }
+
+    #[test]
+    fn build_perimeter_requires_experimental_master() {
+        let mut profile = RetailOptionsProfile::default();
+        assert!(profile.build_perimeter());
+        assert!(!profile.effective_build_perimeter());
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_build_perimeter());
+        profile.tick_box(LauncherCheckboxId::BuildPerimeter, false);
+        assert!(!profile.effective_build_perimeter());
+    }
+
+    #[test]
+    fn build_perimeter_tick_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(read(b"").build_perimeter());
+        for on in [false, true] {
+            let mut profile = read(b"");
+            profile.tick_box(LauncherCheckboxId::BuildPerimeter, on);
+            let reloaded = read(&profile.transform_settings(b""));
+            assert_eq!(reloaded.build_perimeter(), on);
+        }
+        // The retired Always value and unknown values read as off.
+        for (value, on) in [(0, false), (1, true), (2, false), (99, false)] {
+            assert_eq!(
+                read(format!("[VERA]\nBuildPerimeter={value}\n").as_bytes()).build_perimeter(),
+                on
+            );
+        }
     }
 }

@@ -42,6 +42,8 @@ pub(crate) struct ProbeReport {
     /// build hash. `ExpectedVersion`.
     pub version: String,
     pub build_identity: BuildIdentity,
+    /// Recording format that this game can open. Independent of network compatibility.
+    pub replay_version: u32,
     /// The multiplayer rules agreement for the loaded default Skirmish mode:
     /// eligible id 1, else the first eligible row. A campaign-only client
     /// folder reports the base rules with no mode override. `ExpectedRulesDigest`.
@@ -499,6 +501,7 @@ pub(crate) fn probe(
     Ok(ProbeReport {
         version: crate::app::network_build_version(),
         build_identity: build_identity(),
+        replay_version: crate::sim::replay::REPLAY_VERSION,
         rules_digest,
         rules_parts,
         game_modes,
@@ -868,8 +871,8 @@ fn color_names(
 }
 
 /// Desktop `--probe [--ra2-dir DIR] [--map PATH]`: the game folder comes from
-/// config.toml as for play unless `--ra2-dir` names one, the mod from
-/// config.toml unless `--mod` or `--no-mod` chooses, the Ares setting from
+/// VERA.INI as for play unless `--ra2-dir` names one, the mod from
+/// VERA.INI unless `--mod` or `--no-mod` chooses, the Ares setting from
 /// VERA.INI unless `--ares` names the one spawn.ini will, and the interface
 /// language from VERA.INI or the system locale unless `--lang` names one.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -1107,6 +1110,7 @@ mod tests {
             "ExperimentalMaster=yes\nPerFactoryQueues=yes\n",
             "BuildingProductionQueue=yes\n",
             "OriginalAI=yes\n",
+            "RetailPathfinding=yes\n",
             "SuperweaponLimits=Test=2\n",
         ] {
             let rows = read(settings);
@@ -1167,6 +1171,7 @@ mod tests {
         let report = ProbeReport {
             version: "v".into(),
             build_identity: build_identity(),
+            replay_version: crate::sim::replay::REPLAY_VERSION,
             rules_digest: "r".into(),
             rules_parts: RulesParts::for_test(),
             game_modes: vec![ProbeGameMode {
@@ -1238,6 +1243,7 @@ mod tests {
                 "max_offline_houses",
                 "max_start_waypoints",
                 "quick_match_maps",
+                "replay_version",
                 "rules_digest",
                 "rules_parts",
                 "shared_starts",
@@ -1245,6 +1251,7 @@ mod tests {
                 "version"
             ]
         );
+        assert_eq!(value["replay_version"], crate::sim::replay::REPLAY_VERSION);
         assert_eq!(value["rules_parts"]["v"], 2);
         assert_eq!(value["game_modes"][0]["offline_rules_digest"], "local");
         assert_eq!(value["game_modes"][0]["rules_parts"], value["rules_parts"]);

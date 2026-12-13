@@ -75,6 +75,8 @@ pub struct RulesSettings {
     /// without it has the parts it had before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub fix_original_bugs: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retail_pathfinding: bool,
     /// Experimental per-factory independent queues. Left out while off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub per_factory_queues: bool,
@@ -293,6 +295,7 @@ impl RulesParts {
                 building_production_queue: false,
                 original_ai: false,
                 fix_original_bugs: false,
+                retail_pathfinding: false,
                 per_factory_queues: false,
                 wasm_budget: 0,
                 automation_allowed: false,
@@ -427,6 +430,7 @@ mod tests {
         all.building_production_queue = true;
         all.original_ai = true;
         all.fix_original_bugs = true;
+        all.retail_pathfinding = true;
         all.per_factory_queues = true;
         all.wasm_budget = 1;
         all.automation_allowed = true;
@@ -434,6 +438,7 @@ mod tests {
         // Every switch on, so one left out while off is named too.
         let mut own = crate::rules::personal_rules::PersonalRules::default();
         own.set_fix_original_bugs(true);
+        own.set_retail_pathfinding(true);
         let personal = serde_json::to_value(own).unwrap();
         for key in personal.as_object().unwrap().keys() {
             assert!(

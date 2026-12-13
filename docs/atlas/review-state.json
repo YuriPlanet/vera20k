@@ -1,8 +1,32 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-12",
+  "generated": "2026-12-13",
   "files": {
+    "en/phobos-firing-force-scatter.md": {
+      "status": "ok",
+      "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
+      "hash": "e18a2d653b82845ab974d322ff72a23577c12af5d31f9913ee2cc05f537f8b34",
+      "updated": "2026-12-12T10:57:53Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-firing-force-scatter.md": {
+      "status": "ok",
+      "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
+      "hash": "246098cf7f2b59486c6a91b51ce380fef0eadd69e6652ced5dfc3002de883c21",
+      "updated": "2026-12-12T10:57:53Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-firing-force-scatter.md": {
+      "status": "ok",
+      "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
+      "hash": "bef28a287f08d26d0ab97a250cb58026853df677665b0362a52e4fb0d32eb09b",
+      "updated": "2026-12-12T10:57:53Z",
+      "ai": true,
+      "human": false
+    },
     "en/phobos-parasite-water-exit.md": {
       "status": "ok",
       "note": "AI review: Phobos hook 0x0062AB69, the nullable [General] and per-type keys, the Naval ladder, the building check, the adjacent-fallback deviation and the VERA owners checked; front matter and support metadata added",
@@ -245,9 +269,9 @@
     },
     "en/phobos-ai-dehardcode.md": {
       "status": "ok",
-      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
-      "hash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
-      "updated": "2026-12-11T16:04:22Z",
+      "note": "AI review after splitting the deliberate difference from residuals: verified the four [General] gates and the deploy-regroup claim skip; front matter and difference metadata added",
+      "hash": "4bdd8d9540008b6a074e9e849e0d956d2d83ff9a2b3640dd2c422b9a159aab1e",
+      "updated": "2026-12-13T04:36:45Z",
       "ai": true,
       "human": false
     },
@@ -853,17 +877,17 @@
     },
     "zh-CN/phobos-ai-dehardcode.md": {
       "status": "ok",
-      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
-      "hash": "9bbfee276a3d8dce3b0aaf42d93caccf6a8816fbf3bf6ff287a678d4a79d0e7b",
-      "updated": "2026-12-11T16:04:22Z",
+      "note": "AI review after splitting the deliberate difference from residuals: verified the four [General] gates and the deploy-regroup claim skip; Chinese scope/difference sections refreshed",
+      "hash": "654052cc1b6a820d6d66d2b1056982c10023db4d886b837d53a269c538027a13",
+      "updated": "2026-12-13T04:36:45Z",
       "ai": true,
       "human": false
     },
     "de/phobos-ai-dehardcode.md": {
       "status": "ok",
-      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
-      "hash": "1185ab27095cf96913ada06846839f80487170e9e88bcf4e59a3fc85f861c5be",
-      "updated": "2026-12-11T16:04:22Z",
+      "note": "AI review after splitting the deliberate difference from residuals: verified the four [General] gates and the deploy-regroup claim skip; German scope/difference sections refreshed",
+      "hash": "52ec80239e491230264d9fd2ee71a5b0a1fbf89a669869e590fa7e3162dc827b",
+      "updated": "2026-12-13T04:36:45Z",
       "ai": true,
       "human": false
     },
@@ -894,24 +918,24 @@
     "en/phobos-beacon-placement.md": {
       "status": "ok",
       "note": "AI review: the beacon key's GameMode hook, the placement order and its delete shift, the offline presentation gate, the three languages and the VERA tests checked",
-      "hash": "57e2b1ee708840466553e8ea914d9e10260e3f887c2727ffa5ac4d0204fdf48c",
-      "updated": "2026-12-11T17:52:06Z",
+      "hash": "47cad75d19107dae00c31efbbbdb7dc40449cc6280b2192ec52d643c906f6aa5",
+      "updated": "2026-12-13T12:58:01Z",
       "ai": true,
       "human": false
     },
     "de/phobos-beacon-placement.md": {
       "status": "ok",
       "note": "AI review: the beacon key's GameMode hook, the placement order and its delete shift, the offline presentation gate, the three languages and the VERA tests checked",
-      "hash": "b5489272586480d442c02adf8b3000e5bc234d67aeaf38229885b97f538d25cd",
-      "updated": "2026-12-11T17:52:06Z",
+      "hash": "13c7b306497e0d3cf4b3efaad515767148356c32435fd64d42cb8d91b8df331c",
+      "updated": "2026-12-13T12:58:01Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-beacon-placement.md": {
       "status": "ok",
       "note": "AI review: the beacon key's GameMode hook, the placement order and its delete shift, the offline presentation gate, the three languages and the VERA tests checked",
-      "hash": "50c598b6bc78b4f0f5d297eea093e81eb4019965df900181865a1784518bc9e1",
-      "updated": "2026-12-11T17:52:06Z",
+      "hash": "e58cf91ab6ed27f44fbd53c45114148409355988345aa66fe2a54945e4fdb5fa",
+      "updated": "2026-12-13T12:58:01Z",
       "ai": true,
       "human": false
     },

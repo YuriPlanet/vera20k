@@ -94,7 +94,7 @@ pub fn load(dir: &Path) -> Option<Arc<CustomMusicLibrary>> {
     }
     let exclusive = read_switch(&ini, "ExclusiveMode", false);
 
-    let mut found: Vec<(String, SharedBytes, bool)> = Vec::new();
+    let mut found = Vec::new();
     let listing = crate::util::file_system::read_dir(dir).ok()?;
     for entry in listing.flatten() {
         let path = entry.path();
@@ -105,10 +105,10 @@ pub fn load(dir: &Path) -> Option<Arc<CustomMusicLibrary>> {
             continue;
         };
         let bytes: SharedBytes = Arc::<[u8]>::from(data).into();
-        if !crate::audio::theme::track_bytes_loadable(&bytes, opus) {
+        let Some(seconds) = crate::audio::theme::custom_track_duration(&bytes, opus) else {
             continue;
-        }
-        found.push((stem, bytes, opus));
+        };
+        found.push((stem, bytes, opus, seconds));
     }
     found.sort_by(|left, right| left.0.cmp(&right.0));
     found.dedup_by(|left, right| left.0.eq_ignore_ascii_case(&right.0));
@@ -118,21 +118,23 @@ pub fn load(dir: &Path) -> Option<Arc<CustomMusicLibrary>> {
     let tracks = found
         .into_iter()
         .enumerate()
-        .map(|(index, (stem, bytes, opus))| CustomTrack {
-            bytes,
-            opus,
-            entry: ThemeEntry {
-                key: stem.clone(),
-                sound: format!("{CUSTOM_STEM_PREFIX}{index}"),
-                name_key: String::new(),
-                duration_seconds: 0,
-                scenario: 0,
-                normal: true,
-                repeat: false,
-                side_name: None,
-                available: true,
+        .map(
+            |(index, (stem, bytes, opus, duration_seconds))| CustomTrack {
+                bytes,
+                opus,
+                entry: ThemeEntry {
+                    key: stem,
+                    sound: format!("{CUSTOM_STEM_PREFIX}{index}"),
+                    name_key: String::new(),
+                    duration_seconds,
+                    scenario: 0,
+                    normal: true,
+                    repeat: false,
+                    side_name: None,
+                    available: true,
+                },
             },
-        })
+        )
         .collect();
     Some(Arc::new(CustomMusicLibrary { exclusive, tracks }))
 }
@@ -193,7 +195,7 @@ mod tests {
     }
 
     fn pcm_wav() -> Vec<u8> {
-        let samples: Vec<i16> = (0..512).map(|i| (i % 64) as i16).collect();
+        let samples: Vec<i16> = (0..22_050).map(|i| (i % 64) as i16).collect();
         let mut file = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0".to_vec();
         file.extend(1u16.to_le_bytes()); // PCM
         file.extend(1u16.to_le_bytes()); // mono
@@ -243,7 +245,39 @@ mod tests {
         // The retained bytes decode through the same path the AI prepare
         // closure uses, so a selected custom track yields real PCM.
         let (bytes, opus) = library.file_at(0).expect("custom bytes");
-        assert!(crate::audio::theme::track_bytes_loadable(bytes, opus));
+        assert_eq!(
+            crate::audio::theme::custom_track_duration(bytes, opus),
+            Some(1)
+        );
+        assert_eq!(entry.duration_seconds, 1);
+
+        // A custom-only playlist still has a playable row after Stop.
+        use crate::audio::theme::{MusicOutputState, ThemeGates, ThemeRuntime};
+        let mut retail = entry.clone();
+        retail.key = "Stock".into();
+        retail.sound = "Stock".into();
+        let mut theme = ThemeRuntime::with_entries(vec![retail]);
+        theme.set_custom_music(Some(library));
+        let tracks = |theme: &ThemeRuntime| {
+            theme
+                .selectable_tracks()
+                .map(|(i, e)| (i, e.key.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tracks(&theme), [(0, "Stock".into())]);
+        theme.begin_scenario(Default::default(), |_| None);
+        assert_eq!(tracks(&theme), [(1, "Track".into())]);
+        let gates = ThemeGates {
+            launcher_audio_available: true,
+            startup_suppressed: false,
+        };
+        theme.stop_selection(gates, MusicOutputState::Unavailable);
+        theme.play_selection(1, gates, MusicOutputState::Unavailable);
+        assert_eq!(theme.current_song(), 1);
+
+        std::fs::write(dir.join("music.ini"), "[Music]\nenable=yes\n").unwrap();
+        theme.set_custom_music(load(&dir));
+        assert_eq!(tracks(&theme), [(0, "Stock".into()), (1, "Track".into())]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

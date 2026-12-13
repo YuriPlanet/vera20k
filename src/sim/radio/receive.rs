@@ -27,7 +27,6 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_has_room;
 use crate::sim::ares_tunnel::ares_tunnel_type;
@@ -2226,23 +2225,7 @@ fn aircraft_receive(
                 sim.session.binary_frame(),
                 &LiveReadyInputProvider { rules },
             );
-            let airfield = aircraft_nearest_friendly_airfield_cell(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                sim.map.path_grid.as_deref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
-                aircraft,
-                rules,
-            );
+            let airfield = sim.aircraft_nearest_friendly_airfield_cell(aircraft, rules);
             sim.assign_aircraft_destination(aircraft, Some(airfield), rules, effects);
             crate::sim::radio::transmit_object_message_to_contact(
                 &mut sim.substrate,

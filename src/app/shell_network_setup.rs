@@ -807,9 +807,8 @@ pub fn open_host_setup(
     // VERA: the room shares its host's rules, the Terrain Deformation and
     // Superweapon Limit of the host's skirmish Game Options and the
     // Building Production Queue of the Options page, which the host can
-    // change in the room's Game Options. Quick Match plays the original
-    // game; `MatchSession::network_personal_rules` decides what a match
-    // plays.
+    // change in the room's Game Options. Each room starts on VERA20K
+    // pathfinding. Quick Match skips all personal overrides.
     if !(dialog.wol() && crate::app::shell_wol::lobby::quick_match_runner(wol)) {
         launch.options.host_rules =
             crate::skirmish_launch::HostRules::from_own(process_assets.personal_rules());

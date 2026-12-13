@@ -827,6 +827,10 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_fix_original_bugs(on);
     }
 
+    pub fn set_retail_pathfinding(&mut self, on: bool) {
+        self.sources.personal_rules.set_retail_pathfinding(on);
+    }
+
     /// Experimental per-factory independent queues, read by the next scenario.
     pub fn set_per_factory_queues(&mut self, on: bool) {
         self.sources.personal_rules.set_per_factory_queues(on);
@@ -1431,6 +1435,9 @@ impl NativeRulesProcessOwner {
             }
         };
 
+        if let Some(retail) = self.sources.personal_rules.pathfinder_override() {
+            processed.apply_match_pathfinder(retail);
+        }
         let mut rules = match RuleSet::from_processed_rules(&processed) {
             Ok(rules) => rules,
             Err(error) => {

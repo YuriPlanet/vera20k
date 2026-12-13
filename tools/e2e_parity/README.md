@@ -1,7 +1,7 @@
 # Yuri’s Revenge end-to-end checks
 
 Run from the checkout root with the licensed retail data configured in
-`config.toml` under `[paths] ra2_dir`. The GUI cases need a display and a GPU
+`VERA.INI` under `[Paths] GameDir`. The GUI cases need a display and a GPU
 adapter. `--ra2-dir` selects another local installation.
 
 ```sh

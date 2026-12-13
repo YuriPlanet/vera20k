@@ -727,7 +727,7 @@ fn retail_dustbowl_scenario() -> crate::headless_scenario::HeadlessScenario {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             crate::test_fixture::game_config()
-                .expect("set RA2_DIR or provide config.toml for this ignored test")
+                .expect("set RA2_DIR or provide VERA.INI for this ignored test")
                 .paths
                 .ra2_dir
         });
@@ -888,7 +888,7 @@ pub(super) fn retail_distance(
 /// ProcessDelayedFire (`0x004503F0`) counts the 28 down from that same Update
 /// and fires 27 frames after the arming.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_tesla_coil_charges_before_each_shot() {
     let (mut scenario, coil, truck, _) =
         retail_dustbowl_defence("TESLA", "Russians", "Americans", "AMCV", 2);
@@ -976,7 +976,7 @@ fn retail_dustbowl_tesla_coil_charges_before_each_shot() {
 ///   spawns its Engineer around); through the live table the ore is no wall
 ///   or crate and the Tiberium land row admits infantry and vehicles.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_ore_cell_spawn_admission_matches_native_gates() {
     let mut scenario = retail_dustbowl_scenario();
     let crate::sim::runtime::SimRuntime {

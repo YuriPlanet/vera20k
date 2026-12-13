@@ -112,6 +112,9 @@ released_saves! {
     phobos_destroy_anim: "phobos-destroy-anim", 0xA024_1FB6, Skirmish;
     phobos_prone_speed_and_keep_target: "phobos-prone-speed-and-keep-target", 0xA77B_E06C, Skirmish;
     phobos_deploy_direction: "phobos-deploy-direction", 0x834E_7BFD, Skirmish;
+    astar_corridor: "astar-corridor", 0xCC11_C32D, Skirmish;
+    move_together: "move-together", 0xBDCF_5E7F, Skirmish;
+    adaptive_commander: "adaptive-commander", 0xA4AA_8C96, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

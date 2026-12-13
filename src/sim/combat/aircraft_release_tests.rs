@@ -14,15 +14,25 @@ use serde_json::Value;
 fn fixture(input: &Value) -> (Simulation, RuleSet) {
     let elite = input["elite_weapon"].as_bool().unwrap_or(false);
     let passenger = input["passenger"].as_bool().unwrap_or(false);
+    let firing_force_scatter = input["firing_force_scatter"]
+        .as_bool()
+        .map(|value| format!("FiringForceScatter={}\n", if value { "yes" } else { "no" }))
+        .unwrap_or_default();
+    let curley_shuffle = input["curley_shuffle"]
+        .as_bool()
+        .map(|value| format!("CurleyShuffle={}\n", if value { "yes" } else { "no" }))
+        .unwrap_or_default();
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=150\nSpeed=8\nAmmo=2\nROT=5\n\
-         Primary=Gun\n{}Fighter={}\nLocomotor={{4A582746-9839-11d1-B709-00A024DDAFD1}}\n{}\
+         Primary=Gun\n{}Fighter={}\n{}{}Locomotor={{4A582746-9839-11d1-B709-00A024DDAFD1}}\n{}\
          [Gun]\nDamage=10\nROF=20\nRange=20\nBurst={}\nOmniFire={}\nProjectile=Shell\nWarhead=WH\n{}{}\
          [EliteGun]\nDamage=10\nROF=37\nRange=20\nBurst={}\nProjectile=Shell\nWarhead=WH\n\
          [Shell]\nROT={}\nInviso={}\nAG=yes\nAA=yes\n\
          [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}{}",
         if elite { "ElitePrimary=EliteGun\n" } else { "" },
         input["fighter"].as_bool().unwrap_or(false),
+        curley_shuffle,
+        firing_force_scatter,
         if input["missile_spawn"].as_bool().unwrap_or(false) {
             "MissileSpawn=yes\n"
         } else {
@@ -453,15 +463,14 @@ fn a_kamikaze_missile_is_removed_after_its_shot() {
     assert!(sim.substrate.pending_delete.contains_object(&1));
 }
 
-/// Mission_Attack's strike: after the state-4 burst, Scatter_Objects on the
-/// target's cell (Map[Target vt+0x48]) from the aircraft's Location, forced
-/// and not no-kidding. A computer tank on the struck cell, north of the
-/// aircraft, heads further north with a queued Move.
-#[test]
-fn an_aircraft_strike_scatters_the_target_cell_away_from_the_aircraft() {
+/// The state-4 strike fixture: an ORCA whose target is a cell occupied by a
+/// computer tank north of it. `firing_force_scatter` writes the AircraftType's
+/// key; the type otherwise inherits the stock true.
+fn strike_at_occupied_target_cell(firing_force_scatter: bool) -> (Simulation, RuleSet, u64) {
     use crate::sim::mission::{MissionId, MissionType};
     let (mut sim, rules) = fixture(&serde_json::json!({
         "burst": 1,
+        "firing_force_scatter": firing_force_scatter,
         "extra_ini": "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=200\nSpeed=6\n\
                       SpeedType=Track\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
     }));
@@ -479,6 +488,17 @@ fn an_aircraft_strike_scatters_the_target_cell_away_from_the_aircraft() {
         .unwrap()
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    (sim, rules, tank)
+}
+
+/// Mission_Attack's strike: after the state-4 burst, Scatter_Objects on the
+/// target's cell (Map[Target vt+0x48]) from the aircraft's Location, forced
+/// and not no-kidding. A computer tank on the struck cell, north of the
+/// aircraft, heads further north with a queued Move.
+#[test]
+fn an_aircraft_strike_scatters_the_target_cell_away_from_the_aircraft() {
+    use crate::sim::mission::{MissionId, MissionType};
+    let (mut sim, rules, tank) = strike_at_occupied_target_cell(true);
     let result = dispatch(&mut sim, &rules);
     assert_eq!(result.len(), 1, "one shot");
     let tank = sim.substrate.entities.get(tank).unwrap();
@@ -494,6 +514,28 @@ fn an_aircraft_strike_scatters_the_target_cell_away_from_the_aircraft() {
         tank.mission.queued(),
         MissionId::from_known(MissionType::Move)
     );
+}
+
+/// Phobos `FiringForceScatter=no` skips the Scatter_Objects call after the
+/// same shot. The tank stays on Guard with no destination instead of taking
+/// the queued Move the stock path gives it.
+#[test]
+fn firing_force_scatter_no_leaves_the_target_cell_alone() {
+    use crate::sim::mission::MissionId;
+    let (mut sim, rules, tank) = strike_at_occupied_target_cell(false);
+    assert!(
+        !rules.firing_force_scatter_for(rules.object("ORCA").unwrap()),
+        "the type key disables the forced Scatter"
+    );
+    let result = dispatch(&mut sim, &rules);
+    assert_eq!(result.len(), 1, "the shot still happens");
+    let tank = sim.substrate.entities.get(tank).unwrap();
+    assert_eq!(
+        tank.navigation.nav_com(),
+        None,
+        "no Scatter destination was written"
+    );
+    assert_eq!(tank.mission.queued(), MissionId::NONE);
 }
 
 /// The double shot through the production dispatch: a Harrier-like Fighter
@@ -544,4 +586,68 @@ fn fix_original_bugs_charges_a_fighters_follow_up_shot() {
             "fix={fix}"
         );
     }
+}
+
+/// State 5 (`0x004186B6`) fires and branches on
+/// `AircraftTypeExt::CurleyShuffle.Get(RulesClass::Instance->CurleyShuffle)`.
+/// The type's nullable key wins, an absent key inherits the global, and
+/// `Phobos=no` keeps the global answer.
+#[test]
+fn per_aircraft_curley_shuffle_decides_the_state_five_branch() {
+    for (type_value, global, shuffle) in [
+        (None, true, true),
+        (None, false, false),
+        (Some(false), true, false),
+        (Some(true), false, true),
+    ] {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "fighter": true,
+            "ammo": 1,
+            "curley_shuffle": type_value,
+            "extra_ini": format!(
+                "[General]\nCurleyShuffle={}\n",
+                if global { "yes" } else { "no" }
+            ),
+        }));
+        assert_eq!(
+            rules.curley_shuffle_for(rules.object("ORCA").unwrap()),
+            shuffle,
+            "type={type_value:?}, global={global}"
+        );
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .mission
+            .set_handler_state(5);
+        assert_eq!(dispatch(&mut sim, &rules).len(), 1);
+        assert_eq!(
+            crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap()),
+            Some(if shuffle { 1 } else { 4 }),
+            "type={type_value:?}, global={global}"
+        );
+    }
+
+    let (mut sim, rules) = fixture(&serde_json::json!({
+        "fighter": true,
+        "ammo": 1,
+        "curley_shuffle": false,
+        "extra_ini": "[General]\nPhobos=no\nCurleyShuffle=yes\n",
+    }));
+    assert!(!rules.phobos());
+    assert!(
+        rules.curley_shuffle_for(rules.object("ORCA").unwrap()),
+        "Phobos=no makes the type key inert"
+    );
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .mission
+        .set_handler_state(5);
+    assert_eq!(dispatch(&mut sim, &rules).len(), 1);
+    assert_eq!(
+        crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap()),
+        Some(1)
+    );
 }

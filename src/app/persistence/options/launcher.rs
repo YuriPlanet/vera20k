@@ -59,6 +59,11 @@ pub fn launcher_values_from_profile(
     values[S::Score] = admitted_volume_position(profile.score_volume());
     values[S::Sound] = admitted_volume_position(profile.sound_volume());
     values[S::Voice] = admitted_volume_position(profile.voice_volume());
+    #[cfg(target_os = "android")]
+    for (axis, value) in S::OFFSET_AXES.into_iter().zip(profile.placement_offset()) {
+        values[axis] =
+            (value + crate::ui::main_menu_dialogs::options::PLACEMENT_OFFSET_LIMIT) as u8;
+    }
     values[S::GameSpeed] = 0;
     values
 }
@@ -176,6 +181,17 @@ mod tests {
             let mut profile = RetailOptionsProfile::default();
             profile.choose_health_bars(mode);
             assert_eq!(launcher_values_from_profile(&profile).health_bars, mode);
+        }
+    }
+
+    /// The Build Perimeter box starts on the retained profile's tick, so the
+    /// page shows the same perimeter behavior the battle uses.
+    #[test]
+    fn build_perimeter_tick_reaches_the_dialog_from_the_profile() {
+        for on in [false, true] {
+            let mut profile = RetailOptionsProfile::default();
+            profile.tick_box(C::BuildPerimeter, on);
+            assert_eq!(launcher_values_from_profile(&profile)[C::BuildPerimeter], on);
         }
     }
 

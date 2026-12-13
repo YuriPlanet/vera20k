@@ -39,9 +39,10 @@ timing/benchmark builds or when explicitly requested.
 Run Cargo builds and tests through `python -m tools.cargo_run -- <cargo arguments>`
 so worktrees share the compile lock.
 
-Preview Cargo cache cleanup before a large build with
-`python -m tools.cargo_run --trim-cache --dry-run`. Keep `CARGO_TARGET_DIR` unset
-or shared and rely on the runner's
+Before a large build, run
+`python -m tools.cargo_run --trim-cache --dry-run --if-low-space`. This checks
+free space immediately and previews cleanup if the reserve is short.
+Keep `CARGO_TARGET_DIR` unset or shared and rely on the runner's
 [free-space retention](tools/README.md#cargo-ownership-and-labeled-builds).
 
 ## Gameplay changes

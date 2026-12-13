@@ -519,6 +519,8 @@ export interface ChatMessage {
   time: string;
   from: string;
   system?: boolean;
+  notice?: 'transfer' | 'warning' | 'ready' | 'change';
+  details?: string;
   text: string;
   translated?: string;
 }

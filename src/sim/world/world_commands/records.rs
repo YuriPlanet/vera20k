@@ -1781,6 +1781,10 @@ pub fn decode_native_command_record(
             record: record.clone(),
         })
     };
+    if let Some(order) = crate::sim::command::MoveTogetherRecord::decode(record) {
+        entities.get(u64::from(order.actor))?;
+        return raw();
+    }
     if let Some(event) = RepairRecord::decode(record) {
         let entity_id = u64::try_from(event.entity_id).ok()?;
         return envelope(Command::ToggleRepair { entity_id });

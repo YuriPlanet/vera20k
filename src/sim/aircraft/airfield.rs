@@ -24,6 +24,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::Simulation;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::distance_3d_leptons;
 
@@ -178,6 +179,33 @@ pub(crate) fn aircraft_find_nearest_friendly_airfield(
     best.map_or(own_cell, |(_, cell)| cell)
 }
 
+impl Simulation {
+    /// Resolve the fallback destination using the current map and airfield occupancy.
+    pub(crate) fn aircraft_nearest_friendly_airfield_cell(
+        &self,
+        id: u64,
+        rules: &RuleSet,
+    ) -> crate::sim::components::NavTargetRef {
+        aircraft_nearest_friendly_airfield_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.houses,
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
+    }
+}
+
 /// [`Self::aircraft_find_nearest_friendly_airfield`] as the destination
 /// its callers hand the class setter: the `CellClass` the cell names
 /// (`MapClass::GetCellAt`), a cell off the map being the shared dummy.
@@ -219,16 +247,52 @@ pub(crate) fn aircraft_nearest_friendly_airfield_cell(
     crate::sim::components::NavTargetRef::cell(x as u16, y as u16)
 }
 
-/// `AircraftClass::Find_Docking_Bay @ 0x0041BBD0` (vt+0x528) with the
+/// `FootClass::TryNearestDockBuilding @ 0x0041BBD0` (vt+0x528) with the
 /// type's `Dock=` list and `(0, 0)`, as the idle mode (`0x004179A4`,
-/// `0x00417B0C`), Mission_Guard (`0x0041A7E0`) and the Enter order
-/// (`0x0041AB3C`) ask it: an AirportBound aircraft keeps its dock
-/// (`+0x6CC`) while that dock answers its CAN_LOAD ROGER; otherwise the
-/// dock is cleared and set to what `FootClass::Find_Docking_Bay(list, 0,
-/// 0)` answers ([`find_docking_bay`]).
+/// `0x00417B0C`), Mission_Guard (`0x0041A7E0`), the Enter order
+/// (`0x0041AB3C`) and `AircraftClass_Update_UnlandableDamage` (`0x00414F3C`)
+/// ask it: an AirportBound aircraft keeps its dock (`+0x6CC`) while that
+/// dock answers its CAN_LOAD ROGER; otherwise the dock is cleared and set to
+/// what the list scan answers ([`find_docking_bay`]).
 ///
 /// [`find_docking_bay`]: crate::sim::miner::miner_system::find_docking_bay
 pub(crate) fn aircraft_find_docking_bay(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    aircraft_dock_scan(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        production,
+        terrain_objects,
+        session,
+        alliances,
+        lifecycle_test_events,
+        houses,
+        zone_grid,
+        terrain,
+        ares_tunnels,
+        id,
+        rules,
+    )
+}
+
+fn aircraft_dock_scan(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut crate::sim::world::ObjectSubstrate,
@@ -249,8 +313,13 @@ pub(crate) fn aircraft_find_docking_bay(
     let airport_bound = interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.airport_bound);
+    if !airport_bound {
+        // `0x0041BBE5..0x0041BBF2`: a non-AirportBound type returns null
+        // before touching the cached dock or scanning the `Dock=` list.
+        return None;
+    }
     let cached = entity.ammo().and_then(|ammo| ammo.dock());
-    if airport_bound && let Some(cached) = cached {
+    if let Some(cached) = cached {
         if crate::sim::radio::transmit_object_message(
             &mut *substrate,
             interner,

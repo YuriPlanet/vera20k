@@ -416,6 +416,15 @@ mod tests {
                         ),
                     },
                     SkirmishSetupComputer {
+                        row_type: SkirmishAiRowType::Vera,
+                        seat: seat(
+                            SkirmishCountryChoice::Random,
+                            None,
+                            LaunchStartPosition::Auto,
+                            0,
+                        ),
+                    },
+                    SkirmishSetupComputer {
                         row_type: SkirmishAiRowType::None,
                         seat: seat(
                             SkirmishCountryChoice::Random,

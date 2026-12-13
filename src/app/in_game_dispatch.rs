@@ -1453,9 +1453,10 @@ pub(crate) fn minimap_mouse(
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         (MouseButton::Left, true)
-            if crate::touch_hud::active()
-                && match_state.input.cursor_from_touch()
-                && match_state.input.touch_mapper().drag_active() =>
+            if match_state.input.touch_mapper().minimap_drag(
+                match_state.input.cursor_from_touch(),
+                cfg!(target_os = "android"),
+            ) =>
         {
             if crate::app::input::radar::begin_order_press(
                 &mut match_state.input,
@@ -1746,6 +1747,7 @@ fn apply_sidebar_action_inner(
             type_id,
             right,
             shift,
+            endless,
             at_build_limit,
         } => {
             let press = if right {
@@ -1770,6 +1772,7 @@ fn apply_sidebar_action_inner(
                 press,
                 at_build_limit,
                 shift,
+                endless,
             );
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(

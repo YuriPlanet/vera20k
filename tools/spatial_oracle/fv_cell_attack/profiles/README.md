@@ -23,7 +23,7 @@ Materialize each profile in scratch with `launch.selected_map_file` set to the
 absolute authored map path. The production loader does not resolve these
 repository-relative strings against the profile's directory. Keep the runtime
 working directory separate from the retained output and use a fresh copy of
-`config.toml`; production quicksave/quickload then uses only scratch `saves/`.
+`VERA.INI`; production quicksave/quickload then uses only scratch `saves/`.
 Unset inherited `RA2_DIR` for the sealed capture wrapper; its retail path comes
 from that isolated configuration.
 

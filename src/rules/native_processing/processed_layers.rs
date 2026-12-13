@@ -26,6 +26,26 @@ use crate::rules::phobos_shields::ShieldTypeCatalog;
 use std::collections::HashSet;
 
 impl ProcessedRulesLayers {
+    /// Resolve the agreed movement rule after the map and mode. Keep the
+    /// saved INI and the simulation's pathfinder hash on the same choice.
+    pub(crate) fn apply_match_pathfinder(&mut self, retail: bool) {
+        let current = self
+            .ini
+            .section_or_empty("General")
+            .read_bool("AStarCorridor", true);
+        let requested = !retail;
+        if current == requested {
+            return;
+        }
+        let setting = if retail {
+            "[General]\nAStarCorridor=no\n"
+        } else {
+            "[General]\nAStarCorridor=yes\n"
+        };
+        self.ini
+            .merge_source_sections(&IniFile::from_str(setting), true);
+    }
+
     pub(crate) fn ares_inputs(&self) -> &crate::rules::ares_switch::AresInputs {
         &self.ares_inputs
     }

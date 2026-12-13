@@ -130,7 +130,7 @@ never modified.
 
 | Platform | Where it is |
 | --- | --- |
-| Windows | With the official installer: next to `vera20k.exe` (via `settings_dir = "."` in `config.toml`; Start menu → **VERA20K Mods** opens `Mods`). Unconfigured or portable builds default to `%LOCALAPPDATA%\VERA20k\`. |
+| Windows | With the official installer: next to `vera20k.exe` (Start menu → **VERA20K Mods** opens `Mods`). Unconfigured or portable builds default to `%LOCALAPPDATA%\VERA20k\`. |
 | macOS | `~/Library/Application Support/VERA20k/` |
 | Linux | `~/.local/share/VERA20k/` (or `$XDG_DATA_HOME/VERA20k/` if `XDG_DATA_HOME` is set to an absolute path) |
 | Android | App-private storage (`files/`), managed inside **Options → Mods** (see [Android](android.md)) |
@@ -145,12 +145,36 @@ never modified.
 | `musics/` | Custom background music (`music.ini` + `.wav`, `.aud`, or `.opus`). See [Opus sounds and music](opus-audio.md#custom-music). |
 | Widescreen PNGs beside `VERA.INI` | Personal widescreen menu/loading/score PNGs (not inside a `widescreen/` subfolder) so you can keep **No mod** for Quick Match and unmodded rooms. See [widescreen pictures](widescreen.md#playing-with-others). |
 
-In packaged builds (Windows installer, macOS `.app`, Linux AppImage, and Android),
-`config.toml` lives here too (saving your `ra2_dir` and selected `mod`; the Mods menu updates
-it for you), alongside `VERA.INI` (options and hotkeys), `saves/`, `replays/`, and
-`logs/ra2.log`. Portable ZIP or from-source desktop launches instead read `config.toml` from
-the current working directory or beside the executable, and write `saves/`, `replays/`, and
-`logs/ra2.log` in the current working directory.
+The game keeps the game folder, active mod, options and hotkeys in **VERA.INI**.
+On desktop, `--settings-dir DIR` selects a profile for that launch. Otherwise VERA20k
+looks in its working folder, beside the executable and then in the platform folder
+above. The macOS app and Linux AppImage start in the platform folder.
+Keep your profile outside the original game folder. Saves, replays and logs
+use the working folder.
+
+On upgrade, the first normal start with game files available imports the former
+`config.toml` settings. If an old launcher crashed during a match, VERA uses its
+backup of your original settings. Preferences already in your INI take priority.
+Both old files are left untouched for older builds. Once the installation is
+linked to its INI, changes to either old file have no effect.
+
+- A custom profile keeps its folder. A small `VERA.INI` with `[Paths] SettingsDir`
+  points to it. If the program folder is read-only or inside the original game,
+  VERA keeps that link under `Profiles` in the platform folder.
+- A portable installation that used the platform folder keeps its profile there.
+  `[Paths] InstallDir` records the program folder and `InstallId` lets VERA
+  recognize the same folder after a rename or drive-letter change, even if
+  another drive has an identical game layout. A second copy upgrading from
+  that shared folder gets its own INI beside the program when possible, or
+  under `Profiles` when the folder is read-only or contains the original game.
+  The launcher follows the same selection as the game.
+- Relative `GameDir` paths start at the profile folder unless `InstallDir` gives
+  the program folder as their base. Keep the same folder layout when moving
+  a portable copy. A development checkout keeps its own profile.
+
+The installer and [example](../../VERA.INI.example) set
+`ImportSettings=yes` for fresh profiles. The first successful import of the original
+game's options and hotkeys removes this flag.
 
 > **Don't share your VERA20k folder with anyone** — it contains `Account.json`, your online
 > sign-in. Also note that `rulesmd.ini`, art, and sounds do nothing if placed directly in the
@@ -197,18 +221,16 @@ folder — so any mod made to drop into a YR install works from its own folder h
 ### The game folder
 
 This is your Red Alert 2: Yuri's Revenge installation folder (containing `ra2md.mix`, etc.).
-VERA20k only reads it. `[paths] ra2_dir` in `config.toml` points to it:
+VERA20k only reads it. `[Paths] GameDir` in `VERA.INI` points to it:
 
-```toml
-[paths]
-ra2_dir = "C:/Games/Red Alert 2"
+```ini
+[Paths]
+GameDir=C:/Games/Red Alert 2
 ```
 
-On Windows, use forward slashes (`"C:/Games/Red Alert 2"`), escaped backslashes
-(`"C:\\Games\\Red Alert 2"`), or single-quoted literal strings (`'C:\Games\Red Alert 2'`).
-Unescaped single backslashes inside double quotes fail TOML parsing.
+Windows backslashes are literal. A folder containing a semicolon needs double quotes.
 
-Until `ra2_dir` names a folder with the game, the macOS `.app` and the Linux AppImage set it
+Until `GameDir` names a folder with the game, the macOS `.app` and the Linux AppImage set it
 for you when they start. A game copied into `ra2` in the VERA20k folder, or into one folder
 inside it, is used without a question (on Linux that is `~/.local/share/VERA20k/ra2`, or
 `$XDG_DATA_HOME/VERA20k/ra2` when `XDG_DATA_HOME` is set). Otherwise they look for the game:
@@ -216,7 +238,7 @@ on macOS in Wine wrappers, CrossOver bottles and `~/.wine`; on Linux next to the
 Steam and Wine prefixes, then up to three folders down in your home folder and on removable
 drives (`/media`, `/run/media`). They offer the first folder found, or open a folder chooser.
 On Linux, these questions need Zenity or KDialog. Without either, the AppImage uses the first
-folder found, unless `ra2_dir` already names another folder, which it keeps. When it has no
+folder found, unless `GameDir` already names another folder, which it keeps. When it has no
 game, the error screen asks you to copy the game into that `ra2` folder, with buttons that
 start VERA20k again and open the folder.
 
@@ -259,7 +281,7 @@ Until you edit those copies, the new mod plays identically to the original game.
     ```sh
     cargo run --bin extract-ini -- "<game folder>"
     ```
-    (The path argument is optional if `$RA2_DIR` or `config.toml` is already configured.)
+    (The path argument is optional if `$RA2_DIR` or `VERA.INI` is already configured.)
     Files land in `./ini/`.
   - **Inspect archives, INIs, art, campaigns, and Wasm (`asset`):**
     ```sh
@@ -304,6 +326,7 @@ Key things VERA20k adds for rules and AI modders:
   - `[AIPersonalities]` and `[CommanderFeedback]` — reweight or deny AI triggers per commander
     and attach radar video clips + subtitles for match events ([ini-commander-personalities.md](ini-commander-personalities.md)).
 - **VERA-only rules keys:**
+  - [Corridor A*](../../src/sim/pathfinding/README.md#corridor-a) coordinates group movement through narrow passages and over bridges by default. Set `[General] AStarCorridor=no` in the map or rules INI to restore the original pathfinder offline. In a network room the host’s pathfinding choice takes precedence.
   - Concurrent Lightning Storms: `[General] LightningStormMaxConcurrent=` ([lightning-storm-concurrency.md](lightning-storm-concurrency.md))
   - Per-building superweapons: `SuperWeaponPerBuilding=yes` ([superweapon-limit.md](superweapon-limit.md#rules-keys))
   - Jumpjet landing & facing: `[JumpjetControls] LandNearby=` ([jumpjet-land-nearby.md](jumpjet-land-nearby.md)) and `SmoothFacing=yes` ([jumpjet-smooth-facing.md](jumpjet-smooth-facing.md))
@@ -429,8 +452,10 @@ Rules for map additions:
 
 ### Add a map
 
-- **Standalone maps:** Put `.map`, `.yrm`, or `.mpr` files in VERA20k's `Maps/` folder and
-  restart to see them in Skirmish.
+- **Standalone maps and packs** can go directly in VERA20k's `Maps/` folder or in
+  subfolders. Extract the `.map`, `.yrm`, or `.mpr` files and restart the game.
+  In Skirmish, look under the map's game mode (usually Battle). The desktop launcher
+  also scans subfolders in your custom maps directory.
 - **Mod-specific maps:** Put loose `.yrm` or `.mpr` files directly in that mod's folder (or
   the game folder). Loose `.map` files in a mod folder aren't auto-scanned unless listed in a
   `.pkt` or CnCNet client catalog — name them `.yrm`/`.mpr` or put them in `Maps/`. As in
@@ -524,7 +549,7 @@ Needs=0.4.8
 - `Author`, `About`, and `Terms` appear in the Mods menu when the mod is highlighted.
 - `Needs` sets the minimum VERA20k version required to play the mod. An older build shows the
   required version in the Mods menu (disabling **Use This Mod**), and if already configured in
-  `config.toml`, explains why and starts unmodded. Leave it out unless your mod depends on a
+  `VERA.INI`, explains why and starts unmodded. Leave it out unless your mod depends on a
   newer engine feature.
 
 To use custom INI/catalog filenames, archive prefixes, or startup extension requirements, add
@@ -554,7 +579,7 @@ Kratos=no
   `TheaterSuffix`, `Theme`, `Battle`, `Mission`, `MapSelect`, `Modes`, `MapCatalog` — see the
   [complete filename table](ini-roots.md#a-mods-files)). Values must be plain basenames (no
   paths or wildcards). Including `[Files]` resets omitted keys to stock YR defaults rather than
-  inheriting custom host `config.toml [ini]` settings.
+  inheriting custom host `VERA.INI [INI]` settings.
 - **`[Archives]`** renames existing startup archive slots (`ExpansionPrefix`, `MapPrefix`,
   `Multiplayer`, `Theme`, `MoviePrefix`) while keeping their order and fallback rules. Omitted
   keys keep stock names; it never scans for arbitrary extra archives.
@@ -585,18 +610,18 @@ Kratos=no
 3. On desktop, **Open Mods Folder** opens `Mods/` in your file manager.
 
 Skirmish keeps your saved choices where the mod supports them; an unavailable faction reverts
-to **Random**. The Mods menu saves your selection under `[paths] mod` in `config.toml` (in the
+to **Random**. The Mods menu saves your selection under `[Paths] Mod` in `VERA.INI` (in the
 VERA20k working/data folder), which you can also edit directly:
 
-```toml
-[paths]
-ra2_dir = "C:/Games/Red Alert 2"
-mod = "MyMod"
+```ini
+[Paths]
+GameDir=C:/Games/Red Alert 2
+Mod=MyMod
 ```
 
 #### Command-line switches
 
-Command-line flags override `config.toml` for one launch (handy for desktop shortcuts):
+Command-line flags override `VERA.INI` for one launch (handy for desktop shortcuts):
 
 | Switch | What it does |
 | --- | --- |
@@ -738,7 +763,7 @@ published official gameplay INIs (which override loose `rulesmd.ini`, `artmd.ini
 and stock mode INIs in the game folder), so before queueing you only need:
 
 - **No mod** selected in **Options → Mods**, Yuri's Revenge mode (not RA2 Mode), no custom
-  `[ini]` mode/catalog/theater overrides, and default extension settings (**Auto** Ares; no
+  `[INI]` mode/catalog/theater overrides, and default extension settings (**Auto** Ares; no
   Kratos, Phobos, or NPatch forced on).
 - No extra rule archives or non-replaced loose INIs in the game folder (such as an
   `expandmd99.mix` left behind by an old mod or a loose `MPModesMD.ini`), and an intact,

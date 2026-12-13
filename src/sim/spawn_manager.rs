@@ -74,6 +74,7 @@ use std::collections::BTreeMap;
 use crate::sim::world::FrameEffects;
 use serde::{Deserialize, Serialize};
 
+use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::missile_spawn::MissileFamily;
 use crate::rules::ruleset::RuleSet;
@@ -1328,6 +1329,44 @@ fn kill_all_spawns(host: &mut impl SpawnHost) {
 }
 // ---------------------------------------------------------------------------
 
+/// Phobos `BuildingExt::ApplyPoweredKillSpawns` (`src/Ext/Building/Body.cpp:293`),
+/// called at the start of `BuildingClass::Update` (`0x0043FBEF`): a powered
+/// spawner whose owner is offline resets its manager and destroys every
+/// aircraft child still attacking or returning. `ResetTarget` is the native
+/// `SpawnManagerClass::ClearAllTargets` (`0x006B7BB0`) and is shared with the
+/// other callers.
+pub(crate) fn phobos_powered_kill_spawns(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner_id: u64,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let applies = match sim.substrate.entities.get(owner_id) {
+        Some(entity) if entity.category() == EntityCategory::Structure => {
+            let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+                return;
+            };
+            object.phobos_powered_kill_spawns
+                && sim.building_operational_state(owner_id, rules) == Some(false)
+        }
+        _ => false,
+    };
+    if !applies {
+        return;
+    }
+    if let Some(mut host) = WorldSpawn::new(
+        sim,
+        owner_id,
+        UninitContext::new(rules).with_effects(frame_effects),
+    ) {
+        host.apply_powered_kill_spawns();
+        host.sync_cache();
+    }
+}
+
 /// `TechnoClass::AI`'s SpawnManager call (`0x006FA94C..0x006FA958`) for one
 /// owner: `SpawnManagerClass::AI`.
 pub(crate) fn spawn_manager_ai(
@@ -1492,6 +1531,58 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
 
     fn sync_cache(&mut self) {
         self.sim.substrate.sync_spawn_manager_cache(self.owner_id);
+    }
+
+    /// The body of Phobos' `ApplyPoweredKillSpawns` after its offline test:
+    /// `ResetTarget`, then the `Attacking`/`Returning` children receive their
+    /// own Health through `C4Warhead` with ignored defenses and no passenger
+    /// escape.
+    fn apply_powered_kill_spawns(&mut self) {
+        clear_all_targets(self);
+        let children: Vec<u64> = self
+            .manager_ref()
+            .slots
+            .iter()
+            .filter(|slot| {
+                matches!(
+                    slot.state,
+                    SpawnSlotState::Attacking | SpawnSlotState::ComingHome
+                )
+            })
+            .filter_map(|slot| slot.spawn)
+            .collect();
+        for child in children {
+            self.destroy_spawn_child(child);
+        }
+    }
+
+    fn destroy_spawn_child(&mut self, child: u64) {
+        let rules = self.context.rules();
+        let registry = self.context.registry();
+        let Some(health) = self
+            .sim
+            .substrate
+            .entities
+            .get(child)
+            .map(|entity| entity.health.current())
+        else {
+            return;
+        };
+        let warhead = self.sim.interner.intern(&rules.bridge_warheads.c4_name);
+        let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+            child,
+            health,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            None,
+            warhead,
+            crate::sim::combat::ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: false,
+            },
+        );
+        self.sim
+            .commit_direct_damage_receiver(rules, registry, event, self.context.effects());
     }
 
     fn child_type(&self, child: u64) -> Option<&crate::rules::object_type::ObjectType> {
@@ -1878,9 +1969,36 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         let rules = self.context.rules();
         let destination = match destination {
             // The Foot setter hands a missile's target coordinate to Rocket
-            // Move_To (`rocket_movement::move_to`).
+            // Move_To (`rocket_movement::move_to`). Phobos
+            // `MissileSpawnAttackCell` sends the target's centre cell instead
+            // of the object, except for a Building, whose footprint stays the
+            // target (`Hooks.BugFixes.cpp:869..878`).
             SpawnDestination::Target(target) => {
-                target.map(crate::sim::components::NavTargetRef::from)
+                let attack_cell =
+                    rules.phobos() && rules.combat_damage.phobos_missile_spawn_attack_cell;
+                target.map(|target| {
+                    let requested = crate::sim::components::NavTargetRef::from(target);
+                    if !attack_cell {
+                        return requested;
+                    }
+                    let TargetKind::Entity(id) = target else {
+                        return requested;
+                    };
+                    if let Some(entity) = self.sim.substrate.entities.get(id) {
+                        if entity.category() == EntityCategory::Structure {
+                            return requested;
+                        }
+                        return crate::sim::components::NavTargetRef::cell(
+                            entity.position.rx(),
+                            entity.position.ry(),
+                        );
+                    }
+                    if let Some(terrain) = self.sim.terrain_objects.get(id) {
+                        let (rx, ry) = terrain.cell();
+                        return crate::sim::components::NavTargetRef::cell(rx, ry);
+                    }
+                    requested
+                })
             }
             SpawnDestination::Adjacent(direction) => {
                 let Some(owner) = self.sim.substrate.entities.get(self.owner_id) else {

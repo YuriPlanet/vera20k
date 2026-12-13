@@ -1,20 +1,20 @@
 """Give a checkout the machine-local files Git ignores, and report what is missing.
 
-Git never carries `config.toml` (the game folder) or `ini/` (the retail INIs that
+Git never carries `VERA.INI` (the game folder) or `ini/` (the retail INIs that
 tests and native oracles read), so a fresh clone or worktree starts without them.
 
-- In a linked worktree, this links `ini` to the main checkout's and copies its
-  `config.toml`.
-- In a checkout without `config.toml`, `--ra2-dir` writes one from
-  `config.toml.example`.
+- In a linked worktree, this links `ini` to the main checkout's and copies only
+  its startup settings from `VERA.INI`.
+- In a checkout without `VERA.INI`, `--ra2-dir` writes one from
+  `VERA.INI.example`.
 - It then reports what the game, retail tests and native oracles need, and how to
   fix what is missing. Retail tests and oracles read the game folder from the
-  `RA2_DIR` environment variable, not from `config.toml`.
+  `RA2_DIR` environment variable, not from `VERA.INI`.
 
     python -m tools.prepare_checkout [--ra2-dir GAME_FOLDER]
     python -m tools.prepare_checkout --check      # report only, change nothing
 
-It never replaces an existing file or link. It exits 1 when `config.toml`,
+It never replaces an existing file or link. It exits 1 when `VERA.INI`,
 `RA2_DIR` or `ini/` is not ready; the Python and native-oracle lines are
 informational.
 """
@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import importlib.util
-import json
 import os
 from pathlib import Path
 import re
@@ -33,16 +32,16 @@ import subprocess
 import sys
 
 if sys.version_info < (3, 12):
-    # Checked before importing tomllib, so an older Python gets this message.
     sys.exit(f'Python 3.12 or newer is required; {sys.executable} is {sys.version.split()[0]}')
 
-import tomllib
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import vera_ini
+
 REPO = Path(__file__).resolve().parents[1]
-CONFIG = 'config.toml'
+CONFIG = 'VERA.INI'
 INI = 'ini'
 # Yuri's Revenge's own archive; its presence identifies the game folder.
 GAME_ARCHIVE = 'ra2md.mix'
@@ -52,7 +51,7 @@ EXTRACT_INI = 'python -m tools.cargo_run -- build --bin extract-ini'
 RESOLVE_EXTRACT_INI = 'python -m tools.cargo_run --resolve extract-ini --profile debug'
 # The pinned packages of tool tests and native oracles; sidecars record the Unicorn version.
 REQUIREMENTS = REPO / 'tools' / 'requirements-test.txt'
-RA2_DIR_LINE = re.compile(r'(?m)^ra2_dir\s*=.*$')
+RA2_DIR_LINE = re.compile(r'(?im)^GameDir[ \t]*=.*$')
 
 
 def main_checkout(root: Path) -> Path:
@@ -77,45 +76,55 @@ def game_folder_problem(folder: Path, for_tests: bool = False) -> str | None:
 
 
 def configured_ra2_dir(config: Path) -> tuple[str | None, str | None]:
-    """ra2_dir from CONFIG, or why it could not be read."""
+    """GameDir from CONFIG, or why it could not be read."""
     try:
-        value = tomllib.loads(config.read_text(encoding='utf-8')).get('paths', {}).get('ra2_dir')
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        value = vera_ini.game_dir(config.read_bytes())
+    except (OSError, ValueError) as error:
         return None, f'cannot read {config.name}: {error}'
     if not isinstance(value, str) or not value.strip():
-        return None, f'{config.name} sets no [paths] ra2_dir'
+        return None, f'{config.name} sets no [Paths] GameDir'
     return value, None
 
 
 def with_ra2_dir(text: str, folder: Path, source: str) -> str:
-    """TEXT with its ra2_dir line set to FOLDER, in forward slashes as the README asks."""
-    value = json.dumps(folder.resolve().as_posix())
-    text, count = RA2_DIR_LINE.subn(lambda _: f'ra2_dir = {value}', text, count=1)
+    """TEXT with its GameDir line set to FOLDER, in forward slashes as the README asks."""
+    value = vera_ini.quote(folder.resolve().as_posix())
+    text, count = RA2_DIR_LINE.subn(lambda _: f'GameDir={value}', text, count=1)
     if count != 1:
-        raise SystemExit(f'{source} has no ra2_dir line to set')
+        raise SystemExit(f'{source} has no GameDir line to set')
     return text
 
 
 def write_config(root: Path, ra2_dir: Path) -> str:
-    """config.toml from the example, for the game folder RA2_DIR."""
+    """VERA.INI from the example, for the game folder RA2_DIR."""
     if problem := game_folder_problem(ra2_dir):
         raise SystemExit(f'Not writing {CONFIG}: {problem}')
-    example = root / 'config.toml.example'
+    example = root / 'VERA.INI.example'
     text = with_ra2_dir(example.read_text(encoding='utf-8'), ra2_dir, example.name)
     (root / CONFIG).write_text(text, encoding='utf-8')
-    return f'wrote {CONFIG} with ra2_dir {ra2_dir.resolve().as_posix()}'
+    return f'wrote {CONFIG} with GameDir {ra2_dir.resolve().as_posix()}'
 
 
 def copy_config(main: Path, root: Path) -> str:
-    source = main / CONFIG
-    value, _ = configured_ra2_dir(source)
-    if value is None or Path(value).is_absolute():
-        shutil.copyfile(source, root / CONFIG)
-        return f'copied {CONFIG} from {main}'
-    # GameConfig::parse_from starts a relative ra2_dir at the config's folder; keep main's.
-    (root / CONFIG).write_text(with_ra2_dir(source.read_text(encoding='utf-8'), main / value,
-                                            str(source)), encoding='utf-8')
-    return f'copied {CONFIG} from {main}, with its relative ra2_dir made absolute'
+    # A linked checkout gets startup options only. Never copy account details,
+    # hotkeys or other personal sections into a new workspace.
+    source, raw = vera_ini.startup_profile(main / CONFIG)
+    value = vera_ini.game_dir(raw)
+    if not value:
+        raise SystemExit(f'{source} sets no [Paths] GameDir')
+    folder = source.parent / value
+    lines = ['[Paths]', f'GameDir={vera_ini.quote(folder.resolve().as_posix())}', 'ImportSettings=yes']
+    for section, keys in (
+        ('INI', 'Profile Rules Art AI Sound EVA TheaterSuffix Theme Battle Mission MapSel Modes MapCatalog'),
+        ('VERA', 'InputDelayTicks TranslucentFog HighTerrainBuildingLift PauseOnFocusLoss ExtraAnimations'),
+    ):
+        settings = [f'{key}={vera_ini.quote(v)}' for key in keys.split()
+                    if (v := vera_ini.value(raw, section, key)) is not None]
+        if settings:
+            lines.extend([f'[{section}]', *settings])
+    (root / CONFIG).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    suffix = ', with its relative GameDir made absolute' if not Path(value).is_absolute() else ''
+    return f'copied {CONFIG} startup settings from {main}{suffix}'
 
 
 def prepare(root: Path, main: Path, ra2_dir: Path | None) -> list[str]:
@@ -123,10 +132,10 @@ def prepare(root: Path, main: Path, ra2_dir: Path | None) -> list[str]:
     done = []
     if os.path.lexists(root / CONFIG):
         if ra2_dir is not None:
-            done.append(f'kept the existing {CONFIG}; edit its ra2_dir to change the game folder')
+            done.append(f'kept the existing {CONFIG}; edit its GameDir to change the game folder')
     elif ra2_dir is not None:
         done.append(write_config(root, ra2_dir))
-    elif root != main and (main / CONFIG).is_file():
+    elif root != main and any((main / name).is_file() for name in (CONFIG, 'config.toml.launcher-bak', 'config.toml')):
         done.append(copy_config(main, root))
     if root != main and not os.path.lexists(root / INI) and (main / INI / 'rulesmd.ini').is_file():
         try:
@@ -165,7 +174,7 @@ def install_command() -> str:
 
 
 def report(root: Path, main: Path) -> tuple[list[str], bool]:
-    """Status lines, and whether config.toml, RA2_DIR and ini/ are ready."""
+    """Status lines, and whether VERA.INI, RA2_DIR and ini/ are ready."""
     lines = [f'checkout  {root}' + (f' (worktree of {main})' if root != main else '')]
 
     def line(ok, what, detail, fix=None):
@@ -182,19 +191,19 @@ def report(root: Path, main: Path) -> tuple[list[str], bool]:
     else:
         value, problem = configured_ra2_dir(config)
         if value is not None:
-            # Like GameConfig::parse_from, a relative ra2_dir starts at the config's folder.
+            # Like GameConfig::load_in, a relative GameDir starts at the config's folder.
             folder = (config.parent / value).resolve()
             problem = game_folder_problem(folder)
-        game = line(problem is None, CONFIG, problem or f'ra2_dir {value}',
-                    f'set [paths] ra2_dir in {config} to the game folder, with forward slashes')
+        game = line(problem is None, CONFIG, problem or f'GameDir {value}',
+                    f'set [Paths] GameDir in {config} to the game folder, with forward slashes')
 
     # Retail tests (VERA20K_REQUIRE_RETAIL_INI, archive fixtures) and native oracles
-    # read RA2_DIR and never config.toml.
+    # read RA2_DIR and never VERA.INI.
     retail_dir = os.environ.get('RA2_DIR')
     if retail_dir is None:
         target = f'"{folder}"' if game else 'the game folder'
         retail = line(False, 'RA2_DIR', 'unset; retail tests and native oracles read the game folder '
-                      'from it, not from config.toml', f'set RA2_DIR to {target} in the shell that runs them')
+                      'from it, not from VERA.INI', f'set RA2_DIR to {target} in the shell that runs them')
     else:
         problem = game_folder_problem(Path(retail_dir), for_tests=True) if retail_dir else 'set but empty'
         retail = line(problem is None, 'RA2_DIR', problem or retail_dir, 'point RA2_DIR at the game folder')
@@ -241,10 +250,10 @@ def report(root: Path, main: Path) -> tuple[list[str], bool]:
 def main(argv=None, root: Path = REPO) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--check', action='store_true', help='report only; change nothing')
-    parser.add_argument('--ra2-dir', type=Path, help='game folder for a new config.toml')
+    parser.add_argument('--ra2-dir', type=Path, help='game folder for a new VERA.INI')
     args = parser.parse_args(argv)
     if args.check and args.ra2_dir:
-        parser.error('--ra2-dir writes config.toml; drop --check')
+        parser.error('--ra2-dir writes VERA.INI; drop --check')
     root = root.resolve()
     main_root = main_checkout(root)
     for step in [] if args.check else prepare(root, main_root, args.ra2_dir):

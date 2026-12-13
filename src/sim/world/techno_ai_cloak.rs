@@ -1083,6 +1083,7 @@ fn health_strictly_above_condition_red(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(tests_sim_world_techno)]
 #[test]
 fn original_health_ratio_corpus_populates_cloak_tick_facts() {
     use crate::rules::ini_parser::IniFile;

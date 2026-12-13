@@ -696,6 +696,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn vera_seat_survives_online_room_options_and_guest_rebinding() {
+        let session = crate::skirmish_launch::battle_session(
+            "test.map",
+            &[
+                (LaunchCountry::America, AiDifficulty::Hard),
+                (LaunchCountry::Russia, AiDifficulty::Vera),
+            ],
+        );
+        let mut opponents = session.opponents;
+        for ai in &mut opponents {
+            ai.raw_slot_index += 1;
+        }
+        let host = room(
+            1,
+            map("test.map", 4, true, "0".repeat(32)),
+            vec![human(0, LaunchTeam::None), human(1, LaunchTeam::None)],
+            opponents,
+            Default::default(),
+        );
+        let wire = serde_json::to_value(&host).unwrap();
+        assert_eq!(wire["launch"]["opponents"][0]["difficulty"], "Hard");
+        assert_eq!(wire["launch"]["opponents"][1]["difficulty"], "Vera");
+        let guest = serde_json::from_value::<Options>(wire)
+            .unwrap()
+            .into_options("Player1")
+            .unwrap();
+        assert_eq!(guest.launch.local_player_index, 1);
+        assert_eq!(guest.launch.opponents, host.launch.opponents);
+    }
+
     /// The lobby checks the host's options against its own copy of their
     /// shape and limits (docs/en/lobby-protocol.md), and its tests check that
     /// copy against these rooms at the limits the game reaches.

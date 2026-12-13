@@ -19,6 +19,23 @@ impl RuleSet {
     /// it across platforms, so it folds with the portable
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
+        self.config_hash_with_pathfinder(
+            self.general.astar_corridor.then_some(b"astar-corridor-v19"),
+        )
+    }
+
+    /// The preceding save writer used the original routes unless the saved
+    /// rules explicitly enabled the corridor. Validate the entire old digest
+    /// before upgrading a player save. Live matches and replays use the current one.
+    pub fn matches_previous_pathfinder_save(&self, ini: &super::IniFile, saved: u64) -> bool {
+        let enabled = ini
+            .section_or_empty("General")
+            .read_bool("AStarCorridor", false);
+        self.general.astar_corridor
+            && self.config_hash_with_pathfinder(enabled.then_some(b"astar-corridor-v18")) == saved
+    }
+
+    fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
@@ -377,6 +394,10 @@ impl RuleSet {
             }
         }
         if self.phobos {
+            if !self.combat_damage.phobos_missile_spawn_attack_cell {
+                b"phobos-missile-spawn-attack-cell-off-v1".hash(&mut hasher);
+                false.hash(&mut hasher);
+            }
             // Custom falling damage changes what a bridge or paradrop landing
             // does to a surviving/damaged unit. The ratios are binary64, so
             // hash their bits rather than the platform-formatted float.
@@ -797,6 +818,50 @@ impl RuleSet {
                 b"phobos-keep-target-on-move-v1".hash(&mut hasher);
                 keep_targets.hash(&mut hasher);
             }
+            // FiringForceScatter changes whether an aircraft's attack pushes
+            // the target cell's units to move. The stock and global-true
+            // answers add nothing; otherwise hash the global and the authored
+            // aircraft values that resolve against it.
+            let scatter_values: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                            && object.firing_force_scatter().is_some()
+                    })
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            object.firing_force_scatter(),
+                        )
+                    })
+                    .collect();
+            if !self.aircraft_firing_force_scatter
+                || scatter_values.values().any(|value| *value == Some(false))
+            {
+                b"phobos-firing-force-scatter-v1".hash(&mut hasher);
+                self.aircraft_firing_force_scatter.hash(&mut hasher);
+                scatter_values.hash(&mut hasher);
+            }
+            // CurleyShuffle changes whether an aircraft moves between attack
+            // passes. The global alone already changes this, so hash only the
+            // AircraftTypes that author the per-type override.
+            let curley_shuffle_values: BTreeMap<String, bool> = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                })
+                .filter_map(|object| {
+                    object
+                        .curley_shuffle
+                        .map(|value| (object.id.to_ascii_uppercase(), value))
+                })
+                .collect();
+            if !curley_shuffle_values.is_empty() {
+                b"phobos-aircraft-curley-shuffle-v1".hash(&mut hasher);
+                curley_shuffle_values.hash(&mut hasher);
+            }
         }
         // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
         // deploy or undeploy; hash only authored non-zero values so a Phobos
@@ -847,6 +912,28 @@ impl RuleSet {
             b"phobos-no-turret-track-target-v1".hash(&mut hasher);
             self.general.no_turret_track_target.hash(&mut hasher);
             track_target.hash(&mut hasher);
+        }
+        // Phobos `AircraftTypeExt::SpawnDistanceFromTarget` and `SpawnHeight`
+        // move and raise reinforcement aircraft. Hash only authored values,
+        // and only while the extension switch is on, so a stock game or a
+        // Phobos game that authors neither key keeps its earlier digest.
+        let reinforcement_aircraft: BTreeMap<String, (Option<i32>, Option<i32>)> = self
+            .object_list
+            .iter()
+            .filter(|object| object.category == crate::rules::object_type::ObjectCategory::Aircraft)
+            .filter(|object| {
+                object.spawn_distance_from_target.is_some() || object.spawn_height.is_some()
+            })
+            .map(|object| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    (object.spawn_distance_from_target, object.spawn_height),
+                )
+            })
+            .collect();
+        if self.phobos && !reinforcement_aircraft.is_empty() {
+            b"phobos-reinforcement-aircraft-spawn-v1".hash(&mut hasher);
+            reinforcement_aircraft.hash(&mut hasher);
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
@@ -2254,6 +2341,10 @@ impl RuleSet {
         if self.general.per_factory_queues {
             b"per-factory-queues".hash(&mut hasher);
         }
+        // Routes and the number of re-paths answered in a frame can change.
+        if let Some(tag) = pathfinder {
+            tag.hash(&mut hasher);
+        }
         // VERA improvement: on by default; hash only when switched off so stock
         // rules keep their existing config hash while explicit `=no` differs.
         if !self.general.collapse_isolated_fences {
@@ -2932,6 +3023,10 @@ impl RuleSet {
             name.hash(hasher);
             object.powered.hash(hasher);
             object.powered_special.hash(hasher);
+            if self.phobos() && object.phobos_powered_kill_spawns {
+                b"phobos-powered-kill-spawns-v1".hash(hasher);
+                true.hash(hasher);
+            }
             let entry = self
                 .art_registry
                 .resolve_metadata_entry(&object.id, &object.image);

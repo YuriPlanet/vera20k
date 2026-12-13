@@ -406,6 +406,33 @@ pub(super) fn hunt_with_drones(
     sent.into_iter().map(|(drone, _)| drone).collect()
 }
 
+/// Pick a point in the fleet's own water where a ship can reach the
+/// objective. A square search includes corners outside the true radius.
+/// Prefer the shortest move and then the most separation from shore.
+fn firing_water(
+    from: (u16, u16),
+    target: (u16, u16),
+    range: i32,
+    reachable: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    let r = range.clamp(1, 24) as u16;
+    let (x, y) = target;
+    let mut best = None;
+    for row in y.saturating_sub(r)..=y.saturating_add(r) {
+        for col in x.saturating_sub(r)..=x.saturating_add(r) {
+            let at = (col, row);
+            let d = distance_sq(at, target);
+            if d <= i32::from(r).pow(2) && reachable(at) {
+                let key = (distance_sq(from, at), std::cmp::Reverse(d), at);
+                if best.is_none_or(|old| key < old) {
+                    best = Some(key);
+                }
+            }
+        }
+    }
+    best.map(|(_, _, cell)| cell)
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -433,10 +460,38 @@ pub(super) fn lead_navy(
     };
     // Targets the ships reach: enemy buildings and ships near water.
     let mut best: Option<(i64, u64, (u16, u16))> = None;
+    let water_map = sim
+        .zone_grid()
+        .and_then(|grid| grid.map_for(MovementZone::Water));
+    let fleet = reach_at(sim, MovementZone::Water, from);
     for &(id, cell, type_id) in buildings {
-        let Some(water) = reachable_near(sim, MovementZone::Water, from, cell, 6) else {
-            continue;
+        let position = if tuning.next_gen {
+            let (Some(target), Some(sea), Some(map)) = (profiles.get(type_id), fleet, water_map)
+            else {
+                continue;
+            };
+            let range = naval
+                .iter()
+                .filter_map(|u| profiles.get(u.type_id))
+                .filter(|p| p.rate_vs(target) > 0)
+                .map(|p| p.ground_range)
+                .max();
+            // Only a live contact can be attacked at range. If sight has
+            // lapsed, approach the shore to reacquire the remembered site.
+            let origin = if view.contact(id).is_some() {
+                from
+            } else {
+                cell
+            };
+            range.and_then(|r| {
+                firing_water(origin, cell, r, |(x, y)| {
+                    map.zone_at(x, y, MovementLayer::Ground) == sea.component()
+                })
+            })
+        } else {
+            reachable_near(sim, MovementZone::Water, from, cell, 6)
         };
+        let Some(water) = position else { continue };
         let defense = enemy_near(memory, profiles, water, tuning.guard_radius, true);
         let odds = ratio(&force, &defense, profiles);
         if odds < i64::from(tuning.attack_percent) {
@@ -444,7 +499,12 @@ pub(super) fn lead_navy(
         }
         let worth = building_worth(sim, rules, type_id);
         let distance = i64::from(isqrt(distance_sq(cell, from)));
-        let score = worth * 100 / (40 + distance);
+        let weight = if tuning.next_gen && state.naval_target == Some(id) {
+            120
+        } else {
+            100
+        };
+        let score = worth * weight / (40 + distance);
         if best.is_none_or(|(s, b, _)| score > s || score == s && id < b) {
             best = Some((score, id, water));
         }
@@ -470,9 +530,16 @@ pub(super) fn lead_navy(
             {
                 let (sieging, others): (Vec<&Own>, Vec<&Own>) =
                     naval.iter().copied().partition(|unit| {
-                        profiles
-                            .get(unit.type_id)
-                            .is_some_and(|p| p.rate_vs_buildings() > 0)
+                        profiles.get(unit.type_id).is_some_and(|p| {
+                            if !tuning.next_gen {
+                                return p.rate_vs_buildings() > 0;
+                            }
+                            let radius = p.ground_range.clamp(1, 24);
+                            profiles
+                                .get(contact.type_id)
+                                .is_some_and(|target| p.rate_vs(target) > 0)
+                                && distance_sq(water, contact.cell) <= radius * radius
+                        })
                     });
                 orders.attack(state, &sieging, contact);
                 orders.attack_move(state, &others, water);
@@ -530,5 +597,22 @@ pub(super) fn lead_navy(
                 .collect();
             orders.attack_move(state, &away, home);
         }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod shore_tests {
+    use super::*;
+
+    #[test]
+    fn next_gen_fleet_uses_its_actual_reach_and_stays_in_connected_water() {
+        let coast = |(x, _)| x <= 10;
+        assert_eq!(firing_water((2, 20), (20, 20), 6, coast), None);
+        assert_eq!(firing_water((2, 20), (20, 20), 12, coast), Some((8, 20)));
+        assert_eq!(
+            firing_water((2, 20), (20, 20), 10, |at| at == (10, 10)),
+            None
+        );
+        assert_eq!(firing_water((9, 20), (20, 20), 12, coast), Some((9, 20)));
     }
 }

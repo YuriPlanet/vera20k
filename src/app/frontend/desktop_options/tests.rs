@@ -32,8 +32,8 @@ fn first_volume_save_imports_selected_installation_and_refreshes_rules() {
     }
     let load = |profile: &str| {
         fs::write(
-            root.join("config.toml"),
-            format!("[paths]\nra2_dir='previous'\n{profile}"),
+            root.join("VERA.INI"),
+            format!("[Paths]\nGameDir=previous\n{profile}"),
         )
         .unwrap();
         GameConfig::load_from(root, &root.join("vera20k"))
@@ -53,9 +53,113 @@ fn first_volume_save_imports_selected_installation_and_refreshes_rules() {
     assert!(imported.original_ai());
     assert_eq!(imported.score_volume(), 0.6);
 
-    let custom = load("settings_dir='custom'\n");
+    fs::write(
+        root.join("custom/VERA.INI"),
+        "[Paths]\nGameDir=../previous\n",
+    )
+    .unwrap();
+    let custom = load("SettingsDir=custom\n");
     assert_eq!(custom.paths.legacy_settings_dir(), root.join("custom"));
     assert!(!read(&profile_file::legacy_snapshot(&custom.paths).unwrap()).original_ai());
+}
+
+#[test]
+fn first_launcher_edit_previews_the_same_profile_that_apply_imports() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let game = root.join("game");
+    fs::create_dir(&game).unwrap();
+    fs::write(game.join("RA2MD.INI"),b"[VERA]\nOriginalAI=yes\n[Paths]\nGameDir=wrong\n[Audio]\nScoreVolume=0.3\n[MultiPlayer]\nHandle=Jos\xe9\n").unwrap();
+    fs::write(game.join("KeyboardMD.ini"), b"[Hotkey]\nStopObject=88\n").unwrap();
+    let setup = b"[Paths]\nGameDir=game\nImportSettings=yes\n[VERA]\nInputDelayTicks=2\n";
+    let path = root.join("VERA.INI");
+    fs::write(&path, setup).unwrap();
+    let config = GameConfig::load_in(root, &game).unwrap();
+    let (original, existing) = profile_file::options_snapshot(&config.paths, true).unwrap();
+    assert!(!existing);
+    assert_eq!(fs::read(&path).unwrap(), setup);
+    let before = read(&original);
+    assert!(before.original_ai());
+    assert_eq!(before.score_volume(), 0.3);
+    let changes = BTreeMap::from([("Score".into(), json!(60))]);
+    let (after, _) = controls::edit(&before, &changes, &devices()).unwrap();
+    let output = patch_options(&before, &after, &original);
+    write_profile(&config, &original, &output).unwrap();
+    assert_eq!(
+        profile_file::options_snapshot(&config.paths, true).unwrap(),
+        (output.clone(), true)
+    );
+    assert!(output.windows(13).any(|s| s == b"StopObject=88"));
+    assert!(output.windows(11).any(|s| s == b"Handle=Jos\xe9"));
+    let reloaded = GameConfig::load_in(root, &game).unwrap();
+    assert_eq!(reloaded.paths.ra2_dir, game);
+    assert_eq!(reloaded.gameplay.input_delay_ticks, 2);
+    assert_eq!(read(&output).score_volume(), 0.6);
+}
+
+#[test]
+fn match_defaults_follow_the_game_sliders_and_use_launch_codes() {
+    let dev = devices();
+    for (position, speed) in [6, 5, 4, 3, 2, 1, 8, 0].into_iter().enumerate() {
+        for difficulty in 0..=2 {
+            let changes = BTreeMap::from([
+                ("GameSpeed".into(), json!(position)),
+                ("Difficulty".into(), json!(difficulty)),
+            ]);
+            let before = read(b"");
+            let (after, _) = controls::edit(&before, &changes, &dev).unwrap();
+            let saved = read(&patch_options(&before, &after, b""));
+            assert_eq!(
+                controls::match_defaults(&saved),
+                json!({"gameSpeed":speed, "difficulty":difficulty, "offlineCheats":false, "originalAi":false})
+            );
+        }
+    }
+}
+
+#[test]
+fn original_ai_is_a_skirmish_rule_requiring_a_new_agreement() {
+    let before = read(b"[VERA]\nOriginalAI=no\n");
+    let changes = BTreeMap::from([("OriginalAi".into(), json!(true))]);
+    let (after, _) = controls::edit(&before, &changes, &devices()).unwrap();
+    assert!(changes_rules(Some(&before), &after));
+    let saved = read(&patch_options(&before, &after, b""));
+    assert_eq!(controls::match_defaults(&saved)["originalAi"], true);
+}
+
+#[test]
+fn spawned_match_values_survive_restart_but_never_replace_preferences() {
+    let mut profile = read(b"[Options]\nGameSpeed=8\nDifficulty=2\n");
+    profile.use_launch_speed(0);
+    profile.use_launch_difficulty(0);
+    profile.use_launch_cheats(Some(true));
+    assert!(profile.skirmish_cheats());
+    assert_eq!((profile.game_speed(), profile.difficulty()), (0, 0));
+    profile.choose_scroll_rate(5);
+    let saved = read(&profile.transform_settings(b""));
+    assert!(!saved.skirmish_cheats());
+    assert_eq!(
+        (saved.game_speed(), saved.difficulty(), saved.scroll_rate()),
+        (8, 2, 5)
+    );
+    profile.choose_game_speed(1);
+    profile.choose_difficulty(1);
+    let saved = read(&profile.transform_settings(b""));
+    assert_eq!((profile.game_speed(), profile.difficulty()), (1, 1));
+    assert_eq!((saved.game_speed(), saved.difficulty()), (1, 1));
+}
+
+#[test]
+fn defaults_query_rejects_profile_writes() {
+    let mut req = Request {
+        version: 1,
+        defaults_only: true,
+        ..Default::default()
+    };
+    assert!(req.validate().is_ok());
+    req.revision = Some("old".into());
+    req.changes.insert("GameSpeed".into(), json!(2));
+    assert!(req.validate().is_err());
 }
 
 #[test]
@@ -81,12 +185,7 @@ fn startup_keys_are_reserved_only_without_modifiers() {
 fn profile_changes_between_read_and_replace_survive() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    fs::write(
-        root.join("config.toml"),
-        "[paths]\nra2_dir='retail'\nsettings_dir='profile'\n",
-    )
-    .unwrap();
-    let config = GameConfig::load_from(root, &root.join("vera20k")).unwrap();
+    let config = GameConfig::load_in(&root.join("profile"), &root.join("retail")).unwrap();
     let dir = config.paths.settings_dir();
     fs::create_dir_all(dir).unwrap();
     let path = dir.join("vera.ini");

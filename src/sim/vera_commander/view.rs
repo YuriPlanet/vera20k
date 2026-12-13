@@ -578,7 +578,11 @@ impl View {
                 seen.push(s);
             }
         }
-        let starts = start_places(sim);
+        let coordinated = house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen);
+        let starts = start_places(sim, owner, coordinated);
         // RA2 Mode keeps cell (0,0) as a house's centre when no passable
         // cell lies near its buildings, as game.exe does; the commander
         // reads that as no centre, as Yuri's Revenge's projection gives.
@@ -807,8 +811,28 @@ impl View {
     }
 }
 
-/// The map's start places: waypoints 0 to 7 that are set.
-fn start_places(sim: &Simulation) -> Vec<(u16, u16)> {
+/// Use the public map markers, including extended maps. A mutual teammate
+/// can announce its own start. Never narrow the search to occupied enemy slots.
+fn start_places(sim: &Simulation, owner: InternedId, coordinated: bool) -> Vec<(u16, u16)> {
+    let session = sim.session();
+    if coordinated && !session.mp_start_waypoints().is_empty() {
+        return session
+            .mp_start_waypoints()
+            .iter()
+            .filter_map(|(slot, &cell)| {
+                let friendly = session.start_slot_houses().get(slot).is_some_and(|&other| {
+                    other != owner
+                        && sim
+                            .house_alliances()
+                            .is_allied(sim.interner(), owner, other)
+                        && sim
+                            .house_alliances()
+                            .is_allied(sim.interner(), other, owner)
+                });
+                (!friendly && cell.0 != 0 && cell.1 != 0).then_some(cell)
+            })
+            .collect();
+    }
     (0..8)
         .filter_map(|index| sim.session().waypoint_cell(index))
         .filter(|&(x, y)| x > 0 && y > 0)

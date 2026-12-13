@@ -36,6 +36,8 @@ enum RoundPhase {
     Results,
     ReplayFromScore,
     ReplayReturn,
+    ReplaySinglePlayer,
+    ReplayLoad,
     ReplayHistory,
     Returning,
     LeaveRoom,
@@ -869,6 +871,7 @@ impl LiveRoundFlow {
                     crate::skirmish_launch::AiDifficulty::Easy => 4,
                     crate::skirmish_launch::AiDifficulty::Normal => 5,
                     crate::skirmish_launch::AiDifficulty::Hard => 6,
+                    crate::skirmish_launch::AiDifficulty::Vera => 8,
                 };
                 let row = {
                     let owners = host.owners();
@@ -1497,6 +1500,32 @@ impl LiveRoundFlow {
                     self.phase = RoundPhase::ReplayReturn;
                 }
             }
+            RoundPhase::ReplaySinglePlayer
+                if rendered == PresentedShell::SinglePlayer
+                    && MoviesCapture::slide_settled(
+                        &host.owners().frontend,
+                        ShellSlideKind::SinglePlayer,
+                    ) =>
+            {
+                entry::leave_shell_dialog(
+                    host,
+                    ShellSlideKind::SinglePlayer,
+                    LeaveShellThen::SinglePlayerAction(
+                        crate::ui::single_player_shell::SinglePlayerShellAction::LoadSavedGame,
+                    ),
+                );
+                self.phase = RoundPhase::ReplayLoad;
+            }
+            RoundPhase::ReplayLoad
+                if rendered == PresentedShell::LoadSavedGame
+                    && MoviesCapture::slide_settled(
+                        &host.owners().frontend,
+                        ShellSlideKind::LoadSavedGame,
+                    ) =>
+            {
+                click_load_page_button(host, crate::ui::shell::saved_games::REPLAYS)?;
+                self.phase = RoundPhase::ReplayHistory;
+            }
             RoundPhase::ReplayReturn | RoundPhase::ReplayHistory
                 if rendered == PresentedShell::Replays
                     && MoviesCapture::slide_settled(
@@ -1516,12 +1545,12 @@ impl LiveRoundFlow {
                         .entries()
                         .iter()
                         .position(|entry| &entry.path == path)
-                        .context("the online match is missing from the Replays list opened from the main menu")?;
+                        .context("the online match is missing from the Replays list opened from Load Saved Game")?;
                     let mut round = self.current_round.take().context("completed round")?;
                     round["replay"]["history_row"] = json!(row + 1);
                     self.record(
                         frame,
-                        "Main Menu Replays shows the same completed online match",
+                        "Replays under Load Saved Game shows the same completed online match",
                     );
                     self.rounds.push(round);
                     self.phase = RoundPhase::Finished;
@@ -1825,9 +1854,9 @@ impl LiveRoundFlow {
                 if self.replay_path.is_some() {
                     click_main_menu(
                         host,
-                        crate::ui::main_menu_shell::MainMenuControlId::Replays,
+                        crate::ui::main_menu_shell::MainMenuControlId::SinglePlayer0x683,
                     )?;
-                    self.phase = RoundPhase::ReplayHistory;
+                    self.phase = RoundPhase::ReplaySinglePlayer;
                 } else {
                     self.phase = RoundPhase::Finished;
                 }
@@ -1874,7 +1903,7 @@ impl LiveRoundFlow {
             "players":self.players(),"required_frames":self.config.as_ref().map_or(300, |config|config.frames),"simple_input":self.config.as_ref().is_none_or(|config|config.simple_input),
             "failure_prefix":self.config.as_ref().and_then(|config|config.failure_prefix_output.as_ref()),
             "profile_check":self.profile.as_ref().map(|profile|profile.receipt()).transpose()?,
-            "scope":if self.replay_path.is_some() { "one live online game, verified Watch Replay from results, acknowledged logout and the same match in Main Menu Replays" } else if self.profile.is_some() { "host-only actual map/page/combo/Back/Create profile reconstruction followed by settled Menu; no match or30-human acceptance claim" } else if self.config.as_ref().is_some_and(|config|config.ai.is_some()) { "two one-human/one-CPU games with ordinary AI dropdown input, actual CPU House/activity, local command/checksum progress, actual B6 Leave, lobby rematch and acknowledged Main Menu return; results are recorded only when shown, with no cross-client determinism claim" } else if self.failure_prefix_written && self.config.is_none() { "real300-frame CRC and strong-hash prefix, external scoped FRAMEINFO corruption, actual checksum CE Stop and settled LAN lobby cleanup" } else if self.failure_prefix_written { "real300-frame command/checksum prefix, externally terminated peer, expected ordinary connection timeout/removal or Quit, and authenticated lobby return" } else { "two complete games with tactical input, shared simulation checksums, Observe defeat, real results, lobby rematch and settled Main Menu return; unit scale is measured from each runtime snapshot" },
+            "scope":if self.replay_path.is_some() { "one live online game, verified Watch Replay from results, acknowledged logout and the same match in Replays under Load Saved Game" } else if self.profile.is_some() { "host-only actual map/page/combo/Back/Create profile reconstruction followed by settled Menu; no match or30-human acceptance claim" } else if self.config.as_ref().is_some_and(|config|config.ai.is_some()) { "two one-human/one-CPU games with ordinary AI dropdown input, actual CPU House/activity, local command/checksum progress, actual B6 Leave, lobby rematch and acknowledged Main Menu return; results are recorded only when shown, with no cross-client determinism claim" } else if self.failure_prefix_written && self.config.is_none() { "real300-frame CRC and strong-hash prefix, external scoped FRAMEINFO corruption, actual checksum CE Stop and settled LAN lobby cleanup" } else if self.failure_prefix_written { "real300-frame command/checksum prefix, externally terminated peer, expected ordinary connection timeout/removal or Quit, and authenticated lobby return" } else { "two complete games with tactical input, shared simulation checksums, Observe defeat, real results, lobby rematch and settled Main Menu return; unit scale is measured from each runtime snapshot" },
             "returned_to_menu":self.menu_return.is_some(),"menu_return":self.menu_return,
             "rounds":self.rounds,"route":self.route}),
         )

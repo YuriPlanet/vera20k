@@ -15,6 +15,8 @@ export interface LastLaunchMeta {
   modFolder: string | null;
   campaignScenario?: string;
   campaignDifficulty?: number;
+  gameSpeed?: number;
+  offlineCheats?: boolean;
   enemyAiCount?: number;
   enemyBrutalCount?: number;
   superweapons?: boolean;

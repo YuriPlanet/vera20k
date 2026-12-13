@@ -104,8 +104,8 @@ pub(super) fn find_move_path_with<E: crate::sim::pathfinding::SearchFootEntry + 
         goal,
         path.len(),
     );
-    // The whole route: Find_Path's copy (`FootPathQueue::install_directions`) owns the
-    // window.
+    // The queue owns the copy limit. A refined corridor may end on an
+    // intermediate cell, leaving the original destination in place.
     path_finishing::finish(path, ctx, grid, &foot_entry, marker_overlay).map_err(|cause| {
         MovePathFailure::Search(zone_search::PathSearchFailure::CellEntryUnavailable(cause))
     })

@@ -1218,7 +1218,7 @@ mod scale_target_tests {
     #[test]
     fn client_timing_is_opt_in_and_uses_the_client_step() {
         let parse = |extra: &[&str]| {
-            crate::parse_args_from(
+            super::super::parse_args_from(
                 ["--ra2-dir", "unused"]
                     .into_iter()
                     .chain(extra.iter().copied())

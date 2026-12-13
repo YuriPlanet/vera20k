@@ -942,3 +942,476 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
         );
     }
 }
+
+/// Issue 1: Ore sitting directly beneath a structural high bridge (`0x100`)
+/// cannot be targeted as a ground destination because `Move_To` / `Find_Path`
+/// always aim for the bridge deck. Slaves must skip structural-bridge ore cells
+/// during scans, cross *under* the elevated bridge to the ore beyond, harvest,
+/// and return under the bridge to deposit credits.
+#[test]
+fn slaves_cross_under_elevated_bridge_skipping_under_bridge_ore() {
+    use crate::map::bridge_facts::{
+        BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,
+    };
+
+    let mut s = row_scene(&serde_json::json!({
+        "name": "under_bridge_harvest",
+        "manager_state": 0,
+        "nodes": [
+            {"state": 0, "cell": [13, 13], "limbo": true},
+            {"state": 0, "cell": [13, 13], "limbo": true},
+        ],
+        "ore": [
+            // Ore directly under the structural bridge parapet/deck:
+            [16, 13, 0, 0, 5], [16, 14, 0, 0, 5],
+            [17, 13, 0, 0, 5], [17, 14, 0, 0, 5],
+            // Harvestable ore beyond the elevated bridge:
+            [19, 13, 0, 0, 5], [19, 14, 0, 0, 5],
+        ],
+    }));
+    s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+
+    // Stamp a vertical structural high bridge across x=16..=17 (deck level 4
+    // above ground level 0). x=16 has 0x100 without 0x200 (parapet/side lane,
+    // just like Bridges Too Far 4's outer edge), and x=17 has 0x100|0x200|0x80.
+    {
+        let terrain = s.scene.sim.map.resolved_terrain.as_mut().unwrap();
+        for y in 8..=20u16 {
+            let side = terrain.cell_mut_for_test(16, y).unwrap();
+            side.bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
+            let deck = terrain.cell_mut_for_test(17, y).unwrap();
+            deck.bridge_facts.raw_flags =
+                BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_TRANSITION | BRIDGE_FLAG_ANCHOR_SELF;
+        }
+        let grid = s.scene.sim.map.path_grid.as_mut().unwrap();
+        let grid_mut = std::sync::Arc::make_mut(grid);
+        for y in 8..=20u16 {
+            grid_mut.set_cell_for_test(16, y, 0, true, false);
+            grid_mut.set_cell_for_test(17, y, 0, true, true);
+        }
+    }
+
+    let americans = s.scene.sim.interner.get("Americans").unwrap();
+    let credits_before = s.scene.sim.houses[&americans].economy().credits();
+    let mut crossed_under_bridge = false;
+    let mut climbed_onto_bridge = false;
+
+    for _ in 0..800 {
+        frame(&mut s);
+        let sim = &s.scene.sim;
+        for &sid in s.slaves.values() {
+            if let Some(slave) = sim.substrate.entities.get(sid)
+                && !slave.lifecycle.in_limbo()
+            {
+                if slave.position.rx() >= 19 {
+                    crossed_under_bridge = true;
+                }
+                if slave.on_bridge() {
+                    climbed_onto_bridge = true;
+                }
+            }
+        }
+    }
+
+    let credits_after = s.scene.sim.houses[&americans].economy().credits();
+    assert!(
+        crossed_under_bridge,
+        "slaves must cross under the elevated bridge to reach the ore beyond"
+    );
+    assert!(
+        !climbed_onto_bridge,
+        "slaves must walk under the bridge on ground level, not onto the bridge deck"
+    );
+    assert!(
+        credits_after > credits_before,
+        "slaves must harvest beyond the bridge and return under it to deposit (credits {credits_before} -> {credits_after})"
+    );
+}
+
+/// Issue 1: A slave standing on top of an elevated bridge deck (`on_bridge ==
+/// true`) above an ore cell must not start harvesting ore from four levels
+/// beneath the bridge deck.
+#[test]
+fn slave_on_bridge_deck_does_not_harvest_ore_underneath() {
+    use crate::map::bridge_facts::{
+        BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,
+    };
+
+    let mut s = row_scene(&serde_json::json!({
+        "name": "slave_on_bridge_no_dig",
+        "manager_state": 5,
+        "nodes": [
+            {"state": 2, "cell": [16, 13], "mission": "move"},
+        ],
+        "ore": [
+            [16, 13, 0, 0, 5],
+            [19, 13, 0, 0, 5],
+        ],
+    }));
+    s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+    {
+        let terrain = s.scene.sim.map.resolved_terrain.as_mut().unwrap();
+        let cell = terrain.cell_mut_for_test(16, 13).unwrap();
+        cell.bridge_facts.raw_flags =
+            BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_TRANSITION | BRIDGE_FLAG_ANCHOR_SELF;
+    }
+    let slave_id = s.slaves[&0];
+    if let Some(slave) = s.scene.sim.substrate.entities.get_mut(slave_id) {
+        slave.on_bridge.store(true);
+        slave.position.set_z_for_test(4);
+    }
+
+    // Step through slave_manager_ai: state 2 (Moving) must NOT start harvesting
+    // while `on_bridge` is true.
+    for _ in 0..12 {
+        frame(&mut s);
+    }
+    let state = node_states(&s)[0];
+    assert_ne!(
+        state,
+        SlaveState::Harvesting,
+        "a slave on top of a bridge deck must not harvest ore underneath the deck"
+    );
+    let ore_stage = s
+        .scene
+        .sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .unwrap()
+        .cell(16, 13)
+        .overlay_data;
+    assert_eq!(
+        ore_stage, 5,
+        "no ore bale may be extracted from beneath the bridge deck while on_bridge is true"
+    );
+}
+
+/// Build a multi-level scene with an elevated plateau (`level = 4`, `x <= 15`)
+/// overlooking a lower valley (`level = 0`, `x >= 16`) that shares the same
+/// global `ZoneId` (with a connecting ramp along `y = 20`).
+fn cliff_and_valley_scene(input: &serde_json::Value) -> SlaveScene {
+    let mut s = row_scene(input);
+    s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+    {
+        let terrain = s.scene.sim.map.resolved_terrain.as_mut().unwrap();
+        for y in 0..terrain.height() {
+            for x in 0..=15u16 {
+                let cell = terrain.native_cell_identity((x as i16, y as i16));
+                terrain.write_native_cell_level(cell, 4);
+            }
+        }
+        // Connect the plateau and valley with a gentle 1-level-per-cell ramp at y=20..=21.
+        // A 1-level step checks the lower cell's slope, so the foot at x=19 (level 0)
+        // carries a slope too.
+        for y in 20..=21u16 {
+            for (x, level) in [(16u16, 3u8), (17, 2), (18, 1), (19, 0)] {
+                let cell = terrain.native_cell_identity((x as i16, y as i16));
+                terrain.write_native_cell_level(cell, level);
+                terrain.cell_mut_for_test(x, y).unwrap().slope_type = 2;
+            }
+        }
+        let grid = s.scene.sim.map.path_grid.as_mut().unwrap();
+        let grid_mut = std::sync::Arc::make_mut(grid);
+        for y in 0..grid_mut.height() {
+            for x in 0..=15u16 {
+                grid_mut.set_cell_for_test(x, y, 4, false, false);
+            }
+        }
+        for y in 20..=21u16 {
+            for (x, level) in [(16u16, 3u8), (17, 2), (18, 1)] {
+                grid_mut.set_cell_for_test(x, y, level, false, false);
+            }
+        }
+    }
+    // Keep the owner's Z consistent with the elevated plateau when standing on x <= 15.
+    if let Some(owner) = s.scene.sim.substrate.entities.get_mut(s.master)
+        && owner.position.rx() <= 15
+    {
+        owner.position.set_z_for_test(4);
+    }
+    s
+}
+
+/// Issue 2: When searching for a deploy site near valley ore (`level = 0`), a
+/// Slave Miner must pick a cell at the ore field's elevation instead of a
+/// closer 2D cell atop an elevated crossing/cliff (`level = 4`).
+#[test]
+fn slave_miner_deploys_at_ore_elevation_instead_of_elevated_crossing() {
+    let mut s = cliff_and_valley_scene(&serde_json::json!({
+        "name": "cliff_deploy_choice",
+        "owner": "unit",
+        "manager_state": 1,
+        "nodes": [
+            {"state": 0, "cell": [15, 15], "limbo": true},
+        ],
+        // Fill x=16..=18 around y=12..=14 with ore so no 2x2 non-overlay cell
+        // fits immediately west of (17, 13) in the valley; the closest 2D clear
+        // 2x2 cell is atop the cliff at x=14..=15 (level 4), while clear valley
+        // ground lies at x>=19 or y<=10 / y>=15 (level 0).
+        "ore": [
+            [16, 12, 0, 0, 5], [17, 12, 0, 0, 5], [18, 12, 0, 0, 5],
+            [16, 13, 0, 0, 5], [17, 13, 0, 0, 5], [18, 13, 0, 0, 5],
+            [16, 14, 0, 0, 5], [17, 14, 0, 0, 5], [18, 14, 0, 0, 5],
+        ],
+    }));
+
+    // Run ManagerState::Scanning directly via slave_manager_step and inspect
+    // the deploy cell chosen by find_deploy_cell.
+    s.scene
+        .sim
+        .slave_manager_step(
+            s.master,
+            &s.scene.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+
+    let owner = s.scene.sim.substrate.entities.get(s.master).unwrap();
+    let Some(NavTargetRef::Cell { rx, ry }) = owner.navigation.nav_com() else {
+        panic!("expected Slave Miner to receive a deploy destination");
+    };
+    let terrain = s.scene.sim.map.resolved_terrain.as_ref().unwrap();
+    let chosen_level = terrain.cell(rx, ry).unwrap().level;
+    assert_eq!(
+        chosen_level, 0,
+        "Slave Miner chose deploy cell ({rx},{ry}) at level {chosen_level} instead of valley level 0"
+    );
+    assert!(
+        rx >= 16,
+        "deploy cell ({rx},{ry}) must be in the valley, not on the elevated crossing"
+    );
+}
+
+/// Issue 2: A deployed Slave Miner refinery perched on an elevated crossing
+/// (`level = 4`) within 2D `SlaveMinerShortScan` of reachable valley ore
+/// (`level = 0`) must relocate down to the valley even when `correction +
+/// to_spot >= to_own`; an unreachable cliff-locked island must NOT trigger
+/// relocation; a `Travelling` Slave Miner that loses its path while still on
+/// the elevated plateau must re-scan instead of deploying atop the cliff; and
+/// a manual `Unload` deploy order on a `Travelling` Slave Miner must not be
+/// intercepted.
+#[test]
+fn refinery_perched_on_cliff_relocates_and_travelling_miner_does_not_deploy_on_cliff() {
+    // 1. Perched refinery at (12, 12) (level 4), reachable valley ore at (17, 13)
+    //    (level 0). Set scan_correction = 6 so `correction + to_spot` (6 + 1 = 7)
+    //    >= `to_own` (5): only the cliff-elevation branch in
+    //    `refinery_should_relocate` triggers relocation.
+    let mut s = cliff_and_valley_scene(&serde_json::json!({
+        "name": "perched_refinery_relocates",
+        "manager_state": 5,
+        "slave_ranges": [8, 14, 48, 6],
+        "nodes": [
+            {"state": 0, "cell": [13, 13], "limbo": true},
+        ],
+        "ore": [
+            [17, 13, 0, 0, 5],
+            [17, 14, 0, 0, 5],
+        ],
+    }));
+
+    let mut packed_up_or_converted = false;
+    for _ in 0..20 {
+        frame(&mut s);
+        if s.scene
+            .sim
+            .substrate
+            .slave_managers
+            .get(s.master)
+            .is_some_and(|m| m.state() == ManagerState::PackingUp)
+            || s.scene
+                .sim
+                .substrate
+                .slave_managers
+                .records()
+                .iter()
+                .any(|(&id, _)| {
+                    id != s.master
+                        && s.scene.sim.substrate.entities.get(id).is_some_and(|e| {
+                            e.category() == crate::map::entities::EntityCategory::Unit
+                        })
+                })
+        {
+            packed_up_or_converted = true;
+            break;
+        }
+    }
+
+    assert!(
+        packed_up_or_converted,
+        "a refinery perched on a cliff above reachable valley ore must pack up to relocate"
+    );
+
+    // 2. Travelling Slave Miner that lost its NavCom while still on the plateau
+    //    (level 4) with valley ore (level 0) in long-scan range.
+    let mut t = cliff_and_valley_scene(&serde_json::json!({
+        "name": "travelling_cliff_guard",
+        "owner": "unit",
+        "manager_state": 2,
+        "nodes": [
+            {"state": 0, "cell": [15, 15], "limbo": true},
+        ],
+        "ore": [
+            [17, 13, 0, 0, 5],
+            [17, 14, 0, 0, 5],
+        ],
+    }));
+
+    for _ in 0..11 {
+        frame(&mut t);
+    }
+
+    assert_eq!(
+        manager_state(&t),
+        ManagerState::Scanning,
+        "a Travelling Slave Miner stopped on a cliff must re-scan instead of deploying on the cliff"
+    );
+    let owner = t.scene.sim.substrate.entities.get(t.master).unwrap();
+    assert_eq!(
+        owner.category(),
+        crate::map::entities::EntityCategory::Unit,
+        "Slave Miner must remain mobile on the cliff instead of deploying there"
+    );
+
+    // 3. Unreachable cliff-locked valley (separate ZoneId via impassable cliff
+    //    wall along x = 16) must NOT trigger cliff relocation.
+    // The diagonal field is near enough for the short scan, but far enough
+    // for a spot on the wrong side of the wall to win the distance test.
+    for (correction, ore_y) in [(6, 13), (3, 19)] {
+        let mut u = cliff_and_valley_scene(&serde_json::json!({
+            "name": "unreachable_valley_no_relocate",
+            "manager_state": 5,
+            "slave_ranges": [8, 14, 48, correction],
+            "nodes": [
+                {"state": 0, "cell": [13, 13], "limbo": true},
+            ],
+            "ore": [
+                [17, ore_y, 0, 0, 5],
+            ],
+        }));
+        {
+            let grid = u.scene.sim.map.path_grid.as_mut().unwrap();
+            let grid_mut = std::sync::Arc::make_mut(grid);
+            for y in 0..grid_mut.height() {
+                grid_mut.set_blocked(16, y, true);
+            }
+            let rebuilt =
+                crate::sim::pathfinding::zone_map::ZoneGrid::following_path_grid(grid_mut);
+            assert!(
+                !rebuilt.can_reach(
+                    crate::rules::locomotor_type::MovementZone::Normal,
+                    (12, 12),
+                    crate::sim::movement::locomotor::MovementLayer::Ground,
+                    (17, ore_y),
+                    crate::sim::movement::locomotor::MovementLayer::Ground,
+                ),
+                "the wall must isolate the ore at (17,{ore_y})"
+            );
+            u.scene.sim.map.zone_grid = Some(rebuilt);
+        }
+        for _ in 0..15 {
+            frame(&mut u);
+        }
+        assert_eq!(
+            u.scene
+                .sim
+                .substrate
+                .slave_managers
+                .get(u.master)
+                .map(|manager| manager.state()),
+            Some(ManagerState::Working),
+            "refinery packed up for unreachable ore at (17,{ore_y}) with correction {correction}"
+        );
+    }
+
+    // 4. Manual deploy (`MissionType::Unload`) on a `Travelling` Slave Miner on
+    //    the plateau must NOT be hijacked back to `ManagerState::Scanning`.
+    let mut m = cliff_and_valley_scene(&serde_json::json!({
+        "name": "manual_unload_not_intercepted",
+        "owner": "unit",
+        "manager_state": 2,
+        "nodes": [
+            {"state": 0, "cell": [15, 15], "limbo": true},
+        ],
+        "ore": [
+            [17, 13, 0, 0, 5],
+            [17, 14, 0, 0, 5],
+        ],
+    }));
+    let now = m.scene.sim.session.binary_frame();
+    m.scene
+        .sim
+        .substrate
+        .mission_assign_exact(
+            m.master,
+            crate::sim::mission::MissionId::from_known(MissionType::Unload),
+            now,
+        )
+        .unwrap();
+    m.scene
+        .sim
+        .slave_manager_step(
+            m.master,
+            &m.scene.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    assert_ne!(
+        m.scene
+            .sim
+            .substrate
+            .slave_managers
+            .get(m.master)
+            .map(crate::sim::slave_manager::SlaveManager::state),
+        Some(ManagerState::Scanning),
+        "a manual Unload order on a Travelling Slave Miner must not be canceled by the cliff guard"
+    );
+}
+
+/// Issue 2: On a map with cliffs, a scanning slave on the plateau (`level = 4`)
+/// must prefer reachable ore on its own elevation over closer 2D ore down in a
+/// cliff-separated valley (`level = 0`).
+#[test]
+fn slave_scanning_prefers_same_elevation_ore_over_closer_cliff_ore() {
+    let mut s = cliff_and_valley_scene(&serde_json::json!({
+        "name": "slave_same_elevation_pref",
+        "manager_state": 5,
+        "nodes": [
+            {"state": 1, "cell": [14, 13]},
+        ],
+        // Valley ore at (16, 13) is only 2 cells away in 2D (level 0), while
+        // plateau ore at (11, 13) is 3 cells away on the slave's own level 4.
+        "ore": [
+            [16, 13, 0, 0, 5],
+            [11, 13, 0, 0, 5],
+        ],
+    }));
+    let slave_id = s.slaves[&0];
+    if let Some(slave) = s.scene.sim.substrate.entities.get_mut(slave_id) {
+        slave.position.set_z_for_test(4);
+    }
+
+    let mut chosen = None;
+    for _ in 0..12 {
+        frame(&mut s);
+        if let Some(nav) = s
+            .scene
+            .sim
+            .substrate
+            .entities
+            .get(slave_id)
+            .and_then(|e| e.navigation.nav_com())
+        {
+            chosen = Some(nav);
+            break;
+        }
+    }
+
+    assert_eq!(
+        chosen,
+        Some(NavTargetRef::cell(11, 13)),
+        "scanning slave on the plateau must target same-elevation ore (11,13) over closer valley ore (16,13)"
+    );
+}

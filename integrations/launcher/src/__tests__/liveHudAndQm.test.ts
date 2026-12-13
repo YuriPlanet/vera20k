@@ -19,14 +19,6 @@ function baseHudInput(overrides: Partial<LiveHudSnapshotInput> = {}): LiveHudSna
     subTab: 'maps',
     isLiveOnline: true,
     onlineConnected: true,
-    inOnlineRoom: false,
-    demoRoomJoined: true,
-    roomName: "Halvor's_game",
-    mapName: 'Little Big Lake',
-    seatedCount: 4,
-    maxUsers: 8,
-    humanCount: 4,
-    readyCount: 3,
     qmSearching: false,
     onlineQmInQueue: false,
     qmElapsedSec: 0,
@@ -63,57 +55,23 @@ describe('liveHudAndQm — timers, phases & Live HUD model', () => {
     expect(formatQmSearchWindowLabel(75, 'zh-CN')).toContain('放宽');
   });
 
-  it('hides Live HUD pill in Orbit View, when idle, or when already on the active Room / QM screen', () => {
-    // Live Tauri mode without an actual online room must NOT leak demoRoomJoined
-    expect(computeLiveHudModel(baseHudInput({ inOnlineRoom: false, demoRoomJoined: true }))).toEqual({
+  it('only shows a pending queue away from Quick Match and outside Orbit View', () => {
+    expect(computeLiveHudModel(baseHudInput())).toEqual({ visible: false });
+    expect(computeLiveHudModel(baseHudInput({ onlineQmInQueue: true, onlineConnected: false }))).toEqual({
       visible: false,
     });
-
-    // Orbit View hides pill even while in a live room
-    expect(computeLiveHudModel(baseHudInput({ inOnlineRoom: true, planetView: true }))).toEqual({
+    expect(computeLiveHudModel(baseHudInput({ qmSearching: true, planetView: true }))).toEqual({
       visible: false,
     });
-
-    // Viewing the Room Studio hides the Room pill (non-redundant)
-    expect(
-      computeLiveHudModel(baseHudInput({ inOnlineRoom: true, topSection: 'multiplayer', subTab: 'room' }))
-    ).toEqual({ visible: false });
-
-    // Viewing Quick Match hides the QM pill (non-redundant)
     expect(
       computeLiveHudModel(baseHudInput({ qmSearching: true, topSection: 'multiplayer', subTab: 'quickmatch' }))
     ).toEqual({ visible: false });
+    expect(computeLiveHudModel(baseHudInput({ onlineQmInQueue: true }))).toMatchObject({
+      visible: true, kind: 'qm', label: '1v1 Queue',
+    });
   });
 
-  it('computes Active Room & All-Ready states and Quick Match Queue pill across languages', () => {
-    const partial = computeLiveHudModel(
-      baseHudInput({ inOnlineRoom: true, seatedCount: 5, maxUsers: 8, humanCount: 4, readyCount: 3 })
-    );
-    expect(partial.visible).toBe(true);
-    if (partial.visible && partial.kind === 'room') {
-      expect(partial.tone).toBe('room');
-      expect(partial.allReady).toBe(false);
-      expect(partial.rosterText).toBe('5/8');
-      expect(partial.readyText).toBe('3/4 Ready');
-    }
-
-    const readyDe = computeLiveHudModel(
-      baseHudInput({
-        lang: 'de',
-        inOnlineRoom: true,
-        seatedCount: 4,
-        maxUsers: 8,
-        humanCount: 4,
-        readyCount: 4,
-      })
-    );
-    expect(readyDe.visible).toBe(true);
-    if (readyDe.visible && readyDe.kind === 'room') {
-      expect(readyDe.tone).toBe('ready');
-      expect(readyDe.allReady).toBe(true);
-      expect(readyDe.readyText).toBe('ALLE BEREIT');
-    }
-
+  it('localizes Quick Match queue controls', () => {
     const qmZh = computeLiveHudModel(
       baseHudInput({ lang: 'zh-CN', qmSearching: true, qmElapsedSec: 84 })
     );

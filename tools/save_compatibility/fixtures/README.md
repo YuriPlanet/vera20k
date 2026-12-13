@@ -85,6 +85,9 @@ and executes the saved command before it accepts the fixture.
 | `phobos-destroy-anim.sav` | `8f313e2d82` (main after PR #6171; Phobos `DestroyAnim.Random` from PR #6167) | `skirmish` |
 | `phobos-prone-speed-and-keep-target.sav` | `433b2604b0` (merged prone speed, `DestroyAnim.Random` and `KeepTargetOnMove`) | `skirmish` |
 | `phobos-deploy-direction.sav` | `6a94808c22` (Phobos vehicle deploy direction and animations, PR #6162) | `skirmish` |
+| `astar-corridor.sav` | `07d5f2ed83` (vehicle approach and arrival orders) | `skirmish` |
+| `move-together.sav` | `15140f9f7f` (Move Together orders) | `skirmish` |
+| `adaptive-commander.sav` | `529628ff6f` (selectable VERA AI) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -279,7 +282,20 @@ deployment keys on each processed type to that merged layout, layout
 `0x834E7BFD`. Every earlier world converts with the constructor values: no
 directional animation list, the base animation visible and coloured by the
 unit, reverse-on-undeploy and the unit drawer on, no deploy direction, no
-pathfinding check and no land restriction. It is the current writer.
+pathfinding check and no land restriction.
+
+The `astar-corridor` writer stores pending formation arrivals and
+approach orders in `PathBatch`, layout `0xCC11C32D`. Older saves resume with
+both maps empty and keep their queued searches and turn order.
+
+The `move-together` writer stores active group pacing in `PathBatch`, layout
+`0xBDCF5E7F`. Existing saves resume with no synchronized orders. Any formation
+arrivals and vehicle files already in a save stay in effect.
+
+The `adaptive-commander` writer stores the VERA AI profile and its current
+strategy, layout `0xA4AA8C96`. Earlier commanders keep their existing
+profile and resume with the default strategy. The migration tests cover
+both an active search and an empty search in the binary format.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

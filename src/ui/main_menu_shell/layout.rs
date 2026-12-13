@@ -118,13 +118,7 @@ fn version_line_rect(screen_w: i32, right_panel: RightPanelRects) -> RectPx {
 /// flush at the panel right edge (distinct from the 168-wide single-player cell).
 const BUTTON_CELL_W: i32 = SDBTNANM_CELL_W_NARROW;
 
-const REPLAYS_ROW_HEIGHT: i32 = if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
-    0
-} else {
-    27
-};
-
-/// RT_DIALOG `0xE2`'s owner-draw buttons and VERA's replay history.
+/// Main menu buttons in display order.
 pub const MAIN_MENU_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: MAIN_MENU_DIALOG,
     title_key: "GUI:MainMenu",
@@ -138,27 +132,9 @@ pub const MAIN_MENU_PAGE: MenuPageSpec = MenuPageSpec {
         .returning(1),
         MenuPageButtonSpec::new(0x0684, 152, "GUI:WWOnline", "STT:MainButtonWWOnline").returning(2),
         MenuPageButtonSpec::new(0x0578, 179, "GUI:Network", "STT:MainButtonNetwork").returning(3),
-        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-        MenuPageButtonSpec::new(
-            super::state::REPLAYS,
-            206,
-            "VERA:Replays",
-            "VERA:ReplaysHelp",
-        ),
-        MenuPageButtonSpec::new(
-            0x0686,
-            206 + REPLAYS_ROW_HEIGHT,
-            "GUI:MoviesAndCredits",
-            "STT:MainButtonMovies",
-        )
-        .returning(4),
-        MenuPageButtonSpec::new(
-            0x055C,
-            233 + REPLAYS_ROW_HEIGHT,
-            "GUI:Options",
-            "STT:MainButtonOptions",
-        )
-        .returning(5),
+        MenuPageButtonSpec::new(0x0686, 206, "GUI:MoviesAndCredits", "STT:MainButtonMovies")
+            .returning(4),
+        MenuPageButtonSpec::new(0x055C, 233, "GUI:Options", "STT:MainButtonOptions").returning(5),
     ],
     back: MenuPageButtonSpec::new(0x03EE, 330, "GUI:ExitGame", "STT:MainButtonExitGamemd")
         .returning(6),
@@ -407,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn replays_sits_between_network_and_movies_without_overlapping() {
+    fn movies_follows_network_without_overlapping() {
         for layout in [
             compute_layout(800, 600),
             fit_window(640, 480, compute_layout),
@@ -420,10 +396,9 @@ mod tests {
                 .position(|&id| id == MainMenuControlId::Network0x578)
                 .unwrap();
             assert_eq!(
-                &ids[network..network + 3],
+                &ids[network..network + 2],
                 &[
                     MainMenuControlId::Network0x578,
-                    MainMenuControlId::Replays,
                     MainMenuControlId::MoviesAndCredits0x686
                 ],
             );

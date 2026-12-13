@@ -304,6 +304,19 @@ impl Simulation {
             leaves_map: entity.is_mission_only(),
             human: owner_is_human(&self.session, &self.houses, entity.owner()),
             airstrike: entity.airstrike_link().is_some(),
+            extended: self
+                .interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| {
+                    object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+                }),
+            team: self.team_script_vm.team_of(id).is_some(),
+            loaner: entity.is_mission_only(),
+            attack_move_destination: entity
+                .seldom
+                .mega_mission
+                .attack_move_destination()
+                .is_some(),
         };
         let visit = attack_mission::exit_visit(
             &facts,
@@ -371,11 +384,80 @@ impl attack_mission::ExitHost for WorldExit<'_> {
     }
 
     fn enter_idle_mode(&mut self) {
-        crate::sim::aircraft::enter_idle_mode_after_attack(
+        crate::sim::aircraft::enter_idle_mode_with(
             self.sim,
             self.id,
             self.rules,
             &mut self.effects,
+            crate::sim::aircraft::IdleEntry::AfterAttack,
         );
+    }
+
+    fn try_next_planning_node(&mut self) -> bool {
+        self.sim.planning_start_actor(self.id, self.rules)
+    }
+
+    fn resume_attack_move(&mut self) -> bool {
+        let Some(destination) = self
+            .sim
+            .substrate
+            .entities
+            .get(self.id)
+            .and_then(|entity| entity.seldom.mega_mission.attack_move_destination())
+        else {
+            return false;
+        };
+        // Phobos `0x418CD1`: SetArchiveTarget(nullptr), then
+        // SetDestination(MegaDestination, false), QueueMission(Move, false),
+        // HaveAttackMoveTarget = false.
+        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
+            entity.set_archive_target(None);
+        }
+        self.sim.assign_aircraft_destination(
+            self.id,
+            Some(destination.into()),
+            self.rules,
+            &mut self.effects,
+        );
+        let queued = self
+            .sim
+            .substrate
+            .entities
+            .get_mut(self.id)
+            .is_some_and(|entity| {
+                crate::sim::mission::authority::queue_entity_mission_deferred(
+                    entity,
+                    MissionId::from_known(MissionType::Move),
+                )
+            });
+        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
+            entity.seldom.mega_mission.clear_attack_move_target();
+        }
+        queued
+    }
+
+    fn return_to_archive_guard(&mut self) -> bool {
+        let Some(archive) = self
+            .sim
+            .substrate
+            .entities
+            .get(self.id)
+            .and_then(|entity| entity.archive_target())
+        else {
+            return false;
+        };
+        self.sim.assign_aircraft_destination(
+            self.id,
+            Some(archive.into()),
+            self.rules,
+            &mut self.effects,
+        );
+        let Some(entity) = self.sim.substrate.entities.get_mut(self.id) else {
+            return false;
+        };
+        crate::sim::mission::authority::queue_entity_mission_deferred(
+            entity,
+            MissionId::from_known(MissionType::AreaGuard),
+        )
     }
 }

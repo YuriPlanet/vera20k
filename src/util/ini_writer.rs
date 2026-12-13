@@ -64,7 +64,7 @@ pub fn set_ini_byte_values(content: &[u8], section: &str, values: &[(&str, &[u8]
     let mut key_lines = vec![None; updates.len()];
 
     for (line_index, (text, _)) in lines.iter().enumerate() {
-        let header = std::str::from_utf8(text).ok().and_then(section_header_name);
+        let header = section_header_name(text);
         if let Some(name) = header {
             if !section_found && name.eq_ignore_ascii_case(target_section) {
                 section_found = true;
@@ -162,6 +162,48 @@ pub fn set_ini_byte_values(content: &[u8], section: &str, values: &[(&str, &[u8]
     out
 }
 
+/// Seed a profile from the original game. Copy missing sections verbatim,
+/// including native player names. If setup already supplied a section, add
+/// only the missing keys to it so the two readers see the same first value.
+pub fn fill_missing_settings(primary: &[u8], defaults: &[u8]) -> Vec<u8> {
+    let mut existing =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    let mut section = None;
+    for (line, _) in split_lines(primary) {
+        if let Some(name) = section_header_name(line) {
+            section = Some(existing.entry(name.to_ascii_lowercase()).or_default());
+        } else if let Some(keys) = &mut section
+            && let Some(key) = key_name_bytes(line)
+        {
+            keys.insert(key.to_ascii_lowercase());
+        }
+    }
+    let mut output = primary.to_vec();
+    if !output.is_empty() && !output.ends_with(b"\n") {
+        output.extend_from_slice(CRLF);
+    }
+    let mut merge = None;
+    for (line, ending) in split_lines(defaults) {
+        if let Some(name) = section_header_name(line) {
+            merge = existing
+                .get_mut(&name.to_ascii_lowercase())
+                .map(|keys| (name, keys));
+        }
+        if let Some((name, keys)) = &mut merge {
+            if let Some(key) = key_name_bytes(line)
+                && keys.insert(key.to_ascii_lowercase())
+                && let Some(eq) = line.iter().position(|byte| *byte == b'=')
+            {
+                output = set_ini_byte_values(&output, name, &[(key, &line[eq + 1..])]);
+            }
+        } else {
+            output.extend_from_slice(line);
+            output.extend_from_slice(ending);
+        }
+    }
+    output
+}
+
 /// Remove matching key lines from every occurrence of a named section.
 ///
 /// Section and key matching is case-insensitive, like [`set_ini_values`]. The
@@ -178,7 +220,7 @@ pub fn remove_ini_keys(content: &[u8], section: &str, keys: &[&str]) -> Vec<u8> 
     let mut out = Vec::with_capacity(content.len());
 
     for (text, terminator) in split_lines(content) {
-        let section_header = std::str::from_utf8(text).ok().and_then(section_header_name);
+        let section_header = section_header_name(text);
         if let Some(name) = section_header {
             in_target_section = name.eq_ignore_ascii_case(target_section);
             out.extend_from_slice(text);
@@ -215,7 +257,7 @@ pub fn remove_ini_sections(content: &[u8], remove: impl Fn(&str) -> bool) -> Vec
     let mut in_removed_section = false;
     let mut kept = Vec::with_capacity(content.len());
     for (text, terminator) in split_lines(content) {
-        if let Some(name) = std::str::from_utf8(text).ok().and_then(section_header_name) {
+        if let Some(name) = section_header_name(text) {
             in_removed_section = remove(name);
         }
         if !in_removed_section {
@@ -255,12 +297,16 @@ fn split_lines(content: &[u8]) -> Vec<(&[u8], &[u8])> {
     lines
 }
 
-/// The section name inside `[...]`, trimmed, or `None` if `line` is not a clean
-/// section header.
-fn section_header_name(line: &str) -> Option<&str> {
-    let t = line.trim();
-    let inner = t.strip_prefix('[')?.strip_suffix(']')?;
-    Some(inner.trim())
+/// Decode just the header name. A comment following it may be in the
+/// player's original code page even when the keys are UTF-8.
+pub(crate) fn section_header_name(line: &[u8]) -> Option<&str> {
+    let line = line
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(line)
+        .trim_ascii();
+    let body = line.strip_prefix(b"[")?;
+    let end = body.iter().position(|b| *b == b']')?;
+    std::str::from_utf8(&body[..end]).ok().map(str::trim)
 }
 
 /// The key name before `=`, trimmed, or `None` if `line` is blank, a comment,

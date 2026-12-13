@@ -1447,3 +1447,49 @@ fn simulation_config_hash_covers_phobos_crate_improvements_only_when_phobos_play
         "with Phobos off every Phobos crate field stays out of the stock digest"
     );
 }
+
+#[test]
+fn simulation_config_hash_covers_spawner_blackout_and_missile_cell() {
+    let building = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=B\n[B]\nStrength=100\n{key}"
+        )))
+        .unwrap()
+    };
+    let base = building("");
+    let kill = building("Powered.KillSpawns=yes\n");
+    assert_ne!(
+        base.simulation_config_hash(),
+        kill.simulation_config_hash(),
+        "Powered.KillSpawns changes the Phobos digest"
+    );
+
+    let missile = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\n{key}"
+        )))
+        .unwrap()
+    };
+    let base = missile("");
+    assert_ne!(
+        base.simulation_config_hash(),
+        missile("MissileSpawnAttackCell=no\n").simulation_config_hash(),
+        "the non-default MissileSpawnAttackCell changes the Phobos digest"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_per_aircraft_curley_shuffle() {
+    let aircraft = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=100\n{key}"
+        )))
+        .unwrap()
+    };
+    let inherited = aircraft("");
+    assert_ne!(
+        inherited.simulation_config_hash(),
+        aircraft("CurleyShuffle=no\n").simulation_config_hash(),
+        "an authored per-type CurleyShuffle changes the Phobos digest"
+    );
+}

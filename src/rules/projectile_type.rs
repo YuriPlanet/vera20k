@@ -376,12 +376,33 @@ impl ProjectileArtState {
     }
 }
 
+/// The finite value VERA substitutes for a binary32-cast infinite Phobos
+/// `Gravity=`. It is `i32::MAX` as binary64 (`0x41df_ffff_ffc0_0000`): large
+/// enough that the authored extreme still drives speed and flight, but finite
+/// so every x87 store and collision conversion stays representable. The
+/// authored infinity remains in [`ProjectileType::authored_gravity`] for the
+/// configuration hash.
+#[doc(hidden)]
+pub const PHOBOS_GRAVITY_CLAMP: NativeF64Bits = NativeF64Bits::from_bits(0x41df_ffff_ffc0_0000);
+
+/// The runtime value of one authored `Gravity=` bit pattern. A finite value is
+/// kept exactly; an infinity or NaN is clamped to [`PHOBOS_GRAVITY_CLAMP`].
+#[doc(hidden)]
+pub fn runtime_gravity(bits: NativeF64Bits) -> NativeF64Bits {
+    if bits.is_finite() {
+        bits
+    } else {
+        PHOBOS_GRAVITY_CLAMP
+    }
+}
+
 /// Phobos `BulletTypeExt::Gravity` (`Nullable<double>`) as exact binary64
 /// bits, shared by the type reader and the weapon speed pass. Phobos parses
 /// through binary32, so `1e39` becomes infinity and is accepted; the bits stay
-/// here for configuration identity. The finite simulation paths refuse a
-/// non-finite value at [`ProjectileType::gravity`]. The read runs in a Phobos
-/// scope, so a mod that ships only `Gravity=` turns the switch on.
+/// here for configuration identity. [`ProjectileType::gravity`] clamps that
+/// infinity to [`PHOBOS_GRAVITY_CLAMP`] for the finite simulation. The read
+/// runs in a Phobos scope, so a mod that ships only `Gravity=` turns the switch
+/// on.
 pub(crate) fn read_phobos_gravity(section: &IniSection) -> Option<NativeF64Bits> {
     crate::rules::phobos_switch::phobos_read(|| {
         section
@@ -406,15 +427,15 @@ impl ProjectileType {
         }
     }
 
-    /// Phobos `BulletTypeExt::Gravity`, unset when the key is absent, when the
-    /// Phobos switch is off, and when the authored value is non-finite. Phobos
-    /// accepts a binary32-cast infinity, but VERA's x87 subset is finite-only;
-    /// refusing it here keeps the simulation alive instead of passing an
-    /// infinity its stores cannot represent. The authored bits remain in
+    /// Phobos `BulletTypeExt::Gravity`, unset when the key is absent or when
+    /// the Phobos switch is off. A finite authored value is kept exactly; a
+    /// binary32-cast infinity is clamped to [`PHOBOS_GRAVITY_CLAMP`] so the
+    /// finite x87 paths can carry the authored extreme without a non-finite
+    /// projectile state. The authored bits remain in
     /// [`Self::authored_gravity`] for configuration identity.
     pub fn gravity(&self, phobos: bool) -> Option<NativeF64Bits> {
         if phobos {
-            self.gravity.filter(|bits| bits.is_finite())
+            self.gravity.map(runtime_gravity)
         } else {
             None
         }
@@ -656,7 +677,8 @@ mod tests {
     /// Phobos `Nullable<double> Gravity`: absent keeps the Rules fallback
     /// (None), `<default>` clears it, a value keeps its exact binary64, an
     /// infinite binary32 cast stays authored but the finite simulation path
-    /// refuses it, and the switch off hides a retained value.
+    /// clamps it to [`PHOBOS_GRAVITY_CLAMP`], and the switch off hides a
+    /// retained value.
     #[test]
     fn phobos_gravity_reads_nullable_double_and_clears() {
         let ini =
@@ -677,8 +699,8 @@ mod tests {
         );
         assert_eq!(
             gravity("R", true),
-            None,
-            "the finite simulation path refuses the authored infinity"
+            Some(PHOBOS_GRAVITY_CLAMP),
+            "the finite simulation path clamps the authored infinity"
         );
     }
 

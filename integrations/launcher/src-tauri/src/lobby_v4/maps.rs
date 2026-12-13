@@ -1,4 +1,4 @@
-use crate::config::{app_data_dir, vera_data_dir};
+use crate::config::{app_data_dir, vera_profile_dir};
 use base64::Engine as _;
 use reqwest::header::{HeaderValue, AUTHORIZATION, IF_NONE_MATCH};
 use serde_json::{json, Value};
@@ -92,6 +92,48 @@ pub(super) fn choose_map_save_path(maps_dir: &Path, file_name: &str, sha256: &st
     primary
 }
 
+#[derive(Default)]
+struct MapDetails {
+    dimensions: Option<[u16; 2]>,
+    author: Option<String>,
+}
+
+fn map_details(index: Option<&Value>) -> HashMap<String, MapDetails> {
+    let Some(maps) = index.and_then(|v| v.get("maps")).and_then(Value::as_array) else {
+        return HashMap::new();
+    };
+    maps.iter()
+        .filter_map(|row| {
+            let dimension = |key: &str| {
+                u16::try_from(row.get(key)?.as_u64()?)
+                    .ok()
+                    .filter(|n| *n > 0)
+            };
+            let dimensions = dimension("width")
+                .zip(dimension("height"))
+                .map(|(w, h)| [w, h]);
+            let author = row.get("author").and_then(Value::as_str).map(str::to_owned);
+            Some((
+                row.get("sha256")?.as_str()?.to_owned(),
+                MapDetails { dimensions, author },
+            ))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn catalog_details_skip_unknown_sizes() {
+    let details = map_details(Some(&json!({"maps":[
+        {"sha256":"rect","width":200,"height":180,"author":"Sam"},
+        {"sha256":"missing","width":0,"height":80}
+    ]})));
+    assert_eq!(details["rect"].dimensions, Some([200, 180]));
+    assert_eq!(details["rect"].author.as_deref(), Some("Sam"));
+    assert_eq!(details["missing"].dimensions, None);
+    assert!(map_details(None).is_empty());
+}
+
 impl LobbyManager {
     pub async fn fetch_map_catalog(
         &self,
@@ -149,25 +191,36 @@ impl LobbyManager {
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
 
-        // Best-effort categories feed for official lobby
-        let categories_map: HashMap<String, Vec<String>> = if base == OFFICIAL_LOBBY_URL {
-            match self.http.get(OFFICIAL_CATEGORIES_URL).send().await {
-                Ok(r) if r.status().is_success() => r
-                    .json::<Value>()
+        // Descriptive metadata only. The catalog remains usable if either feed fails.
+        let (categories_map, mut details) = if base == OFFICIAL_LOBBY_URL {
+            let read = |url: String| async move {
+                let response = self
+                    .http
+                    .get(url)
+                    .timeout(std::time::Duration::from_secs(5))
+                    .send()
                     .await
-                    .ok()
-                    .and_then(|v| v.get("categories").cloned())
-                    .and_then(|c| serde_json::from_value(c).ok())
-                    .unwrap_or_default(),
-                _ => HashMap::new(),
-            }
+                    .ok()?
+                    .error_for_status()
+                    .ok()?;
+                response.json::<Value>().await.ok()
+            };
+            let (categories, index) = tokio::join!(
+                read(OFFICIAL_CATEGORIES_URL.to_string()),
+                read(format!("{base}/v1/library/index"))
+            );
+            let categories = categories
+                .and_then(|v| v.get("categories").cloned())
+                .and_then(|v| serde_json::from_value::<HashMap<String, Vec<String>>>(v).ok())
+                .unwrap_or_default();
+            (categories, map_details(index.as_ref()))
         } else {
-            HashMap::new()
+            (HashMap::new(), HashMap::new())
         };
 
         // Index installed files in VERA20k/Maps once (`lowercase_name -> (len, full_path)`)
         // so catalog entries get exact `installed` status + direct local paths (matching `.yrm`, `.map`, and `-<sha8>.map`).
-        let maps_dir = vera_data_dir(vera_bin).join("Maps");
+        let maps_dir = vera_profile_dir(vera_bin).join("Maps");
         let installed_files: HashMap<String, (u64, PathBuf)> = fs::read_dir(&maps_dir)
             .ok()
             .into_iter()
@@ -223,7 +276,10 @@ impl LobbyManager {
             let installed = installed_path.is_some();
             let preview_url = build_online_map_preview_url(&base, sha256);
 
+            let details = details.remove(sha256).unwrap_or_default();
             maps.push(OnlineCatalogMap {
+                dimensions: details.dimensions,
+                author: details.author,
                 sha256: sha256.to_string(),
                 name: name.to_string(),
                 file_name: file_name.to_string(),
@@ -279,7 +335,7 @@ impl LobbyManager {
             return Err("Downloaded map SHA-256 mismatch".to_string());
         }
 
-        let maps_dir = vera_data_dir(vera_bin).join("Maps");
+        let maps_dir = vera_profile_dir(vera_bin).join("Maps");
         fs::create_dir_all(&maps_dir).map_err(|e| format!("Failed to create Maps dir: {e}"))?;
 
         let dest = choose_map_save_path(&maps_dir, file_name, &sha_lower, &bytes);
@@ -356,6 +412,7 @@ impl LobbyManager {
         vera_bin: Option<&str>,
         sha256: &str,
         file_name: &str,
+        on_transfer: impl FnOnce(),
     ) -> Result<RoomMapDownloadResult, String> {
         let sha_lower = sha256.trim().to_ascii_lowercase();
         if sha_lower.len() != 64 || !sha_lower.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -370,7 +427,7 @@ impl LobbyManager {
         };
 
         // 1. Check user's existing VERA20k/Maps directory by SHA-256 first.
-        let maps_dir = vera_data_dir(vera_bin).join("Maps");
+        let maps_dir = vera_profile_dir(vera_bin).join("Maps");
         if let Ok(entries) = fs::read_dir(&maps_dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -388,6 +445,8 @@ impl LobbyManager {
             }
         }
 
+        // A renamed or cached local copy needs verification, not a transfer.
+        on_transfer();
         // 2. Try library single-GET first if available.
         let mut downloaded_bytes: Option<Vec<u8>> = None;
         if let Ok(r) = self
@@ -487,7 +546,7 @@ impl LobbyManager {
         }
 
         // Check user's existing VERA20k/Maps and loose files in ra2_dir by SHA-256 first
-        let mut local_dirs = vec![vera_data_dir(Some(vera_bin)).join("Maps")];
+        let mut local_dirs = vec![vera_profile_dir(Some(vera_bin)).join("Maps")];
         if let Some(rd) = ra2_dir.filter(|s| !s.trim().is_empty()) {
             local_dirs.push(PathBuf::from(rd));
         }

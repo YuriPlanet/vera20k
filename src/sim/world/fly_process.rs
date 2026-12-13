@@ -102,6 +102,74 @@ const STRAFE_HOLD_ANGLE: i32 = 0x2000;
 /// (`0x007E3568`, 5.0).
 const LANDING_DRIFT_STEP: i32 = 5;
 
+/// `Unsorted::AdjacentCoord @ 0x0089F6D8`: the eight adjacent-cell offsets in
+/// leptons, indexed by an eight-way facing (`[0]` north, `[2]` east). Phobos'
+/// rear approach reads them (`Ext/Aircraft/Hooks.cpp:631-643`).
+const ADJACENT_COORD: [[i32; 2]; 8] = [
+    [0, -256],
+    [181, -181],
+    [256, 0],
+    [181, 181],
+    [0, 256],
+    [-181, 181],
+    [-256, 0],
+    [-181, -181],
+];
+
+/// Phobos `FlyLocomotionClass_StateUpdate_SpecialLanding`'s destination
+/// offset (`Ext/Aircraft/Hooks.cpp:600-646`): the last arc approaches a point
+/// shifted sideways from the pad, scaled by the turning radius and the
+/// aircraft's horizontal distance.
+fn rear_approach_destination(
+    destination: DriveCoord,
+    owner: DriveCoord,
+    landing_dir: u16,
+    slowdown_distance: i32,
+    speed: i32,
+    rot_per_frame: i16,
+) -> DriveCoord {
+    let rot = f64::from(rot_per_frame) * std::f64::consts::TAU / 65536.0;
+    let turning_radius = if rot.abs() > 1e-10 {
+        f64::from(speed) / rot.abs()
+    } else {
+        0.0
+    };
+    // `diameter = 2 * radius`.
+    let cells = (slowdown_distance / 256).max(turning_radius as i32 / 128);
+    let current = crate::util::direction_tables::facing16_between(
+        [owner.x, owner.y],
+        [destination.x, destination.y],
+    );
+    let difference = current.wrapping_sub(landing_dir) as i16;
+    // `landingDir.GetFacing<8>(4)` (`DirStruct::GetValue<3>(4)`).
+    let landing_face = (((landing_dir >> 12) + 1) >> 1).wrapping_add(4) & 7;
+    let adjacent = |face: u16| ADJACENT_COORD[usize::from(face & 7)];
+    let offset = if i32::from(difference).abs() >= 12288 {
+        let side = if difference > 0 {
+            landing_face + 2
+        } else {
+            landing_face + 6
+        };
+        let [ax, ay] = adjacent(landing_face);
+        let [bx, by] = adjacent(side);
+        [(ax + bx) * cells, (ay + by) * cells]
+    } else {
+        let step = if landing_face & 1 != 0 { 724 } else { 512 };
+        let horizontal = crate::sim::cell_kernel::native_xy_distance(
+            owner.x.wrapping_sub(destination.x),
+            owner.y.wrapping_sub(destination.y),
+        );
+        let scale = cells.min(horizontal / step);
+        let [ax, ay] = adjacent(landing_face);
+        [ax * scale, ay * scale]
+    };
+    DriveCoord {
+        x: destination.x.wrapping_add(offset[0]),
+        y: destination.y.wrapping_add(offset[1]),
+        z: destination.z,
+    }
+}
+
 /// The map-edge push back toward the map (`0x004CDB8F`) and the scatter's
 /// radius (`0x004CDC99`).
 const MAP_EDGE_PUSH: i32 = 0x80;
@@ -651,21 +719,25 @@ fn fly_flight_step(
             .flight_attitude
             .approach(distance, object.slowdown_distance, object.pitch_angle);
     }
-    if fly_landing_trigger(&substrate.entities, map.resolved_terrain.as_ref(), id)
-        && begin_fly_landing(
-            &substrate.occupancy,
-            &mut substrate.entities,
-            &substrate.miners,
-            &mut substrate.call_follow_ups,
-            interner,
-            session,
-            &*houses,
-            &*map,
-            planning,
-            id,
-            rules,
-        )
-    {
+    if fly_landing_trigger(
+        &substrate.entities,
+        interner,
+        map.resolved_terrain.as_ref(),
+        id,
+        rules,
+    ) && begin_fly_landing(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &substrate.miners,
+        &mut substrate.call_follow_ups,
+        interner,
+        session,
+        &*houses,
+        &*map,
+        planning,
+        id,
+        rules,
+    ) {
         substrate
             .call_follow_ups
             .push(super::CallFollowUp::FlyStepTail {
@@ -871,14 +943,32 @@ impl Simulation {
 /// The landing trigger (`0x004CE3C0..0x004CE43C`): Begin_Landing for a
 /// living Fly out of cruise mode, neither landing nor taking off, over its
 /// destination's cell with a zero target speed and no Target or no Ammo.
+/// Phobos `0x4CE42A` (`FlyLocomotionClass_StateUpdate_NoLanding`) suppresses
+/// this for an extended mission aircraft except Mission_Enter, so cyclic
+/// Guard/AreaGuard over a building cannot hover-land there.
 fn fly_landing_trigger(
     entities: &EntityStore,
+    interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
+    rules: &RuleSet,
 ) -> bool {
     let Some(entity) = entities.get(id) else {
         return false;
     };
+    let extended = entity.category() == EntityCategory::Aircraft
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| {
+                object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+            });
+    if extended
+        && !entity.seldom.airstrike.is_linked()
+        && !entity.is_mission_only()
+        && entity.mission.current().known() != Some(MissionType::Enter)
+    {
+        return false;
+    }
     let Some(state) = entity
         .locomotor
         .as_ref()
@@ -917,7 +1007,8 @@ fn fly_landing_trigger(
 /// - Secondary (`0x004CF29A..0x004CF3CB`): within 0x100 with `may_slow`
 ///   and not HunterSeeker, toward the Target (DirectionToTarget
 ///   `0x005F3DB0`) when it has one and Ammo and does not strafe, else to
-///   the landing direction (IFlyControl `+0x10` shifted by 13, 0 for a
+///   the landing direction (stock IFlyControl `+0x10` shifted by 13, or the
+///   Phobos `LandingDir`/`AircraftDockingDir` 256-way heading, 0 for a
 ///   non-Aircraft); farther, toward `coord`. A latched Aircraft keeps it.
 /// - The height target (`0x004CF3D0..0x004CF4CF`): in cruise mode within
 ///   0x300, the destination's height above its ground; for IsDropship
@@ -1072,12 +1163,13 @@ fn fly_horizontal_step(
                         &*entities,
                         frame,
                         rules.general.pose_dir,
+                        rules,
+                        &*interner,
                     )
-                    .wrapping_shl(13)
                 } else {
                     0
                 };
-                (!locked).then_some(direction as u16)
+                (!locked).then_some(direction)
             }
         }
     } else {
@@ -1136,8 +1228,85 @@ fn fly_horizontal_step(
         .as_ref()
         .and_then(|locomotor| locomotor.fly_runtime())
         .expect("Horizontal_Step owner flies");
+    let returning_to_dock = entity
+        .navigation
+        .nav_com()
+        .and_then(|nav| nav.object_id())
+        .is_some_and(|destination| {
+            entity.ammo().and_then(|ammo| ammo.dock()) == Some(destination)
+                || entity.seldom.spawn_owner_id.owner() == Some(destination)
+        });
+    let rear_approach = object.is_some_and(|object| {
+        object.extended_aircraft_rear_approach(
+            object.extended_aircraft_missions(rules.general.extended_aircraft_missions),
+        )
+    });
+    let early_descend = object.is_some_and(|object| {
+        object.extended_aircraft_early_descend(
+            object.extended_aircraft_missions(rules.general.extended_aircraft_missions),
+        )
+    });
+    let landing_dir = crate::sim::aircraft::landing_base::landing_direction(
+        entity,
+        &*entities,
+        frame,
+        rules.general.pose_dir,
+        rules,
+        &*interner,
+    );
+    let landing_aligned =
+        i32::from(landing_dir.wrapping_sub(entity.body_facing.current(frame)) as i16).abs() < 16384;
+    // Phobos `FlyLocomotionClass_StateUpdate_SpecialLanding` (`0x4CF190`):
+    // a RearApproach aircraft returning to its dock flies the last arc to a
+    // destination offset sideways from the pad, then faces that point, instead
+    // of turning straight onto the landing direction.
+    let rear_destination = if aircraft && rear_approach && returning_to_dock && !locked {
+        object.and_then(|object| {
+            Some(rear_approach_destination(
+                state.destination(),
+                owner,
+                landing_dir,
+                object.slowdown_distance,
+                object.speed,
+                entity.body_facing.rot_per_frame() as i16,
+            ))
+        })
+    } else {
+        None
+    };
+    let primary = if let Some(rear) = rear_destination {
+        if owner.y != rear.y || owner.x != rear.x {
+            Some(crate::util::direction_tables::facing16_between(
+                [owner.x, owner.y],
+                [rear.x, rear.y],
+            ))
+        } else {
+            Some(landing_dir)
+        }
+    } else {
+        primary
+    };
     let cruise = state.cruise_mode();
-    let level = if cruise && distance < ARRIVAL_THREE_QUARTERS {
+    let level = if early_descend
+        && returning_to_dock
+        && distance < object.map_or(0, |object| object.slowdown_distance)
+        && (!rear_approach || landing_aligned)
+    {
+        // Slow descent: the destination's height above its floor, blended
+        // from FlightLevel over the last SlowdownDistance.
+        let destination = state.destination();
+        let ground = ground_pose::ground_surface_z_at(
+            [destination.x, destination.y],
+            false,
+            map.resolved_terrain.as_ref(),
+            None,
+        )
+        .unwrap_or(0);
+        let destination_height = destination.z.wrapping_sub(ground).wrapping_add(1);
+        let slowdown = object.map_or(0, |object| object.slowdown_distance).max(1) as f64;
+        (((flight_level - destination_height) as f64) * (distance as f64 / slowdown)) as i32
+            + destination_height
+    } else if cruise && distance < ARRIVAL_THREE_QUARTERS {
         let destination = state.destination();
         let ground = ground_pose::ground_surface_z_at(
             [destination.x, destination.y],

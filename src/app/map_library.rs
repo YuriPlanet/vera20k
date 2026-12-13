@@ -138,6 +138,7 @@ struct Download {
 pub struct MapLibrary {
     phase: Phase<Vec<OnlineMap>>,
     categories: Phase<HashMap<String, Vec<String>>>,
+    dimensions: Phase<HashMap<String, [u16; 2]>>,
     folders: OnlineMapFolders,
     maps: Vec<OnlineMap>,
     download: Option<Download>,
@@ -209,6 +210,7 @@ impl MapLibrary {
             self.download.as_ref().map(|_| next),
             self.phase.next(next, online),
             self.categories.next(next, online),
+            self.dimensions.next(next, online),
         ]
         .into_iter()
         .flatten()
@@ -232,8 +234,15 @@ impl MapLibrary {
                 |_| fetch::categories(),
             )
         });
+        // The small public index carries battlefield sizes. Never block the
+        // catalog on it, or infer map size from a scaled preview.
+        let dimensions = self.dimensions.poll(online, || {
+            crate::app::worker::spawn("vera-map-sizes", Arc::new(AtomicBool::new(false)), |_| {
+                fetch::dimensions()
+            })
+        });
         let mut news = LibraryNews {
-            refresh: fetched.is_some() || categories.is_some(),
+            refresh: fetched.is_some() || categories.is_some() || dimensions.is_some(),
             stars_moved: false,
         };
         match fetched {
@@ -244,6 +253,9 @@ impl MapLibrary {
             }
             Some(Err(error)) => log::info!("The online map library is unavailable: {error:#}"),
             None => {}
+        }
+        if let Some(Ok(sizes)) = dimensions {
+            self.folders.set_dimensions(sizes);
         }
         match categories {
             Some(Ok(memberships)) => self.folders.set_memberships(memberships),
@@ -734,6 +746,29 @@ mod fetch {
         }
     }
 
+    pub(super) fn dimensions() -> Result<std::collections::HashMap<String, [u16; 2]>> {
+        let answer = lobby_get("/v1/library/index", None)?;
+        ensure!(answer.status == 200, "map index unavailable");
+        let bytes = read_limited(answer.body, 2 * 1024 * 1024, None)?;
+        parse_dimensions(&bytes)
+    }
+
+    fn parse_dimensions(bytes: &[u8]) -> Result<std::collections::HashMap<String, [u16; 2]>> {
+        let index: serde_json::Value = serde_json::from_slice(bytes)?;
+        let maps = index["maps"].as_array().context("missing map index")?;
+        Ok(maps
+            .iter()
+            .filter_map(|row| {
+                let dimension =
+                    |key: &str| u16::try_from(row[key].as_u64()?).ok().filter(|n| *n > 0);
+                Some((
+                    row["sha256"].as_str()?.to_owned(),
+                    [dimension("width")?, dimension("height")?],
+                ))
+            })
+            .collect())
+    }
+
     /// Optional presentation metadata from the owner of the website gallery.
     pub(super) fn categories() -> Result<std::collections::HashMap<String, Vec<String>>> {
         #[derive(serde::Deserialize)]
@@ -800,6 +835,21 @@ mod fetch {
     #[cfg(all(test, tests_app_leaf))]
     mod tests {
         use super::*;
+
+        #[test]
+        fn index_dimensions_require_both_positive_sizes() {
+            let sizes = parse_dimensions(
+                br#"{"maps":[
+                {"sha256":"good","width":160,"height":420},
+                {"sha256":"zero","width":0,"height":80},
+                {"sha256":"missing","width":120},
+                {"sha256":"large","width":99999,"height":2}
+            ]}"#,
+            )
+            .unwrap();
+            assert_eq!(sizes.len(), 1);
+            assert_eq!(sizes["good"], [160, 420]);
+        }
 
         #[test]
         fn a_map_download_counts_what_has_arrived() {

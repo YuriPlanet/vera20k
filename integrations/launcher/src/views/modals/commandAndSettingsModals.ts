@@ -21,6 +21,7 @@ import { formatPresencePreview, parseDeepLinkUrl } from "../../features/invites"
 import { clampMenuMusicVolume, getMenuMusicPlaylist, type MenuMusicController } from "../../features/menuMusic";
 import { openTextPromptModal } from "../../features/modals";
 import { openSettingsModal, type SettingsTab } from "../../features/settingsModal";
+import { playText } from '../../features/playText';
 import { UI_LANG_OPTIONS, type UiLang } from "../../i18n/translations";
 import { persistConfig } from "../../state/persistence";
 import { L, esc, hasActiveRoom, isLiveOnline, state, tr } from "../../state/store";
@@ -120,6 +121,15 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
   } = deps;
 
   function openAccountModal(initialTab: SettingsTab = 'install'): void {
+    async function validateSelection() {
+      const { veraBin, ra2Dir } = state.engine;
+      if (!isTauriRuntime()) return;
+      const det = await detectInstall(veraBin, ra2Dir).catch(() => null);
+      if (veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
+      applyManualInstallDetection(det);
+      renderAll();
+    }
+
     openSettingsModal(
       {
         get lang() {
@@ -130,6 +140,12 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         engine: state.engine,
         activeMod: state.user.activeMod,
+        openMode: (id, advanced) => {
+          closeModal();
+          if (id === 'skirmish') state.skirmish.moreOptionsOpen = Boolean(advanced);
+          if (id === 'multiplayer' && hasActiveRoom()) return openActiveRoom();
+          setTopSection(id);
+        },
         refreshGameRules: deps.refreshGameRules,
         get updateSummary() {
           return getPendingUpdateSummary().summaryText;
@@ -169,19 +185,14 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
             state.onlineMapVisibleLimit = 60;
           }
         },
+        onValidateInstall: validateSelection,
         onPickBin: async () => {
           const picked = await pickVeraBinaryDialog();
           if (!picked) return;
           state.engine.veraBin = picked;
           state.hdPreviewFailed.clear();
           await persistConfig();
-          const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
-          if (det) {
-            state.engine.isAppBundle = det.isAppBundle;
-            state.engine.ra2Valid = det.ra2Valid;
-            state.engine.veraDataDir = det.veraDataDir;
-            state.engine.retailArchives = det.retailArchives ?? [];
-          }
+          await validateSelection();
           void refreshEngineProbe(true);
           void refreshLocalCatalogs();
         },
@@ -189,10 +200,11 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
           const picked = await pickRa2FolderDialog();
           if (!picked) return;
           state.engine.ra2Dir = picked;
+          state.engine.ra2Valid = false;
+          state.engine.retailArchives = [];
           state.hdPreviewFailed.clear();
           await persistConfig();
-          const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
-          applyManualInstallDetection(det);
+          await validateSelection();
           void refreshEngineProbe(true);
           void refreshLocalCatalogs();
         },
@@ -204,14 +216,13 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
           void refreshLocalCatalogs();
         },
         onAutoDetect: async () => {
-          const det = await detectInstall(null, null);
+          const { veraBin, ra2Dir } = state.engine;
+          const det = await detectInstall(veraBin, ra2Dir);
+          if (veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
           if (det) {
             state.engine.veraBin = det.veraBin;
             state.engine.ra2Dir = det.ra2Dir;
-            state.engine.ra2Valid = det.ra2Valid;
-            state.engine.isAppBundle = det.isAppBundle;
-            state.engine.veraDataDir = det.veraDataDir;
-            state.engine.retailArchives = det.retailArchives ?? [];
+            applyManualInstallDetection(det);
             state.hdPreviewFailed.clear();
             await persistConfig();
             void refreshEngineProbe(false);
@@ -299,13 +310,8 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
             state.engine.ra2Valid = false;
             state.engine.retailArchives = [];
             renderAll();
-          } else if (isTauriRuntime()) {
-            void detectInstall(state.engine.veraBin, state.engine.ra2Dir)
-              .then((det) => {
-                applyManualInstallDetection(det);
-                renderAll();
-              })
-              .catch(() => {});
+          } else {
+            void validateSelection();
           }
           if (!state.engine.veraBin) {
             state.engine.isAppBundle = false;
@@ -321,9 +327,20 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
 
   function openCommandPalette(): void {
     const cmds: { label: string; hint: string; fn: () => void; silentClick?: boolean }[] = [
+      ...[
+        ['home', 'home', playText('home')],
+        ['campaign', 'campaign', tr().nav.campaign],
+        ['skirmish', 'skirmish', tr().nav.skirmish],
+        ['library', 'maps', tr().subNav.maps],
+        ['multiplayer', 'leaderboard', tr().subNav.leaderboard],
+        ['replays', 'replays', tr().nav.replays],
+      ].map(([section, page, label]) => ({
+        label, hint: playText('shortcuts'),
+        fn: () => { closeModal(); setTopSection(section, page); },
+      })),
       {
         label: L('Sign In / VERA 20000 Online Account', '登录 / 管理 VERA 20000 Online 账号', 'Anmelden / Konto für VERA 20000 Online', 'เข้าสู่ระบบ / บัญชี VERA 20000 Online', 'Đăng nhập / Tài khoản VERA 20000 Online'),
-        hint: L('Cloudflare', '在线', 'Online', 'ออนไลน์', 'Trực tuyến'),
+        hint: tr().nav.multiplayer,
         fn: () => { closeModal(); openOnlineAuthModal(); },
       },
       {
@@ -381,12 +398,12 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         fn: () => { closeModal(); setTopSection('library', 'badges'); },
       },
       {
-        label: L('Mods & Live --probe', '模组与 --probe 校验', 'Mods & Live --probe', 'ม็อด & ตรวจสอบ --probe', 'Bản Mod & --probe trực tiếp'),
-        hint: L('Probe', '资料库', 'Probe', 'คลังข้อมูล', 'Probe'),
+        label: playText('mods'),
+        hint: tr().nav.library,
         fn: () => { closeModal(); setTopSection('library', 'mods'); },
       },
       {
-        label: L('Settings: Install & Paths', '设置：安装与路径', 'Einstellungen: Installation & Pfade', 'ตั้งค่า: การติดตั้ง & โฟลเดอร์', 'Cài đặt: Cài Đặt & Đường Dẫn'),
+        label: playText('setup'),
         hint: L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt'),
         fn: () => { closeModal(); openAccountModal('install'); },
       },
@@ -396,12 +413,12 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         fn: () => { closeModal(); openAccountModal('game'); },
       },
       {
-        label: L('Settings: Engine & Graphics (config.toml)', '设置：引擎与画质 (config.toml)', 'Einstellungen: Engine & Grafik (config.toml)', 'ตั้งค่า: เอนจิน & กราฟิก (config.toml)', 'Cài đặt: Engine & Đồ Họa (config.toml)'),
+        label: playText('advanced') + ' · ' + L('Engine & Graphics', '引擎与画质', 'Engine & Grafik', 'เอนจินและกราฟิก', 'Engine & Đồ họa'),
         hint: L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt'),
         fn: () => { closeModal(); openAccountModal('engine'); },
       },
       {
-        label: L('Settings: Launcher & Performance', '设置：启动器与性能', 'Einstellungen: Launcher & Leistung', 'ตั้งค่า: ลอนเชอร์ & ประสิทธิภาพ', 'Cài đặt: Trình Khởi Chạy & Hiệu Năng'),
+        label: playText('launcher'),
         hint: L('Settings', '设置', 'Einstellungen', 'ตั้งค่า', 'Cài đặt'),
         fn: () => { closeModal(); openAccountModal('launcher'); },
       },

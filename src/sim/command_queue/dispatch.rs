@@ -549,7 +549,7 @@ impl<T: DoListEvent, const CAPACITY: usize> DoList<T, CAPACITY> {
                     }
                     Some(PAGE_USER_OPCODE) => {}
                     Some(OPTIONS_OPCODE) if !house.current_player => {}
-                    Some(MEGAMISSION_OPCODE) => {
+                    Some(MEGAMISSION_OPCODE | crate::sim::command::MoveTogetherRecord::OPCODE) => {
                         if stage_megamission(&mut staged, entry, stage_capacity) {
                             staged_late.push(is_late);
                         } else {

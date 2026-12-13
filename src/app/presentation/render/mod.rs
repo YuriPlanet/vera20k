@@ -210,6 +210,13 @@ pub fn render_game<S>(
         &GameScreen,
     ),
 ) -> Result<GameRenderOutput> {
+    // The draw reads the live world whenever no world copy stands
+    // (`SimHost::presentation`). The process's Dummy is the simulation's
+    // state: while this thread draws, a lookup that misses stamps a private
+    // word instead, so a peer that draws a frame and one that does not stay
+    // in step. No frame runs inside the draw
+    // (`Simulation::debug_assert_dummy_attached`).
+    let _drawing = state.process_assets.shared_cell_dummy.detach();
     // Phase accounting for the dashboard's render breakdown and the performance panel's
     // Most CPU row. One clock read per phase boundary; the spans are handed
     // back on `GameRenderOutput` and never written into the world here.
@@ -221,6 +228,11 @@ pub fn render_game<S>(
     );
     state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
+    state.match_state.match_presentation.capture_build_area(
+        state.match_state.sim_runtime,
+        state.match_state.input,
+        state.settings,
+    );
     state.match_state.match_presentation.capture_planning(
         state.match_state.sim_runtime,
         state.match_state.input.planning().active(),
@@ -912,7 +924,7 @@ pub fn render_game<S>(
         || !line_trails.is_empty()
         || !radiation_beams.is_empty()
         || !ui.tactical_line_calls.is_empty()
-        || !ui.target_line.is_empty()
+        || ui.target_line_animated
         || !radials.draws.is_empty();
     // Empty unless the sim emitted Ares bounty text, so this runs in every game.
     let animated = animated || !flying_credits.is_empty();

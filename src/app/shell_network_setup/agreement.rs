@@ -149,7 +149,7 @@ pub enum OriginalGameChange<'a> {
     Mod(&'a str),
     /// RA2 Mode is on (`util::ra2_launch`, docs/en/ra2-mode.md).
     Ra2,
-    /// `config.toml`'s INI roots that games compare (`IniRoots::agreed_files`)
+    /// `VERA.INI`'s INI roots that games compare (`IniRoots::agreed_files`)
     /// or its theater suffix are not YR's.
     IniRoots,
     /// The Ares setting where it decides which game this is
@@ -170,7 +170,7 @@ pub enum OriginalGameChange<'a> {
 }
 
 /// What this game changes from the original game: its mod, RA2 Mode or else
-/// `config.toml`'s INI roots (RA2 Mode picks its own), the Ares setting where it decides which game this is,
+/// `VERA.INI`'s INI roots (RA2 Mode picks its own), the Ares setting where it decides which game this is,
 /// changed game files, then the original game's own files where they are not
 /// the original game's (a missing patch 1.001, edited archives;
 /// `ProcessAssets::original_files`), in that order. The rules-differ text

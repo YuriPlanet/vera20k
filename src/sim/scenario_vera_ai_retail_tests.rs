@@ -30,7 +30,11 @@ fn seat(rules: &RuleSet, name: &str, human: bool, original_ai: bool) -> Normaliz
             HouseDifficulty::Hard
         },
         commander: None,
-        original_ai,
+        ai_profile: if human || original_ai {
+            AiProfile::Original
+        } else {
+            AiProfile::Vera
+        },
         previous_vera: false,
     }
 }
@@ -153,7 +157,7 @@ fn each_brutal_commander_first_thinks_its_house_index_of_frames_in() {
 }
 
 #[test]
-fn brutal_vera_plays_with_the_players_cash_refunds_combat_multipliers_and_one_virtual_purifier() {
+fn westwood_brutal_and_vera_receive_their_own_cash_refunds_combat_and_harvest_rules() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[General]\nMultiplayerAICM=400,0,0\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\nRefundPercent=50%\n\
          [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
@@ -161,23 +165,28 @@ fn brutal_vera_plays_with_the_players_cash_refunds_combat_multipliers_and_one_vi
          [BuildingTypes]\n0=REF\n1=PUR\n[REF]\nStrength=500\nCost=1000\n\
          [PUR]\nStrength=500\nOrePurifier=yes\n[Tiberiums]\n0=Riparius\n[Riparius]\nValue=20\n[Clear]\nBuildable=yes\n",
     )).unwrap();
-    let mut medium = seat(&rules, "Medium", false, false);
-    medium.difficulty = HouseDifficulty::Normal;
-    let mut easy = seat(&rules, "Easy", false, false);
-    easy.difficulty = HouseDifficulty::Easy;
-    let mut previous = seat(&rules, "Previous", false, false);
-    previous.previous_vera = true;
-    let mut sim = launched(
-        &rules,
+    use crate::skirmish_launch::{AiDifficulty, battle_session};
+    let country = LaunchCountry::from_country_index(0);
+    let mut session = battle_session(
+        "test.map",
         &[
-            seat(&rules, "Human", true, false),
-            seat(&rules, "Brutal", false, false),
-            medium,
-            easy,
-            seat(&rules, "Original", false, true),
-            previous,
+            (country, AiDifficulty::Hard),
+            (country, AiDifficulty::Vera),
+            (country, AiDifficulty::Normal),
+            (country, AiDifficulty::Easy),
+            (country, AiDifficulty::Hard),
+            (country, AiDifficulty::Hard),
         ],
     );
+    session.previous_vera_slots.push(5);
+    session.legacy_commander_slots.push(6);
+    let mut slots = super::normalized_launch_slots(&session);
+    for (slot, name) in slots.iter_mut().zip([
+        "Human", "Brutal", "Adaptive", "Medium", "Easy", "Previous", "Legacy",
+    ]) {
+        slot.owner_name = name.to_owned();
+    }
+    let mut sim = launched(&rules, &slots);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
@@ -185,26 +194,26 @@ fn brutal_vera_plays_with_the_players_cash_refunds_combat_multipliers_and_one_vi
     assert!(start > 0);
     let human_biases = house(&sim, "Human").scalar_difficulty_biases();
     assert_eq!(
-        &house(&sim, "Brutal").scalar_difficulty_biases()[..7],
+        &house(&sim, "Adaptive").scalar_difficulty_biases()[..7],
         &human_biases[..7]
     );
     assert_ne!(
-        house(&sim, "Original").rof_bias(),
+        house(&sim, "Brutal").rof_bias(),
         house(&sim, "Human").rof_bias()
     );
     assert_eq!(house(&sim, "Brutal").difficulty(), HouseDifficulty::Hard);
     let policy = sim.session.rule_policy();
     super::apply_skirmish_ai_opening_credits(&mut sim.houses, &rules, policy);
-    // 8 bales * Value=20 = 160 base; each purifier (PurifierBonus=.25) adds +40:
-    // Human/Easy: 0 virtual (160), Brutal VERA: 1 virtual (200), Medium: 2 virtual (240),
-    // Original/Previous Brutal: 4 virtual (320).
+    // A base deposit of 160 gains 40 per virtual purifier. Adding a real
+    // purifier should still increase each of these amounts by another 40.
     for (name, x, cash, ore, refund) in [
         ("Human", 4, start, 160, 500),
-        ("Brutal", 8, start, 200, 500),
-        ("Medium", 12, start, 240, 1000),
-        ("Easy", 16, start, 160, 1000),
-        ("Original", 20, start * 5, 320, 1000),
+        ("Brutal", 8, start * 5, 320, 1000),
+        ("Adaptive", 12, start, 200, 500),
+        ("Medium", 16, start, 240, 1000),
+        ("Easy", 20, start, 160, 1000),
         ("Previous", 24, start * 5, 320, 1000),
+        ("Legacy", 28, start, 200, 500),
     ] {
         let refinery = sim
             .spawn_object("REF", name, x, 8, 0, &rules)
@@ -235,6 +244,7 @@ fn brutal_vera_plays_with_the_players_cash_refunds_combat_multipliers_and_one_vi
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
+                &sim.debug_tools,
                 &mut sim.houses,
                 &rules,
                 refinery,
@@ -313,6 +323,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
             &sim.substrate.entities,
             &sim.interner,
             &sim.session,
+            &sim.debug_tools,
             &mut sim.houses,
             &rules,
             refinery,
@@ -352,6 +363,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
             &sim.interner,
             &mut sim.terrain_objects,
             &sim.session,
+            &sim.debug_tools,
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
@@ -390,6 +402,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         &sim.substrate.entities,
         &sim.interner,
         &sim.session,
+        &sim.debug_tools,
         &mut sim.houses,
         &rules,
         brutal_ref,
@@ -469,6 +482,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
                 &ares_sim.substrate.entities,
                 &ares_sim.interner,
                 &ares_sim.session,
+                &ares_sim.debug_tools,
                 &mut ares_sim.houses,
                 &ares_rules,
                 refinery,
@@ -510,6 +524,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         &cut_sim.substrate.entities,
         &cut_sim.interner,
         &cut_sim.session,
+        &cut_sim.debug_tools,
         &mut cut_sim.houses,
         &rules,
         cut_ref,
@@ -536,6 +551,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         &ra2_sim.substrate.entities,
         &ra2_sim.interner,
         &ra2_sim.session,
+        &ra2_sim.debug_tools,
         &mut ra2_sim.houses,
         &ra2_rules,
         ra2_ref,
@@ -569,6 +585,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         &no_vera_sim.substrate.entities,
         &no_vera_sim.interner,
         &no_vera_sim.session,
+        &no_vera_sim.debug_tools,
         &mut no_vera_sim.houses,
         &no_vera_rules,
         no_vera_ref,
@@ -580,4 +597,40 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         house(&no_vera_sim, "Brutal").economy().available_money() - before,
         1000
     );
+}
+
+#[test]
+fn westwood_brutal_plays_original_ai_beside_an_adaptive_vera_seat() {
+    for enabled in [true, false] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n[General]\nVeraAI={enabled}\n"
+        )))
+        .unwrap();
+        use crate::skirmish_launch::{AiDifficulty, battle_session};
+        let country = LaunchCountry::from_country_index(0);
+        let mut session = battle_session(
+            "test.map",
+            &[(country, AiDifficulty::Hard), (country, AiDifficulty::Vera)],
+        );
+        let sim = launched(&rules, &super::normalized_launch_slots(&session));
+        let brutal = house(&sim, "Computer1");
+        let adaptive = house(&sim, "Computer2");
+        session.opponents[1].difficulty = AiDifficulty::Hard;
+        let both_brutal = launched(&rules, &super::normalized_launch_slots(&session));
+        assert_eq!(sim.state_hash() != both_brutal.state_hash(), enabled);
+        assert_eq!(brutal.difficulty(), HouseDifficulty::Hard);
+        assert_eq!(brutal.difficulty(), adaptive.difficulty());
+        assert_eq!(brutal.ai_profile(), AiProfile::Original);
+        assert!(!brutal.plays_commander());
+        assert_eq!(adaptive.plays_commander(), enabled);
+        if enabled {
+            assert_eq!(adaptive.ai_profile(), AiProfile::Adaptive);
+            let tuning = adaptive.ai_rules(&rules).vera_brain_tuning().unwrap();
+            assert!(tuning.next_gen);
+            assert_eq!(tuning.virtual_purifiers, 1);
+            assert_eq!(tuning.rally_distance, 10);
+        } else {
+            assert_eq!(adaptive.ai_profile(), AiProfile::Original);
+        }
+    }
 }

@@ -16,6 +16,63 @@ fn menu_dialog(menus: &crate::app::input::menus_state::MatchMenusState) -> u32 {
     }
 }
 
+pub(in super::super) fn current_pause_layout(
+    host: &dyn ShellCaptureHost,
+) -> Option<crate::ui::shell::pause_menu::PauseMenuLayout> {
+    let owners = host.owners();
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            owners.frontend.chrome.shell_route(),
+            owners.frontend.chrome.screen(),
+        ),
+        owners.shell_rules,
+        owners.match_state.sim_runtime.rules(),
+    );
+    crate::app::input::pause_menu::current_layout(
+        owners.platform,
+        owners.renderer,
+        owners.frontend.chrome.screen(),
+        owners.match_state.sim_runtime,
+        owners.match_state.match_presentation,
+        owners.match_state.live_network,
+        owners.match_state.menus,
+        rules,
+        owners.settings,
+    )
+}
+
+/// Follow a setting by its visible button, including pages that share the same row.
+pub(in super::super) fn click_setting(
+    host: &mut dyn ShellCaptureHost,
+    button: crate::ui::main_menu_dialogs::options::LauncherButton,
+) -> Result<[i32; 2]> {
+    let rect = {
+        let owners = host.owners();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                owners.frontend.chrome.shell_route(),
+                owners.frontend.chrome.screen(),
+            ),
+            owners.shell_rules,
+            owners.match_state.sim_runtime.rules(),
+        );
+        crate::app::input::pause_menu::options_page_layout(
+            owners.platform,
+            owners.renderer,
+            owners.frontend.chrome.screen(),
+            owners.match_state.sim_runtime,
+            owners.match_state.match_presentation,
+            owners.match_state.live_network,
+            owners.match_state.menus,
+            rules,
+            owners.settings,
+        )
+        .and_then(|layout| layout.button_rect(button))
+        .with_context(|| format!("no visible settings button {button:?}"))?
+    };
+    Ok(click_in_game(host, rect))
+}
+
 /// The local House's queued DESTRUCT records.
 fn queued_destructs(sim_runtime: &SimHost) -> Result<usize> {
     let sim = &sim_runtime
@@ -169,28 +226,6 @@ impl AbortReturnInput {
             }
             self.phase = AbortInputPhase::Menu;
         }
-        let current_pause_layout = |host: &dyn ShellCaptureHost| {
-            let owners = host.owners();
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    owners.frontend.chrome.shell_route(),
-                    owners.frontend.chrome.screen(),
-                ),
-                owners.shell_rules,
-                owners.match_state.sim_runtime.rules(),
-            );
-            crate::app::input::pause_menu::current_layout(
-                owners.platform,
-                owners.renderer,
-                owners.frontend.chrome.screen(),
-                owners.match_state.sim_runtime,
-                owners.match_state.match_presentation,
-                owners.match_state.live_network,
-                owners.match_state.menus,
-                rules,
-                owners.settings,
-            )
-        };
         let current_abort_layout = |host: &dyn ShellCaptureHost| {
             let owners = host.owners();
             let rules = crate::app::shell_rules::active_rules(
@@ -269,27 +304,18 @@ impl AbortReturnInput {
                     let internet = host.owners().match_state.menus.pause_menu_template()
                         == crate::ui::shell::pause_menu::PauseMenuTemplate::Internet;
                     if internet {
-                        // The menu opens on Game Controls; FF's group heads
-                        // the Game Options page, which Options' column shows:
-                        // Keyboard, then a button per category.
-                        use crate::ui::main_menu_dialogs::options::Category;
-                        let game_options = 1 + Category::ALL
-                            .iter()
-                            .position(|category| *category == Category::Gameplay)
-                            .context("the column has no Game Options page")?;
-                        for (step, row) in [("Options", 0), ("Game Options page", game_options)] {
-                            let rect = *layout
-                                .page_column()
-                                .get(row)
-                                .with_context(|| format!("FF has no {step} button"))?;
-                            let point = click_in_game(host, rect);
-                            layout = current_pause_layout(host)
-                                .context("FF has no loaded hit geometry")?;
-                            route.push(json!({"frame": frame, "action": step,
-                                "dialog": dialog, "point": point}));
-                        }
-                    }
-                    if internet {
+                        use crate::ui::main_menu_dialogs::options::{Category, LauncherButton};
+                        let rect = layout
+                            .button(PauseMenuButton::GameControls)
+                            .context("missing Game Controls")?;
+                        let point = click_in_game(host, rect);
+                        route.push(json!({"frame": frame, "action": "Game Controls",
+                            "dialog": dialog, "point": point}));
+                        let point =
+                            click_setting(host, LauncherButton::Category(Category::Gameplay))?;
+                        route.push(json!({"frame": frame, "action": "Gameplay",
+                            "dialog": dialog, "point": point}));
+                        layout = current_pause_layout(host).context("missing Internet controls")?;
                         let internet = layout.internet.context(
                             "FF's Game Options page has no Internet Game Controls group",
                         )?;
@@ -306,7 +332,8 @@ impl AbortReturnInput {
                         let point = click_in_game(host, target);
                         let pause = *host.owners().match_state.menus.internet_pause();
                         ensure!(
-                            pause.positions[InternetSlider::Speed as usize] == 6,
+                            pause.positions[InternetSlider::Speed as usize]
+                                == InternetSlider::Speed.range().max,
                             "physical FF speed jump did not reach the fastest position"
                         );
                         route.push(json!({"frame": frame, "action": "speed trackbar jump",

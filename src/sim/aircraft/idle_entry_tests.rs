@@ -213,3 +213,26 @@ fn enter_idle_mode_matches_the_original() {
         disagreements.join("\n")
     );
 }
+
+/// Phobos `AircraftClass_Mission_Sleep` (`0x7E24A8`): a Sleep aircraft whose
+/// Destination is empty or equal to DockNowHeadingTo keeps the 450-frame
+/// delay. The unequal case enters idle mode instead.
+#[test]
+fn aircraft_sleep_keeps_450_for_an_empty_or_dock_destination() {
+    for (destination, dock, delay, idle) in [
+        (None, None, 450, false),
+        (None, Some(DOCK), 450, false),
+        (Some(NavTargetRef::object(DOCK)), Some(DOCK), 450, false),
+        (Some(NavTargetRef::object(DOCK + 1)), Some(DOCK), 1, true),
+        (Some(NavTargetRef::object(DOCK)), None, 1, true),
+        (Some(NavTargetRef::cell(2, 3)), Some(DOCK), 1, true),
+    ] {
+        let mut entered = false;
+        let actual = aircraft_mission_sleep(destination, dock, || entered = true);
+        assert_eq!(
+            (actual, entered),
+            (delay, idle),
+            "{destination:?}, dock {dock:?}"
+        );
+    }
+}

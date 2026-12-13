@@ -192,12 +192,18 @@ pub(super) fn apply_radar_terrain_dirty_cells(
     // such as a raised Cell in the top rows, keeps its colour until the
     // radar is rebuilt.
     let playfield = layers.playfield;
+    // The batch may read the live world: a raised Cell that projects off the
+    // map stamps this query's Dummy, never the simulation's.
+    let query = authority
+        .resolved_terrain()
+        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     let in_playfield = |&&(rx, ry): &&(u16, u16)| {
         playfield.is_none_or(|bounds| {
-            crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+            crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
                 (i32::from(rx), i32::from(ry)),
                 Some(bounds),
                 authority.resolved_terrain(),
+                query.as_ref(),
             )
         })
     };
