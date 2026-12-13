@@ -1746,6 +1746,7 @@ fn apply_sidebar_action_inner(
             type_id,
             right,
             shift,
+            endless,
             at_build_limit,
         } => {
             let press = if right {
@@ -1770,6 +1771,7 @@ fn apply_sidebar_action_inner(
                 press,
                 at_build_limit,
                 shift,
+                endless,
             );
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(

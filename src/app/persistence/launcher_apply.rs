@@ -202,6 +202,11 @@ fn apply_box(
                 settings,
             )
         }
+        #[cfg(target_os = "android")]
+        C::ShiftQueue if !on => {
+            // The drawer can no longer show the repeat toggle.
+            *match_state.input.build_repeat_mut() = Default::default();
+        }
         C::LockCursor => platform.choose_cursor_lock(on),
         C::VeraIcon => show_vera_icon(platform, config, settings, on),
         C::VSync => App::sync_present_mode(platform, &mut renderer.gpu, settings),

@@ -820,6 +820,7 @@ pub fn sidebar_cameo_press(
     press: sidebar_eva::CameoPress,
     at_build_limit: bool,
     shift: bool,
+    endless: bool,
 ) {
     let Some(category) = crate::app::shell_rules::active_rules(
         rules_source,
@@ -955,7 +956,7 @@ pub fn sidebar_cameo_press(
     };
     let ctrl_repeat = vera_keys
         && press == sidebar_eva::CameoPress::Left
-        && is_ctrl_held(&match_state.input)
+        && (endless || is_ctrl_held(&match_state.input))
         && crate::app::input::build_repeat::repeats(category);
     // VERA `PerFactoryQueues=yes`: a repeat keeps the scope selected now.
     let repeat_scope = crate::app::input::per_factory::scoped_orders(&match_state.sim_runtime)
