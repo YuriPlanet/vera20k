@@ -1006,11 +1006,13 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
             outputs, output_locked = _idle_outputs(
                 store, roots, profiles, inventory, used, idle_before) if short else ({}, set())
             if idle_roots is not None:
-                # A warm profile's older binaries also stay and protect their inputs.
-                # Cold profiles already leave as a unit, including superseded binaries.
+                # An interrupted build can leave recent files behind an old
+                # registry timestamp. Keep that whole profile, including its
+                # binaries, so they still protect all their debug inputs.
                 superseded = set()
                 outputs = {profile: files for profile, files in outputs.items()
-                           if profile.parent in idle_roots and profile in uses}
+                           if profile.parent in idle_roots and profile in uses
+                           and all(inventory[path].st_mtime < idle_before for path in files)}
             idle = {path: profile for profile, paths in outputs.items() for path in paths}
             receipt['superseded_executables'] = sorted(map(str, superseded))
             # The checkouts whose held lock alone kept an otherwise reclaimable

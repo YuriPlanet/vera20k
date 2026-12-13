@@ -814,8 +814,9 @@ Installation starts one low-priority worker. Local `post-checkout`,
 `post-commit` and `post-merge` hooks restart it after logout or a crash.
 Only the initial checkout shares static assets. Hooks run a fixed copy of the
 tools under the common Git directory. Installation refuses existing hooks
-and custom hooks paths. Removal checks hook contents before disabling them.
-A visit already underway can finish.
+and custom hooks paths. Removal checks the original hooks against their
+recorded hashes even if the configured hooks directory has changed. It leaves
+the new directory alone. A visit already underway can finish.
 
 The worker checks the primary volume once per minute when idle. At 30 GB
 free or more, it skips the eviction inventory. Below 30 GB it seeks another 6 GiB of
@@ -828,8 +829,9 @@ queued and checks free space and the cooldown again on admission. The ordinary C
 admission threshold stays at 12 GiB.
 
 Only registered caches in the primary target directory without a build
-owner enter this sweep. Evicting a live profile requires at least an hour
-of checkout inactivity. A verified removed checkout uses the runner's
+owner enter this sweep. Clearing a live profile requires at least an hour
+of checkout inactivity and no profile files written in the past hour.
+A verified removed checkout uses the runner's
 ten-minute grace period when the parent directory is on the same volume. Open files in the
 cache or checkout, including a running development server, protect the cache.
 Live checkouts additionally require a recorded host profile use. The sweep

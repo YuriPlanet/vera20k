@@ -590,6 +590,19 @@ class CacheTests(unittest.TestCase):
         self.assertIsNone(cache._last_applied_pass(self.store))
         self.assertEqual(json.loads(Path(result['receipt']).read_text())['removed_count'], 2)
 
+    def test_recent_incremental_file_protects_profile_with_stale_registration(self):
+        self.used('debug', 7200)
+        library = self.write('debug/deps/libold.rlib')
+        fingerprint = self.write('debug/.fingerprint/crate/fingerprint')
+        graph = self.write('debug/incremental/crate-1/s-final/dep-graph.bin',
+                           age=time.time() - 60)
+        with (patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)),
+              patch.object(storage_maintenance, '_open_roots', return_value=set())):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['removed_bytes'], 0)
+        self.assertTrue(all(path.exists() for path in (library, fingerprint, graph)))
+
     def test_idle_maintenance_never_queues_or_scans_above_trigger(self):
         with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=30_000_000_000)), \
                 patch.object(cargo_run, 'build_store', side_effect=AssertionError):

@@ -154,10 +154,13 @@ def configure(root: Path, *, remove=False):
     common = cargo_run.common_git_dir(root)
     if common != root / '.git' or common.is_symlink() or sys.platform != 'darwin':
         raise ValueError('Run on macOS with the primary repository path')
-    config = subprocess.run(['git', '-C', root, 'config', '--get', 'core.hooksPath'],
-                            capture_output=True)
-    if config.returncode != 1:
-        raise ValueError('Cannot install over a custom Git hooks path')
+    # Uninstall always checks the original hooks against their recorded
+    # hashes, even if Git has since been pointed at a different directory.
+    if not remove:
+        config = subprocess.run(['git', '-C', root, 'config', '--get', 'core.hooksPath'],
+                                capture_output=True)
+        if config.returncode != 1:
+            raise ValueError('Cannot install over a custom Git hooks path')
     hooks = common / 'hooks'
     folder = common / 'vera20k-storage'
     hooks.mkdir(exist_ok=True)

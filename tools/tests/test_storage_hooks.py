@@ -35,6 +35,21 @@ class Hooks(unittest.TestCase):
         self.assertEqual(existing.read_text(), '# custom')
         self.assertFalse((self.hooks / 'post-checkout').exists())
 
+    def test_uninstall_after_hooks_path_changes_preserves_the_new_hooks(self):
+        custom = self.root / 'custom'
+        custom.mkdir()
+        hook = custom / 'post-commit'
+        hook.write_text('# custom')
+        with cargo_run.file_lock(self.folder / 'worker.lock', time.monotonic() + 1):
+            storage_hooks.configure(self.root)
+            subprocess.run([*self.git, 'config', 'core.hooksPath', str(custom)], check=True)
+            storage_hooks.configure(self.root, remove=True)
+            self.assertFalse((self.folder / 'enabled').exists())
+            self.assertFalse(any((self.hooks / name).exists() for name in storage_hooks.HOOKS))
+            self.assertEqual(hook.read_text(), '# custom')
+            with self.assertRaisesRegex(ValueError, 'custom Git hooks path'):
+                storage_hooks.configure(self.root)
+
     def test_initial_checkout_shares_without_running_branch_code(self):
         data = self.root / 'tools/data.json'
         data.parent.mkdir()
@@ -109,7 +124,7 @@ class WorkerScheduling(unittest.TestCase):
                 if visit.call_count == len(statuses):
                     marker.unlink()
             with (patch.object(storage_hooks, '_visit', side_effect=statuses) as visit,
-                  patch.object(storage_hooks.os, 'nice'),
+                  patch.object(storage_hooks.os, 'nice', create=True),
                   patch.object(storage_hooks.time, 'sleep', side_effect=next_visit),
                   patch.object(storage_hooks.shutil, 'disk_usage', return_value=SimpleNamespace(free=low + 1)),
                   patch.object(storage_hooks._cargo_compress, 'compact', side_effect=[
@@ -144,7 +159,7 @@ class WorkerScheduling(unittest.TestCase):
                     marker.unlink()
             readings = [dict(state='reserve_met', free_bytes=n) for n in (low + 1, goal, goal - 1)]
             with (patch.object(storage_hooks, '_visit', side_effect=readings),
-                  patch.object(storage_hooks.os, 'nice'),
+                  patch.object(storage_hooks.os, 'nice', create=True),
                   patch.object(storage_hooks.time, 'sleep', side_effect=tick),
                   patch.object(storage_hooks.shutil, 'disk_usage', side_effect=[
                       SimpleNamespace(free=goal - 1), SimpleNamespace(free=low - 1)]),
