@@ -115,6 +115,7 @@ released_saves! {
     astar_corridor: "astar-corridor", 0xCC11_C32D, Skirmish;
     move_together: "move-together", 0xBDCF_5E7F, Skirmish;
     adaptive_commander: "adaptive-commander", 0xA4AA_8C96, Skirmish;
+    ai_building_queue: "ai-building-queue", 0x9B31_5227, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
