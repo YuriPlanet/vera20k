@@ -559,7 +559,7 @@ impl Simulation {
         };
         // CargoClass::AddPassenger4733A0 Limbos the head first.
         let _ = self.techno_limbo_with_context(head, context.reborrow());
-        if !add_cargo_passenger_chain(&mut self.substrate.entities, carrier, head_first) {
+        if !add_cargo_members(&mut self.substrate.entities, carrier, head_first) {
             return false;
         }
         let rules = context.rules();
@@ -721,11 +721,10 @@ pub(crate) fn add_cargo_passenger_chain(
     true
 }
 
-/// [`add_cargo_passenger_chain`] for members that enter the hold
-/// without a transport arm's Transporter or `+0x82` write: a building's
-/// cargo, a Carryall's pickup, and paradrop and reinforcement loading.
-/// Native membership is the chain itself; VERA's carrier relation is its
-/// inverse, so the hold's owner writes it as the chain takes the member.
+/// Record both the cargo chain and its inverse before boarding callbacks.
+/// An Ares driver enters as cargo without setting Transporter or becoming
+/// an open-topped rider. Ordinary boarding may already have set both, so
+/// keep the rider state for a member already linked to this carrier.
 /// Its world caller Limbos the head first, as for
 /// [`add_cargo_passenger_chain`], and gets the same answer.
 pub(crate) fn add_cargo_members(
@@ -737,7 +736,9 @@ pub(crate) fn add_cargo_members(
         return false;
     }
     for &(member, _) in head_first {
-        if let Some(entity) = entities.get_mut(member) {
+        if let Some(entity) = entities.get_mut(member)
+            && entity.passenger_role().inside_transport_id() != Some(transport_id)
+        {
             entity
                 .passenger_role_mut()
                 .set_inside_transport(transport_id, false);
