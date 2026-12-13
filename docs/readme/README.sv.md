@@ -24,7 +24,7 @@ ska gå.
 ## Ladda ner och spela
 
 1. Installera Red Alert 2: Yuri's Revenge från Steam eller EA-appen.
-2. Ladda ner VERA20K för ditt system från [releasesidan](https://github.com/YuriPlanet/vera20k/releases).
+2. Ladda ner VERA20K för ditt system från [releasesidan](https://github.com/YuriPlanet/vera20k/releases/latest).
 3. Öppna filen du laddade ner och följ instruktionerna.
 
 **På en Mac** behöver du kopiera hela spelmappen för Yuri’s Revenge från din Windows-installation.

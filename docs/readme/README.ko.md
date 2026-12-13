@@ -24,7 +24,7 @@ VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이�
 ## 다운로드 및 플레이
 
 1. Steam 또는 EA 앱에서 레드얼럿 2: 유리의 복수를 설치합니다.
-2. [릴리스 페이지](https://github.com/YuriPlanet/vera20k/releases)에서 사용하는 운영체제에 맞는 VERA20K를 다운로드합니다.
+2. [릴리스 페이지](https://github.com/YuriPlanet/vera20k/releases/latest)에서 사용하는 운영체제에 맞는 VERA20K를 다운로드합니다.
 3. 다운로드한 파일을 열고 안내에 따라 설치합니다.
 
 **Mac에서는** Windows에 설치한 유리의 복수 게임 폴더 전체를 Mac으로 복사합니다.

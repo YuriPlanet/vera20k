@@ -23,7 +23,7 @@ VERA20K สร้างโดยเกมเมอร์ เพื่อเก�
 ## ดาวน์โหลดและเล่น
 
 1. ติดตั้ง Red Alert 2: Yuri's Revenge จาก Steam หรือแอป EA
-2. ดาวน์โหลด VERA20K สำหรับระบบของคุณจาก[หน้ารุ่นที่เผยแพร่](https://github.com/YuriPlanet/vera20k/releases)
+2. ดาวน์โหลด VERA20K สำหรับระบบของคุณจาก[หน้ารุ่นที่เผยแพร่](https://github.com/YuriPlanet/vera20k/releases/latest)
 3. เปิดไฟล์ที่ดาวน์โหลดมาและทำตามขั้นตอนการติดตั้ง
 
 **ถ้าใช้ Mac** ให้คัดลอกโฟลเดอร์เกม Yuri’s Revenge ทั้งโฟลเดอร์จากเครื่อง Windows ที่ติดตั้งเกมไว้มาไว้บน Mac

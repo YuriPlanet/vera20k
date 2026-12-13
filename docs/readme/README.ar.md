@@ -24,7 +24,7 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 ## التنزيل واللعب
 
 1. ثبّت Red Alert 2: Yuri's Revenge من Steam أو تطبيق EA.
-2. نزّل VERA20K لنظامك من [صفحة الإصدارات](https://github.com/YuriPlanet/vera20k/releases).
+2. نزّل VERA20K لنظامك من [صفحة الإصدارات](https://github.com/YuriPlanet/vera20k/releases/latest).
 3. افتح الملف الذي نزّلته واتبع تعليمات التثبيت.
 
 **على جهاز Mac**، انسخ مجلد لعبة Yuri’s Revenge بالكامل من جهاز Windows المثبّتة عليه اللعبة.

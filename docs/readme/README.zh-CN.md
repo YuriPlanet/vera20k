@@ -22,7 +22,7 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 ## 下载与游玩
 
 1. 从 Steam 或 EA app 安装《红色警戒2：尤里的复仇》。
-2. 从[发布页面](https://github.com/YuriPlanet/vera20k/releases)下载适合你系统的 VERA20K。
+2. 从[发布页面](https://github.com/YuriPlanet/vera20k/releases/latest)下载适合你系统的 VERA20K。
 3. 打开下载的文件，按提示安装。
 
 **在 Mac 上**，先把 Windows 上安装的《尤里的复仇》整个游戏文件夹复制到 Mac。
