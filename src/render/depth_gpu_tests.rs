@@ -574,6 +574,33 @@ fn building_depth_mask_trims_the_extent_without_moving_the_draw_point() {
 }
 
 #[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_clipped_roof_uses_the_shorter_depth_seed_and_original_mask_address() {
+    let gpu = Gpu::new();
+    let mut body = Layer::solid(Shader::SpriteWrite, BLUE, -1.0);
+    body.instance.z_gradient = super::native_z::pack_building_z_gradient(true, true);
+    body.instance.zshape_origin = [2.0, 1.0];
+    body.z_bytes.fill(128);
+    body.z_bytes[0] = 129;
+    body.z_bytes[SIDE as usize - 1] = 129;
+    // The overlap is seven rows high. At adjustment -1 the seed is
+    // DEFAULT_Z - 7. Only a positive depth byte beats terrain at that depth.
+    let pixels = gpu.render(&[Layer::solid(Shader::Terrain, RED, -7.0), body]);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            // Column one on row two reads the last byte of the first
+            // mask row. Pixels before the start of the mask stay neutral.
+            let closer = matches!((x, y), (2, 1) | (1, 2));
+            assert_eq!(
+                pixels[(y * SIDE + x) as usize],
+                if closer { BLUE } else { RED },
+                "depth at ({x},{y})"
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a wgpu adapter; run explicitly"]
 fn shaped_sprites_use_original_gradient_seed() {
     let native = crate::test_fixture::json("tools/spatial_oracle/ore_shape_clip.json");
