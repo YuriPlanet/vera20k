@@ -515,9 +515,10 @@ impl Simulation {
                 registry,
                 frame_effects,
             );
-            // VERA improvement: a VERA AI computer's no-ore latch clears once
-            // ore lies in reach again (`miner::no_ore_rescan`).
-            self.rescan_vera_ai_no_ore(rules, registry, owner, index);
+            // VERA improvement: the no-ore latch of a VERA AI computer, and
+            // under Fix Original Gameplay Bugs of an Original AI one, clears
+            // once ore lies in reach again (`miner::no_ore_rescan`).
+            self.rescan_no_ore(rules, registry, owner, index);
             crate::sim::ai_base_building::update_production_choices(
                 self.playfield_bounds(),
                 self.playfield_size_height(),

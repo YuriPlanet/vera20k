@@ -30,6 +30,10 @@ Brutal always uses the original AI. The **Original AI** option applies that
 controller to the other choices in offline skirmish as well. A VERA AI seat
 then plays Original AI at Hard difficulty.
 
+[Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes) also fixes bugs
+in the original AI's code for every computer, Original AI included, without
+changing its decisions.
+
 Campaign missions, human houses and map-defined houses keep the original
 game's rules. Mods that provide their own `rulesmd.ini` use the original AI
 unless they opt in with `[General] VeraAI=yes`. A mod that only supplies maps
@@ -162,7 +166,9 @@ only around itself, so one parked far from that ore stops again and the
 computer stops building harvesters until its next look. It does not destroy
 walls or expand to other islands to reach ore: ore behind a wall or across
 water counts once a way leads to it. Original AI keeps the original game's
-behavior.
+behavior, unless [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
+is on: then every computer, Brutal and the Original AI box's included, ignores
+the factory miss and looks for ore again in the same way.
 
 ## How VERA AI plays
 
@@ -657,9 +663,10 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
   (`techno_ai/mission_handlers.rs`), the VERA AI commander's virtual ore purifier
   (`effective_purifier_count` in `miner/miner_system.rs`), the war factory
-  harvester's no-ore miss (`vera_ai_ignores_factory_miss` in
+  harvester's no-ore miss (`ignores_factory_miss` in
   `miner/miner_system.rs`) and the no-ore rescan (`miner/no_ore_rescan.rs`, run
-  from the house update in `world/house_defeat.rs`).
+  from the house update in `world/house_defeat.rs`); `takes_no_ore_fixes` there
+  also gives both to Original AI under Fix Original Gameplay Bugs.
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
   box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
   composed into the scenario's rules root.

@@ -1252,8 +1252,9 @@ impl HouseState {
         self.harvester_no_ore = true;
     }
 
-    /// VERA improvement: a VERA AI computer's rescan found ore in reach again
-    /// (`miner::no_ore_rescan`). The original game never clears the latch.
+    /// VERA improvement: the rescan of a computer that takes the no-ore
+    /// fixes found ore in reach again (`miner::no_ore_rescan`). The original
+    /// game never clears the latch.
     pub(crate) fn clear_harvester_no_ore(&mut self) {
         self.harvester_no_ore = false;
     }
