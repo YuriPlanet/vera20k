@@ -281,6 +281,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/sidebar_projection.rs", Layer::Presentation),
     ("app/spawn_probe.rs", Layer::Entry),
     ("app/spawn_room.rs", Layer::Services),
+    ("app/start_probe.rs", Layer::Entry),
     ("app/state.rs", Layer::Entry),
     ("app/tactical_capture_layer/", Layer::Capture),
     ("app/telemetry_capture.rs", Layer::Entry),
