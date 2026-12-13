@@ -62,6 +62,26 @@ def external_packages(root: Path) -> set[str]:
     return {package['name'] for package in packages if 'source' in package} - local
 
 
+def guards_only(directory: Path) -> bool:
+    """Building the dependency-free scanner first does not warm an engine cache."""
+    if directory.name != 'debug':
+        return False
+    try:
+        with os.scandir(directory / '.fingerprint') as units:
+            found = False
+            for entry in units:
+                if not re.fullmatch('vera20k-arch-guards-[0-9a-f]{16}', entry.name):
+                    return False
+                found = True
+            return found
+    except OSError:
+        return False
+
+
+def warm_profile(directory: Path) -> bool:
+    return (directory / '.fingerprint').is_dir() and not guards_only(directory)
+
+
 def seed_source(root: Path, store: Path, target: Path, profile: str) -> Path | None:
     """The registered cache of another live checkout with this profile.
 
@@ -86,7 +106,7 @@ def seed_source(root: Path, store: Path, target: Path, profile: str) -> Path | N
                 or type(used) not in (int, float)
                 or cache.name != hashlib.sha256(os.fsencode(checkout)).hexdigest()[:16]
                 or not Path(checkout, '.git').exists()
-                or not (cache / profile / '.fingerprint').is_dir()):
+                or not warm_profile(cache / profile)):
             continue
         try:
             _plain(cache / profile)
@@ -161,7 +181,15 @@ def _retained_units(destination: Path) -> set[str] | None:
         return None
     _plain(destination)
     retained = set()
+    # A previous standalone guard test leaves Cargo's bookkeeping plus the
+    # guard binaries. Preserve all those hashes and only add external units.
+    guards = guards_only(destination)
     for folder in destination.iterdir():
+        if guards and not folder.is_symlink():
+            if folder.name in {'.fingerprint', 'incremental', 'examples'} and folder.is_dir():
+                continue
+            if folder.name in {'.cargo-lock', '.cargo-build-lock', '.cargo-artifact-lock'} and folder.is_file():
+                continue
         if folder.name not in ('deps', 'build') or folder.is_symlink() or not folder.is_dir():
             return None
         _plain(folder)

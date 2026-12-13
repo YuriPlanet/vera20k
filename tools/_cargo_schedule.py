@@ -22,6 +22,30 @@ from tools._cargo_queue import turn
 # Extra space for one incremental writer. A first build needs the full
 # retention headroom to accommodate new dependencies and code generation.
 WARM_HEADROOM = 2 * GIB
+# The std-only guard test executable is about 7 MiB on the M4. When it
+# has a drive to itself, reserve extra space for its incremental objects.
+GUARD_HEADROOM = GIB // 4
+
+
+def guard_test(options: list[str]) -> bool:
+    """Only the native source scanner. Don't grant other tests a cold slot."""
+    if options[0] != 'test' or '--lib' not in options:
+        return False
+    package = False
+    args = iter(options[1:])
+    for arg in args:
+        if arg in ('--lib', '--locked', '--offline', '--frozen', '--no-fail-fast',
+                   '--message-format=json-render-diagnostics'):
+            continue
+        if package:
+            return False
+        if arg in ('--package', '-p'):
+            package = next(args, '') == 'vera20k-arch-guards'
+        else:
+            package = arg in ('--package=vera20k-arch-guards', '-pvera20k-arch-guards')
+        if not package:
+            return False
+    return package
 
 
 def small_build(options: list[str], focused: bool) -> bool:
@@ -71,6 +95,7 @@ class Compilation:
     gate: BinaryIO | None = None
     other_slot: Path | None = None
     jobs: int | None = None  # Only the joining command gets a worker limit.
+    peer_volume: Path | None = None  # Final retention checks both roots for an isolated guard build.
 
     @property
     def joining(self) -> bool:
@@ -95,8 +120,9 @@ class Compilation:
 
 
 def _admit(held: ExitStack, store: Path, target: Path, policy: CachePolicy, deadline: float,
-           profile: str, small: bool, *, join_only: bool) -> Compilation | None:
+           profile: str, small: bool, *, join_only: bool, guards: bool) -> Compilation | None:
     from tools._cargo_cache import _json, _write
+    from tools._cargo_seed import warm_profile
     from tools.cargo_run import build_processes, file_lock
 
     held.enter_context(file_lock(store / 'cargo.lock', deadline, shared=True))
@@ -115,44 +141,58 @@ def _admit(held: ExitStack, store: Path, target: Path, policy: CachePolicy, dead
     elif occupied:
         slot, other = secondary, primary
 
-    warm = (target / profile / '.fingerprint').is_dir()
+    warm = warm_profile(target / profile)
     if profile == 'fast':
         warm = warm and (target / profile / 'vera20k').is_file()
     jobs = None
+    peer_volume = None
     if occupied:
-        # Seeding reads another cache. A joining build must already have its own.
+        # A guard run has no third-party dependencies to seed.
         # Either job may finish last and run retention on behalf of both.
-        if not warm:
+        if not warm and not guards:
             return None
         peer = _json(other.with_suffix('.json'))
-        if peer['cache'] != str(target.parent) or peer['policy'] != asdict(policy):
+        if peer['policy'] != asdict(policy):
             return None
         if not small and not (profile == 'fast' and peer.get('small')):
             return None
         margin = policy.free_headroom_bytes
         if peer.get('warm'):
             margin = min(margin, WARM_HEADROOM)
-        if shutil.disk_usage(target).free < policy.min_free_bytes + margin:
+        # A dependency-free scanner can use a spare worker on a different
+        # drive. It never reads the peer's cache or seeds dependencies.
+        if peer['cache'] != str(target.parent):
+            if not guards or slot != secondary:
+                return None
+            peer_volume = Path(peer['cache'])
+            if (not peer_volume.is_absolute() or not peer_volume.is_dir()
+                    or not target.parent.is_dir() or peer_volume.stat().st_dev == target.parent.stat().st_dev):
+                return None
+            margin = min(margin, GUARD_HEADROOM)
+        # A new checkout doesn't have a target directory until registration.
+        if shutil.disk_usage(target if warm else target.parent).free < policy.min_free_bytes + margin:
             return None
         if build_processes(peer['pid']):
             return None
-        jobs = max(1, min(2 if small else 4, (os.cpu_count() or 2) // 2))
+        jobs = 1 if guards else max(1, min(2 if small else 4, (os.cpu_count() or 2) // 2))
     elif join_only or build_processes():
         return None
 
     held.enter_context(file_lock(slot, deadline))
     _write(slot.with_suffix('.json'), {'pid': os.getpid(), 'cache': str(target.parent),
                                        'policy': asdict(policy), 'small': small, 'warm': warm})
-    if slot == secondary:
+    # Don't refill a vacated primary slot while the guard owns both
+    # volume checks. Its pending retention work cannot pass to a new peer.
+    if slot == secondary and peer_volume is None:
         held.enter_context(file_lock(store / 'secondary-owner.lock', deadline))
     if jobs:
         print(f'Sharing the build lock with another checkout (--jobs {jobs}).', file=sys.stderr, flush=True)
-    return Compilation(gate, other, jobs)
+    return Compilation(gate, other, jobs, peer_volume)
 
 
 @contextmanager
 def admission(store: Path, target: Path, policy: CachePolicy, deadline: float, options: list[str],
-              *, profile: str | None, labelled: bool, focused: bool):
+              *, profile: str | None, labelled: bool, focused: bool, guards: bool = False):
     from tools.cargo_run import build_lock
 
     native = (os.name == 'posix' and not labelled and os.environ.get('VERA20K_SERIAL_CARGO') != '1'
@@ -165,12 +205,14 @@ def admission(store: Path, target: Path, policy: CachePolicy, deadline: float, o
             yield Compilation()
         return
 
-    small = small_build(options, focused)
+    guards = guards and profile == 'debug' and guard_test(options)
+    small = guards or small_build(options, focused)
     with ExitStack() as held:
         def reserve(join_only: bool) -> Compilation | None:
             if join_only and not (small or profile == 'fast'):
                 return None
-            session = _admit(held, store, target, policy, deadline, profile, small, join_only=join_only)
+            session = _admit(held, store, target, policy, deadline, profile, small,
+                             join_only=join_only, guards=guards)
             if session is None:
                 # Never hold the registry or repository while waiting.
                 held.close()
