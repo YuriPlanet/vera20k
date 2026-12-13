@@ -1260,9 +1260,10 @@ fn chrono_walk_next(
 /// owner's own cell, read now (`0x00718473`), with the bridge test on, the
 /// target cell's bridge bit), keeping its offset from the cell's
 /// coordinate, and answers false. Otherwise one raw PUT at the Marked
-/// coordinate, read now (`0x0071872C`), and true. (The cell `+0x44` table
-/// test at `0x007184CE` cannot block: its other operand is a function
-/// address, always nonzero.)
+/// coordinate, read now (`0x0071872C`), and true; under
+/// [`RuleSet::chrono_walk_skips_dead_owner_mark`] not for an owner that is
+/// dead, in Limbo or sinking. (The cell `+0x44` table test at `0x007184CE`
+/// cannot block: its other operand is a function address, always nonzero.)
 fn chrono_walk_tail(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1306,6 +1307,24 @@ fn chrono_walk_tail(
             rules,
         );
         return false;
+    }
+    // Fix Original Gameplay Bugs (Phobos's
+    // TeleportLocomotionClass_MakeRoom_OccupationFix, hook 0x71872C): an
+    // owner the walk killed, or one in Limbo or sinking, leaves the put out.
+    // The original puts it anyway, and nothing ever takes it off again: an
+    // invisible obstacle where the dead owner was marked.
+    if rules.chrono_walk_skips_dead_owner_mark()
+        && !substrate
+            .entities
+            .get_with_hot(id)
+            .is_some_and(|(entity, hot)| {
+                hot.status().is_object_alive()
+                    && !hot.status().in_limbo()
+                    && hot.health().current() > 0
+                    && !entity.sinking.is_active()
+            })
+    {
+        return true;
     }
     Simulation::object_raw_receiver_at(
         &mut *substrate,

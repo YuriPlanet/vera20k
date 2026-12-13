@@ -983,20 +983,32 @@ impl Simulation {
                 // Event6 sends BREAK to every sparse contact (vt28065ACE0
                 // at4C75E0), before NULL destination4C75ED/target4C75F8.
                 // Unlike MEGAMISSION it never clears Foot pending-entry+500.
-                crate::sim::radio::broadcast_object_message(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
-                    *entity_id,
-                    crate::sim::radio::RadioMessage::Break,
-                    rules,
-                );
+                // Fix Original Gameplay Bugs: an aircraft on its pad keeps it,
+                // or another lands on top of it (Phobos 0x4C75DA). One still
+                // coming down loses it anyway to the Fly Stop below and lands
+                // as natively.
+                let keeps_pad = rules.stop_keeps_aircraft_pad()
+                    && self
+                        .substrate
+                        .entities
+                        .get_with_hot(*entity_id)
+                        .is_some_and(|(entity, hot)| aircraft_holds_its_pad(entity, hot.mission()));
+                if !keeps_pad {
+                    crate::sim::radio::broadcast_object_message(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.houses,
+                        &self.ares_tunnels,
+                        &self.terrain_objects,
+                        self.map.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        &mut self.lifecycle_test_events,
+                        *entity_id,
+                        crate::sim::radio::RadioMessage::Break,
+                        rules,
+                    );
+                }
                 // `0x004C75ED`: the class setter's null destination, which
                 // reaches the active locomotor's Stop_Moving (a Teleport's
                 // drops only an armed warp, a moving Jumpjet's re-targets the
@@ -3248,3 +3260,25 @@ mod battle_opening_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 mod tests;
+
+/// Phobos's Stop exception (`EventClass_RespondToEvent_Stop`, hook
+/// `0x4C75DA`): an aircraft on Sleep, Guard or Enter whose dock (`+0x6CC`)
+/// is its first radio contact. Phobos's Airstrike and IsALoaner tests are
+/// left out, as those planes never get a dock; leaving out a spawner's
+/// aircraft is VERA's own choice.
+fn aircraft_holds_its_pad(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) -> bool {
+    use crate::sim::mission::MissionType;
+    entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && entity.seldom.spawn_owner_id.owner().is_none()
+        && matches!(
+            mission.current().known(),
+            Some(MissionType::Sleep | MissionType::Guard | MissionType::Enter)
+        )
+        && entity
+            .ammo()
+            .and_then(|ammo| ammo.dock())
+            .is_some_and(|dock| entity.seldom.radio_contacts.slot(0) == Some(dock))
+}

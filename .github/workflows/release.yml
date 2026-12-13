@@ -697,8 +697,11 @@ jobs:
           app="$mount/VERA20K.app"
           plist="$app/Contents/Info.plist"
           test -L "$mount/Applications"
-          # The window's arrow and layout (dmg_settings.py).
+          # The window's Retina background, volume icon and layout (dmg_settings.py).
           test -f "$mount/.background.tiff"
+          test -f "$mount/.VolumeIcon.icns"
+          # dmgbuild ignores SetFile's exit status; verify kHasCustomIcon (bit 0x04 in FinderInfo byte 8).
+          xattr -px com.apple.FinderInfo "$mount" | python3 -c 'import sys; info = bytes.fromhex(sys.stdin.read()); assert len(info) >= 16 and (info[8] & 0x04), "volume lacks custom icon flag"'
           test -f "$mount/.DS_Store"
           map=Arctic_Circle_16_Ice_Passages.map
           cmp "data/Maps/$map" "$app/Contents/Resources/Maps/$map"
