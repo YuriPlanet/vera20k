@@ -96,9 +96,17 @@ pub struct GeneralRules {
     /// `[AudioVisual] PoseDir=`, Rules `+0x44`: the constructor's 0
     /// (`0x006656B9`), then ReadInteger (`0x00669268`) stored raw, without
     /// DeployDir's shift. An aircraft with no radio contact and no passengers
-    /// lands facing it (`AircraftClass::Landing_Direction @ 0x0041B760`,
-    /// which Fly shifts left by 13).
+    /// lands facing it (`AircraftClass::Landing_Direction @ 0x0041B760`;
+    /// VERA shifts the raw value left by 13 inside `landing_direction`).
     pub pose_dir: i32,
+    /// Phobos `[AudioVisual] PoseDir.Production=`: a nullable 256ths-of-a-circle
+    /// override for the direction a produced aircraft takes. `None` follows
+    /// [`Self::pose_dir`], as Phobos' `PoseDir_Production.Get(poseDir)` does.
+    pub pose_dir_production_override: Option<i32>,
+    /// Phobos `[AudioVisual] PoseDir.Field=`: a nullable 256ths-of-a-circle
+    /// override for the default direction of a field landing. `None` follows
+    /// `PoseDir * 32`, preserving stock's eight-way `PoseDir=`.
+    pub pose_dir_field_override: Option<i32>,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -2332,6 +2340,8 @@ impl Default for GeneralRules {
             crater_level: 4,
             detail: DetailRules::default(),
             pose_dir: 0,
+            pose_dir_production_override: None,
+            pose_dir_field_override: None,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -3198,6 +3208,13 @@ impl GeneralRules {
         let savour_delay_minutes =
             audio_visual.read_double("SavourDelay", defaults.savour_delay_minutes);
         let pose_dir = audio_visual.read_int("PoseDir", defaults.pose_dir);
+        // Phobos' `PoseDir_Production`/`PoseDir_Field` are nullable RulesExt
+        // integers read after stock PoseDir; an absent key leaves the stock
+        // derivation to the accessors on `RuleSet`.
+        let pose_dir_production_override =
+            phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Production", None));
+        let pose_dir_field_override =
+            phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Field", None));
         let deploy_dir = audio_visual
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
@@ -3353,6 +3370,8 @@ impl GeneralRules {
                 message_delay_minutes,
                 savour_delay_minutes,
                 pose_dir,
+                pose_dir_production_override,
+                pose_dir_field_override,
                 deploy_dir,
                 iq_production,
                 iq_harvester,
@@ -3436,6 +3455,8 @@ impl GeneralRules {
         Self {
             ice,
             pose_dir,
+            pose_dir_production_override,
+            pose_dir_field_override,
             deploy_dir,
             max_waypoint_path_length: general
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),

@@ -55,8 +55,9 @@
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
-//! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
-//! switch (`[General] DisableOveroptimizationInTargeting`), the repair step
+//! `StartFacing`/`StartFacing.Random`), the aircraft pose direction split
+//! (`[AudioVisual] PoseDir.Production`/`PoseDir.Field`), the target-selection
+//! over-optimisation switch (`[General] DisableOveroptimizationInTargeting`), the repair step
 //! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
 //! moving check (`[General] ReadyToNextMission.MovingCheck`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's

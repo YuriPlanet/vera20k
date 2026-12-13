@@ -3,6 +3,30 @@
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
   "generated": "2026-12-13",
   "files": {
+    "en/phobos-pose-dir-split.md": {
+      "status": "ok",
+      "note": "AI review: Phobos PoseDir.Production/PoseDir.Field wired into the existing GetLandingDir branches and production exits, incl. ExtendedAircraftMissions, HoverPad PadAircraft spawn, rules digest and VERA owners; custom landing-directions owns LandingDir/docking",
+      "hash": "63AB5A14F0B6D7FE1860B17634BFF25610441A60BBCE871F508C2CC7D767D920",
+      "updated": "2026-12-13T05:22:16Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-pose-dir-split.md": {
+      "status": "ok",
+      "note": "AI review: Phobos PoseDir.Production/PoseDir.Field wired into the existing GetLandingDir branches and production exits, incl. ExtendedAircraftMissions, HoverPad PadAircraft spawn, rules digest and VERA owners; custom landing-directions owns LandingDir/docking",
+      "hash": "58C73514A9824C07C1495D478358401CC562F277503C1584DA1BA967467AC3ED",
+      "updated": "2026-12-13T05:22:16Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-pose-dir-split.md": {
+      "status": "ok",
+      "note": "AI review: Phobos PoseDir.Production/PoseDir.Field wired into the existing GetLandingDir branches and production exits, incl. ExtendedAircraftMissions, HoverPad PadAircraft spawn, rules digest and VERA owners; custom landing-directions owns LandingDir/docking",
+      "hash": "90901069E0402E30AE2E7988B14295B93D37635EDA9C0714AC2C985BC7590385",
+      "updated": "2026-12-13T05:22:16Z",
+      "ai": true,
+      "human": false
+    },
     "en/phobos-firing-force-scatter.md": {
       "status": "ok",
       "note": "AI review: Phobos AircraftTypeExt::FiringForceScatter, the [General] default yes, the six Mission_Attack Scatter hooks, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",

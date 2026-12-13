@@ -1866,6 +1866,35 @@ impl RuleSet {
         Some(resolved.id.as_str())
     }
 
+    /// The 256ths-of-a-circle direction a produced aircraft takes. Phobos'
+    /// `PoseDir.Production` overrides stock `PoseDir` while Phobos plays;
+    /// `[General] Phobos=no` keeps the stock byte. Phobos' `GetLandingDir`
+    /// truncates the value to a byte (`& 0xFF`), which the cast does.
+    pub fn pose_dir_production(&self) -> u8 {
+        if self.phobos() {
+            self.general
+                .pose_dir_production_override
+                .unwrap_or(self.general.pose_dir) as u8
+        } else {
+            self.general.pose_dir as u8
+        }
+    }
+
+    /// The 256ths-of-a-circle default direction of a field landing. Phobos'
+    /// `PoseDir.Field` overrides `PoseDir * 32` while Phobos plays; a stock
+    /// game keeps the eight-way `PoseDir` conversion, whose low byte and
+    /// `<< 8` are the same 16-bit facing as stock's `Landing_Direction() << 13`.
+    pub fn pose_dir_field(&self) -> u8 {
+        let pose_dir = if self.phobos() {
+            self.general
+                .pose_dir_field_override
+                .unwrap_or_else(|| self.general.pose_dir.wrapping_mul(32))
+        } else {
+            self.general.pose_dir.wrapping_mul(32)
+        };
+        pose_dir as u8
+    }
+
     /// Whether a harvester type may dock at a specific structure according to Dock=.
     pub fn harvester_can_dock_at(&self, harvester_id: &str, structure_id: &str) -> bool {
         let Some(harvester) = self.object(harvester_id) else {
