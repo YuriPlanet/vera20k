@@ -898,7 +898,7 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeImportFinished(
         import_status::note(ImportEvent::Cancelled);
     } else if let Some(path) = text.strip_prefix("ok:") {
         log::info!("asset import: copied into {path}; VERA.INI written");
-        import_status::note(ImportEvent::Done(path.to_owned()));
+        import_status::note(ImportEvent::Done);
     } else {
         let reason = text.strip_prefix("failed:").unwrap_or(&text).to_owned();
         log::error!("asset import: {reason}");

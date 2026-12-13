@@ -76,8 +76,6 @@ pub enum Action {
     Choose(Pick),
     /// Leave the import dialog.
     CancelImport,
-    /// Dismiss the finished import dialog.
-    CloseImport,
     /// Show the own game folder the startup-failure card asks the player to
     /// copy the game into (`StartupFiles::copy_game_to`).
     OpenGameFolder,
@@ -90,7 +88,7 @@ impl Action {
     pub fn cancels(self) -> bool {
         matches!(
             self,
-            Self::Resume | Self::Quit | Self::BackToMenu | Self::CancelImport | Self::CloseImport
+            Self::Resume | Self::Quit | Self::BackToMenu | Self::CancelImport
         )
     }
 }
