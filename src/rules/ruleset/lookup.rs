@@ -1591,6 +1591,21 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a Jumpjet in flight that moves into a playfield cell sets its
+    /// `TechnoClass+0x3D5` playfield membership, as Fly's latch does for an
+    /// aircraft (`0x004CD5F0`): under [`Self::fixes_original_bugs`] only;
+    /// neither extension fixes it. Natively a Jumpjet that is not
+    /// BalloonHover (FootAI admits those, `0x004DA670`) runs
+    /// `TechnoClass::Per_Cell_Process` (`0x006F5139`) only at touchdown, so
+    /// one that unlimboed outside the playfield (`0x006F6CFE`), such as a
+    /// Night Hawk reinforcement at the map's edge, keeps 0 until it first
+    /// lands, and Evaluate_Candidate refuses it (`0x006F7DF1`): no defense
+    /// targets it.
+    #[inline]
+    pub fn jumpjet_flight_enters_playfield(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a `Crashable=` transport destroyed on the ground lets its
     /// passengers out like any other transport, as NPatch's fix (NPExt
     /// changelog item 29, issue #2958): under NPatch's fixes or
