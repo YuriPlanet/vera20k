@@ -55,6 +55,8 @@ pub enum LanTarget {
     OnlineWatch,
     LiveHost,
     LiveGuest,
+    LiveCampaignHost,
+    LiveCampaignGuest,
     LiveTimeoutHost,
     LiveQuitHost,
     /// The timeout and quit hosts' guest: plays the shared 300-frame prefix,
@@ -190,6 +192,8 @@ pub(crate) const LAN_CHECKPOINTS: &[(&str, LanTarget)] = &[
     ("online-live-watch", LanTarget::OnlineWatch),
     ("lan-live-host", LanTarget::LiveHost),
     ("lan-live-guest", LanTarget::LiveGuest),
+    ("lan-live-campaign-host", LanTarget::LiveCampaignHost),
+    ("lan-live-campaign-guest", LanTarget::LiveCampaignGuest),
     ("lan-live-timeout-host", LanTarget::LiveTimeoutHost),
     ("lan-live-quit-host", LanTarget::LiveQuitHost),
     ("lan-live-failure-guest", LanTarget::LiveFailureGuest),
@@ -314,6 +318,8 @@ impl LanTarget {
                 | Self::OnlineWatch
                 | Self::LiveHost
                 | Self::LiveGuest
+                | Self::LiveCampaignHost
+                | Self::LiveCampaignGuest
                 | Self::LiveTimeoutHost
                 | Self::LiveQuitHost
                 | Self::LiveFailureGuest
@@ -537,7 +543,13 @@ impl LanCapture {
             // Only the extended diagnostic opening gets more wall time;
             // network and production deadlines remain their ordinary owners.
             return Duration::from_secs(
-                if matches!(self.target, LanTarget::BattleHost | LanTarget::BattleGuest) {
+                if matches!(
+                    self.target,
+                    LanTarget::BattleHost
+                        | LanTarget::BattleGuest
+                        | LanTarget::LiveCampaignHost
+                        | LanTarget::LiveCampaignGuest
+                ) {
                     300
                 } else {
                     180
