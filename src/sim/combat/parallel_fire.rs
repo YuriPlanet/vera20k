@@ -15,6 +15,9 @@
 //! Aircraft, and any task that stamps the shared cell Dummy defer to the
 //! serial `visit_live_object(PostMovement)` corridor.
 
+mod changes;
+pub(crate) use changes::Deferred;
+
 use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
@@ -247,29 +250,6 @@ impl FireAnswers {
     /// How many decisions were offered and how many taken so far.
     pub(crate) fn counts(&self) -> (u64, u64) {
         self.counts
-    }
-
-    /// Count the infantrymen of one pass's `plans` planned side by side
-    /// whose loop was finished, those whose failed-path byte was set, and
-    /// the `CanDisguise=` Units.
-    pub(crate) fn note_finished_loops_iter(
-        &mut self,
-        plans: impl IntoIterator<Item = PostTurnPlan>,
-    ) {
-        for plan in plans {
-            match plan {
-                PostTurnPlan::PureInfantry {
-                    loop_over, blocked, ..
-                } => {
-                    self.finished_loops += u64::from(loop_over);
-                    self.blocked_men += u64::from(blocked);
-                }
-                PostTurnPlan::PureUnit { disguiser, .. } => {
-                    self.disguisers += u64::from(disguiser);
-                }
-                PostTurnPlan::Deferred | PostTurnPlan::DeferredFire(_) => {}
-            }
-        }
     }
 
     /// How many infantrymen whose action's loop was over the passes planned
@@ -541,79 +521,90 @@ pub(crate) fn compute_post_move_and_turn_batch(
     candidates: &[MoveCandidate],
     admitted: &[bool],
     ended: &[bool],
-) -> Vec<(PostMovePlan, PostTurnPlan)> {
+) -> changes::Batch {
+    changes::Batch::build(
+        view.entities,
+        candidates,
+        view.dummy,
+        post_planner(view, candidates, admitted, ended),
+    )
+}
+
+fn post_planner<'a>(
+    view: &'a PostTurnView<'_>,
+    candidates: &'a [MoveCandidate],
+    admitted: &'a [bool],
+    ended: &'a [bool],
+) -> impl Fn(&mut crate::map::resolved_terrain::DetachedRun, usize) -> (PostMovePlan, PostTurnPlan)
++ Sync
++ 'a {
     let switches = current_plan_switches();
     let speed_rules = SpeedRules::new(view.rules, view.interner, view.houses);
     let air_enabled = view.rules.ares();
     let binary_frame = view.session.binary_frame();
-    crate::sim::parallel::map_indices_with_worker_init(
-        candidates.len(),
-        || view.dummy.detach(),
-        |detached, idx| {
-            if let Some(ahead) = candidates.get(idx + 4) {
-                view.entities.warm_at_slot(ahead.slot);
-            }
-            let candidate = candidates[idx];
-            let dead_post_move = PostMovePlan {
-                slot: None,
-                body_frame_due: false,
-                move_sound: MoveSoundPlan::NoOp,
-            };
-            if ended[idx] {
-                return (dead_post_move, PostTurnPlan::Deferred);
-            }
-            let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id)
-            else {
-                return (dead_post_move, PostTurnPlan::Deferred);
-            };
-            let status = view.entities.combat_columns().status(slot);
-            if !status.is_active() {
-                return (dead_post_move, PostTurnPlan::Deferred);
-            }
-            let (post_move, quiet_after_post_move, move_sound_active_after) =
-                evaluate_post_move_resolved(
-                    view.entities,
-                    view.interner,
-                    view.resolved_terrain,
-                    detached,
-                    binary_frame,
-                    view.rules,
-                    speed_rules,
-                    air_enabled,
-                    candidate,
+    move |detached, idx| {
+        if let Some(ahead) = candidates.get(idx + 4) {
+            view.entities.warm_at_slot(ahead.slot);
+        }
+        let candidate = candidates[idx];
+        let dead_post_move = PostMovePlan {
+            slot: None,
+            body_frame_due: false,
+            move_sound: MoveSoundPlan::NoOp,
+        };
+        if ended[idx] {
+            return (dead_post_move, PostTurnPlan::Deferred);
+        }
+        let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id) else {
+            return (dead_post_move, PostTurnPlan::Deferred);
+        };
+        let status = view.entities.combat_columns().status(slot);
+        if !status.is_active() {
+            return (dead_post_move, PostTurnPlan::Deferred);
+        }
+        let (post_move, quiet_after_post_move, move_sound_active_after) =
+            evaluate_post_move_resolved(
+                view.entities,
+                view.interner,
+                view.resolved_terrain,
+                detached,
+                binary_frame,
+                view.rules,
+                speed_rules,
+                air_enabled,
+                candidate,
+                slot,
+                entity,
+                admitted[idx],
+            );
+        let post_turn = if cfg!(feature = "debug-tools") {
+            PostTurnPlan::Deferred
+        } else {
+            let (plan, stamped, touched) = detached.scope_touches(|| {
+                compute_post_turn_one_resolved(
+                    view,
+                    candidate.id,
                     slot,
                     entity,
-                    admitted[idx],
-                );
-            let post_turn = if cfg!(feature = "debug-tools") {
-                PostTurnPlan::Deferred
-            } else {
-                let (plan, stamped, touched) = detached.scope_touches(|| {
-                    compute_post_turn_one_resolved(
-                        view,
-                        candidate.id,
-                        slot,
-                        entity,
-                        quiet_after_post_move,
-                        move_sound_active_after,
-                        speed_rules,
-                        switches,
-                    )
-                });
-                match plan {
-                    _ if stamped => PostTurnPlan::Deferred,
-                    PostTurnPlan::DeferredFire(_) if touched => PostTurnPlan::Deferred,
-                    PostTurnPlan::DeferredFire(answer)
-                        if !answer_reads_only_stamped(view, entity, status.on_bridge(), &answer) =>
-                    {
-                        PostTurnPlan::Deferred
-                    }
-                    plan => plan,
+                    quiet_after_post_move,
+                    move_sound_active_after,
+                    speed_rules,
+                    switches,
+                )
+            });
+            match plan {
+                _ if stamped => PostTurnPlan::Deferred,
+                PostTurnPlan::DeferredFire(_) if touched => PostTurnPlan::Deferred,
+                PostTurnPlan::DeferredFire(answer)
+                    if !answer_reads_only_stamped(view, entity, status.on_bridge(), &answer) =>
+                {
+                    PostTurnPlan::Deferred
                 }
-            };
-            (post_move, post_turn)
-        },
-    )
+                plan => plan,
+            }
+        };
+        (post_move, post_turn)
+    }
 }
 
 /// Evaluate all Phase 3 candidates in parallel inside `SharedCellDummy::`
@@ -672,6 +663,7 @@ pub(crate) fn compute_post_turn_batch(
 /// (plus optional pure Foot ids whose looping sound position must update
 /// when a sound boundary is active, and the pure Gattlings' tails for the
 /// caller to run, in the same order).
+#[cfg(all(test, tests_sim_combat_d_z))]
 #[allow(clippy::type_complexity)]
 pub(crate) fn apply_pure_post_turn_batch(
     entities: &mut EntityStore,
@@ -2031,7 +2023,7 @@ mod tests {
     use crate::sim::movement::FacingClass;
     use crate::sim::world::Simulation;
 
-    fn combat_rules() -> RuleSet {
+    pub(super) fn combat_rules() -> RuleSet {
         combat_rules_with("")
     }
 
@@ -3722,7 +3714,9 @@ mod tests {
         let planning = PlanningState::default();
         let fused_active = {
             let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, true);
-            compute_post_move_and_turn_batch(&view, &candidates, &[true, true], &[false, true])
+            let plan = post_planner(&view, &candidates, &[true, true], &[false, true]);
+            let mut work = dummy.detach();
+            [plan(&mut work, 0), plan(&mut work, 1)]
         };
         assert_eq!(fused_active.len(), 2);
         assert_eq!(
@@ -3744,7 +3738,9 @@ mod tests {
             crate::sim::world::MoveSoundState::from_raw_for_test(true, 0);
         let fused_release = {
             let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, true);
-            compute_post_move_and_turn_batch(&view, &candidates, &[true, true], &[false, true])
+            let plan = post_planner(&view, &candidates, &[true, true], &[false, true]);
+            let mut work = dummy.detach();
+            [plan(&mut work, 0), plan(&mut work, 1)]
         };
         assert_eq!(
             fused_release[0].0.move_sound,

@@ -13,7 +13,7 @@
 //! 2. [`apply_pure_movement_batch`]: deterministic direct-slot commit of pure
 //!    updates and deferred path-batch registrations, leaving only the deferred
 //!    movers for exclusive world commit in deterministic order.
-//! 3. [`evaluate_post_move_resolved`] & [`apply_post_move_batch`]: parallel
+//! 3. [`evaluate_post_move_resolved`]: parallel
 //!    evaluation of `foot_body_frame_due` and `MoveSound` transitions followed
 //!    by direct-slot SoA counter commits.
 //!
@@ -661,6 +661,7 @@ pub(crate) fn evaluate_post_move_resolved(
 /// Apply direct-slot `BodyFrameCounter` and pure `MoveSound` countdown updates
 /// in deterministic candidate order, returning `(index, before_counter)` pairs
 /// that need full `tick_move_sound_after_process` (RNG draw / sound emit).
+#[cfg(all(test, tests_sim_combat_d_z))]
 pub(crate) fn apply_post_move_batch(
     entities: &mut EntityStore,
     candidates: &[MoveCandidate],
