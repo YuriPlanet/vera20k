@@ -326,6 +326,59 @@ impl ProcessedRulesLayers {
         self.member_states(RulesTypeFamily::Terrain, |member| &member.body)
     }
 
+    /// Campaign houses can introduce a country after the last rules pass.
+    /// Retain the constructor defaults, even if a map section has the same
+    /// name. Its ID is spent immediately before the first referring house.
+    pub(crate) fn register_campaign_countries(
+        &mut self,
+        map: &IniFile,
+    ) -> std::collections::BTreeMap<String, crate::rules::ruleset::CountryIdx> {
+        let state = &mut self.native_type_construction_trace.registry_state;
+        let _ares = crate::rules::ares_switch::read_ares_way(state.reads_ares_way());
+        let mut constructors = std::collections::BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for (_, house, country) in super::scenario_house_rows(map) {
+            if !seen.insert(house.to_ascii_uppercase()) {
+                continue;
+            }
+            let family = RulesTypeFamily::Country;
+            let Some(name) = country else {
+                // A missing key requires a first country at this point in
+                // the roster. A later row cannot supply it retroactively.
+                if state.families.get(&family).is_none_or(Vec::is_empty) {
+                    break;
+                }
+                continue;
+            };
+            let members = state
+                .country_projection()
+                .map(|(id, body, ..)| (id, body.read_name("Name", 49)));
+            if super::house_type_player_at(name).is_some()
+                || super::house_type_index_of_name(name, members) != -1
+            {
+                continue;
+            }
+            if state.families.get(&family).map_or(0, Vec::len)
+                >= super::pass_processor::COUNTRY_LIMIT
+            {
+                break;
+            }
+            let mut events = Vec::new();
+            let index = find_or_construct_type(
+                &mut state.families,
+                &mut state.techno_type_order,
+                &mut events,
+                family,
+                name,
+            );
+            if !events.is_empty() {
+                let slot = u16::try_from(index).expect("country limit fits in u16");
+                constructors.insert(house.to_owned(), crate::rules::ruleset::CountryIdx(slot));
+            }
+        }
+        constructors
+    }
+
     /// TerrainReadMap71CAD2 calls FindOrAllocate71E2A0 immediately before
     /// this row's instance constructor. No Rules/ART pass is replayed here.
     pub fn find_or_allocate_map_terrain_type(

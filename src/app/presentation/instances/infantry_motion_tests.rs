@@ -185,7 +185,11 @@ fn walking_gi_and_climbing_rocketeer_move_the_body_and_shadow_on_the_committed_s
                 .mission_leaf
                 .set_infantry_doing_verified(doing)
                 .unwrap();
-            infantry.body_facing.snap(facing, 0);
+            rt.simulation
+                .entities_mut_for_test()
+                .body_facing_mut_for_test(id)
+                .unwrap()
+                .snap(facing, 0);
             rt.simulation
                 .entities_mut_for_test()
                 .set_native_stage_value_for_test(id, stage);
@@ -521,17 +525,17 @@ fn a_terror_drone_in_its_host_leaves_no_shape_and_starts_fresh_on_release() {
             assert_eq!(motion.painted_anchor(id), None);
             // The next ordinary parasite bite kills this host and releases the drone.
             rt.simulation
-                .entity_mut_for_test(victim)
+                .entities_mut_for_test()
+                .health_mut_for_test(victim)
                 .unwrap()
-                .health
                 .set_for_test(1);
             attached = true;
         } else if attached
             && rt
                 .simulation
                 .entities()
-                .get(id)
-                .is_some_and(|d| !d.in_limbo())
+                .status(id)
+                .is_some_and(|status| !status.in_limbo())
         {
             motion.begin_draw(rt.simulation.session().binary_frame(), Some(0.5), 1.0);
             let fresh = draw_parts(&rt, id, "DRON", Some(&motion)).unwrap().0;

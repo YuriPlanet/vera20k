@@ -113,10 +113,8 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         );
         let lifted = input["lifted"].as_bool().unwrap();
         sim.remove_entity_occupancy(falling);
-        let entity = sim.substrate.entities.get_mut(falling).unwrap();
-        entity
-            .health
-            .set_for_test(input["health"].as_i64().unwrap() as i32);
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(falling).unwrap();
+        health.set_for_test(input["health"].as_i64().unwrap() as i32);
         entity
             .position
             .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
@@ -150,20 +148,14 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(observer)
+                .health(observer)
                 .unwrap()
-                .health
                 .current(),
             2000 - ground_damage,
             "{name}"
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(falling)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            sim.substrate.entities.is_object_alive(falling),
             row["return_value"] == 0,
             "{name}"
         );
@@ -769,12 +761,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     });
     assert_eq!((xyz[0], xyz[1]), (START, START));
     let frame = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
-    entity.health.set_for_test(int(input, "health", 0) as i32);
-    entity
-        .crash
-        .set_crashing_for_test(int(input, "crashing", 1) != 0);
     let mut facing = FacingClass::new(
         int(input, "facing", 0x4000) as u16,
         int(input, "rot", 5) as i32,
@@ -782,7 +768,13 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     if let Some(turn_to) = input["turn_to"].as_i64() {
         facing.set(turn_to as u16, frame - int(input, "turn_age", 0) as u32);
     }
-    entity.body_facing = facing;
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing;
+    let (entity, health) = sim.substrate.entities.get_mut_with_health(1).unwrap();
+    entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
+    health.set_for_test(int(input, "health", 0) as i32);
+    entity
+        .crash
+        .set_crashing_for_test(int(input, "crashing", 1) != 0);
     let loco = entity.locomotor.as_mut().unwrap();
     loco.set_fly_target_height(int(input, "target_height", 1500) as i32);
     loco.fly_runtime_mut()
@@ -873,7 +865,7 @@ fn live_null_crash_books_one_loss_through_impact_and_retirement() {
         reached_impact,
         "the ordinary dead-Fly movement reaches ground"
     );
-    assert!(!sim.substrate.entities.get(1).unwrap().is_active());
+    assert!(!sim.substrate.entities.is_active(1));
     assert_eq!(
         sim.houses[&owner].stats().units_lost(),
         callbacks,
@@ -1104,12 +1096,7 @@ fn a_crash_saved_in_mid_fall_lands_like_the_original() {
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
 
-    let alive = |sim: &Simulation| {
-        sim.substrate
-            .entities
-            .get(1)
-            .is_some_and(|entity| entity.lifecycle.object_alive())
-    };
+    let alive = |sim: &Simulation| sim.substrate.entities.is_object_alive(1);
     let mut frames = 0;
     while alive(&sim) {
         frames += 1;

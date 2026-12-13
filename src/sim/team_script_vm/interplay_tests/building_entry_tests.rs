@@ -242,10 +242,10 @@ fn script_action_62_sends_the_members_a_reactor_takes() {
     assert_eq!(state.members().collect::<Vec<_>>(), [tank]);
     assert!(state.advance_pending());
     assert_eq!(sim.team_script_vm().team_for_member(infantry), None);
-    let entity = sim.entities().get(infantry).unwrap();
+    let (entity, entity_hot) = sim.entities().get_with_hot(infantry).unwrap();
     assert!(entity.seeking_building_entry());
     assert_eq!(
-        entity.mission.queued(),
+        entity_hot.mission().queued(),
         MissionId::from_known(MissionType::Enter)
     );
     assert!(!sim.entities().get(tank).unwrap().seeking_building_entry());
@@ -354,7 +354,7 @@ fn a_seeker_whose_reactor_dies_gives_up_and_can_be_recruited() {
     let foot = entity(&sim, infantry);
     assert!(foot.passenger_role().is_none());
     assert_ne!(
-        foot.mission.current(),
+        sim.entities().mission(infantry).unwrap().current(),
         MissionId::from_known(MissionType::Enter)
     );
     let team = seek_team(&mut sim, 62, Vec::new());
@@ -410,7 +410,7 @@ fn a_seeker_beaten_to_the_last_slot_gives_up() {
     let foot = entity(&sim, far);
     assert!(foot.passenger_role().is_none());
     assert_ne!(
-        foot.mission.current(),
+        sim.entities().mission(far).unwrap().current(),
         MissionId::from_known(MissionType::Enter)
     );
 }
@@ -498,10 +498,10 @@ fn an_occupier_turned_away_at_a_full_bunker_gives_up() {
         !entity(sim, infantry).seeking_building_entry()
     }));
     let foot = entity(&sim, infantry);
-    assert!(!foot.lifecycle.in_limbo());
+    assert!(!sim.entities().in_limbo(infantry));
     assert!(foot.passenger_role().is_none());
     assert_ne!(
-        foot.mission.current(),
+        sim.entities().mission(infantry).unwrap().current(),
         MissionId::from_known(MissionType::Capture)
     );
 }
@@ -534,7 +534,7 @@ fn script_action_61_sends_the_members_a_tank_bunker_takes() {
         Some(NavTargetRef::object(bunker))
     );
     assert_eq!(
-        foot.mission.current(),
+        sim.entities().mission(first).unwrap().current(),
         MissionId::from_known(MissionType::Enter)
     );
     assert_eq!(entity(&sim, second).bunker.link(), BunkerLink::None);

@@ -47,8 +47,12 @@ fn a_psychic_sensor_senses_an_enemy_target_or_destination_in_range() {
         )
     };
     let set = |sim: &mut Simulation, target: Option<TargetKind>, nav: Option<NavTargetRef>| {
-        let entity = sim.substrate.entities.get_mut(tank).unwrap();
-        entity.attack_target.set_for_test(target);
+        let (entity, attack_target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(tank)
+            .unwrap();
+        attack_target.set_for_test(target);
         entity.navigation.set_nav_com_for_test(nav);
     };
     let near = Some(TargetKind::Cell(18, 18));

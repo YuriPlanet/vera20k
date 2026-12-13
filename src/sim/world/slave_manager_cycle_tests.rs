@@ -116,8 +116,8 @@ fn kill(s: &mut SlaveScene, target: u64, attacker: Option<u64>) {
             .sim
             .substrate
             .entities
-            .get(target)
-            .is_some_and(|entity| entity.health.current() > 0)
+            .health(target)
+            .is_some_and(|health| health.current() > 0)
         {
             return;
         }
@@ -218,19 +218,25 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             .is_none()
     );
     for index in [0, 1] {
-        let slave = sim.substrate.entities.get(s.slaves[&index]).unwrap();
+        let (slave, slave_hot) = sim.substrate.entities.get_with_hot(s.slaves[&index]).unwrap();
         assert_eq!(slave.owner(), russians, "slave {index} joins the killer");
         assert_eq!(slave.seldom.slave.owner(), None);
-        assert_eq!(slave.mission.current().known(), Some(MissionType::Guard));
+        assert_eq!(
+            slave_hot.mission().current().known(),
+            Some(MissionType::Guard)
+        );
         assert_eq!(
             slave.mission_leaf.as_infantry().unwrap().doing(),
             32,
             "it cheers"
         );
     }
-    let inside = sim.substrate.entities.get(s.slaves[&2]).unwrap();
     assert!(
-        !inside.lifecycle.object_alive(),
+        !sim.substrate
+            .entities
+            .status(s.slaves[&2])
+            .unwrap()
+            .is_object_alive(),
         "the slave inside dies with it"
     );
     // The first freed is the last node's live slave: node 1.
@@ -273,9 +279,8 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             .sim
             .substrate
             .entities
-            .get(id)
+            .mission(id)
             .unwrap()
-            .mission
             .current()
             .known()
     };
@@ -357,10 +362,9 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
     let alive = |sim: &Simulation, id: u64| {
         sim.substrate
             .entities
-            .get(id)
+            .status(id)
             .unwrap()
-            .lifecycle
-            .object_alive()
+            .is_object_alive()
     };
     let smin = sim
         .spawn_object_at_height("SMIN", "YuriCountry", 10, 10, 0, 0, &rules)
@@ -416,9 +420,15 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
 
     // Built up (`building_up` done), as `undeploy_building` requires, and
     // elite: the unit takes the refinery's VeterancyClass (`0x0044A058`).
-    let (refinery, stage) = sim.substrate.entities.get_mut_with_stage(yarefn).unwrap();
-    refinery.finish_building_construction_for_test(stage);
-    refinery.veterancy.set_elite();
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(yarefn);
+    sim.substrate
+        .entities
+        .get_mut(yarefn)
+        .unwrap()
+        .veterancy
+        .set_elite();
     assert!(
         sim.undeploy_building(
             yarefn,
@@ -429,11 +439,8 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
         ),
         "undeploy to SMIN"
     );
-    sim.substrate
-        .entities
-        .get_mut(yarefn)
-        .unwrap()
-        .finish_pack_up_for_test();
+    let (refinery_entity, mission) = sim.substrate.entities.get_mut_with_mission(yarefn).unwrap();
+    refinery_entity.finish_pack_up_for_test(mission);
     sim.visit_building_down(
         yarefn,
         &rules,
@@ -538,9 +545,10 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
         .spawn_object_at_height("TANK", "Americans", 16, 10, 0, 0, &rules)
         .expect("TANK");
     let frame = sim.session.binary_frame();
-    let attacker = sim.substrate.entities.get_mut(tank).unwrap();
-    attacker
-        .attack_target
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(tank)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(refinery)));
     let scan = sim
         .substrate
@@ -564,11 +572,12 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
         Some(registry()),
         &mut crate::sim::world::FrameEffects::default()
     ));
-    sim.substrate
+    let (refinery_entity, mission) = sim
+        .substrate
         .entities
-        .get_mut(refinery)
-        .unwrap()
-        .finish_pack_up_for_test();
+        .get_mut_with_mission(refinery)
+        .unwrap();
+    refinery_entity.finish_pack_up_for_test(mission);
     sim.visit_building_down(
         refinery,
         &rules,
@@ -582,15 +591,15 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     let miner = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| {
-            entity.lifecycle.object_alive() && sim.interner.resolve(entity.type_ref()) == "SMIN"
+        .values_with_status()
+        .find(|(entity, status)| {
+            status.is_object_alive() && sim.interner.resolve(entity.type_ref()) == "SMIN"
         })
         .expect("the Slave Miner")
+        .0
         .stable_id();
-    let attacker = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(
-        attacker.attack_target.target(),
+        sim.substrate.entities.attack_target_of(tank),
         Some(TargetKind::Entity(miner))
     );
     // The Slave Miner's TechnoClass word and its one slave's, then the
@@ -676,8 +685,11 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             );
         }
         frame(&mut s);
-        let actor = s.scene.sim.entities().get(old).unwrap();
-        assert!(actor.building_down(), "player SELL must start immediately");
+        let (actor, actor_hot) = s.scene.sim.entities().get_with_hot(old).unwrap();
+        assert!(
+            actor.building_down(actor_hot.mission()),
+            "player SELL must start immediately"
+        );
         if !ore {
             assert_eq!(
                 actor.archive_target(),
@@ -687,34 +699,39 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
         let mut converted = None;
         for _ in 0..800 {
             frame(&mut s);
-            if let Some(unit) = s.scene.sim.entities().values().find(|entity| {
-                entity.is_object_alive()
-                    && s
-                        .scene
-                        .sim
-                        .substrate
-                        .slave_managers
-                        .get(entity.stable_id())
-                        .is_some()
-                    && entity.category() == crate::map::entities::EntityCategory::Unit
-            }) {
+            if let Some((unit, _)) = s
+                .scene
+                .sim
+                .entities()
+                .values_with_status()
+                .find(|(entity, status)| {
+                    status.is_object_alive()
+                        && s
+                            .scene
+                            .sim
+                            .substrate
+                            .slave_managers
+                            .get(entity.stable_id())
+                            .is_some()
+                        && entity.category() == crate::map::entities::EntityCategory::Unit
+                })
+            {
                 converted = Some(unit.stable_id());
                 break;
             }
         }
         let converted = converted.expect("SELL must convert through the production frame");
         let sim = &s.scene.sim;
-        assert!(
-            sim.entities()
-                .get(old)
-                .is_none_or(|entity| !entity.is_object_alive())
-        );
-        let unit = sim.entities().get(converted).unwrap();
+        assert!(!sim.entities().is_object_alive(old));
+        let (unit, unit_hot) = sim.entities().get_with_hot(converted).unwrap();
         let destination = unit
             .navigation
             .nav_com()
             .expect("converted unit keeps the archived goal");
-        assert_eq!(unit.mission.effective().known(), Some(MissionType::Move));
+        assert_eq!(
+            unit_hot.mission().effective().known(),
+            Some(MissionType::Move)
+        );
         if !ore {
             assert_eq!(destination, NavTargetRef::cell(goal.0, goal.1));
         } else {
@@ -862,8 +879,8 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
         assert_eq!(node_states(&s), vec![SlaveState::Scanning; 2]);
         let slave = s.slaves[&0];
         let at = {
-            let entity = s.scene.sim.substrate.entities.get(slave).unwrap();
-            assert!(!entity.lifecycle.in_limbo(), "the slave is out working");
+            let (entity, status) = s.scene.sim.substrate.entities.get_with_status(slave).unwrap();
+            assert!(!status.in_limbo(), "the slave is out working");
             (entity.position.rx(), entity.position.ry())
         };
         let cleg = (2..6)
@@ -915,15 +932,15 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
             frame(&mut s);
         }
         let sim = &s.scene.sim;
-        let target = sim.substrate.entities.get(slave);
-        let erased = target.is_none_or(|entity| !entity.lifecycle.object_alive());
+        let target = sim.substrate.entities.get_with_status(slave);
+        let erased = target.is_none_or(|(_, status)| !status.is_object_alive());
         if free_mid_warp {
             // Now the Legionnaire's own house's, the slave is let go, not
             // erased, and holds no warp.
-            let entity = target.expect("the freed slave");
+            let (entity, status) = target.expect("the freed slave");
             assert!(!erased, "the freed slave lives");
             assert_eq!(entity.temporal.chain_head(), None);
-            assert!(!entity.is_warped_out());
+            assert!(!status.is_warped_out());
         } else {
             assert!(erased, "the warp erases the slave");
             // The manager no longer counts it as one of its slaves.
@@ -934,8 +951,8 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
                     .any(|id| id == slave)
             );
         }
-        let attacker = sim.substrate.entities.get(cleg).unwrap();
-        assert!(attacker.lifecycle.object_alive());
+        let (attacker, attacker_status) = sim.substrate.entities.get_with_status(cleg).unwrap();
+        assert!(attacker_status.is_object_alive());
         assert!(
             attacker.temporal.references().next().is_none(),
             "free_mid_warp={free_mid_warp}: no link outlives the warp"
@@ -1000,13 +1017,13 @@ fn slaves_cross_under_elevated_bridge_skipping_under_bridge_ore() {
         frame(&mut s);
         let sim = &s.scene.sim;
         for &sid in s.slaves.values() {
-            if let Some(slave) = sim.substrate.entities.get(sid)
-                && !slave.lifecycle.in_limbo()
+            if let Some((slave, status)) = sim.substrate.entities.get_with_status(sid)
+                && !status.in_limbo()
             {
                 if slave.position.rx() >= 19 {
                     crossed_under_bridge = true;
                 }
-                if slave.on_bridge() {
+                if status.on_bridge() {
                     climbed_onto_bridge = true;
                 }
             }
@@ -1056,8 +1073,8 @@ fn slave_on_bridge_deck_does_not_harvest_ore_underneath() {
             BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_TRANSITION | BRIDGE_FLAG_ANCHOR_SELF;
     }
     let slave_id = s.slaves[&0];
-    if let Some(slave) = s.scene.sim.substrate.entities.get_mut(slave_id) {
-        slave.on_bridge.store(true);
+    if let Some((slave, status)) = s.scene.sim.substrate.entities.get_mut_with_status(slave_id) {
+        status.on_bridge_mut_for_test().store(true);
         slave.position.set_z_for_test(4);
     }
 

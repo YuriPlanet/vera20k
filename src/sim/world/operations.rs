@@ -409,49 +409,6 @@ impl Simulation {
         )
     }
 
-    /// The team pass's batched patrol scans: begins a pass of the object
-    /// store and answers the Guard scans of `leaders`, the patrol leaders due
-    /// this frame ([`crate::sim::world::answer_batched_direct_scans`]). The
-    /// frame drops what no scan took when the team pass returns.
-    pub fn answer_team_patrol_scans(
-        &mut self,
-        leaders: &[u64],
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-    ) {
-        self.substrate.entities.begin_pass();
-        crate::sim::world::answer_batched_direct_scans(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.display,
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.bombs,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.type_tech_levels,
-            &self.terrain_objects,
-            &self.session,
-            &self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &self.active_wave_links,
-            &*self.team_script_vm,
-            &self.houses,
-            &mut self.scan_batch,
-            self.map.zone_grid.as_ref(),
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.power_states,
-            leaders,
-            ScanMission::Guard,
-            rules,
-            overlay_registry,
-        )
-    }
-
     /// [`crate::sim::superweapon::lightning_storm::start`] over this world.
     pub fn lightning_storm_start(
         &mut self,

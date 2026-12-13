@@ -51,9 +51,9 @@ impl SimTeamScoutHouses for Simulation {
                 rules,
             )
             .is_some_and(|leader| {
-                self.entities().get(leader).is_some_and(|entity| {
-                    entity.mission.current().raw() != MissionType::Move as i32
-                        && entity.mission.queued().raw() != MissionType::Move as i32
+                self.entities().mission(leader).is_some_and(|mission| {
+                    mission.current().raw() != MissionType::Move as i32
+                        && mission.queued().raw() != MissionType::Move as i32
                 })
             }) {
                 mark = Some(peer);

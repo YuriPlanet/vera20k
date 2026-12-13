@@ -131,7 +131,7 @@ fn add(sim: &mut Simulation, rules: &RuleSet, id: u64, name: &str, x: u16) {
     } else {
         EntityCategory::Unit
     };
-    let entity = GameEntity::new_at_frame_zero_for_test(
+    let (entity, hot) = GameEntity::new_at_frame_with_hot_for_test(
         id,
         x,
         10,
@@ -144,8 +144,10 @@ fn add(sim: &mut Simulation, rules: &RuleSet, id: u64, name: &str, x: u16) {
         0,
         5,
         false,
+        0,
     );
-    sim.entities_mut_for_test().insert(entity);
+    sim.entities_mut_for_test()
+        .insert_with_hot_for_test(entity, hot);
 }
 
 fn pairs(sim: &Simulation, rules: &RuleSet, selected: &[u64]) -> Vec<(u64, u64)> {

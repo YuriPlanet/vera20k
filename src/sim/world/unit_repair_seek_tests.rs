@@ -111,8 +111,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
     assert!(
         !sim.substrate
             .entities
-            .get(harvester)?
-            .health
+            .health(harvester)?
             .is_full(harvester_strength),
         "the contacted HARV satisfies MissionRepairAndProduce's native damaged gate"
     );
@@ -171,9 +170,8 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
     for _ in 0..800 {
         let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&commands, Some(&rules), Some(&grid), Some(registry), 33);
-        if sim.substrate.entities.get(depot).is_some_and(|building| {
-            building.mission.current().known() == Some(MissionType::Repair)
-                && building.mission.handler_state() == 1
+        if sim.substrate.entities.mission(depot).is_some_and(|mission| {
+            mission.current().known() == Some(MissionType::Repair) && mission.handler_state() == 1
         }) {
             repair_service_ready = true;
             break;
@@ -184,7 +182,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
         "a real HELLO/Enter/DockNow path reaches the depot's Repair state 1"
     );
     assert!(
-        sim.substrate.entities.get(harvester)?.health.current() < harvester_strength,
+        sim.substrate.entities.health(harvester)?.current() < harvester_strength,
         "the dock is ready before the first RepairTick heals the damaged HARV"
     );
     Some((sim, rules, grid, harvester, depot, targeter))
@@ -206,9 +204,8 @@ fn a_human_owned_useless_harvester_is_not_sold() {
     let health_before = sim
         .substrate
         .entities
-        .get(harvester)
+        .health(harvester)
         .unwrap()
-        .health
         .current();
     let mut first_repair_step = false;
 
@@ -218,18 +215,13 @@ fn a_human_owned_useless_harvester_is_not_sold() {
         if sim
             .substrate
             .entities
-            .get(harvester)
-            .is_some_and(|entity| entity.health.current() > health_before)
+            .health(harvester)
+            .is_some_and(|health| health.current() > health_before)
         {
             first_repair_step = true;
             break;
         }
-        if sim
-            .substrate
-            .entities
-            .get(harvester)
-            .is_none_or(|entity| !entity.is_object_alive())
-        {
+        if !sim.substrate.entities.is_object_alive(harvester) {
             break;
         }
     }
@@ -238,13 +230,7 @@ fn a_human_owned_useless_harvester_is_not_sold() {
         first_repair_step,
         "the depot's first production RepairTick reached the human-owned contact"
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(harvester)
-            .unwrap()
-            .is_object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(harvester));
     assert_eq!(
         sim.houses[&americans].economy().credits(),
         credits_before - repair_cost,
@@ -288,9 +274,8 @@ fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(harvester)
+            .mission(harvester)
             .unwrap()
-            .mission
             .current()
             .known(),
         Some(MissionType::Harvest),
@@ -338,9 +323,8 @@ fn damaged_tank(
         .mission_assign_exact(tank, MissionId::from_known(mission), now);
     sim.substrate
         .entities
-        .get_mut(tank)
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(strength / 2);
     tank
 }
@@ -399,7 +383,7 @@ fn map_repair_waits_without_nav_and_a_directed_event_completes_service() {
         .find(|entity| sim.interner.resolve(entity.type_ref()) == "MTNK")
         .unwrap()
         .stable_id();
-    let initial_health = sim.substrate.entities.get(tank).unwrap().health.current();
+    let initial_health = sim.substrate.entities.health(tank).unwrap().current();
     let mut entered = false;
     for _ in 0..64 {
         let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
@@ -407,15 +391,21 @@ fn map_repair_waits_without_nav_and_a_directed_event_completes_service() {
             sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33)
                 .frame_committed
         );
-        let unit = sim.substrate.entities.get(tank).unwrap();
-        entered |= unit.mission.current().known() == Some(MissionType::Enter);
+        entered |= sim
+            .substrate
+            .entities
+            .mission(tank)
+            .unwrap()
+            .current()
+            .known()
+            == Some(MissionType::Enter);
     }
-    let unit = sim.substrate.entities.get(tank).unwrap();
+    let (unit, unit_core) = sim.substrate.entities.get_with_core(tank).unwrap();
     assert!(entered);
     assert_eq!(unit.seldom.radio_contacts.slot(0), Some(depot));
     assert_eq!(unit.navigation.nav_com(), None);
     assert_eq!((unit.position.rx(), unit.position.ry()), (14, 20));
-    assert_eq!(unit.health.current(), initial_health);
+    assert_eq!(unit_core.health().current(), initial_health);
     let spent_before = sim.houses[&owner].economy().spent_credits();
     // The native MEGAMISSION envelope can supply both Repair and a depot
     // destination. Unlike the map's mission column, it also runs vt+480.
@@ -447,9 +437,8 @@ fn map_repair_waits_without_nav_and_a_directed_event_completes_service() {
     entered = sim
         .substrate
         .entities
-        .get(tank)
+        .mission(tank)
         .unwrap()
-        .mission
         .current()
         .known()
         == Some(MissionType::Enter);
@@ -459,13 +448,13 @@ fn map_repair_waits_without_nav_and_a_directed_event_completes_service() {
             sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33)
                 .frame_committed
         );
-        let unit = sim.substrate.entities.get(tank).unwrap();
-        entered |= unit.mission.current().known() == Some(MissionType::Enter);
-        if unit.health.current() == rules.object("MTNK").unwrap().strength
+        let (unit, unit_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
+        entered |= unit_hot.mission().current().known() == Some(MissionType::Enter);
+        if unit_hot.health().current() == rules.object("MTNK").unwrap().strength
             && unit.seldom.radio_contacts.slot(0).is_none()
         {
             assert!(entered, "Repair must hand off to Enter before service");
-            assert!(unit.health.current() > initial_health);
+            assert!(unit_hot.health().current() > initial_health);
             assert!(sim.houses[&owner].economy().spent_credits() > spent_before);
             assert!(
                 !sim.substrate
@@ -480,22 +469,21 @@ fn map_repair_waits_without_nav_and_a_directed_event_completes_service() {
             return;
         }
     }
-    let unit = sim.substrate.entities.get(tank).unwrap();
+    let (unit, unit_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
     panic!(
         "Repair did not finish: health={}, mission={:?}, queued={:?}, contact={:?}, cell=({}, {}), nav={:?}, depot_mission={:?}, depot_status={}",
-        unit.health.current(),
-        unit.mission.current(),
-        unit.mission.queued(),
+        unit_hot.health().current(),
+        unit_hot.mission().current(),
+        unit_hot.mission().queued(),
         unit.seldom.radio_contacts.slot(0),
         unit.position.rx(),
         unit.position.ry(),
         unit.navigation.nav_com(),
-        sim.substrate.entities.get(depot).unwrap().mission.current(),
+        sim.substrate.entities.mission(depot).unwrap().current(),
         sim.substrate
             .entities
-            .get(depot)
+            .mission(depot)
             .unwrap()
-            .mission
             .handler_state()
     );
 }
@@ -516,9 +504,15 @@ fn repair_mission_hello_queues_enter_without_commencing_or_setting_destination()
     );
     let before_rng = sim.scenario_rng.logical_state();
     assert_eq!(mission_repair(&mut sim, tank, &rules), 1);
-    let unit = sim.substrate.entities.get(tank).unwrap();
-    assert_eq!(unit.mission.current().known(), Some(MissionType::Repair));
-    assert_eq!(unit.mission.queued().known(), Some(MissionType::Enter));
+    let (unit, unit_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
+    assert_eq!(
+        unit_hot.mission().current().known(),
+        Some(MissionType::Repair)
+    );
+    assert_eq!(
+        unit_hot.mission().queued().known(),
+        Some(MissionType::Enter)
+    );
     assert_eq!(unit.seldom.radio_contacts.slot(0), Some(depot));
     assert_eq!(unit.navigation.nav_com(), None);
     assert_eq!(sim.scenario_rng.logical_state(), before_rng);
@@ -542,9 +536,12 @@ fn repair_mission_without_a_bay_waits_at_its_unjittered_rate() {
         mission_repair(&mut sim, tank, &rules),
         rules.mission_control.rate_frames(MissionType::Repair)
     );
-    let unit = sim.substrate.entities.get(tank).unwrap();
-    assert_eq!(unit.mission.current().known(), Some(MissionType::Repair));
-    assert_eq!(unit.mission.queued(), MissionId::NONE);
+    let (unit, unit_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
+    assert_eq!(
+        unit_hot.mission().current().known(),
+        Some(MissionType::Repair)
+    );
+    assert_eq!(unit_hot.mission().queued(), MissionId::NONE);
     assert_eq!(unit.seldom.radio_contacts.slot(0), None);
     assert_eq!(sim.scenario_rng.logical_state(), before_rng);
 }
@@ -590,9 +587,8 @@ fn repair_mission_keeps_waiting_for_an_occupied_retail_depot() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(waiting)
+            .mission(waiting)
             .unwrap()
-            .mission
             .current()
             .known(),
         Some(MissionType::Repair)
@@ -604,9 +600,8 @@ fn repair_mission_keeps_waiting_for_an_occupied_retail_depot() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(waiting)
+            .mission(waiting)
             .unwrap()
-            .mission
             .queued()
             .known(),
         None
@@ -625,7 +620,7 @@ fn repair_mission_keeps_waiting_for_an_occupied_retail_depot() {
 }
 
 fn queued(sim: &Simulation, id: u64) -> MissionId {
-    sim.substrate.entities.get(id).unwrap().mission.queued()
+    sim.substrate.entities.mission(id).unwrap().queued()
 }
 
 fn heads_for(sim: &Simulation, id: u64, station: u64) -> bool {
@@ -690,9 +685,8 @@ fn only_a_damaged_idle_computer_vehicle_seeks_repair() {
     let strength = rules.object("HTNK").unwrap().strength;
     sim.substrate
         .entities
-        .get_mut(whole)
+        .health_mut_for_test(whole)
         .unwrap()
-        .health
         .set_for_test(strength);
     seek(&mut sim, &rules, whole);
     assert_eq!(queued(&sim, whole), MissionId::NONE);
@@ -919,9 +913,8 @@ fn mission_repair(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
     .unwrap();
     sim.substrate
         .entities
-        .get(id)
+        .mission(id)
         .unwrap()
-        .mission
         .dispatch_timer()
         .delay()
 }

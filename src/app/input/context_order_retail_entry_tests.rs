@@ -566,20 +566,20 @@ fn ra2_an_allys_service_depot_repairs_the_players_tank() {
         .unwrap()
         .economy_mut_for_test()
         .set_credits_for_test(5_000);
-    let damaged = sim.entities().get(tank).unwrap().health.current() / 2;
-    sim.entity_mut_for_test(tank)
+    let damaged = sim.entities().health(tank).unwrap().current() / 2;
+    sim.entities_mut_for_test()
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(damaged);
     assert!(sim.apply_command("Americans", &enter(tank, depot), Some(rules)));
     for _ in 0..900 {
         sim.advance_tick(&[], Some(rules), None, None, 67);
-        if sim.entities().get(tank).unwrap().health.current() > damaged {
+        if sim.entities().health(tank).unwrap().current() > damaged {
             break;
         }
     }
     assert!(
-        sim.entities().get(tank).unwrap().health.current() > damaged,
+        sim.entities().health(tank).unwrap().current() > damaged,
         "the ally's depot repairs the tank"
     );
     assert!(

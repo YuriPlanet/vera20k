@@ -26,11 +26,12 @@ pub(in crate::sim::combat) fn selection_is_quiet(
 ) -> bool {
     match target {
         TargetKind::Cell(..) => true,
-        TargetKind::Entity(id) => match entities.get(id) {
-            Some(target) => {
+        TargetKind::Entity(id) => match entities.get_with_status(id) {
+            Some((target, status)) => {
                 interner.object_type(target.type_ref(), rules).is_some()
                     && super::super::in_range::flight_height_is_quiet(
                         target,
+                        status.on_bridge(),
                         resolved_terrain.map(NativeCellQuery::canonical).as_ref(),
                     )
             }

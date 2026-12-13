@@ -147,12 +147,12 @@ impl Entry {
         })
     }
 
-    fn matches(&self, actor: &GameEntity) -> bool {
+    fn matches(&self, entities: &EntityStore, actor: &GameEntity) -> bool {
         actor.owner() == self.owner
             && actor.navigation.nav_com() == Some(NavTargetRef::cell(self.goal.0, self.goal.1))
-            && super::corridor_move(actor)
+            && super::corridor_move(entities, actor)
             && actor.unit_follower().is_none()
-            && (!actor.on_bridge() || self.files.full_deck())
+            && (!entities.on_bridge(actor.stable_id()) || self.files.full_deck())
             && actor
                 .locomotor
                 .as_ref()
@@ -169,8 +169,16 @@ impl Entry {
     /// React to the loss of this crossing once, when retiring its file.
     /// A partner losing a different lane may release our turn order but
     /// leaves our path usable. Ignore an old assignment after a redirect.
-    pub(super) fn reroute_after(&self, actor: &GameEntity, grid: &PathGrid) -> Option<usize> {
-        if !self.matches(actor) || actor.active_tube().is_some() || self.files.crossing_open(grid) {
+    pub(super) fn reroute_after(
+        &self,
+        entities: &EntityStore,
+        actor: &GameEntity,
+        grid: &PathGrid,
+    ) -> Option<usize> {
+        if !self.matches(entities, actor)
+            || actor.active_tube().is_some()
+            || self.files.crossing_open(grid)
+        {
             return None;
         }
         let ahead = -self.distance_past(actor);
@@ -196,7 +204,7 @@ impl Entry {
         };
         let Some(grid) = grid else { return false };
         let (a, b) = (self.files.left, self.files.right);
-        self.matches(actor)
+        self.matches(entities, actor)
             && self.files.crossing_open(grid)
             // Keep the front-to-back order while moving onto the landing.
             && (!self.files.full_deck()
@@ -240,7 +248,7 @@ impl PathBatch {
         let Some(actor) = entities.get(id) else {
             return budget;
         };
-        if !actor.on_bridge() || !entry.matches(actor) || entry.distance_past(actor) >= last - 1 {
+        if !entities.on_bridge(actor.stable_id()) || !entry.matches(entities, actor) || entry.distance_past(actor) >= last - 1 {
             return budget;
         }
         let (dx, dy) = entry.files.direction;
@@ -263,9 +271,9 @@ impl PathBatch {
                     continue;
                 };
                 if leader.owner() != actor.owner()
-                    || !leader.on_bridge()
+                    || !entities.on_bridge(leader.stable_id())
                     || !self.files.get(&peer.entity_id).is_some_and(|ahead| {
-                        ahead.files.direction == entry.files.direction && ahead.matches(leader)
+                        ahead.files.direction == entry.files.direction && ahead.matches(entities, leader)
                     })
                 {
                     continue;
@@ -285,13 +293,18 @@ impl PathBatch {
         self.files.contains_key(&id)
     }
 
-    pub(crate) fn rolling_file(&self, actor: &GameEntity) -> bool {
+    pub(crate) fn rolling_file(&self, entities: &EntityStore, actor: &GameEntity) -> bool {
         self.files
             .get(&actor.stable_id())
-            .is_some_and(|entry| entry.matches(actor))
+            .is_some_and(|entry| entry.matches(entities, actor))
     }
 
-    pub(crate) fn merging(&self, actor: &GameEntity, direction: (i32, i32)) -> bool {
+    pub(crate) fn merging(
+        &self,
+        entities: &EntityStore,
+        actor: &GameEntity,
+        direction: (i32, i32),
+    ) -> bool {
         self.files.get(&actor.stable_id()).is_some_and(|entry| {
             let (dx, dy) = entry.files.direction;
             entry.files.approach == FileApproachKind::Pair
@@ -299,7 +312,7 @@ impl PathBatch {
                 && entry.files.wave > 0
                 && direction == (i32::from(dx), i32::from(dy))
                 && entry.distance_past(actor) < 0
-                && entry.matches(actor)
+                && entry.matches(entities, actor)
         })
     }
 
@@ -342,22 +355,27 @@ impl PathBatch {
         }
     }
 
-    pub(crate) fn file_waiting(&self, actor: &GameEntity, frame: u32) -> bool {
+    pub(crate) fn file_waiting(
+        &self,
+        entities: &EntityStore,
+        actor: &GameEntity,
+        frame: u32,
+    ) -> bool {
         self.files.get(&actor.stable_id()).is_some_and(|entry| {
             frame.wrapping_sub(entry.start) < entry.hold
                 && entry.distance_past(actor) < 0
-                && entry.matches(actor)
+                && entry.matches(entities, actor)
         })
     }
 
-    pub(crate) fn follows_file(&self, actor: &GameEntity) -> bool {
+    pub(crate) fn follows_file(&self, entities: &EntityStore, actor: &GameEntity) -> bool {
         self.files.get(&actor.stable_id()).is_some_and(|entry| {
             let clear = match entry.files.approach {
                 FileApproachKind::Single => 5,
                 FileApproachKind::Counterflow => 3,
                 _ => 0,
             };
-            entry.distance_past(actor) < clear && entry.matches(actor)
+            entry.distance_past(actor) < clear && entry.matches(entities, actor)
         })
     }
 }

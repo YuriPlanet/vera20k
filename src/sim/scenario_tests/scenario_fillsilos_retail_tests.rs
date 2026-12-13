@@ -132,7 +132,7 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
             control["expected"]["score"].as_i64().unwrap() as i32
         );
         assert_eq!(sim.test_parts().houses[&player].economy().credits(), 5000);
-        let health = sim.entities().get(target).unwrap().health;
+        let health = sim.entities().health(target).unwrap();
         let execute_tick = sim.test_parts().session.tick() + 1;
         scene.runtime.simulation.queue_command(CommandEnvelope::new(
             player,
@@ -186,7 +186,7 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
             "ordinary travel/physical entry must consume the SPY"
         );
         assert_eq!(entries, 1);
-        let building = scene.sim().entities().get(target).unwrap();
-        assert_eq!((building.owner(), building.health), (computer, health));
+        let (building, building_hot) = scene.sim().entities().get_with_hot(target).unwrap();
+        assert_eq!((building.owner(), building_hot.health()), (computer, health));
     }
 }

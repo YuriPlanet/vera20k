@@ -107,9 +107,10 @@ fn set_credits(sim: &mut Simulation, owner: InternedId, credits: i32) {
 }
 
 fn selling(sim: &Simulation, id: u64) -> bool {
-    sim.substrate.entities.get(id).is_some_and(|building| {
-        building.mission.current() == MissionId::from_known(MissionType::Selling)
-    })
+    sim.substrate
+        .entities
+        .mission(id)
+        .is_some_and(|mission| mission.current() == MissionId::from_known(MissionType::Selling))
 }
 
 fn hunting(sim: &Simulation, owner: InternedId) -> bool {

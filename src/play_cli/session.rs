@@ -151,26 +151,35 @@ impl Session {
             return Err(reason.into());
         }
         for &id in order.actors() {
-            if !sim.entities().get(id).is_some_and(|actor| {
-                actor.owner() == self.house
-                    && actor.is_alive()
-                    && actor.is_active()
-                    && !actor.in_limbo()
-            }) {
+            if !sim
+                .entities()
+                .get_with_hot(id)
+                .is_some_and(|(actor, hot)| {
+                    let status = hot.status();
+                    actor.owner() == self.house
+                        && hot.is_alive()
+                        && status.is_active()
+                        && !status.in_limbo()
+                })
+            {
                 return Err(format!("object {id} is not an active local actor"));
             }
         }
         for &id in order.referenced() {
-            if !sim.entities().get(id).is_some_and(|target| {
-                target.is_alive()
-                    && !target.in_limbo()
-                    && (target.owner() == self.house
-                        || sim.fog().is_cell_visible(
-                            self.house,
-                            target.position.rx(),
-                            target.position.ry(),
-                        ))
-            }) {
+            if !sim
+                .entities()
+                .get_with_hot(id)
+                .is_some_and(|(target, hot)| {
+                    hot.is_alive()
+                        && !hot.status().in_limbo()
+                        && (target.owner() == self.house
+                            || sim.fog().is_cell_visible(
+                                self.house,
+                                target.position.rx(),
+                                target.position.ry(),
+                            ))
+                })
+            {
                 return Err(format!("object {id} is not a visible living object"));
             }
         }
@@ -369,8 +378,8 @@ impl Session {
         };
         let mut units = Vec::new();
         let mut contacts = Vec::new();
-        for entity in sim.entities().values_sorted() {
-            if !entity.is_alive() || entity.in_limbo() {
+        for (id, entity, hot) in sim.entities().iter_with_hot() {
+            if !hot.is_alive() || hot.status().in_limbo() {
                 continue;
             }
             let (x, y) = (entity.position.rx(), entity.position.ry());
@@ -382,13 +391,13 @@ impl Session {
                 continue;
             };
             rows.push(Object {
-                id: entity.stable_id(),
+                id,
                 type_name: names.resolve(entity.type_ref()).to_owned(),
                 owner: names.resolve(entity.owner()).to_owned(),
                 category: entity.category(),
                 x,
                 y,
-                health: entity.health.current(),
+                health: hot.health().current(),
             });
         }
         let registry = sim.production().factories();

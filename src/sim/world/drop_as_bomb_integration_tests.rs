@@ -75,16 +75,16 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
             Some(rules),
         ),
         "board failed: passenger={:?} transport={:?} admitted={}",
-        sim.substrate.entities.get(passenger).map(|e| (
+        sim.substrate.entities.get_with_status(passenger).map(|(e, s)| (
             e.is_deployed(),
             e.position.rx(),
             e.position.ry(),
-            e.lifecycle.in_limbo()
+            s.in_limbo()
         )),
-        sim.substrate.entities.get(carrier).map(|e| (
+        sim.substrate.entities.get_with_status(carrier).map(|(e, s)| (
             e.position.rx(),
             e.position.ry(),
-            e.lifecycle.in_limbo()
+            s.in_limbo()
         )),
         crate::sim::passenger::can_enter_transport(
             sim.playfield_bounds(),
@@ -135,14 +135,7 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
             .passengers(),
         [passenger],
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(passenger)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(sim.substrate.entities.in_limbo(passenger));
     (carrier, passenger)
 }
 
@@ -167,9 +160,13 @@ fn put_on_deck(sim: &mut Simulation, rules: &RuleSet, id: u64, water: bool) {
         cell.land_type = LandType::Water.as_index();
         cell.base_land_type = cell.land_type;
     }
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(id)
+        .unwrap();
     let at = ground_pose::position_world_coord(&entity.position);
-    entity.set_on_bridge(true);
+    status.set_on_bridge_for_test(true);
     entity.position.set_z_for_test(4);
     entity.position.put_location(DriveCoord {
         z: BRIDGE_DECK_HEIGHT_LEPTONS,
@@ -296,8 +293,7 @@ fn a_tank_killed_by_its_bridge_fall_still_scans_on_that_visit() {
             .arm_timer(frame, 0);
         sim.advance_live_object_turn(tank, &rules, &mut super::techno_ai::ObjectAiCtx::default())
             .unwrap();
-        let entity = sim.substrate.entities.get(tank).unwrap();
-        if !entity.is_object_alive() {
+        if !sim.substrate.entities.is_object_alive(tank) {
             assert_eq!(
                 sim.substrate
                     .entities
@@ -346,9 +342,8 @@ fn run_drop_case(
     put_on_deck(sim, rules, carrier, water);
     sim.substrate
         .entities
-        .get_mut(carrier)
+        .health_mut_for_test(carrier)
         .unwrap()
-        .health
         .set_for_test(37);
     if let Some(remaining) = emp_remaining {
         sim.substrate
@@ -372,11 +367,11 @@ fn run_drop_case(
         None,
         &mut FrameEffects::default(),
     );
-    let transport = sim.substrate.entities.get(carrier).unwrap();
+    let (transport, transport_core) = sim.substrate.entities.get_with_core(carrier).unwrap();
     assert!(transport.is_falling_down() && transport.was_dropped_as_bomb());
-    assert!(!transport.on_bridge());
+    assert!(!transport_core.status().on_bridge());
     assert_eq!(
-        transport.health.current(),
+        transport_core.health().current(),
         37,
         "bridge callback arms fall without early damage"
     );
@@ -415,7 +410,7 @@ fn run_drop_case(
             .collect::<Vec<_>>();
         let tick = sim.advance_tick(&[], Some(rules), Some(&grid), None, 33);
         assert!(tick.frame_committed);
-        let Some(entity) = sim.substrate.entities.get(carrier) else {
+        let Some((entity, core)) = sim.substrate.entities.get_with_core(carrier) else {
             anims_before_landing = before_anims;
             break;
         };
@@ -425,7 +420,7 @@ fn run_drop_case(
             && let Some(expected) = expected_health
         {
             assert!(saw_descent, "normal ObjectAI advances the bridge fall");
-            assert_eq!(entity.health.current(), expected);
+            assert_eq!(core.health().current(), expected);
             assert!(
                 !entity.was_dropped_as_bomb(),
                 "a surviving landing clears IsABomb"
@@ -434,26 +429,12 @@ fn run_drop_case(
                 !entity.on_parachuted(),
                 "the landing hook consumes OnParachuted"
             );
-            assert!(
-                sim.substrate
-                    .entities
-                    .get(passenger)
-                    .unwrap()
-                    .lifecycle
-                    .in_limbo()
-            );
+            assert!(sim.substrate.entities.in_limbo(passenger));
             return;
         }
         assert!(entity.is_falling_down());
-        assert_eq!(entity.health.current(), 37, "damage waits for grounding");
-        assert!(
-            sim.substrate
-                .entities
-                .get(passenger)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert_eq!(core.health().current(), 37, "damage waits for grounding");
+        assert!(sim.substrate.entities.in_limbo(passenger));
     }
     assert!(saw_descent, "normal ObjectAI advances the bridge fall");
     assert!(
@@ -565,21 +546,22 @@ fn vanished_structural_deck_per_cell_arms_the_same_object_fall() {
         &mut FrameEffects::default(),
     )
     .unwrap();
-    let entity = sim.substrate.entities.get(id).unwrap();
+    let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
+    let status = core.status();
     assert!(
         entity.is_falling_down() && entity.was_dropped_as_bomb(),
         "percell state: on_bridge={} marked={} z={:?} layer={:?}",
-        entity.on_bridge(),
-        entity.lifecycle.cell_marked(),
+        status.on_bridge(),
+        status.cell_marked(),
         entity.position.exact_z_leptons(),
         entity.locomotor.as_ref().map(|l| l.layer())
     );
-    assert!(!entity.on_bridge());
+    assert!(!status.on_bridge());
     assert_eq!(
         ground_pose::position_world_coord(&entity.position).z,
         BRIDGE_DECK_HEIGHT_LEPTONS
     );
-    assert_eq!(entity.health.current(), 200);
+    assert_eq!(core.health().current(), 200);
     assert_eq!(
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         before
@@ -602,9 +584,8 @@ fn a_transport_shot_mid_fall_kills_its_passenger_without_the_landing_force_flags
     let health_before = sim
         .substrate
         .entities
-        .get(passenger)
+        .health(passenger)
         .unwrap()
-        .health
         .current();
     put_on_deck(&mut sim, &rules, carrier, false);
     remove_deck(&mut sim);
@@ -644,11 +625,12 @@ fn a_transport_shot_mid_fall_kills_its_passenger_without_the_landing_force_flags
         ),
         &mut FrameEffects::default(),
     );
-    let passenger = sim.substrate.entities.get(passenger).unwrap();
-    assert!(!passenger.lifecycle.object_alive());
-    assert!(passenger.lifecycle.in_limbo(), "never Unlimboed to escape");
+    let passenger_core = sim.substrate.entities.core_of(passenger).unwrap();
+    let passenger_status = passenger_core.status();
+    assert!(!passenger_status.is_object_alive());
+    assert!(passenger_status.in_limbo(), "never Unlimboed to escape");
     assert_eq!(
-        passenger.health.current(),
+        passenger_core.health().current(),
         health_before,
         "RecordKill and UnInit store no Health"
     );
@@ -793,13 +775,13 @@ fn in_air_type_conversion_starts_a_phobos_free_fall() {
         id: "TESTCAR".to_owned(),
     };
     assert!(sim.convert_techno_type(transport, &target, &rules, &mut FrameEffects::default()));
-    let entity = sim.substrate.entities.get(transport).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(transport).unwrap();
     assert!(entity.is_falling_down(), "Foot/Body.cpp:770");
     assert!(
         entity.on_parachuted(),
         "Foot/Body.cpp:783-784 suppresses the custom landing hit"
     );
-    assert!(!entity.on_bridge(), "landing cell has no deck");
+    assert!(!status.on_bridge(), "landing cell has no deck");
 }
 
 /// Phobos tests the live locomotor, which the conversion has already bound
@@ -962,8 +944,8 @@ fn surviving_infantry_landing_clears_should_deploy() {
         .unwrap();
     put_on_deck(&mut sim, &rules, infantry, false);
     {
-        let entity = sim.substrate.entities.get_mut(infantry).unwrap();
-        entity.health.set_for_test(37);
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(infantry).unwrap();
+        health.set_for_test(37);
         entity.mission_leaf.set_infantry_pending_deploy(42);
         entity
             .mission_leaf
@@ -992,9 +974,9 @@ fn surviving_infantry_landing_clears_should_deploy() {
             sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33)
                 .frame_committed
         );
-        let entity = sim.substrate.entities.get(infantry).unwrap();
+        let (entity, core) = sim.substrate.entities.get_with_core(infantry).unwrap();
         if !entity.is_falling_down() {
-            assert_eq!(entity.health.current(), 30);
+            assert_eq!(core.health().current(), 30);
             assert!(!entity.was_dropped_as_bomb());
             assert!(!entity.on_parachuted());
             assert_eq!(

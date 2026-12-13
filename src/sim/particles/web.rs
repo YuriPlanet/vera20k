@@ -75,8 +75,8 @@ pub(super) fn tick_particle(
             };
             if let CellObjectMember::Entity(id) = member
                 && entities
-                    .get(id)
-                    .is_some_and(|e| e.lifecycle.object_alive() && e.health.current() > 0)
+                    .core_of(id)
+                    .is_some_and(|core| core.status().is_object_alive() && core.is_alive())
             {
                 call_follow_ups.damage(DamageNote::Object(EntityDamageEvent::direct_receiver(
                     id,

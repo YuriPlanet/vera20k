@@ -54,7 +54,7 @@ fn prior_building(sim: &mut Simulation, rules: &RuleSet, name: &str, x: u16, y: 
     // excludes Unlimbo/discovery. The Unlimbo queues Construction, so its
     // discovery cannot run Grand_Opening; restore the supplied constructor
     // MissionCom before the join.
-    let prior_mission = sim.substrate.entities.get(id).unwrap().mission.clone();
+    let prior_mission = sim.substrate.entities.mission(id).unwrap();
     assert!(
         sim.reveal_constructed_object_at_height(
             id,
@@ -68,7 +68,7 @@ fn prior_building(sim: &mut Simulation, rules: &RuleSet, name: &str, x: u16, y: 
         )
         .is_some()
     );
-    sim.substrate.entities.get_mut(id).unwrap().mission = prior_mission;
+    *sim.substrate.entities.mission_mut_for_test(id).unwrap() = prior_mission;
     id
 }
 
@@ -98,8 +98,9 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     let id = prior_building(&mut sim, rules, name, 6, 9);
     let yard = prior_building(&mut sim, rules, "GACNST", 12, 12);
     {
-        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(yard).unwrap();
-        entity.finish_building_construction_for_test(stage);
+        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(yard).unwrap();
+        let (stage, mission) = hot.stage_and_mission_mut();
+        entity.finish_building_construction_for_test(stage, mission);
         entity.building_art.set_actually_placed_for_test(true);
         entity.building.building_last_operational.set_for_test(true);
     }
@@ -126,9 +127,8 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     if let Some(health) = input["health"].as_i64() {
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(health as i32);
     }
     let control = rules.buildup_control(name);
@@ -174,24 +174,23 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
 }
 
 fn assert_joined_frame(sim: &Simulation, id: u64, frame: &Value, context: &str) {
-    let entity = sim.substrate.entities.get(id).unwrap();
-    let stage = sim.substrate.entities.stage(id).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let stage = hot.stage();
+    let mission = hot.mission();
     let building = json!({
         "bstate": entity.building_body_state().unwrap(),
         "done": entity.building_ready_latch(),
-        "mission": entity.mission.current().raw(),
-        "queued": entity.mission.queued().raw(),
+        "mission": mission.current().raw(),
+        "queued": mission.queued().raw(),
         "rate": stage.rate(),
         "stage": stage.value(),
-        "status": entity.mission.handler_state(),
+        "status": mission.handler_state(),
         "timer": [stage.timer().start_frame(), stage.timer().duration()],
     });
     assert_eq!(building, frame["building"], "{context}: building");
+    let body_facing = hot.body_facing();
     assert_eq!(
-        json!([
-            entity.body_facing.destination(),
-            entity.body_facing.start_word(),
-        ]),
+        json!([body_facing.destination(), body_facing.start_word(),]),
         frame["body_facing"],
         "{context}: both native FacingClass words"
     );
@@ -211,7 +210,7 @@ fn assert_joined_frame(sim: &Simulation, id: u64, frame: &Value, context: &str) 
         "{context}: operational sample"
     );
     // The middle native dword is unused timer storage, not logical state.
-    let timer = entity.mission.dispatch_timer();
+    let timer = mission.dispatch_timer();
     assert_eq!(
         [i64::from(timer.start_frame()), i64::from(timer.delay())],
         [
@@ -650,23 +649,29 @@ fn place_selects_the_original_house_order_and_primary_factory() {
     for row in controls["find"].as_array().unwrap() {
         let (mut sim, rules, owner, ids) = fixture(row["naval"] == 1);
         for (index, id) in ids.into_iter().enumerate() {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(id)
+                .unwrap();
             // These controls supply flags and House insertion order. They
             // compare FindFactory, not the separate Limbo/sale producers.
-            entity
-                .lifecycle
+            hot.status_mut()
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(row["limbo"][index] == 1);
             match row["selling"][index].as_u64().unwrap() {
                 1 => {
                     queue_entity_mission_deferred(
                         entity,
+                        hot.mission_mut(),
                         MissionId::from_known(MissionType::Selling),
                     );
-                    commence_entity_mission(entity, 0);
+                    commence_entity_mission(entity, hot.mission_mut(), 0);
                 }
                 2 => {
                     queue_entity_mission_deferred(
                         entity,
+                        hot.mission_mut(),
                         MissionId::from_known(MissionType::Selling),
                     );
                 }

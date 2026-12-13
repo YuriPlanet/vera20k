@@ -567,11 +567,16 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
         None,
     );
     {
-        let tank = spin.sim.substrate.entities.get_mut(spin.tank).unwrap();
+        let (tank, tank_mission) = spin
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_mission(spin.tank)
+            .unwrap();
         *tank.gattling = GattlingState::from_fields(2, 600, true);
         tank.navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(hover)));
-        tank.mission.set_current_for_test(
+        tank_mission.set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Enter),
             0,
         );
@@ -598,10 +603,10 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let tank = spin.sim.substrate.entities.get(spin.tank).unwrap();
+    let (tank, tank_hot) = spin.sim.substrate.entities.get_with_hot(spin.tank).unwrap();
     assert!(tank.passenger_role().is_inside_transport());
     assert_eq!((tank.gattling.stage(), tank.gattling.value()), (0, 0));
-    assert_eq!(tank.mission.ai_counter(), 0);
+    assert_eq!(tank_hot.mission().ai_counter(), 0);
     assert!(!tank.gattling.report_latch());
     let owner = super::gattling_sound_owner(spin.tank);
     assert!(spin.sim.sound_events.iter().any(|event| matches!(

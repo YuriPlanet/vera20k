@@ -2704,11 +2704,12 @@ impl FogState {
 /// that native's UnInit would.
 pub(crate) fn holds_sight(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     config: &VisionConfig,
 ) -> bool {
-    !entity.death.is_dying()
-        && !entity.lifecycle.in_limbo()
-        && (!config.require_playfield_membership || entity.in_playfield())
+    !status.is_dying()
+        && !status.in_limbo()
+        && (!config.require_playfield_membership || status.in_playfield())
         && !entity.passenger_role().is_inside_transport()
         && !config.passive_owner(entity.owner())
 }
@@ -2718,6 +2719,7 @@ pub(crate) fn holds_sight(
 pub(crate) fn entity_sight_admission(
     fog: &FogState,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     revealer: InternedId,
     config: &VisionConfig,
     height_grid: Option<CellLevels<'_>>,
@@ -2730,6 +2732,7 @@ pub(crate) fn entity_sight_admission(
     }
     let geometry = entity_sight_geometry(
         entity,
+        on_bridge,
         revealer,
         config,
         terrain,
@@ -2821,6 +2824,7 @@ impl From<SightGeometry> for SightSource {
 /// [`entity_sight_admission`] without its footprint.
 pub(crate) fn entity_sight_geometry(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     revealer: InternedId,
     config: &VisionConfig,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -2830,7 +2834,7 @@ pub(crate) fn entity_sight_geometry(
     // `0x0070AF9D..0x0070AFB8` copies the object's Location (`+0x9C..+0xA4`):
     // its world Z, a Hover's lift, a slope, a deck and a flight altitude
     // included ([`ground_pose::object_world_z_leptons`]).
-    let height_leptons: i32 = ground_pose::object_world_z_leptons(entity, terrain);
+    let height_leptons: i32 = ground_pose::object_world_z_leptons(entity, on_bridge, terrain);
 
     // Elevation raises sight MULTIPLICATIVELY, off the object's world Z in
     // leptons, not additively off its terrain level:
@@ -2882,8 +2886,8 @@ fn resolve_bounds(entities: &EntityStore, path_grid: Option<&PathGrid>) -> (u16,
     let mut max_x = 0u16;
     let mut max_y = 0u16;
     let mut found = false;
-    for entity in entities.values() {
-        if entity.lifecycle.in_limbo() {
+    for (entity, status) in entities.values_with_status() {
+        if status.in_limbo() {
             continue;
         }
         found = true;

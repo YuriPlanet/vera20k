@@ -46,7 +46,6 @@ fn paid_walk_matches_original_numeric_facing_and_boundary_vectors() {
         if input["initial_duration"] != 0 {
             body.set(input["initial_facing"].as_u64().unwrap() as u16, 100);
         }
-        entity.body_facing = body;
         entity.foot_speed.set_speed_fraction(SimFixed::lit("0.5"));
         entity
             .navigation
@@ -71,6 +70,8 @@ fn paid_walk_matches_original_numeric_facing_and_boundary_vectors() {
         );
         advance(
             &mut entity,
+            false,
+            &mut body,
             SimFixed::from_num(speed * 15),
             i32::MAX,
             None,
@@ -93,7 +94,7 @@ fn paid_walk_matches_original_numeric_facing_and_boundary_vectors() {
         );
         let crosses = (proposed.x / 256, proposed.y / 256) != (current.x / 256, current.y / 256);
         assert_eq!(crosses, row["crosses_cell"].as_bool().unwrap());
-        let heading = entity.body_facing.current(100);
+        let heading = body.current(100);
         assert_eq!(u64::from(heading), row["facing"].as_u64().unwrap());
         assert_eq!(entity.foot_speed.applied_fraction(), SIM_ONE);
         assert!(!entity.navigation.path_runtime().path_blocked());
@@ -187,8 +188,11 @@ fn same_cell_paid_walk_scold_clear_matches_original_commit_tail() {
             .navigation
             .path_runtime_mut()
             .set_scold_latch_for_test(row["supplied_byte"].as_u64().unwrap() as u8);
+        let mut body = FacingClass::default();
         advance(
             &mut actor,
+            false,
+            &mut body,
             SimFixed::from_num(90),
             i32::MAX,
             None,

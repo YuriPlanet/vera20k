@@ -712,11 +712,11 @@ fn house_holds_nothing(
             (0..entities.foot_registry_len()).any(|index| {
                 entities
                     .foot_registry_at(index)
-                    .and_then(|id| entities.get(id))
-                    .is_some_and(|entity| {
+                    .and_then(|id| entities.get_with_status(id))
+                    .is_some_and(|(entity, status)| {
                         entity.category() == category
                             && entity.owner() == owner
-                            && (!entity.in_limbo() || entity.parasite.class().is_some())
+                            && (!status.in_limbo() || entity.parasite.class().is_some())
                     })
             })
         },
@@ -1523,7 +1523,7 @@ impl Simulation {
             }
             //4FC731/4FC7D1/4FC879/4FC929 reads Health before Temporal
             //release; callbacks do not replace that already captured damage.
-            let Some(health) = self.substrate.entities.get(id).map(|e| e.health.current()) else {
+            let Some(health) = self.substrate.entities.health(id).map(|h| h.current()) else {
                 ordinal += 1;
                 continue;
             };
@@ -1676,14 +1676,14 @@ fn blown_up_with(
     if techno_original_owner(&*entities, id) != Some(house) {
         return false;
     }
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
     if subset != HouseBlowupSubset::All {
         //4FC7C3/4FC857/4FC907: typed cleanup excludes limbo, not dead
         //or unmarked objects. Building RTTI is6; other Technos use the
         //production type's native Naval read, even Aircraft/Infantry.
-        if entity.lifecycle.in_limbo() {
+        if status.in_limbo() {
             return false;
         }
         let building = entity.category() == crate::map::entities::EntityCategory::Structure;

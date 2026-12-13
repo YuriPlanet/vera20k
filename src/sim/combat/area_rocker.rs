@@ -125,18 +125,26 @@ pub(super) fn apply(
             while let Some(id) = current {
                 //40DD70 admits all four Techno classes. Their original+3D8
                 //slots share70B280; its loaded-VXL gate decides admission.
-                let request = entities.get(id).and_then(|entity| {
+                let request = entities.get_in_hot_slot(id).and_then(|(slot, entity)| {
                     let handle = interner.type_handle(entity.type_ref(), rules)?;
                     let object = rules.object_by_handle(handle);
-                    let location = ground_pose::object_location(entity, resolved_terrain);
+                    let location = ground_pose::object_location(
+                        entity,
+                        entities.status_at(slot).on_bridge(),
+                        resolved_terrain,
+                    );
                     let position = [location.x, location.y, location.z];
                     let origin = if (x, y) == center && input.source_id != RAD_NO_ATTACKER {
                         //The stack argument survives PointerExpired on the Bullet.
                         //UnInit leaves its Location/storage until the deferred drain.
                         let source = entities
-                            .get(input.source_id)
-                            .map(|source| {
-                                let p = ground_pose::object_location(source, resolved_terrain);
+                            .get_with_status(input.source_id)
+                            .map(|(source, status)| {
+                                let p = ground_pose::object_location(
+                                    source,
+                                    status.on_bridge(),
+                                    resolved_terrain,
+                                );
                                 [p.x, p.y, p.z]
                             })
                             .expect(
@@ -154,7 +162,7 @@ pub(super) fn apply(
                     Some(RockerImpulse {
                         position,
                         origin,
-                        body_facing: entity.body_facing_current(binary_frame),
+                        body_facing: entities.body_facing_current_at(slot, binary_frame),
                         force,
                         weight: object.weight,
                         no_dampen: false,
@@ -300,11 +308,21 @@ mod tests {
                         &rules,
                     )
                     .unwrap();
-                let entity = world.substrate.entities.get(id).unwrap();
-                let p = ground_pose::object_location(entity, world.map.resolved_terrain.as_ref());
+                let (entity, status) = world.substrate.entities.get_with_status(id).unwrap();
+                let p = ground_pose::object_location(
+                    entity,
+                    status.on_bridge(),
+                    world.map.resolved_terrain.as_ref(),
+                );
                 assert_eq!([p.x, p.y, p.z], xyz(&resident["position"]));
                 assert_eq!(
-                    u64::from(entity.body_facing_current(world.session.binary_frame())),
+                    u64::from(
+                        world
+                            .substrate
+                            .entities
+                            .body_facing_current(id, world.session.binary_frame())
+                            .unwrap()
+                    ),
                     resident["facing"].as_u64().unwrap()
                 );
                 targets.push((resident["name"].as_str().unwrap(), id));
@@ -526,9 +544,9 @@ mod tests {
         world
             .substrate
             .entities
-            .get_mut(upper)
+            .status_mut_for_test(upper)
             .unwrap()
-            .set_on_bridge(true);
+            .set_on_bridge_for_test(true);
         assert!(world.mark_entity_put(upper, crate::sim::world::UninitContext::new(&rules)));
         CALLS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
         apply(

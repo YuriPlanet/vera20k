@@ -673,6 +673,7 @@ fn placing_a_pillbox_rings_the_cursor_and_its_nearest_pillboxes() {
     for (draw, id) in draws[1..].iter().zip([west, east]) {
         let position = crate::sim::movement::ground_pose::object_get_coords(
             sim.entities().get(id).unwrap(),
+            sim.entities().on_bridge(id),
             sim.resolved_terrain(),
         );
         assert_eq!(
@@ -808,10 +809,13 @@ fn insert_enhancer(
     );
     entity.set_type_ref_for_test(sim.intern(type_id));
     entity.set_owner_for_test(sim.intern(owner));
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_object_alive_for_test(true);
     entity.set_building_online_for_test(online);
     sim.entities_mut_for_test().insert(entity);
+    let status = sim.entities_mut_for_test().status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     1
 }
 

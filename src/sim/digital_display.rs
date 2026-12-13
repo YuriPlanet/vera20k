@@ -32,7 +32,10 @@ pub fn values_for_display(
     let frame = sim.session().binary_frame() as i32;
     let value = match info_type {
         DigitalInfoType::Health => {
-            let mut value = entity.health.current();
+            let mut value = sim
+                .entities()
+                .health(entity.stable_id())
+                .map_or(0, |h| h.current());
             let mut maximum = object.strength;
             if entity
                 .seldom
@@ -159,10 +162,8 @@ pub fn values_for_display(
             ) {
                 return None;
             }
-            (
-                entity.seldom.rearm_timer.remaining(frame),
-                entity.seldom.rearm_timer.duration(),
-            )
+            let rearm = sim.entities().rearm_timer(entity.stable_id())?;
+            (rearm.remaining(frame), rearm.duration())
         }
         DigitalInfoType::Reload => {
             if object.ammo <= 0 {
@@ -384,8 +385,12 @@ mod tests {
         let mut entity = GameEntity::test_default(1, "TEST", "Neutral", 10, 10);
         entity.set_owner_for_test(owner);
         entity.set_type_ref_for_test(type_ref);
-        entity.health.set_for_test(100);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(1)
+            .unwrap()
+            .set_for_test(100);
         (sim, rules)
     }
 

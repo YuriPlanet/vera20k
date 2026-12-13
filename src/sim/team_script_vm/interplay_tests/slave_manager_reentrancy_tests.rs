@@ -138,8 +138,8 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
         .try_into()
         .unwrap();
     for id in slaves {
-        let slave = sim.entities().get(id).unwrap();
-        assert!(slave.lifecycle.in_limbo());
+        let (slave, slave_status) = sim.entities().get_with_status(id).unwrap();
+        assert!(slave_status.in_limbo());
         assert_eq!(slave.seldom.slave.owner(), Some(master));
         assert_eq!(sim.interner().resolve(slave.type_ref()), "SLAV");
     }
@@ -172,10 +172,10 @@ impl Scene {
         for _ in 0..1500 {
             self.frame();
             if self.slaves.iter().all(|&id| {
-                let slave = self.sim.entities().get(id).unwrap();
-                slave.health.current() > 0
-                    && !slave.lifecycle.in_limbo()
-                    && slave.mission.effective().known() == Some(MissionType::Harvest)
+                let (_, slave_hot) = self.sim.entities().get_with_hot(id).unwrap();
+                slave_hot.health().current() > 0
+                    && !slave_hot.status().in_limbo()
+                    && slave_hot.mission().effective().known() == Some(MissionType::Harvest)
             }) {
                 return;
             }
@@ -253,25 +253,21 @@ impl Scene {
                 assert_eq!(charge.source_entity_id(), Some(tanya));
                 planted = true;
             }
-            if master.is_none_or(|master| master.health.current() == 0) {
+            if self
+                .sim
+                .entities()
+                .health(self.master)
+                .is_none_or(|health| health.current() == 0)
+            {
                 assert!(
                     planted,
                     "Attack must reach Tanya's real arrival and C4 fuse"
                 );
-                assert!(
-                    self.sim
-                        .entities()
-                        .get(tanya)
-                        .is_some_and(|tanya| tanya.is_alive())
-                );
+                assert!(self.sim.entities().is_alive(tanya));
                 return;
             }
             assert!(
-                self.slaves.iter().all(|&id| self
-                    .sim
-                    .entities()
-                    .get(id)
-                    .is_some_and(|slave| slave.is_alive())),
+                self.slaves.iter().all(|&id| self.sim.entities().is_alive(id)),
                 "the Tag must first fire during FreeSlaves, not an earlier slave death"
             );
         }
@@ -328,9 +324,14 @@ fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
     // RemoveSlave6B0A20 during the first ChangeOwner's event48/Action32.
     // The current child still finishes its owner change; later corpses do not.
     for (index, id) in s.slaves.into_iter().enumerate() {
-        let slave = s.sim.entities().get(id).expect("Die2 retains the corpse");
-        assert_eq!(slave.health.current(), 0);
-        assert!(slave.lifecycle.object_alive() && !slave.lifecycle.in_limbo());
+        let (slave, slave_core) = s
+            .sim
+            .entities()
+            .get_with_core(id)
+            .expect("Die2 retains the corpse");
+        let slave_status = slave_core.status();
+        assert_eq!(slave_core.health().current(), 0);
+        assert!(slave_status.is_object_alive() && !slave_status.in_limbo());
         assert_eq!(s.sim.entities().infantry_sprite_pose(id).unwrap().0, 12);
         assert_eq!(
             slave.owner(),
@@ -372,8 +373,8 @@ fn generated_slaves_without_a_team_tag_all_pass_to_the_killer() {
     s.destroy_master();
     s.assert_released();
     for id in s.slaves {
-        let slave = s.sim.entities().get(id).unwrap();
-        assert!(slave.is_alive() && !slave.lifecycle.in_limbo());
+        let (slave, slave_core) = s.sim.entities().get_with_core(id).unwrap();
+        assert!(slave_core.is_alive() && !slave_core.status().in_limbo());
         assert_eq!(slave.owner(), s.new_house);
         assert_eq!(s.sim.entities().infantry_sprite_pose(id).unwrap().0, 32);
     }
@@ -382,12 +383,7 @@ fn generated_slaves_without_a_team_tag_all_pass_to_the_killer() {
         s.frame();
     }
     assert!(s.sim.entities().get(s.master).is_none());
-    assert!(s.slaves.iter().all(|&id| {
-        s.sim
-            .entities()
-            .get(id)
-            .is_some_and(|slave| slave.is_alive())
-    }));
+    assert!(s.slaves.iter().all(|&id| s.sim.entities().is_alive(id)));
     assert_eq!(
         s.score() - score,
         s.price("YAREFN") + 5 * s.price("SLAV"),

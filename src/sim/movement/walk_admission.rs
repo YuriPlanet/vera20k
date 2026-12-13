@@ -117,13 +117,13 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "test-support"))]
         self.export_bridge_engineer_entry_inputs(id, rules, "walk-prehead");
-        let actor = self
+        let (actor, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .ok_or("retired Walk admission owner")?;
         let physical = ground_pose::position_world_coord(&actor.position);
-        let on_bridge = actor.on_bridge();
+        let on_bridge = status.on_bridge();
         //75B302 retains the original word for+1AC. Only the coordinate
         //vector uses &7 at75B5A7; an empty (-1) word therefore selects NW.
         let direction = actor
@@ -278,13 +278,19 @@ impl Simulation {
                     rules,
                 );
             }
-            let actor = self
+            let (actor, mut hot) = self
                 .substrate
                 .entities
-                .get_mut(id)
+                .hot_slot_mut(id)
                 .ok_or("retired Walk head owner")?;
             if selected {
-                super::walk_head::finish_fresh_head(actor, self.session.binary_frame());
+                let alive = hot.status().is_object_alive();
+                super::walk_head::finish_fresh_head(
+                    actor,
+                    alive,
+                    hot.body_facing_mut(),
+                    self.session.binary_frame(),
+                );
             } else {
                 //75BCC0..75BCD5: failed subcell selection only zeros speed.
                 actor.foot_speed.set_speed_fraction(SIM_ZERO);
@@ -921,10 +927,10 @@ pub(super) fn walk_failed_path_receiver(
     id: u64,
     rules: &RuleSet,
 ) -> Result<(), String> {
-    let actor = entities
-        .get(id)
+    let mission = entities
+        .mission(id)
         .ok_or("retired Walk failed-path receiver")?;
-    if actor.mission.effective().raw() == 15 {
+    if mission.effective().raw() == 15 {
         crate::sim::mission::authority::leave_target_represented(
             entities,
             &mut *call_follow_ups,
@@ -1086,12 +1092,15 @@ mod tests {
             .expect("the response completes");
 
         assert!(retry.is_none());
-        let walker = sim.substrate.entities.get(id).unwrap();
+        let (walker, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         assert_eq!(
-            walker.mission.effective().known(),
+            hot.mission().effective().known(),
             Some(MissionType::Attack)
         );
-        assert_eq!(walker.attack_target.target(), Some(TargetKind::Entity(900)));
+        assert_eq!(
+            hot.attack_target().target(),
+            Some(TargetKind::Entity(900))
+        );
         assert_eq!(
             walker.foot_speed.applied_fraction(),
             crate::util::fixed_math::SIM_ZERO

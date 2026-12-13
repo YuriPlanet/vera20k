@@ -372,7 +372,7 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(revealed.is_some(), flag("success"), "{row}");
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let (entity, entity_status) = sim.substrate.entities.get_with_status(id).unwrap();
         let entity_stage = sim.substrate.entities.stage(id).unwrap();
         if !flag("success") {
             assert_eq!(
@@ -413,6 +413,7 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
+                entity_status.on_bridge(),
                 sim.map.resolved_terrain.as_ref()
             ),
             z - int("ground"),

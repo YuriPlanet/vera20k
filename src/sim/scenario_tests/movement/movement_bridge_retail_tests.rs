@@ -306,7 +306,7 @@ fn diagnose_rejected_order(
         let movement_zone = entity.locomotor.as_ref().map(|loco| loco.movement_zone());
         println!(
             "in_playfield={} speed_type={:?} movement_zone={:?}",
-            entity.in_playfield(),
+            sim.entities().in_playfield(entity_id),
             speed_type,
             movement_zone
         );
@@ -602,7 +602,7 @@ fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
             tick: sim.test_parts().session.tick(),
             cell,
             z: entity.position.z(),
-            on_bridge: entity.on_bridge(),
+            on_bridge: sim.entities().on_bridge(entity.stable_id()),
             terrain_level: facts.ground_level,
             structural: facts.bridge_structural,
             bridge_walkable: facts.bridge_walkable,
@@ -626,7 +626,7 @@ fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
             blocker_parked = Some((
                 sim.test_parts().session.tick(),
                 parked.position.z(),
-                parked.on_bridge(),
+                sim.entities().on_bridge(blocker),
                 deck.bridge_structural,
                 deck.ground_level,
                 cell,
@@ -927,7 +927,7 @@ fn record_until(
         let loco_layer = entity.movement_layer_or_ground();
         if entity.category() == crate::map::entities::EntityCategory::Infantry
             && facts.bridge_structural
-            && !entity.on_bridge()
+            && !sim.entities().on_bridge(entity_id)
         {
             use crate::sim::movement::locomotor::MovementLayer;
             let occupation = sim
@@ -964,7 +964,7 @@ fn record_until(
             tick: sim.test_parts().session.tick(),
             cell,
             z: entity.position.z(),
-            on_bridge: entity.on_bridge(),
+            on_bridge: sim.entities().on_bridge(entity.stable_id()),
             terrain_level: facts.ground_level,
             structural: facts.bridge_structural,
             bridge_walkable: facts.bridge_walkable,
@@ -1083,7 +1083,7 @@ fn order_under_high_span(map_file: &str, unit_type: &str) -> Option<UnderSpanRun
         println!(
             "spawned {unit_type} id={entity_id} at {start_cell:?} z={} on_bridge={}",
             entity.position.z(),
-            entity.on_bridge()
+            scenario.sim().entities().on_bridge(entity_id)
         );
     }
 
@@ -1547,20 +1547,20 @@ fn deck_and_ground_under_one_high_bridge_cell_are_separate_occupancy_planes() {
         return;
     };
     let (under_z, under_on_bridge) = {
-        let entity = scenario
+        let (entity, status) = scenario
             .sim()
             .entities()
-            .get(under_id)
+            .get_with_status(under_id)
             .expect("under mover present");
-        (entity.position.z(), entity.on_bridge())
+        (entity.position.z(), status.on_bridge())
     };
     println!("under mover placed on {shared:?}: z={under_z} on_bridge={under_on_bridge}");
 
     // Both entities exist, on one cell, at two heights.
-    let deck_still = scenario
+    let (deck_still, deck_still_status) = scenario
         .sim()
         .entities()
-        .get(deck_id)
+        .get_with_status(deck_id)
         .expect("deck mover still present");
     assert_eq!(
         (deck_still.position.rx(), deck_still.position.ry()),
@@ -1568,7 +1568,7 @@ fn deck_and_ground_under_one_high_bridge_cell_are_separate_occupancy_planes() {
         "placing a mover under the deck displaced the mover on it"
     );
     assert!(
-        deck_still.on_bridge(),
+        deck_still_status.on_bridge(),
         "placing a mover under the deck cleared the deck mover's on_bridge flag"
     );
     assert_eq!(
@@ -1613,17 +1613,17 @@ fn deck_and_ground_under_one_high_bridge_cell_are_separate_occupancy_planes() {
     );
 
     // The deck mover is untouched by all of it.
-    let deck_end = scenario
+    let (deck_end, deck_end_status) = scenario
         .sim()
         .entities()
-        .get(deck_id)
+        .get_with_status(deck_id)
         .expect("deck mover survived the under mover's drive");
     println!(
         "deck mover after the under drive: cell ({},{}) z={} on_bridge={}",
         deck_end.position.rx(),
         deck_end.position.ry(),
         deck_end.position.z(),
-        deck_end.on_bridge()
+        deck_end_status.on_bridge()
     );
     assert_eq!(
         (deck_end.position.rx(), deck_end.position.ry()),
@@ -1631,7 +1631,7 @@ fn deck_and_ground_under_one_high_bridge_cell_are_separate_occupancy_planes() {
         "the deck mover moved while a unit drove out from underneath it"
     );
     assert!(
-        deck_end.on_bridge(),
+        deck_end_status.on_bridge(),
         "the deck mover lost on_bridge while a unit drove out from underneath it"
     );
 }

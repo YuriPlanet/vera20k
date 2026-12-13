@@ -592,8 +592,12 @@ fn camp_units(scene: &HeadlessScenario, house: crate::sim::intern::InternedId) -
     let mut units: CampUnits = sim
         .entities()
         .iter_sorted()
-        .filter(|(_, e)| {
-            e.owner() == house && e.lifecycle.object_alive() && !e.lifecycle.in_limbo()
+        .filter(|&(id, e)| {
+            e.owner() == house
+                && sim
+                    .entities()
+                    .status(id)
+                    .is_some_and(|s| s.is_object_alive() && !s.in_limbo())
         })
         .map(|(id, e)| {
             let at = (e.position.rx(), e.position.ry());
@@ -1187,14 +1191,15 @@ fn placed_unit(scene: &HeadlessScenario) -> (u64, usize) {
     let (id, entity) = sim
         .entities()
         .iter_sorted()
-        .find(|(_, e)| {
+        .find(|&(id, e)| {
             matches!(
                 e.category(),
                 crate::map::entities::EntityCategory::Unit
                     | crate::map::entities::EntityCategory::Infantry
-            ) && e.lifecycle.object_alive()
-                && e.lifecycle.cell_marked()
-                && !e.lifecycle.in_limbo()
+            ) && sim
+                .entities()
+                .status(id)
+                .is_some_and(|s| s.is_object_alive() && s.cell_marked() && !s.in_limbo())
         })
         .expect("the map has a placed unit");
     let other = sim
@@ -1271,9 +1276,8 @@ pub(super) fn first_hit(
     let full = scene
         .sim()
         .entities()
-        .get(target)
+        .health(target)
         .expect("target")
-        .health
         .current();
     let order = {
         let sim = scene.sim();
@@ -1302,9 +1306,8 @@ pub(super) fn first_hit(
         let now = scene
             .sim()
             .entities()
-            .get(target)
+            .health(target)
             .expect("target lives")
-            .health
             .current();
         if now < full {
             return full - now;

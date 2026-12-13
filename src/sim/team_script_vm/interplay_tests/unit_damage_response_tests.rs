@@ -64,7 +64,7 @@ fn hit_by(
 }
 
 fn queued(sim: &Simulation, id: u64) -> MissionId {
-    sim.entities().get(id).unwrap().mission.queued()
+    sim.entities().mission(id).unwrap().queued()
 }
 
 fn nav_com(sim: &Simulation, id: u64) -> Option<NavTargetRef> {
@@ -90,7 +90,7 @@ fn computer_crusher_charges_a_crushable_attacker() {
         let rhino = spawn(&mut sim, &rules, "HTNK", "Russians", (10, 10));
         let gi = spawn(&mut sim, &rules, "E1", "Americans", (11, 10));
         let source = setup(&mut sim, rhino, gi);
-        let health = |sim: &Simulation| sim.entities().get(rhino).unwrap().health.current();
+        let health = |sim: &Simulation| sim.entities().health(rhino).unwrap().current();
         let before = health(&sim);
         hit(&mut sim, &rules, rhino, source, damage);
         assert_eq!(damage == 0, health(&sim) == before);
@@ -166,9 +166,8 @@ fn computer_crusher_charges_a_crushable_attacker() {
         let gi = spawn(&mut sim, &rules, "E1", "Americans", (11, 10));
         if let Some(health) = health {
             sim.entities_mut_for_test()
-                .get_mut(rhino)
+                .health_mut_for_test(rhino)
                 .unwrap()
-                .health
                 .set_for_test(health);
         }
         let source = if source_present {
@@ -178,8 +177,8 @@ fn computer_crusher_charges_a_crushable_attacker() {
         };
         hit(&mut sim, &rules, rhino, source, 10);
         sim.entities()
-            .get(rhino)
-            .map(|rhino| (rhino.health.current(), rhino.mission.queued()))
+            .get_with_hot(rhino)
+            .map(|(_, hot)| (hot.health().current(), hot.mission().queued()))
     };
     let (health, mission) = lone(None, false).unwrap();
     assert!(health < rules.object("HTNK").unwrap().strength);

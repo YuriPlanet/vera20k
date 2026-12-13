@@ -47,7 +47,8 @@
 //! reads the object's own state and type, the frame only where a later frame
 //! cannot turn a step on again (a spent curtain stays spent), and the
 //! hidden-object count of its Cell, which only a building's arrival or
-//! departure changes, and those wake every object. The next turn's head
+//! departure changes. Each wakes actors centred in the cells it touches.
+//! The next turn's head
 //! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
 //! timers, the frame, the client's voice set, its team, its house's heal
 //! count, its target's owner, on a sixteenth frame whether it may fire on
@@ -339,12 +340,13 @@ pub(super) fn steady_visit_acts(
         illegal_target_drops, target_reach_acts,
     };
     let frame = session.binary_frame();
+    let core = entities.core_at(slot);
     bombs.has_bomb(id)
-        || (handler && entity.mission_handler_due(frame))
+        || (handler && entities.mission_handler_due_at(slot, frame))
         || (!counted_recover
             && entities
                 .estimated_health_at(slot)
-                .recovers(entity.health.current(), frame))
+                .recovers(core.health().current(), frame))
         || (passive
             && passive_block_due(
                 occupancy,
@@ -368,7 +370,7 @@ pub(super) fn steady_visit_acts(
                 rules,
             ))
         || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&id))
-        || (entity.attack_target.target().is_some()
+        || (entities.attack_target_at(slot).target().is_some()
             && ((!target_check && illegal_target_drop_frame(frame))
                 || illegal_target_drops(
                     occupancy,
@@ -421,12 +423,20 @@ pub(super) fn steady_visit_acts(
                 .object_type(entity.type_ref(), rules)
                 .is_none_or(|object| {
                     house_heals(
-                        interner, session, houses, alliances, entity, object, frame, rules,
+                        interner,
+                        session,
+                        houses,
+                        alliances,
+                        entity,
+                        core.health(),
+                        object,
+                        frame,
+                        rules,
                     )
                 }))
         // With a mission queued, the Ready/Commence (`0x00736465`,
         // `0x0051BC51`) when the object is ready to commence it.
-        || (entity.mission.queued() != MissionId::NONE
+        || (entities.mission_at(slot).queued() != MissionId::NONE
             && crate::sim::mission::authority::queued_mission_commences(
                 occupancy, entities,
             miners, interner, houses, terrain, frame, id, rules,
@@ -541,9 +551,7 @@ pub(super) const fn planned_target_check() -> bool {
 /// returned first (an unresolved target, Capture or Sabotage).
 pub(super) fn counted_target_check(entities: &EntityStore, binary_frame: u32, id: u64) -> bool {
     super::techno_ai::illegal_target_drop_frame(binary_frame)
-        && entities
-            .get(id)
-            .is_some_and(|entity| entity.attack_target.target().is_some())
+        && entities.attack_target_of(id).is_some()
 }
 
 /// Check mode: what steady `id`'s visit must leave, and whether its check
@@ -559,15 +567,18 @@ fn steady_check(
     let (slot, entity) = entities
         .get_in_hot_slot(id)
         .expect("a steady object is stored");
-    let mut expected = entity.clone();
+    let expected = entity.clone();
     let mut expected_hot = entities.hot_at(slot);
+    let actual_health = expected_hot.health().current();
     let recovers = entities
         .estimated_health_at(slot)
-        .recovers(entity.health.current(), binary_frame);
+        .recovers(actual_health, binary_frame);
     if recovers {
-        expected_hot.recover_estimated_health(entity.health.current(), binary_frame);
+        expected_hot.recover_estimated_health(actual_health, binary_frame);
     }
-    expected.settle_sleep(entities.owed_visits(id).wrapping_add(1));
+    expected_hot
+        .mission_mut()
+        .add_owed_ai_visits(entities.owed_visits(id).wrapping_add(1));
     let now = binary_frame as i32;
     let stage = !quiet && expected_hot.stage().advances(now);
     if stage {
@@ -608,7 +619,7 @@ pub(super) fn steady_candidate(
         )
         || entities.is_steady_at(slot)
         || (!object_custom_sounds.is_empty() && object_custom_sounds.contains_key(&id))
-        || extension_ai_acts(entity, object, rules)
+        || extension_ai_acts(entity, entities.health_at(slot), object, rules)
         || session.uses_local_player_shroud()
         || !session.rule_policy().allows_idle_object_sleep()
     {
@@ -626,7 +637,7 @@ pub(super) fn steady_candidate(
         bombs.has_bomb(id),
     )
         // The healer drops (`0x006FA9D8`): only a healer's target goes.
-        && (entity.attack_target.target().is_none()
+        && (entities.attack_target_at(slot).target().is_none()
             || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
         // The Behind indicator: no Cell of its that could hide it, whatever stands there.
         && super::techno_ai::behind_indicator_coord(
@@ -651,17 +662,20 @@ pub(super) fn steady_candidate(
 /// manager record it reads wakes the entity whenever it appears or leaves.
 fn steady_impossible(
     entity: &GameEntity,
+    core: crate::sim::entity_store::HotCore,
     object: &ObjectType,
     rules: &RuleSet,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
 ) -> bool {
+    let status = core.status();
+    let health_val = core.health();
     if object.deploys_into.is_some()
         || object.ambient_sound.is_some()
-        || extension_ai_acts(entity, object, rules)
+        || extension_ai_acts(entity, health_val, object, rules)
     {
         return true;
     }
-    let health = entity.health.current();
+    let health = health_val.current();
     if health <= 0
         || health > object.strength
         || (health < object.strength
@@ -674,13 +688,13 @@ fn steady_impossible(
     {
         return true;
     }
-    !entity.lifecycle.object_alive()
-        || entity.lifecycle.in_limbo()
-        || entity.death.is_dying()
+    !status.is_object_alive()
+        || status.in_limbo()
+        || status.is_dying()
         || entity.active_tube().is_some()
-        || entity.deactivated.is_offline()
+        || status.is_offline()
         || !entity.drain.is_idle()
-        || entity.needs_warp_ai()
+        || entity.needs_warp_ai(status)
         || entity.berserk.is_active()
         || entity.veterancy.rank_changed()
         || entity.behind_anim().is_some()
@@ -690,7 +704,7 @@ fn steady_impossible(
         || entity.spawn_manager().is_some()
         || entity.cloak().is_some()
         || super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
-        || crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)
+        || crate::sim::particles::spawn::damage_sparks_admit(health_val, object, rules)
 }
 
 /// The resting marks of the entity in dense slot `index` of `entities`,
@@ -738,10 +752,18 @@ fn resting_candidate_at(
         return None;
     }
     let entity = entities.get_slot(slot)?;
+    let core = entities.core_at(slot);
     let object = interner.object_type(entity.type_ref(), rules)?;
     let (quiet, quiet_imp) = if quiet_done {
         (None, false)
-    } else if quiet_impossible(entity, object, rules, slave_managers, miners) {
+    } else if quiet_impossible(
+        entity,
+        core,
+        object,
+        rules,
+        slave_managers,
+        miners,
+    ) {
         debug_assert!(
             quiet_candidate(
                 entities,
@@ -779,7 +801,7 @@ fn resting_candidate_at(
     };
     let (steady, steady_imp) = if steady_done {
         (false, false)
-    } else if steady_impossible(entity, object, rules, slave_managers) {
+    } else if steady_impossible(entity, core, object, rules, slave_managers) {
         debug_assert!(!steady_candidate(
             hidden_occupation,
             entities,
@@ -818,8 +840,9 @@ fn resting_candidate_at(
         );
         (s, false)
     };
-    let steady_summary =
-        steady.then(|| crate::sim::entity_store::SteadySummary::of(entity, object, terrain));
+    let steady_summary = steady.then(|| {
+        crate::sim::entity_store::SteadySummary::of(entity, entities.hot_at(slot), object, terrain)
+    });
     (quiet.is_some() || steady || quiet_imp || steady_imp).then_some((
         slot,
         id,
@@ -923,7 +946,8 @@ fn ai_rests(
     rules: &RuleSet,
     bombed: bool,
 ) -> bool {
-    let health = entity.health.current();
+    let core = entities.core_at(slot);
+    let health = core.health().current();
     // InfantryClass::AI's Health reset (`0x0051BC57`) at Health 0, and a
     // hurt self-healer's pulse (`0x006FA743`); the house heal arms
     // (`0x006FA79A`) the head asks, the damage sparks below.
@@ -938,18 +962,25 @@ fn ai_rests(
                     == 0))
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
-        && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
+        && !super::techno_ai::off_mission_clear_drops(
+            entities.mission_at(slot),
+            core.attack_target(),
+            entities.passive_scan_at(slot),
+        )
         // The visit's own gates: alive, not dying, no tube.
-        && entity.lifecycle.object_alive()
-        && !entity.lifecycle.in_limbo()
-        && !entity.death.is_dying()
-        && entity.active_tube().is_none()
-        // A Unit's offline sparks (`0x007360C9`) and both drain steps.
-        && !entity.deactivated.is_offline()
-        && entity.drain.is_idle()
-        // The Temporal prologue: no chain warping it, neither warped out nor
-        // warping in.
-        && !entity.needs_warp_ai()
+        && {
+            let status = core.status();
+            status.is_object_alive()
+                && !status.in_limbo()
+                && !status.is_dying()
+                && !status.is_offline()
+                && entity.active_tube().is_none()
+                // Both drain steps.
+                && entity.drain.is_idle()
+                // The Temporal prologue: no chain warping it, neither warped out nor
+                // warping in.
+                && !entity.needs_warp_ai(status)
+        }
         // A Unit's death count (`0x0073635B`) and firing counter
         // (Unit7363C9); the Hunt queue (`0x007363DE`) asks only a type that
         // deploys into a building.
@@ -971,7 +1002,7 @@ fn ai_rests(
         && !entity.veterancy.rank_changed()
         && !crate::sim::rocking::updates(entity)
         && !entity.voxel_recoil_moves()
-        && entity.charge_turret_rests(frame as i32, object)
+        && entity.charge_turret_rests(frame as i32, object, entities.rearm_timer_at(slot))
         && entity.door_rests()
         && entity.behind_anim().is_none()
         // ObjectClass::AI's fall block.
@@ -985,7 +1016,7 @@ fn ai_rests(
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
         // The flash countdown (Techno6FAC31) and the damage sparks.
         && !entities.flashing_at(slot).counting()
-        && !crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)
+        && !crate::sim::particles::spawn::damage_sparks_admit(core.health(), object, rules)
         // VERA's Extra Upgrade Crates: the self-heal step heals passengers
         // that took a Healing crate.
         && entity.passenger_role().cargo().is_none_or(|cargo| {

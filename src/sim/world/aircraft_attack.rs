@@ -41,11 +41,7 @@ pub(crate) fn aircraft_begin_attack(
     id: u64,
 ) -> (u8, i32) {
     let present = crate::sim::combat::target_present(
-        entities
-            .get(id)
-            .expect("aircraft dispatch")
-            .attack_target
-            .target(),
+        entities.attack_target_of(id),
         entities,
         terrain_objects,
     );
@@ -75,9 +71,8 @@ pub(crate) fn aircraft_reengage(
     rules: &RuleSet,
 ) -> bool {
     let entity = entities.get(id).expect("aircraft dispatch");
-    let target = entity
-        .attack_target
-        .target()
+    let target = entities
+        .attack_target_of(id)
         .filter(|&target| {
             crate::sim::combat::target_present(Some(target), entities, terrain_objects)
         })
@@ -158,7 +153,7 @@ pub(crate) fn aircraft_approach(
     rules: &RuleSet,
 ) -> ControlFlow<u8, TargetKind> {
     let entity = entities.get(id).expect("aircraft approach owner");
-    let Some(target) = entity.attack_target.target().filter(|&target| {
+    let Some(target) = entities.attack_target_of(id).filter(|&target| {
         crate::sim::combat::target_present(Some(target), entities, terrain_objects)
     }) else {
         return ControlFlow::Break(10);
@@ -192,6 +187,7 @@ pub(crate) fn aircraft_approach(
     } else if object.fighter
         || !crate::sim::movement::motion_query::is_moving_now(
             entity,
+            entities.body_facing(id).unwrap_or_default(),
             crate::sim::movement::SpeedRules::new(rules, interner, houses),
             binary_frame,
         )
@@ -245,7 +241,11 @@ pub(crate) fn aircraft_approach_face(
         .expect("live approach Target")
     } else {
         let object = interner.object_type(entity.type_ref(), rules).unwrap();
-        let snap = crate::sim::combat::build_attacker_snapshot(entity, target, None);
+        let slot = entities.slot_of(id).expect("aircraft approach owner");
+        let body_facing = entities.body_facing_at(slot);
+        let mission = entities.mission_at(slot);
+        let snap =
+            crate::sim::combat::build_attacker_snapshot(entity, body_facing, mission, target, None);
         let origin = fire_coord::fire_coordinate(
             &*entities,
             interner,
@@ -270,8 +270,8 @@ pub(crate) fn aircraft_approach_face(
             [destination.x, destination.y],
         )
     };
-    let entity = entities.get_mut(id).unwrap();
-    entity.ensure_fly_secondary_facing();
+    let (entity, body_facing) = entities.get_mut_with_body_facing(id).unwrap();
+    entity.ensure_fly_secondary_facing(*body_facing);
     entity
         .barrel_facing
         .as_mut()
@@ -297,7 +297,7 @@ impl Simulation {
         let facts = attack_mission::ExitFacts {
             ammo: entity.ammo().map_or(-1, |a| a.current()),
             target: crate::sim::combat::target_present(
-                entity.attack_target.target(),
+                self.substrate.entities.attack_target_of(id),
                 &self.substrate.entities,
                 &self.terrain_objects,
             ),
@@ -376,9 +376,15 @@ impl attack_mission::ExitHost for WorldExit<'_> {
     /// 418CAD..418CB4: a linked plane with ammunition retreats when its
     /// designated target has gone away. The manager link remains until removal.
     fn retreat(&mut self) {
-        let entity = self.sim.substrate.entities.get_mut(self.id).unwrap();
+        let (entity, mission) = self
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_mission(self.id)
+            .unwrap();
         crate::sim::mission::authority::queue_entity_mission_deferred(
             entity,
+            mission,
             MissionId::from_known(MissionType::Retreat),
         );
     }
@@ -419,20 +425,16 @@ impl attack_mission::ExitHost for WorldExit<'_> {
             self.rules,
             &mut self.effects,
         );
-        let queued = self
-            .sim
-            .substrate
-            .entities
-            .get_mut(self.id)
-            .is_some_and(|entity| {
-                crate::sim::mission::authority::queue_entity_mission_deferred(
-                    entity,
-                    MissionId::from_known(MissionType::Move),
-                )
-            });
-        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
-            entity.seldom.mega_mission.clear_attack_move_target();
-        }
+        let Some((entity, mission)) = self.sim.substrate.entities.get_mut_with_mission(self.id)
+        else {
+            return false;
+        };
+        let queued = crate::sim::mission::authority::queue_entity_mission_deferred(
+            entity,
+            mission,
+            MissionId::from_known(MissionType::Move),
+        );
+        entity.seldom.mega_mission.clear_attack_move_target();
         queued
     }
 
@@ -452,11 +454,13 @@ impl attack_mission::ExitHost for WorldExit<'_> {
             self.rules,
             &mut self.effects,
         );
-        let Some(entity) = self.sim.substrate.entities.get_mut(self.id) else {
+        let Some((entity, mission)) = self.sim.substrate.entities.get_mut_with_mission(self.id)
+        else {
             return false;
         };
         crate::sim::mission::authority::queue_entity_mission_deferred(
             entity,
+            mission,
             MissionId::from_known(MissionType::AreaGuard),
         )
     }

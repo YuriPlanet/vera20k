@@ -290,11 +290,15 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
             entity.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
             // The native member-write body reads none of these admission
             // fields; a retained member is still flashed before retirement.
-            entity.lifecycle.set_object_alive_for_test(false);
-            entity.lifecycle.set_in_limbo_for_test(true);
-            entity.health.set_for_test(0);
             let id = entity.stable_id();
             sim.entities_mut_for_test().insert(entity);
+            sim.entities_mut_for_test()
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(0);
+            let status = sim.entities_mut_for_test().status_mut_for_test(id).unwrap();
+            status.lifecycle_mut_for_test().set_object_alive_for_test(false);
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
             sim.entities_mut_for_test()
                 .flashing_mut_for_test(id)
                 .unwrap()
@@ -711,11 +715,11 @@ fn droppod_reinforcements_bypass_a_nearby_refinery() {
         );
         let members: Vec<_> = sim
             .entities()
-            .values()
-            .filter(|entity| entity.category() == EntityCategory::Infantry)
+            .values_with_status()
+            .filter(|(entity, _)| entity.category() == EntityCategory::Infantry)
             .collect();
         assert_eq!(members.len(), 2);
-        assert!(members.iter().all(|member| member.lifecycle.in_limbo()));
+        assert!(members.iter().all(|(_, status)| status.in_limbo()));
     }
 }
 
@@ -836,24 +840,29 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             .values()
             .find(|entity| entity.native_unique_id() == int(&row["plane"]["native_id"]))
             .unwrap();
-        let xyz = crate::sim::movement::ground_pose::object_location(plane, sim.resolved_terrain());
+        let xyz = crate::sim::movement::ground_pose::object_location(
+            plane,
+            sim.entities().on_bridge(plane.stable_id()),
+            sim.resolved_terrain(),
+        );
         assert_eq!(
             vec![xyz.x, xyz.y, xyz.z],
             expected(&row["plane"]["xyz"]),
             "{input}"
         );
+        let plane_mission = sim.entities().mission(plane.stable_id()).unwrap();
         assert_eq!(
-            plane.mission.current().raw(),
+            plane_mission.current().raw(),
             int(&row["plane"]["mission"]),
             "{input}"
         );
         assert_eq!(
-            plane.mission.queued().raw(),
+            plane_mission.queued().raw(),
             int(&row["plane"]["queued"]),
             "{input}"
         );
         assert_eq!(
-            plane.lifecycle.in_limbo(),
+            sim.entities().in_limbo(plane.stable_id()),
             row["plane"]["limbo"].as_bool().unwrap(),
             "{input}"
         );
@@ -877,7 +886,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         );
         let native_id = |id| sim.entities().get(id).unwrap().native_unique_id();
         assert_eq!(
-            plane.attack_target.target().unwrap(),
+            sim.entities().attack_target_of(plane.stable_id()).unwrap(),
             crate::sim::combat::TargetKind::Cell(
                 int(&row["plane"]["target_cell"][0]) as u16,
                 int(&row["plane"]["target_cell"][1]) as u16
@@ -905,9 +914,9 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         );
         let limbo: Vec<_> = sim
             .entities()
-            .values()
-            .filter(|entity| entity.category() == EntityCategory::Infantry)
-            .map(|entity| entity.lifecycle.in_limbo())
+            .values_with_status()
+            .filter(|(entity, _)| entity.category() == EntityCategory::Infantry)
+            .map(|(_, status)| status.in_limbo())
             .collect();
         assert_eq!(
             limbo,
@@ -1259,7 +1268,7 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
         let expected = row["members"].as_array().unwrap();
         assert_eq!(team.members.len(), expected.len(), "{input}");
         for (member, native) in team.members.iter().zip(expected) {
-            let entity = sim.entities().get(member.id).unwrap();
+            let (entity, status) = sim.entities().get_with_status(member.id).unwrap();
             assert_eq!(
                 entity.native_unique_id(),
                 int(&native["native_id"]),
@@ -1271,12 +1280,12 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
                 "{input}"
             );
             assert_eq!(
-                entity.lifecycle.in_limbo(),
+                status.in_limbo(),
                 int(&native["limbo"]) != 0,
                 "{input}"
             );
             assert_eq!(
-                entity.lifecycle.object_alive(),
+                status.is_object_alive(),
                 int(&native["alive"]) != 0,
                 "{input}"
             );
@@ -1303,13 +1312,14 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
                 native["veterancy"].as_str().unwrap(),
                 "{input}"
             );
+            let entity_mission = sim.entities().mission(entity.stable_id()).unwrap();
             assert_eq!(
-                entity.mission.current().raw(),
+                entity_mission.current().raw(),
                 int(&native["mission"]),
                 "{input}"
             );
             assert_eq!(
-                entity.mission.queued().raw(),
+                entity_mission.queued().raw(),
                 int(&native["queued"]),
                 "{input}"
             );
@@ -1415,15 +1425,21 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
                         &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap();
-                let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
+                let (entity, status) = sim
+                    .entities_mut_for_test()
+                    .get_mut_with_status_for_test(id)
+                    .unwrap();
                 entity.set_native_unique_id_for_test(int(&state["native_id"]));
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_object_alive_for_test(int(&state["alive"]) != 0);
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(int(&state["limbo"]) != 0);
-                entity.health.set_for_test(int(&state["health"]));
+                sim.entities_mut_for_test()
+                    .health_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(int(&state["health"]));
                 id
             })
             .collect();
@@ -1575,10 +1591,10 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
         .iter()
         .zip(row["members_after"].as_array().unwrap())
     {
-        let entity = sim.entities().get(member.id).unwrap();
+        let (entity, entity_hot) = sim.entities().get_with_hot(member.id).unwrap();
         assert_eq!(entity.native_unique_id(), int(&native["native_id"]));
-        assert_eq!(entity.mission.current().raw(), int(&native["mission"]));
-        assert_eq!(entity.mission.queued().raw(), int(&native["queued"]));
+        assert_eq!(entity_hot.mission().current().raw(), int(&native["mission"]));
+        assert_eq!(entity_hot.mission().queued().raw(), int(&native["queued"]));
         assert_eq!(
             entity.navigation.nav_com(),
             Some(crate::sim::components::NavTargetRef::Cell {
@@ -1701,7 +1717,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     );
     for id in original_members {
         assert_eq!(sim.team_script_vm().vm().team_for_member(id), None);
-        assert!(sim.entities().get(id).unwrap().lifecycle.object_alive());
+        assert!(sim.entities().is_object_alive(id));
     }
     assert_eq!(
         [

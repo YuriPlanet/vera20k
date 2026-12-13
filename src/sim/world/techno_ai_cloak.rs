@@ -124,9 +124,10 @@ fn stock_cloak_tick_facts(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let rank_cloak = has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Cloak);
     let intrinsic_cloak = has_stealth_ability(entity, object, rules.ares());
+    let status = entities.status_at(slot);
     // vt+0x1D4 / vt+0x1D8 (`0x0070C5B0` / `0x0070C5C0`, reading
     // `TechnoClass+0x270`/`+0x271`): a Chrono teleport or a Temporal warp.
-    let chrono_active = entity.is_warped_out() || entity.is_warping_in();
+    let chrono_active = status.is_warped_out() || entity.is_warping_in();
     // `FootClass::IsCloakable @ 0x004DBDA0` (vtable +0x288) =
     // `HasStealthAbility() && !(CloakStop(+0xC93) && locomotor->Is_Moving_Now())`,
     // the locomotor's ILocomotion+0x80 at `0x004DBDDD`, asked only under
@@ -144,6 +145,7 @@ fn stock_cloak_tick_facts(
                 && !is_building
                 && crate::sim::movement::motion_query::is_moving_now(
                     entity,
+                    entities.body_facing_at(slot),
                     crate::sim::movement::SpeedRules::new(rules, interner, houses),
                     session.binary_frame(),
                 ))
@@ -178,7 +180,7 @@ fn stock_cloak_tick_facts(
         // ShouldNotCloak10043A97 falls back to the generator-cell test at
         //10043B04 when driverless; it does not reject generator cloak.
         (is_cloakable || rank_cloak)
-            && !entity.deactivated.is_offline()
+            && !status.is_offline()
             && !entity.driver_killed()
             && ares_self_cloak_condition_holds(
                 entities,
@@ -244,10 +246,13 @@ fn stock_cloak_tick_facts(
     // replaces stock CanAutoCloak's `GetHeight() < 1` gate below.
     let cloaked_by_own_house = if rules.ares() {
         cloaked_by_own_house
-            && crate::sim::movement::air_movement::current_fly_height(entity, terrain)
-                <= rules
-                    .ares_cloak_power()
-                    .cloak_height(rules.general.hover_height)
+            && crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ) <= rules
+                .ares_cloak_power()
+                .cloak_height(rules.general.hover_height)
     } else {
         cloaked_by_own_house
     };
@@ -263,13 +268,15 @@ fn stock_cloak_tick_facts(
         // it rejects before the retained-target weapon/range query.
         // Ares CloakAllowed10043990 asks recloak before weapon rearm.
         && (!rules.ares() || entity.cloak().is_some_and(|cloak| cloak.recloak_delay().expired(current_frame)))
-        && entity.seldom.rearm_timer.timer().expired(current_frame)
+        && entities
+            .rearm_timer(id)
+            .is_none_or(|timer| timer.timer().expired(current_frame))
         // 4. `Target(+0x2B4) != 0 && CanFireAtTarget(vt+0x3AC)`.
         //    6FBEF4..6FBF01 calls the canonical selected-weapon/InRange owner
         //    (6F7780), not GetFireError. An ordinary Attack retains a distant
         //    target and must still permit cloak entry.
         //    Consumed original controls: tools/spatial_oracle/cloak_target_gate.
-        && !entity.attack_target.target().is_some_and(|target| {
+        && !entities.attack_target_of(id).is_some_and(|target| {
             techno_can_fire_at_target(occupancy, entities, interner, terrain_objects, alliances, terrain, overlays, session.binary_frame(), id, target, rules, registry)
         })
         // CanAutoCloak @006FBDC0 (6FBF0A..6FBF1C) exempts Buildings (WhatAmI
@@ -286,7 +293,11 @@ fn stock_cloak_tick_facts(
         // 8. `GetHeight() < 1`. Ares CloakAllowed10043990 has no height
         //    gate; the passive arm above applies CloakHeight instead.
         && (rules.ares()
-            || crate::sim::movement::air_movement::current_fly_height(entity, terrain) < 1)
+            || crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ) < 1)
         // `IsReadyToCloak_Wrapper`: a ready object still refuses while any
         // active effect forces a decloak.
         && !entity.effect_force_decloak();
@@ -324,7 +335,7 @@ fn stock_cloak_tick_facts(
         can_auto_cloak,
         should_uncloak,
         health_strictly_above_condition_red(
-            entity.health,
+            entities.health_at(slot),
             object.strength,
             rules.general.condition_red,
         ),
@@ -601,9 +612,8 @@ fn sensor_targeters_in_native_dispatch_order(
     entities
         .iter_sorted()
         .filter_map(|(targeter_id, targeter)| {
-            let targets_cloaker = targeter
-                .attack_target
-                .target()
+            let targets_cloaker = entities
+                .attack_target_of(targeter_id)
                 .is_some_and(|target| target == TargetKind::Entity(cloaker_id));
             let admitted = targeter.owner() == cloaker_owner
                 || fog.has_sensor_for_house(targeter.owner(), cloaker_cell.0, cloaker_cell.1);
@@ -1099,7 +1109,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("A");
         let type_ref = sim.interner.intern("SUB");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             0,
             0,
@@ -1116,7 +1126,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
         entity.set_cloak_for_test(Some(Box::new(
             crate::sim::cloak_disguise::CloakRuntime::new(0),
         )));
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_with_hot_for_test(entity, hot);
         let facts = stock_cloak_tick_facts(
             &sim.substrate.occupancy,
             &sim.substrate.entities,

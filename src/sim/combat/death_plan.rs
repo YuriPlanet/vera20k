@@ -204,7 +204,7 @@ fn native_death_plan(
     dead_id: u64,
     killing: Option<&EntityDamageEvent>,
 ) -> Option<DeathPlan> {
-    let entity = entities.get(dead_id)?;
+    let (entity, hot) = entities.get_with_hot(dead_id)?;
     let object = interner.object_type(entity.type_ref(), rules);
     // Phobos `TechnoClass_ReceiveDamage_Explodes` (hook `0x702603`): a
     // building whose `Explodes.DuringBuildup=false` and that is being built or
@@ -214,7 +214,7 @@ fn native_death_plan(
         == crate::map::entities::EntityCategory::Structure
         && object.is_some_and(|object| !object.explodes_during_buildup(rules))
         && matches!(
-            entity.mission.current().known(),
+            hot.mission().current().known(),
             Some(
                 crate::sim::mission::MissionType::Construction
                     | crate::sim::mission::MissionType::Selling
@@ -235,7 +235,7 @@ fn native_death_plan(
             let numbered_weapon = super::combat_weapon::get_weapon(
                 entity,
                 object,
-                super::combat_weapon::attacker_facts(entity, object).current_weapon_number,
+                entity.current_weapon_number(),
                 entities,
                 rules,
                 interner,

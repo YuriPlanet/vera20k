@@ -13,6 +13,7 @@
 mod network_isolation_tests;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::rules::error::RulesError;
@@ -281,9 +282,16 @@ impl NativeRulesPhaseReceipt {
 pub struct NativeScenarioRulesReceipt {
     pre_reset: NativeRulesPhaseReceipt,
     post_reset: NativeRulesPhaseReceipt,
+    campaign_countries: BTreeMap<String, crate::rules::ruleset::CountryIdx>,
 }
 
 impl NativeScenarioRulesReceipt {
+    /// These constructors interleave with campaign houses and their supers,
+    /// after the two rules phases. Each belongs to the house that triggered it.
+    pub fn take_campaign_countries(&mut self) -> BTreeMap<String, crate::rules::ruleset::CountryIdx> {
+        std::mem::take(&mut self.campaign_countries)
+    }
+
     /// Constructor count for the pre-reset native pass, exposed to app tests
     /// that exercise the production Fresh_Init startup/descriptor route.
     #[cfg(any(test, feature = "test-support"))]
@@ -1335,6 +1343,7 @@ impl NativeRulesProcessOwner {
     where
         F: FnOnce(RuleSet) -> T,
     {
+        let campaign = matches!(&prefix, NativeScenarioRulesPrefix::Campaign(_));
         let clear_classes = !matches!(&prefix, NativeScenarioRulesPrefix::RandomMap(_));
         let (pre_reset_trace, mode_rules_override) = match prefix {
             NativeScenarioRulesPrefix::NonCampaign(mode)
@@ -1438,6 +1447,11 @@ impl NativeRulesProcessOwner {
         if let Some(retail) = self.sources.personal_rules.pathfinder_override() {
             processed.apply_match_pathfinder(retail);
         }
+        let campaign_countries = if campaign {
+            processed.register_campaign_countries(map_rules_overrides)
+        } else {
+            BTreeMap::new()
+        };
         let mut rules = match RuleSet::from_processed_rules(&processed) {
             Ok(rules) => rules,
             Err(error) => {
@@ -1462,6 +1476,7 @@ impl NativeRulesProcessOwner {
                 processed_ini,
                 fixed_art_ini: self.sources.fixed_art.clone(),
                 receipt: NativeScenarioRulesReceipt {
+                    campaign_countries,
                     pre_reset: NativeRulesPhaseReceipt {
                         events: pre_reset_events,
                         allocated_super_weapon_type_count: pre_reset_super_count,

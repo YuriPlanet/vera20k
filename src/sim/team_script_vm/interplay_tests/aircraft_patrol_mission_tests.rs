@@ -39,9 +39,8 @@ fn scene() -> (Simulation, RuleSet, u64) {
         .mission_assign_exact(plane, MissionId::from_known(MissionType::Patrol), 0)
         .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(plane)
+        .mission_mut_for_test(plane)
         .unwrap()
-        .mission
         .set_handler_state_for_test(2);
     sim.assign_aircraft_destination_for_test(
         plane,
@@ -82,9 +81,8 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
     )
     .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(plane)
+        .mission_mut_for_test(plane)
         .unwrap()
-        .mission
         .set_handler_state_for_test(0);
     crate::sim::test_hooks::dispatch_mission_for_test(
         &mut sim,
@@ -99,12 +97,12 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         "changed team target releases the old leg"
     );
     assert_eq!(
-        wing.attack_target.target(),
+        sim.entities().attack_target_of(wing.stable_id()),
         None,
         "changed team target releases the old aim"
     );
-    let plane = sim.entities().get(plane).unwrap();
-    assert_eq!(plane.mission.handler_state(), 1);
+    let (plane, plane_hot) = sim.entities().get_with_hot(plane).unwrap();
+    assert_eq!(plane_hot.mission().handler_state(), 1);
     assert_eq!(plane.navigation.nav_com(), Some(NavTargetRef::cell(20, 10)));
 }
 
@@ -139,7 +137,7 @@ fn team_do_mission_25_reaches_patrol_dispatch_and_enters_idle() {
         .mission_commence_exact(plane, 0)
         .unwrap();
     assert_eq!(
-        sim.entities().get(plane).unwrap().mission.current().known(),
+        sim.entities().mission(plane).unwrap().current().known(),
         Some(MissionType::Patrol)
     );
     crate::sim::test_hooks::dispatch_mission_for_test(
@@ -149,7 +147,7 @@ fn team_do_mission_25_reaches_patrol_dispatch_and_enters_idle() {
         &mut ObjectAiCtx::default(),
     );
     assert_ne!(
-        sim.entities().get(plane).unwrap().mission.current().known(),
+        sim.entities().mission(plane).unwrap().current().known(),
         Some(MissionType::Patrol)
     );
 }

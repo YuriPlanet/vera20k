@@ -40,20 +40,20 @@ fn mem_i32(scene: &HeadlessScenario, at: usize) -> i32 {
 
 /// The first live, placed unit or infantryman with more than 50 health.
 fn ground_object(scene: &HeadlessScenario) -> (u64, (u16, u16)) {
-    scene
-        .sim()
-        .entities()
-        .iter_sorted()
-        .find(|(_, e)| {
+    let entities = scene.sim().entities();
+    entities
+        .iter_with_hot()
+        .find(|&(_, e, hot)| {
+            let s = hot.status();
             matches!(
                 e.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
-            ) && e.health.current() > 50
-                && e.lifecycle.object_alive()
-                && e.lifecycle.cell_marked()
-                && !e.lifecycle.in_limbo()
+            ) && hot.health().current() > 50
+                && s.is_object_alive()
+                && s.cell_marked()
+                && !s.in_limbo()
         })
-        .map(|(id, e)| (id, (e.position.rx(), e.position.ry())))
+        .map(|(id, e, _)| (id, (e.position.rx(), e.position.ry())))
         .expect("the map has a placed ground object")
 }
 
@@ -102,8 +102,7 @@ fn set_property_and_heal_write_health_through_its_owner() {
     scene.tick();
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
     assert_eq!([mem_i32(&scene, 0), mem_i32(&scene, 4)], [0, 0]);
-    let entity = scene.sim().entities().get(unit).expect("unit lives");
-    assert_eq!(entity.health.current(), 15);
+    assert_eq!(scene.sim().entities().health(unit).expect("unit lives").current(), 15);
 }
 
 /// A trigger's `Log` action logs the text `trigger_create` copied, after
@@ -391,10 +390,12 @@ fn a_timed_convert_reverts() {
     let (unit, from) = sim
         .entities()
         .iter_sorted()
-        .filter(|(_, e)| {
+        .filter(|&(id, e)| {
             e.category() == EntityCategory::Unit
-                && e.lifecycle.object_alive()
-                && !e.lifecycle.in_limbo()
+                && sim
+                    .entities()
+                    .status(id)
+                    .is_some_and(|s| s.is_object_alive() && !s.in_limbo())
         })
         .find_map(|(id, e)| Some((id, entity_object_type(sim.interner(), e, rules)?)))
         .expect("the map has a vehicle");

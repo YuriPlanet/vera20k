@@ -729,12 +729,14 @@ pub(crate) fn pre_receive_damage(
     }
     emissions.spawn_anims(world, rules);
     if let Some(base_size) = result.hit_flash_size {
+        let (target, target_status) = world
+            .substrate
+            .entities
+            .get_with_status(event.target_id)
+            .expect("the stage read the target");
         let coords = crate::sim::movement::ground_pose::object_get_coords(
-            world
-                .substrate
-                .entities
-                .get(event.target_id)
-                .expect("the stage read the target"),
+            target,
+            target_status.on_bridge(),
             world.resolved_terrain.as_ref(),
         );
         combat_light_requests
@@ -801,7 +803,7 @@ fn shield_stage(
     if event.receiver_flags.ignore_defenses {
         return None;
     }
-    let target = entities.get(event.target_id)?;
+    let (target, target_status) = entities.get_with_status(event.target_id)?;
     let target_type = interner.object_type(target.type_ref(), rules)?;
     let warhead = rules.warhead(interner.resolve(event.warhead_ref))?;
     let frame = session.binary_frame() as i32;
@@ -818,7 +820,11 @@ fn shield_stage(
     let mut emissions = ShieldEmissions::default();
     // `pTechno->Location` for the break animation, `pTechno->GetCoords()` for
     // the absorbed-hit animation and the `FireWeaponAtSelf` impact.
-    let location = crate::sim::movement::ground_pose::object_location(target, resolved_terrain);
+    let location = crate::sim::movement::ground_pose::object_location(
+        target,
+        target_status.on_bridge(),
+        resolved_terrain,
+    );
     let shield_coord = crate::sim::anim_class::AnimWorldCoord {
         x: location.x,
         y: location.y,
@@ -827,13 +833,16 @@ fn shield_stage(
     let owner_house = target.owner();
     let owner_object = event.target_id;
     let impact = {
-        let coords =
-            crate::sim::movement::ground_pose::object_get_coords(target, resolved_terrain);
+        let coords = crate::sim::movement::ground_pose::object_get_coords(
+            target,
+            target_status.on_bridge(),
+            resolved_terrain,
+        );
         [coords.x, coords.y, coords.z]
     };
     let shield_return = (|| {
         // `!health || Temporal || damage == 0` returns the damage unchanged.
-        let temporal = target.is_warped_out();
+        let temporal = target_status.is_warped_out();
         let mut remaining = receiver_input;
         if !shield_was_active || temporal || receiver_input == 0 {
             return remaining;
@@ -1678,10 +1687,10 @@ fn enabled_by_owner_building(
         return Some(false);
     };
     Some(house.base_projection().buildings().iter().any(|&building_id| {
-        let Some(building) = entities.get(building_id) else {
+        let Some((building, building_status)) = entities.get_with_status(building_id) else {
             return false;
         };
-        if building.deactivated.is_offline()
+        if building_status.is_offline()
             || entities.is_under_emp(building_id)
             || !crate::sim::power_system::is_building_powered(
                 power_states.as_map(),
@@ -1710,9 +1719,11 @@ pub(crate) fn tick(
     rules: &RuleSet,
 ) -> ShieldEmissions {
     let frame = world.session.binary_frame() as i32;
-    let Some(entity) = world.substrate.entities.get(id) else {
+    let Some((entity, core)) = world.substrate.entities.get_with_core(id) else {
         return ShieldEmissions::default();
     };
+    let status = core.status();
+    let health = core.health();
     let Some(mut state) = entity.shield().cloned() else {
         return ShieldEmissions::default();
     };
@@ -1722,13 +1733,13 @@ pub(crate) fn tick(
 
     // `InLimbo || IsImmobilized` skips the visit; a dead, removed or sinking
     // object drops its shield entirely.
-    if entity.lifecycle.in_limbo()
-        || entity.health.current() <= 0
-        || !entity.lifecycle.object_alive()
+    if status.in_limbo()
+        || !health.is_alive()
+        || !status.is_object_alive()
         || entity.sinking.is_active()
     {
-        if entity.health.current() <= 0
-            || !entity.lifecycle.object_alive()
+        if !health.is_alive()
+            || !status.is_object_alive()
             || entity.sinking.is_active()
         {
             // The shield pointer is gone; its attached idle animation still
@@ -1759,9 +1770,9 @@ pub(crate) fn tick(
             .interner
             .object_type(entity.type_ref(), rules)
             .map_or(1, |object| object.strength);
-        entity.health.ratio(strength)
+        health.ratio(strength)
     };
-    state.temporal = entity.is_warped_out();
+    state.temporal = status.is_warped_out();
     if state.temporal {
         if state.hp <= 0 {
             state.timers.respawn.pause(frame);
@@ -1779,7 +1790,7 @@ pub(crate) fn tick(
     // but never calls AI_Temporal: its global-frame countdown keeps running.
     // The latch also gates the launch frame before BeingWarpedOut is set.
     // Teleport Process state 2 clears it at 0x7198E4 as warp-in begins.
-    if entity.chrono_warp_latch() || entity.ai_frozen() {
+    if entity.chrono_warp_latch() || entity.ai_frozen(status) {
         return ShieldEmissions::default();
     }
 
@@ -1801,7 +1812,7 @@ pub(crate) fn tick(
 
     // `OnlineCheck` for a Powered shield type.
     if ty.powered() {
-        let active = !entity.deactivated.is_offline()
+        let active = !status.is_offline()
             && !world.substrate.entities.is_under_emp(id)
             && crate::sim::power_system::is_building_powered(
                 world.power_states.as_map(),
@@ -1818,17 +1829,19 @@ pub(crate) fn tick(
 
     let mut emissions = ShieldEmissions::default();
     let context = {
-        let entity = world
+        let (entity, status) = world
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .expect("the entity was read above");
         let location = crate::sim::movement::ground_pose::object_location(
             entity,
+            status.on_bridge(),
             world.resolved_terrain.as_ref(),
         );
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             world.resolved_terrain.as_ref(),
         );
         ShieldObjectContext {
@@ -2353,10 +2366,11 @@ pub(crate) fn apply_shield_modifiers(
             let location = world
                 .substrate
                 .entities
-                .get(target_id)
-                .map(|target| {
+                .get_with_status(target_id)
+                .map(|(target, target_status)| {
                     let location = crate::sim::movement::ground_pose::object_location(
                         target,
+                        target_status.on_bridge(),
                         world.resolved_terrain.as_ref(),
                     );
                     crate::sim::anim_class::AnimWorldCoord {
@@ -2383,10 +2397,11 @@ pub(crate) fn apply_shield_modifiers(
                 let impact = world
                     .substrate
                     .entities
-                    .get(target_id)
-                    .map(|target| {
+                    .get_with_status(target_id)
+                    .map(|(target, target_status)| {
                         let coords = crate::sim::movement::ground_pose::object_get_coords(
                             target,
+                            target_status.on_bridge(),
                             world.resolved_terrain.as_ref(),
                         );
                         [coords.x, coords.y, coords.z]

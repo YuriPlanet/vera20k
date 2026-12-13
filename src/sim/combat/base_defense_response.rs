@@ -254,10 +254,16 @@ impl ResponseSelection {
                     ResponseMission::Rescue => MissionType::Rescue,
                     ResponseMission::AreaGuard => MissionType::AreaGuard,
                 };
-                let Some(responder_entity) = entities.get_mut(responder.entity_id) else {
+                let Some((responder_entity, responder_mission)) =
+                    entities.get_mut_with_mission(responder.entity_id)
+                else {
                     continue;
                 };
-                queue_entity_mission_deferred(responder_entity, MissionId::from_known(mission));
+                queue_entity_mission_deferred(
+                    responder_entity,
+                    responder_mission,
+                    MissionId::from_known(mission),
+                );
                 responder_entity.set_archive_target(Some(TargetKind::Entity(victim_id)));
                 // Sim-scale deviation (notes wait for the world caller): the
                 // responders' Target setters apply after the loop, so a
@@ -435,7 +441,7 @@ pub(crate) fn respond_to_base_attack(
         || houses
             .get(&victim_owner)
             .is_some_and(|house| house.commander_controls_units(rules))
-        || attacker.lifecycle.in_limbo()
+        || entities.in_limbo(attacker.stable_id())
         // `0x00708114`: `[g_GameMode 0x00A8B238] == 0 && this->Is_Armed
         // (vt+0x2AC)` — an armed victim in that game mode defends itself
         // instead of calling for help.
@@ -607,11 +613,17 @@ pub(crate) fn respond_to_base_attack_scan(
     // Admission retains native lazy map-query effects on shared Dummy. Entity
     // and mission mutations follow the scan.
     let entities = &*entity_store;
-    let (Some(victim), Some(attacker)) = (entities.get(victim_id), entities.get(attacker_id))
-    else {
+    let (Some(victim), Some((attacker, attacker_status))) = (
+        entities.get(victim_id),
+        entities.get_with_status(attacker_id),
+    ) else {
         return;
     };
-    let attacker_coord = ground_pose::object_get_coords(attacker, map.resolved_terrain.as_ref());
+    let attacker_coord = ground_pose::object_get_coords(
+        attacker,
+        attacker_status.on_bridge(),
+        map.resolved_terrain.as_ref(),
+    );
     let attacker_coord = [attacker_coord.x, attacker_coord.y, attacker_coord.z];
     let victim_is_self_anchor = victim.archive_target() == Some(TargetKind::Entity(victim_id));
     for class in [ResponderClass::Infantry, ResponderClass::Unit] {
@@ -627,9 +639,11 @@ pub(crate) fn respond_to_base_attack_scan(
             if !selection.can_scan() {
                 break;
             }
-            let Some(candidate) = entities.get(candidate_id) else {
+            let Some((candidate_slot, candidate)) = entities.get_in_hot_slot(candidate_id) else {
                 continue;
             };
+            let candidate_status = entities.status_at(candidate_slot);
+            let candidate_mission = entities.mission_at(candidate_slot);
             let Some(candidate_object) = interner.object_type(candidate.type_ref(), rules) else {
                 continue;
             };
@@ -651,6 +665,7 @@ pub(crate) fn respond_to_base_attack_scan(
                 power_states,
                 rules,
                 candidate,
+                candidate_mission,
                 candidate_object,
                 victim,
                 attacker_id,
@@ -725,7 +740,11 @@ pub(crate) fn respond_to_base_attack_scan(
                 continue;
             }
 
-            let current_coord = ground_pose::object_get_coords(candidate, Some(terrain));
+            let current_coord = ground_pose::object_get_coords(
+                candidate,
+                candidate_status.on_bridge(),
+                Some(terrain),
+            );
             let raw_score = evaluate_target_threat(ThreatFacts {
                 threat_posed: live_threat_posed(
                     candidate,
@@ -762,7 +781,7 @@ pub(crate) fn respond_to_base_attack_scan(
                 in_non_base_defense_team: teams
                     .team_for_member(candidate_id)
                     .is_some_and(|(_, is_base_defense)| !is_base_defense),
-                mission_is_harvest: candidate.mission.current().known()
+                mission_is_harvest: candidate_mission.current().known()
                     == Some(MissionType::Harvest),
             });
             if raw_score == 0 {

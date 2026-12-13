@@ -82,10 +82,10 @@ impl Simulation {
         bridge_state_changed: &mut bool,
     ) -> Result<TrackProcessEntry, crate::sim::world::FrameAdvanceError> {
         let frame = self.session.binary_frame();
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(TrackProcessEntry::Return);
         };
-        if entity.death.is_dying() || !entity.lifecycle.object_alive() {
+        if status.is_dying() || !status.is_object_alive() {
             return Ok(TrackProcessEntry::Return);
         }
         if super::track_head::active_track_family(entity).is_some() {
@@ -150,7 +150,7 @@ impl Simulation {
                 .unwrap()
                 .ensure_installed_track_state();
         }
-        let entity = self.substrate.entities.get(id).unwrap();
+        let (entity, hot) = self.substrate.entities.get_with_hot(id).unwrap();
         let current = super::ground_pose::position_world_coord(&entity.position);
         let loco = entity.locomotor.as_ref().unwrap();
         let mut latched = loco.track_turn_latched(family).unwrap();
@@ -159,7 +159,7 @@ impl Simulation {
         // Drive4B06D5..4B0772 / Ship69FD7F..69FE1C: Guard (current +AC = 5)
         // with no valid track at its non-null exact destination takes the
         // same stop/waypoint pair, before Facing sampling.
-        if entity.mission.current().known() == Some(MissionType::Guard)
+        if hot.mission().current().known() == Some(MissionType::Guard)
             && !valid
             && destination.is_some_and(|dest| dest == current)
         {
@@ -193,7 +193,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return Ok(TrackProcessEntry::Return);
         }
-        let rotating = entity.body_facing.is_rotating(frame);
+        let rotating = hot.body_facing().is_rotating(frame);
         let was_latched = latched;
         let completed = sample(&mut latched, rotating);
         if latched != was_latched {
@@ -220,9 +220,14 @@ impl Simulation {
                 effects,
             )?;
             // Native reloads these three bytes after the synchronous callback.
-            if !self.substrate.entities.get(id).is_some_and(|e| {
-                e.lifecycle.object_alive() && !e.lifecycle.in_limbo() && !e.is_falling_down()
-            }) {
+            if !self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(e, status)| {
+                    status.is_object_alive() && !status.in_limbo() && !e.is_falling_down()
+                })
+            {
                 return Ok(TrackProcessEntry::Return);
             }
         }
@@ -267,8 +272,8 @@ pub(crate) fn track_process_rest_tail(
     id: u64,
     rules: &RuleSet,
 ) {
-    if !entities.get(id).is_some_and(|entity| {
-        entity.lifecycle.object_alive()
+    if !entities.get_with_status(id).is_some_and(|(entity, status)| {
+        status.is_object_alive()
             && entity
                 .locomotor
                 .as_ref()
@@ -302,13 +307,13 @@ pub(crate) fn track_process_rest_tail(
 /// SetSpeedFraction(0). Original whole-Process controls: track_order_path
 /// --rest.
 pub(crate) fn track_rest_speed_tail(entities: &mut EntityStore, id: u64) {
-    if let Some(entity) = entities.get_mut_if(id, |entity| {
+    if let Some((entity, _)) = entities.get_mut_if_with_status(id, |entity, status| {
         entity.locomotor.as_ref().is_some_and(|loco| {
             // The speed first: a unit at rest is let go without its
             // path being read (VERA-only order; every test only reads).
             TrackFamily::from_kind(loco.active_kind()).is_some_and(|family| {
                 entity.foot_speed.speed_fraction_is_positive()
-                    && entity.lifecycle.object_alive()
+                    && status.is_object_alive()
                     && loco.track_destination(family).is_none()
                     && loco.track_head(family).is_none()
                     && entity.navigation.path_replay().first_direction().is_none()
@@ -340,11 +345,12 @@ fn track_movement_gates(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return false;
     };
+    let status = hot.status();
     let moving = super::motion_query::is_moving(entity).unwrap_or(false);
-    let mission = entity.mission.effective().known();
+    let mission = hot.mission().effective().known();
     // 4B08D1..4B08FD: Guard while not moving, or Unload, take the tail.
     if (mission == Some(MissionType::Guard) && !moving) || mission == Some(MissionType::Unload) {
         return false;
@@ -367,8 +373,14 @@ fn track_movement_gates(
             )
         {
             let terrain = resolved_terrain;
-            if let Some(entity) = entities.get_mut(id) {
-                super::navcom::track_move_to(entity, coord, terrain, session.binary_frame());
+            if let Some((entity, status)) = entities.get_mut_with_status(id) {
+                super::navcom::track_move_to(
+                    entity,
+                    *status,
+                    coord,
+                    terrain,
+                    session.binary_frame(),
+                );
             }
         }
         return false;
@@ -379,7 +391,7 @@ fn track_movement_gates(
     // No turn was active above; dropping the track clears +40, and the
     // waypoint's Move_To sets only +4C. The immediate Is_Moving_Now
     // wake test therefore fails. Wakes are sampled in the frame batch.
-    if entity.in_playfield() && mission != Some(MissionType::Enter) && moving {
+    if status.in_playfield() && mission != Some(MissionType::Enter) && moving {
         let destination = super::track_path::track_destination_or_null(entity);
         // Unrepresented precheck inputs (no zone topology or bounds in a
         // component fixture) admit Process_Movement unchanged.

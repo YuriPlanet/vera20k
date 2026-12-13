@@ -219,7 +219,7 @@ fn install_system(
             "aircraft" => EntityCategory::Aircraft,
             _ => EntityCategory::Structure,
         };
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
             stable,
             44,
             48,
@@ -249,7 +249,7 @@ fn install_system(
                     .set_foundation_for_test("2x2".into());
             }
         }
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, entity_hot));
         Some(stable)
     } else {
         None

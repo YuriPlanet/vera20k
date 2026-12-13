@@ -101,6 +101,8 @@ pub(crate) fn raw_at(
 /// the physical movement adapter and the later Infantry Doing consumer.
 pub(super) fn finish_fresh_head(
     entity: &mut crate::sim::game_entity::GameEntity,
+    object_alive: bool,
+    body_facing: &mut super::FacingClass,
     native_frame: u32,
 ) -> bool {
     let Some(loco) = entity.locomotor.as_mut() else {
@@ -114,7 +116,7 @@ pub(super) fn finish_fresh_head(
         return false;
     };
     loco.begin_walk_motion();
-    if entity.lifecycle.object_alive() {
+    if object_alive {
         let current = super::ground_pose::position_world_coord(&entity.position);
         let facing = crate::util::direction_tables::facing16_from_delta(
             head.x.wrapping_sub(current.x),
@@ -122,12 +124,12 @@ pub(super) fn finish_fresh_head(
         );
         if mech {
             // Mech 5B10F7..5B111C sets the target and waits for its hull.
-            super::drive_do_turn(entity, facing, native_frame);
-            if entity.body_facing.is_rotating(native_frame) {
+            super::drive_do_turn(body_facing, facing, native_frame);
+            if body_facing.is_rotating(native_frame) {
                 return true;
             }
         } else {
-            super::locomotor_turn::walk_do_turn(entity, facing, native_frame);
+            super::locomotor_turn::walk_do_turn(body_facing, facing, native_frame);
         }
         entity
             .foot_speed
@@ -154,8 +156,8 @@ pub(crate) fn release_walk_occupation_before_foot_limbo(
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
-    let Some((owner, coord)) = entities.get(id).and_then(|e| {
-        if e.lifecycle.in_limbo() {
+    let Some((owner, coord)) = entities.get_with_status(id).and_then(|(e, status)| {
+        if status.in_limbo() {
             return None;
         }
         let loco = e.locomotor.as_ref()?;
@@ -411,7 +413,6 @@ mod tests {
         {
             let mut actor =
                 crate::sim::game_entity::GameEntity::test_default(1, "E1", "Owner", 9, 10);
-            actor.lifecycle.set_object_alive_for_test(false);
             actor.locomotor = Some(super::super::locomotor::LocomotorState::for_test_kind(
                 crate::rules::locomotor_type::LocomotorKind::Walk,
             ));
@@ -427,8 +428,9 @@ mod tests {
                 .navigation
                 .path_runtime_mut()
                 .set_scold_latch_for_test(row["supplied_byte"].as_u64().unwrap() as u8);
-            let body_before = actor.body_facing;
-            assert!(finish_fresh_head(&mut actor, 100));
+            let mut body_facing = super::super::FacingClass::default();
+            let body_before = body_facing;
+            assert!(finish_fresh_head(&mut actor, false, &mut body_facing, 100));
             assert_eq!(
                 u64::from(actor.navigation.path_runtime().scold_latch_raw()),
                 row["final_byte"].as_u64().unwrap()
@@ -441,7 +443,7 @@ mod tests {
                 actor.foot_speed.applied_fraction(),
                 SimFixed::from_num(row["speed_fraction"].as_f64().unwrap())
             );
-            assert_eq!(actor.body_facing, body_before, "a dead owner turns nothing");
+            assert_eq!(body_facing, body_before, "a dead owner turns nothing");
             checked += 1;
         }
         assert_eq!(checked, 3);
@@ -767,15 +769,16 @@ mod tests {
             let input = &row["input"];
             let mut entity = GameEntity::test_default(1, "E1", "Owner", 9, 10);
             entity.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
+            let mut hot = crate::sim::entity_store::HotRow::default();
             if input["infantry_constructor_facing"]
                 .as_bool()
                 .unwrap_or(false)
             {
-                // The Infantry constructor's rate 127 (`0x00517BC5`).
-                entity.set_body_facing_rot(0);
+                // Infantry default turn rate (127).
+                hot.configure_body_facing_rot(entity.category(), 0);
             } else {
                 // Retain the older corpus's explicitly supplied rate0 owner.
-                entity.body_facing = super::super::FacingClass::new(0, 0);
+                *hot.body_facing_mut() = super::super::FacingClass::new(0, 0);
             }
             entity.set_owner_for_test(InternedId::from_index(41));
             entity
@@ -797,7 +800,7 @@ mod tests {
                     y: 2688,
                     z: 260,
                 }));
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut_for_test().apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(input["mission"].as_i64().unwrap_or(1) as i32),
                 queued: MissionId::NONE,
                 suspended: MissionId::NONE,
@@ -834,7 +837,7 @@ mod tests {
                 row["initial_raw"].as_u64().unwrap() as u8
             );
             let mut entities = EntityStore::new();
-            entities.insert(entity);
+            entities.insert_with_hot_for_test(entity, hot);
             let slave_managers = crate::sim::slave_manager::SlaveManagerStore::default();
             let mut rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(31));
             assert_native_rng(&rng, row["rng_before"].as_str().unwrap());
@@ -850,8 +853,9 @@ mod tests {
                 &StringInterner::new(),
                 &mut rng
             ));
-            let entity = entities.get_mut(1).unwrap();
-            assert!(finish_fresh_head(entity, 100));
+            let alive = entities.is_object_alive(1);
+            let (entity, body_facing) = entities.get_mut_with_body_facing(1).unwrap();
+            assert!(finish_fresh_head(entity, alive, body_facing, 100));
             assert_eq!(
                 super::super::ground_pose::position_world_coord(&entity.position),
                 coord(&row["current"])
@@ -864,10 +868,7 @@ mod tests {
                 entity.locomotor.as_ref().unwrap().walk_animation_moving(),
                 Some(row["motion"] == 1)
             );
-            assert_eq!(
-                serde_json::to_value(entity.body_facing).unwrap(),
-                row["facing"]
-            );
+            assert_eq!(serde_json::to_value(*body_facing).unwrap(), row["facing"]);
             assert_eq!(
                 entity.foot_speed.applied_fraction(),
                 SimFixed::from_num(row["speed_fraction"].as_f64().unwrap())
@@ -1102,9 +1103,11 @@ pub(super) fn select_step_head_at(
     use super::locomotor::MovementLayer;
     use crate::map::entities::EntityCategory;
     use crate::rules::locomotor_type::LocomotorKind;
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return StepHead::Done(false);
     };
+    let status = hot.status();
+    let entity_mission = hot.mission();
     let Some(loco) = entity.locomotor.as_ref() else {
         return StepHead::Done(true);
     };
@@ -1135,7 +1138,7 @@ pub(super) fn select_step_head_at(
     // else queued); this reads current. They differ only while current is
     // NONE with one of these missions queued, before the first Commence
     // (rare): native already grants the target cell's priority, VERA waits.
-    if [7, 8, 9, 11, 25].contains(&entity.mission.current().raw()) {
+    if [7, 8, 9, 11, 25].contains(&entity_mission.current().raw()) {
         let target = match entity.navigation.nav_com() {
             Some(crate::sim::components::NavTargetRef::Object { id }) => entities.get(id),
             _ => None,
@@ -1206,7 +1209,7 @@ pub(super) fn select_step_head_at(
             // layer when the elevations are equally close.
             match current.z.abs_diff(deck).cmp(&current.z.abs_diff(ground)) {
                 std::cmp::Ordering::Less => true,
-                std::cmp::Ordering::Equal => entity.on_bridge(),
+                std::cmp::Ordering::Equal => status.on_bridge(),
                 std::cmp::Ordering::Greater => false,
             }
         } else {

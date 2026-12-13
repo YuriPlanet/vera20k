@@ -441,14 +441,14 @@ impl<'t> PoweredUnits<'t> {
 
     fn next(&mut self, entities: &EntityStore, interner: &StringInterner) -> Option<u64> {
         while let Some(id) = self.units.next(entities) {
-            let Some(entity) = entities.get(id) else {
+            let Some((entity, status)) = entities.get_with_status(id) else {
                 continue;
             };
             if entity.owner() == self.owner
                 && interner
                     .resolve(entity.type_ref())
                     .eq_ignore_ascii_case(self.unit_type)
-                && !entity.lifecycle.in_limbo()
+                && !status.in_limbo()
             {
                 return Some(id);
             }
@@ -484,7 +484,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         let ares = rules.ares_form();
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
         if entity.seldom.tether.partner().is_some()
@@ -498,7 +498,7 @@ impl Simulation {
             return;
         }
         let foot = entity.category().is_foot();
-        let was_offline = entity.deactivated.is_offline();
+        let was_offline = status.is_offline();
         reset_orders_to_guard(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -642,7 +642,7 @@ pub(crate) fn update_ares_operator_operability(
     rules: &RuleSet,
 ) {
     let (offline, powered, operated) = {
-        let Some(actor) = entities.get(id) else {
+        let Some((actor, status)) = entities.get_with_status(id) else {
             return;
         };
         if !actor.category().is_foot()
@@ -661,7 +661,11 @@ pub(crate) fn update_ares_operator_operability(
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         let cell = crate::sim::movement::ground_pose::query_object_cell(
             &cells,
-            crate::sim::movement::ground_pose::object_location(actor, Some(terrain)),
+            crate::sim::movement::ground_pose::object_location(
+                actor,
+                status.on_bridge(),
+                Some(terrain),
+            ),
         );
         let (rx, ry) = cells.coord(cell);
         //1004B459/468: a Foot inside a building skips this update.
@@ -676,12 +680,15 @@ pub(crate) fn update_ares_operator_operability(
         {
             return;
         }
-        let Some(powered) = crate::sim::movement::motion_query::is_powered(actor, Some(&cells))
-        else {
+        let Some(powered) = crate::sim::movement::motion_query::is_powered(
+            actor,
+            status.on_bridge(),
+            Some(&cells),
+        ) else {
             return;
         };
         (
-            actor.deactivated.is_offline(),
+            status.is_offline(),
             powered,
             ares_is_operated(entities, interner, id, rules),
         )
@@ -719,10 +726,10 @@ pub(crate) fn stop_ares_deactivated_unit_driving(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
-    if !entity.deactivated.is_offline()
+    if !status.is_offline()
         || entity.category() != EntityCategory::Unit
         || entity.navigation.nav_com().is_none()
         || entity.lift.source().is_some()
@@ -791,7 +798,7 @@ pub(crate) fn techno_reactivate(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
     // Installed Ares Activate1004CCB0 replaces70FBE0 and vetoes before
@@ -817,7 +824,7 @@ pub(crate) fn techno_reactivate(
             return;
         }
     }
-    let was_offline = entity.deactivated.is_offline();
+    let was_offline = status.is_offline();
     reset_orders_to_guard(
         playfield_bounds,
         playfield_size_height,
@@ -935,10 +942,10 @@ impl Simulation {
         quiet: bool,
         rules: &RuleSet,
     ) {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
         };
-        if entity.deactivated.is_offline() != deactivated
+        if status.is_offline() != deactivated
             && !quiet
             && let Some(object) = interner.object_type(entity.type_ref(), rules)
             && let Some(sound) = if deactivated {
@@ -954,9 +961,9 @@ impl Simulation {
         }
         substrate
             .entities
-            .get_mut(id)
+            .status_mut(id)
             .expect("same object")
-            .deactivated
+            .deactivated_mut()
             .offline = deactivated;
     }
 }
@@ -1019,13 +1026,13 @@ pub(crate) fn deactivated_unit_sparks(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    if !entity.deactivated.is_offline() {
+    if !status.is_offline() {
         return;
     }
-    let location = object_location(entity, terrain);
+    let location = object_location(entity, status.on_bridge(), terrain);
     let phase = (location.x / 10)
         .wrapping_add((location.y / 10) << 16)
         .wrapping_add(binary_frame as i32)

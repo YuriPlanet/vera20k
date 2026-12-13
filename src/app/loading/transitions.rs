@@ -873,6 +873,28 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.match_state.input,
         (camera_x, camera_y),
     );
+    if state.external_launch.is_external()
+        && let Some((rx, ry)) = crate::app::spawn_frame_cost::requested_view()
+        && state
+            .match_state
+            .sim_runtime
+            .runtime()
+            .and_then(|rt| rt.simulation.resolved_terrain())
+            .is_some_and(|terrain| terrain.cell(rx, ry).is_some())
+    {
+        let (input, world) = state.match_state.camera_mut();
+        crate::app::input::camera::center_camera_on_cell(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            input,
+            world,
+            &state.settings,
+            rx,
+            ry,
+        );
+        log::info!("Measured battle camera at ({rx}, {ry})");
+    }
     // gamemd's scenario reader fills all four camera bookmarks with the opening
     // view cell, so F1 before any Ctrl+F1 is a valid "go home".
     let (input, world) = state.match_state.camera_mut();

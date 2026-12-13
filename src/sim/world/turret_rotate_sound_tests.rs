@@ -175,9 +175,8 @@ fn retail_turning_cannon_updates_its_loop_before_fatal_limbo_releases_it() {
     assert!(!latch(sim.entities(), cannon));
     assert!(
         sim.entities()
-            .get(cannon)
+            .body_facing(cannon)
             .unwrap()
-            .body_facing
             .is_rotating(sim.session.binary_frame())
     );
     let world = Simulation::movement_sound_world(sim.entities().get(cannon).unwrap());
@@ -213,8 +212,8 @@ fn retail_turning_cannon_updates_its_loop_before_fatal_limbo_releases_it() {
     );
     assert!(
         sim.entities()
-            .get(cannon)
-            .is_none_or(|entity| entity.health.current() == 0)
+            .health(cannon)
+            .is_none_or(|health| health.current() == 0)
     );
 }
 
@@ -305,9 +304,8 @@ fn aim(sim: &mut Simulation, id: u64, target: u16) {
     let frame = pass_frame(sim);
     sim.substrate
         .entities
-        .get_mut(id)
+        .body_facing_mut_for_test(id)
         .unwrap()
-        .body_facing
         .set(target, frame);
 }
 
@@ -381,9 +379,8 @@ fn the_latch_is_hashed_state_and_load_rebuilds_the_handle() {
     while restored
         .substrate
         .entities
-        .get(id)
+        .body_facing(id)
         .unwrap()
-        .body_facing
         .is_rotating(restored.session.binary_frame())
     {
         tick(&mut restored, &rules);
@@ -506,7 +503,7 @@ fn turret_rotate_sound_matches_native_control_corpus() {
         let (mut sim, rules, id) = scene(type_name);
         let mut facing = crate::sim::movement::FacingClass::new(0, 1);
         facing.set(0x4000, 100);
-        sim.substrate.entities.get_mut(id).unwrap().body_facing = facing;
+        *sim.substrate.entities.body_facing_mut_for_test(id).unwrap() = facing;
         sim.session
             .set_binary_frame_for_test(row["frame"].as_u64().unwrap() as u32);
         assert_eq!(
@@ -724,9 +721,8 @@ fn retail_grand_cannon_starts_and_releases_its_retail_cue() {
     while sim
         .substrate
         .entities
-        .get(id)
+        .body_facing(id)
         .unwrap()
-        .body_facing
         .is_rotating(sim.session.binary_frame())
     {
         tick(&mut sim, &rules);
@@ -774,9 +770,8 @@ fn a_retail_grand_cannons_mission_aim_starts_and_releases_the_retail_cue() {
     let frame = sim.session.binary_frame();
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Attack),
             suspended: MissionId::NONE,
@@ -795,21 +790,14 @@ fn a_retail_grand_cannons_mission_aim_starts_and_releases_the_retail_cue() {
     )
     .expect("target assignment");
     assert!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .attack_target
-            .target()
-            .is_some(),
+        sim.substrate.entities.attack_target_of(id).is_some(),
         "the building admits the in-range target"
     );
     assert!(
         !sim.substrate
             .entities
-            .get(id)
+            .body_facing(id)
             .unwrap()
-            .body_facing
             .is_rotating(sim.session.binary_frame()),
         "the spawn faces away from the target"
     );
@@ -839,13 +827,7 @@ fn a_retail_grand_cannons_mission_aim_starts_and_releases_the_retail_cue() {
     assert!(released, "the loop must be released once the arc ends");
     // The turret's destination is the target due east, so the rotation the
     // sound followed is the mission's own aim and not another writer.
-    let aimed = sim
-        .substrate
-        .entities
-        .get(id)
-        .unwrap()
-        .body_facing
-        .destination();
+    let aimed = sim.substrate.entities.body_facing(id).unwrap().destination();
     let off_target = i32::from(aimed.wrapping_sub(0x4000) as i16).abs();
     // `0x0043ED56` aims from `GetCoords` moved by the type's
     // `PrimaryFirePixelOffset=`/`TurretAnimX/Y=` pixels, so the bearing is the

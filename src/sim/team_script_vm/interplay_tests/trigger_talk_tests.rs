@@ -86,9 +86,8 @@ fn talk_dispatch_uses_first_team_head_and_current_player_reveal_without_rng() {
         Some(first)
     );
     sim.entities_mut_for_test()
-        .get_mut(first)
+        .health_mut_for_test(first)
         .unwrap()
-        .health
         .set_for_test(0);
     let defs = sim.trigger_runtime_mut_for_test();
     defs.clear_definitions_for_test();
@@ -189,6 +188,7 @@ fn talk_reveal_passes_native_s28_height_gate_to_the_shared_visibility_owner() {
         assert_eq!(
             crate::sim::movement::ground_pose::object_get_coords(
                 sim.entities().get(actor).unwrap(),
+                sim.entities().on_bridge(actor),
                 sim.resolved_terrain()
             )
             .z,

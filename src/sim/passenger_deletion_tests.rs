@@ -38,17 +38,27 @@ fn scene(rules: &RuleSet, passengers: &[(u64, &str)]) -> Simulation {
     let mut truck = GameEntity::test_default(1, "TRUCK", "Americans", 5, 5);
     truck.set_type_ref_for_test(truck_type);
     truck.set_owner_for_test(sim.intern("Americans"));
-    truck.lifecycle.set_in_limbo_for_test(false);
     truck.set_passenger_role_for_test(PassengerRole::transport(PassengerCargo::new(4, 0.0)));
     sim.substrate.entities.insert(truck);
+    sim.substrate
+        .entities
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     let mut ids = Vec::new();
     for &(id, owner) in passengers {
         let type_ref = sim.intern("PASS");
         let mut passenger = GameEntity::test_default(id, "PASS", owner, 5, 5);
         passenger.set_type_ref_for_test(type_ref);
         passenger.set_owner_for_test(sim.intern(owner));
-        passenger.lifecycle.set_in_limbo_for_test(false);
         sim.substrate.entities.insert(passenger);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         ids.push(id);
     }
     sim.substrate
@@ -105,9 +115,7 @@ fn the_rate_timer_deletes_the_last_eligible_passenger() {
         .unwrap();
     assert_eq!(cargo.passengers(), &[2, 3], "only the last eligible leaves");
     assert!(
-        sim.entities()
-            .get(4)
-            .is_none_or(|entity| !entity.lifecycle.object_alive()),
+        !sim.entities().is_object_alive(4),
         "the deleted passenger is uninitialized"
     );
     assert_eq!(
@@ -140,9 +148,7 @@ fn a_gunner_transport_hands_the_seat_to_the_last_remaining_passenger() {
         .unwrap();
     assert_eq!(cargo.passengers(), &[2], "the last passenger leaves");
     assert!(
-        sim.entities()
-            .get(3)
-            .is_none_or(|entity| !entity.lifecycle.object_alive()),
+        !sim.entities().is_object_alive(3),
         "the deleted passenger is uninitialized"
     );
     assert_eq!(
@@ -218,16 +224,16 @@ fn limbo_emp_and_an_empty_selection_handle_the_clock() {
     eat(&mut sim, &rules, 0);
     assert_eq!(timer(&sim).start_frame(), 0);
     sim.entities_mut_for_test()
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     eat(&mut sim, &rules, 1);
     assert_eq!(timer(&sim).start_frame(), 1, "limbo moves the start");
     sim.entities_mut_for_test()
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
     let under_emp = make_rules(
         "PassengerDeletion.Rate=10\nPassengerDeletion.UnderEMP=yes",

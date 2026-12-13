@@ -176,19 +176,12 @@ fn a_second_player_controlled_campaign_house_can_empty_its_garrison() {
     let verify_exit = |runtime: &mut SimRuntime| {
         for _ in 0..240 {
             step(runtime);
-            if !runtime
-                .simulation
-                .entities()
-                .get(gi)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-            {
+            if !runtime.simulation.entities().status(gi).unwrap().in_limbo() {
                 break;
             }
         }
-        let infantry = runtime.simulation.entities().get(gi).unwrap();
-        assert!(!infantry.lifecycle.in_limbo());
+        let (infantry, status) = runtime.simulation.entities().get_with_status(gi).unwrap();
+        assert!(!status.in_limbo());
         assert!(!infantry.passenger_role().is_inside_transport());
         assert_eq!(infantry.owner(), second);
     };
@@ -331,9 +324,8 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(initiate)
+            .status(initiate)
             .unwrap()
-            .lifecycle
             .in_limbo()
     );
     assert!(runtime.apply_command_for_test(
@@ -397,9 +389,8 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         runtime
             .simulation
             .entities()
-            .get(initiate)
+            .status(initiate)
             .unwrap()
-            .lifecycle
             .in_limbo()
     );
     // The same physical loaded object still admits its independent self-click
@@ -469,9 +460,8 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
         !runtime
             .simulation
             .entities()
-            .get(initiate)
+            .status(initiate)
             .unwrap()
-            .lifecycle
             .in_limbo()
     );
 }
@@ -592,9 +582,8 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             runtime
                 .simulation
                 .entities()
-                .get(gi)
+                .status(gi)
                 .unwrap()
-                .lifecycle
                 .in_limbo()
         );
 
@@ -613,9 +602,8 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             let health = runtime
                 .simulation
                 .entities()
-                .get(enemy)
+                .health(enemy)
                 .unwrap()
-                .health
                 .current();
             issue(
                 &mut runtime,
@@ -629,9 +617,8 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
                 if runtime
                     .simulation
                     .entities()
-                    .get(enemy)
+                    .health(enemy)
                     .unwrap()
-                    .health
                     .current()
                     < health
                 {
@@ -642,9 +629,8 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
                 runtime
                     .simulation
                     .entities()
-                    .get(enemy)
+                    .health(enemy)
                     .unwrap()
-                    .health
                     .current()
                     < health,
                 "a legal garrison shot precedes D, rather than a raw target/timer write"
@@ -668,10 +654,14 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
                 additive: false,
             }
         ));
-        let before = runtime.simulation.entities().get(house).unwrap();
-        let before_mission = before.mission.current();
+        let before_mission = runtime
+            .simulation
+            .entities()
+            .mission(house)
+            .unwrap()
+            .current();
         assert_eq!(
-            before.attack_target.target().is_some(),
+            runtime.simulation.entities().attack_target_of(house).is_some(),
             fired_before_d,
             "actual NULL and legal fired-target controls"
         );
@@ -704,15 +694,16 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             let tick = step(&mut runtime);
             if tick.executed_commands != 0 {
                 received = true;
-                let building = runtime.simulation.entities().get(house).unwrap();
+                let (building, building_hot) =
+                    runtime.simulation.entities().get_with_hot(house).unwrap();
                 assert_eq!(
-                    building.attack_target.target().is_some(),
+                    runtime.simulation.entities().attack_target_of(house).is_some(),
                     expected["target_is_set"].as_bool().unwrap(),
                     "native Event9 target after real receipt, fired={fired_before_d}"
                 );
                 assert_eq!(
-                    building
-                        .mission
+                    building_hot
+                        .mission()
                         .queued()
                         .known()
                         .map(|mission| mission as i32),
@@ -723,7 +714,7 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
                     expected["occupants"].as_i64().unwrap() as i32
                 );
                 assert_eq!(
-                    building.mission.current(),
+                    building_hot.mission().current(),
                     before_mission,
                     "Event9 queues Unload without forcing Commence"
                 );
@@ -752,13 +743,13 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
             }
             step(&mut runtime);
         }
-        let actor = runtime.simulation.entities().get(gi).unwrap();
+        let (actor, actor_status) = runtime.simulation.entities().get_with_status(gi).unwrap();
         assert!(
             !actor.passenger_role().is_inside_transport(),
             "actual Unload releases GI, fired={fired_before_d}"
         );
-        assert!(!actor.lifecycle.in_limbo());
-        assert!(actor.lifecycle.object_alive());
+        assert!(!actor_status.in_limbo());
+        assert!(actor_status.is_object_alive());
         assert!(
             runtime
                 .simulation

@@ -102,17 +102,22 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          scores the list again one by one when any candidate stamped",
     ),
     (
+        "sim/anim_class/store.rs",
+        1,
+        "Disjoint animation clock runs update local counters and ids without cell queries. \
+         Events still run on the simulation thread.",
+    ),
+    (
         "sim/combat/parallel_bullets.rs",
         1,
         "detached: Phase 4a projectile flight and collision probing wraps every task \
          in `detached_stamps` and defers any bullet that stamped or targeted DummyCell",
     ),
     (
-        "sim/combat/parallel_fire.rs",
+        "sim/combat/parallel_fire/changes.rs",
         1,
-        "detached: fused Phase 2 post-movement cadence/sound and Phase 3 firing/facing/\
-         action/sleep evaluation wraps every task in `detached`/`detached_stamps` and \
-         defers any task that stamped",
+        "Each worker detaches the shared cell before planning cadence and firing. A stamp \
+         forces the ordered visit.",
     ),
     (
         "sim/entity_store.rs",
@@ -120,6 +125,18 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "defines `par_select`, `par_map`, `par_filter_map` and \
          `par_filter_map_of_owners`, whose closures are their callers' (pinned \
          here); its own debug check reads held Anims only",
+    ),
+    (
+        "sim/entity_store/ground_motion.rs",
+        1,
+        "Only disjoint entity rows, their local motion and precomputed updates are \
+         accessed. There is no map input.",
+    ),
+    (
+        "sim/entity_store/views.rs",
+        2,
+        "defines `PresentationColumns::par_map`, whose closure is its caller's \
+         (pinned in app/presentation/frame.rs)",
     ),
     (
         "sim/house_threat.rs",
@@ -140,17 +157,16 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          in `detached_stamps` and drops any task that stamped",
     ),
     (
-        "sim/movement/parallel_pass.rs",
+        "sim/movement/parallel_pass/stream.rs",
         1,
-        "detached: movement compute wraps every task in `detached_stamps` and defers \
-         any task that stamped",
+        "A worker checks every movement decision in scope_stamps and defers the visit if \
+         it stamped a cell.",
     ),
     (
         "sim/movement/path_batch.rs",
-        1,
-        "detached: each batched search runs inside `detached`; outside it a task \
-         reads only its step counters. The work the pass answers beside its \
-         searches is its caller's (`world/object_turn.rs`)",
+        2,
+        "Map synchronization uses indexed cell facts. Each batched search is detached. \
+         Concurrent actor work is covered by world/actor_pass.rs.",
     ),
     (
         "sim/parallel.rs",
@@ -181,15 +197,37 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          thread of its own, for its stack",
     ),
     (
+        "sim/particles/gas/flight.rs",
+        2,
+        "Vertical motion reads regular interior indices only. Destination probes track \
+         detached touches and fall back to the ordered visit.",
+    ),
+    (
+        "sim/particles/smoke.rs",
+        1,
+        "Each system prepares its local members inside detached_touches. A touch retains \
+         the full ordered visit.",
+    ),
+    (
+        "sim/pathfinding/zone_map_history.rs",
+        2,
+        "Reads stored zone, block and component data by index with no fallback cell query.",
+    ),
+    (
         "sim/state_hasher.rs",
         3,
         "never looks a cell up: digests of the items its callers hash",
     ),
     (
         "sim/team_script_vm/parallel_team.rs",
-        2,
-        "detached: team center precomputation wraps every task in `detached_stamps` \
-         and drops any team that stamped; recruit candidate indexing never looks a cell up",
+        1,
+        "Recruit indexing reads object and team fields without looking up cells.",
+    ),
+    (
+        "sim/team_script_vm/parallel_team/pages.rs",
+        1,
+        "Team center reads and patrol target scans run inside independent detached scopes. \
+         Stamped answers fall back to ordered processing.",
     ),
     (
         "sim/commander_bridge.rs",
@@ -212,6 +250,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          applied with no `NativeCellQuery`",
     ),
     (
+        "sim/world/actor_pass.rs",
+        1,
+        "Actor admission and target scans run with detached stamp tracking. A shared-cell \
+         write leaves the actor for ordered evaluation.",
+    ),
+    (
         "sim/world/expiry_listeners.rs",
         2,
         "never looks a cell up: re-reads the ids an object record names",
@@ -220,20 +264,6 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "sim/world/mod.rs",
         1,
         "never looks a cell up: syncs the presentation copy's parts side by side",
-    ),
-    (
-        "sim/world/object_turn.rs",
-        1,
-        "detached: the live object pass's target scans, answered beside its path \
-         searches or by themselves. Each scan runs inside `detached_stamps`, one \
-         that stamped is dropped for its turn, and the due check before it reads \
-         the object (`techno_ai::scan_batch`)",
-    ),
-    (
-        "sim/world/parallel_ai.rs",
-        1,
-        "detached: Phase 1 pre-movement sleep/steady evaluation wraps every task in \
-         `detached_stamps` and defers any task that stamped",
     ),
     (
         "sim/world/sim_construction.rs",
@@ -257,7 +287,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/world_hash.rs",
-        5,
+        6,
         "never looks a cell up: the fog and entity digests and the retained-Dummy \
          scans, which resolve cells with `native_fixed_cell_index`",
     ),
@@ -517,6 +547,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded managers before play",
     ),
     (
+        "sim/game_entity/save_order.rs",
+        8,
+        "scoped serde field adapters on the save thread. Only the hot row owns a live timer",
+    ),
+    (
         "sim/intern.rs",
         2,
         "a process-unique serial per interner, never hashed or saved",
@@ -558,6 +593,12 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "`MainRng`, the app's process cell of the unsynced stream outside the hash \
          and saves, drawn on the main and audio output threads; the simulation owns \
          its Main as a plain `SimRng`",
+    ),
+    (
+        "sim/world/world_hash.rs",
+        2,
+        "an invocation-local monotone OR of dummy references across disjoint digest jobs. \
+         Read after join, it only determines whether to include the saved coordinate",
     ),
     (
         "sim/world/entry_facts.rs",

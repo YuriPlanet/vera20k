@@ -262,12 +262,19 @@ fn supplied_world(
         )
         .expect("stock SHAD constructor");
     {
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.lifecycle.set_in_limbo_for_test(false);
-        actor.health.set_for_test(signed(&state["health"]));
-        actor.set_on_bridge(state["on_bridge"].as_bool().unwrap());
+        let (actor, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(id)
+            .unwrap();
+        hot.status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        hot.health_mut().set_for_test(signed(&state["health"]));
+        hot.status_mut()
+            .set_on_bridge_for_test(state["on_bridge"].as_bool().unwrap());
         actor.position.put_location(coordinate(&state["position"]));
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(signed(&state["mission"])),
             suspended: MissionId::NONE,
             queued: MissionId::from_raw(signed(&state["queued_mission"])),
@@ -316,10 +323,6 @@ fn supplied_world(
             .navigation
             .path_runtime_mut()
             .set_retries_left_for_test(state["retries"].as_u64().unwrap() as u32);
-        actor.body_facing.snap(
-            signed(&state["body_facing"]["destination_word"]) as u16,
-            sim.session.binary_frame(),
-        );
         let runtime = actor
             .locomotor
             .as_mut()
@@ -333,6 +336,14 @@ fn supplied_world(
         );
         *runtime = runtime.clone().with_flight_for_test(flight);
     }
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(id)
+        .unwrap()
+        .snap(
+            signed(&state["body_facing"]["destination_word"]) as u16,
+            sim.session.binary_frame(),
+        );
     // make_fixture supplies zeroed Unit storage, retaining Foot+6B6=0.
     // All initial raw boundaries in jumpjet_states.raw.json.gz confirm
     // this byte; these supplied-world controls do not execute Unit's
@@ -380,12 +391,18 @@ fn supplied_world(
             )
             .expect("foreign supplied SHAD identity");
         {
-            let foreign = sim.substrate.entities.get_mut(other).unwrap();
-            foreign.lifecycle.set_in_limbo_for_test(false);
-            foreign
-                .health
+            let (foreign, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(other)
+                .unwrap();
+            hot.status_mut()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
+            hot.health_mut()
                 .set_for_test(signed(&state["other"]["health"]));
-            foreign.set_on_bridge(state["other"]["on_bridge"].as_bool().unwrap());
+            hot.status_mut()
+                .set_on_bridge_for_test(state["other"]["on_bridge"].as_bool().unwrap());
             foreign
                 .position
                 .put_location(coordinate(&state["other"]["position"]));
@@ -413,7 +430,8 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         boundary["label"].as_str().unwrap()
     );
     let state = &boundary["state"];
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let (actor, actor_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let actor_status = actor_hot.status();
     let runtime = actor.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
     // Keep the class result first: the original State1 callback publishes
     // destination/NavCom/timers before this Process returns, not next frame.
@@ -457,37 +475,37 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         "{label}: landing latch"
     );
     assert_eq!(
-        actor.lifecycle.cell_marked(),
+        actor_status.cell_marked(),
         signed(&state["marked"]) != 0,
         "{label}: marked"
     );
     assert_eq!(
-        actor.lifecycle.object_alive(),
+        actor_status.is_object_alive(),
         signed(&state["alive"]) != 0,
         "{label}: alive"
     );
     assert_eq!(
-        actor.health.current(),
+        actor_hot.health().current(),
         signed(&state["health"]),
         "{label}: health"
     );
     assert_eq!(
-        actor.on_bridge(),
+        actor_status.on_bridge(),
         state["on_bridge"].as_bool().unwrap(),
         "{label}: OnBridge"
     );
     assert_eq!(
-        actor.mission.current().raw(),
+        actor_hot.mission().current().raw(),
         signed(&state["mission"]),
         "{label}: Mission"
     );
     assert_eq!(
-        actor.mission.queued().raw(),
+        actor_hot.mission().queued().raw(),
         signed(&state["queued_mission"]),
         "{label}: queued Mission"
     );
     assert_eq!(
-        actor.mission.handler_state(),
+        actor_hot.mission().handler_state(),
         signed(&state["mission_status"]) as u32,
         "{label}: Mission status"
     );
@@ -556,7 +574,12 @@ fn assert_motion_boundary(sim: &Simulation, id: u64, control: &Value, boundary: 
         "{label}: bob phase"
     );
     assert_eq!(
-        facing_fields(actor.body_facing),
+        facing_fields(
+            sim.substrate
+                .entities
+                .body_facing(actor.stable_id())
+                .unwrap()
+        ),
         state["body_facing"],
         "{label}: body facing"
     );
@@ -616,7 +639,8 @@ fn assert_world_boundary(
         }
     }
     if let Some(foreign) = foreign {
-        let entity = sim.substrate.entities.get(foreign).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(foreign).unwrap();
+        let status = hot.status();
         let native = &state["other"];
         let position = position_world_coord(&entity.position);
         assert_eq!(
@@ -625,22 +649,22 @@ fn assert_world_boundary(
             "{label}: foreign XYZ"
         );
         assert_eq!(
-            entity.health.current(),
+            hot.health().current(),
             signed(&native["health"]),
             "{label}: foreign health"
         );
         assert_eq!(
-            entity.lifecycle.cell_marked(),
+            status.cell_marked(),
             signed(&native["marked"]) != 0,
             "{label}: foreign marked"
         );
         assert_eq!(
-            entity.lifecycle.object_alive(),
+            status.is_object_alive(),
             signed(&native["alive"]) != 0,
             "{label}: foreign alive"
         );
         assert_eq!(
-            entity.on_bridge(),
+            status.on_bridge(),
             native["on_bridge"].as_bool().unwrap(),
             "{label}: foreign OnBridge"
         );
@@ -648,9 +672,8 @@ fn assert_world_boundary(
     let actual_target = sim
         .substrate
         .entities
-        .get(actor)
+        .attack_target(actor)
         .unwrap()
-        .attack_target
         .target()
         .map_or(Value::Null, |target| match target {
             TargetKind::Entity(id) => json!(owner_name(id, actor, foreign)),
@@ -825,6 +848,15 @@ fn execute_step(
         }
         "retained_handler_inputs" => {
             let inputs = &step["supplied_inputs"];
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(actor)
+                .unwrap()
+                .set_for_test(match inputs["tarcom_owner"].as_str() {
+                    None => None,
+                    Some("foreign") => Some(TargetKind::Entity(foreign.unwrap())),
+                    unknown => panic!("undeclared target input {unknown:?}"),
+                });
             let entity = sim.substrate.entities.get_mut(actor).unwrap();
             entity
                 .navigation
@@ -832,13 +864,6 @@ fn execute_step(
                     let at = cell(&inputs["nav_cell"]);
                     NavTargetRef::cell(at.0, at.1)
                 }));
-            entity
-                .attack_target
-                .set_for_test(match inputs["tarcom_owner"].as_str() {
-                    None => None,
-                    Some("foreign") => Some(TargetKind::Entity(foreign.unwrap())),
-                    unknown => panic!("undeclared target input {unknown:?}"),
-                });
             let runtime = entity
                 .locomotor
                 .as_mut()

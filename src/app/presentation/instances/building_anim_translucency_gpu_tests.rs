@@ -269,7 +269,7 @@ impl SlotScene {
 
     fn log_slot_state(&self, boundary: &str) {
         let sim = self.scene.sim();
-        let Some(plant) = sim.entities().get(self.plant) else {
+        let Some((plant, plant_hot)) = sim.entities().get_with_hot(self.plant) else {
             eprintln!(
                 "{boundary}: plant {} is absent at {}",
                 self.plant,
@@ -277,6 +277,8 @@ impl SlotScene {
             );
             return;
         };
+        let plant_status = plant_hot.status();
+        let plant_mission = plant_hot.mission();
         let slot = self.slot();
         eprintln!(
             "{boundary}: clock={} plant={} owner={} defeated={:?} hp={} alive={} limbo={} placed={} up={} mission={:?} body={:?} ready={} online={} operational={:?} previous_operational={:?} slot={slot:?} runtime={:?}",
@@ -286,12 +288,12 @@ impl SlotScene {
             sim.houses()
                 .get(&plant.owner())
                 .map(|house| house.is_defeated()),
-            plant.health.current(),
-            plant.lifecycle.object_alive(),
-            plant.lifecycle.in_limbo(),
+            plant_hot.health().current(),
+            plant_status.is_object_alive(),
+            plant_status.in_limbo(),
             plant.building_art.actually_placed(),
-            plant.building_up(),
-            plant.mission,
+            plant.building_up(plant_mission),
+            plant_mission,
             plant.building_body_state(),
             plant.building_ready_latch(),
             plant.building_online(),
@@ -307,7 +309,7 @@ impl SlotScene {
         };
         let sim = self.scene.sim();
         let house = sim.houses().get(&owner);
-        let actor = sim.entities().get(id);
+        let actor = sim.entities().get_with_hot(id);
         eprintln!(
             "{boundary}: clock={} short_game={} attacker={id} owner={} defeated={:?} buildings={:?} actor={:?}",
             sim.session().binary_frame(),
@@ -315,16 +317,16 @@ impl SlotScene {
             sim.interner().resolve(owner),
             house.map(|house| house.is_defeated()),
             house.map(|house| house.tracking().buildings()),
-            actor.map(|actor| (
-                actor.health.current(),
-                actor.lifecycle.object_alive(),
-                actor.lifecycle.in_limbo(),
+            actor.map(|(actor, actor_hot)| (
+                actor_hot.health().current(),
+                actor_hot.status().is_object_alive(),
+                actor_hot.status().in_limbo(),
                 &actor.position,
-                actor.mission.clone(),
+                actor_hot.mission(),
                 actor.temporal.warp_target()
             ))
         );
-        if let Some(actor) = actor {
+        if let Some((actor, _)) = actor {
             let error = sim.selected_weapon_fire_error(
                 &self.scene.runtime.resources.rules,
                 id,
@@ -333,15 +335,21 @@ impl SlotScene {
             );
             eprintln!(
                 "{boundary}: attack_target={:?} navigation={:?} locomotor={:?} rearm={:?} last_fire={} facing={} pose={:?} GetFireError={error:?}",
-                actor.attack_target,
+                sim.entities()
+                    .attack_target(actor.stable_id())
+                    .unwrap_or_default(),
                 actor.navigation,
                 actor.locomotor,
-                actor.seldom.rearm_timer,
+                sim.entities()
+                    .rearm_timer(actor.stable_id())
+                    .unwrap_or_default(),
                 sim.entities()
                     .last_fire_frame(actor.stable_id())
                     .unwrap_or_default()
                     .frame(),
-                actor.body_facing_byte(sim.session().binary_frame()),
+                sim.entities()
+                    .body_facing_byte(actor.stable_id(), sim.session().binary_frame())
+                    .unwrap_or_default(),
                 sim.entities().infantry_sprite_pose(actor.stable_id())
             );
         }
@@ -376,7 +384,7 @@ impl SlotScene {
 
     fn log_attack_placement(&self, attacker: u64) {
         let sim = self.scene.sim();
-        let actor = sim.entities().get(attacker).unwrap();
+        let (actor, actor_status) = sim.entities().get_with_status(attacker).unwrap();
         let terrain = sim.resolved_terrain().unwrap();
         let bounds = sim.playfield_bounds().unwrap();
         let cell = (
@@ -417,7 +425,7 @@ impl SlotScene {
         eprintln!(
             "before explicit Attack command: placement cell={cell:?} level_slope={:?} bounds={bounds:?} stored_in_playfield={} geometry_in_playfield={geometry} height_aware_in_playfield={height_aware} CanFireAt={can_fire} plant_position={:?}",
             tile.map(|tile| (tile.level, tile.slope_type)),
-            actor.in_playfield(),
+            actor_status.in_playfield(),
             sim.entities().get(self.plant).map(|plant| &plant.position)
         );
     }
@@ -443,8 +451,8 @@ impl SlotScene {
             );
         }
         self.assert_slot(slot, false);
-        let plant = self.scene.sim().entities().get(self.plant).unwrap();
-        assert!(plant.building_art.actually_placed() && !plant.building_up());
+        let (plant, plant_hot) = self.scene.sim().entities().get_with_hot(self.plant).unwrap();
+        assert!(plant.building_art.actually_placed() && !plant.building_up(plant_hot.mission()));
         assert_eq!(
             self.scene
                 .sim()
@@ -473,14 +481,18 @@ impl SlotScene {
 
     pub(crate) fn assert_slot(&self, expected: u64, erased: bool) {
         let sim = self.scene.sim();
-        let plant = sim.entities().get(self.plant).expect("plant remains alive");
-        assert!(plant.lifecycle.object_alive() && plant.health.current() > 0);
+        let (plant, plant_core) = sim
+            .entities()
+            .get_with_core(self.plant)
+            .expect("plant remains alive");
+        let plant_status = plant_core.status();
+        assert!(plant_status.is_object_alive() && plant_core.health().current() > 0);
         assert_eq!(
             self.slot(),
             Some(expected),
             "no reconstructed slot can mask the transition"
         );
-        assert_eq!(plant.is_warped_out(), erased);
+        assert_eq!(plant_status.is_warped_out(), erased);
         assert_eq!(plant.building_online(), !erased);
         let anim = sim.anim(expected).unwrap();
         assert_eq!(sim.interner().resolve(anim.type_id()), "GAPOWR_A");
@@ -594,7 +606,7 @@ impl SlotScene {
         self.log_attack_placement(attacker);
         for id in [self.plant, attacker] {
             assert!(
-                self.scene.sim().entities().get(id).unwrap().in_playfield(),
+                self.scene.sim().entities().in_playfield(id),
                 "normal placement must establish stored playfield membership for actor {id}"
             );
         }

@@ -1,7 +1,7 @@
 //! The object's health (`ObjectClass+0x6C`) and Object5F5390's signed HP
 //! commit. Damage preparation never predicts this result.
 //! Original-byte comparisons: tools/spatial_oracle/object_health (718 rows).
-use super::{GameEntity, damage::DamageState};
+use super::damage::DamageState;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 
 pub use vera20k_sim_world::sim::combat::health_state::{Health, health_category};
@@ -74,8 +74,9 @@ pub(super) trait ObjectHealthHost {
     fn npatch_fixes(&self) -> bool {
         false
     }
-    fn object(&self) -> Option<&GameEntity>;
-    fn object_mut(&mut self) -> Option<&mut GameEntity>;
+    fn health(&self) -> Option<Health>;
+    fn health_mut(&mut self) -> Option<&mut Health>;
+    fn is_object_alive(&self) -> bool;
     fn current_strength(&self) -> Option<i32>;
     fn write_damage(&mut self, _damage: i32) {}
     /// Ares ObjectClass_ReceiveDamage_Culling (10053A10): whether a positive
@@ -110,7 +111,7 @@ pub(super) fn commit(
     source_present: bool,
     ares: bool,
 ) -> DamageState {
-    let Some(previous) = host.object().map(|target| target.health.current()) else {
+    let Some(previous) = host.health().map(Health::current) else {
         return DamageState::Unaffected;
     };
     if previous <= 0 || !admitted {
@@ -142,10 +143,10 @@ pub(super) fn commit(
         // 5F546A..5495: the intermediate write precedes the signed cap;
         // changed callback receives the capped value, and cannot change return0.
         let changed = {
-            let target = host.object_mut().expect("represented receive target");
+            let health = host.health_mut().expect("represented receive target");
             let updated = previous.wrapping_sub(*packet).min(strength);
-            target.health.set(updated);
-            target.health.current() != previous
+            health.set(updated);
+            health.current() != previous
         };
         if changed {
             host.invoke(HealthCallback::Changed);
@@ -181,9 +182,8 @@ pub(super) fn commit(
     {
         result = DamageState::Red;
     }
-    host.object_mut()
+    host.health_mut()
         .expect("represented receive target")
-        .health
         .set(post);
     host.committed(*packet);
     //5F55F5..5643: Yellow's combat visit comes before its first Alive gate.
@@ -194,10 +194,7 @@ pub(super) fn commit(
                 with_source: false,
             });
         }
-        if !host
-            .object()
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if !host.is_object_alive() {
             return DamageState::AlreadyDead;
         }
         host.invoke(HealthCallback::Tag {
@@ -205,10 +202,7 @@ pub(super) fn commit(
             with_source: false,
         });
     }
-    if !host
-        .object()
-        .is_some_and(|target| target.lifecycle.object_alive())
-    {
+    if !host.is_object_alive() {
         return DamageState::AlreadyDead;
     }
     if result == DamageState::Red {
@@ -218,10 +212,7 @@ pub(super) fn commit(
                 with_source: false,
             });
         }
-        if !host
-            .object()
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if !host.is_object_alive() {
             return DamageState::AlreadyDead;
         }
         host.invoke(HealthCallback::Tag {
@@ -229,18 +220,13 @@ pub(super) fn commit(
             with_source: false,
         });
     }
-    if !host
-        .object()
-        .is_some_and(|target| target.lifecycle.object_alive())
-    {
+    if !host.is_object_alive() {
         return DamageState::AlreadyDead;
     }
     //5F56AD..573F reads live HP/Type once before the first-damage group.
     //41(NULL) and41(attacker) are distinct original calls, not duplicates
     //to collapse. A source pointer, rather than hostility, gates combat kinds.
-    if host
-        .object()
-        .is_some_and(|target| target.health.current() != previous)
+    if host.health().is_some_and(|health| health.current() != previous)
         && host.current_strength() == Some(previous)
     {
         if source_present {
@@ -249,20 +235,14 @@ pub(super) fn commit(
                 with_source: false,
             });
         }
-        if !host
-            .object()
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if !host.is_object_alive() {
             return DamageState::AlreadyDead;
         }
         host.invoke(HealthCallback::Tag {
             kind: 41,
             with_source: false,
         });
-        if !host
-            .object()
-            .is_some_and(|target| target.lifecycle.object_alive())
-        {
+        if !host.is_object_alive() {
             return DamageState::AlreadyDead;
         }
         if source_present {
@@ -272,40 +252,26 @@ pub(super) fn commit(
             });
         }
     }
-    if !host
-        .object()
-        .is_some_and(|target| target.lifecycle.object_alive())
-    {
+    if !host.is_object_alive() {
         return DamageState::AlreadyDead;
     }
     //5F5752 retains the pre-Tag HP snapshot, then575A re-reads live HP.
     //A positive snapshot killed by a Tag returns5 without another Kill.
-    if post > 0
-        && host
-            .object()
-            .is_none_or(|target| target.health.current() <= 0)
-    {
+    if post > 0 && host.health().is_none_or(|health| health.current() <= 0) {
         return DamageState::AlreadyDead;
     }
-    if host
-        .object()
-        .is_some_and(|target| target.health.current() == 0)
-    {
+    if host.health().is_some_and(|health| health.current() == 0) {
         host.invoke(HealthCallback::Kill);
         result = DamageState::Dead;
         //5F579F..57AF always invokes Destroy after Kill, even if that
         //callback changed HP or Alive. Later Alive gates return local result.
         host.invoke(HealthCallback::Destroy);
     }
-    if !host
-        .object()
-        .is_some_and(|target| target.lifecycle.object_alive())
-    {
+    if !host.is_object_alive() {
         return result;
     }
     fn alive(host: &impl ObjectHealthHost) -> bool {
-        host.object()
-            .is_some_and(|target| target.lifecycle.object_alive())
+        host.is_object_alive()
     }
     // Ares 3.0 ObjectClass_ReceiveDamage_Trigger (100505A0, hook 0x5F57B5)
     // raises 6 and 44 also without an attacker, then 84 and 83 (attacked or
@@ -353,27 +319,28 @@ impl crate::sim::world::Simulation {
         rules: &crate::rules::ruleset::RuleSet,
     ) -> vera20k_wasm_ext_abi::Status {
         use vera20k_wasm_ext_abi::Status;
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return Status::Gone;
         };
+        let status = core.status();
         let Some(strength) = crate::sim::world::entity_object_type(&self.interner, entity, rules)
             .map(|object| object.strength)
         else {
             return Status::Refused;
         };
-        if !entity.lifecycle.object_alive() {
+        if !status.is_object_alive() {
             return Status::Gone;
         }
-        if value <= 0 || entity.death.is_dying() || entity.health.current() <= 0 {
+        if value <= 0 || status.is_dying() || !core.is_alive() {
             return Status::Refused;
         }
         let health = i32::try_from(value)
             .unwrap_or(i32::MAX)
             .min(strength.max(1));
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
+        let Some((entity, entity_health)) = self.substrate.entities.get_mut_with_health(id) else {
             return Status::Gone;
         };
-        entity.health.set(health);
+        entity_health.set(health);
         if entity.category() == crate::map::entities::EntityCategory::Structure {
             let owner = entity.owner();
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);

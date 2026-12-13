@@ -74,7 +74,7 @@ fn paid_e2_negative_build_limit_prunes_and_refuses_stale_produce_after_load() {
         .unwrap()
         .entity_id
         .unwrap();
-    assert!(fixture.sim.entities().get(held_id).unwrap().in_limbo());
+    assert!(fixture.sim.entities().status(held_id).unwrap().in_limbo());
     let mut delivered = false;
     for _ in 0..1024 {
         let frame = advance_commands(&mut fixture, &[]);
@@ -82,8 +82,8 @@ fn paid_e2_negative_build_limit_prunes_and_refuses_stale_produce_after_load() {
         if fixture
             .sim
             .entities()
-            .get(held_id)
-            .is_some_and(|entity| !entity.in_limbo())
+            .status(held_id)
+            .is_some_and(|status| !status.in_limbo())
         {
             delivered = true;
             break;
@@ -121,7 +121,13 @@ fn paid_e2_negative_build_limit_prunes_and_refuses_stale_produce_after_load() {
             sidebar.items.iter().all(|item| item.type_id != "E2"),
             "negative E2 limit must remove the spent cameo; loaded={loaded}"
         );
-        assert_eq!(fixture.projection.model.cameo_request(e2), None);
+        assert_eq!(
+            fixture
+                .projection
+                .model
+                .cameo_request(ProductionCategory::Infantry.build_type(e2)),
+            None
+        );
         let option =
             production::all_build_options_for_owner(&fixture.sim, &fixture.rules, &owner_name)
                 .into_iter()
@@ -167,8 +173,9 @@ fn paid_e2_negative_build_limit_prunes_and_refuses_stale_produce_after_load() {
                 vec![held_id],
                 "the same delivered E2 remains the only copy; loaded={loaded}"
             );
-            let delivered = fixture.sim.entities().get(held_id).unwrap();
-            assert!(delivered.is_alive() && !delivered.in_limbo());
+            let (_, delivered_core) =
+                fixture.sim.entities().get_with_core(held_id).unwrap();
+            assert!(delivered_core.is_alive() && !delivered_core.status().in_limbo());
             assert_eq!(
                 fixture.sim.houses()[&owner].stats().built(),
                 initial_built + 1

@@ -462,7 +462,11 @@ fn an_owned_bolt_follows_the_committed_muzzle_beside_a_lent_tick() {
     let unit = sim
         .spawn_object("TNK", "Americans", 10, 20, 0, &rules)
         .unwrap();
-    let muzzle = object_location(sim.entities().get(unit).unwrap(), sim.resolved_terrain());
+    let muzzle = object_location(
+        sim.entities().get(unit).unwrap(),
+        sim.entities().on_bridge(unit),
+        sim.resolved_terrain(),
+    );
     let initial = ProjectileCoord::new(muzzle.x, muzzle.y, muzzle.z);
     let owner = ElectricBoltOwner {
         unit,

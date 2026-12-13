@@ -57,16 +57,21 @@ pub(crate) fn handle_death(
         let answer = ask.and_then(|ask| world.decide(rules, ask).answer);
         let plan = super::super::death_plan::decided_death_plan(native, rules, answer);
         plans.push((dead_id, plan));
-        let dead_info = world.substrate.entities.get(dead_id).map(|e| {
-            if e.category() == EntityCategory::Structure {
-                structure_destroyed = true;
-            }
-            let location = crate::sim::movement::ground_pose::object_location(
-                e,
-                world.map.resolved_terrain.as_ref(),
-            );
-            (e.type_ref(), location, e.owner(), e.category())
-        });
+        let dead_info = world
+            .substrate
+            .entities
+            .get_with_status(dead_id)
+            .map(|(e, status)| {
+                if e.category() == EntityCategory::Structure {
+                    structure_destroyed = true;
+                }
+                let location = crate::sim::movement::ground_pose::object_location(
+                    e,
+                    status.on_bridge(),
+                    world.map.resolved_terrain.as_ref(),
+                );
+                (e.type_ref(), location, e.owner(), e.category())
+            });
 
         if let Some((type_id, location, owner, _category)) = dead_info {
             // Phobos `TechnoClass_ReceiveDamage_AttachEffectExpireWeapon`
@@ -395,14 +400,14 @@ pub(crate) fn handle_death(
         // Techno702035 also forces result4 on an admitted Health0 re-entry. A
         // nested effect that cleared ObjectAlive skips the concrete wrapper
         // at44242C, and PostMortem never reaches this result4 continuation.
-        let Some(entity) = world.substrate.entities.get(dead_id) else {
+        let Some((entity, status)) = world.substrate.entities.get_with_status(dead_id) else {
             continue;
         };
         let Some(&(_, plan)) = plans.iter().find(|(id, _)| *id == dead_id) else {
             continue;
         };
         let category = entity.category();
-        if category == EntityCategory::Structure && !entity.lifecycle.object_alive() {
+        if category == EntityCategory::Structure && !status.is_object_alive() {
             continue;
         }
         let bunker_occupant = entity.bunker.occupant();
@@ -820,8 +825,8 @@ fn finish_concrete_death(
         // Non-Infantry SHP lifetime remains on its existing, VERA-only path.
         // Natively only InfantryClass::ReceiveDamage reads InfDeath; this
         // corpse borrows the infantry table's Die1/Die2 arms.
-        if let Some(entity) = world.substrate.entities.get_mut(dead_id) {
-            entity.death.begin();
+        if let Some((entity, status)) = world.substrate.entities.get_mut_with_status(dead_id) {
+            status.death_mut().begin();
             if let (Some(sequence), Some(anim)) = (
                 crate::sim::world::InfantryDeathSequence::for_inf_death(inf_death),
                 entity.animation.as_mut(),

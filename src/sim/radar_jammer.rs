@@ -82,10 +82,10 @@ pub(crate) fn update_ares_radar_jammer(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
-    if entity.deactivated.is_offline() {
+    if status.is_offline() {
         if entity.seldom.ares.radar_jam.jammer.is_some() {
             unjam_all(entities, power_states, id);
         }
@@ -97,6 +97,7 @@ pub(crate) fn update_ares_radar_jammer(
         return;
     }
     let frame = binary_frame as i32;
+    let on_bridge = status.on_bridge();
     let entity = entities.get_mut(id).expect("same jammer");
     let jammer = entity.seldom.ares.radar_jam.jammer.get_or_insert_default();
     if frame.wrapping_sub(jammer.last_scan) < SCAN_INTERVAL {
@@ -104,7 +105,8 @@ pub(crate) fn update_ares_radar_jammer(
     }
     jammer.last_scan = frame;
     let owner = entity.owner();
-    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let location =
+        crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain);
     // 10068500 compares the binary64 distance of the two Locations with
     // radius * 256.0; with integral leptons that is this exact squared
     // comparison, and a negative radius reaches no building.
@@ -127,8 +129,12 @@ pub(crate) fn update_ares_radar_jammer(
         .map(|(building, _)| building)
         .collect();
     for building in buildings {
-        let target = entities.get(building).expect("listed above");
-        let at = crate::sim::movement::ground_pose::object_location(target, terrain);
+        let (target, target_status) = entities.get_with_status(building).expect("listed above");
+        let at = crate::sim::movement::ground_pose::object_location(
+            target,
+            target_status.on_bridge(),
+            terrain,
+        );
         let [dx, dy, dz] = [at.x - location.x, at.y - location.y, at.z - location.z]
             .map(|delta| i128::from(delta));
         let in_range = reach >= 0 && dx * dx + dy * dy + dz * dz <= reach * reach;

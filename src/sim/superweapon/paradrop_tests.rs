@@ -134,11 +134,11 @@ fn planes(sim: &Simulation) -> Vec<u64> {
     let mut planes: Vec<u64> = sim
         .substrate
         .entities
-        .values()
-        .filter(|entity| {
-            sim.interner.resolve(entity.type_ref()) == "PDPLANE" && !entity.death.is_dying()
+        .values_with_status()
+        .filter(|(entity, status)| {
+            sim.interner.resolve(entity.type_ref()) == "PDPLANE" && !status.is_dying()
         })
-        .map(|entity| entity.stable_id())
+        .map(|(entity, _)| entity.stable_id())
         .collect();
     planes.sort_unstable();
     planes
@@ -353,9 +353,12 @@ fn launch_cases_five_and_six_match_native() {
         let planes = planes(&sim);
         assert_eq!(planes.len(), sends.len(), "{row}");
         for (&plane, send) in planes.iter().zip(&sends) {
-            let entity = sim.substrate.entities.get(plane).unwrap();
             let sent_to = TargetKind::Cell(int(&send[4][0]) as u16, int(&send[4][1]) as u16);
-            assert_eq!(entity.attack_target.target(), Some(sent_to), "{row}");
+            assert_eq!(
+                sim.substrate.entities.attack_target_of(plane),
+                Some(sent_to),
+                "{row}"
+            );
             // The counts RESIDUAL in `paradrop`'s module doc: a count read
             // past the list or a negative one sends the plane empty.
             let num = int(&send[7]);
@@ -467,13 +470,7 @@ fn a_water_click_sends_the_plane_to_land_beside_it() {
     let [plane] = planes(&sim)[..] else {
         panic!("one plane");
     };
-    let target = sim
-        .substrate
-        .entities
-        .get(plane)
-        .unwrap()
-        .attack_target
-        .target();
+    let target = sim.substrate.entities.attack_target_of(plane);
     let Some(TargetKind::Cell(x, y)) = target else {
         panic!("a cell target: {target:?}");
     };
@@ -701,15 +698,15 @@ fn send_paradrop_planes_matches_native() {
         let [plane] = planes(&sim)[..] else {
             panic!("one plane: {row}");
         };
-        let entity = sim.substrate.entities.get(plane).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(plane).unwrap();
         assert!(entity.is_mission_only());
         assert_eq!(
-            entity.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::ParadropApproach)
         );
-        assert_eq!(entity.mission.queued(), MissionId::NONE);
+        assert_eq!(hot.mission().queued(), MissionId::NONE);
         assert_eq!(
-            entity.attack_target.target(),
+            sim.substrate.entities.attack_target_of(plane),
             Some(TargetKind::Cell(TARGET.0, TARGET.1))
         );
         assert_eq!(entity.navigation.nav_com(), None);
@@ -722,7 +719,13 @@ fn send_paradrop_planes_matches_native() {
             (entity.position.sub_x(), entity.position.sub_y()),
             (SimFixed::from_num(128), SimFixed::from_num(128))
         );
-        assert_eq!(entity.body_facing_current(sim.session.binary_frame()), 0);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(plane, sim.session.binary_frame())
+                .unwrap(),
+            0
+        );
         let mut infantry: Vec<u64> = sim
             .substrate
             .entities
@@ -735,8 +738,8 @@ fn send_paradrop_planes_matches_native() {
         assert_eq!(cargo(&sim, plane), infantry, "{row}");
         assert_eq!(infantry.len(), int(&row["cargo"][0]) as usize, "{row}");
         for &passenger in &infantry {
-            let passenger = sim.substrate.entities.get(passenger).unwrap();
-            assert!(passenger.lifecycle.in_limbo());
+            let (passenger, status) = sim.substrate.entities.get_with_status(passenger).unwrap();
+            assert!(status.in_limbo());
             assert_eq!(
                 passenger.passenger_role().inside_transport_id(),
                 Some(plane)
@@ -816,8 +819,8 @@ fn spawn_parachuted_matches_native() {
             .collect();
         assert_eq!(after, expected, "{row}");
         if let Some(Observed::Queue(_, mission)) = expected.first() {
-            let entity = sim.substrate.entities.get(passenger).unwrap();
-            assert_eq!(entity.mission.queued(), *mission, "{row}");
+            let entity_mission = sim.substrate.entities.mission(passenger).unwrap();
+            assert_eq!(entity_mission.queued(), *mission, "{row}");
         }
     }
 }
@@ -1014,9 +1017,8 @@ fn dispatch_overfly(sim: &mut Simulation, plane: u64, rules: &RuleSet) -> i32 {
     );
     sim.substrate
         .entities
-        .get(plane)
+        .mission(plane)
         .unwrap()
-        .mission
         .dispatch_timer()
         .delay()
 }
@@ -1040,15 +1042,15 @@ fn a_drop_visit_answers_the_configured_delays() {
     let (rules, mut sim, _) = paradrop_world(delay_rules("ParadropEndDelay=-1\n", ""));
     let plane = overfly_plane(&mut sim, &rules, (25, 25), 1);
     assert_eq!(dispatch_overfly(&mut sim, plane, &rules), i32::MAX);
-    let plane_state = sim.substrate.entities.get(plane).unwrap();
+    let (_, plane_state) = sim.substrate.entities.get_with_hot(plane).unwrap();
     assert!(cargo(&sim, plane).is_empty());
     assert_eq!(
-        plane_state.mission.current(),
+        plane_state.mission().current(),
         MissionId::from_known(MissionType::ParadropOverfly),
         "no give-up visit runs behind the standing timer"
     );
     assert!(
-        plane_state.attack_target.target().is_some(),
+        plane_state.attack_target().target().is_some(),
         "the Target the plane flew at is kept"
     );
 }

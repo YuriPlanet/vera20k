@@ -59,11 +59,11 @@ fn apply(
     authored: i32,
     strength: i32,
 ) {
-    let Some(entity) = entities.get_mut(id) else {
+    let Some((entity, health)) = entities.get_mut_with_health(id) else {
         return;
     };
     let actual = authored_health(entity.category(), authored, strength);
-    entity.health.set(actual);
+    health.set(actual);
     if let Some(estimated) = entities.estimated_health_mut(id) {
         estimated.reset(actual);
     }
@@ -77,6 +77,7 @@ impl Simulation {
     pub(super) fn unlimbo_authored_techno(
         &mut self,
         entity: GameEntity,
+        hot: crate::sim::entity_store::HotRow,
         authored: i32,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -93,6 +94,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.planning,
             entity,
+            hot,
             rules,
             &mut super::FrameEffects::default(),
         );

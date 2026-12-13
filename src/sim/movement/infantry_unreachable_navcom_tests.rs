@@ -86,9 +86,13 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             sim.advance_tick(&[], Some(&rules), path.as_deref(), None, 67);
         }
     }
-    let man = sim.substrate.entities.get_mut(id).unwrap();
+    let (man, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(id)
+        .unwrap();
     assert!(
-        man.in_playfield(),
+        hot.status().in_playfield(),
         "{type_id} {case:?}: spawned in the playfield"
     );
     man.navigation.set_nav_com_for_test(Some(nav));
@@ -105,8 +109,8 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             "the Move got him walking"
         ),
         Case::Tethered => man.seldom.tether.set_for_test(Some(partner)),
-        Case::OffPlayfield => man.set_in_playfield(false),
-        Case::Entering => man.mission.apply_test_fixture(MissionTestFixture {
+        Case::OffPlayfield => hot.status_mut().set_in_playfield_for_test(false),
+        Case::Entering => hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Enter),
             suspended: MissionId::NONE,
             queued: MissionId::NONE,
@@ -119,7 +123,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
     }
     if case != Case::Moving {
         assert_ne!(
-            man.mission.effective().known(),
+            hot.mission().effective().known(),
             Some(MissionType::Move),
             "the stopped Move prefix stays out of these rows"
         );

@@ -189,11 +189,12 @@ fn radar_gate_fixture(
     crate::sim::intern::StringInterner,
     crate::sim::houses::Houses,
 ) {
-    let mut entity = crate::sim::game_entity::GameEntity::test_default(1, "DOT", owner, 0, 0);
-    entity.set_in_playfield(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
+    let entity = crate::sim::game_entity::GameEntity::test_default(1, "DOT", owner, 0, 0);
     let mut entities = crate::sim::entity_store::EntityStore::new();
     entities.insert(entity);
+    let status = entities.status_mut_for_test(1).unwrap();
+    status.set_in_playfield_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     let interner = crate::sim::intern::test_interner();
     let owner_id = interner.get(owner).expect("fixture owner interned");
     let mut houses = crate::sim::houses::Houses::default();

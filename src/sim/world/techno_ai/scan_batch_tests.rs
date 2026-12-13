@@ -12,9 +12,8 @@ use crate::sim::world::{FrameEffects, ObjectAiCtx};
 fn on_mission(sim: &mut Simulation, id: u64, mission: MissionType) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(mission), 0);
 }
 
@@ -70,9 +69,17 @@ fn run_mission(sim: &mut Simulation, rules: &RuleSet, hunter: u64) -> Option<Tar
         &mut ObjectAiCtx::default(),
     )
     .unwrap();
-    let actor = sim.substrate.entities.get(hunter).unwrap();
-    assert!(actor.mission.dispatch_timer().delay() > 0, "Hunt ran");
-    actor.attack_target.target()
+    assert!(
+        sim.substrate
+            .entities
+            .mission(hunter)
+            .unwrap()
+            .dispatch_timer()
+            .delay()
+            > 0,
+        "Hunt ran"
+    );
+    sim.substrate.entities.attack_target_of(hunter)
 }
 
 /// An object whose scan cannot be due ([`scan_may_be_due`]) costs the pass's
@@ -145,9 +152,8 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
         + batched
             .substrate
             .entities
-            .get(hunter)
+            .mission(hunter)
             .unwrap()
-            .mission
             .dispatch_timer()
             .remaining_if_pending(now)
             .expect("Hunt runs again later") as u32;
@@ -160,9 +166,8 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
         let outcome = batched.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         assert!(outcome.frame_committed);
     }
-    let actor = batched.substrate.entities.get(hunter).unwrap();
     assert_eq!(
-        actor.attack_target.target(),
+        batched.substrate.entities.attack_target_of(hunter),
         Some(TargetKind::Entity(hostile))
     );
     assert_eq!(
@@ -308,9 +313,8 @@ fn a_deployed_gi_rescans_live_beside_its_slots_answer() {
         &mut ObjectAiCtx::default(),
     )
     .unwrap();
-    let actor = sim.substrate.entities.get(gi).unwrap();
     assert_eq!(
-        actor.attack_target.target(),
+        sim.substrate.entities.attack_target_of(gi),
         Some(TargetKind::Entity(hostile))
     );
     assert_eq!(slot_answer(&sim), waiting, "the answer waits for the slot");
@@ -451,38 +455,21 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         Some([c.x, c.y, c.z])
     };
     let run_direct = |sim: &mut Simulation| {
-        answer_batched_direct_scans(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.display,
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.bombs,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &*sim.team_script_vm,
-            &sim.houses,
-            &mut sim.scan_batch,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.power_states,
-            &[scanner],
-            ScanMission::Guard,
-            &rules,
-            None,
-        );
+        sim.answer_team_patrol_scans(&[scanner], &rules, None);
     };
     run_direct(&mut sim);
+    let planned = sim
+        .scan_batch
+        .as_ref()
+        .unwrap()
+        .answer_for(scanner)
+        .unwrap();
+    assert_eq!(planned.checked, Some(true));
+    // Access for an AI visit marks the scanner. Its unchanged selection
+    // and range inputs can still be checked against the worker's key.
+    let _ = sim.substrate.entities.get_mut(scanner).unwrap();
+    assert!(!sim.substrate.entities.unchanged_in_pass(scanner));
+    assert!(sim.substrate.entities.unchanged_in_pass(enemy));
     let taken = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
@@ -552,11 +539,12 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     // Even while rearming, an unmoved GuardRange pick beyond weapon range is
     // still reused (`check_range == false`), whereas a moved one is rejected
     // via CanFireAt despite Rearm preceding T61.
-    sim.substrate
+    let (entity, rearm_timer) = sim
+        .substrate
         .entities
-        .get_mut(scanner)
-        .unwrap()
-        .rearm_after_fire(100, 30);
+        .get_mut_with_rearm_timer(scanner)
+        .unwrap();
+    entity.rearm_after_fire(rearm_timer, 100, 30);
     run_direct(&mut sim);
     let rearm_unmoved = take_batched_scan(
         &sim.substrate.occupancy,
@@ -624,36 +612,10 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     // Negative control: Hunt picks beyond weapon range by design
     // (`check_range == false`), so a rearming Foot Hunt scan still reuses its
     // out-of-range batched pick even if the pick moves further away.
-    answer_batched_direct_scans(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.display,
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.bombs,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.active_wave_links,
-        &*sim.team_script_vm,
-        &sim.houses,
-        &mut sim.scan_batch,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.power_states,
-        &[scanner],
-        ScanMission::Hunt,
-        &rules,
-        None,
-    );
+    sim.plan_team_patrols(&rules, None, |_, reads| {
+        let answer = reads.unwrap().direct(scanner, ScanMission::Hunt);
+        ((), PatrolScans(answer.into_iter().collect()))
+    });
     sim.substrate
         .entities
         .get_mut(enemy)
@@ -727,47 +689,23 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
     on_mission(&mut sim, turret, MissionType::Guard);
     on_mission(&mut sim, flyer, MissionType::Sleep);
     // Keep the turret actively rearming so GetFireError returns Rearm before T61.
-    sim.substrate
+    let (entity, rearm_timer) = sim
+        .substrate
         .entities
-        .get_mut(turret)
-        .unwrap()
-        .rearm_after_fire(100, 16);
+        .get_mut_with_rearm_timer(turret)
+        .unwrap();
+    entity.rearm_after_fire(rearm_timer, 100, 16);
     batch_target_scans(&mut sim.scan_batch);
     let scan_coord = {
-        let e = sim.substrate.entities.get(turret).unwrap();
-        Some(direct_scan_coord(sim.map.resolved_terrain.as_ref(), e))
+        let (e, status) = sim.substrate.entities.get_with_status(turret).unwrap();
+        Some(direct_scan_coord(
+            sim.map.resolved_terrain.as_ref(),
+            e,
+            status.on_bridge(),
+        ))
     };
     let run_direct = |sim: &mut Simulation| {
-        answer_batched_direct_scans(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.display,
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.bombs,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &*sim.team_script_vm,
-            &sim.houses,
-            &mut sim.scan_batch,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.power_states,
-            &[turret],
-            ScanMission::Guard,
-            &rules,
-            None,
-        );
+        sim.answer_team_patrol_scans(&[turret], &rules, None);
     };
     let take_one = |sim: &mut Simulation| {
         take_batched_scan(

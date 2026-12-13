@@ -104,10 +104,10 @@ fn aircraft_guard_facts(
     id: u64,
     rules: &RuleSet,
 ) -> GuardFacts {
-    let entity = entities.get(id).expect("aircraft dispatch");
+    let (entity, status) = entities.get_with_status(id).expect("aircraft dispatch");
     let object = interner.object_type(entity.type_ref(), rules);
     GuardFacts {
-        height: air_movement::current_fly_height(entity, terrain),
+        height: air_movement::current_fly_height(entity, status.on_bridge(), terrain),
         flight_level: air_movement::type_flight_level(entity, Some((rules, interner))),
         team: teams.team_of(id).is_some(),
         nav_com: entity.navigation.nav_com().is_some(),
@@ -142,11 +142,11 @@ pub(crate) fn aircraft_unlandable_damage(
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, core)) = sim.substrate.entities.get_with_core(id) else {
         return;
     };
-    if entity.health.current() <= 0
-        || entity.death.is_dying()
+    if core.health().current() <= 0
+        || core.status().is_dying()
         || entity.seldom.airstrike.is_linked()
         || entity.is_mission_only()
     {
@@ -165,7 +165,7 @@ pub(crate) fn aircraft_unlandable_damage(
     // `GetGuardRange(1) * 1.1` drops it and heads back to the archive.
     let archive_pull = if extended {
         entity.archive_target().and_then(|archive| {
-            if entity.attack_target.target().is_none()
+            if core.attack_target().target().is_none()
                 || entity.mission_leaf.foot_firing_sequence_latch() != 0
                 || entity
                     .mission_leaf
@@ -201,6 +201,7 @@ pub(crate) fn aircraft_unlandable_damage(
             .ok()?;
             let here = crate::sim::movement::ground_pose::object_get_coords(
                 entity,
+                core.status().on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             );
             (crate::util::native_x87::distance_3d_leptons(
@@ -239,13 +240,17 @@ pub(crate) fn aircraft_unlandable_damage(
             rules,
         );
     }
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, core, mission)) = sim.substrate.entities.get_with_core_and_mission(id) else {
         return;
     };
     let dock_heading = entity.ammo().and_then(|ammo| ammo.dock()).is_some();
-    let area_guard = entity.mission.current().known() == Some(MissionType::AreaGuard);
-    let mission_status = entity.mission.handler_state() != 0;
-    let airborne = air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref()) > 0;
+    let area_guard = mission.current().known() == Some(MissionType::AreaGuard);
+    let mission_status = mission.handler_state() != 0;
+    let airborne = air_movement::current_fly_height(
+        entity,
+        core.status().on_bridge(),
+        sim.map.resolved_terrain.as_ref(),
+    ) > 0;
     // `0x414FB6`: a dock heading exits Area Guard's hover and returns to the
     // airport; no UnlandDamage applies on that frame.
     if dock_heading {
@@ -365,8 +370,8 @@ pub(crate) fn house_nearest_bridge_unit(
         ) else {
             continue;
         };
-        let unit = entities.get(unit_id).expect("listed unit");
-        if unit.lifecycle.in_limbo() {
+        let (unit, status) = entities.get_with_status(unit_id).expect("listed unit");
+        if status.in_limbo() {
             continue;
         }
         let owner = unit.owner();
@@ -378,10 +383,12 @@ pub(crate) fn house_nearest_bridge_unit(
         ) {
             continue;
         }
-        let there = crate::sim::movement::ground_pose::object_get_coords(unit, terrain);
+        let there =
+            crate::sim::movement::ground_pose::object_get_coords(unit, status.on_bridge(), terrain);
         let there = [there.x, there.y, there.z];
         if !house_outside_zones(houses, terrain, owner, there, ra2)
-            || air_movement::current_fly_height(unit, terrain) < BRIDGE_TARGET_MIN_HEIGHT
+            || air_movement::current_fly_height(unit, status.on_bridge(), terrain)
+                < BRIDGE_TARGET_MIN_HEIGHT
             || unit.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
         {
             continue;
@@ -415,8 +422,11 @@ impl WorldGuard<'_> {
     /// The mission `+0xAC` that `MissionClass::Get_MissionControl @ 0x005B3A00`
     /// indexes for the Rate.
     fn current(&self) -> MissionType {
-        self.entity()
-            .mission
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("aircraft dispatch")
             .current()
             .known()
             .expect("a dispatched mission")
@@ -533,7 +543,7 @@ impl GuardHost for WorldGuard<'_> {
     /// TarCom `+0x2B4`, as `Mission_Guard @ 0x0041A5C0` reads it (`0x0041A822`).
     fn target(&mut self) -> bool {
         crate::sim::combat::target_present(
-            self.entity().attack_target.target(),
+            self.sim.substrate.entities.attack_target_of(self.id),
             &self.sim.substrate.entities,
             &self.sim.terrain_objects,
         )
@@ -567,8 +577,15 @@ impl GuardHost for WorldGuard<'_> {
     }
 
     fn in_air(&mut self) -> bool {
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("aircraft dispatch");
         air_movement::is_high_flying(
-            self.entity(),
+            entity,
+            status,
             self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
@@ -616,20 +633,28 @@ impl GuardHost for WorldGuard<'_> {
     }
 
     fn alive(&mut self) -> bool {
-        self.entity().is_alive()
+        self.sim.substrate.entities.is_alive(self.id)
     }
 
     fn health(&mut self) -> i32 {
-        self.entity().health.current()
+        self.sim
+            .substrate
+            .entities
+            .health(self.id)
+            .map_or(0, |hp| hp.current())
     }
 
     fn mission_status(&mut self) -> bool {
-        self.entity().mission.handler_state() != 0
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .is_some_and(|mission| mission.handler_state() != 0)
     }
 
     fn mark_hovering(&mut self) {
-        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
-            entity.mission.set_handler_state(1);
+        if let Some(mission) = self.sim.substrate.entities.mission_mut(self.id) {
+            mission.set_handler_state(1);
         }
     }
 
@@ -712,13 +737,15 @@ impl GuardHost for WorldGuard<'_> {
             return;
         };
         let (location, rot, speed) = {
-            let entity = self.entity();
+            let Some((entity, core)) = self.sim.substrate.entities.get_with_core(self.id) else {
+                return;
+            };
             let Some(object) = self.sim.interner.object_type(entity.type_ref(), self.rules) else {
                 return;
             };
             let location =
                 crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-            let rot = f64::from(entity.body_facing.rot_per_frame() as i16) * std::f64::consts::TAU
+            let rot = f64::from(core.body_facing().rot_per_frame() as i16) * std::f64::consts::TAU
                 / 65536.0;
             let speed = f64::from(object.speed);
             (location, rot, speed)
@@ -866,7 +893,7 @@ mod tests {
         let orca = sim.interner.intern("ORCA");
         let gaairc = sim.interner.intern("GAAIRC");
 
-        let mut aircraft = GameEntity::new_at_frame_zero_for_test(
+        let (mut aircraft, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -880,15 +907,18 @@ mod tests {
             5,
             true,
         );
-        aircraft.lifecycle.set_object_alive_for_test(true);
-        aircraft.lifecycle.set_in_limbo_for_test(false);
+        let lifecycle = hot.status_mut_for_test().lifecycle_mut_for_test();
+        lifecycle.set_object_alive_for_test(true);
+        lifecycle.set_in_limbo_for_test(false);
         aircraft.install_ammo_for_test(Some(TechnoAmmo::new(1)));
         aircraft.position.set_exact_z_leptons_for_test(Some(1000));
-        sim.substrate.entities.insert(aircraft);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(aircraft, hot);
         sim.substrate.set_aircraft_dock(1, Some(2));
 
         for (id, rx) in [(2_u64, 5_u16), (3_u64, 15_u16)] {
-            let mut dock = GameEntity::new_at_frame_zero_for_test(
+            let (mut dock, mut hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 rx,
                 10,
@@ -902,13 +932,14 @@ mod tests {
                 5,
                 true,
             );
-            dock.lifecycle.set_object_alive_for_test(true);
-            dock.lifecycle.set_in_limbo_for_test(false);
+            let lifecycle = hot.status_mut_for_test().lifecycle_mut_for_test();
+            lifecycle.set_object_alive_for_test(true);
+            lifecycle.set_in_limbo_for_test(false);
             dock.seldom.type_facts.set_foundation_for_test("2x2".into());
             dock.position.set_exact_z_leptons_for_test(Some(0));
             dock.set_building_online_for_test(true);
             *dock.seldom.radio_contacts = Contacts::with_capacity(1);
-            sim.substrate.entities.insert(dock);
+            sim.substrate.entities.insert_with_hot_for_test(dock, hot);
         }
         sim.substrate
             .entities
@@ -973,7 +1004,7 @@ mod tests {
         let orca = sim.interner.intern("ORCA");
         let gaairc = sim.interner.intern("GAAIRC");
 
-        let mut aircraft = GameEntity::new_at_frame_zero_for_test(
+        let (mut aircraft, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,
@@ -987,14 +1018,17 @@ mod tests {
             5,
             true,
         );
-        aircraft.lifecycle.set_object_alive_for_test(true);
-        aircraft.lifecycle.set_in_limbo_for_test(false);
+        let lifecycle = hot.status_mut_for_test().lifecycle_mut_for_test();
+        lifecycle.set_object_alive_for_test(true);
+        lifecycle.set_in_limbo_for_test(false);
         aircraft.install_ammo_for_test(Some(TechnoAmmo::new(1)));
         aircraft.mission_leaf.set_foot_idle_entry_latch(1);
         aircraft.position.set_exact_z_leptons_for_test(Some(1000));
-        sim.substrate.entities.insert(aircraft);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(aircraft, hot);
 
-        let mut dock = GameEntity::new_at_frame_zero_for_test(
+        let (mut dock, mut hot) = GameEntity::new_at_frame_zero_for_test(
             2,
             5,
             10,
@@ -1008,13 +1042,14 @@ mod tests {
             5,
             true,
         );
-        dock.lifecycle.set_object_alive_for_test(true);
-        dock.lifecycle.set_in_limbo_for_test(false);
+        let lifecycle = hot.status_mut_for_test().lifecycle_mut_for_test();
+        lifecycle.set_object_alive_for_test(true);
+        lifecycle.set_in_limbo_for_test(false);
         dock.seldom.type_facts.set_foundation_for_test("2x2".into());
         dock.position.set_exact_z_leptons_for_test(Some(0));
         dock.set_building_online_for_test(true);
         *dock.seldom.radio_contacts = Contacts::with_capacity(1);
-        sim.substrate.entities.insert(dock);
+        sim.substrate.entities.insert_with_hot_for_test(dock, hot);
         let house = sim
             .houses
             .get_or_register_for_test(owner, || HouseState::new(owner, 0, None, true, 0, 1));
@@ -1030,8 +1065,8 @@ mod tests {
         assert!(
             sim.substrate
                 .entities
-                .get(1)
-                .is_some_and(|entity| entity.health.current() < 150),
+                .health(1)
+                .is_some_and(|hp| hp.current() < 150),
             "Foot+6B3 must suppress the stock dock query and let the damage land"
         );
     }

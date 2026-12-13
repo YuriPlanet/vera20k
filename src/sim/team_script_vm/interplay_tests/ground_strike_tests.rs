@@ -184,7 +184,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
                 if factory.balance() < cost_of(sim.interner(), sim.houses(), owner, kind, rules) {
                     paid.insert(id);
                 }
-                if actor.lifecycle.in_limbo() {
+                if sim.entities().in_limbo(id) {
                     held = Some(id);
                 }
             }
@@ -276,11 +276,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
                 && miners.contains(&target)
             {
                 if let Some(first) = first_miner {
-                    reselected |= first != target
-                        && sim
-                            .entities()
-                            .get(first)
-                            .is_none_or(|actor| !actor.lifecycle.object_alive());
+                    reselected |= first != target && !sim.entities().is_object_alive(first);
                 } else {
                     first_miner = Some(target);
                 }
@@ -302,10 +298,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
         if saved_product.is_none()
             && selected.is_some()
             && let Some(id) = held
-            && sim
-                .entities()
-                .get(id)
-                .is_some_and(|actor| actor.lifecycle.in_limbo())
+            && sim.entities().in_limbo(id)
         {
             let producer = created[&id];
             let factory = sim
@@ -342,7 +335,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
                 paid.len(),
                 miners
                     .iter()
-                    .map(|id| sim.entities().get(*id).map(|actor| actor.health.current()))
+                    .map(|id| sim.entities().health(*id).map(|h| h.current()))
                     .collect::<Vec<_>>()
             );
         }
@@ -368,11 +361,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
     );
     assert_eq!(fired_at.len(), 2);
     assert!((0..=6).all(|cursor| cursors.contains(&cursor)));
-    assert!(miners.iter().all(|id| {
-        sim.entities()
-            .get(*id)
-            .is_none_or(|actor| !actor.lifecycle.object_alive())
-    }));
+    assert!(miners.iter().all(|id| !sim.entities().is_object_alive(*id)));
     assert!(
         reselected,
         "target expiry searches again on the same attack-quarry cursor"
@@ -388,8 +377,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
     );
     for id in members {
         assert!(sim.team_script_vm().team_for_member(id).is_none());
-        let actor = sim.entities().get(id).unwrap();
-        assert!(actor.lifecycle.object_alive());
-        assert!(actor.attack_target.target().is_none());
+        assert!(sim.entities().is_object_alive(id));
+        assert!(sim.entities().attack_target_of(id).is_none());
     }
 }

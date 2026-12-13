@@ -125,8 +125,13 @@ pub(super) fn mission_of(name: &str) -> MissionId {
 /// The row's mission (+0xAC) and status (+0xBC), with the oracle's start
 /// frame, timer and a clear `+0x6DD`.
 fn set_mission(sim: &mut Simulation, id: u64, mission: MissionId, status: u32) {
-    let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    let (entity, mut hot) = sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(id)
+        .unwrap();
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: mission,
         suspended: MissionId::NONE,
         queued: MissionId::NONE,
@@ -140,11 +145,11 @@ fn set_mission(sim: &mut Simulation, id: u64, mission: MissionId, status: u32) {
 }
 
 pub(super) fn aim_at(sim: &mut Simulation, id: u64, target: u64) {
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
+        .attack_target_mut_for_test(id)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target)));
 }
 
@@ -210,12 +215,7 @@ fn set_target_matches_the_original() {
         )
         .unwrap();
         assert_eq!(
-            sim.test_parts().substrate
-                .entities
-                .get(building)
-                .unwrap()
-                .attack_target
-                .target(),
+            sim.test_parts().substrate.entities.attack_target_of(building),
             row["target"].as_str().map(|_| TargetKind::Entity(target)),
             "{name}"
         );
@@ -265,13 +265,7 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
         let (mut sim, _, _) = fixture(&rules, "DEF", (15, 5));
         let building = sim.spawn_object_limbo_at_height("DEF", "Americans", 7, 7, 0, 0, &rules)
         .unwrap();
-        let before = sim
-            .test_parts().substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .mission
-            .clone();
+        let before = sim.test_parts().substrate.entities.mission(building).unwrap();
         assert_eq!(before.current(), MissionId::NONE, "{name}");
         assert_eq!(before.queued(), MissionId::NONE, "{name}");
         let initial = input["args"][0] != 0;
@@ -320,7 +314,8 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
         };
         assert!(!returned, "{name}");
         let int = |key: &str| i32::try_from(row[key].as_i64().unwrap()).unwrap();
-        let entity = sim.test_parts().substrate.entities.get(building).unwrap();
+        let (entity, hot) = sim.test_parts().substrate.entities.get_with_hot(building).unwrap();
+        let mission = hot.mission();
         assert_eq!(entity.building_body_state(), Some(int("bstate")), "{name}");
         assert_eq!(
             entity.queued_building_body_state(),
@@ -328,44 +323,44 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
             "{name}"
         );
         assert_eq!(
-            entity.mission.current(),
+            mission.current(),
             mission_of(row["mission"].as_str().unwrap()),
             "{name}"
         );
         let queued = row["queued"]
             .as_str()
             .map_or_else(|| MissionId::from_raw(int("queued")), mission_of);
-        assert_eq!(entity.mission.queued(), queued, "{name}");
+        assert_eq!(mission.queued(), queued, "{name}");
         assert_eq!(
             i32::from(ready_latch(&sim, building)),
             int("ready"),
             "{name}"
         );
         assert_eq!(
-            entity.mission.handler_state(),
+            mission.handler_state(),
             before.handler_state(),
             "{name}"
         );
         assert_eq!(
-            entity.mission.dispatch_timer(),
+            mission.dispatch_timer(),
             before.dispatch_timer(),
             "{name}"
         );
     }
 
     let (mut sim, building, _) = fixture(&rules, "DEF", (15, 5));
-    let entity = sim.test_parts().substrate.entities.get(building).unwrap();
-    assert_eq!(entity.mission.current(), MissionId::NONE);
-    assert_eq!(entity.mission.queued(), mission_of("guard"));
+    let (entity, hot) = sim.test_parts().substrate.entities.get_with_hot(building).unwrap();
+    assert_eq!(hot.mission().current(), MissionId::NONE);
+    assert_eq!(hot.mission().queued(), mission_of("guard"));
     assert_eq!(entity.building_body_state(), Some(1));
     assert_eq!(ready_latch(&sim, building), 1);
     let session = &mut sim.test_parts_mut().session;
     session.set_binary_frame_for_test(session.binary_frame() + 1);
     object_ai_visit(&mut sim, building, &rules);
-    let entity = sim.test_parts().substrate.entities.get(building).unwrap();
-    assert_eq!(entity.mission.current(), mission_of("guard"));
-    assert_eq!(entity.mission.queued(), MissionId::NONE);
-    let timer = entity.mission.dispatch_timer();
+    let mission = sim.test_parts().substrate.entities.mission(building).unwrap();
+    assert_eq!(mission.current(), mission_of("guard"));
+    assert_eq!(mission.queued(), MissionId::NONE);
+    let timer = mission.dispatch_timer();
     assert_eq!(timer.start_frame(), sim.test_parts().session.binary_frame() as i32);
     assert!((14..=16).contains(&timer.delay()), "Guard's AARate delay");
 }
@@ -402,12 +397,10 @@ fn the_update_tail_drops_a_target_out_of_range() {
     ) };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(building)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(building)
             .is_none()
     );
 
@@ -434,12 +427,10 @@ fn the_update_tail_drops_a_target_out_of_range() {
     ) };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(building)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(building)
             .is_some()
     );
 }
@@ -564,18 +555,19 @@ fn building_dispatch_cadence_matches_the_original() {
             assert_eq!(u64::from(sim.test_parts().session.binary_frame() - start), k, "{name}");
 
             let at = format!("{name} frame {k}");
-            let entity = sim.test_parts().substrate.entities.get(building).unwrap();
+            let (_, hot) = sim.test_parts().substrate.entities.get_with_hot(building).unwrap();
+            let mission = hot.mission();
             assert_eq!(
-                entity.mission.current(),
+                mission.current(),
                 mission_of(frame["mission"].as_str().unwrap()),
                 "{at} mission"
             );
             // An order the frame's tail executed is the next frame's start in
             // the oracle, which records this frame before it.
             if !matches!(events.get(&(k + 1)), Some(Event::Order)) {
-                assert_eq!(entity.mission.queued(), MissionId::NONE, "{at} queue");
+                assert_eq!(mission.queued(), MissionId::NONE, "{at} queue");
                 assert_eq!(
-                    entity.attack_target.target().is_some(),
+                    hot.attack_target().target().is_some(),
                     frame["target"].is_string(),
                     "{at} target"
                 );
@@ -585,7 +577,7 @@ fn building_dispatch_cadence_matches_the_original() {
                 frame["ready"].as_u64().unwrap(),
                 "{at} +0x6DD"
             );
-            let timer = entity.mission.dispatch_timer();
+            let timer = mission.dispatch_timer();
             let rust_timer = (
                 i64::from(timer.start_frame()) - base,
                 i64::from(timer.delay()),
@@ -608,12 +600,11 @@ fn building_dispatch_cadence_matches_the_original() {
                 .any(|event| event.attacker_id == building);
             if shot {
                 let rof = input["rof"].as_i64().unwrap() as i32;
-                sim.test_parts_mut().substrate
+                sim.test_parts_mut()
+                    .substrate
                     .entities
-                    .get_mut(building)
+                    .rearm_timer_mut_for_test(building)
                     .unwrap()
-                    .seldom
-                    .rearm_timer
                     .start((base + k as i64) as i32, rof);
             }
             let native_shot = events.iter().any(|event| event[0] == "fire_at");
@@ -1045,11 +1036,11 @@ fn turret_building_opens_slot_9_and_holds_the_frame_of_its_heading() {
     // North is bucket 0, east bucket 8: table entries 28 and 20.
     assert_eq!(held(&sim), (28, 0));
     let frame = sim.test_parts().session.binary_frame();
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
+        .body_facing_mut_for_test(id)
         .unwrap()
-        .body_facing
         .snap(0x4000, frame);
     { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); update_animation(
         __h_0_object_placement_scope_depth,

@@ -103,11 +103,15 @@ fn fixture(row: &Value) -> Simulation {
         .position
         .set_sub_y_for_test(SimFixed::from_num(y % 256));
     entity.position.set_exact_z_leptons_for_test(Some(z));
-    entity.health.set_for_test(signed(&before["health"]));
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     entity.seldom.disguise = Some(state_from_native(&mut sim, before));
     let origin = (entity.position.rx(), entity.position.ry());
-    sim.substrate.entities.insert(entity);
+    let entity_id = sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .health_mut_for_test(entity_id)
+        .unwrap()
+        .set_for_test(signed(&before["health"]));
     let tile = row["input"]["tile_index"].as_i64().unwrap_or(0) as i32;
     let mut grid = test_grid(128, 128, |rx, ry| {
         let mut cell = test_flat_cell(rx, ry);
@@ -475,7 +479,7 @@ fn native_mirage_constructor_initializes_identity_and_timer_frame() {
         true,
         signed(&expected["reveal_start"]) as u32,
     );
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(entity);
     assert_state(&sim, expected, "full poisoned Unit constructor");
 }
 

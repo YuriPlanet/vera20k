@@ -2366,15 +2366,7 @@ fn object_pass_functions_take_the_owners_they_use() {
             TEAM_SCRIPTS,
         ),
     ];
-    // Functions that hand the world to code the scan cannot follow, where that
-    // code and theirs read more than MAX_PASS_OWNERS owners between them: the
-    // re-entrant core's reason, so they and their callers count in KNOT_COUNT.
-    const KNOT_PINS: &[(&str, &str)] = &[(
-        "sim/movement/path_batch.rs:Simulation::search_batch",
-        "the target scans run beside the path searches on the same threads (`beside`, \
-         `ScanBatch::answer`), each reading the world as the pass began, and between them they \
-         read more than MAX_PASS_OWNERS owners",
-    )];
+    const KNOT_PINS: &[(&str, &str)] = &[];
     // Cold, low-frequency world orchestrators intentionally kept as clean
     // exclusive `&mut Simulation` systems instead of being sliced into
     // multi-dozen-parameter `begin`/`finish` halves or duplicated across
@@ -3482,6 +3474,16 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("util/synced.rs", "get_mut", SHARED),
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
+        (
+            "util/dense_id_map.rs",
+            "live_chunks_mut",
+            "generic dense ascending-ID container. Disjoint chunks stay with the owning animation store",
+        ),
+        (
+            "sim/entity_store/components.rs",
+            "ground_cores_mut",
+            "private to the entity store. Its ground motion pass splits the column alongside disjoint actor rows",
+        ),
         (
             "util/dense_id_map.rs",
             "get_mut",

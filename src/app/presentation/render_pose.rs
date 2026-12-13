@@ -27,11 +27,15 @@ pub struct RenderPose {
 /// Fly DrawMatrix4CF632/4CF659 reads SecondaryFacing for both its cache key
 /// and rotation, like its separate ShadowMatrix. PrimaryFacing may already
 /// point elsewhere while the plane turns. Other locomotors keep their owner.
-pub(crate) fn body_draw_facing(entity: &GameEntity, binary_frame: u32) -> u16 {
+pub(crate) fn body_draw_facing(
+    entity: &GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
+    binary_frame: u32,
+) -> u16 {
     draw_facing(
         entity.locomotor.as_ref(),
         entity.barrel_facing.as_ref(),
-        &entity.body_facing,
+        &body_facing,
         binary_frame,
     )
 }
@@ -71,12 +75,14 @@ impl RenderPose {
     /// placed as `high_terrain` says.
     pub fn read(
         entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        on_bridge: bool,
         ion_blast_lift: i8,
         frame: u32,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift,
     ) -> Self {
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, high_terrain);
-        let body = body_draw_facing(entity, frame);
+        let body = body_draw_facing(entity, body_facing, frame);
         Self {
             screen: [x, y],
             body,
@@ -93,7 +99,9 @@ impl RenderPose {
                 .map_or(0., |r| r.draw_pitch()),
             visual_lift: f32::from(ion_blast_lift),
             recoil: entity.voxel_recoil(),
-            slope: crate::sim::movement::slope_transition::phase_for_entity(entity, frame),
+            slope: crate::sim::movement::slope_transition::phase_for_entity(
+                entity, on_bridge, frame,
+            ),
             turret: entity
                 .barrel_facing
                 .as_ref()

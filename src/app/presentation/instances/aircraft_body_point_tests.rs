@@ -64,8 +64,11 @@ fn retail_harrier_move_bobs_only_its_body_at_the_committed_draw_frame() {
         let cells = sim
             .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        let height =
-            crate::sim::movement::air_movement::queried_flight_height(entity, cells.as_ref());
+        let height = crate::sim::movement::air_movement::queried_flight_height(
+            entity,
+            sim.entities().on_bridge(plane),
+            cells.as_ref(),
+        );
         // MainTick draws before Logic, then increments for the next display
         // (55D8F2 -> 55DC9E -> 55DE7E). The retained actor is already committed.
         let phase = sim.session().binary_frame() as usize % 20;
@@ -147,10 +150,17 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
         let object = rules.object(name);
         let record_at = |sim: &mut Simulation, coord: DriveCoord, turning: bool| {
             use crate::sim::movement::FacingClass;
+            let facing = if turning { 0xf000 } else { 0x1000 };
+            let body_facing = {
+                let bf = sim
+                    .entities_mut_for_test()
+                    .body_facing_mut_for_test(id)
+                    .unwrap();
+                bf.snap(facing, 0);
+                *bf
+            };
             let object = sim.entity_mut_for_test(id).unwrap();
             object.position.put_location(coord);
-            let facing = if turning { 0xf000 } else { 0x1000 };
-            object.body_facing.snap(facing, 0);
             if object.category() == EntityCategory::Aircraft {
                 object
                     .locomotor
@@ -163,7 +173,7 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
                 }
                 object.barrel_facing = Some(secondary);
             }
-            ObjectRecord::of_test_in(object, Some(&terrain), &rules)
+            ObjectRecord::of_test_in_with_body_facing(object, body_facing, Some(&terrain), &rules)
         };
         let shadow = |record: &ObjectRecord, draw: &VehicleGeometry, frame| {
             if record.category() == EntityCategory::Aircraft {

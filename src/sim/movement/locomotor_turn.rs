@@ -9,6 +9,7 @@
 //! inherited55AC30 no-op (constructor661F1F). tools/team_recruit_oracle.py
 //! --force-facing runs these class bodies and the Script42 caller.
 
+use super::FacingClass;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::game_entity::GameEntity;
 
@@ -16,7 +17,12 @@ use crate::sim::game_entity::GameEntity;
 /// COM E_POINTER there; callers can retain their pending action instead.
 /// This slot neither changes navigation nor asks movement/readiness, and a
 /// Rocket's inherited no-op still represents a successful slot dispatch.
-pub(crate) fn locomotor_do_turn(entity: &mut GameEntity, desired: u16, frame: u32) -> bool {
+pub(crate) fn locomotor_do_turn(
+    entity: &mut GameEntity,
+    body_facing: &mut FacingClass,
+    desired: u16,
+    frame: u32,
+) -> bool {
     let Some(kind) = entity
         .locomotor
         .as_ref()
@@ -31,13 +37,13 @@ pub(crate) fn locomotor_do_turn(entity: &mut GameEntity, desired: u16, frame: u3
         | LocomotorKind::Teleport
         | LocomotorKind::Mech // Mech Do_Turn 0x005B0170 uses Facing::Set.
         | LocomotorKind::Tunnel => {
-            super::drive_do_turn(entity, desired, frame);
+            super::drive_do_turn(body_facing, desired, frame);
         }
         LocomotorKind::Walk | LocomotorKind::Jumpjet => {
-            walk_do_turn(entity, desired, frame);
+            walk_do_turn(body_facing, desired, frame);
         }
         LocomotorKind::Fly => {
-            entity.ensure_fly_secondary_facing();
+            entity.ensure_fly_secondary_facing(*body_facing);
             entity
                 .barrel_facing
                 .as_mut()
@@ -52,12 +58,17 @@ pub(crate) fn locomotor_do_turn(entity: &mut GameEntity, desired: u16, frame: u3
 /// Walk75AE00 and Jumpjet54B6E0 share the same body SetCurrent delegate.
 /// Walk Process calls this concrete owner on its own interface, even when an
 /// external complete instance owns the Foot's active slot during piggyback.
-pub(super) fn walk_do_turn(entity: &mut GameEntity, desired: u16, frame: u32) {
-    entity.body_facing.snap(desired, frame);
+pub(super) fn walk_do_turn(body_facing: &mut FacingClass, desired: u16, frame: u32) {
+    body_facing.snap(desired, frame);
 }
 
 /// [`locomotor_do_turn`] for a fixture's object.
 #[cfg(any(test, feature = "test-support"))]
-pub fn locomotor_do_turn_for_test(entity: &mut GameEntity, desired: u16, frame: u32) -> bool {
-    locomotor_do_turn(entity, desired, frame)
+pub fn locomotor_do_turn_for_test(
+    entity: &mut GameEntity,
+    body_facing: &mut FacingClass,
+    desired: u16,
+    frame: u32,
+) -> bool {
+    locomotor_do_turn(entity, body_facing, desired, frame)
 }

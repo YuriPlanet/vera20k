@@ -73,14 +73,16 @@ fn selling_visits_refund_one_upgrade_each_before_the_host_sale_tail() {
         constructor_rng.next_u32();
         sim.session.set_binary_frame_for_test(frame);
         sim.visit_building_down(1, &rules, None, &mut FrameEffects::default());
-        let host = sim.entities().get(1).unwrap();
+        let (host, host_hot) = sim.entities().get_with_hot(1).unwrap();
+        let host_status = host_hot.status();
+        let host_mission = host_hot.mission();
         assert_eq!(host.building_upgrades().count(), count);
         assert_eq!(*host.building_upgrades().types(), types);
-        assert_eq!(host.health.current(), 1000);
-        assert!(host.is_object_alive() && !host.lifecycle.in_limbo());
-        assert_eq!(host.mission.current().known(), Some(MissionType::Selling));
-        assert_eq!(host.mission.queued(), MissionId::NONE);
-        assert_eq!(host.mission.handler_state(), 0, "Guard Queue is refused");
+        assert_eq!(host_hot.health().current(), 1000);
+        assert!(host_status.is_object_alive() && !host_status.in_limbo());
+        assert_eq!(host_mission.current().known(), Some(MissionType::Selling));
+        assert_eq!(host_mission.queued(), MissionId::NONE);
+        assert_eq!(host_mission.handler_state(), 0, "Guard Queue is refused");
         assert_eq!(host.damage_fires.anim_ids()[0], Some(99));
         assert_eq!(sim.houses[&owner].economy().credits(), credits);
         assert_eq!(
@@ -125,9 +127,9 @@ fn selling_visits_refund_one_upgrade_each_before_the_host_sale_tail() {
     *sim.power_states.house_mut(owner) = PowerState::settled_for_test();
     sim.session.set_binary_frame_for_test(3);
     sim.visit_building_down(1, &rules, None, &mut FrameEffects::default());
-    let host = sim.entities().get(1).unwrap();
+    let (host, host_hot) = sim.entities().get_with_hot(1).unwrap();
     assert_eq!(
-        host.mission.handler_state(),
+        host_hot.mission().handler_state(),
         1,
         "empty stack reaches the ordinary tail"
     );
@@ -165,10 +167,10 @@ fn selling_a_sparse_top_slot_stays_safe_without_compacting_or_refunding() {
         sim.session.set_binary_frame_for_test(frame);
         sim.visit_building_down(1, &rules, None, &mut FrameEffects::default());
     }
-    let host = sim.entities().get(1).unwrap();
+    let (host, host_hot) = sim.entities().get_with_hot(1).unwrap();
     assert_eq!(host.building_upgrades().count(), 3);
     assert_eq!(*host.building_upgrades().types(), [Some(a), None, None]);
-    assert_eq!(host.mission.handler_state(), 0);
+    assert_eq!(host_hot.mission().handler_state(), 0);
     assert_eq!(host.damage_fires.anim_ids()[0], Some(99));
     assert_eq!(sim.houses[&owner].economy().credits(), 1000);
     assert_eq!(sim.next_stable_object_id(), next_id);
@@ -204,10 +206,10 @@ fn ares_pack_up_starts_at_the_bound_sale_rate() {
         sim.session.set_binary_frame_for_test(frame);
         sim.visit_building_down(1, &rules, None, &mut FrameEffects::default());
     }
-    let host = sim.entities().get(1).unwrap();
-    assert_eq!(host.mission.handler_state(), 2);
+    let (host, host_hot) = sim.entities().get_with_hot(1).unwrap();
+    assert_eq!(host_hot.mission().handler_state(), 2);
     assert_eq!(host.building_body_state(), Some(0));
-    assert_eq!(sim.entities().stage(1).unwrap().rate(), 3);
+    assert_eq!(host_hot.stage().rate(), 3);
 }
 
 /// Building451690's turret arm terminates the counted stack. Use two actual
@@ -241,8 +243,8 @@ fn selling_installed_turret_upgrade_drops_the_counted_stack_after_one_refund() {
         *host.building_upgrades().types(),
         [Some(turret), Some(turret), None]
     );
-    assert!(!sim.entities().get(2).unwrap().is_object_alive());
-    assert!(!sim.entities().get(3).unwrap().is_object_alive());
+    assert!(!sim.entities().is_object_alive(2));
+    assert!(!sim.entities().is_object_alive(3));
 
     sim.apply_command(
         "Americans",
@@ -250,7 +252,7 @@ fn selling_installed_turret_upgrade_drops_the_counted_stack_after_one_refund() {
         Some(&rules),
     );
     assert_eq!(
-        sim.entities().get(1).unwrap().mission.current().known(),
+        sim.entities().mission(1).unwrap().current().known(),
         Some(MissionType::Selling)
     );
     sim.session.set_binary_frame_for_test(1);
@@ -270,7 +272,7 @@ fn selling_installed_turret_upgrade_drops_the_counted_stack_after_one_refund() {
     sim.session.set_binary_frame_for_test(2);
     sim.visit_building_down(1, &rules, None, &mut FrameEffects::default());
     assert_eq!(
-        sim.entities().get(1).unwrap().mission.handler_state(),
+        sim.entities().mission(1).unwrap().handler_state(),
         1,
         "the next visit starts the host sale instead of refunding another upgrade"
     );

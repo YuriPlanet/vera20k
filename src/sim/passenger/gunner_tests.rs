@@ -130,7 +130,7 @@ fn assert_boarded(sim: &Simulation, ifv: u64, passenger: u64) {
     assert_eq!(cargo.total_size, 1);
     let pax = entity(sim, passenger);
     assert_eq!(pax.passenger_role().inside_transport(), Some((ifv, false)));
-    assert!(pax.lifecycle.in_limbo());
+    assert!(sim.substrate.entities.in_limbo(passenger));
     assert!(!sim.live_object_order_snapshot().contains(&passenger));
 }
 
@@ -175,7 +175,7 @@ fn unload_at_clear_exit(sim: &mut Simulation, rules: &RuleSet, ifv: u64, passeng
     assert_eq!(cargo.total_size, 0);
     let pax = entity(sim, passenger);
     assert!(pax.passenger_role().is_none());
-    assert!(!pax.lifecycle.in_limbo());
+    assert!(!sim.substrate.entities.in_limbo(passenger));
     assert_eq!((pax.position.rx(), pax.position.ry()), exit);
     assert_eq!(
         sim.live_object_order_snapshot()
@@ -333,7 +333,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
         entity(&sim, ifv).passenger_role().inside_transport_id(),
         None
     );
-    assert!(!entity(&sim, ifv).lifecycle.in_limbo());
+    assert!(!sim.substrate.entities.in_limbo(ifv));
     assert_eq!(
         serde_json::to_value(entity(&sim, ifv).passenger_role().cargo().unwrap()).unwrap(),
         initial_cargo
@@ -517,7 +517,7 @@ fn retail_gi_ifv_fires_its_selected_weapon_without_changing_the_turret() {
             .find(|event| event.attacker_id == ifv)
         {
             assert_eq!(sim.interner.resolve(event.weapon_id), "CRM60");
-            assert!(entity(&sim, ifv).seldom.rearm_timer.duration() > 0);
+            assert!(sim.substrate.entities.rearm_timer(ifv).unwrap().duration() > 0);
             fired = true;
             break;
         }
@@ -658,7 +658,7 @@ fn temporal_attack_arena(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64, u6
         "the boarded CLEG IFV must fire through ordinary Attack"
     );
     let frame = sim.session.binary_frame() as i32;
-    assert!(entity(&sim, ifv).seldom.rearm_timer.remaining(frame) > 0);
+    assert!(sim.substrate.entities.rearm_timer(ifv).unwrap().remaining(frame) > 0);
     assert!(entity(&sim, target).temporal.is_warped());
     (sim, grid, ifv, passenger, target)
 }
@@ -695,7 +695,7 @@ fn retail_a_walking_passenger_runs_mission_enter() {
         Some(rules),
     ));
     assert_eq!(
-        entity(&sim, gi).mission.current(),
+        sim.substrate.entities.mission(gi).unwrap().current(),
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Enter)
     );
     let mut replay = sim.scenario_rng.clone();
@@ -712,7 +712,15 @@ fn retail_a_walking_passenger_runs_mission_enter() {
     )
     .unwrap();
     assert_eq!(sim.scenario_rng.state(), replay.state());
-    assert_eq!(entity(&sim, gi).mission.dispatch_timer().delay(), delay);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .mission(gi)
+            .unwrap()
+            .dispatch_timer()
+            .delay(),
+        delay
+    );
     assert_eq!(entity(&sim, gi).seldom.radio_contacts.slot(0), Some(ifv));
 }
 
@@ -776,14 +784,15 @@ fn retail_a_refused_move_here_breaks_the_passengers_contact() {
     .unwrap();
 
     let pax = entity(&sim, gi);
+    let pax_mission = sim.substrate.entities.mission(gi).unwrap();
     assert!(
         pax.seldom.radio_contacts.is_empty(),
         "the transport broke it"
     );
     assert!(entity(&sim, ifv).seldom.radio_contacts.is_empty());
-    assert_eq!(pax.mission.effective(), enter);
+    assert_eq!(pax_mission.effective(), enter);
     assert_eq!(
-        pax.mission.queued(),
+        pax_mission.queued(),
         crate::sim::mission::MissionId::NONE,
         "he does not idle"
     );

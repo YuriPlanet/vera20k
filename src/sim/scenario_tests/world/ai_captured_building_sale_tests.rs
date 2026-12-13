@@ -126,9 +126,9 @@ fn place_plant(scene: &mut HeadlessScenario, owner: InternedId) -> u64 {
             runtime.resources.rules.overlay_registry(),
         )
         .expect("ordinary constructor/Unlimbo at a clear stock map site");
-    let entity = runtime.simulation.entities().get(plant).unwrap();
+    let (entity, hot) = runtime.simulation.entities().get_with_hot(plant).unwrap();
     assert_eq!(entity.initial_owner(), owner);
-    assert_eq!(entity.health.current(), 750);
+    assert_eq!(hot.health().current(), 750);
     plant
 }
 
@@ -211,13 +211,13 @@ fn capture_by_walking(scene: &mut HeadlessScenario, owner: InternedId, plant: u6
             return;
         }
     }
-    let engineer_state = scene.sim().entities().get(engineer).map(|entity| {
+    let engineer_state = scene.sim().entities().get_with_hot(engineer).map(|(entity, hot)| {
         (
             (entity.position.rx(), entity.position.ry()),
-            entity.mission.current(),
-            entity.mission.queued(),
+            hot.mission().current(),
+            hot.mission().queued(),
             entity.navigation.nav_com(),
-            entity.attack_target.target(),
+            hot.attack_target().target(),
         )
     });
     panic!("stock Engineer did not capture after {FRAME_LIMIT} frames: {engineer_state:?}");
@@ -231,19 +231,19 @@ fn stock_computer_capture_walks_then_sells_and_refunds_the_new_owner() {
     let credits_before =
         [human, computer].map(|owner| scene.sim().test_parts().houses[&owner].economy().credits());
     capture_by_walking(&mut scene, computer, plant);
-    let captured = scene.sim().entities().get(plant).unwrap();
+    let (captured, captured_hot) = scene.sim().entities().get_with_hot(plant).unwrap();
     assert_eq!(captured.initial_owner(), human);
     assert_eq!(
-        captured.mission.effective().known(),
+        captured_hot.mission().effective().known(),
         Some(MissionType::Selling)
     );
-    let mut visited_selling = captured.mission.current().known() == Some(MissionType::Selling);
+    let mut visited_selling = captured_hot.mission().current().known() == Some(MissionType::Selling);
     for _ in 0..FRAME_LIMIT {
         advance(&mut scene);
-        let Some(entity) = scene.sim().entities().get(plant) else {
+        let Some(mission) = scene.sim().entities().mission(plant) else {
             break;
         };
-        visited_selling |= entity.mission.current().known() == Some(MissionType::Selling);
+        visited_selling |= mission.current().known() == Some(MissionType::Selling);
     }
     assert!(
         visited_selling,
@@ -282,13 +282,13 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
     let credits_before =
         [human, computer].map(|owner| scene.sim().test_parts().houses[&owner].economy().credits());
     capture_by_walking(&mut scene, human, plant);
-    let captured = scene.sim().entities().get(plant).unwrap();
+    let (captured, captured_hot) = scene.sim().entities().get_with_hot(plant).unwrap();
     assert_eq!(
         (captured.owner(), captured.initial_owner()),
         (human, computer)
     );
     assert_ne!(
-        captured.mission.effective().known(),
+        captured_hot.mission().effective().known(),
         Some(MissionType::Selling)
     );
 
@@ -385,20 +385,20 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
     for _ in 0..120 {
         advance(&mut scene);
     }
-    let recaptured = scene
+    let (recaptured, recaptured_hot) = scene
         .sim()
         .entities()
-        .get(plant)
+        .get_with_hot(plant)
         .expect("constructor House keeps its recapture");
     assert_eq!(
         (recaptured.owner(), recaptured.initial_owner()),
         (computer, computer)
     );
     assert_ne!(
-        recaptured.mission.effective().known(),
+        recaptured_hot.mission().effective().known(),
         Some(MissionType::Selling)
     );
-    assert_eq!(recaptured.health.current(), 750);
+    assert_eq!(recaptured_hot.health().current(), 750);
     assert_eq!(
         [human, computer].map(|owner| scene.sim().test_parts().houses[&owner].economy().credits()),
         credits_before,

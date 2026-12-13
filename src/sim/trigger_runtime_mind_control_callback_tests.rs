@@ -99,9 +99,9 @@ fn mind_control_event6_destroy_target_refreshes_bullet_but_retains_tag_actor() {
     let live = sim.projectiles.current_detonation(detonation);
     assert_eq!(live.source_id, source);
     assert_ne!(live.target, ProjectileTarget::Entity(victim));
-    let victim = sim.substrate.entities.get(victim).unwrap();
-    assert_eq!(victim.health.current(), 0);
-    assert!(!victim.is_object_alive());
+    let (victim, victim_core) = sim.substrate.entities.get_with_core(victim).unwrap();
+    assert_eq!(victim_core.health().current(), 0);
+    assert!(!victim_core.status().is_object_alive());
     assert_eq!(victim.seldom.mind_control.controller(), None);
     assert!(
         sim.substrate
@@ -240,9 +240,9 @@ fn mind_control_cell_and_null_targets_do_not_raise_nearby_object_tags() {
             &mut FrameEffects::default(),
         );
         assert!(sim.trigger_runtime.globals_set.is_empty(), "{target:?}");
-        let nearby = sim.substrate.entities.get(nearby).unwrap();
+        let (nearby, nearby_core) = sim.substrate.entities.get_with_core(nearby).unwrap();
         assert_eq!(nearby.owner(), houses[2]);
-        assert_eq!(nearby.health.current(), 100);
+        assert_eq!(nearby_core.health().current(), 100);
         assert_eq!(nearby.seldom.mind_control.controller(), None);
         assert!(
             sim.substrate

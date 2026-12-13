@@ -71,7 +71,7 @@ fn actor(
         } else {
             "E1"
         });
-    let mut entity = GameEntity::new_at_frame_for_test(
+    let (mut entity, entity_hot) = GameEntity::new_at_frame_for_test(
         sim.substrate.allocate_stable_id(),
         cell.0,
         cell.1,
@@ -98,7 +98,9 @@ fn actor(
         .seldom
         .discovery
         .set_owned_by_current_house_for_test(Some(owner) == sim.session.current_house());
-    sim.substrate.entities.insert(entity)
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(entity, entity_hot)
 }
 
 fn put(sim: &mut Simulation, id: u64, cell: (u16, u16), upper: bool) {
@@ -734,11 +736,10 @@ fn native_trigger_reveal_whole_area_histories_match_original_cache_and_residents
 
 fn discovery_building(sim: &mut Simulation, owner: InternedId, input: &Value) -> u64 {
     let id = actor(sim, owner, (9, 10), (128, 128), EntityCategory::Structure);
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
     entity
         .building_art
         .set_actually_placed_for_test(input["actually_placed"] == 1);
-    let mission = &entity.mission;
     let fixture = crate::sim::mission::state::MissionTestFixture {
         current: crate::sim::mission::MissionId::from_raw(
             input["mission"].as_i64().unwrap_or(0) as i32
@@ -753,7 +754,7 @@ fn discovery_building(sim: &mut Simulation, owner: InternedId, input: &Value) ->
         ai_counter: mission.ai_counter(),
         dispatch_timer: mission.dispatch_timer(),
     };
-    entity.mission.apply_test_fixture(fixture);
+    mission.apply_test_fixture(fixture);
     if let Some(contacts) = input["contacts"].as_array() {
         entity.seldom.radio_contacts.set_capacity(contacts.len());
         for (slot, contact) in contacts.iter().enumerate() {
@@ -1136,16 +1137,20 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
         );
         assert!(sim.fog.sight_is_latched(id, player));
         let input = &row["inputs"];
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
         entity.position.set_rx_for_test(41);
         entity
             .seldom
             .discovery
             .set_discovered_by_current_house_for_test(input["discovered"].as_bool().unwrap());
-        entity
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-        entity.set_in_playfield(input["in_playfield"].as_bool().unwrap());
+        status.set_in_playfield_for_test(input["in_playfield"].as_bool().unwrap());
         sim.houses
             .get_mut(&player)
             .unwrap()
@@ -1274,16 +1279,20 @@ fn initial_house_sight_matches_original_update_tail() {
         if !input["latched"].as_bool().unwrap() {
             sim.fog.clear_sight_latch(id, player);
         }
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
         entity.position.set_rx_for_test(41);
         entity
             .seldom
             .discovery
             .set_discovered_by_current_house_for_test(input["discovered"].as_bool().unwrap());
-        entity
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-        entity.set_in_playfield(input["in_playfield"].as_bool().unwrap());
+        status.set_in_playfield_for_test(input["in_playfield"].as_bool().unwrap());
         sim.houses
             .get_mut(&player)
             .unwrap()

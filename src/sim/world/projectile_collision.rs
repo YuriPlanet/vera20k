@@ -57,13 +57,21 @@ impl ProjectileCollisionWorld<'_> {
 
     /// The object's Location (+0x9C).
     fn raw_location(&self, object: &crate::sim::game_entity::GameEntity) -> ProjectileCoord {
-        let coord = crate::sim::movement::ground_pose::object_location(object, self.terrain);
+        let coord = crate::sim::movement::ground_pose::object_location(
+            object,
+            self.entities.on_bridge(object.stable_id()),
+            self.terrain,
+        );
         ProjectileCoord::new(coord.x, coord.y, coord.z)
     }
 
     /// The object's GetCoords (vt+0x48).
     fn location(&self, object: &crate::sim::game_entity::GameEntity) -> ProjectileCoord {
-        let coord = crate::sim::movement::ground_pose::object_get_coords(object, self.terrain);
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            object,
+            self.entities.on_bridge(object.stable_id()),
+            self.terrain,
+        );
         ProjectileCoord::new(coord.x, coord.y, coord.z)
     }
 
@@ -190,35 +198,39 @@ impl ProjectileCollisionWorld<'_> {
             .warhead_type(projectile.payload().warhead, self.rules)
             .is_some_and(|warhead| warhead.em_effect);
         let target = match projectile.target() {
-            ProjectileTarget::Entity(id) => self.entities.get(id).map(|target| {
-                let coords = self.location(target);
-                let object_type = self.interner.object_type(target.type_ref(), self.rules);
-                let offset_coords = crate::sim::movement::ground_pose::object_target_coords(
-                    target,
-                    self.terrain,
-                    object_type,
-                );
-                ImpactLadderTarget {
-                    coords,
-                    aim: coords,
-                    offset_coords: ProjectileCoord::new(
-                        offset_coords.x,
-                        offset_coords.y,
-                        offset_coords.z,
-                    ),
-                    in_air: self.high_flying(projectile.target()),
-                    ground_layer: super::display_registry::entity_layer(
+            ProjectileTarget::Entity(id) => {
+                self.entities.get_with_status(id).map(|(target, target_status)| {
+                    let coords = self.location(target);
+                    let object_type = self.interner.object_type(target.type_ref(), self.rules);
+                    let offset_coords = crate::sim::movement::ground_pose::object_target_coords(
                         target,
+                        target_status.on_bridge(),
                         self.terrain,
-                        Some((self.rules, self.interner)),
-                    ) == super::display_layers::DisplayLayer::GROUND,
-                    distance: self
-                        .target_distance(location, projectile.target())
-                        .expect("represented impact target"),
-                    building_offset: target.category() == EntityCategory::Structure
-                        && object_type.is_some_and(|kind| kind.target_coord_offset() != [0; 3]),
-                }
-            }),
+                        object_type,
+                    );
+                    ImpactLadderTarget {
+                        coords,
+                        aim: coords,
+                        offset_coords: ProjectileCoord::new(
+                            offset_coords.x,
+                            offset_coords.y,
+                            offset_coords.z,
+                        ),
+                        in_air: self.high_flying(projectile.target()),
+                        ground_layer: super::display_registry::entity_layer(
+                            target,
+                            target_status,
+                            self.terrain,
+                            Some((self.rules, self.interner)),
+                        ) == super::display_layers::DisplayLayer::GROUND,
+                        distance: self
+                            .target_distance(location, projectile.target())
+                            .expect("represented impact target"),
+                        building_offset: target.category() == EntityCategory::Structure
+                            && object_type.is_some_and(|kind| kind.target_coord_offset() != [0; 3]),
+                    }
+                })
+            }
             // Terrain is Object RTTI36, not a Techno or Building. Its +48,
             // +58 (410540) and +A4 (41BDD0) all use the retained Location.
             ProjectileTarget::Terrain(id) => self.terrain_objects.get(&id).map(|target| {
@@ -711,11 +723,12 @@ impl ProjectileCollisionWorld<'_> {
     ) -> Option<ProjectileCoord> {
         match target {
             ProjectileTarget::Entity(id) => {
-                let target = self.entities.get(id)?;
+                let (target, target_status) = self.entities.get_with_status(id)?;
                 if query == ProjectileTargetQuery::GuidanceAim {
                     let kind = self.interner.object_type(target.type_ref(), self.rules);
                     let coord = crate::sim::movement::ground_pose::object_target_coords(
                         target,
+                        target_status.on_bridge(),
                         self.terrain,
                         kind,
                     );
@@ -748,13 +761,18 @@ impl ProjectileCollisionWorld<'_> {
     /// The target's vt+0x54, IsInAir.
     fn high_flying(&self, target: ProjectileTarget) -> bool {
         match target {
-            ProjectileTarget::Entity(id) => self.entities.get(id).is_some_and(|target| {
-                crate::sim::movement::air_movement::is_high_flying(
-                    target,
-                    self.terrain,
-                    Some((self.rules, self.interner)),
-                )
-            }),
+            ProjectileTarget::Entity(id) => {
+                self.entities
+                    .get_with_status(id)
+                    .is_some_and(|(target, target_status)| {
+                        crate::sim::movement::air_movement::is_high_flying(
+                            target,
+                            target_status,
+                            self.terrain,
+                            Some((self.rules, self.interner)),
+                        )
+                    })
+            }
             ProjectileTarget::Terrain(id) => self
                 .terrain_objects
                 .get(&id)
@@ -1158,7 +1176,11 @@ mod tests {
                     "TEST"
                 };
                 let type_ref = sim.interner.intern(name);
-                let entity = sim.substrate.entities.get_mut(2).unwrap();
+                let (entity, status) = sim
+                    .substrate
+                    .entities
+                    .get_mut_with_status_for_test(2)
+                    .unwrap();
                 entity.set_type_ref_for_test(type_ref);
                 if category == EntityCategory::Structure {
                     // Construction stamps the type's ART `Foundation=`.
@@ -1167,10 +1189,10 @@ mod tests {
                         .type_facts
                         .set_foundation_for_test(dimensions.clone().into());
                 }
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_cell_marked_for_test(target["marked"].as_bool().unwrap_or(true));
-                entity.set_on_bridge(target["on_bridge"].as_bool().unwrap_or(false));
+                status.set_on_bridge_for_test(target["on_bridge"].as_bool().unwrap_or(false));
                 // The supplied phase is the installed Rocket's MissionState.
                 if target["rocket"].as_bool().unwrap_or(false)
                     && target["phase"].as_u64().unwrap() != 0
@@ -1675,12 +1697,17 @@ mod tests {
                 .unwrap()
                 .position
                 .set_exact_z_leptons_for_test(Some(z - if voxel { 300 } else { 0 }));
-            assert!(sim.substrate.entities.get(source).unwrap().in_playfield());
-            assert!(sim.substrate.entities.get(target).unwrap().in_playfield());
-            let firer = sim.substrate.entities.get_mut(source).unwrap();
-            firer.body_facing.snap(0x4000, 0);
-            firer
-                .attack_target
+            assert!(sim.substrate.entities.status(source).unwrap().in_playfield());
+            assert!(sim.substrate.entities.status(target).unwrap().in_playfield());
+            sim.substrate
+                .entities
+                .body_facing_mut_for_test(source)
+                .unwrap()
+                .snap(0x4000, 0);
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(source)
+                .unwrap()
                 .set_for_test(Some(TargetKind::Entity(target)));
             let mut runtime = SimRuntime::from_simulation(sim);
             runtime.resources_mut().rules = make_rules();
@@ -1707,12 +1734,17 @@ mod tests {
                 1,
                 "normal runtime FireAt must create one projectile, voxel={voxel}, fire_events={:?}, attack={:?}, logic={:?}",
                 output.fire_events,
-                runtime.simulation.substrate.entities.get(source).map(|e| (
-                    &e.attack_target,
-                    e.lifecycle,
-                    e.in_playfield(),
-                    e.mission.current()
-                )),
+                runtime
+                    .simulation
+                    .substrate
+                    .entities
+                    .get_with_hot(source)
+                    .map(|(_, hot)| (
+                        hot.attack_target(),
+                        hot.status().lifecycle(),
+                        hot.status().in_playfield(),
+                        hot.mission().current()
+                    )),
                 runtime.simulation.live_object_order_snapshot()
             );
             let (&id, shot) = runtime.simulation.projectiles.iter().next().unwrap();
@@ -1749,9 +1781,8 @@ mod tests {
                 .simulation
                 .substrate
                 .entities
-                .get_mut(source)
+                .attack_target_mut_for_test(source)
                 .unwrap()
-                .attack_target
                 .set_for_test(None);
             let snapshot = GameSnapshot::save(&runtime.simulation, 0, 0, "native motion", 0);
             let mut restored = GameSnapshot::load(&snapshot).unwrap().sim;

@@ -501,14 +501,14 @@ fn default_rally_reaches_the_first_paid_destroyer_exit_without_an_explicit_click
     assert!(production::dispatch_production_changes_for_tests(
         &mut sim, rules
     ));
-    let ship = sim.substrate.entities.get(ship).unwrap();
-    assert!(!ship.lifecycle.in_limbo());
+    let (ship, ship_hot) = sim.substrate.entities.get_with_hot(ship).unwrap();
+    assert!(!ship_hot.status().in_limbo());
     assert_eq!(
         ship.navigation.nav_com(),
         Some(NavTargetRef::cell(destination.0, destination.1))
     );
     assert_eq!(
-        ship.mission.queued(),
+        ship_hot.mission().queued(),
         MissionId::from_known(MissionType::Move)
     );
 }
@@ -667,7 +667,7 @@ fn two_searches_and_event_birth_match_the_original_supplied_map_control() {
                 owner, 0, None, true, 0, 10,
             ));
         let type_ref = sim.intern("YARD");
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
+        let (mut actor, hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             5,
             5,
@@ -681,9 +681,14 @@ fn two_searches_and_event_birth_match_the_original_supplied_map_control() {
             5,
             false,
         );
-        actor.lifecycle.set_in_limbo_for_test(false);
         actor.position.put_world_xy([1344, 1344]);
-        sim.substrate.entities.insert(actor);
+        sim.substrate.entities.insert_pair((actor, hot));
+        sim.substrate
+            .entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         sim.map.resolved_terrain = Some(terrain);
         sim.map.zone_grid = Some(zones.into());
         sim.substrate.raw_cell_occupation = raw;

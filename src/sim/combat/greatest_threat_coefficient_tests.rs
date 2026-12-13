@@ -19,8 +19,8 @@ fn guard_pick(rules: &RuleSet) -> (Option<u64>, u64) {
         .expect("wounded Grizzly");
     // The player has seen both enemies: the campaign scan gate needs +0x41B.
     crate::sim::arena_fixture::discover(&mut sim, tank);
-    let target = sim.substrate.entities.get_mut(tank).unwrap();
-    target.health.set_for_test(target.health.current() / 2);
+    let target_health = sim.substrate.entities.health_mut_for_test(tank).unwrap();
+    target_health.set_for_test(target_health.current() / 2);
     let enemy_gi = sim
         .spawn_object("E1", "Russians", 12, 12, 64, rules)
         .expect("healthy enemy GI in the same scan ring");

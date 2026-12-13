@@ -167,8 +167,9 @@ fn a_hunting_computer_aircraft_strikes_storage_in_multiplayer_only() {
             let Some(entity) = sim.substrate.entities.get(orca) else {
                 break;
             };
-            hunted |= entity.mission.current() == MissionId::from_known(MissionType::Hunt);
-            if let Some(attack) = entity.attack_target.target()
+            hunted |= sim.substrate.entities.mission(orca).unwrap().current()
+                == MissionId::from_known(MissionType::Hunt);
+            if let Some(attack) = sim.substrate.entities.attack_target_of(orca)
                 && !targets.contains(&attack)
             {
                 targets.push(attack);

@@ -1052,7 +1052,7 @@ pub(crate) fn techno_nearby_location(
     anchor: Option<u64>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Option<(i16, i16)> {
-    let entity = entities.get(id)?;
+    let (entity, status) = entities.get_with_status(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let speed_type = if object.speed_type == SpeedType::Winged {
         SpeedType::Track
@@ -1077,7 +1077,7 @@ pub(crate) fn techno_nearby_location(
                 terrain,
                 (seed.0 as u16, seed.1 as u16),
                 object.movement_zone,
-                entity.on_bridge(),
+                status.on_bridge(),
             )
         });
     let cell = nearby_passable_cell(
@@ -1098,7 +1098,7 @@ pub(crate) fn techno_nearby_location(
                 speed_type,
                 required_zone_id: zone,
                 movement_zone: object.movement_zone,
-                bridge_aware_zone: entity.on_bridge(),
+                bridge_aware_zone: status.on_bridge(),
             },
             NearbyFootprint::SINGLE,
         ),

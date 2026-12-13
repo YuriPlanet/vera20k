@@ -117,11 +117,12 @@ fn construction_completes_within_its_native_object_visit() {
             let now = frame["frame"].as_u64().unwrap() as u32;
             sim.session.set_binary_frame_for_test(now);
             sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
             let stage_value = sim.substrate.entities.construction_stage_value(id).unwrap();
             let context = format!("{} frame{now}", input["name"]);
             if crate::sim::building_construction_tests::native_route::assert_frame(
                 entity,
+                hot.mission(),
                 stage_value,
                 frame,
                 &context,
@@ -200,20 +201,20 @@ fn construction_matches_the_original_mission_visits() {
                 &mut ObjectAiCtx::default(),
                 &mut false,
             );
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
             let context = format!("{} frame{now}", input["name"]);
             assert_eq!(
-                i64::from(entity.mission.current().raw()),
+                i64::from(hot.mission().current().raw()),
                 frame["mission"].as_i64().unwrap(),
                 "{context}: mission"
             );
             assert_eq!(
-                i64::from(entity.mission.queued().raw()),
+                i64::from(hot.mission().queued().raw()),
                 frame["queued"].as_i64().unwrap(),
                 "{context}: queue"
             );
             assert_eq!(
-                u64::from(entity.mission.handler_state()),
+                u64::from(hot.mission().handler_state()),
                 frame["status"].as_u64().unwrap(),
                 "{context}: status"
             );
@@ -250,7 +251,7 @@ fn construction_matches_the_original_mission_visits() {
                 "{context}: clock"
             );
             assert_eq!(
-                i64::from(entity.mission.dispatch_timer().delay()),
+                i64::from(hot.mission().dispatch_timer().delay()),
                 frame["delay"].as_i64().unwrap(),
                 "{context}: dispatch"
             );
@@ -295,14 +296,19 @@ fn a_ruled_start_facing_survives_the_construction_mission() {
             sim.session.set_binary_frame_for_test(now);
             sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
         }
-        let entity = sim.substrate.entities.get(id).expect("built");
+        let mission = sim.substrate.entities.mission(id).expect("built");
         assert_eq!(
-            i64::from(entity.mission.current().raw()),
+            i64::from(mission.current().raw()),
             5,
             "{extra_general:?}: the ready step queued Guard"
         );
         assert_eq!(
-            entity.body_facing_dir(sim.session.binary_frame()),
+            crate::util::direction_tables::round_facing16_to_8(
+                sim.substrate
+                    .entities
+                    .body_facing_current(id, sim.session.binary_frame())
+                    .unwrap()
+            ),
             expected,
             "{extra_general:?}: the direction after the buildup"
         );
