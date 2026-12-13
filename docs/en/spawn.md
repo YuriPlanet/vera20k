@@ -242,6 +242,8 @@ for that map as a match load binds them, and prints one JSON line:
 - `build`, `rules` and `asset_files` are the start parts of the same names, as a refused start's
   `network_quality.outcome.start_hash` gives them ([lobby protocol](lobby-protocol.md)): two games
   whose three agree start together, given the same launch. `version` is what `build` digests.
+  A network match logs the same three when it starts (`Match start parts: build=… rules=…
+  asset_files=…`), so a player's log can be read against a probe or another player's log.
 - `rules_parts`: the launched mode's [rules parts](#rules-parts), which say what differs when two
   games' `rules` do.
 - `art_files`: the game-folder files (a loose file's name, else its archive's) whose pictures or
