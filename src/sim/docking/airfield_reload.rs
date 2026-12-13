@@ -365,7 +365,7 @@ impl ReloadHost for WorldReload<'_> {
                         })
             })
         {
-            self.sim.try_next_planning_node(contact, self.rules);
+            self.sim.planning_start_actor(contact, self.rules);
         }
     }
 

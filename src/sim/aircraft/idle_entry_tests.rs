@@ -219,75 +219,20 @@ fn enter_idle_mode_matches_the_original() {
 /// delay. The unequal case enters idle mode instead.
 #[test]
 fn aircraft_sleep_keeps_450_for_an_empty_or_dock_destination() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::sim::components::NavTargetRef;
-    use crate::sim::game_entity::GameEntity;
-
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-        &IniFile::from_str(
-            "[AircraftTypes]\n0=ORCA\n\
-             [ORCA]\nStrength=150\nSpeed=8\nAmmo=1\nAirportBound=yes\n",
-        ),
-        &IniFile::from_str(""),
-    )
-    .expect("sleep rules");
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(
-        &IniFile::from_str(""),
-    ));
-    let mut sim = Simulation::new();
-    let type_ref = sim.interner.intern("ORCA");
-    let mut aircraft = GameEntity::test_default_of_category(
-        1,
-        "ORCA",
-        "Americans",
-        1,
-        1,
-        crate::map::entities::EntityCategory::Aircraft,
-    );
-    aircraft.set_type_ref_for_test(type_ref);
-    aircraft.install_ammo_for_test(Some(crate::sim::ammo::TechnoAmmo::new(1)));
-    sim.substrate.entities.insert(aircraft);
-    assert_eq!(
-        aircraft_mission_sleep(
-            &mut sim,
-            1,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        ),
-        450,
-        "no Destination keeps the stock sleep"
-    );
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .navigation
-        .set_nav_com_for_test(Some(NavTargetRef::object(2)));
-    sim.substrate.set_aircraft_dock(1, Some(2));
-    assert_eq!(
-        aircraft_mission_sleep(
-            &mut sim,
-            1,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        ),
-        450,
-        "Destination == DockNowHeadingTo keeps the stock sleep"
-    );
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .navigation
-        .set_nav_com_for_test(Some(NavTargetRef::object(3)));
-    assert_eq!(
-        aircraft_mission_sleep(
-            &mut sim,
-            1,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        ),
-        1,
-        "a wrong destination enters idle instead of sleeping"
-    );
+    for (destination, dock, delay, idle) in [
+        (None, None, 450, false),
+        (None, Some(DOCK), 450, false),
+        (Some(NavTargetRef::object(DOCK)), Some(DOCK), 450, false),
+        (Some(NavTargetRef::object(DOCK + 1)), Some(DOCK), 1, true),
+        (Some(NavTargetRef::object(DOCK)), None, 1, true),
+        (Some(NavTargetRef::cell(2, 3)), Some(DOCK), 1, true),
+    ] {
+        let mut entered = false;
+        let actual = aircraft_mission_sleep(destination, dock, || entered = true);
+        assert_eq!(
+            (actual, entered),
+            (delay, idle),
+            "{destination:?}, dock {dock:?}"
+        );
+    }
 }
