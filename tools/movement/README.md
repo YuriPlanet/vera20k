@@ -1,10 +1,11 @@
 # Movement inspector
 
 Replay the same move on two engine builds. Each recording must have its own
-valid state hashes. The tool checks the map, starting vehicles, command
-sequence, tick count, seed and rules. It reads recorded positions, body
-headings, current track endpoints, navigation destinations and path queues
-after each simulation tick. Normal play records no extra data.
+valid state hashes. The tool compares the map file's SHA-256 digest, starting
+vehicles, initial scenario inputs, commands, tick count, tick rate, seed and
+rules. It reads recorded positions, body headings, current track endpoints,
+navigation destinations and path queues after each simulation tick. Normal
+play records no extra data.
 
 Use a standalone skirmish recording with a fixed set of human vehicles, one
 group move and a common exit. The shared asset directory must include the

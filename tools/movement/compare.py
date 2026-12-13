@@ -19,6 +19,8 @@ def load(path):
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8") as reader:
         info = json.loads(next(reader))
+        if not all(info.get(field) for field in ("map_sha256", "inputs", "tick_hz")):
+            raise ValueError(f"Regenerate {path} with movement-trace to check the map and inputs")
         frame = 0
         for line in reader:
             data = json.loads(line)
@@ -142,12 +144,11 @@ def group(samples, start, plane):
     return dict(summary=summary, spread=spread, units=units), rows
 
 
-def write_csv(path, rows):
-    if rows:
-        with path.open("w", newline="", encoding="utf-8") as writer:
-            csv_out = csv.DictWriter(writer, rows[0])
-            csv_out.writeheader()
-            csv_out.writerows(rows)
+def write_csv(path, rows, fields=None):
+    with path.open("w", newline="", encoding="utf-8") as writer:
+        csv_out = csv.DictWriter(writer, fields or rows[0])
+        csv_out.writeheader()
+        csv_out.writerows(rows)
 
 
 def compare(before, after, out, order, plane):
@@ -161,7 +162,7 @@ def compare(before, after, out, order, plane):
             raise ValueError("Use a complete movement recording with a fixed set of human vehicles")
         initial = {k:v[0][:5] for k,v in tracks.items()}
         if runs and (header != info or initial != reference):
-            raise ValueError("Map, starting vehicles, orders or duration differ")
+            raise ValueError("Map, starting vehicles, rules, seed, inputs or duration differ")
         reference, header = initial, info
         run, rows = group(tracks, order, plane)
         report.extend(dict(build=name, **r) for r in rows)
@@ -176,7 +177,10 @@ def compare(before, after, out, order, plane):
         raise ValueError("Choose an HTML output file")
     out.write_text(html.replace("/* RECORDING */", data), encoding="utf-8")
     write_csv(out.with_suffix(".units.csv"), report)
-    write_csv(out.with_suffix(".rows.csv"), [dict(build=r["name"], **w) for r in runs for w in r["spread"]])
+    # Even a completely blocked move must replace a previous export at this path.
+    spread = [dict(build=r["name"], **w) for r in runs for w in r["spread"]]
+    write_csv(out.with_suffix(".rows.csv"), spread,
+              ("build", "distance", "row", "count", "width", "aligned", "error", "first", "last"))
 
 
 if __name__ == "__main__":

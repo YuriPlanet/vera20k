@@ -1,7 +1,12 @@
 """Small deterministic traces exercise the metric definitions without game data."""
+import contextlib
+import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from .compare import axis, group, measure
+from .compare import axis, compare, group, measure
 
 
 def vehicle(points, slot):
@@ -10,6 +15,35 @@ def vehicle(points, slot):
 
 
 class MeasurementTest(unittest.TestCase):
+    def test_comparison_requires_matching_map_bytes_and_inputs(self):
+        samples = vehicle([(0, 0, 0), (1, 0, 0)], [1, 0])
+        header = dict(map="pass.map", map_sha256="a"*64, terrain=[".."], ticks=1, tick_hz=45,
+                      inputs="1234", seed=1, rules=2)
+        frames = [dict(tick=t, units={"1": sample}) for t, sample in enumerate(samples)]
+
+        def trace(info):
+            records = [info, *frames, dict(verified=1, final_hash="5678")]
+            return "\n".join(map(json.dumps, records))
+
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            before, after, out = (Path(folder) / name for name in ("a.jsonl", "b.jsonl", "out.html"))
+            before.write_text(trace(header), encoding="utf-8")
+            for change in (dict(map_sha256="b"*64), dict(inputs="4321"),
+                           dict(tick_hz=30), dict(map_sha256=None)):
+                with self.subTest(change=change):
+                    after.write_text(trace(header | change), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "map|Map"):
+                        compare(before, after, out, 1, axis("+x=0"))
+                    self.assertFalse(out.exists())
+
+            after.write_text(trace(header), encoding="utf-8")
+            rows = out.with_suffix(".rows.csv")
+            rows.write_text("stale data", encoding="utf-8")
+            compare(before, after, out, 1, axis("+x=0"))
+            self.assertTrue(out.is_file())
+            self.assertEqual(rows.read_text(encoding="utf-8").splitlines(),
+                             ["build,distance,row,count,width,aligned,error,first,last"])
+
     def test_idle_time_includes_the_start_but_excludes_parking(self):
         points = [(x,0,0) for x in [0,0,0,1,1,1,1,2,3,3,3]]
         stats, _, stops, _, _ = measure(vehicle(points,[3,0]), 1, axis("+x=1"))

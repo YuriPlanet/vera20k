@@ -72,13 +72,23 @@ fn main() -> Result<()> {
         terrain.push(row);
     }
     let mut inputs = DefaultHasher::new();
+    serde_json::to_vec(&log.initial_scenario_services)?.hash(&mut inputs);
     for frame in &log.ticks {
         serde_json::to_vec(&(&frame.commands, &frame.scenario_services))?.hash(&mut inputs);
     }
     writeln!(
         out,
         "{}",
-        json!({"map":map,"terrain":terrain,"ticks":log.ticks.len(),"inputs":format!("{:016x}",inputs.finish()), "seed":start.seed(),"rules":log.header.rules_hash})
+        json!({
+            "map": map,
+            "map_sha256": start.map_sha256(),
+            "terrain": terrain,
+            "ticks": log.ticks.len(),
+            "tick_hz": log.header.tick_hz,
+            "inputs": format!("{:016x}", inputs.finish()),
+            "seed": start.seed(),
+            "rules": log.header.rules_hash,
+        })
     )?;
     let mut tick = 0;
     loop {
