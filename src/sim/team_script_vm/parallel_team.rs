@@ -24,8 +24,9 @@
 //! a member and assigns its `object_group`.
 //!
 //! Each worker owns a range of team slots, including the centers and
-//! target searches due in that range. The results stay in pass order. An ongoing patrol can consume only its
-//! center update while every member still holds its orders.
+//! target searches due in that range. The results stay in pass order.
+//! An ongoing patrol can consume only its center update while every
+//! member still holds its orders.
 //!
 //! ## Dependency rules
 //! - Part of `sim/team_script_vm/`; takes only narrow component/map borrows and
@@ -60,10 +61,10 @@ use crate::sim::world::DebugTools;
 use crate::sim::world::FirestormHouses;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::techno_ai::{PatrolReads, PatrolScans};
+use crate::util::lookup_hash::LookupMap;
 
 mod pages;
 use pages::Orders;
-use crate::util::lookup_hash::LookupMap;
 
 /// Read-only narrow-component view consumed by [`prepare_live_teams`].
 pub(crate) struct TeamPrepView<'a> {
@@ -141,6 +142,17 @@ struct TeamOrder {
 }
 
 impl TeamPassPrep {
+    /// A team that was waiting when planned needs a visit only after a
+    /// write to it or to the definitions used to make that decision.
+    pub(super) fn next(&self, from: usize, teams: &TeamScriptVm) -> Option<usize> {
+        let check_all = crate::sim::live_read_check_enabled()
+            || self.turns.definition_writes != can_wait_definition_writes(teams);
+        self.turns.orders.next(from, |page| {
+            if check_all { u32::MAX } else { teams.teams.woken_turns(page) }
+        })
+    }
+
+    #[cfg(all(test, tests_sim_teams))]
     /// This frozen slot range survives removals and array compaction.
     pub(super) fn turn_count(&self) -> usize {
         self.turns.orders.len()
@@ -327,11 +339,17 @@ pub(super) fn prepare_live_teams(
 
 #[cfg(all(test, tests_sim_teams))]
 pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, ids: &[u64]) -> TeamPassPrep {
-    prepare_range(view, ids.len(), |at| {
-        let id = ids[at];
-        let (team, stamp) = view.teams.teams.stamped(id)?;
-        Some((id, team, stamp))
-    }, None).0
+    prepare_range(
+        view,
+        ids.len(),
+        |at| {
+            let id = ids[at];
+            let (team, stamp) = view.teams.teams.stamped(id)?;
+            Some((id, team, stamp))
+        },
+        None,
+    )
+    .0
 }
 
 fn prepare_range<'a>(

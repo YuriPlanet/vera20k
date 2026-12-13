@@ -50,6 +50,9 @@ pub(super) struct TeamArray {
     writes: u64,
     /// The stamp of the last walk of every team for writing.
     all_written: u64,
+    /// Writes since planning, one bit per original slot. An empty
+    /// journal requires the scheduler to recheck the full frozen order.
+    turn_wakes: Vec<u32>,
 }
 
 /// One place in the array: a team, or the gap a removed one left.
@@ -203,6 +206,30 @@ impl TeamArray {
         team_at(&self.slots, &self.slot_of, id)
     }
 
+    /// Only the ordered part of a team pass needs these notifications.
+    /// No state from one pass is ever consulted by the next.
+    pub(super) fn watch_turns(&mut self) {
+        self.turn_wakes.clear();
+        self.turn_wakes.resize(self.slots.len().div_ceil(u32::BITS as usize), 0);
+    }
+
+    pub(super) fn finish_turns(&mut self) {
+        self.turn_wakes.clear();
+    }
+
+    #[inline]
+    fn wake_turn(words: &mut [u32], index: usize) {
+        let width = u32::BITS as usize;
+        if let Some(word) = words.get_mut(index / width) {
+            *word |= 1 << (index % width);
+        }
+    }
+
+    #[inline]
+    pub(super) fn woken_turns(&self, page: usize) -> u32 {
+        self.turn_wakes.get(page).copied().unwrap_or(u32::MAX)
+    }
+
     /// The immutable range exposed to team planning workers. Empty slots
     /// keep the same index until the pass releases this borrow.
     pub(super) fn slot_count(&self) -> usize {
@@ -229,13 +256,15 @@ impl TeamArray {
         id: u64,
         require_member: bool,
     ) -> Option<&TeamScriptState> {
-        let slot = &mut self.slots[*self.slot_of.get(&id)? as usize];
+        let index = *self.slot_of.get(&id)? as usize;
+        let slot = &mut self.slots[index];
         let team = slot.team.as_mut()?;
         if require_member && team.members.is_empty() {
             return None;
         }
         if team.focus.is_none() && team.mission_target.is_some() {
             team.focus = team.mission_target;
+            Self::wake_turn(&mut self.turn_wakes, index);
             self.writes += 1;
             slot.written = self.writes;
             self.named.mark(id, self.slot_of.len());
@@ -264,6 +293,7 @@ impl TeamArray {
         let names = Names::of(team);
         team.zone = zone;
         team.closest_member = closest;
+        Self::wake_turn(&mut self.turn_wakes, index as usize);
         self.writes += 1;
         slot.written = self.writes;
         if names != Names::of(team) {
@@ -272,7 +302,8 @@ impl TeamArray {
     }
 
     pub(super) fn get_mut(&mut self, id: &u64) -> Option<&mut TeamScriptState> {
-        let slot = self.slots.get_mut(*self.slot_of.get(id)? as usize)?;
+        let index = *self.slot_of.get(id)? as usize;
+        let slot = self.slots.get_mut(index)?;
         debug_assert!(
             !crate::sim::live_read_check_enabled() || slot.id == *id,
             "team {id}'s slot holds team {}",
@@ -281,6 +312,7 @@ impl TeamArray {
         let team = slot.team.as_mut()?;
         self.writes += 1;
         slot.written = self.writes;
+        Self::wake_turn(&mut self.turn_wakes, index);
         self.named.mark(*id, self.slot_of.len());
         Some(team)
     }
@@ -306,6 +338,8 @@ impl TeamArray {
     /// Add team `id`, or replace it. Ids rise with construction, so a new
     /// team joins the end; any other id takes its place in id order.
     pub(super) fn insert(&mut self, id: u64, team: TeamScriptState) -> Option<TeamScriptState> {
+        // Replacement and insertion can reuse an ID or move live slots.
+        self.finish_turns();
         self.writes += 1;
         let written = self.writes;
         let replaced = match self.slot_of.get(&id) {
@@ -341,11 +375,13 @@ impl TeamArray {
     pub(super) fn remove(&mut self, id: &u64) -> Option<TeamScriptState> {
         let slot = self.slot_of.remove(id)? as usize;
         let team = self.slots.get_mut(slot)?.team.take();
+        Self::wake_turn(&mut self.turn_wakes, slot);
         if team.is_some() {
             self.writes = self.writes.wrapping_add(1);
         }
         self.named.read(*id, None);
         if self.slots.len() > 2 * self.slot_of.len() + SPARE_GAPS {
+            self.finish_turns();
             self.slots.retain(|slot| slot.team.is_some());
             self.slot_of.clear();
             self.index_from(0);
@@ -384,6 +420,7 @@ impl TeamArray {
     pub(super) fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut TeamScriptState> {
         self.named.mark_all();
         self.writes += 1;
+        self.finish_turns();
         self.all_written = self.writes;
         self.slots.iter_mut().filter_map(|slot| slot.team.as_mut())
     }
@@ -483,6 +520,34 @@ mod tests {
     fn team(id: u64) -> TeamScriptState {
         let name = InternedId::from_index(1);
         TeamScriptState::new(id, name, None, None, name, 0)
+    }
+
+    #[test]
+    fn ordered_writes_wake_only_their_slot_until_renumbering() {
+        let mut teams = TeamArray::default();
+        for id in 1..=89 {
+            teams.insert(id, team(id));
+        }
+        teams.watch_turns();
+        assert_eq!(teams.woken_turns(1), 0);
+        teams.get_mut(&1).unwrap().altered = true;
+        teams.get_mut(&64).unwrap().altered = true;
+        teams.remove(&68);
+        assert_eq!(teams.woken_turns(0), 1);
+        assert_eq!(teams.woken_turns(1), 1 << 31);
+        assert_eq!(teams.woken_turns(2), 8);
+        teams.insert(68, team(68));
+        assert_eq!(teams.woken_turns(0), u32::MAX);
+        teams.watch_turns();
+        assert_eq!(teams.woken_turns(2), 0);
+        let _ = teams.values_mut();
+        assert_eq!(teams.woken_turns(2), u32::MAX);
+        teams.watch_turns();
+        for id in 1..=58 {
+            teams.remove(&id);
+        }
+        assert!(teams.slot_count() < 89);
+        assert_eq!(teams.woken_turns(2), u32::MAX);
     }
 
     fn ids(array: &TeamArray) -> Vec<u64> {

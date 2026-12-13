@@ -361,7 +361,10 @@ impl SimTeamAi for Simulation {
         let mut prep = self.plan_team_patrols(rules, registry, |world, reads| {
             super::parallel_team::prepare_live_teams(&world.team_prep_view(rules, &dummy), reads)
         });
-        for at in 0..prep.turn_count() {
+        self.team_script_vm_mut().vm_mut().teams.watch_turns();
+        let mut first = 0;
+        while let Some(at) = prep.next(first, self.team_script_vm().vm()) {
+            first = at + 1;
             let Some(team_id) = prep.team_at(at) else {
                 continue;
             };
@@ -410,6 +413,7 @@ impl SimTeamAi for Simulation {
                 );
             }
         }
+        self.team_script_vm_mut().vm_mut().teams.finish_turns();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
     }
 

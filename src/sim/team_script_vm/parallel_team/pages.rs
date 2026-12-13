@@ -116,6 +116,23 @@ impl Orders {
         plans
     }
 
+    /// Read the wake mask again after each dispatched turn. Work on this
+    /// very page can change a later team or remove its slot entirely.
+    #[inline]
+    pub(super) fn next(&self, mut at: usize, wakes: impl Fn(usize) -> u32) -> Option<usize> {
+        while at < self.len {
+            let index = at / WIDTH;
+            let page = &self.pages[index];
+            let due = page.live & (page.runs | wakes(index)) & (u32::MAX << (at % WIDTH));
+            if due != 0 {
+                return Some(index * WIDTH + due.trailing_zeros() as usize);
+            }
+            at = (index + 1) * WIDTH;
+        }
+        None
+    }
+
+    #[cfg(all(test, tests_sim_teams))]
     pub(super) fn len(&self) -> usize {
         self.len
     }
@@ -164,6 +181,14 @@ mod tests {
             })
         });
         assert!(plans.orders.ticket(plans.orders.len()).is_none());
+        for from in 0..=plans.orders.len() {
+            for mask in [0u32, u32::MAX, 1 << 31, 0x0202_0202] {
+                let expected = (from..plans.orders.len()).find(|&at| {
+                    at % 5 != 3 && (at % 3 != 1 || mask & (1 << (at % WIDTH)) != 0)
+                });
+                assert_eq!(plans.orders.next(from, |_| mask), expected);
+            }
+        }
         let mut leaders = Vec::new();
         let mut recruits = Vec::new();
         for at in 0..plans.orders.len() {
