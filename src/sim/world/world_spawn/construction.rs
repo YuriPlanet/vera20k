@@ -21,7 +21,7 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::vision::MAX_SIGHT_RANGE;
+use crate::sim::vision::sight_radius;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -193,7 +193,7 @@ pub(super) fn construct_resolved_runtime_techno(
     // caller while Phobos plays; see `structure_start_facing`.
     let facing = structure_start_facing(obj, category, rules, &mut *rng).unwrap_or(facing);
     let uses_voxel = GameEntity::object_uses_voxel(interner.resolve(type_iid), obj, rules);
-    let sight_range = (obj.sight.max(0) as u16).min(MAX_SIGHT_RANGE);
+    let sight_range = sight_radius(obj.sight, rules.ares());
     let stable_id = substrate.allocate_stable_id();
     let techno_ctor_random_word = super::resolve_techno_constructor_word(&mut *rng, init, None)?;
     let native_unique_id = next_native_runtime_id(native_unique_ids_slot);

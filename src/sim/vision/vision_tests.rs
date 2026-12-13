@@ -624,6 +624,98 @@ fn shroud_current_sight_timer_gate_matches_original_signed_frame_cases() {
     }
 }
 
+#[test]
+fn ares_sight_and_cached_coverage_share_the_extended_footprint() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    let mut store = EntityStore::new();
+    spawn_with_vision(&mut store, 1, "Americans", 40, 40, 30);
+    let owner = intern::test_intern("Americans");
+    let grid = PathGrid::new(80, 80);
+    for ares in [false, true] {
+        let mut rules =
+            RuleSet::from_ini(&IniFile::from_str("[General]\nRevealByHeight=yes\n")).unwrap();
+        rules.set_ares_for_test(ares);
+        let config = VisionConfig::new(&rules, None, false, []);
+        let fog = fixture_visibility_with_rules(
+            &store,
+            Some(&grid),
+            &Default::default(),
+            &config,
+            &ti(),
+            Some(&rules),
+        );
+        let admission = fog.sight_admission(1, owner).unwrap();
+        assert_eq!(admission.radius, 30);
+        assert_eq!(admission.cells.len(), if ares { 2521 } else { 309 });
+        assert_eq!(fog.is_cell_visible(owner, 70, 40), ares);
+        assert!(!fog.is_cell_visible(owner, 71, 40));
+        assert!(!fog.is_cell_visible(owner, 65, 65));
+        assert!(fog.is_cell_visible(owner, 50, 40));
+        assert!(
+            admission
+                .cells
+                .iter()
+                .all(|&(x, y)| fog.is_cell_visible(owner, x, y))
+        );
+        let restored: FogState =
+            save_codec::deserialize(&save_codec::serialize(&fog).unwrap()).unwrap();
+        assert_eq!(restored.sight_admission(1, owner), Some(admission));
+    }
+}
+
+#[test]
+fn ares_sight_limits_rings_and_checks_levels_toward_the_viewer() {
+    let config = VisionConfig {
+        ares: true,
+        ..VisionConfig::default()
+    };
+    let mut cells = Vec::new();
+    config.extend_area_cells(&mut cells, (260, 260), u16::MAX, 0, None, (522, 522));
+    assert_eq!(cells.len(), 175789);
+    assert!(cells.contains(&(4, 260)));
+    assert!(!cells.contains(&(3, 260)));
+    let mut levels = vec![0; 80 * 80];
+    levels[42 * 80 + 71] = 4;
+    cells.clear();
+    config.extend_area_cells(
+        &mut cells,
+        (40, 40),
+        30,
+        0,
+        Some(CellLevels::Plane(&levels)),
+        (80, 80),
+    );
+    assert!(!cells.contains(&(70, 40)));
+    assert!(cells.contains(&(69, 40)));
+    assert!(cells.contains(&(10, 40)));
+    let outline = VisionConfig {
+        ares: true,
+        reveal_by_height: false,
+        ..VisionConfig::default()
+    }
+    .with_outline(true);
+    cells.clear();
+    outline.extend_area_cells(&mut cells, (40, 40), 30, 0, None, (80, 80));
+    assert!(cells.contains(&(70, 40)));
+    assert!(cells.contains(&(67, 40)));
+    assert!(!cells.contains(&(66, 40)));
+    assert!(!cells.contains(&(40, 40)));
+    // A height check must consider the centre even on an incremental pass.
+    cells.clear();
+    config
+        .with_outline(true)
+        .extend_area_cells(&mut cells, (40, 40), 30, 0, None, (80, 80));
+    assert!(cells.contains(&(40, 40)));
+
+    let mut fog = FogState::new(80, 80);
+    let owner = intern::test_intern("Americans");
+    for ares in [false, true, false] {
+        fog.refresh_sight_border(owner, (40, 40, 0), 30, 27, ares, None);
+        assert_eq!(fog.last_border_cells().contains(&(70, 40)), ares);
+        assert!(!fog.last_border_cells().contains(&(40, 40)));
+    }
+}
+
 /// A border's bounds from the rings' extents are its cells' bounds, whether
 /// or not they wrap round the coordinates, and a reused list holds only the
 /// latest border's cells, in spiral order.

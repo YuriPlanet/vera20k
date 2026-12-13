@@ -1260,7 +1260,7 @@ pub(crate) fn reveal_talk_bubble_actor(
                 resolved_terrain,
                 viewer,
                 origin,
-                5,
+                config.area_border_radius(2),
                 context.reborrow(),
             );
         }
