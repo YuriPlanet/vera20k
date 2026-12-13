@@ -16,7 +16,7 @@ Schlüssel erben den globalen Wert.
 
 ```ini
 [General]
-CurleyShuffle=yes          ; rulesmd.ini, Vorgabe für jeden Typ
+CurleyShuffle=yes          ; rulesmd.ini, globaler Rückfallwert für jeden Typ
 
 [AircraftType]
 CurleyShuffle=no           ; dieser Typ wechselt die Position nicht

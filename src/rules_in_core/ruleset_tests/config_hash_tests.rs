@@ -804,10 +804,7 @@ fn simulation_config_hash_covers_phobos_create_unit_inherit_facings() {
     };
     let base = make("");
     for (label, keys) in [
-        (
-            "CreateUnit.InheritFacings",
-            "CreateUnit.InheritFacings=yes\n",
-        ),
+        ("CreateUnit.InheritFacings", "CreateUnit.InheritFacings=yes\n"),
         (
             "CreateUnit.InheritTurretFacings",
             "CreateUnit.InheritTurretFacings=yes\n",

@@ -64,6 +64,27 @@ mod tests {
     }
 
     #[test]
+    fn a_non_aircraft_key_is_ignored_and_does_not_turn_phobos_on() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=MTNK\n[InfantryTypes]\n0=E1\n\
+             [MTNK]\nStrength=300\nCurleyShuffle=no\n\
+             [E1]\nStrength=50\nCurleyShuffle=no\n",
+        ))
+        .expect("non-aircraft CurleyShuffle");
+        assert!(!rules.phobos(), "a non-aircraft key is not a Phobos input");
+        assert_eq!(
+            rules.object("MTNK").expect("MTNK").curley_shuffle,
+            None,
+            "the VehicleType key is not read"
+        );
+        assert_eq!(
+            rules.object("E1").expect("E1").curley_shuffle,
+            None,
+            "the InfantryType key is not read"
+        );
+    }
+
+    #[test]
     fn phobos_off_keeps_the_global_answer() {
         let rules = RuleSet::from_ini(&IniFile::from_str(
             "[General]\nPhobos=no\nCurleyShuffle=yes\n\

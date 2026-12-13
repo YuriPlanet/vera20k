@@ -16,7 +16,7 @@ value.
 
 ```ini
 [General]
-CurleyShuffle=yes          ; rulesmd.ini, the default for every type
+CurleyShuffle=yes          ; rulesmd.ini, the global fallback for every type
 
 [AircraftType]
 CurleyShuffle=no           ; this type does not shuffle

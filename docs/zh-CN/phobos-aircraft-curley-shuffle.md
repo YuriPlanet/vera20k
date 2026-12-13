@@ -14,7 +14,7 @@ support:
 
 ```ini
 [General]
-CurleyShuffle=yes          ; rulesmd.ini，所有类型的默认值
+CurleyShuffle=yes          ; rulesmd.ini，所有未设置类型的全局后备值
 
 [AircraftType]
 CurleyShuffle=no           ; 该类型不改变位置
