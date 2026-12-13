@@ -746,40 +746,192 @@ fn deploy_slaves_matches_the_original_unlimbo_and_scatter() {
     }
 }
 
+fn dig(s: &mut SlaveScene, slave: u64) -> (i32, bool) {
+    let result = infantry_mission_harvest(
+        s.scene.sim.playfield_bounds(),
+        s.scene.sim.playfield_size_height(),
+        &mut s.scene.sim.substrate,
+        &mut s.scene.sim.interner,
+        &s.scene.sim.terrain_objects,
+        &s.scene.sim.ore_growth_config,
+        &mut s.scene.sim.ore_growth_state,
+        &s.scene.sim.session,
+        &s.scene.sim.debug_tools,
+        &s.scene.sim.object_placement_scope,
+        &mut s.scene.sim.scenario_rng,
+        &s.scene.sim.fog,
+        &s.scene.sim.house_alliances,
+        &mut s.scene.sim.lifecycle_test_events,
+        &mut s.scene.sim.sound_events,
+        &*s.scene.sim.team_script_vm,
+        &s.scene.sim.houses,
+        &mut s.scene.sim.map,
+        &mut s.scene.sim.dirty_cells,
+        &s.scene.sim.ares_firestorm,
+        &s.scene.sim.trigger_runtime,
+        slave,
+        &s.scene.rules,
+        Some(registry()),
+    )
+    .unwrap();
+    s.scene.sim.apply_call_follow_ups_for_test(&s.scene.rules);
+    result
+}
+
+fn deposit(s: &mut SlaveScene, slave: u64) {
+    slave_deposit(
+        &mut s.scene.sim.substrate,
+        &s.scene.sim.interner,
+        &mut s.scene.sim.terrain_objects,
+        &s.scene.sim.session,
+        &s.scene.sim.debug_tools,
+        &mut s.scene.sim.native_unique_ids,
+        &mut s.scene.sim.lifecycle_test_events,
+        &mut s.scene.sim.projectiles,
+        &mut s.scene.sim.waves,
+        &mut s.scene.sim.houses,
+        s.scene.sim.map.resolved_terrain.as_ref(),
+        s.scene.sim.map.smudge_grid.as_ref(),
+        &mut s.scene.sim.alpha_shapes,
+        slave,
+        s.master,
+        &s.scene.rules,
+    );
+}
+
+#[test]
+fn full_infantry_harvesters_have_one_load_from_reinforcement_through_deposit() {
+    let (row, _) = rows(corpus(), "slave_harvest")
+        .find(|(_, name)| name == "h_cut_ore")
+        .unwrap();
+    let mut s = row_scene_edited(&row["input"], |text, _| {
+        *text = text.replace("[SLAV]\n", "[SLAV]\nHarvester=yes\nPipScale=Tiberium\n");
+    });
+    let id = s.slaves[&0];
+    let ore = CargoBale {
+        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+        resource_type: ResourceType::Ore,
+        value: 25,
+    };
+    let sim = &mut s.scene.sim;
+    assert!(sim.substrate.has_miner(id));
+    sim.fill_reinforcement_storage(id, ore, 4);
+    let owner = sim.substrate.entities.get(id).unwrap().owner();
+    let funds = sim.houses[&owner].economy().available_money();
+    let full = |s: &SlaveScene| {
+        crate::sim::slave_manager::slave_is_full(
+            &s.scene.sim.substrate,
+            &s.scene.sim.interner,
+            id,
+            &s.scene.rules,
+        )
+    };
+    let pips = |s: &SlaveScene| {
+        let sim = &s.scene.sim;
+        let rules = &s.scene.rules;
+        let unit = sim.substrate.entities.get(id).unwrap();
+        let kind = sim.object_type(unit.type_ref(), rules).unwrap();
+        unit.techno_pip_fill_level(sim.substrate.miners.get(id), kind, rules, None)
+    };
+    assert_eq!(pips(&s), 3);
+    assert!(full(&s));
+    let before = crate::sim::tiberium::test_support::bales_at(&s.scene.sim, 15, 15);
+    assert_eq!(dig(&mut s, id), (1, true));
+    assert_eq!(
+        crate::sim::tiberium::test_support::bales_at(&s.scene.sim, 15, 15),
+        before
+    );
+    deposit(&mut s, id);
+    assert_eq!(pips(&s), 0);
+    assert!(!full(&s));
+    assert_eq!(
+        s.scene.sim.houses[&owner].economy().available_money(),
+        funds + 100
+    );
+    assert_eq!(dig(&mut s, id), (150, false));
+    let sim = &mut s.scene.sim;
+    assert_eq!(sim.substrate.miners.get(id).unwrap().cargo(), [ore]);
+    assert!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .seldom
+            .slave
+            .cargo()
+            .is_empty()
+    );
+
+    // A previous save could hold both the initial load and later cuts.
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .seldom
+        .slave
+        .add_bales(ore, 3);
+    let saved = sim.substrate.miners.records().clone();
+    sim.substrate.restore_miners(saved);
+    assert!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .seldom
+            .slave
+            .cargo()
+            .is_empty()
+    );
+    assert_eq!(sim.substrate.miners.get(id).unwrap().cargo(), [ore; 4]);
+    assert!(full(&s));
+    deposit(&mut s, id);
+    assert_eq!(
+        s.scene.sim.houses[&owner].economy().available_money(),
+        funds + 200
+    );
+
+    // A type gaining a miner after picking up ore must not strand the
+    // old load. A capacity change must not consume any more of the field.
+    let sim = &mut s.scene.sim;
+    let rules = &s.scene.rules;
+    let kind = sim
+        .object_type(sim.substrate.entities.get(id).unwrap().type_ref(), rules)
+        .unwrap();
+    sim.substrate.remove_miner(id);
+    sim.substrate.add_storage_bales(id, ore, 5);
+    sim.substrate.change_miner_type(id, kind);
+    assert_eq!(sim.substrate.miners.get(id).unwrap().cargo(), [ore; 5]);
+    assert!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .seldom
+            .slave
+            .cargo()
+            .is_empty()
+    );
+    let remaining = crate::sim::tiberium::test_support::bales_at(sim, 15, 15);
+    assert_eq!(dig(&mut s, id), (150, false));
+    assert_eq!(
+        crate::sim::tiberium::test_support::bales_at(&s.scene.sim, 15, 15),
+        remaining
+    );
+    deposit(&mut s, id);
+    assert_eq!(pips(&s), 0);
+    assert_eq!(
+        s.scene.sim.houses[&owner].economy().available_money(),
+        funds + 325
+    );
+}
+
 #[test]
 fn slave_mission_harvest_matches_the_original_dig() {
     let corpus = corpus();
     for (row, name) in rows(&corpus, "slave_harvest") {
         let mut s = row_scene(&row["input"]);
         let slave = s.slaves[&0];
-        let (delay, guard) = infantry_mission_harvest(
-            s.scene.sim.playfield_bounds(),
-            s.scene.sim.playfield_size_height(),
-            &mut s.scene.sim.substrate,
-            &mut s.scene.sim.interner,
-            &s.scene.sim.terrain_objects,
-            &s.scene.sim.ore_growth_config,
-            &mut s.scene.sim.ore_growth_state,
-            &s.scene.sim.session,
-            &s.scene.sim.debug_tools,
-            &s.scene.sim.object_placement_scope,
-            &mut s.scene.sim.scenario_rng,
-            &s.scene.sim.fog,
-            &s.scene.sim.house_alliances,
-            &mut s.scene.sim.lifecycle_test_events,
-            &mut s.scene.sim.sound_events,
-            &*s.scene.sim.team_script_vm,
-            &s.scene.sim.houses,
-            &mut s.scene.sim.map,
-            &mut s.scene.sim.dirty_cells,
-            &s.scene.sim.ares_firestorm,
-            &s.scene.sim.trigger_runtime,
-            slave,
-            &s.scene.rules,
-            Some(registry()),
-        )
-        .unwrap();
-        s.scene.sim.apply_call_follow_ups_for_test(&s.scene.rules);
+        let (delay, guard) = dig(&mut s, slave);
         if guard {
             let frame = s.scene.sim.session.binary_frame();
             mission_queue_exact(
@@ -815,24 +967,7 @@ fn slave_deposit_matches_the_original_payment() {
     for (row, name) in rows(&corpus, "deposit") {
         let mut s = row_scene(&row["input"]);
         let slave = s.slaves[&0];
-        slave_deposit(
-            &mut s.scene.sim.substrate,
-            &s.scene.sim.interner,
-            &mut s.scene.sim.terrain_objects,
-            &s.scene.sim.session,
-            &s.scene.sim.debug_tools,
-            &mut s.scene.sim.native_unique_ids,
-            &mut s.scene.sim.lifecycle_test_events,
-            &mut s.scene.sim.projectiles,
-            &mut s.scene.sim.waves,
-            &mut s.scene.sim.houses,
-            s.scene.sim.map.resolved_terrain.as_ref(),
-            s.scene.sim.map.smudge_grid.as_ref(),
-            &mut s.scene.sim.alpha_shapes,
-            slave,
-            s.master,
-            &s.scene.rules,
-        );
+        deposit(&mut s, slave);
         compare_state(&s, row, &name);
     }
 }

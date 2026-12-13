@@ -244,10 +244,9 @@ impl Reader<'_> {
                 let raw = f32::from_bits(entity.veterancy.raw().bits());
                 (f64::from(raw) * 100.0) as i64
             }
-            "Storage" => match self.miners.get(entity.stable_id()) {
-                Some(miner) => miner.cargo().len() as i64,
-                None => entity.seldom.slave.cargo().len() as i64,
-            },
+            "Storage" => entity
+                .storage_bales(self.miners.get(entity.stable_id()))
+                .len() as i64,
             "Transport" => entity
                 .passenger_role()
                 .inside_transport_id()

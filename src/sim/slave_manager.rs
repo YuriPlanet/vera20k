@@ -438,6 +438,10 @@ impl SlaveLink {
         crate::sim::miner::add_amount(&mut self.cargo, bale, amount);
     }
 
+    pub(crate) fn take_cargo(&mut self) -> Vec<CargoBale> {
+        std::mem::take(&mut self.cargo)
+    }
+
     /// A slave of `master` carrying `cargo`, for fixtures.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(master: Option<u64>, cargo: Vec<CargoBale>) -> Self {
@@ -833,7 +837,7 @@ impl Simulation {
                 // 0x00522FC0: Get_Mission (vt+0x184 = 0x005B3040, the current
                 // mission, else the queued one) is Harvest.
                 let harvesting = hot.mission().effective().known() == Some(MissionType::Harvest);
-                if slave_is_full(&self.substrate.entities, &self.interner, slave, rules) {
+                if slave_is_full(&self.substrate, &self.interner, slave, rules) {
                     // 0x006AF8F3: archive its cell and carry the load home.
                     if let Some(entity) = self.substrate.entities.get_mut(slave) {
                         entity.set_archive_target(Some(TargetKind::Cell(cell.0, cell.1)));
@@ -2320,18 +2324,19 @@ fn send_slave(
 /// `Storage`) equals 1.0. Every cut is a whole level, so that is a full
 /// store.
 pub(crate) fn slave_is_full(
-    entities: &EntityStore,
+    substrate: &ObjectSubstrate,
     interner: &StringInterner,
     slave: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(slave) else {
+    let Some(entity) = substrate.entities.get(slave) else {
         return false;
     };
     let storage = interner
         .object_type(entity.type_ref(), rules)
         .map_or(0, |object| object.storage);
-    storage > 0 && entity.seldom.slave.cargo.len() as i64 == i64::from(storage)
+    storage > 0
+        && entity.storage_bales(substrate.miners.get(slave)).len() as i64 == i64::from(storage)
 }
 
 impl Simulation {
@@ -2699,6 +2704,7 @@ pub(crate) fn infantry_mission_harvest(
     let harvest_rate = object.harvest_rate;
     let cell = (entity.position.rx(), entity.position.ry());
     let doing = entity.mission_leaf.as_infantry().map(|leaf| leaf.doing());
+    let held = entity.storage_bales(substrate.miners.get(slave)).len() as i64;
     if storage != 0
         && !substrate.entities.on_bridge(slave)
         && crate::sim::miner::ore_scan::cell_is_tiberium_land(
@@ -2707,7 +2713,7 @@ pub(crate) fn infantry_mission_harvest(
             registry,
             cell,
         )
-        && !slave_is_full(&substrate.entities, &*interner, slave, rules)
+        && held != i64::from(storage)
     {
         if doing != Some(DO_SHOVEL) {
             slave_do_action(
@@ -2742,23 +2748,25 @@ pub(crate) fn infantry_mission_harvest(
             // `0x0051DA96`) applies after the level is taken
             // (`Reduce_Tiberium`), not before it.
         }
-        // ftol(min(1.0, Storage - total)): one level while not full.
-        if let Some(bale) = crate::sim::miner::extract_bale(
-            terrain_objects,
-            ore_growth_config,
-            &mut *ore_growth_state,
-            session,
-            &mut *rng,
-            &*substrate,
-            &mut map.resolved_terrain,
-            &mut map.overlay_grid,
-            &mut *dirty_cells,
-            rules,
-            registry,
-            cell,
-        )? && let Some(entity) = substrate.entities.get_mut(slave)
+        // A type change can leave more than the present capacity.
+        // There is then no positive level to take from the field.
+        if held < i64::from(storage)
+            && let Some(bale) = crate::sim::miner::extract_bale(
+                terrain_objects,
+                ore_growth_config,
+                &mut *ore_growth_state,
+                session,
+                &mut *rng,
+                &*substrate,
+                &mut map.resolved_terrain,
+                &mut map.overlay_grid,
+                &mut *dirty_cells,
+                rules,
+                registry,
+                cell,
+            )?
         {
-            entity.seldom.slave.add_bales(bale, 1);
+            substrate.add_storage_bales(slave, bale, 1);
         }
         return Ok((harvest_rate, false));
     }
@@ -2876,11 +2884,7 @@ pub(crate) fn slave_deposit(
     master: u64,
     rules: &RuleSet,
 ) {
-    let Some(mut cargo) = substrate
-        .entities
-        .get_mut(slave)
-        .map(|entity| std::mem::take(&mut entity.seldom.slave.cargo))
-    else {
+    let Some(mut cargo) = substrate.take_storage_bales(slave) else {
         return;
     };
     let mut paid = false;

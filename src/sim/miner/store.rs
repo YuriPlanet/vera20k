@@ -80,9 +80,32 @@ impl ObjectSubstrate {
         Some(result)
     }
 
-    /// Install the snapshot's records. A load does not wake anything.
-    pub(crate) fn restore_miners(&mut self, records: BTreeMap<u64, Miner>) {
+    /// On older saves an infantry harvester could have cargo in both
+    /// locations. Retain all bales in the same hold that the pips display.
+    pub(crate) fn restore_miners(&mut self, mut records: BTreeMap<u64, Miner>) {
+        for (&id, miner) in &mut records {
+            self.adopt_storage(id, miner);
+        }
         self.miners.replace_records(records);
+    }
+
+    fn adopt_storage(&mut self, id: u64, miner: &mut Miner) {
+        if let Some(entity) = self
+            .entities
+            .get_mut_if(id, |entity| !entity.seldom.slave.cargo().is_empty())
+        {
+            miner.cargo.extend(entity.seldom.slave.take_cargo());
+        }
+    }
+
+    /// Take the whole load for infantry deposit, whichever role holds it.
+    pub(crate) fn take_storage_bales(&mut self, id: u64) -> Option<Vec<super::CargoBale>> {
+        self.update_miner(id, |miner| std::mem::take(&mut miner.cargo))
+            .or_else(|| {
+                self.entities
+                    .get_mut(id)
+                    .map(|e| e.seldom.slave.take_cargo())
+            })
     }
 
     /// Install a record built during construction or restored from a snapshot.
@@ -101,7 +124,8 @@ impl ObjectSubstrate {
         let kind = miner_kind_for_object(object);
         if !self.miners.records.contains_key(&id) {
             let Some(kind) = kind else { return };
-            let miner = Miner::new(kind, &MinerConfig::default(), object.storage.max(0) as u16);
+            let mut miner = Miner::new(kind, &MinerConfig::default(), object.storage.max(0) as u16);
+            self.adopt_storage(id, &mut miner);
             self.install_miner_record(id, miner);
             return;
         }
