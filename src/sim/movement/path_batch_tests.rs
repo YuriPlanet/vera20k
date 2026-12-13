@@ -994,21 +994,33 @@ fn the_first_unpaid_direction_stops_at_the_live_terminator() {
 }
 
 #[test]
-fn a_faster_follower_on_deck_closes_the_gap_without_borrowing_speed() {
+fn a_follower_eases_into_a_moving_file_without_borrowing_speed() {
     use vehicle_files::following_budget;
-    assert_eq!(following_budget(17, 18, 240), 17);
-    assert_eq!(following_budget(17, 17, 240), 17);
-    assert_eq!(following_budget(22, 14, 640), 22);
-    assert_eq!(following_budget(22, 14, 360), 14);
-    assert!(following_budget(22, 14, 260) < 14);
+    assert_eq!(following_budget(17, 18, 240, true), 17);
+    assert_eq!(following_budget(17, 17, 240, false), 17);
+    assert_eq!(following_budget(17, 17, 240, true), 15);
+    assert_eq!(following_budget(17, 17, 304, true), 16);
+    assert_eq!(following_budget(17, 17, 320, true), 17);
+    assert_eq!(following_budget(8, 8, 256, true), 7);
+    assert_eq!(following_budget(22, 14, 640, true), 22);
+    // A rolling leader gets a gradual approach on both sides of the ramp.
+    assert_eq!(following_budget(22, 14, 360, true), 17);
+    assert_eq!(following_budget(22, 14, 320, true), 15);
+    assert_eq!(following_budget(22, 14, 304, true), 14);
+    assert_eq!(following_budget(22, 14, 288, true), 13);
+    assert_eq!(following_budget(22, 0, 360, true), 7);
+    assert!(following_budget(22, 14, 260, true) < 14);
     // An extreme effect multiplier can saturate the reported lead speed.
-    assert_eq!(following_budget(22, i32::MIN, 256), 7);
-    assert_eq!(following_budget(i32::MAX, i32::MAX - 1, 640), i32::MAX);
+    assert_eq!(following_budget(22, i32::MIN, 256, true), 7);
+    assert_eq!(
+        following_budget(i32::MAX, i32::MAX - 1, 640, true),
+        i32::MAX
+    );
     for driver in 0..=32 {
         for gap in (0..=768).step_by(16) {
-            let cap = following_budget(driver, 10, gap);
+            let cap = following_budget(driver, 10, gap, true);
             assert!((0..=driver).contains(&cap));
-            assert!(cap <= following_budget(driver, 10, gap + 16));
+            assert!(cap <= following_budget(driver, 10, gap + 16, true));
         }
     }
 }
