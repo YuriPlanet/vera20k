@@ -556,6 +556,7 @@ fn an_urgent_retry_prices_a_moving_column_below_a_long_detour() {
         ahead: (u16, u16),
         other: Option<(u16, u16)>,
         closed: bool,
+        opposing: bool,
     }
 
     impl SearchFootEntry for Line {
@@ -567,6 +568,7 @@ fn an_urgent_retry_prices_a_moving_column_below_a_long_detour() {
             match (layer, pos) {
                 (MovementLayer::Ground, (4, 18)) => Some(self.ahead),
                 (MovementLayer::Ground, (3, 17)) => self.other,
+                (MovementLayer::Ground, (3, 19)) if self.opposing => Some((0, 19)),
                 _ => None,
             }
         }
@@ -582,24 +584,26 @@ fn an_urgent_retry_prices_a_moving_column_below_a_long_detour() {
 
     let grid = PathGrid::new(32, 37);
     let goal = (25, 18);
-    let through = |ahead, other, closed| {
+    let through = |ahead, other, closed, opposing| {
         let line = Line {
             ahead,
             other,
             closed,
+            opposing,
         };
         let path = search(&grid, (3, 18), goal, &line).unwrap();
         assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
         path.iter().any(|p| (p.rx, p.ry) == (4, 18))
     };
     let adjacent = Some((25, 17));
-    assert!(through((25, 19), adjacent, false));
-    assert!(!through((25, 19), None, false));
-    assert!(!through((25, 19), Some((3, 17)), false));
-    assert!(!through((1, 18), adjacent, false));
-    assert!(!through((4, 18), adjacent, false));
-    assert!(!through(goal, adjacent, false));
-    assert!(!through((25, 19), adjacent, true));
+    assert!(through((25, 19), adjacent, false, false));
+    assert!(!through((25, 19), None, false, false));
+    assert!(!through((25, 19), Some((3, 17)), false, false));
+    assert!(!through((1, 18), adjacent, false, false));
+    assert!(!through((4, 18), adjacent, false, false));
+    assert!(!through(goal, adjacent, false, false));
+    assert!(!through((25, 19), adjacent, true, false));
+    assert!(!through((25, 19), adjacent, false, true));
 }
 
 #[test]

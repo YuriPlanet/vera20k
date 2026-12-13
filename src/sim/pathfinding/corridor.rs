@@ -88,6 +88,8 @@ pub(super) fn direct_step(from: Point, next: Point, goal: Point) -> bool {
 pub(super) enum Traffic {
     Alone,
     Formation,
+    /// An adjacent driver is heading against our direction of travel.
+    Oncoming,
     Other,
 }
 
@@ -118,7 +120,7 @@ pub(super) fn traffic<E: SearchFootEntry + ?Sized>(
             alone = false;
             let (u, v) = delta((i, j), dest);
             if i64::from(dx) * i64::from(u) + i64::from(dy) * i64::from(v) < 0 {
-                return Traffic::Other;
+                return Traffic::Oncoming;
             }
             if (dx, dy) == (u, v) {
                 aligned += 1;

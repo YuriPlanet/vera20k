@@ -1437,7 +1437,7 @@ impl Simulation {
                         && rules.general.astar_corridor
                         && invocation.family == movement::track_process::TrackFamily::Drive
                         && let Some((actor, core)) = entities.get_with_core(id)
-                        && !core.status().on_bridge()
+                        && (!core.status().on_bridge() || batch.in_file(id))
                         && let Some(loco) = actor.locomotor.as_ref()
                         && let Some(progress) = loco.track_progress(invocation.family)
                         && let Some(head) = loco.track_head(invocation.family)
@@ -1447,6 +1447,7 @@ impl Simulation {
                             &progress,
                             head,
                             actor.navigation.path_replay().first_direction(),
+                            core.status().on_bridge(),
                             budget,
                             entities,
                             occupancy,

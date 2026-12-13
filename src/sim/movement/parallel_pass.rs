@@ -2066,6 +2066,7 @@ fn step_track_same_cell(
             &progress,
             head,
             first_dir,
+            false,
             budget,
             view.entities,
             view.occupancy,

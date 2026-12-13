@@ -30,12 +30,23 @@ fn rolling_limit(budget: i32, lead: i32, gap: i32) -> i32 {
     budget.min(lead.saturating_add(margin).max(POINT))
 }
 
+/// A deck file already has a speed limit. Check only for a very
+/// close pair or a change in speed farther along this same lane.
+fn lane_limit(budget: i32, lead: i32, gap: i32) -> i32 {
+    if lead <= 0 {
+        return budget;
+    }
+    const CLEARANCE: i32 = CELL + CELL / 32;
+    budget.min(lead.saturating_add((gap - CLEARANCE) / 16).max(POINT))
+}
+
 struct Column<'a> {
     batch: &'a PathBatch,
     entities: &'a EntityStore,
     occupancy: &'a OccupancyGrid,
     speeds: SpeedRules<'a>,
     direction: u8,
+    layer: MovementLayer,
     dx: i32,
     dy: i32,
 }
@@ -52,7 +63,7 @@ impl<'a> Column<'a> {
             let Some(cell) = self.occupancy.get(tx, ty) else {
                 continue;
             };
-            for peer in cell.iter_layer(MovementLayer::Ground) {
+            for peer in cell.iter_layer(self.layer) {
                 if peer.is_building || peer.entity_id == actor.stable_id() {
                     continue;
                 }
@@ -65,17 +76,27 @@ impl<'a> Column<'a> {
                     continue;
                 }
                 let [u, v] = ground_pose::position_world_xy(&other.position);
-                let gap = (u - x) * self.dx + (v - y) * self.dy;
+                // The dot product counts both axes on a diagonal.
+                // Keep one cell of separation worth 256 on every track.
+                let dot = (u - x) * self.dx + (v - y) * self.dy;
+                let gap = if self.direction & 1 == 0 {
+                    dot
+                } else {
+                    (dot + 1) / 2
+                };
                 if gap <= 0 || ((u - x) * self.dy - (v - y) * self.dx).abs() > CELL / 4 {
                     continue;
                 }
                 let status = self.entities.status_at(slot);
                 let loco = other.locomotor.as_ref()?;
-                if status.on_bridge()
+                if status.on_bridge() != (self.layer == MovementLayer::Bridge)
                     || !status.is_live_on_map(self.entities.health_at(slot).is_alive())
                     || loco.active_kind() != LocomotorKind::Drive
-                    || loco.track_progress(TrackFamily::Drive)?.turn_index()
-                        != 9 * i32::from(self.direction)
+                    || !loco
+                        .track_progress(TrackFamily::Drive)
+                        .is_some_and(|track| {
+                            !track.reversed() && track.turn_index() == 9 * i32::from(self.direction)
+                        })
                     || !corridor_move(self.entities, other)
                 {
                     return None;
@@ -99,6 +120,7 @@ impl<'a> Column<'a> {
             return budget;
         };
         let mut speed = self.speed(lead);
+        let on_deck = self.layer == MovementLayer::Bridge;
         // The applied speed fraction does not include this turn's local
         // following limit. A third vehicle can explain an imminent slowdown
         // even while the nearest two vehicles are cruising at the same speed.
@@ -107,9 +129,17 @@ impl<'a> Column<'a> {
             && let Some((front, space)) = self.ahead(lead, 1)
             && front.navigation.path_replay().first_direction() == Some(self.direction)
         {
-            speed = rolling_limit(speed, self.speed(front), space);
+            speed = if on_deck {
+                lane_limit(speed, self.speed(front), space)
+            } else {
+                rolling_limit(speed, self.speed(front), space)
+            };
         }
-        rolling_limit(budget, speed, gap)
+        if on_deck {
+            lane_limit(budget, speed.min(budget), gap)
+        } else {
+            rolling_limit(budget, speed, gap)
+        }
     }
 }
 
@@ -121,20 +151,23 @@ impl PathBatch {
         progress: &TrackProgress,
         head: DriveCoord,
         next: Option<u8>,
+        on_deck: bool,
         budget: i32,
         entities: &EntityStore,
         occupancy: &OccupancyGrid,
         speeds: SpeedRules<'_>,
     ) -> i32 {
-        let Some(direction @ (0 | 2 | 4 | 6)) = next else {
+        let Some(direction @ 0..=7) = next else {
             return budget;
         };
         // Require the current and next tracks to continue straight. Turns,
         // new destinations and the final positioning step keep full control.
-        if budget <= POINT
+        if (on_deck && direction & 1 != 0)
+            || budget <= POINT
             || progress.reversed()
             || progress.turn_index() != i32::from(direction) * 9
             || actor.unit_follower().is_some()
+            || actor.is_unit_follower()
             || actor.seldom.tether.partner().is_some()
             || actor.active_tube().is_some()
         {
@@ -147,15 +180,16 @@ impl PathBatch {
         let forward = dx * (i32::from(rx) - i32::from(actor.position.rx()))
             + dy * (i32::from(ry) - i32::from(actor.position.ry()));
         let [x, y] = ground_pose::position_world_xy(&actor.position);
-        if forward <= 1
+        let axes = 1 + i32::from(direction & 1);
+        if forward <= axes
             || (head.x - x) * dy != (head.y - y) * dx
-            || !(1..=CELL).contains(&((head.x - x) * dx + (head.y - y) * dy))
+            || !(1..=axes * CELL).contains(&((head.x - x) * dx + (head.y - y) * dy))
             || !corridor_move(entities, actor)
         {
             return budget;
         }
-        // The ramp approach has its own file spacing. Keep it until the
-        // landing, where leaders start leaving the file independently.
+        // The ramp approach already spaces the files. Start predicting
+        // local slowdowns when this file reaches the crossing.
         if self.files.get(&actor.stable_id()).is_some_and(|entry| {
             entry.files.deck_length().is_some() && entry.distance_past(actor) < 0
         }) {
@@ -167,6 +201,11 @@ impl PathBatch {
             occupancy,
             speeds,
             direction,
+            layer: if on_deck {
+                MovementLayer::Bridge
+            } else {
+                MovementLayer::Ground
+            },
             dx,
             dy,
         }
@@ -193,6 +232,15 @@ mod tests {
     }
 
     #[test]
+    fn the_deck_spacing_never_adds_speed_or_uses_a_stopped_leader() {
+        assert_eq!(lane_limit(18, 18, CELL), 18);
+        assert_eq!(lane_limit(18, 18, CELL - 24), 16);
+        assert_eq!(lane_limit(18, 0, CELL), 18);
+        assert_eq!(lane_limit(18, 15, 2 * CELL), 18);
+        assert_eq!(lane_limit(5, 3, CELL / 2), 5);
+    }
+
+    #[test]
     fn the_back_of_a_column_anticipates_a_slower_front() {
         let middle = rolling_limit(25, 15, CELL + 32);
         assert_eq!(rolling_limit(25, middle, CELL + 32), 15);
@@ -201,6 +249,15 @@ mod tests {
 
     #[test]
     fn faster_driver_keeps_rolling_behind_a_slower_vehicle() {
+        follow_pair(false);
+    }
+
+    #[test]
+    fn spacing_follows_a_diagonal_track_in_both_axes() {
+        follow_pair(true);
+    }
+
+    fn follow_pair(diagonal: bool) {
         use super::super::RuleSet;
         use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
         use crate::sim::command::{Command, CommandEnvelope};
@@ -221,19 +278,20 @@ mod tests {
         sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.batch_path_searches();
+        let row = |x| if diagonal { x } else { 12 };
         let [fast, slow] = [("FAST", 5), ("SLOW", 6)].map(|(name, x)| {
             let id = sim
-                .spawn_object_at_height(name, "Americans", x, 12, 0, 0, &rules)
+                .spawn_object_at_height(name, "Americans", x, row(x), 0, 0, &rules)
                 .unwrap();
             let (_, facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
-            *facing = FacingClass::new(0x4000, 0);
+            *facing = FacingClass::new(if diagonal { 0x6000 } else { 0x4000 }, 0);
             id
         });
         let orders = [(fast, 25), (slow, 26)].map(|(entity_id, target_rx)| {
             let command = Command::Move {
                 entity_id,
                 target_rx,
-                target_ry: 12,
+                target_ry: row(target_rx),
             };
             let owner = sim.substrate.entities.get(entity_id).unwrap().owner();
             let record = sim.encode_megamission_record(owner, &command).unwrap();
@@ -250,7 +308,11 @@ mod tests {
                 ground_pose::position_world_xy(&actor.position)
             });
             assert!(rear[0] < front[0]);
-            if rear[0] / CELL == 25 && front[0] / CELL == 26 {
+            if rear[0] / CELL == 25
+                && front[0] / CELL == 26
+                && rear[1] / CELL == i32::from(row(25))
+                && front[1] / CELL == i32::from(row(26))
+            {
                 assert!(stops <= 2, "{stops} stops in a straight column");
                 return;
             }

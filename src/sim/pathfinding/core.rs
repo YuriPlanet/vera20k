@@ -1532,7 +1532,10 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                             && start_layer == MovementLayer::Ground
                             && !start_cell.has_structural_bridge()
                             && !goal_cell.has_structural_bridge()
-                            && local_traffic() != corridor::Traffic::Other;
+                            && matches!(
+                                local_traffic(),
+                                corridor::Traffic::Alone | corridor::Traffic::Formation
+                            );
                         if !direct {
                             deferred |= 1 << dir_index;
                             continue;
@@ -1738,18 +1741,24 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                             && !on_bridge
                             && !neighbor_use_bridge
                         {
-                            if corridor::moving_column(foot_entry, start, goal, (nx, ny)) {
-                                cost = cost.min(2 * CODE2_MULT_JAM);
-                            } else if has_bridges
+                            if has_bridges
                                 && *approaching_bridge.get_or_insert_with(|| {
                                     foot_entry.corridor_driver()
                                         && Passage::bridge_ahead(grid, start, goal, passage::RADIUS)
                                 })
-                                && nearby_slot()
                             {
-                                // The original files disperse near a ramp.
-                                // A single vehicle can still be in the queue.
-                                cost = cost.min(CODE2_MULT_JAM * SEARCH_MARKER_COST_MULTIPLIER);
+                                // Keep the ramp's wider allowance. A single
+                                // driver can still be in the bridge queue.
+                                if nearby_slot() {
+                                    cost = cost.min(CODE2_MULT_JAM * SEARCH_MARKER_COST_MULTIPLIER);
+                                }
+                            } else if favor_straight
+                                && corridor::moving_column(foot_entry, start, goal, (nx, ny))
+                                && local_traffic() != corridor::Traffic::Oncoming
+                            {
+                                // At a two-way merge the row ahead may
+                                // have to wait for the opposing column.
+                                cost = cost.min(2 * CODE2_MULT_JAM);
                             }
                         }
                     }
