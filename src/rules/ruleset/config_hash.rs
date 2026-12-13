@@ -843,6 +843,25 @@ impl RuleSet {
                 self.aircraft_firing_force_scatter.hash(&mut hasher);
                 scatter_values.hash(&mut hasher);
             }
+            // CurleyShuffle changes whether an aircraft moves between attack
+            // passes. The global alone already changes this, so hash only the
+            // AircraftTypes that author the per-type override.
+            let curley_shuffle_values: BTreeMap<String, bool> = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                })
+                .filter_map(|object| {
+                    object
+                        .curley_shuffle
+                        .map(|value| (object.id.to_ascii_uppercase(), value))
+                })
+                .collect();
+            if !curley_shuffle_values.is_empty() {
+                b"phobos-aircraft-curley-shuffle-v1".hash(&mut hasher);
+                curley_shuffle_values.hash(&mut hasher);
+            }
         }
         // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
         // deploy or undeploy; hash only authored non-zero values so a Phobos

@@ -130,7 +130,7 @@ pub(super) fn visit(
         ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),
         strafe: combat_weapon::aircraft_strafes(rules, obj, entity.veterancy.rank()),
         fighter: obj.fighter,
-        curley_shuffle: rules.general.curley_shuffle,
+        curley_shuffle: rules.curley_shuffle_for(obj),
         weapon0_rof: weapon0.map_or(0, |weapon| weapon.rof),
         weapon0_range: weapon0.map_or(0, |weapon| weapon.range_leptons),
         speed: crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed),

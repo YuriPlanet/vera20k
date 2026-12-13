@@ -2055,6 +2055,10 @@ pub struct ObjectType {
     /// `ExtendedAircraftMissions.UnlandDamage=`, nullable int deferring to
     /// `[General] ExtendedAircraftMissions.UnlandDamage` (default -1).
     pub(crate) phobos_extended_aircraft_unland_damage: Option<i32>,
+    /// Phobos `AircraftTypeExt::CurleyShuffle`: this aircraft's nullable
+    /// override for whether it changes position between attack passes. Unset
+    /// inherits `[General] CurleyShuffle`; read only from `[AircraftTypes]`.
+    pub curley_shuffle: Option<bool>,
     /// Fighter=yes — fighter aircraft classification (affects targeting).
     pub fighter: bool,
     /// FlyBy=yes — strafing fly-by attack pattern (continue forward after firing).

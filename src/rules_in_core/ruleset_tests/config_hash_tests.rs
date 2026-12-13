@@ -804,7 +804,10 @@ fn simulation_config_hash_covers_phobos_create_unit_inherit_facings() {
     };
     let base = make("");
     for (label, keys) in [
-        ("CreateUnit.InheritFacings", "CreateUnit.InheritFacings=yes\n"),
+        (
+            "CreateUnit.InheritFacings",
+            "CreateUnit.InheritFacings=yes\n",
+        ),
         (
             "CreateUnit.InheritTurretFacings",
             "CreateUnit.InheritTurretFacings=yes\n",
@@ -1475,5 +1478,21 @@ fn simulation_config_hash_covers_spawner_blackout_and_missile_cell() {
         base.simulation_config_hash(),
         missile("MissileSpawnAttackCell=no\n").simulation_config_hash(),
         "the non-default MissileSpawnAttackCell changes the Phobos digest"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_per_aircraft_curley_shuffle() {
+    let aircraft = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=100\n{key}"
+        )))
+        .unwrap()
+    };
+    let inherited = aircraft("");
+    assert_ne!(
+        inherited.simulation_config_hash(),
+        aircraft("CurleyShuffle=no\n").simulation_config_hash(),
+        "an authored per-type CurleyShuffle changes the Phobos digest"
     );
 }

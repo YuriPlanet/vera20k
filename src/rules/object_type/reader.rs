@@ -1216,6 +1216,16 @@ impl ObjectType {
                     })
                     .flatten()
             }),
+            // Phobos `AircraftTypeExt::CurleyShuffle`: only an AircraftType
+            // has this nullable override; `[General] CurleyShuffle` remains the
+            // fallback the attack facts resolve against.
+            curley_shuffle: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_bool("CurleyShuffle", None)
+                } else {
+                    None
+                }
+            }),
             fighter: section.read_bool("Fighter", false),
             fly_by: section.read_bool("FlyBy", false),
             fly_back: section.read_bool("FlyBack", false),
