@@ -2724,6 +2724,25 @@ mod tests {
         );
     }
 
+    /// A projectile allocates its `AirburstWeapon=` while the weapon sweep
+    /// has already passed. The child weapon still reads its own fields
+    /// (`Projectile=`, `Damage=`), as a Phobos airburst/splits child does.
+    #[test]
+    fn a_projectile_allocated_airburst_weapon_reads_its_fields() {
+        let ini = IniFile::from_str(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nPrimary=PARENT\n\
+             [PARENT]\nProjectile=PARENTP\nDamage=1\n\
+             [PARENTP]\nAirburst=yes\nAirburstWeapon=CHILD\nCluster=1\n\
+             [CHILD]\nProjectile=CHILDP\nDamage=8\nWarhead=HE\nRange=9\nSpeed=40\nROF=30\n\
+             [WarheadTypes]\n0=HE\n[HE]\nVerses=100%\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the rules read");
+        let child = rules.weapon("CHILD").expect("the child weapon reads");
+        assert_eq!(child.projectile.as_deref(), Some("CHILDP"));
+        assert_eq!(child.damage, 8);
+        assert_eq!(child.range_leptons, 9 * 256);
+    }
+
     #[test]
     fn warhead_handles_follow_the_registry_order() {
         const COUNT: usize = 12;
