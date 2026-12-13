@@ -767,10 +767,10 @@ fn retail_paid_destruction_and_replacement_reach_smudge_rendering() {
         scene
             .sim()
             .entities()
-            .values()
-            .any(|entity| entity.owner() == owner
+            .values_with_status()
+            .any(|(entity, status)| entity.owner() == owner
                 && entity.type_ref() == power
-                && !entity.lifecycle.in_limbo()
+                && !status.in_limbo()
                 && (entity.position.rx(), entity.position.ry()) == (rx, ry)),
         "actual second paid placement succeeds"
     );

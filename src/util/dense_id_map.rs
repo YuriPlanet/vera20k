@@ -168,6 +168,23 @@ impl<V> DenseIdMap<V> {
             .filter_map(|(id, val)| val.as_mut().map(|v| (id, v)))
     }
 
+    /// Disjoint runs for in-place updates. Workers see only live rows and
+    /// cannot change keys, resurrect tombstones or invalidate the index.
+    /// Each run covers at most `size` slots, including any tombstones.
+    pub fn live_chunks_mut(
+        &mut self,
+        size: usize,
+    ) -> impl ExactSizeIterator<Item = impl Iterator<Item = (u64, &mut V)>> {
+        self.ids
+            .chunks(size)
+            .zip(self.values.chunks_mut(size))
+            .map(|(ids, values)| {
+                ids.iter()
+                    .zip(values)
+                    .filter_map(|(&id, value)| Some((id, value.as_mut()?)))
+            })
+    }
+
     /// Live `&value` references in ascending ID order.
     #[inline]
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &V> {

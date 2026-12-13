@@ -38,11 +38,10 @@ fn shared_campaign_replays_both_players_orders_on_the_same_object() {
         let mut log =
             record_authored_match(&mut scene, ReplayLaunchInput::MapHouses(&start), 1).unwrap();
         let player = scene.sim().session().current_house().unwrap();
-        let actor = scene
-            .sim()
-            .entities()
+        let entities = scene.sim().entities();
+        let actor = entities
             .values_sorted()
-            .find(|entity| entity.owner() == player && entity.lifecycle.object_alive())
+            .find(|entity| entity.owner() == player && entities.is_object_alive(entity.stable_id()))
             .unwrap()
             .stable_id();
         let mut network = ReplayNetworkBoundary {

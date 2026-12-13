@@ -55,8 +55,8 @@ fn native_cheer_record_resolves_registered_house_and_runs_the_shared_receiver() 
         .unwrap();
         // Mission/Doing are explicit initialized component inputs. Native
         // House50C8C0 supplies no limbo/selection gate before CanCheer.
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        let (actor, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
+        mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(5),
             queued: MissionId::NONE,
             suspended: MissionId::NONE,

@@ -44,7 +44,7 @@ lang: zh-CN
     │   │   │     多工程师、采矿车停战【[Skirmish] TechLevel / Bases / FogOfWar / MultiEngineer / HarvesterTruce】、
     │   │   │     地形变形【[VERA] TerrainDeformation】、允许作弊码【[VERA] SkirmishCheats】、确定
     │   │   └─ 选择地图
-    │   │       ├─ 游戏类型列表（含收藏）、地图列表、搜索框、加入/取消收藏【MapFavorites.txt】
+    │   │       ├─ 游戏类型列表（含收藏，原生版还有在线地图）、地图列表、搜索框、加入/取消收藏【MapFavorites.txt】
     │   │       ├─ 使用地图 / 取消
     │   │       └─ 创建随机地图
     │   │           ├─ 基本：环境、时间、地形（theater）、地图大小（含 VERA 新增的 巨大 到 超巨型，共 4 档）、资源、玩家（2–120）、城区（仅 Ares）

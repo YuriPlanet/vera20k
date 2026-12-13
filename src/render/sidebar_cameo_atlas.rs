@@ -17,6 +17,7 @@ use crate::render::gpu::GpuContext;
 use crate::render::interface_picture::{ArtShape, PictureSizes};
 use crate::render::shell_ui_style_assets::{decode_ui_pcx, decode_ui_shp, ui_art_candidates};
 use crate::render::sidebar_smoothing::{self, SmoothCopy, SmoothSource};
+use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 
 const CAMEO_PADDING: u32 = 2;
@@ -184,6 +185,45 @@ fn collect_sidebar_cameos(
     rendered
 }
 
+// The overlay returns the same opaque string for a picture and a press.
+// Keep ordinary names unchanged. This prefix is longer than a stored ID.
+const TOUCH_PREFIX: &str = "vera20k:production-card:id:";
+const TOUCH_CLASSES: [(&str, ObjectCategory); 4] = [
+    ("building", ObjectCategory::Building),
+    ("infantry", ObjectCategory::Infantry),
+    ("vehicle", ObjectCategory::Vehicle),
+    ("aircraft", ObjectCategory::Aircraft),
+];
+
+pub fn touch_cameo_id<'a>(
+    rules: &RuleSet,
+    category: ObjectCategory,
+    name: &'a str,
+) -> Option<std::borrow::Cow<'a, str>> {
+    rules.object_in_category(category, name)?;
+    if rules.super_weapon(name).is_none()
+        && !name.starts_with(TOUCH_PREFIX)
+        && !TOUCH_CLASSES.iter().any(|&(_, other)| {
+            category != other && rules.object_in_category(other, name).is_some()
+        })
+    {
+        return Some(std::borrow::Cow::Borrowed(name));
+    }
+    let (class, _) = TOUCH_CLASSES.iter().find(|(_, kind)| *kind == category)?;
+    Some(std::borrow::Cow::Owned(format!("{TOUCH_PREFIX}{class}:{name}")))
+}
+
+/// Resolve only the IDs generated for colliding production cards. Never
+/// pass the encoded key to asset lookup as a filename.
+fn touch_cameo_object<'a>(
+    rules: &'a RuleSet,
+    key: &str,
+) -> Option<&'a crate::rules::object_type::ObjectType> {
+    let (class, name) = key.strip_prefix(TOUCH_PREFIX)?.split_once(':')?;
+    let (_, category) = TOUCH_CLASSES.iter().find(|(label, _)| *label == class)?;
+    rules.object_in_category(*category, name)
+}
+
 /// One cameo as RGBA pixels `(width, height, rgba)`, cropped as the atlas
 /// keeps it: a TechnoType's by its id, or a SuperWeaponType's by its section.
 /// The browser touch HUD draws its production cards with them.
@@ -193,13 +233,13 @@ pub fn cameo_picture(
     rules: &RuleSet,
     palette: &Palette,
 ) -> Option<(u32, u32, Vec<u8>)> {
-    let cameo = match rules
-        .super_weapons
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(key))
-    {
-        Some((_, sw)) => render_superweapon_cameo(sw, asset_manager, palette, rules),
-        None => render_cameo(key, asset_manager, rules, palette),
+    let cameo = if key.starts_with(TOUCH_PREFIX) {
+        let object = touch_cameo_object(rules, key)?;
+        render_object_cameo(&object.id, &object.image, asset_manager, rules, palette)
+    } else if let Some(sw) = rules.super_weapon(key) {
+        render_superweapon_cameo(sw, asset_manager, palette, rules)
+    } else {
+        render_cameo(key, asset_manager, rules, palette)
     }?;
     Some((cameo.width, cameo.height, cameo.rgba))
 }
@@ -309,16 +349,23 @@ fn render_cameo(
     rules: &RuleSet,
     palette: &Palette,
 ) -> Option<RenderedCameo> {
-    let rules_image = rules
-        .object(type_id)
-        .map(|obj| obj.image.clone())
-        .unwrap_or_else(|| type_id.to_string());
+    let rules_image = rules.object(type_id).map_or(type_id, |obj| obj.image.as_str());
+    render_object_cameo(type_id, rules_image, asset_manager, rules, palette)
+}
+
+fn render_object_cameo(
+    type_id: &str,
+    rules_image: &str,
+    asset_manager: &AssetManager,
+    rules: &RuleSet,
+    palette: &Palette,
+) -> Option<RenderedCameo> {
     // VERA-only (docs/en/picture-model-art.md): a declared cameo picture is
     // the cameo; no SHP or PCX cameo is opened. One that cannot be drawn
     // takes the placeholder, as a missing cameo SHP does.
     if let [Some(file), _] = rules
         .art()
-        .resolve_declared_cameo_pictures(type_id, &rules_image)
+        .resolve_declared_cameo_pictures(type_id, rules_image)
     {
         return render_picture_cameo(type_id, file, asset_manager)
             .or_else(|| render_placeholder_cameo(type_id, rules, asset_manager, palette));
@@ -327,20 +374,20 @@ fn render_cameo(
     if ares
         && let [Some(name), _] = rules
             .art()
-            .resolve_declared_pcx_cameos(type_id, &rules_image)
+            .resolve_declared_pcx_cameos(type_id, rules_image)
         && let Some(cameo) = render_pcx_cameo(type_id, name, asset_manager, None)
     {
         return Some(cameo);
     }
     let custom = if ares {
-        techno_cameo_palette(type_id, &rules_image, rules, asset_manager)
+        techno_cameo_palette(type_id, rules_image, rules, asset_manager)
     } else {
         None
     };
     let palette = custom.as_ref().unwrap_or(palette);
     // `TechnoTypeClass::ReadINI` loads `<Cameo>.SHP` (`0x00715A1D..0x00715A3D`)
     // and nothing else before the stock placeholder.
-    if let Some(declared) = rules.art().resolve_declared_cameo_id(type_id, &rules_image) {
+    if let Some(declared) = rules.art().resolve_declared_cameo_id(type_id, rules_image) {
         let file_name = format!("{declared}.SHP");
         if let Some(cameo) = render_cameo_file(type_id, &file_name, asset_manager, palette) {
             return Some(cameo);
@@ -1127,6 +1174,34 @@ fn distinct_pictures(cameos: &[RenderedCameo]) -> (Vec<usize>, Vec<usize>) {
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::rendered_cameo_from_canvas;
+
+    #[test]
+    fn touch_cards_and_picture_requests_preserve_the_same_named_classes() {
+        use super::{ObjectCategory, RuleSet, touch_cameo_id, touch_cameo_object};
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[VehicleTypes]\n0=SHARED\n1=TANK\n[BuildingTypes]\n0=SHARED\n\
+             [AircraftTypes]\n0=SHARED\n[SHARED]\nStrength=100\n[TANK]\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut keys = std::collections::BTreeSet::new();
+        for category in [
+            ObjectCategory::Vehicle,
+            ObjectCategory::Aircraft,
+            ObjectCategory::Building,
+        ] {
+            let key = touch_cameo_id(&rules, category, "SHARED").unwrap();
+            let object = touch_cameo_object(&rules, &key).unwrap();
+            assert_eq!(object.id, "SHARED");
+            assert_eq!(object.category, category);
+            assert!(keys.insert(key.into_owned()));
+        }
+        assert_eq!(
+            touch_cameo_id(&rules, ObjectCategory::Vehicle, "TANK").as_deref(),
+            Some("TANK")
+        );
+        assert!(touch_cameo_id(&rules, ObjectCategory::Infantry, "SHARED").is_none());
+        assert!(touch_cameo_object(&rules, super::TOUCH_PREFIX).is_none());
+    }
 
     /// A 60x48, one-frame SHP of `pixels`.
     fn full_cameo_shp(pixels: &[u8]) -> Vec<u8> {

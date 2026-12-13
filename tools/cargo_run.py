@@ -695,6 +695,10 @@ def run_recorded_tests(record: Path, *, inferred: bool = False) -> int | object:
     """
     calls = [json.loads(line) for line in record.read_text(encoding='utf-8').splitlines()] if record.exists() else []
     record.unlink(missing_ok=True)  # It holds the environment; keep it no longer than needed.
+    return run_test_calls(calls, inferred=inferred)
+
+
+def run_test_calls(calls: list[dict], *, inferred: bool = False) -> int | object:
     failed = 0
     counts = []  # One libtest summary per executable that printed one.
     with ExitStack() as outputs:
@@ -800,9 +804,10 @@ FOCUS_MISSED = object()
 
 def _run(root: Path, args: list[str], label: str | None, timeout: float, policy, times: RunTimes,
          all_tests: bool = False):
+    from tools import _cargo_guards
     from tools._cargo_cache import CachePolicy, register_locked, automatic_locked, retention_due
     from tools._cargo_schedule import admission
-    from tools._cargo_seed import profile_directory, seed
+    from tools._cargo_seed import profile_directory, seed, warm_profile
     policy = policy if policy is not None else CachePolicy.from_env()
     original = args
     selection = None if all_tests else focused_groups(root, args, infer=not label)
@@ -827,6 +832,28 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
     with ExitStack() as checkout, ExitStack() as shared:
         with times.timing('waiting for the build lock'):
             checkout.enter_context(file_lock(store / 'checkouts' / f'{namespace}.lock', deadline))
+        scan_key = _cargo_guards.scanner_key(root, options) if not label else None
+        if scan_key:
+            scanner_record = checkout_git_dir(root) / 'cargo-arch-guards.json'
+            scanner = _cargo_guards.lookup(scanner_record, target, scan_key)
+            if scanner:
+                # This is already a test executable. Register before letting an
+                # exclusive benchmark enter, without claiming a compiler slot.
+                with times.timing('waiting for the build lock'):
+                    with file_lock(store / 'cargo.queue', deadline), \
+                            file_lock(store / 'cargo.lock', deadline, shared=True):
+                        checkout.enter_context(recorded_test_lock(store, namespace))
+                print('Architecture guards: verified scanner, rescanning this checkout.',
+                      file=sys.stderr, flush=True)
+                hashes = load_source_hashes(checkout_git_dir(root) / 'cargo-run-sources.json')
+                before = source_identity(root, hashes)
+                call = {'command': [str(scanner), *args[len(options) + 1:]],
+                        'cwd': root / 'src/architecture_guards', 'env': None}
+                with times.timing('tests'):
+                    result = run_test_calls([call], inferred=inferred)
+                if source_identity(root, hashes) != before or _cargo_guards.scanner_key(root, options) != scan_key:
+                    raise ValueError('Source changed during the tests; result is not a validation')
+                return result
         record = None
         if args[0] == 'test' and '--no-run' not in options:
             record = Path(checkout.enter_context(tempfile.TemporaryDirectory(prefix='cargo-tests-'))) / 'tests.jsonl'
@@ -835,7 +862,8 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
         with times.timing('waiting for the build lock'):
             session = shared.enter_context(admission(
                 store, target, policy, deadline, options,
-                profile=profile, labelled=output is not None, focused=selection is not None))
+                profile=profile, labelled=output is not None, focused=selection is not None,
+                guards=scan_key is not None))
         if session.joining:
             args = [args[0], '--jobs', str(session.jobs), *args[1:]]
         if output and output.exists():
@@ -872,7 +900,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                 'before retrying; protected files were preserved.')
         # A profile's first build in this cache starts from another cache's
         # dependency outputs; see tools/_cargo_seed.py.
-        if not session.joining and profile and not (target / profile / '.fingerprint').exists():
+        if not scan_key and not session.joining and profile and not warm_profile(target / profile):
             try:
                 if summary := seed(root, store, target, profile):
                     print(summary, file=sys.stderr, flush=True)
@@ -935,6 +963,8 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
             after = source_identity(root, None if label else hashes)
             if before != after:
                 raise ValueError('Source changed during Cargo; result is not a labeled validation')
+            if scan_key and record and record.is_file() and _cargo_guards.scanner_key(root, options) == scan_key:
+                _cargo_guards.remember(scanner_record, target, scan_key, artifacts)
             publish_binaries(store, namespace, target, artifacts)
             if output:
                 if not artifacts:
@@ -975,6 +1005,8 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
         finally:
             alone = session.finish_cargo()
             register_locked(root, store, target, artifacts, profile=profile)
+            if session.peer_volume is not None:
+                volumes.append(session.peer_volume)
             if alone and retention_due(root, store, policy, volumes):
                 with times.timing('cache retention'):
                     automatic_locked(root, store, policy, volumes)

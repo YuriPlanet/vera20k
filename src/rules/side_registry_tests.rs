@@ -244,6 +244,23 @@ fn ordered_country_side_histories_match_original_and_survive_process_handoff() {
 }
 
 #[test]
+fn a_new_country_sharing_a_stored_id_has_a_plain_display_fallback() {
+    let name = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    let mut processed = RulesLayerStack::new(IniFile::from_str(&format!(
+        "[Countries]\n0={name}\n[{name}]\nName=First\n"
+    )))
+    .process()
+    .unwrap();
+    let map = IniFile::from_str(&format!("[Houses]\n0=Second\n[Second]\nCountry={name}2\n"));
+    let slot = processed.register_campaign_countries(&map)["Second"];
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    let key = rules.country_key(slot).unwrap();
+    assert_ne!(key, name);
+    assert_eq!(rules.country_display_name_sources(key).1, Some(name));
+    assert_eq!(rules.country_display_name_sources(name).1, Some("First"));
+}
+
+#[test]
 fn ordered_country_side_name_lookup_matches_original_signed_controls() {
     let controls = native_controls();
     let rows = controls["lookup_rows"].as_array().unwrap();

@@ -115,17 +115,19 @@ fn ready_and_place(
 
 fn set_ticks_until_completion(sim: &mut Simulation, stable_id: u64, ticks: u16) {
     let now = sim.session.binary_frame() as i32;
-    let (building, stage) = sim
+    let (building, mut hot) = sim
         .substrate
         .entities
-        .get_mut_with_stage(stable_id)
+        .hot_slot_mut_for_test(stable_id)
         .expect("placed building should have BuildingUp");
+    let (stage, mission) = hot.stage_and_mission_mut();
     assert!(
-        building.building_up(),
+        building.building_up(*mission),
         "placed building should have BuildingUp"
     );
     building.install_building_up(
         stage,
+        mission,
         BuildingUp::completing_in_ticks(i32::from(ticks), now),
         now,
     );
@@ -664,11 +666,11 @@ fn stock_gapowr_placement_restores_power_and_radar_during_buildup() {
     let tick = sim.advance_tick(&[place], Some(&rules), Some(&grid), None, 67);
     assert_eq!(tick.executed_commands, 1);
 
-    let placed = sim
+    let (_, placed, placed_hot) = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| {
+        .iter_with_hot()
+        .find(|(_, entity, _)| {
             entity.owner() == americans
                 && entity.type_ref() == gapowr
                 && entity.position.rx() == 12
@@ -676,7 +678,7 @@ fn stock_gapowr_placement_restores_power_and_radar_during_buildup() {
         })
         .expect("production command should place stock GAPOWR");
     assert!(
-        placed.building_up(),
+        placed.building_up(placed_hot.mission()),
         "power recovery must occur while the placement buildup is still active"
     );
 
@@ -686,9 +688,14 @@ fn stock_gapowr_placement_restores_power_and_radar_during_buildup() {
     // still active rather than certifying an unsupported one-frame claim.
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
     assert!(
-        sim.substrate.entities.values().any(|entity| {
-            entity.owner() == americans && entity.type_ref() == gapowr && entity.building_up()
-        }),
+        sim.substrate
+            .entities
+            .iter_with_hot()
+            .any(|(_, entity, hot)| {
+                entity.owner() == americans
+                    && entity.type_ref() == gapowr
+                    && entity.building_up(hot.mission())
+            }),
         "GAPOWR must still be in its visible buildup during reassessment"
     );
 
@@ -1178,9 +1185,19 @@ fn build_off_ally_asks_the_providers_house_about_the_placer() {
 #[test]
 fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
     use crate::sim::movement::ground_pose;
-    for (production_key, extended) in [(false, false), (true, false), (true, true)] {
+    for (production_key, extended, docking_key) in [
+        (false, false, false),
+        (true, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
         let production_key_line = if production_key {
             "PoseDir.Production=64\n"
+        } else {
+            ""
+        };
+        let docking_key_line = if docking_key {
+            "AircraftDockingDir=32\n"
         } else {
             ""
         };
@@ -1192,7 +1209,7 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
          Landable=yes\nAirportBound=yes\nFighter=yes\nPrimary=TestGun\nDock=GAAIRC\n\
          Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n\
          [GAAIRC]\nOwner=Americans\nStrength=1000\nFactory=AircraftType\nHelipad=yes\n\
-         UnitReload=yes\nNumberOfDocks=4\n\
+         UnitReload=yes\nNumberOfDocks=4\n{docking_key_line}\
          [TestGun]\nDamage=10\nRange=6\nROF=60\nProjectile=TestShot\nWarhead=TestWH\n\
          [TestShot]\nROT=0\n[TestWH]\nVerses=100%\n"
         );
@@ -1214,6 +1231,7 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
             .expect("airfield");
         let centre = ground_pose::object_get_coords(
             sim.substrate.entities.get(airfield).unwrap(),
+            sim.substrate.entities.on_bridge(airfield),
             sim.map.resolved_terrain.as_ref(),
         );
         for (slot, [dx, dy]) in [[0, -128], [0, 128]].into_iter().enumerate() {
@@ -1249,23 +1267,32 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
             assert!(super::dispatch_production_changes_for_tests(
                 &mut sim, &rules
             ));
-            let plane = sim.substrate.entities.get(built).unwrap();
-            assert!(!plane.lifecycle.in_limbo(), "slot {slot}: placed");
-            // Phobos `0x443FC7` leaves Primary on stock PoseDir; `0x44402E`
-            // writes PoseDir.Production to Secondary, which Fly draws, and to
-            // Primary as well when ExtendedAircraftMissions is on. Without the
-            // key, both keep stock PoseDir=2.
-            let expected_body = if production_key && extended {
+            let (plane, hot) = sim.substrate.entities.get_with_hot(built).unwrap();
+            assert!(!hot.status().in_limbo(), "slot {slot}: placed");
+            // Phobos `GetLandingDir` checks the factory's
+            // `AircraftDockingDir` before both production defaults. Without
+            // the key, `0x443FC7` leaves Primary on stock PoseDir, while
+            // `0x44402E` writes PoseDir.Production to Secondary (and to
+            // Primary too when ExtendedAircraftMissions is on).
+            let expected_body = if docking_key {
+                0x2000
+            } else if production_key && extended {
                 0x4000
             } else {
                 0x0200
             };
             assert_eq!(
-                plane.body_facing_current(sim.session.binary_frame()),
+                sim.substrate.entities.body_facing_current(plane.stable_id(), sim.session.binary_frame()).unwrap(),
                 expected_body,
-                "slot {slot}: Primary follows ExtendedAircraftMissions only"
+                "slot {slot}: dock direction precedes Primary production default"
             );
-            let expected_barrel = if production_key { 0x4000 } else { 0x0200 };
+            let expected_barrel = if docking_key {
+                0x2000
+            } else if production_key {
+                0x4000
+            } else {
+                0x0200
+            };
             assert_eq!(
                 plane
                     .barrel_facing
@@ -1273,7 +1300,7 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
                     .expect("an aircraft has a SecondaryFacing")
                     .current(sim.session.binary_frame()),
                 expected_barrel,
-                "slot {slot}: Secondary follows PoseDir.Production"
+                "slot {slot}: dock direction precedes Secondary production default"
             );
             let at = ground_pose::position_world_coord(&plane.position);
             assert_eq!(
@@ -1288,7 +1315,7 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
                 Some(airfield),
                 "+0x6CC"
             );
-            assert_eq!(plane.mission.current().known(), Some(MissionType::Guard));
+            assert_eq!(sim.substrate.entities.mission(plane.stable_id()).unwrap().current().known(), Some(MissionType::Guard));
             let pad = sim.substrate.entities.get(airfield).unwrap();
             assert_eq!(pad.seldom.radio_contacts.slot(slot), Some(built));
         }
@@ -1297,8 +1324,8 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
 
 /// GrandOpening 446EE2..446FAA: a `HoverPad=yes` building with
 /// `SeparateAircraft=no` constructs the first `[General] PadAircraft` at its
-/// dock, faces it with `PoseDir.Production`, queues Guard and answers
-/// HELLO/TETHER.
+/// dock, faces it with the building's `AircraftDockingDir` (or
+/// `PoseDir.Production` without one), queues Guard and answers HELLO/TETHER.
 #[test]
 fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
     let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
@@ -1310,7 +1337,7 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
          Landable=yes\nAirportBound=yes\nFighter=yes\nPrimary=TestGun\nDock=HAAIR\n\
          Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
          [HAAIR]\nOwner=Americans\nStrength=1000\nHoverPad=yes\nHelipad=yes\n\
-         NumberOfDocks=1\n\
+         NumberOfDocks=1\nAircraftDockingDir=32\n\
          [TestGun]\nDamage=10\nRange=6\nROF=60\nProjectile=TestShot\nWarhead=TestWH\n\
          [TestShot]\nROT=0\n[TestWH]\nVerses=100%\n",
     ))
@@ -1335,9 +1362,9 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         .expect("one PadAircraft");
     assert_eq!(sim.interner.resolve(plane.type_ref()), "ORCA");
     assert_eq!(
-        plane.body_facing_current(sim.session.binary_frame()),
-        0x4000,
-        "PoseDir.Production reaches PrimaryFacing"
+        sim.substrate.entities.body_facing_current(plane.stable_id(), sim.session.binary_frame()).unwrap(),
+        0x2000,
+        "AircraftDockingDir reaches PrimaryFacing before PoseDir.Production"
     );
     assert_eq!(
         plane
@@ -1345,10 +1372,10 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
             .as_ref()
             .expect("aircraft SecondaryFacing")
             .current(sim.session.binary_frame()),
-        0x4000,
-        "PoseDir.Production reaches SecondaryFacing"
+        0x2000,
+        "AircraftDockingDir reaches SecondaryFacing before PoseDir.Production"
     );
-    assert_eq!(plane.mission.current().known(), Some(MissionType::Guard));
+    assert_eq!(sim.substrate.entities.mission(plane.stable_id()).unwrap().current().known(), Some(MissionType::Guard));
     assert_eq!(
         sim.substrate
             .entities
@@ -1414,12 +1441,7 @@ fn npatch_manual_place_holds_an_unfinished_war_factory_product_with(npatch: bool
         Err(crate::sim::command::CommandRefusal::CannotPlace)
     );
     assert!(
-        sim.substrate
-            .entities
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo(),
+        sim.substrate.entities.in_limbo(held),
         "the finished vehicle stays held"
     );
 }

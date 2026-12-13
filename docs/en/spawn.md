@@ -50,6 +50,7 @@ it lacks the export.
 
 ```sh
 vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--lang <tag>] [--room <room-file> [--service-url <lobby>]]
+vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] (--start <spawn.ini> | --art-check)
 ```
 
 It reports the multiplayer `version` (`[Settings] ExpectedVersion`) and its parts
@@ -77,7 +78,8 @@ starts a launch in which every human [watches](#spectators) two or more AI, with
 `[Relay]`; a build without it refuses such a single-player launch. `"house_bots": true` says it
 seats [bot modules](#bot-seats), and `bots` lists the
 installation's Bots folder (`file` and `sha256` of each); a build without them lacks both fields
-and refuses `[HouseBots]`.
+and refuses `[HouseBots]`. `"start_probe": true` and `"art_check": true` say the build has the
+[start probe](#start-probe) and the [art check](#art-check); a build without them lacks the fields.
 The game folder comes from `VERA.INI` unless `--ra2-dir` names one, the mod from `VERA.INI`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
 one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
@@ -208,6 +210,67 @@ A `-SPAWN` launch whose `ExpectedRulesDigest` differs fails as before, with the 
 logs its `Rules parts:` when it starts. When a launcher's match is refused at the start, the
 game's box says what this game changes from the original game and that the launcher shows the
 details.
+
+### Start probe
+
+```sh
+vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] --start <spawn.ini>
+```
+
+A match start certifies more than `rules_digest`: its build, its rules as the match loads them
+and what its simulation took from picture and model files. The rules part adds the map's terrain
+files when the map names a tile the original game lacks, and whether Ares, Kratos, Phobos and
+NPatch play once the mode's and the map's keys are read; the asset part is the facts the
+[picture and model art](picture-model-art.md) table lists, which the rules digest and its parts
+leave out. Two games whose `rules_digest`s agree can still be refused at the start
+(`agreement_mismatch`). The start probe reports what the start would certify, so a launcher's
+room can compare exactly that before anyone launches.
+
+It reads the launch file and the map beside it as the launch reads them, with the same mode,
+seats, computer players, bots and `[Settings] Ares=`, but not its transport: neither `[Relay]` nor
+the `[OtherN]` addresses are read, so a lobby can render the file before it grants a relay. A
+multiplayer launch reads as a network one; `[Relay] Room` is refused. Then it loads the sources
+the launch's game would (`--mod` or `--no-mod` as the launch passes them), binds the match's Rules
+for that map as a match load binds them, and prints one JSON line:
+
+```json
+{"v":1,"version":"<package version>:<network build>","build":"<16 hex>","rules":"<16 hex>",
+ "asset_files":"<16 hex>","rules_parts":{...},"art_files":["expandmd97.mix"],"terrain_files":[],
+ "plays":{"ares":false,"kratos":false,"phobos":false,"npatch":false,"npatch_fixes":false}}
+```
+
+- `build`, `rules` and `asset_files` are the start parts of the same names, as a refused start's
+  `network_quality.outcome.start_hash` gives them ([lobby protocol](lobby-protocol.md)): two games
+  whose three agree start together, given the same launch. `version` is what `build` digests.
+  A network match logs the same three when it starts (`Match start parts: build=… rules=…
+  asset_files=…`), so a player's log can be read against a probe or another player's log.
+- `rules_parts`: the launched mode's [rules parts](#rules-parts), which say what differs when two
+  games' `rules` do.
+- `art_files`: the game-folder files (a loose file's name, else its archive's) whose pictures or
+  models give this match's simulation other facts than a retail install's, sorted; a selected
+  mod's own files are left out, its rules compare them. Empty for the original game. Two games
+  whose `asset_files` differ differ in these files.
+- `terrain_files`: the game-folder terrain files this match reads.
+- `plays`: whether each extension plays in this match.
+
+The binding is the match load's own except for one step: the load also binds the animations of
+the Tile##Anim rows its terrain construction resolves, which need the match's seed. Those draw only.
+In the browser, import the launch file and its map with `import_spawn_file`, then call
+`probe_start(spawn_name)`; it returns the same JSON text.
+
+### Art check
+
+```sh
+vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] --art-check
+```
+
+It names the game-folder art files that would change what a match start certifies, in any
+theater, without a launch file: the default Skirmish mode's Rules under the rules a network match
+plays, bound in each theater on a map that adds nothing. It prints
+`{"v":1,"art_files":[{"file":"expandmd97.mix","theaters":["TEMPERATE","SNOW"]}]}`, each file with
+the theaters whose matches it changes; an empty list for a folder whose art keeps the original
+game's facts. A map's own Rules can read more art, which a room's start probe names. In the
+browser, `probe_art()` returns the same JSON text.
 
 ## Shared starts
 

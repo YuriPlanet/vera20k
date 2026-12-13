@@ -12,10 +12,11 @@ pub const COMBO_DROPDOWN_ROW_H: i32 = 23;
 pub const COMBO_ARROW_RESERVE_W: i32 = 20;
 
 /// The painted face of a combo whose control rect is `rect`: the control's
-/// width, [`COMBO_FACE_H`] tall.
+/// width, up to [`COMBO_FACE_H`] tall. Short owner-drawn rows must not extend
+/// into the next row.
 pub fn combo_face_rect(rect: RectPx, scale: ShellScale) -> RectPx {
     scale.derive_rect(rect, |rect| {
-        RectPx::new(rect.x, rect.y, rect.w, COMBO_FACE_H)
+        RectPx::new(rect.x, rect.y, rect.w, rect.h.clamp(0, COMBO_FACE_H))
     })
 }
 

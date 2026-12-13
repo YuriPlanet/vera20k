@@ -138,9 +138,9 @@ fn remote_campaign_services_wait_for_ordinary_discovery_and_retain_it_on_load() 
         "the timed trigger creates all retail providers"
     );
     for &id in &ids {
-        let building = sim.substrate.entities.get(id).unwrap();
+        let (building, status) = sim.substrate.entities.get_with_status(id).unwrap();
         assert_eq!(building.owner(), remote);
-        assert!(building.lifecycle.cell_marked() && !building.lifecycle.in_limbo());
+        assert!(status.cell_marked() && !status.in_limbo());
         assert!(!building.seldom.discovery.discovered_by_current_house());
     }
     // House508CC7,508ECD,508FAB reject +41B=false only for controlled
@@ -426,7 +426,7 @@ fn a_left_grand_opening_skips_a_building_in_limbo() {
         })
         .1
     };
-    assert!(sim.entities().get(id).unwrap().in_limbo());
+    assert!(sim.entities().in_limbo(id));
     assert!(
         apply_left(&mut sim).is_empty(),
         "a building in Limbo opens no more"
@@ -499,9 +499,9 @@ fn building_destroyed_by_its_unlimbo_discovery_stays_out_of_display_and_logic() 
         &rules,
         &mut FrameEffects::default(),
     );
-    let building = sim.entities().get(id).unwrap();
+    let (building, status) = sim.entities().get_with_status(id).unwrap();
     assert!(building.seldom.discovery.discovered_by_current_house());
-    assert!(!building.is_object_alive(), "event 4 destroyed it");
+    assert!(!status.is_object_alive(), "event 4 destroyed it");
     assert!(!sim.live_object_order_snapshot().contains(&id));
     assert_eq!(sim.substrate.display.layer_of(id), None);
 }

@@ -417,8 +417,8 @@ fn two_competing_factories_save_reload_continuation_for_last_credits() {
                 52,
                 "{second_type} must reach progress 52 before save"
             );
-            assert!(sim.entities().get(first_entity).unwrap().lifecycle.in_limbo());
-            assert!(sim.entities().get(second_entity).unwrap().lifecycle.in_limbo());
+            assert!(sim.entities().in_limbo(first_entity));
+            assert!(sim.entities().in_limbo(second_entity));
 
             // Narrow the house wallet to the exact remaining cost of ONE final
             // paid step (10 credits), right before both factories advance.
@@ -481,26 +481,23 @@ fn two_competing_factories_save_reload_continuation_for_last_credits() {
             for _ in 0..80 {
                 step_one_frame(&mut live_continue, &rules, owner);
                 step_one_frame(&mut reloaded, &rules, owner);
-                if !reloaded
-                    .entities()
-                    .get(first_entity)
-                    .unwrap()
-                    .lifecycle
-                    .in_limbo()
-                {
+                if !reloaded.entities().in_limbo(first_entity) {
                     break;
                 }
             }
 
             // 1. Verify which unit appeared on the map and which stayed in limbo.
-            let winner_reloaded = reloaded.entities().get(first_entity).unwrap();
-            let loser_reloaded = reloaded.entities().get(second_entity).unwrap();
+            let (winner_reloaded, winner_reloaded_status) = reloaded
+                .entities()
+                .get_with_status(first_entity)
+                .unwrap();
+            let loser_reloaded_status = reloaded.entities().status(second_entity).unwrap();
             assert!(
-                !winner_reloaded.lifecycle.in_limbo() && winner_reloaded.lifecycle.object_alive(),
+                !winner_reloaded_status.in_limbo() && winner_reloaded_status.is_object_alive(),
                 "order ({first_type} before {second_type}): winning unit {first_type} must appear on map after reload"
             );
             assert!(
-                loser_reloaded.lifecycle.in_limbo(),
+                loser_reloaded_status.in_limbo(),
                 "order ({first_type} before {second_type}): competing unit {second_type} must stay in limbo"
             );
 
@@ -555,10 +552,13 @@ fn two_competing_factories_save_reload_continuation_for_last_credits() {
             let live_econ = live_continue.houses()[&owner].economy();
             assert_eq!(reloaded_econ.credits(), live_econ.credits());
             assert_eq!(reloaded_econ.spent_credits(), live_econ.spent_credits());
-            let winner_live = live_continue.entities().get(first_entity).unwrap();
+            let (winner_live, winner_live_status) = live_continue
+                .entities()
+                .get_with_status(first_entity)
+                .unwrap();
             assert_eq!(
-                winner_reloaded.lifecycle.in_limbo(),
-                winner_live.lifecycle.in_limbo()
+                winner_reloaded_status.in_limbo(),
+                winner_live_status.in_limbo()
             );
             assert_eq!(
                 (winner_reloaded.position.rx(), winner_reloaded.position.ry()),

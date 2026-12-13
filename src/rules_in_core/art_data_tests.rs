@@ -5,6 +5,22 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::IniSection;
 
 #[test]
+fn zshape_point_move_on_buildup_reads_building_art() {
+    // Phobos `ZShapePointMove.OnBuildup=` is BuildingType ART, default false.
+    let ini = IniFile::from_str(
+        "[PLAIN]\nZShapePointMove=30,15\n\
+         [ON]\nZShapePointMove=30,15\nZShapePointMove.OnBuildup=yes\n\
+         [OFF]\nZShapePointMove.OnBuildup=no\n",
+    );
+    let art = ArtRegistry::from_ini(&ini);
+    let plain = art.get("PLAIN").unwrap();
+    assert_eq!(plain.z_shape_point_move, (30, 15));
+    assert!(!plain.z_shape_point_move_on_buildup);
+    assert!(art.get("ON").unwrap().z_shape_point_move_on_buildup);
+    assert!(!art.get("OFF").unwrap().z_shape_point_move_on_buildup);
+}
+
+#[test]
 fn turret_offset_reads_a_partial_three_axis_coordinate() {
     // Phobos `TechnoTypeExt::TurretOffset` is `Valueable<PartialVector3D<int>>`;
     // stock ART's scalar X must still map to the first axis.

@@ -9,22 +9,23 @@ pub(crate) mod native_route {
     /// Answers whether it has opened.
     pub(crate) fn assert_frame(
         entity: &crate::sim::game_entity::GameEntity,
+        mission: crate::sim::mission::state::MissionCom,
         stage_value: i32,
         frame: &Value,
         context: &str,
     ) -> bool {
         assert_eq!(
-            i64::from(entity.mission.current().raw()),
+            i64::from(mission.current().raw()),
             frame["mission"].as_i64().unwrap(),
             "{context}: mission"
         );
         assert_eq!(
-            i64::from(entity.mission.queued().raw()),
+            i64::from(mission.queued().raw()),
             frame["queue"].as_i64().unwrap(),
             "{context}: queue"
         );
         assert_eq!(
-            u64::from(entity.mission.handler_state()),
+            u64::from(mission.handler_state()),
             frame["status"].as_u64().unwrap(),
             "{context}: status"
         );
@@ -59,8 +60,8 @@ pub(crate) mod native_route {
 
 #[cfg(all(test, tests_sim_a_b))]
 mod tests {
-    use crate::sim::building_construction::*;
     use crate::map::entities::EntityCategory;
+    use crate::sim::building_construction::*;
     use crate::sim::combat::Health;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::game_options::GameOptions;
@@ -86,7 +87,7 @@ mod tests {
     /// Only the constructor clock and Building control receiver are exercised
     /// here. Type controls and subsequent expected fields come from the saved
     /// original rows, independently of this minimal actor's unrelated fields.
-    fn actor(origin: i32) -> GameEntity {
+    fn actor(origin: i32) -> (GameEntity, crate::sim::entity_store::HotRow) {
         GameEntity::new_at_frame_for_test(
             1,
             0,
@@ -119,8 +120,9 @@ mod tests {
             let frames = row["frames"].as_array().unwrap();
             let origin = frames[0]["timer"][0].as_i64().unwrap() as i32;
             let mission = input["mission"].as_str().unwrap_or("construction");
-            let archive_less_sale =
-                mission == "selling" && input["undeploys"] == true && input["archive"] != true;
+            let archive_less_sale_length =
+                (mission == "selling" && input["undeploys"] == true && input["archive"] != true)
+                    .then_some(23);
             let mut body = BuildingBody::default();
             body.bind_control(control(input));
             let mut stage = StageClass::constructed(origin);
@@ -131,7 +133,7 @@ mod tests {
                 // Only Construction and Selling gate the completion; the Guard
                 // row's fixture building answers vt+0x3FC false, which opens
                 // the same gate.
-                if body.update(&mut stage, now, archive_less_sale, true, &options) {
+                if body.update(&mut stage, now, archive_less_sale_length, true, &options) {
                     done = true;
                 }
                 let context = format!("{name} frame {}", frame["frame"]);
@@ -167,6 +169,40 @@ mod tests {
         assert_eq!(compared, 12);
     }
 
+    /// An archive-less sale uses its Phobos `SellBuildupLength` as the exact
+    /// stage that becomes ready; `None` keeps the ordinary end-of-sequence
+    /// stage. The native compare is `0x4511D6` (`cmp [esi+F8], 0x17`), so the
+    /// configured value is an equality, not a lower bound.
+    #[test]
+    fn archive_less_sale_completion_uses_the_configured_length() {
+        let completion = |length: Option<i32>| {
+            let mut body = BuildingBody::default();
+            body.bind_control([0, 30, 1]);
+            let mut stage = StageClass::constructed(0);
+            body.begin(BuildingBodyMode::Construction, &mut stage, 0, false);
+            let mut completed = None;
+            for frame in 1..=30 {
+                if body.update(&mut stage, frame, length, true, &options(0)) && completed.is_none()
+                {
+                    completed = Some(frame);
+                }
+            }
+            completed
+        };
+
+        assert_eq!(completion(Some(10)), Some(10));
+        assert_eq!(
+            completion(Some(23)),
+            Some(23),
+            "23 is the stock Phobos default"
+        );
+        assert_eq!(
+            completion(None),
+            Some(29),
+            "an ordinary sale keeps the end-of-sequence completion"
+        );
+    }
+
     fn int(frame: &Value, key: &str) -> i64 {
         frame[key].as_i64().unwrap()
     }
@@ -179,15 +215,20 @@ mod tests {
 
     /// Replays one route row's Sell visits from the order at frame 0;
     /// `tethered` is the building's `+0x418` at each frame's stage-1 visit.
-    fn replay_sell_visits(row: &Value, archive_less_sale: bool, tethered: impl Fn(i32) -> bool) {
+    fn replay_sell_visits(
+        row: &Value,
+        archive_less_sale_length: Option<i32>,
+        tethered: impl Fn(i32) -> bool,
+    ) {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
-        let mut actor = actor(0);
+        let (mut actor, hot) = actor(0);
+        let mission = hot.mission();
         let mut stage = crate::sim::stage::StageClass::constructed(0);
         // The recorded sale begins on the live idle control, without a
         // Begin_Mode(0) restart until the actual stage-one tail.
         actor.bind_building_construction_control(control(input));
-        actor.begin_building_body(&mut stage, BuildingBodyMode::Idle, 0);
+        actor.begin_building_body(&mut stage, mission, BuildingBodyMode::Idle, 0);
         actor.install_building_down(BuildingDown::commenced(0, false));
         let mut status = 0;
         let mut completed = false;
@@ -199,7 +240,14 @@ mod tests {
             let step = if now == 0 {
                 None
             } else {
-                actor.advance_building_body(&mut stage, now, archive_less_sale, false, &options(0));
+                actor.advance_building_body(
+                    &mut stage,
+                    mission,
+                    now,
+                    archive_less_sale_length,
+                    false,
+                    &options(0),
+                );
                 Some(actor.advance_building_down(&mut status))
             };
             let calls = frame["calls"].as_array().unwrap();
@@ -214,7 +262,7 @@ mod tests {
                 "{context}: stage 1"
             );
             if step == Some(PackUpFrame::StageOne) && !tethered(now) {
-                actor.begin_building_pack_up_stage_two(&mut stage, &mut status, now);
+                actor.begin_building_pack_up_stage_two(&mut stage, mission, &mut status, now);
             }
             assert_eq!(
                 step == Some(PackUpFrame::Complete),
@@ -263,7 +311,7 @@ mod tests {
             if input["route"] != "sale" {
                 continue;
             }
-            replay_sell_visits(row, input["archive"] != true, |_| false);
+            replay_sell_visits(row, (input["archive"] != true).then_some(23), |_| false);
             compared += 1;
         }
         assert_eq!(compared, 8);
@@ -288,7 +336,7 @@ mod tests {
                 continue;
             }
             let tether_until = input["tether_until"].as_i64();
-            replay_sell_visits(row, false, |now| {
+            replay_sell_visits(row, None, |now| {
                 tether_until.is_some_and(|until| i64::from(now) < until)
             });
             compared += 1;

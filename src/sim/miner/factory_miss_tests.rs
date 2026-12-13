@@ -113,9 +113,8 @@ impl Scene {
             self.sim
                 .substrate
                 .entities
-                .get(miner)
+                .mission(miner)
                 .unwrap()
-                .mission
                 .current()
                 .known(),
             Some(MissionType::Harvest)

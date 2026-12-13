@@ -88,9 +88,13 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
     let mut restored = None;
     for _ in 0..160 {
         let frame = sim.session.binary_frame();
-        let before = sim.entities().get(plane).unwrap();
-        let before_xyz = ground_pose::object_location(before, sim.map.resolved_terrain.as_ref());
-        let before_facing = before.body_facing.current(frame);
+        let (before, before_status) = sim.entities().get_with_status(plane).unwrap();
+        let before_xyz = ground_pose::object_location(
+            before,
+            before_status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        );
+        let before_facing = sim.entities().body_facing_current(plane, frame).unwrap();
         let before_fly = before.locomotor.as_ref().unwrap().fly_runtime().unwrap();
         let before_paid = crate::sim::movement::air_movement::current_fly_speed(
             type_speed,
@@ -113,11 +117,19 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
             let restored: &mut Simulation = restored;
             let grid = path_grid_snapshot(&restored.map.path_grid);
             restored.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
-            let continued = sim.entities().get(plane).unwrap();
-            let loaded = restored.entities().get(plane).unwrap();
+            let (continued, continued_status) = sim.entities().get_with_status(plane).unwrap();
+            let (loaded, loaded_status) = restored.entities().get_with_status(plane).unwrap();
             assert_eq!(
-                ground_pose::object_location(loaded, restored.map.resolved_terrain.as_ref()),
-                ground_pose::object_location(continued, sim.map.resolved_terrain.as_ref())
+                ground_pose::object_location(
+                    loaded,
+                    loaded_status.on_bridge(),
+                    restored.map.resolved_terrain.as_ref()
+                ),
+                ground_pose::object_location(
+                    continued,
+                    continued_status.on_bridge(),
+                    sim.map.resolved_terrain.as_ref()
+                )
             );
             assert_eq!(
                 loaded.locomotor.as_ref().unwrap().fly_runtime(),
@@ -125,7 +137,10 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
             );
         }
         commands = take_due_commands(&sim.session, &mut sim.pending_commands);
-        let plane = sim.entities().get(plane).expect("moving Harrier survives");
+        let (plane, plane_status) = sim
+            .entities()
+            .get_with_status(plane)
+            .expect("moving Harrier survives");
         if before_paid > 0 {
             // Motion pays the retained pre-tick current before the late ramp.
             // Use the independently recorded native budget with the live
@@ -135,7 +150,11 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
                 before_facing,
                 native_paid[physical_step],
             );
-            let actual = ground_pose::object_location(plane, sim.map.resolved_terrain.as_ref());
+            let actual = ground_pose::object_location(
+                plane,
+                plane_status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            );
             assert_eq!(
                 [actual.x, actual.y],
                 expected,
@@ -174,10 +193,21 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
             );
             loaded.map.resolved_terrain = sim.map.resolved_terrain.clone();
             loaded.restore_after_snapshot_load().unwrap();
-            let loaded_plane = loaded.entities().get(plane.stable_id()).unwrap();
+            let (loaded_plane, loaded_plane_status) = loaded
+                .entities()
+                .get_with_status(plane.stable_id())
+                .unwrap();
             assert_eq!(
-                ground_pose::object_location(loaded_plane, loaded.map.resolved_terrain.as_ref()),
-                ground_pose::object_location(plane, sim.map.resolved_terrain.as_ref())
+                ground_pose::object_location(
+                    loaded_plane,
+                    loaded_plane_status.on_bridge(),
+                    loaded.map.resolved_terrain.as_ref()
+                ),
+                ground_pose::object_location(
+                    plane,
+                    plane_status.on_bridge(),
+                    sim.map.resolved_terrain.as_ref()
+                )
             );
             assert_eq!(
                 loaded
@@ -310,9 +340,30 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let [x, y] = ints(&input["cell"], [60, 64]);
     assert_eq!(sim.substrate.allocate_stable_id(), AIRCRAFT);
     insert_entity(&mut sim, AIRCRAFT, EntityCategory::Aircraft);
-    let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
+    let facing = int(input, "facing", 0x4000) as u16;
+    let rot = int(input, "rot", 3) as i32;
+    *sim.substrate
+        .entities
+        .body_facing_mut_for_test(AIRCRAFT)
+        .unwrap() = FacingClass::new(facing, rot);
+    if input["target"].is_array() {
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(AIRCRAFT)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(TARGET)));
+    }
+    let (entity, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(AIRCRAFT)
+        .unwrap();
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    hot.status_mut()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     entity.position.set_rx_for_test(x as u16);
     entity.position.set_ry_for_test(y as u16);
     entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -320,12 +371,10 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     entity
         .position
         .set_exact_z_leptons_for_test(Some(int(input, "z", 1500) as i32));
-    entity.health.set_for_test(int(input, "health", 150) as i32);
-    let facing = int(input, "facing", 0x4000) as u16;
-    let rot = int(input, "rot", 3) as i32;
-    entity.body_facing = FacingClass::new(facing, rot);
+    hot.health_mut()
+        .set_for_test(int(input, "health", 150) as i32);
     entity.barrel_facing = Some(FacingClass::new(facing, rot));
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(int(input, "mission", 2) as i32),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(int(input, "queued", -1) as i32),
@@ -338,11 +387,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let mut ammo = TechnoAmmo::new(1);
     ammo.set_current_for_test(int(input, "ammo", 1) as i32);
     entity.install_ammo_for_test(Some(ammo));
-    if input["target"].is_array() {
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(TARGET)));
-    }
     entity
         .navigation
         .set_nav_com_for_test(match &input["nav_com"] {
@@ -355,7 +399,8 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     if flag(input, "loaner", false) {
         entity.seldom.mission_only.mark();
     }
-    entity.set_in_playfield(flag(input, "in_playfield", true));
+    hot.status_mut()
+        .set_in_playfield_for_test(flag(input, "in_playfield", true));
     entity
         .mission_leaf
         .set_aircraft_action_latch(flag(input, "locked", false));
@@ -405,7 +450,7 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let owner = sim.substrate.entities.get(AIRCRAFT).unwrap().owner();
     if input["target"].is_array() {
         let [tx, ty, tz] = ints(&input["target"], [0; 3]);
-        let mut target = GameEntity::new_at_frame_zero_for_test(
+        let (mut target, target_hot) = GameEntity::new_at_frame_zero_for_test(
             TARGET,
             (tx / 256) as u16,
             (ty / 256) as u16,
@@ -419,7 +464,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             5,
             true,
         );
-        target.lifecycle.set_object_alive_for_test(true);
         target
             .position
             .set_sub_x_for_test(SimFixed::from_num(tx % 256));
@@ -427,13 +471,21 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             .position
             .set_sub_y_for_test(SimFixed::from_num(ty % 256));
         target.position.set_exact_z_leptons_for_test(Some(tz));
-        sim.substrate.entities.insert(target);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(target, target_hot);
+        sim.substrate
+            .entities
+            .status_mut_for_test(TARGET)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
     }
     let dock = &input["dock"];
     if dock.is_object() {
         let [bx, by] = ints(&dock["origin"], [0, 0]);
         let [width, height] = ints(&dock["foundation"], [3, 2]);
-        let mut building = GameEntity::new_at_frame_zero_for_test(
+        let (mut building, building_hot) = GameEntity::new_at_frame_zero_for_test(
             DOCK,
             bx as u16,
             by as u16,
@@ -447,7 +499,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             5,
             true,
         );
-        building.lifecycle.set_object_alive_for_test(true);
         building
             .seldom
             .type_facts
@@ -470,7 +521,15 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
                 .radio_contacts
                 .insert(DOCK);
         }
-        sim.substrate.entities.insert(building);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(building, building_hot);
+        sim.substrate
+            .entities
+            .status_mut_for_test(DOCK)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
         sim.add_entity_occupancy(DOCK);
     }
     (sim, rules)
@@ -515,7 +574,7 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         .enumerate()
     {
         let [x, y, z] = ints(&techno["xyz"], [0; 3]);
-        let mut unit = GameEntity::new_at_frame_zero_for_test(
+        let (mut unit, unit_hot) = GameEntity::new_at_frame_zero_for_test(
             10 + n as u64,
             (x / 256) as u16,
             (y / 256) as u16,
@@ -533,15 +592,27 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             5,
             true,
         );
-        unit.lifecycle.set_object_alive_for_test(true);
-        unit.lifecycle
-            .set_in_limbo_for_test(flag(techno, "limbo", false));
         unit.position
             .set_sub_x_for_test(SimFixed::from_num(x % 256));
         unit.position
             .set_sub_y_for_test(SimFixed::from_num(y % 256));
         unit.position.set_exact_z_leptons_for_test(Some(z));
-        sim.substrate.entities.insert(unit);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(unit, unit_hot);
+        {
+            let status = sim
+                .substrate
+                .entities
+                .status_mut_for_test(10 + n as u64)
+                .unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(flag(techno, "limbo", false));
+        }
     }
     let mut list = Vec::new();
     for (n, building) in input["buildings"]
@@ -554,7 +625,7 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         let [bx, by] = ints(&building["origin"], [0, 0]);
         let [width, height] = ints(&building["foundation"], [2, 2]);
         let kind = BUILDING_TYPES[int(building, "type", 0) as usize];
-        let mut structure = GameEntity::new_at_frame_zero_for_test(
+        let (mut structure, structure_hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             bx as u16,
             by as u16,
@@ -572,19 +643,26 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             5,
             true,
         );
-        structure.lifecycle.set_object_alive_for_test(true);
         structure
             .seldom
             .type_facts
             .set_foundation_for_test(format!("{width}x{height}").into());
         structure.position.set_exact_z_leptons_for_test(Some(0));
-        sim.substrate.entities.insert(structure);
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(structure, structure_hot);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
         if flag(building, "limbo", false) {
             sim.substrate
                 .entities
-                .get_mut(id)
+                .status_mut_for_test(id)
                 .unwrap()
-                .lifecycle
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(true);
         } else {
             sim.add_entity_occupancy(id);
@@ -608,14 +686,20 @@ fn frame_mismatch(
     expected: &serde_json::Value,
     idle_calls: u32,
 ) -> Option<String> {
-    let entity = sim.substrate.entities.get(AIRCRAFT)?;
+    let (entity, hot) = sim.substrate.entities.get_with_hot(AIRCRAFT)?;
+    let status = hot.status();
+    let body_facing = hot.body_facing();
     let fly = entity.locomotor.as_ref()?.fly_runtime()?;
-    let xyz = ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
+    let xyz = ground_pose::object_location(
+        entity,
+        status.on_bridge(),
+        sim.map.resolved_terrain.as_ref(),
+    );
     let secondary = entity.barrel_facing.as_ref()?;
     let destination = fly.destination();
     let actual = serde_json::json!({
         "xyz": [xyz.x, xyz.y, xyz.z],
-        "primary": [entity.body_facing.current(frame), entity.body_facing.destination()],
+        "primary": [body_facing.current(frame), body_facing.destination()],
         "secondary": [secondary.current(frame), secondary.destination()],
         "flight_level": fly.target_height(),
         "destination": [destination.x, destination.y, destination.z],
@@ -626,9 +710,9 @@ fn frame_mismatch(
             u8::from(fly.landing_effect_latched()),
         ],
         "cruise": u8::from(fly.cruise_mode()),
-        "mission": [entity.mission.current().raw(), entity.mission.queued().raw()],
+        "mission": [hot.mission().current().raw(), hot.mission().queued().raw()],
         "locked": entity.mission_leaf.as_aircraft()?.action_latch(),
-        "in_playfield": u8::from(entity.in_playfield()),
+        "in_playfield": u8::from(status.in_playfield()),
     });
     for (key, value) in actual.as_object()? {
         if &expected[key] != value {
@@ -798,8 +882,12 @@ fn fly_map_edge_gate_matches_native_rows() {
         let native = calls.iter().any(|call| call == "to_local");
         let mut sim = Simulation::with_seed(0);
         insert_entity(&mut sim, AIRCRAFT, EntityCategory::Aircraft);
-        let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
-        entity.mission.apply_test_fixture(MissionTestFixture {
+        let (entity, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(AIRCRAFT)
+            .unwrap();
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(int(input, "mission", 5) as i32),
             suspended: MissionId::NONE,
             queued: MissionId::from_raw(int(input, "queued_mission", -1) as i32),
@@ -812,12 +900,15 @@ fn fly_map_edge_gate_matches_native_rows() {
         if flag(input, "mission_only", true) {
             entity.seldom.mission_only.mark();
         }
-        entity.set_in_playfield(flag(input, "in_playfield", true));
+        hot.status_mut()
+            .set_in_playfield_for_test(flag(input, "in_playfield", true));
         if flag(input, "target", false) {
-            entity
-                .attack_target
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(AIRCRAFT)
+                .unwrap()
                 .set_for_test(Some(TargetKind::Entity(TARGET)));
-            let mut target = GameEntity::new_at_frame_zero_for_test(
+            let target = GameEntity::new_at_frame_zero_for_test(
                 TARGET,
                 64,
                 64,
@@ -831,8 +922,13 @@ fn fly_map_edge_gate_matches_native_rows() {
                 5,
                 true,
             );
-            target.lifecycle.set_object_alive_for_test(true);
-            sim.substrate.entities.insert(target);
+            sim.substrate.entities.insert_pair(target);
+            sim.substrate
+                .entities
+                .status_mut_for_test(TARGET)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(true);
         }
         assert_eq!(
             aircraft_may_leave_map(
@@ -958,11 +1054,16 @@ fn fly_death_stun_matches_native_rows() {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
         let (mut sim, rules) = stop_fixture(input);
-        let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
-        entity.health.set_for_test(0);
+        sim.substrate
+            .entities
+            .health_mut_for_test(AIRCRAFT)
+            .unwrap()
+            .set_for_test(0);
         if let Some(n) = input["target"].as_u64() {
-            entity
-                .attack_target
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(AIRCRAFT)
+                .unwrap()
                 .set_for_test(Some(TargetKind::Entity(10 + n)));
         }
         clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
@@ -1030,11 +1131,7 @@ fn a_harrier_powered_off_while_moving_spins_until_power_returns() {
     };
     let facing = |sim: &Simulation| {
         let frame = sim.session.binary_frame();
-        sim.entities()
-            .get(plane)
-            .unwrap()
-            .body_facing
-            .current(frame)
+        sim.entities().body_facing_current(plane, frame).unwrap()
     };
     let step = |sim: &mut Simulation| {
         let grid = path_grid_snapshot(&sim.map.path_grid);
@@ -1230,7 +1327,7 @@ fn no_landing_suppresses_the_landing_trigger_for_extended_aircraft() {
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 1, ry: 1 }));
-        let location = ground_pose::object_location(&entity, None);
+        let location = ground_pose::object_location(&entity, false, None);
         entity
             .locomotor
             .as_mut()
@@ -1238,11 +1335,13 @@ fn no_landing_suppresses_the_landing_trigger_for_extended_aircraft() {
             .fly_runtime_mut_for_test()
             .unwrap()
             .set_destination_for_test(location, false);
-        entity
-            .mission
-            .set_current_for_test(MissionId::from_known(mission), 1);
         assert!(entity.locomotor.as_ref().unwrap().fly_runtime().is_some());
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(mission), 1);
         let trigger = fly_landing_trigger(
             &sim.substrate.entities,
             &sim.interner,

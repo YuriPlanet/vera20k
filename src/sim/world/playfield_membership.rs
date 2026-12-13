@@ -65,11 +65,11 @@ pub(super) fn promote_balloon_playfield_membership_before_process(
     stable_id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
-    let Some(entity) = entities.get(stable_id) else {
+    let Some((entity, status)) = entities.get_with_status(stable_id) else {
         return;
     };
     if !entity.category().is_foot()
-        || entity.in_playfield()
+        || status.in_playfield()
         || interner
             .object_type(entity.type_ref(), rules)
             .is_none_or(|object| !object.balloon_hover)
@@ -86,9 +86,9 @@ pub(super) fn promote_balloon_playfield_membership_before_process(
         crate::sim::movement::ground_pose::position_world_coord(&entity.position),
     );
     if crate::sim::cell_rect::retained_cell_is_in_playfield(cell, Some(bounds), &cells)
-        && let Some(entity) = entities.get_mut(stable_id)
+        && let Some(status) = entities.status_mut(stable_id)
     {
-        entity.in_playfield.enter();
+        status.in_playfield_mut().enter();
     }
 }
 
@@ -130,8 +130,8 @@ pub(super) fn establish_entity_playfield_membership_on_unlimbo(
     ) else {
         return;
     };
-    if let Some(entity) = entities.get_mut(stable_id) {
-        entity.in_playfield.store(member);
+    if let Some(status) = entities.status_mut(stable_id) {
+        status.in_playfield_mut().store(member);
     }
 }
 
@@ -145,16 +145,16 @@ pub(crate) fn promote_entity_playfield_membership_after_move(
     stable_id: u64,
 ) {
     if entities
-        .get(stable_id)
-        .is_none_or(|entity| entity.in_playfield())
+        .status(stable_id)
+        .is_none_or(crate::sim::entity_store::HotStatus::in_playfield)
     {
         return;
     }
     if entity_playfield_membership_mode_one(playfield_bounds, &*entities, stable_id, terrain)
         == Some(true)
-        && let Some(entity) = entities.get_mut(stable_id)
+        && let Some(status) = entities.status_mut(stable_id)
     {
-        entity.in_playfield.enter();
+        status.in_playfield_mut().enter();
     }
 }
 

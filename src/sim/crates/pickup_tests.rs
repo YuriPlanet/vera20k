@@ -50,7 +50,7 @@ fn place_actor(
 ) -> u64 {
     let type_id = sim.interner.intern(type_name);
     let id = sim.substrate.allocate_stable_id();
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
         id,
         cell.0,
         cell.1,
@@ -66,7 +66,7 @@ fn place_actor(
     );
     entity.position.set_sub_x_for_test(SimFixed::from_num(128));
     entity.position.set_sub_y_for_test(SimFixed::from_num(128));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, entity_hot));
     sim.try_reveal_entity_with_context(
         id,
         RevealRequest {
@@ -891,16 +891,16 @@ fn unit_crate_places_a_goodie_vehicle_and_returns_false() {
     ));
 
     assert_eq!(tanks(&sim), 2);
-    let free = sim
+    let (free, free_status) = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| {
+        .values_with_status()
+        .find(|(entity, _)| {
             entity.stable_id() != actor && sim.interner.resolve(entity.type_ref()) == "TNK"
         })
         .expect("the free tank");
     assert_eq!((free.position.rx(), free.position.ry()), (21, 22));
-    assert!(free.lifecycle.cell_marked() && !free.lifecycle.in_limbo());
+    assert!(free_status.cell_marked() && !free_status.in_limbo());
     assert_eq!(free.owner(), owner);
     assert_eq!(overlay_at(&sim, (21, 22)), None);
     assert_eq!(
@@ -936,11 +936,11 @@ fn unit_crate_under_its_picker_lands_the_goodie_on_the_first_ring_at_any_level()
         &mut crate::sim::world::FrameEffects::default()
     ));
 
-    let free = sim
+    let (free, free_status) = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| {
+        .values_with_status()
+        .find(|(entity, _)| {
             entity.stable_id() != actor && sim.interner.resolve(entity.type_ref()) == "TNK"
         })
         .expect("the goodie was placed");
@@ -950,7 +950,7 @@ fn unit_crate_under_its_picker_lands_the_goodie_on_the_first_ring_at_any_level()
         1,
         "the first ring, two levels up: {cell:?}"
     );
-    assert!(free.lifecycle.cell_marked() && !free.lifecycle.in_limbo());
+    assert!(free_status.cell_marked() && !free_status.in_limbo());
     assert_eq!(free.owner(), owner);
 }
 
@@ -1378,8 +1378,8 @@ fn heal_base_crate_restores_the_owners_buildings() {
                 if matches!(event, SimSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(rules).eq_ignore_ascii_case("HealCrate"))
                 {
                     self.health_at_sound.borrow_mut().push((
-                        sim.entities().get(self.actor).unwrap().health.current(),
-                        sim.entities().get(self.building).unwrap().health.current(),
+                        sim.entities().health(self.actor).unwrap().current(),
+                        sim.entities().health(self.building).unwrap().current(),
                     ));
                 }
             }
@@ -1402,16 +1402,14 @@ fn heal_base_crate_restores_the_owners_buildings() {
     for id in [own, theirs] {
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(400);
     }
     sim.substrate
         .entities
-        .get_mut(actor)
+        .health_mut_for_test(actor)
         .unwrap()
-        .health
         .set_for_test(180);
     let mut heard = Heard {
         actor,
@@ -1436,11 +1434,11 @@ fn heal_base_crate_restores_the_owners_buildings() {
         "native HealCrate playback precedes every healing receiver"
     );
     assert_eq!(
-        sim.substrate.entities.get(own).unwrap().health.current(),
+        sim.substrate.entities.health(own).unwrap().current(),
         1000
     );
     assert_eq!(
-        sim.substrate.entities.get(theirs).unwrap().health.current(),
+        sim.substrate.entities.health(theirs).unwrap().current(),
         400
     );
     // The fixed SOUNDMD identity reaches the existing event channel.
@@ -1471,8 +1469,8 @@ fn heal_base_no_scatter_off_scatters_a_full_health_receiver() {
         actor,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    let unit = sim.substrate.entities.get(actor).expect("actor");
-    assert_eq!(unit.health.current(), 300, "a full receiver stays full");
+    let (unit, unit_core) = sim.substrate.entities.get_with_core(actor).expect("actor");
+    assert_eq!(unit_core.health().current(), 300, "a full receiver stays full");
     assert!(
         unit.navigation.nav_com().is_some(),
         "zero HealBase damage scatters the full-health unit"
@@ -1491,8 +1489,8 @@ fn heal_base_no_scatter_off_scatters_a_full_health_receiver() {
         actor,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    let unit = sim.substrate.entities.get(actor).expect("actor");
-    assert_eq!(unit.health.current(), 300);
+    let (unit, unit_core) = sim.substrate.entities.get_with_core(actor).expect("actor");
+    assert_eq!(unit_core.health().current(), 300);
     assert!(
         unit.navigation.nav_com().is_none(),
         "the default negative damage does not scatter"
@@ -2037,7 +2035,7 @@ fn anim_briefs(
 }
 
 fn health_of(sim: &Simulation, id: u64) -> i32 {
-    sim.substrate.entities.get(id).unwrap().health.current()
+    sim.substrate.entities.health(id).unwrap().current()
 }
 
 /// `0x00481DE7..0x00481E99`: the "GAS" warhead lands on the crate cell and
@@ -2255,9 +2253,8 @@ fn explosion_crate_hurts_the_picker_then_blasts_five_scattered_cells() {
     let rules = residual_rules();
     sim.substrate
         .entities
-        .get_mut(actor)
+        .health_mut_for_test(actor)
         .unwrap()
-        .health
         .set_for_test(10000);
     let mut probe = sim.scenario_rng.clone();
     for _ in 0..5 {
@@ -2329,9 +2326,8 @@ fn napalm_crate_burns_at_the_midpoint_with_the_flame_warhead_without_rng() {
     for id in [bystander, picker] {
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(10000);
     }
     let rng = sim.scenario_rng.native_state_hex();

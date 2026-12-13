@@ -12,13 +12,15 @@ use super::{FrameEffects, PlacementEvidence, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::aircraft::reinforcement_spawn::phobos_reinforcement_spawn;
+use crate::sim::aircraft::reinforcement_spawn::{
+    phobos_reinforcement_spawn, reinforcement_target_cell,
+};
 use crate::sim::combat::TargetKind;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
-use crate::sim::world::fly_orders::aircraft_edge_cell;
+use crate::sim::world::edge_cell::find_aircraft_edge_cell;
 use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 
 #[derive(Default)]
@@ -44,7 +46,8 @@ impl Simulation {
             return result;
         };
         let house_id = boris.owner();
-        let Some(target_entity) = self.substrate.entities.get(target) else {
+        let Some((target_entity, target_status)) = self.substrate.entities.get_with_status(target)
+        else {
             return result;
         };
         //41D8C9 calls GetCoords (+48), not TargetCoords (+A4), and divides
@@ -57,8 +60,11 @@ impl Simulation {
         let target = if keep_object {
             TargetKind::Entity(target)
         } else {
-            let coord =
-                ground_pose::object_get_coords(target_entity, self.map.resolved_terrain.as_ref());
+            let coord = ground_pose::object_get_coords(
+                target_entity,
+                target_status.on_bridge(),
+                self.map.resolved_terrain.as_ref(),
+            );
             TargetKind::Cell(
                 crate::util::lepton::lepton_to_cell_packed(coord.x) as u16,
                 crate::util::lepton::lepton_to_cell_packed(coord.y) as u16,
@@ -68,11 +74,20 @@ impl Simulation {
             (house.authored_edge(), house.waypoint_edge())
         });
         let edge = super::edge_cell::Edge::authored_or_waypoint(authored, waypoint);
-        let Some(seed) = aircraft_edge_cell(
+        let edge_mode = rules.aircraft_edge_mode(type_id, false);
+        let target_cell = reinforcement_target_cell(
+            target,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &self.map,
+        );
+        let Some(seed) = find_aircraft_edge_cell(
             self.playfield_bounds(),
-            &mut self.scenario_rng,
             self.map.resolved_terrain.as_ref(),
             edge,
+            edge_mode,
+            target_cell,
+            &mut self.scenario_rng,
         ) else {
             return result;
         };
@@ -134,10 +149,18 @@ impl Simulation {
                 ),
             )
             .unwrap_or((0, 0));
-            crate::sim::mission::authority::queue_entity_mission_deferred(
-                self.substrate.entities.get_mut(plane).unwrap(),
-                MissionId::from_known(MissionType::Attack),
-            );
+            {
+                let (entity, mission) = self
+                    .substrate
+                    .entities
+                    .get_mut_with_mission(plane)
+                    .unwrap();
+                crate::sim::mission::authority::queue_entity_mission_deferred(
+                    entity,
+                    mission,
+                    MissionId::from_known(MissionType::Attack),
+                );
+            }
             self.assign_target_represented(plane, Some(target), rules, effects)
                 .expect("constructed aircraft target setter");
             let spawn = phobos_reinforcement_spawn(
@@ -183,14 +206,22 @@ impl Simulation {
                 self.set_object_height(plane, height, rules, effects);
             }
             if let Some(desired) = spawn.desired_facing
-                && let Some(entity) = self.substrate.entities.get_mut(plane)
+                && let Some(facing) = self.substrate.entities.body_facing_mut(plane)
             {
-                entity.body_facing.set(desired, self.session.binary_frame());
+                facing.set(desired, self.session.binary_frame());
             }
-            crate::sim::mission::authority::commence_entity_mission(
-                self.substrate.entities.get_mut(plane).unwrap(),
-                self.session.binary_frame(),
-            );
+            {
+                let (entity, mission) = self
+                    .substrate
+                    .entities
+                    .get_mut_with_mission(plane)
+                    .unwrap();
+                crate::sim::mission::authority::commence_entity_mission(
+                    entity,
+                    mission,
+                    self.session.binary_frame(),
+                );
+            }
             result.aircraft.push(plane);
             result.count += 1;
         }
@@ -203,7 +234,8 @@ impl Simulation {
 mod tests {
     use super::*;
     use crate::map::playfield::PlayfieldBounds;
-    use crate::sim::world::edge_cell::Edge;
+    use crate::rules::object_type::AircraftEdgeMode;
+    use crate::sim::world::edge_cell::{Edge, find_aircraft_edge_cell};
 
     fn world() -> Option<(RuleSet, Simulation, u64, u64)> {
         let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules()?;
@@ -226,8 +258,11 @@ mod tests {
             return;
         };
         let owner = sim.substrate.entities.get(boris).unwrap().owner();
+        let (target_entity, target_status) =
+            sim.substrate.entities.get_with_status(target).unwrap();
         let at = ground_pose::object_get_coords(
-            sim.substrate.entities.get(target).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         let sortie = sim.create_airstrike_aircraft(
@@ -244,22 +279,22 @@ mod tests {
         let first = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
         let position = (first.position.rx(), first.position.ry());
         for id in sortie.aircraft {
-            let plane = sim.substrate.entities.get(id).unwrap();
+            let (plane, plane_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
             assert_eq!(plane.owner(), owner);
             assert_eq!(plane.airstrike_link(), Some(boris));
             assert!(plane.seldom.spawn_owner_id.owner().is_none());
             assert!(plane.is_mission_only());
             assert_eq!(
-                plane.attack_target.target(),
+                sim.substrate.entities.attack_target_of(id),
                 Some(TargetKind::Cell((at.x / 256) as u16, (at.y / 256) as u16))
             );
             // TechnoUnlimbo6F6E2A calls AircraftEnterIdle4176F0. Its
             // airborne loaner arm (417802..417A33), with ammo and no Team,
             // replaces the previously queued Attack with Hunt. Target stays
             // the designated Cell; CreateAir65EA5C's final Commence retains it.
-            assert_eq!(plane.mission.current().known(), Some(MissionType::Hunt));
+            assert_eq!(plane_hot.mission().current().known(), Some(MissionType::Hunt));
             assert_eq!((plane.position.rx(), plane.position.ry()), position);
-            assert!(!plane.lifecycle.in_limbo());
+            assert!(!plane_hot.status().in_limbo());
         }
     }
 
@@ -285,9 +320,9 @@ mod tests {
             &mut FrameEffects::default(),
         );
         assert_eq!(sortie.count, 1);
-        let plane = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
+        let plane_id = sortie.aircraft[0];
         assert_eq!(
-            plane.attack_target.target(),
+            sim.substrate.entities.attack_target(plane_id).unwrap().target(),
             Some(TargetKind::Entity(target)),
             "Phobos keeps a non-building target as the object"
         );
@@ -301,8 +336,11 @@ mod tests {
         let target = sim
             .spawn_object_limbo_at_height("MTNK", "Americans", 41, 40, 0, 0, &rules)
             .unwrap();
+        let (target_entity, target_status) =
+            sim.substrate.entities.get_with_status(target).unwrap();
         let at = ground_pose::object_get_coords(
-            sim.substrate.entities.get(target).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         let sortie = sim.create_airstrike_aircraft(
@@ -314,9 +352,9 @@ mod tests {
             &mut FrameEffects::default(),
         );
         assert_eq!(sortie.count, 1);
-        let plane = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
+        let plane_id = sortie.aircraft[0];
         assert_eq!(
-            plane.attack_target.target(),
+            sim.substrate.entities.attack_target(plane_id).unwrap().target(),
             Some(TargetKind::Cell((at.x / 256) as u16, (at.y / 256) as u16)),
             "without Phobos the aircraft keep the vanilla cell target"
         );
@@ -348,6 +386,59 @@ mod tests {
         assert_eq!(sortie.count, 0);
         assert!(sortie.aircraft.is_empty());
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
+    }
+
+    #[test]
+    fn zero_count_applies_the_phobos_spawn_edge_before_the_count_gate() {
+        for mode in [AircraftEdgeMode::Closest, AircraftEdgeMode::Random] {
+            let Some((mut rules, mut sim, boris, target)) = world() else {
+                return;
+            };
+            rules.set_phobos_for_test(true);
+            rules
+                .object_mut_for_test("BPLN")
+                .expect("BPLN type")
+                .spawn_from_edge = Some(mode);
+            let owner = sim.substrate.entities.get(boris).unwrap().owner();
+            let house = sim.houses.get(&owner).unwrap();
+            let edge = Edge::authored_or_waypoint(house.authored_edge(), house.waypoint_edge());
+            let at = ground_pose::object_get_coords(
+                sim.substrate.entities.get(target).unwrap(),
+                sim.substrate.entities.on_bridge(target),
+                sim.map.resolved_terrain.as_ref(),
+            );
+            let target_cell = (
+                crate::util::lepton::lepton_to_cell_packed(at.x) as i16,
+                crate::util::lepton::lepton_to_cell_packed(at.y) as i16,
+            );
+            let mut expected = sim.scenario_rng.clone();
+            assert!(
+                find_aircraft_edge_cell(
+                    sim.playfield_bounds(),
+                    sim.map.resolved_terrain.as_ref(),
+                    edge,
+                    mode,
+                    Some(target_cell),
+                    &mut expected,
+                )
+                .is_some(),
+                "{mode:?} must find an edge cell"
+            );
+            let sortie = sim.create_airstrike_aircraft(
+                boris,
+                target,
+                "BPLN",
+                0,
+                &rules,
+                &mut FrameEffects::default(),
+            );
+            assert_eq!(sortie.count, 0, "{mode:?}");
+            assert_eq!(
+                sim.scenario_rng.logical_state(),
+                expected.logical_state(),
+                "{mode:?}: the airstrike call site must spend the Phobos edge pick"
+            );
+        }
     }
 
     #[test]
@@ -406,12 +497,20 @@ mod tests {
             &mut FrameEffects::default(),
         );
         assert_eq!(sortie.count, 1);
-        let plane = sim.substrate.entities.get(sortie.aircraft[0]).unwrap();
-        let Some(TargetKind::Cell(rx, ry)) = plane.attack_target.target() else {
+        let (plane, core) = sim
+            .substrate
+            .entities
+            .get_with_core(sortie.aircraft[0])
+            .unwrap();
+        let Some(TargetKind::Cell(rx, ry)) = core.attack_target().target() else {
             panic!("a building target is its cell");
         };
         let target = [i32::from(rx) * 256 + 128, i32::from(ry) * 256 + 128];
-        let coord = ground_pose::object_get_coords(plane, sim.map.resolved_terrain.as_ref());
+        let coord = ground_pose::object_get_coords(
+            plane,
+            core.status().on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        );
         let dx = i64::from(coord.x) - i64::from(target[0]);
         let dy = i64::from(coord.y) - i64::from(target[1]);
         let distance = ((dx * dx + dy * dy) as f64).sqrt();
@@ -422,12 +521,13 @@ mod tests {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 plane,
+                core.status().on_bridge(),
                 sim.map.resolved_terrain.as_ref()
             ),
             1200
         );
         assert_eq!(
-            plane.body_facing.destination(),
+            core.body_facing().destination(),
             crate::util::direction_tables::facing16_between([coord.x, coord.y], target)
         );
     }
@@ -442,15 +542,15 @@ mod tests {
                 let id = sim
                     .spawn_object(name, "Russians", 30, 30, 0, &rules)
                     .unwrap();
-                let plane = sim.substrate.entities.get_mut(id).unwrap();
+                let (plane, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
                 assert!(plane.seldom.spawn_owner_id.owner().is_none());
-                plane
-                    .attack_target
-                    .set_for_test(Some(TargetKind::Cell(40, 40)));
-                plane
-                    .mission
-                    .set_current_for_test(MissionId::from_known(MissionType::Attack), 5);
+                mission.set_current_for_test(MissionId::from_known(MissionType::Attack), 5);
                 plane.ammo_mut().unwrap().set_current_for_test(2);
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(Some(TargetKind::Cell(40, 40)));
                 sim.assign_target_represented(id, target, &rules, &mut FrameEffects::default())
                     .unwrap();
                 let plane = sim.substrate.entities.get(id).unwrap();
@@ -463,7 +563,7 @@ mod tests {
                     "{name}, {target:?}"
                 );
                 assert_eq!(
-                    plane.attack_target.target(),
+                    sim.substrate.entities.attack_target_of(id),
                     if should_clear { None } else { target },
                     "{name}, {target:?}"
                 );

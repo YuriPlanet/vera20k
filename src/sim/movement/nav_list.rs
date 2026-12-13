@@ -66,14 +66,15 @@ pub(crate) fn queue_navigation_list(
     target: NavTargetRef,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get_mut(id) else {
+    let Some((entity, hot)) = entities.hot_slot_mut(id) else {
         return;
     };
+    let mission = hot.mission();
     let names_self = TargetKind::from(target) == TargetKind::Entity(id);
     let note = entity.note_names();
     entity.navigation.queue_nav_list(target, names_self, note);
     if entity.navigation.nav_com().is_some()
-        || entity.mission.effective().known() != Some(MissionType::Guard)
+        || mission.effective().known() != Some(MissionType::Guard)
     {
         return;
     }

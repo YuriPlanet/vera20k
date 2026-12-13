@@ -283,10 +283,11 @@ fn ares_emit(
         let defaults = crate::rules::ares_warhead::AresWarheadRules::default();
         let affects = warhead.ares_rules().unwrap_or(&defaults);
         let terrain = map.resolved_terrain.as_ref();
-        for candidate in substrate.entities.values_sorted() {
-            if !candidate.in_playfield()
-                || !candidate.lifecycle.cell_marked()
-                || candidate.health.current() <= 0
+        for (_, candidate, core) in substrate.entities.iter_with_core() {
+            let status = core.status();
+            if !status.in_playfield()
+                || !status.cell_marked()
+                || !core.is_alive()
                 || (!ext.retarget_self && candidate.stable_id() == firer)
             {
                 continue;
@@ -307,7 +308,11 @@ fn ares_emit(
             ) {
                 continue;
             }
-            let at = crate::sim::movement::ground_pose::object_get_coords(candidate, terrain);
+            let at = crate::sim::movement::ground_pose::object_get_coords(
+                candidate,
+                status.on_bridge(),
+                terrain,
+            );
             let (dx, dy, dz) = (
                 i64::from(destination.x) - i64::from(at.x),
                 i64::from(destination.y) - i64::from(at.y),
@@ -320,6 +325,7 @@ fn ares_emit(
             if child.aa
                 || !crate::sim::movement::air_movement::is_high_flying(
                     candidate,
+                    status,
                     terrain,
                     Some((rules, &*interner)),
                 )
@@ -465,8 +471,12 @@ fn target_get_coords(
     let terrain = resolved_terrain;
     match target {
         ProjectileTarget::Entity(id) => {
-            let at =
-                crate::sim::movement::ground_pose::object_get_coords(entities.get(id)?, terrain);
+            let (entity, status) = entities.get_with_status(id)?;
+            let at = crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                terrain,
+            );
             Some(crate::sim::projectile::ProjectileCoord::new(
                 at.x, at.y, at.z,
             ))

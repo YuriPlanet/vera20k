@@ -68,12 +68,17 @@ pub(super) fn launch(
     };
     let frame = binary_frame as i32;
     for id in technos {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             continue;
         };
         let relation = ares_house_relation(interner, alliances, owner, entity.owner());
         if !targeting.affects_house().intersects(relation)
-            || !super::protect::techno_affected(terrain, entity, targeting.affects_target())
+            || !super::protect::techno_affected(
+                terrain,
+                entity,
+                status.on_bridge(),
+                targeting.affects_target(),
+            )
         {
             continue;
         }

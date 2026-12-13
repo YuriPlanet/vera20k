@@ -261,7 +261,14 @@ pub(crate) fn anim_stop_receive(
         {
             RadioResponse::Roger
         }
-        EntityCategory::Aircraft if aircraft_refuses_radio(entity) => RadioResponse::None,
+        EntityCategory::Aircraft
+            if aircraft_refuses_radio(
+                entity,
+                substrate.entities.mission(target).unwrap_or_default(),
+            ) =>
+        {
+            RadioResponse::None
+        }
         _ => radio_anim_stop(substrate, target, sender),
     }
 }
@@ -282,22 +289,27 @@ fn building_receive(
         // Original43CC4C..43CCE0: C queues Guard unless Selling. A yard
         // replaces PreProduction7/Idle18 with the live health's Production8.
         RadioMessage::DockArrived => {
-            let selling = sim.substrate.entities.get(building).is_some_and(|entity| {
-                entity.mission.effective().known() == Some(MissionType::Selling)
-            });
+            let selling = sim
+                .substrate
+                .entities
+                .mission(building)
+                .is_some_and(|mission| mission.is_selling());
             if !selling {
-                if let Some(entity) = sim.substrate.entities.get_mut(building) {
+                if let Some((entity, mission)) =
+                    sim.substrate.entities.get_mut_with_mission(building)
+                {
                     crate::sim::mission::authority::queue_entity_mission_deferred(
                         entity,
+                        mission,
                         MissionId::from_known(MissionType::Guard),
                     );
                 }
-                if let Some(entity) = sim.substrate.entities.get(building)
+                if let Some((entity, core)) = sim.substrate.entities.get_with_core(building)
                     && let Some(object) = entity_object_type(&sim.interner, entity, rules)
                     && object.construction_yard
                 {
                     let damaged = crate::sim::building_art::requested_damage_state(
-                        entity.health,
+                        core.health(),
                         object.strength,
                         rules.general.condition_yellow,
                     );
@@ -492,9 +504,10 @@ fn building_object_arms(
         // Original43CC39/43CCE0: the Construction status-zero first-contact
         // message queues Repair, then delegates to Techno and answers ROGER.
         RadioMessage::DockApproach => {
-            if let Some(entity) = substrate.entities.get_mut(building) {
+            if let Some((entity, mission)) = substrate.entities.get_mut_with_mission(building) {
                 crate::sim::mission::authority::queue_entity_mission_deferred(
                     entity,
+                    mission,
                     MissionId::from_known(MissionType::Repair),
                 );
             }
@@ -544,11 +557,19 @@ fn building_object_arms(
             // is answered ROGER (`0x0043CD4D..0x0043CDC8`).
             if (object.unit_repair || object.bunker)
                 && sender
-                    .and_then(|from| substrate.entities.get(from))
-                    .zip(substrate.entities.get(building))
-                    .is_some_and(|(from, dock)| {
-                        let a = crate::sim::movement::ground_pose::object_get_coords(dock, terrain);
-                        let b = crate::sim::movement::ground_pose::object_get_coords(from, terrain);
+                    .and_then(|from| substrate.entities.get_with_status(from))
+                    .zip(substrate.entities.get_with_status(building))
+                    .is_some_and(|((from, from_status), (dock, dock_status))| {
+                        let a = crate::sim::movement::ground_pose::object_get_coords(
+                            dock,
+                            dock_status.on_bridge(),
+                            terrain,
+                        );
+                        let b = crate::sim::movement::ground_pose::object_get_coords(
+                            from,
+                            from_status.on_bridge(),
+                            terrain,
+                        );
                         crate::util::native_x87::distance_3d_leptons(
                             [a.x, a.z, a.y],
                             [b.x, b.z, b.y],
@@ -650,10 +671,10 @@ pub(crate) fn can_load(
     } else {
         None
     };
-    if matches!(
-        building.mission.effective().known(),
-        Some(MissionType::Construction | MissionType::Selling)
-    ) || building.in_construction_bstate()
+    if entities
+        .mission(building_id)
+        .is_some_and(|mission| mission.is_constructing_or_selling())
+        || building.in_construction_bstate()
         || (!payload.ignore_dock_capacity
             && !absorbs
             && tunnel.is_none()
@@ -1154,22 +1175,29 @@ fn building_docking(
         && sim
             .substrate
             .entities
-            .get(building_id)
-            .and_then(|building| {
+            .get_with_status(building_id)
+            .and_then(|(building, building_status)| {
                 building
                     .seldom
                     .radio_contacts
                     .slot(0)
-                    .map(|id| (building, id))
+                    .map(|id| (building, building_status, id))
             })
-            .and_then(|(building, id)| sim.substrate.entities.get(id).map(|unit| (building, unit)))
-            .is_some_and(|(building, unit)| {
+            .and_then(|(building, building_status, id)| {
+                sim.substrate
+                    .entities
+                    .get_with_status(id)
+                    .map(|(unit, unit_status)| (building, building_status, unit, unit_status))
+            })
+            .is_some_and(|(building, building_status, unit, unit_status)| {
                 let a = crate::sim::movement::ground_pose::object_get_coords(
                     building,
+                    building_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 );
                 let b = crate::sim::movement::ground_pose::object_get_coords(
                     unit,
+                    unit_status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
                 );
                 crate::util::native_x87::distance_3d_leptons([a.x, a.y, a.z], [b.x, b.y, b.z]) > 128
@@ -1292,7 +1320,11 @@ fn building_dock_now(
         return RadioResponse::None;
     };
     // 0x0043C6F6: Get_Mission == Selling.
-    if building.mission.effective() == MissionId::from_known(MissionType::Selling) {
+    if substrate
+        .entities
+        .mission(building_id)
+        .is_some_and(|mission| mission.is_selling())
+    {
         return RadioResponse::Negatory;
     }
     let Some(object) = interner.object_type(building.type_ref(), rules) else {
@@ -1491,8 +1523,8 @@ fn unit_object_arms(
         // 0x00737B14: a unit on Return queues Guard, then the Foot receiver;
         // the answer is always ROGER.
         RadioMessage::Break => {
-            if substrate.entities.get(unit).is_some_and(|e| {
-                e.mission.effective() == MissionId::from_known(MissionType::Return)
+            if substrate.entities.mission(unit).is_some_and(|mission| {
+                mission.effective() == MissionId::from_known(MissionType::Return)
             }) {
                 let _ = mission_queue_exact(
                     &substrate.occupancy,
@@ -1650,10 +1682,10 @@ fn unit_want_ride(
     unit: u64,
     rules: &RuleSet,
 ) -> RadioResponse {
-    let Some(entity) = entities.get(unit) else {
+    let Some((entity, status)) = entities.get_with_status(unit) else {
         return RadioResponse::None;
     };
-    if entity.is_warped_out() {
+    if status.is_warped_out() {
         return RadioResponse::None;
     }
     let in_tube = entity.low_bridge_tube_state.is_some();
@@ -1675,7 +1707,7 @@ fn unit_want_ride(
                 &cells,
                 coord,
                 crate::sim::movement::ground_pose::position_world_coord(&entity.position),
-                entity.on_bridge(),
+                status.on_bridge(),
                 in_tube,
             )
             .unwrap_or(false);
@@ -1683,7 +1715,9 @@ fn unit_want_ride(
             return RadioResponse::Negatory;
         }
     }
-    if entity.mission.effective() == MissionId::from_known(MissionType::Unload)
+    if entities
+        .mission(unit)
+        .is_some_and(|mission| mission.effective() == MissionId::from_known(MissionType::Unload))
         || entity.seldom.tether.partner().is_some()
         || in_tube
     {
@@ -1735,7 +1769,9 @@ fn unit_docking(
     };
     let moving = crate::sim::movement::motion_query::is_moving(transport) == Some(true);
     if (moving || transport.navigation.nav_com().is_some())
-        && transport.mission.current() == MissionId::from_known(MissionType::Move)
+        && sim.substrate.entities.mission(unit).is_some_and(|mission| {
+            mission.current() == MissionId::from_known(MissionType::Move)
+        })
     {
         return RadioResponse::Negatory;
     }
@@ -1917,7 +1953,7 @@ pub(crate) fn unit_can_enter_radio(
             transport.owner(),
             passenger.owner(),
         )
-        || transport.is_warped_out()
+        || entities.is_warped_out(unit)
     {
         return RadioResponse::None;
     }
@@ -2051,15 +2087,20 @@ fn unit_prepare_to_dock(
         .entities
         .turret_rotation_latch(unit)
         .is_some_and(|latch| latch.is_set());
-    let Some(entity) = sim.substrate.entities.get_mut(unit) else {
+    let Some(current_facing) = sim.substrate.entities.body_facing_current(unit, frame) else {
         return RadioResponse::Roger;
     };
     // Ares 3.0 10014970 (hook 0x007376D9) compares and turns to the dock's
     // DockUnloadFacing ([`dock_unload_facing`]).
-    if !turret_latched && entity.body_facing_current(frame) != facing {
-        crate::sim::movement::drive_do_turn(entity, facing, frame);
+    if !turret_latched && current_facing != facing {
+        if let Some(body_facing) = sim.substrate.entities.body_facing_mut(unit) {
+            crate::sim::movement::drive_do_turn(body_facing, facing, frame);
+        }
         return RadioResponse::Roger;
     }
+    let Some(entity) = sim.substrate.entities.get(unit) else {
+        return RadioResponse::Roger;
+    };
     if crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false) {
         return RadioResponse::Roger;
     }
@@ -2068,7 +2109,11 @@ fn unit_prepare_to_dock(
         .radio_contacts
         .slot(0)
         .filter(|_| entity.seldom.tether.partner().is_some())
-        .filter(|_| entity.mission.effective() == MissionId::from_known(MissionType::Enter));
+        .filter(|_| {
+            sim.substrate.entities.mission(unit).is_some_and(|mission| {
+                mission.effective() == MissionId::from_known(MissionType::Enter)
+            })
+        });
     let dock = dock.filter(|&dock| {
         sim.substrate
             .entities
@@ -2207,7 +2252,10 @@ fn aircraft_receive(
     let Some(entity) = sim.substrate.entities.get(aircraft) else {
         return RadioResponse::None;
     };
-    if aircraft_refuses_radio(entity) {
+    if aircraft_refuses_radio(
+        entity,
+        sim.substrate.entities.mission(aircraft).unwrap_or_default(),
+    ) {
         return RadioResponse::None;
     }
     let transport = AircraftHold::of(entity, entity_object_type(&sim.interner, entity, rules));
@@ -2281,14 +2329,15 @@ fn aircraft_object_arms(
     let Some(entity) = substrate.entities.get(aircraft) else {
         return RadioResponse::None;
     };
-    if aircraft_refuses_radio(entity) {
+    let aircraft_mission = substrate.entities.mission(aircraft).unwrap_or_default();
+    if aircraft_refuses_radio(entity, aircraft_mission) {
         return RadioResponse::None;
     }
     let ammo = entity.ammo().map_or(-1, |ammo| ammo.current());
     let object = entity_object_type(interner, entity, rules);
     let type_ammo = object.map_or(-1, |object| object.ammo);
     let holds_release = AircraftHold::of(entity, object).carryall
-        && entity.mission.effective() == MissionId::from_known(MissionType::Move)
+        && aircraft_mission.effective() == MissionId::from_known(MissionType::Move)
         && entity.seldom.tether.partner().is_some()
         && sender.is_some_and(|sender| {
             entity
@@ -2298,7 +2347,7 @@ fn aircraft_object_arms(
                 == Some(&sender)
                 || entity.navigation.nav_com() == Some(NavTargetRef::object(sender))
         });
-    let target = entity.attack_target.target().is_some();
+    let target = substrate.entities.attack_target_of(aircraft).is_some();
     match msg {
         // 0x00419109: half its type's Ammo or more and a Target, it does not
         // need the round; otherwise Techno takes it (`0x006F4C9C`).
@@ -2359,10 +2408,13 @@ fn aircraft_object_arms(
 
 /// The mission gate before every Aircraft4190B0 message, shared with the
 /// read-only click query. It reads the current mission, not Get_Mission.
-fn aircraft_refuses_radio(entity: &crate::sim::game_entity::GameEntity) -> bool {
+fn aircraft_refuses_radio(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+) -> bool {
     entity.airstrike_link().is_none()
         && matches!(
-            entity.mission.current().known(),
+            mission.current().known(),
             Some(
                 MissionType::Retreat
                     | MissionType::ParadropApproach
@@ -2403,7 +2455,7 @@ fn aircraft_can_enter_radio(
     if ares && transport.driver_killed() {
         return RadioResponse::None;
     }
-    if aircraft_refuses_radio(transport)
+    if aircraft_refuses_radio(transport, entities.mission(aircraft).unwrap_or_default())
         || object.passengers == 0
         || !crate::sim::combat::combat_weapon::is_ally_by_object(
             Some(alliances),
@@ -2879,8 +2931,12 @@ fn foot_move_here(
     let target_cell = payload.target.and_then(|target| match target {
         NavTargetRef::Cell { rx, ry } => Some((i32::from(rx), i32::from(ry))),
         NavTargetRef::Object { id } => {
-            let coords =
-                crate::sim::movement::ground_pose::object_get_coords(entities.get(id)?, terrain);
+            let (target_entity, target_status) = entities.get_with_status(id)?;
+            let coords = crate::sim::movement::ground_pose::object_get_coords(
+                target_entity,
+                target_status.on_bridge(),
+                terrain,
+            );
             Some((coords.x / 256, coords.y / 256))
         }
     });
@@ -2890,9 +2946,10 @@ fn foot_move_here(
     }
     let now = session.binary_frame();
     // 0x004D919A..0x004D91BA.
-    if entity.mission.effective() == MissionId::from_known(MissionType::Guard)
-        && entity.mission.queued() == MissionId::NONE
-    {
+    if entities.mission(foot).is_some_and(|mission| {
+        mission.effective() == MissionId::from_known(MissionType::Guard)
+            && mission.queued() == MissionId::NONE
+    }) {
         let _ = mission_queue_exact(
             occupancy,
             &mut *entities,
@@ -2910,8 +2967,8 @@ fn foot_move_here(
     }
     // 0x004D91C0..0x004D91DB: queued Enter && Ready_To_Commence → Commence.
     if entities
-        .get(foot)
-        .is_some_and(|e| e.mission.queued() == MissionId::from_known(MissionType::Enter))
+        .mission(foot)
+        .is_some_and(|mission| mission.queued() == MissionId::from_known(MissionType::Enter))
     {
         mission_host_promote(
             occupancy,
@@ -3002,8 +3059,8 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
     let mission = |sim: &Simulation| {
         sim.substrate
             .entities
-            .get(foot)
-            .map_or(MissionId::NONE, |entity| entity.mission.effective())
+            .mission(foot)
+            .map_or(MissionId::NONE, |mission| mission.effective())
     };
     // 0x004D9055..0x004D9082: Sleep → Queue(Guard), Ready → Commence.
     if mission(sim) == MissionId::from_known(MissionType::Sleep) {
@@ -3228,14 +3285,16 @@ fn techno_object_arms(
         }
         // Object5F5339..5382: inherited health query used by depot DOCKING.
         RadioMessage::IsRepairing => {
-            let Some((entity, object)) = substrate.entities.get(techno).and_then(|entity| {
-                interner
-                    .object_type(entity.type_ref(), rules)
-                    .map(|object| (entity, object))
-            }) else {
+            let Some((core, object)) = substrate.entities.get_with_core(techno).and_then(
+                |(entity, core)| {
+                    interner
+                        .object_type(entity.type_ref(), rules)
+                        .map(|object| (core, object))
+                },
+            ) else {
                 return RadioResponse::None;
             };
-            if entity.health.is_full(object.strength) {
+            if core.health().is_full(object.strength) {
                 RadioResponse::Negatory
             } else {
                 RadioResponse::Roger
@@ -3439,13 +3498,13 @@ fn techno_repair_tick(
         rules,
         effects,
     );
-    let Some(entity) = substrate.entities.get(techno) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(techno) else {
         return RadioResponse::None;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return RadioResponse::None;
     };
-    if entity.health.is_full(object.strength) {
+    if core.health().is_full(object.strength) {
         return RadioResponse::Negatory;
     }
     let strength = object.strength;
@@ -3468,10 +3527,10 @@ fn techno_repair_tick(
     if cost != 0 {
         crate::sim::credit_income::spend_money(&mut *houses, owner, cost);
     }
-    let Some(entity) = substrate.entities.get_mut(techno) else {
+    let Some((entity, health)) = substrate.entities.get_mut_with_health(techno) else {
         return RadioResponse::None;
     };
-    entity.health.heal(heal);
+    health.heal(heal);
     let eater = entity.parasite.eater();
     if let Some(est) = substrate.entities.estimated_health_mut(techno) {
         est.add_repair(heal);
@@ -3497,11 +3556,11 @@ fn techno_repair_tick(
         techno,
         rules,
     );
-    let Some(entity) = substrate.entities.get_mut(techno) else {
+    let Some(health) = substrate.entities.health_mut(techno) else {
         return RadioResponse::None;
     };
-    if entity.health.is_full(strength) {
-        entity.health.set(strength);
+    if health.is_full(strength) {
+        health.set(strength);
         if let Some(est) = substrate.entities.estimated_health_mut(techno) {
             est.reset(strength);
         }
@@ -3742,10 +3801,10 @@ fn radio_anim_stop(
 ) -> RadioResponse {
     #[cfg(any(test, feature = "test-support"))]
     let sender_state = sender
-        .and_then(|id| substrate.entities.get(id))
-        .map(|entity| {
+        .and_then(|id| substrate.entities.get_with_status(id))
+        .map(|(entity, status)| {
             (
-                entity.lifecycle.cell_marked(),
+                status.cell_marked(),
                 substrate.occupancy.contains_entity(
                     entity.position.rx(),
                     entity.position.ry(),
@@ -3783,13 +3842,13 @@ fn radio_hello(
     let Some(from) = sender else {
         return RadioResponse::None;
     };
-    let (Some(this), Some(other)) = (
-        substrate.entities.get(receiver),
+    let (Some((this, this_core)), Some(other)) = (
+        substrate.entities.get_with_core(receiver),
         substrate.entities.get(from),
     ) else {
         return RadioResponse::None;
     };
-    if this.health.current() == 0 {
+    if this_core.health().current() == 0 {
         return RadioResponse::None;
     }
     let ally = |asker, other| {

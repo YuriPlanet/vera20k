@@ -35,6 +35,7 @@ const RETRY_TICKS: u64 = 45;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Repeat {
     type_id: String,
+    category: ProductionCategory,
     /// `PerFactoryQueues=yes`: the factories selected when it was turned on
     /// (sorted; empty for ALL). `None` in stock play.
     scope: Option<Vec<u64>>,
@@ -49,18 +50,26 @@ pub struct BuildRepeat {
 }
 
 impl BuildRepeat {
-    pub fn is_repeating(&self, type_id: &str) -> bool {
-        self.types.iter().any(|repeat| repeat.type_id == type_id)
+    pub fn is_repeating(&self, type_id: &str, category: ProductionCategory) -> bool {
+        self.types
+            .iter()
+            .any(|repeat| repeat.type_id == type_id && repeat.category == category)
     }
 
     /// Turn the repeat for `type_id` on or off; answers whether it is now on.
     /// `scope` is the per-factory scope it keeps, `None` in stock play.
-    pub fn toggle(&mut self, type_id: &str, scope: Option<Vec<u64>>) -> bool {
-        if self.stop(type_id) {
+    pub fn toggle(
+        &mut self,
+        type_id: &str,
+        category: ProductionCategory,
+        scope: Option<Vec<u64>>,
+    ) -> bool {
+        if self.stop(type_id, category) {
             return false;
         }
         self.types.push(Repeat {
             type_id: type_id.to_string(),
+            category,
             scope,
             issued: None,
         });
@@ -68,9 +77,10 @@ impl BuildRepeat {
     }
 
     /// End the repeat for `type_id`; answers whether it was on.
-    pub fn stop(&mut self, type_id: &str) -> bool {
+    pub fn stop(&mut self, type_id: &str, category: ProductionCategory) -> bool {
         let before = self.types.len();
-        self.types.retain(|repeat| repeat.type_id != type_id);
+        self.types
+            .retain(|repeat| repeat.type_id != type_id || repeat.category != category);
         self.types.len() != before
     }
 
@@ -83,8 +93,8 @@ impl BuildRepeat {
         tick: u64,
         queue: &[QueueItemView],
         interned: impl Fn(&str) -> Option<crate::sim::intern::InternedId>,
-        kept: impl Fn(&str, Option<&[u64]>) -> usize,
-    ) -> Vec<(String, Option<Vec<u64>>)> {
+        kept: impl Fn(ProductionCategory, Option<&[u64]>) -> usize,
+    ) -> Vec<(String, ProductionCategory, Option<Vec<u64>>)> {
         let mut due = Vec::new();
         for repeat in &mut self.types {
             let Some(type_iid) = interned(&repeat.type_id) else {
@@ -94,6 +104,7 @@ impl BuildRepeat {
                 .iter()
                 .filter(|item| {
                     item.type_id == type_iid
+                        && item.queue_category == repeat.category
                         && repeat
                             .scope
                             .as_ref()
@@ -115,9 +126,13 @@ impl BuildRepeat {
                 continue;
             }
             repeat.issued = None;
-            if count < kept(&repeat.type_id, repeat.scope.as_deref()) {
+            if count < kept(repeat.category, repeat.scope.as_deref()) {
                 repeat.issued = Some((tick, count));
-                due.push((repeat.type_id.clone(), repeat.scope.clone()));
+                due.push((
+                    repeat.type_id.clone(),
+                    repeat.category,
+                    repeat.scope.clone(),
+                ));
             }
         }
         due
@@ -168,28 +183,13 @@ pub fn top_up(
     );
     // Per-factory: each repeated type's factory kind, and the local factories.
     let slots = super::per_factory::factory_slots(bus.sim_runtime);
-    let categories: Vec<(String, Option<ProductionCategory>)> = input
-        .build_repeat()
-        .types
-        .iter()
-        .map(|repeat| {
-            let category = rules
-                .and_then(|rules| rules.object(&repeat.type_id))
-                .map(crate::sim::production::category_for_object);
-            (repeat.type_id.clone(), category)
-        })
-        .collect();
-    let kept = |type_id: &str, scope: Option<&[u64]>| match scope {
+    let kept = |category: ProductionCategory, scope: Option<&[u64]>| match scope {
         None => KEPT_COPIES,
         Some(scope) => {
             let factories = if scope.is_empty() {
-                let category = categories
-                    .iter()
-                    .find(|(name, _)| name == type_id)
-                    .and_then(|(_, category)| *category);
                 slots
                     .iter()
-                    .filter(|slot| Some(slot.queue_category) == category)
+                    .filter(|slot| slot.queue_category == category)
                     .count()
             } else {
                 scope.len()
@@ -206,7 +206,7 @@ pub fn top_up(
         let repeat = input.build_repeat_mut();
         repeat.due(tick, &queue, interned, kept)
     };
-    for (type_id, scope) in due {
+    for (type_id, category, scope) in due {
         // A capped unit can reach its limit after repeat was armed.
         // Leave it selected but wait for capacity before issuing a refill.
         #[cfg(target_os = "android")]
@@ -214,7 +214,7 @@ pub fn top_up(
             && let Some(owner) = bus.command_owner()
             && let Some(owner) = runtime.simulation.interner().get(&owner)
             && let Some(rules) = bus.rules()
-            && let Some(object) = rules.object(&type_id)
+            && let Some(object) = rules.object_in_category(category.object_category(), &type_id)
             && crate::sim::production::cameo_draw_state(&runtime.simulation, rules, owner, object)
                 .at_build_limit
         {
@@ -222,9 +222,9 @@ pub fn top_up(
         }
         match scope {
             Some(scope) => {
-                super::commands::queue_build_in_scope(bus, sounds, &type_id, scope, true)
+                super::commands::queue_build_in_scope(bus, sounds, &type_id, category, scope, true)
             }
-            None => super::commands::queue_build_by_type(input, bus, sounds, &type_id, 1),
+            None => super::commands::queue_build_by_type(input, bus, sounds, &type_id, category, 1),
         }
     }
 }
@@ -253,10 +253,17 @@ mod tests {
     fn a_previous_worlds_repeat_cannot_produce_units_in_a_fresh_world() {
         let gi = InternedId::from_index(7);
         let interned = |name: &str| (name == "E1").then_some(gi);
-        let e1 = vec![("E1".to_string(), None)];
+        let e1 = vec![("E1".to_string(), ProductionCategory::Infantry, None)];
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        assert!(input.build_repeat_mut().toggle("E1", None));
-        assert_eq!(input.build_repeat_mut().due(100, &[], interned, stock_kept), e1);
+        assert!(
+            input
+                .build_repeat_mut()
+                .toggle("E1", ProductionCategory::Infantry, None)
+        );
+        assert_eq!(
+            input.build_repeat_mut().due(100, &[], interned, stock_kept),
+            e1
+        );
 
         input.reset_targeting_for_new_world();
         assert!(
@@ -266,7 +273,11 @@ mod tests {
                 .is_empty(),
             "a prior match's repeat must not request PRODUCE in the next world"
         );
-        assert!(input.build_repeat_mut().toggle("E1", None));
+        assert!(
+            input
+                .build_repeat_mut()
+                .toggle("E1", ProductionCategory::Infantry, None)
+        );
         assert_eq!(
             input.build_repeat_mut().due(1000, &[], interned, stock_kept),
             e1,
@@ -274,7 +285,7 @@ mod tests {
         );
     }
 
-    fn stock_kept(_: &str, _: Option<&[u64]>) -> usize {
+    fn stock_kept(_: ProductionCategory, _: Option<&[u64]>) -> usize {
         KEPT_COPIES
     }
 
@@ -286,10 +297,11 @@ mod tests {
         use crate::sim::production::QueueItemSource;
         let gi = InternedId::from_index(7);
         let interned = |name: &str| (name == "E1").then_some(gi);
-        let kept =
-            |_: &str, scope: Option<&[u64]>| scope.map_or(KEPT_COPIES, |s| s.len().max(1) + 1);
+        let kept = |_: ProductionCategory, scope: Option<&[u64]>| {
+            scope.map_or(KEPT_COPIES, |s| s.len().max(1) + 1)
+        };
         let mut repeat = BuildRepeat::default();
-        repeat.toggle("E1", Some(vec![2, 3]));
+        repeat.toggle("E1", ProductionCategory::Infantry, Some(vec![2, 3]));
         let at = |building, state| QueueItemView {
             source: QueueItemSource::Factory(building),
             ..item(gi, state)
@@ -302,7 +314,11 @@ mod tests {
         ];
         assert_eq!(
             repeat.due(1, &queue, interned, kept),
-            vec![("E1".to_string(), Some(vec![2, 3]))]
+            vec![(
+                "E1".to_string(),
+                ProductionCategory::Infantry,
+                Some(vec![2, 3])
+            )]
         );
     }
 
@@ -318,15 +334,34 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_namesake_in_another_factory_does_not_stop_a_repeat() {
+        let id = InternedId::from_index(7);
+        let mut repeat = BuildRepeat::default();
+        assert!(repeat.toggle("Shared", ProductionCategory::Infantry, None));
+        assert!(repeat.toggle("Shared", ProductionCategory::Vehicle, None));
+        assert_eq!(
+            repeat.due(
+                12,
+                &[item(id, BuildQueueState::Paused)],
+                |_| Some(id),
+                stock_kept
+            ),
+            vec![("Shared".to_owned(), ProductionCategory::Vehicle, None)]
+        );
+        assert!(repeat.stop("Shared", ProductionCategory::Vehicle));
+        assert!(repeat.is_repeating("Shared", ProductionCategory::Infantry));
+    }
+
+    #[test]
     fn keeps_two_copies_and_waits_for_the_issued_one() {
         let gi = InternedId::from_index(7);
         let interned = |name: &str| (name == "E1").then_some(gi);
         let mut repeat = BuildRepeat::default();
-        assert!(repeat.toggle("E1", None));
+        assert!(repeat.toggle("E1", ProductionCategory::Infantry, None));
         let due = |repeat: &mut BuildRepeat, tick, queue: &[QueueItemView]| {
             repeat.due(tick, queue, interned, stock_kept)
         };
-        let e1 = vec![("E1".to_string(), None)];
+        let e1 = vec![("E1".to_string(), ProductionCategory::Infantry, None)];
 
         // Idle strip: one copy now, then nothing until it arrives.
         assert_eq!(due(&mut repeat, 10, &[]), e1);
@@ -350,17 +385,17 @@ mod tests {
         let gi = InternedId::from_index(7);
         let interned = |name: &str| (name == "E1").then_some(gi);
         let mut repeat = BuildRepeat::default();
-        repeat.toggle("E1", None);
+        repeat.toggle("E1", ProductionCategory::Infantry, None);
         let held = [item(gi, BuildQueueState::Paused)];
         assert!(repeat.due(1, &held, interned, stock_kept).is_empty());
 
         assert!(
-            !repeat.toggle("E1", None),
+            !repeat.toggle("E1", ProductionCategory::Infantry, None),
             "a second Ctrl-click turns it off"
         );
         assert!(repeat.due(2, &[], interned, stock_kept).is_empty());
-        repeat.toggle("E1", None);
-        assert!(repeat.stop("E1"));
-        assert!(!repeat.is_repeating("E1"));
+        repeat.toggle("E1", ProductionCategory::Infantry, None);
+        assert!(repeat.stop("E1", ProductionCategory::Infantry));
+        assert!(!repeat.is_repeating("E1", ProductionCategory::Infantry));
     }
 }

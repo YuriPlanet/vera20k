@@ -80,7 +80,12 @@ fn active(sim: &Simulation) -> Vec<(u64, String, InternedId, (i16, i16))> {
     sim.substrate
         .entities
         .iter_sorted()
-        .filter(|(_, entity)| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
+        .filter(|&(id, _)| {
+            sim.substrate
+                .entities
+                .status(id)
+                .is_some_and(|status| status.is_object_alive() && !status.in_limbo())
+        })
         .map(|(id, entity)| {
             let coord = ground_pose::position_world_coord(&entity.position);
             (
@@ -255,11 +260,10 @@ fn refused_placement_continues_with_next_record_and_following_trigger_action() {
     assert!(
         sim.substrate
             .entities
-            .values()
-            .any(
-                |entity| sim.interner.resolve(entity.type_ref()) == "TAGUNIT"
-                    && !entity.lifecycle.object_alive()
-            )
+            .values_with_status()
+            .any(|(entity, status)| {
+                sim.interner.resolve(entity.type_ref()) == "TAGUNIT" && !status.is_object_alive()
+            })
     );
 }
 
@@ -269,9 +273,8 @@ fn restore126_always_constructs_a_new_unit_even_when_the_original_is_present() {
     let old = spawn(&mut sim, &rules, houses[0], "TAGUNIT", (15, 15));
     sim.substrate
         .entities
-        .get_mut(old)
+        .health_mut_for_test(old)
         .unwrap()
-        .health
         .set_for_test(7);
     crate::sim::world::Simulation::retain_initial_house_technos(&sim.substrate, &mut sim.houses);
     install(&mut sim, &rules, 0);
@@ -287,9 +290,9 @@ fn restore126_always_constructs_a_new_unit_even_when_the_original_is_present() {
     let new = restored.iter().find(|row| row.0 != old).unwrap();
     assert_eq!(new.1, "TAGUNIT");
     assert_eq!(new.3, (15, 15));
-    assert_eq!(sim.substrate.entities.get(old).unwrap().health.current(), 7);
+    assert_eq!(sim.substrate.entities.health(old).unwrap().current(), 7);
     assert_eq!(
-        sim.substrate.entities.get(new.0).unwrap().health.current(),
+        sim.substrate.entities.health(new.0).unwrap().current(),
         rules.object("TAGUNIT").unwrap().strength
     );
     assert_eq!(sim.houses[&houses[0]].initial_techno_record_count(), 1);
@@ -302,15 +305,13 @@ fn restore130_still_repairs_only_existing_buildings() {
     let unit = spawn(&mut sim, &rules, houses[0], "TAGUNIT", (16, 15));
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(7);
     sim.substrate
         .entities
-        .get_mut(unit)
+        .health_mut_for_test(unit)
         .unwrap()
-        .health
         .set_for_test(7);
     crate::sim::world::Simulation::retain_initial_house_technos(&sim.substrate, &mut sim.houses);
     let live = install(&mut sim, &rules, 0);
@@ -327,14 +328,13 @@ fn restore130_still_repairs_only_existing_buildings() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(building)
+            .health(building)
             .unwrap()
-            .health
             .current(),
         rules.object("CABHUT").unwrap().strength
     );
     assert_eq!(
-        sim.substrate.entities.get(unit).unwrap().health.current(),
+        sim.substrate.entities.health(unit).unwrap().current(),
         7
     );
 }
@@ -401,22 +401,8 @@ fn foot_and_building_clearance_submit_the_same_native_nearby_arguments() {
                 reject_any_overlay: false,
             }]
         );
-        assert!(
-            sim.substrate
-                .entities
-                .get(old)
-                .unwrap()
-                .lifecycle
-                .object_alive()
-        );
-        assert!(
-            !sim.substrate
-                .entities
-                .get(old)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(sim.substrate.entities.is_object_alive(old));
+        assert!(!sim.substrate.entities.in_limbo(old));
         assert_eq!(
             active(&sim).iter().find(|row| row.0 == old).unwrap().3,
             (16, 15)
@@ -455,15 +441,8 @@ fn failed_foot_unlimbo_retires_new_object_and_restores_old_raw_location() {
         )
         .is_none()
     );
-    assert!(
-        !sim.substrate
-            .entities
-            .get(created)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
-    let restored = sim.substrate.entities.get(old).unwrap();
-    assert!(!restored.lifecycle.in_limbo());
+    assert!(!sim.substrate.entities.is_object_alive(created));
+    let (restored, restored_status) = sim.substrate.entities.get_with_status(old).unwrap();
+    assert!(!restored_status.in_limbo());
     assert_eq!(ground_pose::position_world_coord(&restored.position), coord);
 }

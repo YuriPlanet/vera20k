@@ -12,8 +12,6 @@
 use crate::sim::game_options::GameOptions;
 use crate::sim::stage::StageClass;
 
-const ARCHIVE_LESS_UNDEPLOY_STAGE: i32 = 0x17;
-
 /// Begin_Mode's body modes. Construction and sale use 0 and 1; a nuclear
 /// silo's Mission_Missile also steps through Active (2), Aux1 (4) and Aux2 (5)
 /// (`0x0044C9C7`, `0x0044CA88`, `0x0044CCC5`). Gate animation modes remain
@@ -194,11 +192,14 @@ impl BuildingBody {
     ///4509DE StageClass step,451145..451218 ready admission and451296 wrap.
     /// `ready_allowed` is !HasTurret OR effective Construction/Selling. Ready
     /// stays set until its mission or successful Commence clears it.
+    /// `archive_less_sale_length` is the Phobos `SellBuildupLength` stage for
+    /// an archive-less `UndeploysInto=` sale (`0x4511D6`), or `None` for the
+    /// ordinary end-of-sequence test.
     pub fn update(
         &self,
         stage: &mut StageClass,
         now: i32,
-        archive_less_sale: bool,
+        archive_less_sale_length: Option<i32>,
         ready_allowed: bool,
         options: &GameOptions,
     ) -> bool {
@@ -212,7 +213,7 @@ impl BuildingBody {
         let [start, count, control_rate] = self.control();
         let end = start.wrapping_add(count);
         let done = stage.value() == end.wrapping_sub(1)
-            || (archive_less_sale && stage.value() == ARCHIVE_LESS_UNDEPLOY_STAGE);
+            || archive_less_sale_length.is_some_and(|length| stage.value() == length);
         if stage.value() >= end {
             stage.restart(start, now, options.speed_normalize(control_rate));
         }

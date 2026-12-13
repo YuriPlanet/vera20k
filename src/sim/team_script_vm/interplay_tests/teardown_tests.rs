@@ -82,8 +82,8 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
         assert!(sim.with_object_placement_scope(|sim| {
             sim.team_add_member(team, member, false, &rules)
         }));
-        let actor = sim.entities().get(member).unwrap();
-        assert!(actor.lifecycle.object_alive() && actor.lifecycle.in_limbo());
+        let actor_status = sim.entities().status(member).unwrap();
+        assert!(actor_status.is_object_alive() && actor_status.in_limbo());
         assert_eq!(row["prior"]["alive"], 1);
         assert_eq!(row["prior"]["limbo"], 1);
         assert_eq!(row["prior"]["type_present"], true);

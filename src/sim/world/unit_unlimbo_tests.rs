@@ -158,7 +158,8 @@ fn apply_cell_inputs(sim: &mut Simulation, cell: (u16, u16), input: &Value) {
 }
 
 fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
-    let actor = sim.substrate.entities.get(id).unwrap();
+    let (actor, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let status = hot.status();
     let actual = ground_pose::position_world_coord(&actor.position);
     assert_eq!(
         json!([actual.x, actual.y, actual.z]),
@@ -166,9 +167,9 @@ fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
         "{name}: Location"
     );
     for (label, actual) in [
-        ("alive", u8::from(actor.lifecycle.object_alive())),
-        ("limbo", u8::from(actor.lifecycle.in_limbo())),
-        ("marked", u8::from(actor.lifecycle.cell_marked())),
+        ("alive", u8::from(status.is_object_alive())),
+        ("limbo", u8::from(status.in_limbo())),
+        ("marked", u8::from(status.cell_marked())),
         (
             "logic_registered",
             u8::from(actor.seldom.in_logic_vector.is_member()),
@@ -177,17 +178,17 @@ fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
         assert_eq!(json!(actual), native[label], "{name}: {label}");
     }
     assert_eq!(
-        json!(actor.health.current()),
+        json!(hot.health().current()),
         native["health"],
         "{name}: Health"
     );
     assert_eq!(
-        json!(actor.mission.current().raw()),
+        json!(hot.mission().current().raw()),
         native["mission"],
         "{name}: Mission"
     );
     assert_eq!(
-        json!(actor.mission.queued().raw()),
+        json!(hot.mission().queued().raw()),
         native["queued"],
         "{name}: QueueMission"
     );
@@ -196,11 +197,9 @@ fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
         native["random_phase_raw_u16"],
         "{name}: retained constructor phase"
     );
+    let body_facing = sim.substrate.entities.body_facing(id).unwrap();
     assert_eq!(
-        json!([
-            actor.body_facing.destination(),
-            actor.body_facing.start_word()
-        ]),
+        json!([body_facing.destination(), body_facing.start_word()]),
         native["primary_facing"],
         "{name}: body facing words"
     );
@@ -306,7 +305,8 @@ fn radio_role(state: &Value, pointer: &str) -> Option<&'static str> {
 fn assert_radio_pair(sim: &Simulation, ids: (u64, u64), native: &Value, name: &str) {
     assert_actor(sim, ids.0, &native["actor"], name);
     for (role, id, peer) in [("unit", ids.0, ids.1), ("producer", ids.1, ids.0)] {
-        let endpoint = sim.substrate.entities.get(id).unwrap();
+        let (endpoint, endpoint_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+        let endpoint_status = endpoint_hot.status();
         let expected = &native[role];
         let position = ground_pose::position_world_coord(&endpoint.position);
         assert_eq!(
@@ -347,29 +347,31 @@ fn assert_radio_pair(sim: &Simulation, ids: (u64, u64), native: &Value, name: &s
             "{name}: {role} tether owner"
         );
         for (label, actual) in [
-            ("alive", i32::from(endpoint.lifecycle.object_alive())),
-            ("limbo", i32::from(endpoint.lifecycle.in_limbo())),
-            ("marked", i32::from(endpoint.lifecycle.cell_marked())),
-            ("in_playfield", i32::from(endpoint.in_playfield())),
-            ("health", endpoint.health.current()),
-            ("mission", endpoint.mission.current().raw()),
-            ("queued", endpoint.mission.queued().raw()),
+            ("alive", i32::from(endpoint_status.is_object_alive())),
+            ("limbo", i32::from(endpoint_status.in_limbo())),
+            ("marked", i32::from(endpoint_status.cell_marked())),
+            ("in_playfield", i32::from(endpoint_status.in_playfield())),
+            ("health", endpoint_hot.health().current()),
+            ("mission", endpoint_hot.mission().current().raw()),
+            ("queued", endpoint_hot.mission().queued().raw()),
         ] {
             assert_eq!(json!(actual), expected[label], "{name}: {role} {label}");
         }
         assert_eq!(
             json!([
-                endpoint.mission.dispatch_timer().start_frame(),
-                endpoint.mission.dispatch_timer().delay()
+                endpoint_hot.mission().dispatch_timer().start_frame(),
+                endpoint_hot.mission().dispatch_timer().delay()
             ]),
             expected["dispatch"],
             "{name}: {role} Mission dispatch timer"
         );
+        let endpoint_facing = sim
+            .substrate
+            .entities
+            .body_facing(endpoint.stable_id())
+            .unwrap();
         assert_eq!(
-            json!([
-                endpoint.body_facing.destination(),
-                endpoint.body_facing.start_word()
-            ]),
+            json!([endpoint_facing.destination(), endpoint_facing.start_word()]),
             expected["primary_facing"],
             "{name}: {role} retained body facing"
         );
@@ -548,9 +550,9 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
         apply_cell_inputs(&mut sim, cell, input);
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .set_on_bridge(input["caller_on_bridge"].as_bool().unwrap());
+            .set_on_bridge_for_test(input["caller_on_bridge"].as_bool().unwrap());
         let prior_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let placed = in_scopes(
             &mut sim,
@@ -580,9 +582,7 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
         assert_actor(&sim, id, &native["actor"], name);
         assert_stage(&sim, id, &row["stage_after"], name);
         assert_eq!(
-            json!(u8::from(
-                sim.substrate.entities.get(id).unwrap().on_bridge()
-            )),
+            json!(u8::from(sim.substrate.entities.on_bridge(id))),
             native["on_bridge"],
             "{name}: caller OnBridge"
         );
@@ -694,9 +694,9 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
             assert_rng(&sim, &row["rng"], "before_hex", name);
             sim.substrate
                 .entities
-                .get_mut(id)
+                .status_mut_for_test(id)
                 .unwrap()
-                .set_on_bridge(row["pre_unlimbo"]["actor"]["on_bridge"] != 0);
+                .set_on_bridge_for_test(row["pre_unlimbo"]["actor"]["on_bridge"] != 0);
             let result = sim.reveal_constructed_object_at_coord_with_overlay_context(
                 id,
                 requested,
@@ -719,14 +719,14 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
         );
         assert_actor(&sim, id, &row["after"], name);
         assert_stage(&sim, id, &row["stage_after"], name);
-        let actor = sim.substrate.entities.get(id).unwrap();
+        let status = sim.substrate.entities.status(id).unwrap();
         assert_eq!(
-            json!(u8::from(actor.on_bridge())),
+            json!(u8::from(status.on_bridge())),
             row["after"]["on_bridge"],
             "{name}: HIGH owns OnBridge"
         );
         assert_eq!(
-            json!(u8::from(actor.in_playfield())),
+            json!(u8::from(status.in_playfield())),
             row["after"]["in_playfield"],
             "{name}: retained Techno3D5"
         );
@@ -796,9 +796,9 @@ fn exact_unit_placement_input_z_matches_existing_original_ramp_controls() {
         }
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .set_on_bridge(on_bridge);
+            .set_on_bridge_for_test(on_bridge);
         assert!(
             sim.with_object_placement_scope(|sim| {
                 sim.reveal_constructed_object_at_coord_with_overlay_context(
@@ -1069,30 +1069,29 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
         );
         assert_actor(&sim, id, &row["after"], name);
         assert_stage(&sim, id, &row["stage_after"], name);
-        let actor = sim.substrate.entities.get(id).unwrap();
+        let (actor, actor_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
         assert_eq!(
             json!([
-                actor.mission.dispatch_timer().start_frame(),
-                actor.mission.dispatch_timer().delay()
+                actor_hot.mission().dispatch_timer().start_frame(),
+                actor_hot.mission().dispatch_timer().delay()
             ]),
             row["after"]["dispatch"],
             "{name}: original ExitObject mission timer"
         );
+        let rearm = sim.substrate.entities.rearm_timer(id).unwrap();
         assert_eq!(
-            json!([
-                actor.seldom.rearm_timer.start_frame(),
-                actor.seldom.rearm_timer.duration()
-            ]),
+            json!([rearm.start_frame(), rearm.duration()]),
             row["after"]["rearm"],
             "{name}: original ExitObject rearm timer"
         );
+        let actor_status = sim.substrate.entities.status(id).unwrap();
         assert_eq!(
-            json!(u8::from(actor.on_bridge())),
+            json!(u8::from(actor_status.on_bridge())),
             row["after"]["on_bridge"],
             "{name}: caller OnBridge"
         );
         assert_eq!(
-            json!(u8::from(actor.in_playfield())),
+            json!(u8::from(actor_status.in_playfield())),
             row["after"]["in_playfield"],
             "{name}: retained Techno3D5"
         );
@@ -1117,9 +1116,8 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             json!(
                 sim.substrate
                     .entities
-                    .get(producer_id)
+                    .mission(producer_id)
                     .unwrap()
-                    .mission
                     .queued()
                     .raw()
             ),
@@ -1219,15 +1217,18 @@ fn retail_factory_exit_radio_matches_original_reciprocal_cleanup() {
             .unwrap();
         let ids = (unit, producer);
         {
-            let endpoint = sim.substrate.entities.get_mut(producer).unwrap();
+            let (endpoint, mut hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(producer)
+                .unwrap();
             endpoint
                 .position
                 .put_location(coord(&before["producer"]["position"]));
-            endpoint
-                .health
+            hot.health_mut()
                 .set_for_test(int(&before["producer"]["health"]));
             let mission = &before["producer"];
-            endpoint.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut().apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(int(&mission["mission"])),
                 suspended: MissionId::from_raw(-1),
                 queued: MissionId::from_raw(int(&mission["queued"])),
@@ -1344,9 +1345,13 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
         actor.set_type_ref_for_test(sim.interner.intern("MOVER"));
         actor.set_owner_for_test(owner);
         actor.set_category_for_test(crate::map::entities::EntityCategory::Unit);
-        actor.set_in_playfield(input["fixture"]["in_playfield"].as_bool().unwrap());
         actor.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         sim.substrate.entities.insert(actor);
+        sim.substrate
+            .entities
+            .status_mut_for_test(90)
+            .unwrap()
+            .set_in_playfield_for_test(input["fixture"]["in_playfield"].as_bool().unwrap());
         sim.substrate
             .mission_assign_exact(90, MissionId::from_known(MissionType::Guard), 100)
             .unwrap();

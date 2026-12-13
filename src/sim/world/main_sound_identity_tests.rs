@@ -71,14 +71,17 @@ fn scene(rules: &RuleSet) -> (Simulation, [u64; 2], u64, u64) {
         actor.set_owner_for_test(owner);
         actor.set_type_ref_for_test(sim.interner.get("SQD").unwrap());
         actor.set_category_for_test(EntityCategory::Unit);
-        actor.lifecycle.set_in_limbo_for_test(false);
-        actor.lifecycle.set_object_alive_for_test(true);
         actor.locomotor = Some(LocomotorState::from_object_type(
             rules.object("SQD").unwrap(),
             0,
         ));
         // Supplied Process result, as in the native no-movement tail controls.
         sim.substrate.entities.insert(actor);
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
         sim.substrate
             .entities
             .body_frame_counter_mut_for_test(id)

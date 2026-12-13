@@ -196,6 +196,7 @@ pub enum SidebarAction {
     /// (the only reason a shown build cameo is not buildable).
     CameoPress {
         type_id: String,
+        category: ProductionCategory,
         right: bool,
         shift: bool,
         endless: bool,
@@ -540,6 +541,7 @@ pub fn hit_test_item(item: &SidebarItem, right_click: bool, shift: bool) -> Side
     if !item.is_superweapon {
         return SidebarAction::CameoPress {
             type_id: item.type_id.clone(),
+            category: item.queue_category,
             right: right_click,
             shift,
             endless: false,

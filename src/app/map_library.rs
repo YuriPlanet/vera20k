@@ -1,4 +1,4 @@
-//! The online map library (docs/en/lobby-protocol.md): in an online room,
+//! The online map library (docs/en/lobby-protocol.md): in Skirmish or an online room,
 //! Choose Map lists the lobby's curated maps under its Online Maps row, and
 //! Use Map on one asks to download it. The download is saved in VERA's own
 //! Maps folder (never the game folder) as a loose `.map`, where it is an
@@ -7,7 +7,7 @@
 //! Favorites row. VERA-only; gamemd has no map
 //! library.
 //!
-//! The catalog is read in the background when the player goes online, and
+//! The catalog is read when the player selects Online Maps in Skirmish or goes online, and
 //! kept for the rest of the run once it arrives. A failed read is tried once
 //! more during that visit, and again on the next. Each entry carries the map's own `[Basic]`, `[Preview]`,
 //! `[PreviewPack]`, `[Waypoints]`, `[Header]` and `[RandomMap]` sections, so
@@ -53,7 +53,7 @@ pub struct OnlineMap {
 }
 
 enum Phase<T> {
-    /// Not read during this online visit: read on going online.
+    /// The library has not been requested during this visit.
     NotStarted,
     Fetching {
         result: Receiver<Result<T>>,

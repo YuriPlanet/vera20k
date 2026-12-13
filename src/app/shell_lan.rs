@@ -748,7 +748,7 @@ fn append_chat_to(
         )
     });
     let (rect, scale, text) = if let Some(dialog) = setup_dialog {
-        let layout = crate::app::input::multiplayer_setup::page_layout(&renderer.gpu, dialog);
+        let layout = crate::app::input::multiplayer_setup::page_layout(&renderer.gpu, dialog, false);
         (layout.chat_log, layout.page.scale, layout.chat_text_scale())
     } else {
         let layout = layout(&renderer.gpu, shell_layout.wide());

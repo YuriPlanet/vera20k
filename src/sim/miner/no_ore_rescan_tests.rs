@@ -329,9 +329,8 @@ fn vera_ai_parked_harvester_goes_back_to_the_ore_after_the_rescan() {
             .sim
             .substrate
             .entities
-            .get(miner)
+            .mission(miner)
             .unwrap()
-            .mission
             .current(),
         guard
     );

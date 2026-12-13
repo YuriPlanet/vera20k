@@ -89,11 +89,14 @@ impl SimTeamTransport for Simulation {
             for (position, &member) in members.iter().enumerate() {
                 self.team_member_join_up(team_id, position, member, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
-                let Some(entity) = self.entities().get(member) else {
+                let Some((entity, hot)) = self.entities().get_with_hot(member) else {
                     continue;
                 };
+                let status = hot.status();
                 if !member_is_live_joined(
                     entity,
+                    status,
+                    hot.health(),
                     team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
                     self.object_placement_scope_active(),
                 ) || entity.passenger_role().passenger_count() == 0
@@ -101,7 +104,7 @@ impl SimTeamTransport for Simulation {
                     continue;
                 }
                 unloaded = false;
-                let coords = object_get_coords(entity, self.resolved_terrain());
+                let coords = object_get_coords(entity, status.on_bridge(), self.resolved_terrain());
                 let on_building = self
                     .occupancy()
                     .first_building_on_layer(
@@ -111,7 +114,7 @@ impl SimTeamTransport for Simulation {
                     )
                     .is_some();
                 if on_building
-                    || entity.mission.effective() == MissionId::from_known(MissionType::Unload)
+                    || hot.mission().effective() == MissionId::from_known(MissionType::Unload)
                 {
                     continue;
                 }
@@ -216,11 +219,13 @@ impl SimTeamTransport for Simulation {
         for (position, &member) in members.iter().enumerate() {
             self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, hot)) = self.entities().get_with_hot(member) else {
                 continue;
             };
             if !member_is_live_joined(
                 entity,
+                hot.status(),
+                hot.health(),
                 team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
                 self.object_placement_scope_active(),
             ) {
@@ -235,8 +240,7 @@ impl SimTeamTransport for Simulation {
                 .flatten();
             let deployer = (unit && object.is_simple_deployer)
                 || (entity.category() == EntityCategory::Infantry && object.deployer);
-            let unloading =
-                entity.mission.effective() == MissionId::from_known(MissionType::Unload);
+            let unloading = hot.mission().effective() == MissionId::from_known(MissionType::Unload);
             let cell = (entity.position.rx() as i16, entity.position.ry() as i16);
             let owner = entity.owner();
             if let Some(building) = building {

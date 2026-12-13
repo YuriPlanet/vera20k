@@ -135,6 +135,8 @@ impl HudFacts {
     /// `location` is `ground_pose::object_location` on the live map.
     pub(crate) fn capture(
         entity: &crate::sim::game_entity::GameEntity,
+        status: crate::sim::entity_store::HotStatus,
+        health: crate::sim::combat::Health,
         at: &crate::app::presentation::frame::Capture<'_>,
         location: DriveCoord,
     ) -> Self {
@@ -181,7 +183,7 @@ impl HudFacts {
                     rules.ares()
                         && entity.category() != EntityCategory::Structure
                         && object.has_radial_indicator()
-                        && !entity.deactivated.is_offline()
+                        && !status.is_offline()
                 })
                 .map_or(0, |object| {
                     object.ares_techno_radial_radius(
@@ -250,13 +252,17 @@ impl HudFacts {
                     sim.house_alliances()
                         .is_allied(sim.interner(), viewer, entity.owner())
                 }) {
-                StatusInfo::capture(entity, object, rules, at.binary_frame)
+                StatusInfo::capture(entity, health, object, rules, at.binary_frame)
             } else {
                 StatusInfo::default()
             },
         };
         Self {
-            get_coords: crate::sim::movement::ground_pose::object_get_coords(entity, terrain),
+            get_coords: crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ),
             location,
             structure,
             // Boxed so a record without extras, most of them, stays small;
@@ -367,6 +373,7 @@ struct StatusInfo {
 impl StatusInfo {
     fn capture(
         entity: &crate::sim::game_entity::GameEntity,
+        health: crate::sim::combat::Health,
         object: Option<&crate::rules::object_type::ObjectType>,
         rules: &RuleSet,
         frame: u32,
@@ -385,7 +392,7 @@ impl StatusInfo {
             .map(|remaining| remaining / FRAMES_PER_SECOND);
         // Building repair: the repair's own owner answers what is left.
         let repair = (entity.category() == EntityCategory::Structure)
-            .then(|| crate::sim::production::repair_remaining(entity, object, rules, frame))
+            .then(|| crate::sim::production::repair_remaining(entity, health, object, rules, frame))
             .flatten()
             .map(|(frames, cost)| (frames / FRAMES_PER_SECOND, cost));
         Self {
@@ -509,7 +516,7 @@ fn health_strip_widened(
         viewer,
         entity.position.rx(),
         entity.position.ry(),
-        sim.effective_fog_of_war(Some(viewer)),
+        sim.requires_local_sight(viewer),
         sim.resolved_terrain(),
     )
 }
@@ -737,7 +744,7 @@ pub(crate) fn module_status_anchor(
             viewer,
             entity.position.rx(),
             entity.position.ry(),
-            sim.effective_fog_of_war(Some(viewer)),
+            sim.requires_local_sight(viewer),
             sim.resolved_terrain(),
         ) {
             return None;
@@ -4245,7 +4252,7 @@ mod tests {
                     sim.fog_mut_for_test()
                         .reveal_cells_for_owner(player, [(20, 20)]);
                 }
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                     1,
                     20,
                     20,
@@ -4259,7 +4266,6 @@ mod tests {
                     5,
                     false,
                 );
-                entity.lifecycle.set_in_limbo_for_test(false);
                 if disguised {
                     let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
                     disguise.acquire(0, None, None);
@@ -4275,7 +4281,10 @@ mod tests {
                     .set_discovered_by_current_house_for_test(
                         input["discovered"].as_bool().unwrap(),
                     );
-                sim.entities_mut_for_test().insert(entity);
+                hot.status_mut_for_test()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(false);
+                sim.entities_mut_for_test().insert_pair((entity, hot));
                 sim.resubmit_entity_display_for_test(1);
                 sim.session_mut_for_test()
                     .set_current_house_for_test(Some(player));
@@ -4296,9 +4305,10 @@ mod tests {
                 if expected {
                     // Being hovered cannot resurrect a limbo member, even
                     // while a retained Display registration still exists.
-                    sim.entity_mut_for_test(1)
+                    sim.entities_mut_for_test()
+                        .status_mut_for_test(1)
                         .unwrap()
-                        .lifecycle
+                        .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(true);
                     assert!(!health_bar_drawable(
                         &sim,
@@ -4347,7 +4357,7 @@ mod tests {
             assert!(sim.fog().is_cell_revealed(viewer, 20, 20));
             assert!(!sim.fog().is_cell_visible(viewer, 20, 20));
         }
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             20,
             20,
@@ -4361,8 +4371,10 @@ mod tests {
             5,
             false,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        sim.entities_mut_for_test().insert(entity);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(viewer));
         let frame = frame_of(&sim);

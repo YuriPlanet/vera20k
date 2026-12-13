@@ -24,9 +24,10 @@ fn retail_inactive_gi_refuses_object_attack_but_keeps_cell_attack() {
     let enemy = sim
         .spawn_object("E1", "Russians", 17, 16, 0, rules)
         .unwrap();
-    sim.entity_mut_for_test(gi)
+    sim.entities_mut_for_test()
+        .status_mut_for_test(gi)
         .unwrap()
-        .deactivated
+        .deactivated_mut_for_test()
         .set_for_test(true);
     assert_eq!(
         object_attack_click_command(
@@ -69,9 +70,10 @@ fn retail_inactive_gi_refuses_object_attack_but_keeps_cell_attack() {
             target_ry: 16
         }]
     );
-    sim.entity_mut_for_test(gi)
+    sim.entities_mut_for_test()
+        .status_mut_for_test(gi)
         .unwrap()
-        .deactivated
+        .deactivated_mut_for_test()
         .set_for_test(false);
     assert_eq!(
         object_click_payload(&sim, rules, OrderMode::Move, gi, gi),
@@ -154,8 +156,11 @@ fn ares_emped_deployer_answers_no_deploy_over_himself() {
     );
     assert_eq!(release(&sim, &[gi]), Some(Ok(LeftRelease::Dispatch)));
     for id in [gi, other] {
-        let entity = sim.entity_mut_for_test(id).unwrap();
-        entity.deactivated.set_for_test(true);
+        let (entity, status) = sim
+            .entities_mut_for_test()
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status.deactivated_mut_for_test().set_for_test(true);
         entity.set_emp_remaining_for_test(150);
     }
     assert_eq!(release(&sim, &[gi, other]), Some(Ok(LeftRelease::Dispatch)));
@@ -191,10 +196,15 @@ fn retail_tank_being_warped_out_neither_attacks_nor_fires() {
         AttackAction::Attack
     );
     assert_eq!(action(&sim, TargetKind::Cell(18, 18)), AttackAction::Attack);
-    sim.entity_mut_for_test(tank)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(99));
-    assert!(sim.entities().get(tank).unwrap().is_warped_out());
+    let (tank_entity, tank_status) = sim
+        .entities_mut_for_test()
+        .get_mut_with_status_for_test(tank)
+        .unwrap();
+    tank_entity.set_temporal_for_test(
+        tank_status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(99),
+    );
+    assert!(sim.entities().status(tank).unwrap().is_warped_out());
     assert_eq!(action(&sim, TargetKind::Entity(enemy)), AttackAction::None);
     assert_eq!(action(&sim, TargetKind::Cell(18, 18)), AttackAction::None);
     assert_eq!(action(&sim, TargetKind::Entity(own)), AttackAction::Select);
@@ -291,9 +301,14 @@ fn retail_mcv_being_warped_out_does_not_deploy() {
     };
     assert!(deploys(&sim).is_some());
     assert_eq!(self_cursor(&sim), Some(CursorId::Deploy));
-    sim.entity_mut_for_test(mcv)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(99));
+    let (mcv_entity, mcv_status) = sim
+        .entities_mut_for_test()
+        .get_mut_with_status_for_test(mcv)
+        .unwrap();
+    mcv_entity.set_temporal_for_test(
+        mcv_status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(99),
+    );
     assert_eq!(deploys(&sim), None);
     assert!(!self_answers_no_deploy(
         &sim,

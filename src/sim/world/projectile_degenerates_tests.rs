@@ -90,7 +90,7 @@ fn map_degenerates_reduces_live_bullet_damage_before_impact() {
                 // armor modifiers. Observe the real receiver, not the fixture
                 // trace for external (non-Bullet) area-damage callers.
                 assert_eq!(
-                    sim.substrate.entities.get(target).unwrap().health.current(),
+                    sim.substrate.entities.health(target).unwrap().current(),
                     300 - expected,
                     "impact does not take a further decrement"
                 );

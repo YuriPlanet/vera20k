@@ -57,10 +57,19 @@ pub fn paint_list(
 ) {
     let depth = SHELL_DROPDOWN_DEPTH - 0.00010;
     if solid_fill {
-        push_solid_rect(out, atlas, geometry.content, SHELL_MODAL_PANEL_RGB, depth);
+        // A hovering transcript can cover roster widgets. Back its whole
+        // surface, including the roster scrollbar's outside edge, so none of
+        // those rows or frame pixels show through the expanded chat.
+        let fill = RectPx::new(
+            geometry.outer.x,
+            geometry.outer.y - scale.factor().ceil() as i32,
+            geometry.outer.w + 2,
+            geometry.outer.h + scale.factor().ceil() as i32,
+        );
+        push_solid_rect(out, atlas, fill, [0.0, 0.0, 0.0], depth);
         if let Some(bar) = geometry.scrollbar {
             let track = scrollbar_interior(bar);
-            push_solid_rect(out, atlas, track, SHELL_MODAL_PANEL_RGB, depth);
+            push_solid_rect(out, atlas, track, [0.0, 0.0, 0.0], depth);
         }
     }
     if let Some(selected) = selected.filter(|i| *i >= top && *i < top + geometry.visible_rows) {

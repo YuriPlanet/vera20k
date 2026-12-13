@@ -39,29 +39,32 @@ impl Arrival {
         }
     }
 
-    fn eligible(&self, actor: &GameEntity, now: u32) -> bool {
+    fn eligible(&self, entities: &EntityStore, actor: &GameEntity, now: u32) -> bool {
+        let Some((_, core, mission)) = entities.get_with_core_and_mission(actor.stable_id()) else {
+            return false;
+        };
         now.wrapping_sub(self.issued) <= self.lifetime
             && self.attempts < MAX_ATTEMPTS
             && self.owner == actor.owner()
-            && actor.is_live_on_map()
-            && !actor.death.is_dying()
+            && core.status().is_live_on_map(core.is_alive())
+            && !core.status().is_dying()
             && actor.unit_follower().is_none()
             && actor.active_tube().is_none()
             && actor
                 .locomotor
                 .as_ref()
                 .is_some_and(|l| l.active_kind() == LocomotorKind::Drive)
-            && actor.mission.suspended() == MissionId::NONE
+            && mission.suspended() == MissionId::NONE
             && actor.navigation.nav_queue().is_empty()
             && actor.navigation.suspended_nav_com().is_none()
-            && actor.attack_target.target().is_none()
+            && core.attack_target().target().is_none()
             && actor.seldom.tether.partner().is_none()
             && matches!(
-                actor.mission.effective().known(),
+                mission.effective().known(),
                 Some(MissionType::Move | MissionType::Guard)
             )
             && matches!(
-                actor.mission.queued().known(),
+                mission.queued().known(),
                 None | Some(MissionType::Guard | MissionType::Move)
             )
     }
@@ -70,7 +73,12 @@ impl Arrival {
 impl PathBatch {
     /// A retry among moving vehicles can find every neighbour occupied.
     /// Keep a live formation order until its ordinary retry timer runs.
-    pub(crate) fn pending_slot(&self, actor: &GameEntity, now: u32) -> bool {
+    pub(crate) fn pending_slot(
+        &self,
+        entities: &EntityStore,
+        actor: &GameEntity,
+        now: u32,
+    ) -> bool {
         let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
             return false;
         };
@@ -80,7 +88,7 @@ impl PathBatch {
                     .abs_diff(actor.position.rx())
                     .max(ry.abs_diff(actor.position.ry()))
                     > RADIUS
-                && slot.eligible(actor, now)
+                && slot.eligible(entities, actor, now)
         })
     }
 
@@ -190,7 +198,7 @@ impl PathBatch {
             let Some(actor) = entities.get(id) else {
                 return false;
             };
-            if !slot.eligible(actor, now) || teams.team_of(id).is_some() {
+            if !slot.eligible(entities, actor, now) || teams.team_of(id).is_some() {
                 return false;
             }
             let (x, y) = slot.goal;
@@ -201,7 +209,7 @@ impl PathBatch {
             let distance = near(actor.position.rx(), actor.position.ry());
             // Keep the assignment during a crossing. Only a stopped
             // driver back on the ground may request a correction.
-            if actor.on_bridge() {
+            if entities.on_bridge(id) {
                 return false;
             }
             let taken = |x, y| {
@@ -225,7 +233,11 @@ impl PathBatch {
                     taken(u, v)
                 })
             };
-            if distance == 0 || actor.mission.queued() != MissionId::NONE {
+            if distance == 0
+                || entities
+                    .mission(id)
+                    .is_none_or(|m| m.queued() != MissionId::NONE)
+            {
                 return true;
             }
             let Some(grid) = grid else {

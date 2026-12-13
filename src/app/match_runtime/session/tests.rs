@@ -117,6 +117,49 @@ fn host_changes_preserve_peer_ready_until_service_update_and_removal_reindexes_l
     );
 }
 
+/// In a VERA room the host drags an AI to another team, then changes its
+/// difficulty: it stays on that team. The row change used to reset the
+/// team, so the AI jumped back to the first team box.
+#[test]
+fn a_vera_room_ai_keeps_its_team_when_its_difficulty_changes() {
+    use crate::skirmish_launch::{AiDifficulty, LaunchTeam};
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(network_fixture(), true, Some(7), true)
+        .unwrap();
+    session
+        .choose_network_row_kind(0, super::NetworkRowKind::Ai(AiDifficulty::Easy))
+        .unwrap();
+    let mut slot = session.network_row_choices(0).unwrap();
+    slot.team = LaunchTeam::Team(1);
+    session.set_network_row_choices(0, slot).unwrap();
+    session
+        .choose_network_row_kind(0, super::NetworkRowKind::Ai(AiDifficulty::Hard))
+        .unwrap();
+    assert_eq!(session.network_display_ai(0), Some(AiDifficulty::Hard));
+    assert_eq!(session.network_row_choices(0).unwrap().team, LaunchTeam::Team(1));
+}
+
+/// The room's "Players N/places" count: people seated to play and AI,
+/// against the map's seats in a room that does not share bases.
+#[test]
+fn a_vera_room_counts_its_players_and_ai_against_its_places() {
+    use crate::skirmish_launch::AiDifficulty;
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(network_fixture(), true, Some(7), true)
+        .unwrap();
+    let (people, places) = session.network_player_places().unwrap();
+    assert_eq!(places, usize::from(session.network_player_row_limit()));
+    let free = session.network_ai_seat().unwrap();
+    session
+        .choose_network_row_kind(free, super::NetworkRowKind::Ai(AiDifficulty::Easy))
+        .unwrap();
+    assert_eq!(session.network_player_places(), Some((people + 1, places)));
+}
+
 #[test]
 fn kick_unbinds_row_but_departure_owns_source_roster_compaction() {
     let mut session = MatchSession::default();

@@ -41,8 +41,12 @@ fn supplied_fixture(rules: &RuleSet, fixture: &Value, row: &Value) -> (Simulatio
     assert!(rules.object("HTK").unwrap().passengers > 0);
     sim.session
         .set_binary_frame_for_test(fixture["frame"].as_u64().unwrap() as u32);
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    let (entity, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(id)
+        .unwrap();
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(before["mission"].as_i64().unwrap() as i32),
         suspended: MissionId::from_raw(before["suspended_mission"].as_i64().unwrap() as i32),
         queued: MissionId::from_raw(before["queued"].as_i64().unwrap() as i32),
@@ -59,7 +63,7 @@ fn supplied_fixture(rules: &RuleSet, fixture: &Value, row: &Value) -> (Simulatio
     entity
         .navigation
         .set_suspended_nav_com_for_test(nav(&before["suspended_nav"]));
-    entity.attack_target.set_for_test(target(&before["target"]));
+    hot.attack_target_mut().set_for_test(target(&before["target"]));
     entity
         .seldom
         .suspended_attack_target
@@ -94,7 +98,7 @@ fn supplied_fixture(rules: &RuleSet, fixture: &Value, row: &Value) -> (Simulatio
 
 fn assert_mission_state(sim: &Simulation, id: u64, expected: &Value) {
     let entity = sim.substrate.entities.get(id).unwrap();
-    let state = entity.mission.clone();
+    let state = sim.substrate.entities.mission(id).unwrap();
     for (key, actual) in [
         ("mission", i64::from(state.current().raw())),
         ("suspended_mission", i64::from(state.suspended().raw())),
@@ -112,7 +116,10 @@ fn assert_mission_state(sim: &Simulation, id: u64, expected: &Value) {
         assert_eq!(actual, expected[key].as_i64().unwrap(), "{key}");
     }
     assert_eq!(entity.navigation.nav_com(), nav(&expected["nav"]));
-    assert_eq!(entity.attack_target.target(), target(&expected["target"]));
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(id),
+        target(&expected["target"])
+    );
     assert_eq!(
         entity.navigation.suspended_nav_com(),
         nav(&expected["suspended_nav"])

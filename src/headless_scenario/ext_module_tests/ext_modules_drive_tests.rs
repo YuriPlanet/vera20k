@@ -309,9 +309,8 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
             .runtime
             .simulation
             .entities_mut_for_test()
-            .get_mut(attacker)
+            .attack_target_mut_for_test(attacker)
             .expect("attacker")
-            .attack_target
             .set_for_test(Some(TargetKind::Entity(at)));
     };
     aim(&mut scene, far);
@@ -649,7 +648,7 @@ fn start_cell(scene: &HeadlessScenario, index: usize) -> (u16, u16) {
     sim.houses()[&owner].base_center().unwrap_or_else(|| {
         sim.entities()
             .iter_sorted()
-            .find(|(_, e)| e.owner() == owner && e.lifecycle.object_alive())
+            .find(|&(id, e)| e.owner() == owner && sim.entities().is_object_alive(id))
             .map(|(_, e)| (e.position.rx(), e.position.ry()))
             .expect("the house has an object")
     })
@@ -875,8 +874,12 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
         let target = sim
             .entities()
             .iter_sorted()
-            .filter(|(_, e)| {
-                e.owner() == owner && e.lifecycle.object_alive() && !e.lifecycle.in_limbo()
+            .filter(|&(id, e)| {
+                e.owner() == owner
+                    && sim
+                        .entities()
+                        .status(id)
+                        .is_some_and(|s| s.is_object_alive() && !s.in_limbo())
             })
             .min_by_key(|(_, e)| {
                 let (dx, dy) = (

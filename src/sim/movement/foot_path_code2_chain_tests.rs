@@ -43,9 +43,9 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, type_name: &str, cell: (u16, u16
 /// facing north.
 fn stopped(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16), head: Option<u8>) -> u64 {
     let id = spawn(sim, rules, "TANK", cell);
-    let tank = sim.substrate.entities.get_mut(id).unwrap();
+    let (tank, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
     tank.foot_speed.set_speed_fraction(SIM_ZERO);
-    tank.body_facing = FacingClass::new(0, 0);
+    *body_facing = FacingClass::new(0, 0);
     tank.navigation
         .set_path_replay_for_test(FootPathQueue::for_test(
             head.into_iter().collect(),
@@ -59,9 +59,9 @@ fn stopped(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16), head: Option
 /// steps north.
 fn moving(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16), facing: u16) -> u64 {
     let id = stopped(sim, rules, cell, Some(NORTH));
-    let tank = sim.substrate.entities.get_mut(id).unwrap();
+    let (tank, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
     tank.foot_speed.set_speed_fraction(SIM_ONE);
-    tank.body_facing = FacingClass::new(facing, 0);
+    *body_facing = FacingClass::new(facing, 0);
     id
 }
 
@@ -193,7 +193,10 @@ fn a_stopped_foot_heads_for_its_path_head() {
     let mut sim = arena(&rules);
     spawn(&mut sim, &rules, "HUT", (11, 10));
     let tank = stopped(&mut sim, &rules, (10, 10), Some(EAST));
-    sim.substrate.entities.get_mut(tank).unwrap().body_facing = FacingClass::new(0x4000, 0);
+    *sim.substrate
+        .entities
+        .body_facing_mut_for_test(tank)
+        .unwrap() = FacingClass::new(0x4000, 0);
 
     assert!(jams(&sim, (10, 10)), "the head steps east onto the hut");
     set_head(&mut sim, tank, Some(NORTH));
@@ -226,7 +229,10 @@ fn a_moving_foot_heads_along_its_facing() {
 
     assert!(jams(&sim, (10, 10)), "facing east, onto the hut");
     for (facing, onto_hut) in [(0x3000, true), (0x2FFF, false), (0, false)] {
-        sim.substrate.entities.get_mut(tank).unwrap().body_facing = FacingClass::new(facing, 0);
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(tank)
+            .unwrap() = FacingClass::new(facing, 0);
         assert_eq!(jams(&sim, (10, 10)), onto_hut, "facing {facing:#06x}");
     }
     assert_eq!(dir_from_facing16(0x2FFF), NORTH_EAST);
@@ -245,9 +251,9 @@ fn a_bridge_cell_lists_a_bridge_occupant_on_its_deck() {
     let set_on_bridge = |sim: &mut Simulation, on: bool| {
         sim.substrate
             .entities
-            .get_mut(tank)
+            .status_mut_for_test(tank)
             .unwrap()
-            .set_on_bridge(on);
+            .set_on_bridge_for_test(on);
     };
     let set_level = |sim: &mut Simulation, cell: (u16, u16), level: u8| {
         let terrain = sim.map.resolved_terrain.as_mut().unwrap();

@@ -437,31 +437,25 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
                 assert_eq!(sim.test_parts().scenario_rng.state(), before, "no selection draw");
             }
             if kind == "ROCKET" && height > 0 {
-                let entity = sim.test_parts().substrate.entities.get(id).unwrap();
+                let (entity, hot) = sim.test_parts().substrate.entities.get_with_hot(id).unwrap();
+                let status = hot.status();
                 assert!(
                     entity.crash.is_crashing(),
                     "common Crashable tail follows splash"
                 );
-                assert!(entity.lifecycle.object_alive());
-                assert_eq!(entity.health.current(), 0);
-                assert!(!entity.death.is_dying());
+                assert!(status.is_object_alive());
+                assert_eq!(hot.health().current(), 0);
+                assert!(!status.is_dying());
                 assert!(!sim.test_parts().substrate.pending_delete.contains_object(&id));
                 continue;
             }
-            assert!(
-                !sim.test_parts().substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .lifecycle
-                    .object_alive()
-            );
+            assert!(!sim.test_parts().substrate.entities.is_object_alive(id));
             assert!(sim.test_parts().substrate.pending_delete.contains_object(&id));
         } else if kind == "SHIP" {
             assert!(played.is_empty(), "ship sinking precedes water splash");
-            let ship = sim.test_parts().substrate.entities.get(id).unwrap();
+            let (ship, ship_hot) = sim.test_parts().substrate.entities.get_with_hot(id).unwrap();
             assert!(ship.sinking.is_active());
-            assert_eq!(ship.health.current(), 1);
+            assert_eq!(ship_hot.health().current(), 1);
         } else {
             assert!(
                 played.len() >= 2,
@@ -668,18 +662,24 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
             // Original Unit ReceiveDamage737E33..737E5E restores the ship
             // after the fatal receiver and retains it for Unit AI's sinking
             // suffix.
-            let retained = sim.test_parts().substrate.entities.get(ship).expect("retained hull");
+            let (retained, retained_hot) = sim
+                .test_parts()
+                .substrate
+                .entities
+                .get_with_hot(ship)
+                .expect("retained hull");
+            let retained_status = retained_hot.status();
             assert_eq!(
-                retained.health.current(),
+                retained_hot.health().current(),
                 1,
                 "a sinking hull retains native Health 1 until its terminal AI visit"
             );
-            assert!(retained.lifecycle.object_alive());
-            assert!(!retained.lifecycle.in_limbo());
+            assert!(retained_status.is_object_alive());
+            assert!(!retained_status.in_limbo());
             assert!(retained.seldom.in_logic_vector.is_member());
             assert!(!sim.test_parts().substrate.pending_delete.contains_object(&ship));
             assert!(
-                !retained.lifecycle.cell_marked(),
+                !retained_status.cell_marked(),
                 "native737F7A still unmarks the hull"
             );
             let owner = retained.owner();
@@ -710,9 +710,10 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 assert_eq!(rng, repeat["rng_before"][stream].as_str().unwrap());
             }
             let input = &repeat["input"];
-            let retained = sim.test_parts().substrate.entities.get(ship).unwrap();
+            let (retained, retained_hot) =
+                sim.test_parts().substrate.entities.get_with_hot(ship).unwrap();
             assert_eq!(
-                i64::from(retained.health.current()),
+                i64::from(retained_hot.health().current()),
                 input["initial_health"]
             );
             assert_eq!(
@@ -742,10 +743,12 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 direct_hit,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let retained = sim.test_parts().substrate.entities.get(ship).unwrap();
-            assert_eq!(i64::from(retained.health.current()), repeat["health"]);
+            let (retained, retained_hot) =
+                sim.test_parts().substrate.entities.get_with_hot(ship).unwrap();
+            let retained_status = retained_hot.status();
+            assert_eq!(i64::from(retained_hot.health().current()), repeat["health"]);
             assert_eq!(
-                u64::from(retained.lifecycle.object_alive()),
+                u64::from(retained_status.is_object_alive()),
                 repeat["alive"]
             );
             assert_eq!(u64::from(retained.sinking.is_active()), repeat["sinking"]);
@@ -753,7 +756,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 u64::from(sim.test_parts().houses[&owner].stats().units_lost()),
                 repeat["losses"]
             );
-            assert!(!retained.lifecycle.cell_marked());
+            assert!(!retained_status.cell_marked());
             assert!(retained.seldom.in_logic_vector.is_member());
             for (stream, rng) in [
                 ("main", sim.test_parts().main_rng.native_state_hex()),
@@ -1584,8 +1587,12 @@ fn play_destroy(
     let id = spawn(&mut sim, rules, kind, 12, 12);
     let owner = sim.test_parts().houses.order()[0];
     {
+        *sim.test_parts_mut()
+            .substrate
+            .entities
+            .body_facing_mut_for_test(id)
+            .unwrap() = FacingClass::new(raw_facing, 0);
         let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-        entity.body_facing = FacingClass::new(raw_facing, 0);
         entity.barrel_facing = Some(FacingClass::new(raw_facing, 0));
     }
     let before_rng = sim.test_parts().scenario_rng.clone();
@@ -1678,8 +1685,12 @@ fn phobos_destroy_anim_stores_owner_invoker_and_death_facings() {
     let id = spawn(&mut sim, &rules, "EVEN", 12, 12);
     let owner = sim.test_parts().houses.order()[0];
     {
+        *sim.test_parts_mut()
+            .substrate
+            .entities
+            .body_facing_mut_for_test(id)
+            .unwrap() = FacingClass::new(0x8000, 0);
         let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-        entity.body_facing = FacingClass::new(0x8000, 0);
         entity.barrel_facing = Some(FacingClass::new(0x8000, 0));
     }
     kill_destroy_anim(&mut sim, &rules, id);
@@ -1751,8 +1762,12 @@ fn phobos_destroy_anim_stores_the_turret_facing_only_with_a_turret() {
     let id = spawn(&mut sim, &rules, "TURRET", 12, 12);
     let owner = sim.test_parts().houses.order()[0];
     {
+        *sim.test_parts_mut()
+            .substrate
+            .entities
+            .body_facing_mut_for_test(id)
+            .unwrap() = FacingClass::new(0x1234, 0);
         let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-        entity.body_facing = FacingClass::new(0x1234, 0);
         entity.barrel_facing = Some(FacingClass::new(0x1234, 0));
     }
     kill_destroy_anim(&mut sim, &rules, id);

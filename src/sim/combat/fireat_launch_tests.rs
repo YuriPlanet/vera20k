@@ -30,8 +30,12 @@ fn retail_shipyard_target_offset_reaches_effect_coordinate() {
         let id = sim
             .spawn_object(name, "Russians", 10, 20, 0, &rules)
             .unwrap();
-        let target = sim.substrate.entities.get(id).unwrap();
-        let centre = crate::sim::movement::ground_pose::object_get_coords(target, None);
+        let (target, target_status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let centre = crate::sim::movement::ground_pose::object_get_coords(
+            target,
+            target_status.on_bridge(),
+            None,
+        );
         assert_eq!(
             super::fire_coord::effect_target_coordinate(
                 &sim.substrate.entities,
@@ -161,14 +165,7 @@ fn assert_read_only_native_aim(duel: &Duel, source_id: u64, row: &serde_json::Va
     let hash = duel.sim.state_hash();
     let main_rng = duel.sim.main_rng.logical_state();
     let scenario_rng = duel.sim.scenario_rng.logical_state();
-    let tarcom = duel
-        .sim
-        .substrate
-        .entities
-        .get(source_id)
-        .unwrap()
-        .attack_target
-        .target();
+    let tarcom = duel.sim.substrate.entities.attack_target_of(source_id);
     let actual = super::aim_coord::led_target_coordinate(
         &duel.sim.substrate.entities,
         &duel.sim.substrate.voxel_anims,
@@ -217,13 +214,13 @@ fn original_aim_query_reads_live_motion_rank_and_facing_without_mutation() {
         (0x4000, "moving_target_aim_16384"),
         (0xc000, "moving_target_aim_49152"),
     ] {
+        let frame = duel.sim.session.binary_frame();
         duel.sim
             .substrate
             .entities
-            .get_mut(target)
+            .body_facing_mut_for_test(target)
             .unwrap()
-            .body_facing
-            .snap(facing, duel.sim.session.binary_frame());
+            .snap(facing, frame);
         assert_read_only_native_aim(&duel, source, attack_aim_row(&corpus, "aim_cases", name));
     }
     duel.sim
@@ -263,10 +260,14 @@ fn original_direct_fireat_keeps_argument_speed_separate_from_live_tarcom_aim() {
         return;
     };
     begin_native_aim_motion(&mut duel, target);
-    let actor = duel.sim.substrate.entities.get_mut(target).unwrap();
-    actor
-        .body_facing
-        .snap(0xc000, duel.sim.session.binary_frame());
+    let frame = duel.sim.session.binary_frame();
+    let (actor, body_facing) = duel
+        .sim
+        .substrate
+        .entities
+        .get_mut_with_body_facing(target)
+        .unwrap();
+    body_facing.snap(0xc000, frame);
     actor.veterancy.set_veteran();
     let row = attack_aim_row(
         &corpus,
@@ -455,10 +456,7 @@ fn target_uninit_clears_tarcom_before_aim_query_and_physical_removal() {
         duel.sim
             .substrate
             .entities
-            .get(source)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(source)
             .is_none(),
         "PointerExpired clears the live reference first"
     );
@@ -557,36 +555,32 @@ impl Duel {
     }
 
     fn location(&self, id: u64) -> ProjectileCoord {
-        let entity = self.sim.substrate.entities.get(id).unwrap();
+        let (entity, status) = self.sim.substrate.entities.get_with_status(id).unwrap();
         ProjectileCoord::new(
             i32::from(entity.position.rx()) * 256 + entity.position.sub_x().to_num::<i32>(),
             i32::from(entity.position.ry()) * 256 + entity.position.sub_y().to_num::<i32>(),
             crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
+                status.on_bridge(),
                 self.sim.map.resolved_terrain.as_ref(),
             ),
         )
     }
 
     fn actor_state(&self, id: u64) -> String {
-        let Some(actor) = self.sim.substrate.entities.get(id) else {
+        let Some((actor, hot)) = self.sim.substrate.entities.get_with_hot(id) else {
             return format!("{id}: retired");
         };
         format!(
             "{id}: location={:?}, health={}, mission={:?}, target={:?}, nav={:?}, moving={:?}, fraction={:?}, last_fire={}",
             self.location(id),
-            actor.health.current(),
-            actor.mission,
-            actor.attack_target,
+            hot.health().current(),
+            hot.mission(),
+            hot.attack_target(),
             actor.navigation.nav_com(),
             crate::sim::movement::motion_query::is_moving(actor),
             actor.foot_speed.applied_fraction(),
-            self.sim
-                .substrate
-                .entities
-                .last_fire_frame(actor.stable_id())
-                .unwrap()
-                .frame(),
+            hot.last_fire_frame().frame(),
         )
     }
 
@@ -716,9 +710,8 @@ fn a_chaos_drone_gasses_its_own_cell() {
             super::TargetKind::Cell(16, 16),
             "the gas is fired at the drone's own cell"
         );
-        let actor = duel.sim.substrate.entities.get(drone).unwrap();
         assert_eq!(
-            actor.attack_target.target(),
+            duel.sim.substrate.entities.attack_target_of(drone),
             Some(super::TargetKind::Entity(target)),
             "TarCom keeps the GI"
         );

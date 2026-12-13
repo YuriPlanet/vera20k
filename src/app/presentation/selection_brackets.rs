@@ -213,7 +213,7 @@ mod tests {
         e.seldom
             .type_facts
             .set_foundation_for_test(f.name.to_owned().into());
-        let center = object_get_coords(&e, None);
+        let center = object_get_coords(&e, false, None);
         let mut camera: [i32; 2] = point(&g["input"]["camera"]);
         camera[1] += 15; // Shared VERA world-row bias.
         building_bracket_lines(

@@ -1445,6 +1445,19 @@ impl HouseState {
         &mut self.base_plan
     }
 
+    /// VERA: keep only queued AI buildings whose base-plan node is still open.
+    /// The tail stores type indices, so a plan edit, a filled node or a removed
+    /// node can leave a type the factory would build without a plan node.
+    pub(crate) fn prune_ai_building_queue(&mut self) {
+        let base_plan = &self.base_plan;
+        self.ai_production.retain_queued_buildings(|type_index| {
+            base_plan
+                .nodes()
+                .iter()
+                .any(|node| !node.filled && node.type_or_control == type_index)
+        });
+    }
+
     pub(crate) fn base_reservation_mut(&mut self) -> &mut BaseReservationState {
         &mut self.base_reservation
     }

@@ -48,9 +48,9 @@ pub(super) fn try_file_merge(
     rules: &RuleSet,
 ) -> Result<bool, String> {
     let family = TrackFamily::Drive;
-    let (Some(batch), Some(actor), Some(from), Some(grid), Some(terrain)) = (
+    let (Some(batch), Some((actor, core)), Some(from), Some(grid), Some(terrain)) = (
         batch,
-        substrate.entities.get(id),
+        substrate.entities.get_with_core(id),
         call.chain_target_facing(),
         map.path_grid.as_deref(),
         map.resolved_terrain.as_ref(),
@@ -59,13 +59,13 @@ pub(super) fn try_file_merge(
     };
     if !at_fork(DIAGONAL, state.cursor())
         || state.reversed()
-        || !actor.is_live_on_map()
-        || actor.on_bridge()
+        || !core.status().is_live_on_map(core.is_alive())
+        || core.status().on_bridge()
         || !drive_track::turn_track_at(state.turn_index() as usize)
             .is_some_and(|t| t.normal_track == DIAGONAL)
         || ground_pose::position_world_xy(&actor.position) != xy
         || d >= 8
-        || !batch.merging(actor, DIRECTION_DELTAS[d as usize])
+        || !batch.merging(&substrate.entities, actor, DIRECTION_DELTAS[d as usize])
         || actor
             .navigation
             .path_replay()
@@ -73,8 +73,8 @@ pub(super) fn try_file_merge(
             .first()
             != Some(&d)
         || actor.active_tube().is_some()
-        || actor.death.is_dying()
-        || actor.attack_target.target().is_some()
+        || core.status().is_dying()
+        || core.attack_target().target().is_some()
         || actor.seldom.tether.partner().is_some()
         || interner
             .object_type(actor.type_ref(), rules)

@@ -116,9 +116,6 @@ fn fixture(kind: LocomotorKind) -> Simulation {
     let mut entity = GameEntity::test_default(1, "TURN", "Americans", 8, 8);
     entity.set_type_ref_for_test(sim.intern("TURN"));
     entity.set_owner_for_test(sim.intern("Americans"));
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
     match kind {
         LocomotorKind::Drive => assert!(
@@ -138,6 +135,12 @@ fn fixture(kind: LocomotorKind) -> Simulation {
         _ => unreachable!(),
     }
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim.substrate.occupancy =
         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
     sim
@@ -235,11 +238,11 @@ fn live_facing_sampler_matches_108_representable_native_rows() {
 fn setup_turn(sim: &mut Simulation, kind: LocomotorKind, live: bool, latch: bool, active: bool) {
     sim.session
         .set_binary_frame_for_test(if live { 101 } else { 132 });
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
     let mut facing = FacingClass::new(0, 1);
     facing.set(0x2000, 100);
     assert_eq!(facing.is_rotating(sim.session.binary_frame()), live);
-    entity.body_facing = facing;
+    *body_facing = facing;
     set_retained(
         entity,
         kind,
@@ -283,9 +286,8 @@ fn actual_turn_completion_reason_zero_does_not_promote_queued_mission() {
         setup_turn(&mut sim, kind, false, true, false);
         sim.substrate
             .entities
-            .get_mut(1)
+            .mission_mut_for_test(1)
             .unwrap()
-            .mission
             .apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_known(MissionType::Move),
                 suspended: MissionId::NONE,
@@ -296,11 +298,11 @@ fn actual_turn_completion_reason_zero_does_not_promote_queued_mission() {
                 ai_counter: 11,
                 dispatch_timer: MissionDispatchTimer::from_raw(3, 90),
             });
-        let before = sim.substrate.entities.get(1).unwrap().mission.clone();
+        let before = sim.substrate.entities.mission(1).unwrap();
         sim.process_ground_locomotor_for_test(1, Some(&rules), None, None)
             .unwrap();
         assert!(!retained(sim.substrate.entities.get(1).unwrap(), kind).1);
-        assert_eq!(sim.substrate.entities.get(1).unwrap().mission, before);
+        assert_eq!(sim.substrate.entities.mission(1).unwrap(), before);
         // Positive control: the same receiver with arrival reason2 must
         // promote this fixture, without dispatching the new mission handler.
         sim.unit_per_cell_process(
@@ -310,7 +312,7 @@ fn actual_turn_completion_reason_zero_does_not_promote_queued_mission() {
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let mission = sim.substrate.entities.get(1).unwrap().mission.clone();
+        let mission = sim.substrate.entities.mission(1).unwrap();
         assert_eq!(mission.current().known(), Some(MissionType::Unload));
         assert_eq!(mission.queued(), MissionId::NONE);
         assert_eq!(mission.handler_state(), 0);
@@ -343,7 +345,11 @@ fn actual_process_exact_destination_bypasses_sampler_for_guard_but_not_move() {
                 }
                 _ => unreachable!(),
             }
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            sim.substrate
+                .entities
+                .mission_mut_for_test(1)
+                .unwrap()
+                .apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_known(mission),
                 suspended: MissionId::NONE,
                 queued: MissionId::NONE,
@@ -435,7 +441,10 @@ fn both_family_latches_survive_serde_snapshot_and_change_current_hash() {
                 .and_then(|r| r.retained())
                 .cloned()
         );
-        assert_eq!(after.body_facing, before.body_facing);
+        assert_eq!(
+            restored.substrate.entities.body_facing(1),
+            sim.substrate.entities.body_facing(1)
+        );
         assert_eq!(restored.state_hash(), latched_hash);
     }
 }
@@ -471,11 +480,12 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
                     .mover_facts_mut_for_test(1)
                     .unwrap()
                     .set_drive_accelerates_for_test(false);
-                let entity = sim.substrate.entities.get_mut(1).unwrap();
+                let (entity, body_facing) =
+                    sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
                 entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
                 // Facing the path's east octant, the refused mover reaches
                 // Can_Enter_Cell; facing north, the other turns first.
-                entity.body_facing = FacingClass::new(if refused { 0x4000 } else { 0 }, 0);
+                *body_facing = FacingClass::new(if refused { 0x4000 } else { 0 }, 0);
                 entity.foot_speed.set_speed_fraction(SimFixed::lit("0.25"));
                 let speed_before = entity.foot_speed.clone();
                 entity
@@ -524,10 +534,13 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
                     let mut blocker = GameEntity::test_default(99, "TURN", "Americans", 9, 8);
                     blocker.set_type_ref_for_test(sim.intern("TURN"));
                     blocker.set_owner_for_test(sim.intern("Americans"));
-                    blocker.lifecycle.set_object_alive_for_test(true);
-                    blocker.lifecycle.set_in_limbo_for_test(false);
-                    blocker.lifecycle.set_cell_marked_for_test(true);
                     sim.substrate.entities.insert(blocker);
+                    let status = sim.substrate.entities.status_mut_for_test(99).unwrap();
+                    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+                    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_cell_marked_for_test(true);
                     sim.substrate.occupancy =
                         crate::sim::occupancy::OccupancyGrid::rebuild(&sim.substrate.entities);
                 }
@@ -594,7 +607,10 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
                     0
                 );
                 if !refused {
-                    assert_eq!(entity.body_facing.destination(), 0x4000);
+                    assert_eq!(
+                        sim.substrate.entities.body_facing(1).unwrap().destination(),
+                        0x4000
+                    );
                     assert_eq!(
                         entity.navigation.path_replay().remaining_directions(),
                         &[2, 2]
@@ -639,7 +655,7 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
                 .slope_type,
             5
         );
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
         entity
             .locomotor
             .as_mut()
@@ -654,7 +670,7 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
             .navigation
             .set_path_replay_for_test(FootPathQueue::for_test(vec![0, 0], 0, Some((8, 8))));
         let before_position = super::super::ground_pose::position_world_coord(&entity.position);
-        let before_facing = serde_json::to_value(entity.body_facing).unwrap();
+        let before_facing = serde_json::to_value(*body_facing).unwrap();
         let before_queue = entity.navigation.path_replay().clone();
         let before_track = retained(entity, kind).2;
         sim.substrate
@@ -675,7 +691,7 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
             before_position
         );
         assert_eq!(
-            serde_json::to_value(entity.body_facing).unwrap(),
+            serde_json::to_value(sim.substrate.entities.body_facing(1).unwrap()).unwrap(),
             before_facing
         );
         assert_eq!(entity.navigation.path_replay().clone(), before_queue);

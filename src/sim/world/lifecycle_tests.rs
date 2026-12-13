@@ -73,7 +73,7 @@ mod wave_tests;
 pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: EntityCategory) {
     let owner = sim.interner.intern("Americans");
     let type_ref = sim.interner.intern("TEST");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
         stable_id,
         2,
         3,
@@ -88,7 +88,9 @@ pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: Enti
         category != EntityCategory::Infantry,
     );
     entity.set_category_for_test(category);
-    sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(entity, entity_hot);
 }
 
 /// An Infantry fixture on the Walk locomotor, whose Limbo hook clears his
@@ -120,7 +122,7 @@ fn insert_reservation_building(
         )
     });
     let type_ref = sim.interner.intern(&format!("BUILDING{stable_id}"));
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
         stable_id,
         rx,
         ry,
@@ -142,7 +144,9 @@ fn insert_reservation_building(
         .seldom
         .type_facts
         .set_base_reservation_spacing_for_test(Some(spacing));
-    sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(entity, entity_hot);
     owner
 }
 
@@ -374,8 +378,12 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(npatch: bool
     insert_entity(&mut sim, 2, crate::map::entities::EntityCategory::Aircraft);
     let aircraft = 2;
     // The downed landing aircraft: dying, docked at its pad.
-    let entity = sim.substrate.entities.get_mut(aircraft).unwrap();
-    entity.death.set_dying_for_test(true);
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(aircraft)
+        .unwrap();
+    status.death_mut_for_test().set_dying_for_test(true);
     let mut ammo = crate::sim::ammo::TechnoAmmo::new(2);
     ammo.set_dock(Some(999), crate::sim::game_entity::NameNote::fixture());
     entity.install_ammo_for_test(Some(ammo));

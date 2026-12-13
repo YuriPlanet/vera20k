@@ -327,14 +327,15 @@ fn can_detonate_on(
     house: Option<InternedId>,
     target_id: u64,
 ) -> bool {
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, core)) = entities.get_with_core(target_id) else {
         return false;
     };
-    if target.lifecycle.in_limbo()
-        || !target.lifecycle.object_alive()
-        || target.health.current() <= 0
+    let status = core.status();
+    if status.in_limbo()
+        || !status.is_object_alive()
+        || !core.is_alive()
         || target.sinking.is_active()
-        || target.is_warped_out()
+        || status.is_warped_out()
     {
         return false;
     }
@@ -348,7 +349,7 @@ fn can_detonate_on(
     ) {
         return false;
     }
-    can_affect_target(interner, session, terrain, rules, warhead, target)
+    can_affect_target(interner, session, terrain, rules, warhead, target, status)
 }
 
 /// `WarheadTypeExt::CanAffectTarget` (`WarheadType/Body.cpp:37..57`) past
@@ -363,12 +364,14 @@ fn can_affect_target(
     rules: &RuleSet,
     warhead: &WarheadType,
     target: &crate::sim::game_entity::GameEntity,
+    target_status: crate::sim::entity_store::HotStatus,
 ) -> bool {
     if !warhead.effects_require_verses {
         return true;
     }
     let in_air = crate::sim::movement::air_movement::is_high_flying(
         target,
+        target_status,
         terrain,
         Some((rules, interner)),
     );
@@ -507,7 +510,7 @@ fn apply_one(
     if roll.chance < dice {
         return false;
     }
-    let Some(target) = world.substrate.entities.get(target_id) else {
+    let Some((target, target_core)) = world.substrate.entities.get_with_core(target_id) else {
         return false;
     };
     let target_object = world.interner.object_type(target.type_ref(), rules);
@@ -533,7 +536,7 @@ fn apply_one(
     }
     let strength = target_object.map_or(0, |object| object.strength);
     if !super::health_in_threshold(
-        target.health.current(),
+        target_core.health().current(),
         strength,
         crit.affects_above_percent(),
         crit.affects_below_percent(),
@@ -597,11 +600,12 @@ fn crit_effects(
 ) -> bool {
     let crit = &warhead.crit;
     let globals = rules.crit_globals();
-    let Some(target) = world.substrate.entities.get(target_id) else {
+    let Some((target, target_status)) = world.substrate.entities.get_with_status(target_id) else {
         return false;
     };
     let coord = crate::sim::movement::ground_pose::object_get_coords(
         target,
+        target_status.on_bridge(),
         world.map.resolved_terrain.as_ref(),
     );
     let anim_coord = crate::sim::anim_class::AnimWorldCoord {
@@ -1044,8 +1048,12 @@ fn detonation_targets(
     }
     intended_target
         .filter(|&id| {
-            entities.get(id).is_some_and(|target| {
-                let coords = crate::sim::movement::ground_pose::object_get_coords(target, terrain);
+            entities.get_with_status(id).is_some_and(|(target, status)| {
+                let coords = crate::sim::movement::ground_pose::object_get_coords(
+                    target,
+                    status.on_bridge(),
+                    terrain,
+                );
                 let dx = i64::from(impact.x) - i64::from(coords.x);
                 let dy = i64::from(impact.y) - i64::from(coords.y);
                 let dz = i64::from(impact.z) - i64::from(coords.z);

@@ -67,6 +67,38 @@ pub enum ObjectCategory {
     Building,
 }
 
+/// Phobos `EdgeType`: which map edge a reinforcement aircraft spawns from or
+/// retreats to.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum AircraftEdgeMode {
+    /// The house's authored `Edge=` (or waypoint edge), the stock choice.
+    #[default]
+    Owner,
+    /// The edge nearest the target or the aircraft's current cell.
+    Closest,
+    /// A random one of the four edges, drawn before the stock edge scan.
+    Random,
+}
+
+impl AircraftEdgeMode {
+    /// Phobos' case-insensitive `EdgeType` parser. Invalid text keeps the
+    /// caller's current value, so this answers `None`.
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        if raw.eq_ignore_ascii_case("owner") {
+            Some(Self::Owner)
+        } else if raw.eq_ignore_ascii_case("closest") {
+            Some(Self::Closest)
+        } else if raw.eq_ignore_ascii_case("random") {
+            Some(Self::Random)
+        } else {
+            None
+        }
+    }
+}
+
 /// `TechnoTypeClass+394`: constructor710CA5 and INI reader477590.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(i32)]
@@ -884,9 +916,28 @@ pub struct ObjectType {
     /// aircraft sets after Unlimbo, overriding its own `FlightLevel`. `None`
     /// keeps the type's flight level. Read only from `[AircraftTypes]`.
     pub spawn_height: Option<i32>,
+    /// Phobos `AircraftTypeExt::SpawnFromEdge`: the edge a reinforcement
+    /// aircraft of this type enters from. `None` defers to
+    /// `[General] AircraftSpawnFromEdge`. Read only from `[AircraftTypes]`.
+    pub spawn_from_edge: Option<AircraftEdgeMode>,
+    /// Phobos `AircraftTypeExt::RetreatToEdge`: the edge this aircraft heads
+    /// for in Mission_Retreat. `None` defers to
+    /// `[General] AircraftRetreatToEdge`. Read only from `[AircraftTypes]`.
+    pub retreat_to_edge: Option<AircraftEdgeMode>,
     /// TechnoType+C95: ctor7113B9=false, ReadINI712350..712373 reads
     /// IsDropship; Fly4CDA28 selects its distinct vertical motion.
     pub is_dropship: bool,
+    /// Phobos `AircraftTypeExt::LandingAnim` (`Ext/AircraftType/Body.cpp:41`):
+    /// overrides the landing animation selected by
+    /// [`crate::rules::ruleset::RuleSet::landing_anim_for`]. Unset falls back
+    /// to the `[AudioVisual] DefaultLandingAnim*` keys. Read only for an
+    /// AircraftType; an unknown name is treated as unset by the resolver.
+    landing_anim: Option<String>,
+    /// Phobos `TechnoTypeExt::CrashSpin.Multiplier` (hook `0x4DECBB`,
+    /// `Ext/Techno/Hooks.Misc.cpp:978-999`): scales the visual spin rates
+    /// Crash writes; 1.0 keeps the retail rates and `<=0` skips the spin
+    /// block and its three Scenario draws.
+    crash_spin_multiplier: f32,
     /// Phobos `AircraftTypeExt::FlyNoWobbles`: overrides whether the Fly
     /// `Draw_Point` wobble runs, which retail gates on `IsDropship` alone at
     /// `0x4CF8B1`. Unset defers to `[AudioVisual] FlyNoWobbles`, then to that
@@ -1086,6 +1137,13 @@ pub struct ObjectType {
     /// Phobos `BuildingTypeExt::Explodes_DuringBuildup` (`Nullable<bool>`);
     /// `None` inherits `[General] Explodes.DuringBuildup`, default true.
     pub phobos_explodes_during_buildup: Option<bool>,
+    /// Phobos `BuildingTypeExt::SellBuildupLength`: the buildup stage at
+    /// which an archive-less `UndeploysInto=` sale becomes ready. `None` keeps
+    /// the stock 23; only a game with Phobos switched on reads the key.
+    pub phobos_sell_buildup_length: Option<i32>,
+    /// Phobos `BuildingTypeExt::ConsideredVehicle` (`Nullable<bool>`):
+    /// overrides the stock 1x1-with-`UndeploysInto` `IsVehicle` answer.
+    pub phobos_considered_vehicle: Option<bool>,
     /// Phobos `TechnoTypeExt::Parasite_AllowWaterExit` (`Nullable<bool>`);
     /// `None` inherits `[General] Parasite.AllowWaterExit`, then the type's
     /// `Naval=` answer.
@@ -1230,6 +1288,13 @@ pub struct ObjectType {
     /// Missing, empty and unregistered names retain the prior resolved ID in
     /// the existing processed-rules reader, starting at the native -1 default.
     damage_sound: Option<String>,
+    /// Phobos `BuildingTypeExt::DisableDamageSound` (`Ext/BuildingType/Body.h:95`,
+    /// `Valueable<bool>` seeded false, read at `Ext/BuildingType/Body.cpp:245`):
+    /// the building plays neither its own [`Self::damage_sound`] nor the global
+    /// `[AudioVisual] BuildingDamageSound=` cue. The three hooks
+    /// (`Ext/BuildingType/Hooks.cpp:389-411`, `0x4426DB`, `0x70272E`,
+    /// `0x702777`) skip the whole request, not just a branch of it.
+    disable_damage_sound: bool,
     /// Installed Ares TypeExt+504/+508 and+50C/+510 (ctor1003CE14..2E).
     /// Unset, explicit silence and a resolved Voc ID remain distinct.
     promotion_sounds: [Option<Option<String>>; 2],
@@ -2302,6 +2367,14 @@ pub struct ObjectType {
     /// Parsed from `ExitCoord=X,Y,Z` in rules.ini. 256 leptons = 1 cell.
     /// Used by spawn logic to place newly built units near the correct factory exit.
     pub exit_coord: Option<(i32, i32, i32)>,
+    /// Phobos `BuildingTypeExt::BarracksExitCell=` (`Ext/BuildingType/Body.cpp`
+    /// line 713): a building-map-cell offset for `BuildingClass::FindExitCell`
+    /// (`0x0044EFD8`), replacing the stock `GDIBarracks`/`NODBarracks`/
+    /// `YuriBarracks` preferred cells. `None` keeps every stock branch. Once
+    /// set, `BuildingClass::ExitObject` (`0x444B83`) applies `ExitCoord` to any
+    /// selected dock, and Jumpjet State 1 (`0x54BC99`) treats the building as a
+    /// factory even without the stock factory flags.
+    pub phobos_barracks_exit_cell: Option<[i32; 2]>,
 
     // -- Cursor / interaction capability flags --
     // These drive which cursor is shown when hovering this unit/building.
@@ -2783,6 +2856,17 @@ pub struct ObjectType {
     /// `Overpowerable=` (`BuildingTypeClass+0x1575`, ReadINI `0x00460029`).
     /// Constructor default UNCHECKED; every stock author writes it explicitly.
     pub overpowerable: bool,
+    /// Phobos `Overpower.KeepOnline=` (`BuildingType`), the charge layers
+    /// needed to keep an `Overpowerable` building online while its house is
+    /// short of power. Default 2; a negative value never keeps it online.
+    /// The value is retained even when Phobos is off; `RuleSet::phobos()`
+    /// decides whether the custom threshold applies.
+    pub overpower_keep_online: i32,
+    /// Phobos `Overpower.ChargeWeapon=` (`BuildingType`), the charge layers
+    /// needed to switch an `Overpowerable` building to its secondary weapon.
+    /// Default 1; a negative value never switches. Retained like
+    /// [`Self::overpower_keep_online`].
+    pub overpower_charge_weapon: i32,
 
     /// TechnoType+6C0: ctor71117B=false, ReadBool71523D reads
     /// `AttackFriendlies` with the retained byte as default, no clamp.

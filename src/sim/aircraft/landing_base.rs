@@ -34,7 +34,11 @@ pub(crate) fn landing_base(
         .passenger_role()
         .cargo()
         .is_some_and(|cargo| cargo.count() != 0);
-    if !loaded && entity.mission.effective() == MissionId::from_known(MissionType::Enter) {
+    if !loaded
+        && entities
+            .mission(entity.stable_id())
+            .is_some_and(|mission| mission.effective() == MissionId::from_known(MissionType::Enter))
+    {
         //65AD40 reads raw slot0, not the first live contact. A hole must not
         // promote another dock to this special ground-level landing case.
         let docking_at_ground = entity
@@ -61,6 +65,25 @@ pub(crate) fn landing_base(
     } else {
         0
     }
+}
+
+/// The building-side half of Phobos `AircraftExt::GetLandingDir`: an
+/// `AircraftDockingDir(N)` override for the aircraft's dock slot, or its slot-0
+/// fallback. The caller decides whether Phobos plays; production and Grand
+/// Opening use the same owner as a flight update.
+pub(crate) fn phobos_dock_direction(
+    building: &GameEntity,
+    aircraft_id: Option<u64>,
+    rules: &RuleSet,
+    interner: &StringInterner,
+) -> Option<u8> {
+    if building.category() != EntityCategory::Structure {
+        return None;
+    }
+    let object =
+        interner.object_type_in_category(building.type_ref(), building.category().into(), rules)?;
+    let slot = aircraft_id.and_then(|id| building.seldom.radio_contacts.find_slot(id));
+    object.phobos_aircraft_docking_dir(slot)
 }
 
 /// `AircraftClass::Landing_Direction @ 0x0041B760` (IFlyControl `+0x10`):
@@ -91,6 +114,10 @@ pub(crate) fn landing_direction(
     rules: &RuleSet,
     interner: &StringInterner,
 ) -> u16 {
+    let docking_dir = |building: &GameEntity| {
+        phobos_dock_direction(building, Some(entity.stable_id()), rules, interner)
+            .map(|dir| u16::from(dir) << 8)
+    };
     let dir8 = |facing: u16| u16::from(crate::util::direction_tables::dir_from_facing16(facing));
     let contact = entity
         .seldom
@@ -99,7 +126,7 @@ pub(crate) fn landing_direction(
         .and_then(|id| entities.get(id));
     let stock = || -> u16 {
         if let Some(contact) = contact {
-            return dir8(contact.body_facing.current(frame)).wrapping_shl(13);
+            return dir8(entities.body_facing_current(contact.stable_id(), frame).expect("live contact")).wrapping_shl(13);
         }
         if entity
             .passenger_role()
@@ -127,20 +154,8 @@ pub(crate) fn landing_direction(
 
     if let Some(contact) = contact {
         let building_dir = (contact.category() == EntityCategory::Structure)
-            .then(|| {
-                interner.object_type_in_category(
-                    contact.type_ref(),
-                    contact.category().into(),
-                    rules,
-                )
-            })
-            .flatten()
-            .and_then(|building| {
-                let slot = contact.seldom.radio_contacts.find_slot(entity.stable_id());
-                building
-                    .phobos_aircraft_docking_dir(slot)
-                    .map(|dir| u16::from(dir) << 8)
-            });
+            .then(|| docking_dir(contact))
+            .flatten();
         if let Some(dir) = building_dir {
             return dir;
         }
@@ -149,7 +164,7 @@ pub(crate) fn landing_direction(
         // `DirType` is the high byte of the 16-bit facing, not stock's
         // three-bit octant.
         if contact.category() != EntityCategory::Structure && !airport_bound {
-            return contact.body_facing.current(frame) & 0xFF00;
+            return entities.body_facing_current(contact.stable_id(), frame).expect("live contact") & 0xFF00;
         }
     }
 
@@ -161,7 +176,7 @@ pub(crate) fn landing_direction(
         // AirportBound=false and LandingDir < 0: land on the current heading.
         // `GetDir()` quantizes PrimaryFacing to its direction byte; the raw
         // 16-bit word can carry lower bits, so mask it like the DirType cast.
-        return entity.body_facing.current(frame) & 0xFF00;
+        return entities.body_facing_current(entity.stable_id(), frame).expect("live aircraft") & 0xFF00;
     }
 
     // Phobos `GetLandingDir` has two defaults. A field landing (no dock or
@@ -206,7 +221,6 @@ mod tests {
             EntityCategory::Aircraft,
         );
         plane.set_type_ref_for_test(plane_ref);
-        plane.body_facing = FacingClass::new(body_facing, 4);
         plane.seldom.radio_contacts.set_capacity(1);
         let mut pad = GameEntity::test_default_of_category(
             2,
@@ -219,6 +233,7 @@ mod tests {
         pad.set_type_ref_for_test(pad_ref);
         pad.seldom.radio_contacts.set_capacity(2);
         sim.substrate.entities.insert(plane);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(body_facing, 4);
         sim.substrate.entities.insert(pad);
         sim
     }

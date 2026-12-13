@@ -125,9 +125,8 @@ pub(crate) fn set_object_z(
 ) {
     let marked = substrate
         .entities
-        .get(id)
+        .status(id)
         .expect("SetZ owner exists")
-        .lifecycle
         .cell_marked();
     if marked {
         foot_mark_remove(
@@ -204,10 +203,11 @@ pub(crate) fn event_hidden_flat_cell(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> bool {
-    let (Some(terrain), Some(actor)) = (resolved_terrain, entities.get(id)) else {
+    let (Some(terrain), Some((actor, status))) = (resolved_terrain, entities.get_with_status(id))
+    else {
         return false;
     };
-    if actor.on_bridge() {
+    if status.on_bridge() {
         return false;
     }
     let cells = NativeCellQuery::canonical(terrain);
@@ -357,12 +357,13 @@ pub(crate) fn foot_set_location(
 /// this read.
 pub fn object_world_z_leptons(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> i32 {
     entity
         .position
         .exact_z_leptons()
-        .unwrap_or_else(|| object_ground_z_leptons(entity, terrain))
+        .unwrap_or_else(|| object_ground_z_leptons(entity, on_bridge, terrain))
 }
 
 /// The ground an object without an exact coordinate stands on: the live
@@ -370,10 +371,11 @@ pub fn object_world_z_leptons(
 /// stored signed level (which already includes a deck).
 pub(crate) fn object_ground_z_leptons(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> i32 {
     let [x, y] = position_world_xy(&entity.position);
-    if entity.on_bridge()
+    if on_bridge
         && let Some(deck) = corrected_deck_z_at_xy([x, y], terrain)
     {
         return deck;
@@ -382,7 +384,7 @@ pub(crate) fn object_ground_z_leptons(
         .and_then(|terrain| terrain.ground_fields_at(entity.position.rx(), entity.position.ry()))
         .and_then(|(level, slope_type)| ground_height_leptons(level, slope_type, x, y).ok())
         .map(|ground| {
-            ground.wrapping_add(if entity.on_bridge() {
+            ground.wrapping_add(if on_bridge {
                 BRIDGE_DECK_HEIGHT_LEPTONS
             } else {
                 0
@@ -440,13 +442,14 @@ pub fn object_center_xy(entity: &crate::sim::game_entity::GameEntity) -> [i32; 2
 /// ([`object_world_z_leptons`]).
 pub fn object_location(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> DriveCoord {
     let [x, y] = position_world_xy(&entity.position);
     DriveCoord {
         x,
         y,
-        z: object_world_z_leptons(entity, terrain),
+        z: object_world_z_leptons(entity, on_bridge, terrain),
     }
 }
 
@@ -459,13 +462,14 @@ pub fn object_location(
 /// This is not a building's +0x4C approach coordinate for docks and bunkers.
 pub fn object_get_coords(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> DriveCoord {
     let [x, y] = object_center_xy(entity);
     DriveCoord {
         x,
         y,
-        z: object_world_z_leptons(entity, terrain),
+        z: object_world_z_leptons(entity, on_bridge, terrain),
     }
 }
 
@@ -505,10 +509,11 @@ pub(crate) fn physical_cell_target(
 /// No RNG, timer or state mutation. The integer adds match4500CD/4500D5/4500D9.
 pub(crate) fn object_target_coords(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     terrain: Option<&ResolvedTerrainGrid>,
     object_type: Option<&crate::rules::object_type::ObjectType>,
 ) -> DriveCoord {
-    let mut coord = object_get_coords(entity, terrain);
+    let mut coord = object_get_coords(entity, on_bridge, terrain);
     if entity.category() == crate::map::entities::EntityCategory::Structure
         && let Some(kind) = object_type
     {
@@ -536,9 +541,10 @@ pub fn target_get_coords(
             Some(super::navcom::retained_cell_coord(rx, ry, cells))
         }
         crate::sim::combat::TargetKind::Entity(id) => {
-            if let Some(entity) = entities.get(id) {
+            if let Some((entity, status)) = entities.get_with_status(id) {
                 Some(object_get_coords(
                     entity,
+                    status.on_bridge(),
                     cells.map(NativeCellQuery::terrain),
                 ))
             } else {
@@ -603,9 +609,11 @@ pub(crate) fn current_destination_coords(
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<DriveCoord> {
     use crate::sim::{combat::TargetKind, mission::MissionType};
-    let attacking = entity.mission.effective().known() == Some(MissionType::Attack);
+    let attacking = entities
+        .mission(entity.stable_id())
+        .is_some_and(|m| m.effective().known() == Some(MissionType::Attack));
     let target = if attacking {
-        entity.attack_target.target()
+        entities.attack_target_of(entity.stable_id())
     } else if entity.category() != crate::map::entities::EntityCategory::Structure {
         entity
             .navigation
@@ -662,7 +670,7 @@ pub fn entity_distance_to(
     entity: &crate::sim::game_entity::GameEntity,
     target: crate::sim::combat::TargetKind,
 ) -> Option<i32> {
-    let from = object_get_coords(entity, terrain);
+    let from = object_get_coords(entity, entities.on_bridge(entity.stable_id()), terrain);
     let (to, foundation) =
         resolve_target_distance_endpoint(entities, voxel_anims, terrain_objects, terrain, target)?;
     Some(crate::util::native_x87::object_distance(
@@ -767,8 +775,8 @@ pub fn foot_set_location_marked(
 ) {
     let marked = substrate
         .entities
-        .get(id)
-        .is_some_and(|entity| entity.lifecycle.cell_marked());
+        .status(id)
+        .is_some_and(crate::sim::entity_store::HotStatus::cell_marked);
     if marked {
         foot_mark_remove(
             playfield_bounds,
@@ -890,8 +898,8 @@ pub(crate) fn set_object_height(
     let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
     let marked = substrate
         .entities
-        .get(id)
-        .is_some_and(|entity| entity.lifecycle.cell_marked());
+        .status(id)
+        .is_some_and(crate::sim::entity_store::HotStatus::cell_marked);
     if marked {
         unmark_entity_remove(
             playfield_bounds,
@@ -952,10 +960,10 @@ impl Simulation {
         id: u64,
         height: i32,
     ) {
-        let Some(entity) = substrate.entities.get_mut(id) else {
+        let Some((entity, status)) = substrate.entities.get_mut_with_status(id) else {
             return;
         };
-        let on_bridge = entity.on_bridge();
+        let on_bridge = status.on_bridge();
         entity
             .position
             .set_height(on_bridge, height, resolved_terrain.as_ref(), None);

@@ -74,11 +74,10 @@ fn power_plant(scene: &HeadlessScenario) -> u64 {
 }
 
 fn infantry(scene: &HeadlessScenario) -> usize {
-    scene
-        .sim()
-        .entities()
+    let entities = scene.sim().entities();
+    entities
         .iter_sorted()
-        .filter(|(_, e)| e.category() == EntityCategory::Infantry && e.lifecycle.object_alive())
+        .filter(|&(id, e)| e.category() == EntityCategory::Infantry && entities.is_object_alive(id))
         .count()
 }
 

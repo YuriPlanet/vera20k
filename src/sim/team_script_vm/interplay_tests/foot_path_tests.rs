@@ -26,9 +26,8 @@ fn a_failed_team_member_leaves_its_team_before_its_post() {
         .spawn_object("MTNK", "Americans", 13, 15, 0, &rules)
         .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Move),
             suspended: MissionId::NONE,
@@ -48,7 +47,10 @@ fn a_failed_team_member_leaves_its_team_before_its_post() {
     )
     .unwrap();
     assert!(sim.team_script_vm().team_for_member(id).is_none());
-    let e = sim.entities().get(id).unwrap();
+    let (e, e_hot) = sim.entities().get_with_hot(id).unwrap();
     assert!(e.navigation.nav_com().is_some(), "sent to its post");
-    assert_eq!(e.mission.queued().known(), Some(MissionType::AreaGuard));
+    assert_eq!(
+        e_hot.mission().queued().known(),
+        Some(MissionType::AreaGuard)
+    );
 }

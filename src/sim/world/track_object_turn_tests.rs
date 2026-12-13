@@ -29,9 +29,6 @@ fn fixture() -> (Simulation, RuleSet) {
     sim.session.set_binary_frame_for_test(10);
     let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
     entity.set_category_for_test(EntityCategory::Unit);
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     entity.set_is_voxel_for_test(false);
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     assert!(
@@ -57,6 +54,10 @@ fn fixture() -> (Simulation, RuleSet) {
         .path_runtime_mut()
         .set_blocked_timer_for_test(crate::sim::timer::CdTimer::started(10, 9));
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(1)
@@ -111,9 +112,15 @@ fn object_turn_resets_foot_idle_latch_only_on_native_live_continuation() {
             })
             .expect("original unchanged-liveness reset control");
         let (mut sim, _) = fixture();
-        let actor = sim.substrate.entities.get_mut(1).unwrap();
+        let (actor, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(1)
+            .unwrap();
         actor.locomotor = None;
-        actor.lifecycle.set_object_alive_for_test(alive);
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(alive);
         actor.mission_leaf.set_foot_idle_entry_latch(1);
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         sim.advance_live_object_turn(
@@ -248,8 +255,8 @@ fn accepted_chain_runs_sensor_callback_and_consumes_more_paid_points_in_same_obj
     );
     let selection = drive_track::select_drive_track(32, 64, false).unwrap();
     assert!(selection.entry_index > 0);
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.body_facing.snap(0x2000, 0);
+    let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
+    body_facing.snap(0x2000, 0);
     entity
         .navigation
         .set_path_replay_for_test(FootPathQueue::for_test(vec![2, 3], 0, Some((10, 10))));

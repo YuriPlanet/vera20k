@@ -29,11 +29,11 @@ fn frame(s: &mut Scene) -> Sample {
     let grid = path_grid_snapshot(&s.sim.map.path_grid);
     s.sim
         .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(registry()), 67);
-    let miner = s.sim.substrate.entities.get(s.miner).unwrap();
+    let (miner, miner_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
     let state = s.sim.miner_of(miner).unwrap();
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
-        state: miner.miner_state(s.sim.miner_of(miner)),
+        state: miner.miner_state(s.sim.miner_of(miner), miner_hot.mission()),
         bales: state.cargo().len(),
         harvesting: state.harvesting(),
         driving: miner.navigation.nav_com().is_some(),
@@ -272,9 +272,12 @@ fn retail_war_miner_area_guard_returns_to_harvesting() {
             let grid = path_grid_snapshot(&s.sim.map.path_grid);
             s.sim
                 .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(&registry), 67);
-            let miner = s.sim.entities().get(s.miner).unwrap();
+            let (miner, miner_hot) = s.sim.entities().get_with_hot(s.miner).unwrap();
             if !s.sim.miner_of(miner).unwrap().cargo().is_empty() {
-                assert_eq!(miner.mission.current().known(), Some(MissionType::Harvest));
+                assert_eq!(
+                    miner_hot.mission().current().known(),
+                    Some(MissionType::Harvest)
+                );
                 assert_eq!((miner.position.rx(), miner.position.ry()), ore_cell);
                 harvested = true;
                 break;
@@ -283,7 +286,7 @@ fn retail_war_miner_area_guard_returns_to_harvesting() {
         assert!(
             harvested,
             "G must resume harvesting from on_ore={on_ore}; mission {:?}",
-            s.sim.entities().get(s.miner).unwrap().mission.current()
+            s.sim.entities().mission(s.miner).unwrap().current()
         );
     }
 }
@@ -382,9 +385,8 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
             .sim
             .substrate
             .entities
-            .get(victim)
+            .health(victim)
             .unwrap()
-            .health
             .current();
         let miner_id = s.miner;
         retail_order(
@@ -399,11 +401,11 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
         let mut returned = false;
         for _ in 0..400 {
             step(&mut s);
-            if let Some(target) = s.sim.substrate.entities.get(victim) {
-                damaged |= target.health.current() < initial_health;
+            if let Some(health) = s.sim.substrate.entities.health(victim) {
+                damaged |= health.current() < initial_health;
             }
-            let miner = s.sim.substrate.entities.get(s.miner).unwrap();
-            if miner.mission.current().known() == Some(MissionType::Attack) {
+            let (miner, miner_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
+            if miner_hot.mission().current().known() == Some(MissionType::Attack) {
                 assert_eq!(
                     s.sim.miner_of(miner).unwrap().cargo().len(),
                     bales,
@@ -419,7 +421,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                     "Unit AI clears OREGATH before fire"
                 );
             } else if !s.sim.substrate.entities.contains(victim) {
-                assert_eq!(miner.mission.current().known(), Some(expected));
+                assert_eq!(miner_hot.mission().current().known(), Some(expected));
                 returned = true;
                 break;
             }
@@ -431,16 +433,16 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
         assert!(
             returned,
             "target cleanup reaches the stock harvester idle hook: miner {:?}, victim {:?}",
-            s.sim.substrate.entities.get(s.miner).map(|e| (
-                e.mission.current(),
-                e.mission.queued(),
+            s.sim.substrate.entities.get_with_hot(s.miner).map(|(e, hot)| (
+                hot.mission().current(),
+                hot.mission().queued(),
                 e.navigation.nav_com(),
-                e.attack_target.target(),
+                s.sim.substrate.entities.attack_target_of(s.miner),
             )),
-            s.sim.substrate.entities.get(victim).map(|e| (
-                e.health.current(),
-                e.death.is_dying(),
-                e.is_object_alive(),
+            s.sim.substrate.entities.core_of(victim).map(|core| (
+                core.health().current(),
+                core.status().is_dying(),
+                core.status().is_object_alive(),
                 s.sim.substrate.entities.infantry_sprite_pose(victim),
             )),
         );
@@ -573,8 +575,8 @@ fn harvester_on_bridge_deck_does_not_extract_ore_underneath() {
         cell.bridge_facts.raw_flags =
             BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_TRANSITION | BRIDGE_FLAG_ANCHOR_SELF;
     }
-    if let Some(miner) = s.sim.substrate.entities.get_mut(s.miner) {
-        miner.on_bridge.store(true);
+    if let Some((miner, status)) = s.sim.substrate.entities.get_mut_with_status(s.miner) {
+        status.on_bridge_mut_for_test().store(true);
         miner.position.set_z_for_test(4);
     }
 

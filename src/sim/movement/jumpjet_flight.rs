@@ -608,7 +608,8 @@ pub trait JumpjetFlightHost {
     fn stop_moving(&mut self, runtime: &mut JumpjetRuntime) -> i32;
     /// State 1's factory-contact callback (`0x0054BC59..0x0054BCB3`): while
     /// the owner's `Contacts[0]` is a Building whose type is `WeaponsFactory=`,
-    /// `GDIBarracks=`, `NODBarracks=` or `YuriBarracks=`, the owner receives
+    /// `GDIBarracks=`, `NODBarracks=`, `YuriBarracks=` or has Phobos
+    /// `BarracksExitCell=` set, the owner receives
     /// `INotifyProc::Notify(0x117B, 0)` (Infantry `0x00522A60`, Unit
     /// `0x00746100`: [`Simulation::jumpjet_lift_off_notify`]). The callback
     /// may re-target the owner; the caller re-reads the destination after it.

@@ -129,10 +129,9 @@ fn bomb_and_fire_snapshots_read_retained_owners_without_advancing_state() {
         .body_frame_counter_mut_for_test(planter)
         .unwrap()
         .set_for_test(u32::MAX);
-    let entity = sim.entity_mut_for_test(planter).unwrap();
-    entity
-        .seldom
-        .rearm_timer
+    sim.entities_mut_for_test()
+        .rearm_timer_mut_for_test(planter)
+        .unwrap()
         .set_for_test(CdTimer::from_raw(16, 50));
     let hash = sim.state_hash();
     let rng = sim.rng_state();
@@ -266,12 +265,12 @@ fn cloak_runtime_snapshot_reads_timers_and_membership_without_advancing_state() 
     *sim.scenario_rng_mut_for_test() = rng;
     let hash = sim.state_hash();
     let rng = sim.rng_state();
-    let actor = sim.entities().get(sub).unwrap();
+    let (actor, actor_status) = sim.entities().get_with_status(sub).unwrap();
     let cloak = actor.cloak().unwrap();
     let retained = *cloak;
-    assert!(actor.in_playfield());
+    assert!(actor_status.in_playfield());
     assert_eq!(
-        cloak_runtime_observation(cloak, actor.in_playfield(), 18),
+        cloak_runtime_observation(cloak, actor_status.in_playfield(), 18),
         json!({"in_playfield": true, "step_delta_i32": 1, "step_speed_i32": 5,
             "step_timer": {"start_frame": 17, "duration": 5, "remaining": 4},
             "recloak_delay": {"start_frame": 0, "duration": 0, "remaining": 0}})
@@ -313,9 +312,11 @@ fn temporal_snapshots_read_public_owners_without_advancing_state() {
         .unwrap();
     cargo.board_forced_chain(&[(cleg, 1.0)]);
     cargo.board_forced_chain(&[(other, 1.0)]);
-    sim.entity_mut_for_test(victim)
-        .unwrap()
-        .set_temporal_for_test(TemporalState::warped_by_for_test(cleg));
+    let (victim_entity, victim_status) = sim
+        .entities_mut_for_test()
+        .get_mut_with_status_for_test(victim)
+        .unwrap();
+    victim_entity.set_temporal_for_test(victim_status, TemporalState::warped_by_for_test(cleg));
     let hash = sim.state_hash();
     let rng = sim.rng_state();
     let snapshot = temporal_observation(sim.entities().get(fv).unwrap());
@@ -358,7 +359,7 @@ fn spawn_snapshots_preserve_current_type_and_ordered_pool_without_advancing_stat
     let owner = sim.intern("Player");
     let carrier_type = sim.intern("CARRIER");
     let hornet_type = sim.intern("HORNET");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, _hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         10,

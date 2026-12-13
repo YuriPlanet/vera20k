@@ -553,11 +553,11 @@ impl KillWitnesses {
         if !self.batching {
             return;
         }
-        let Some(victim) = entities.get(victim) else {
+        let Some((victim, status)) = entities.get_with_status(victim) else {
             return;
         };
         let owner = victim.owner();
-        if victim.in_limbo()
+        if status.in_limbo()
             || !houses
                 .get(&owner)
                 .is_some_and(|house| !house.is_defeated() && house.plays_commander())
@@ -610,8 +610,8 @@ pub(crate) fn kill_seen_by_commanders(
     if commanders.is_empty() {
         return None;
     }
-    let victim = entities.get(victim_id)?;
-    if victim.in_limbo()
+    let (victim, status) = entities.get_with_status(victim_id)?;
+    if status.in_limbo()
         || victim.tracking_facts().dont_score()
         || (victim.category() == EntityCategory::Structure && victim.building_loss_index() == -1)
     {
@@ -710,7 +710,7 @@ pub(crate) fn credit_witnessed_kills(
             let unit_sees = unit_sees
                 || fell_after.iter().any(|source| {
                     source.owner == owner
-                        && distance_sq(source.cell, death_cell) <= source.sight * source.sight
+                        && sight_reaches(source.cell, death_cell, source.sight, rules.ares())
                 });
             // Without an object of its own that sees the death, a commander
             // still sees it by its spy satellite, which shows the map when
@@ -721,9 +721,9 @@ pub(crate) fn credit_witnessed_kills(
                     .is_some_and(|house| house.spy_sat_active());
             if !unit_sees
                 && (!satellite
-                    || entities.values().any(|entity| {
-                        entity.is_alive()
-                            && !entity.in_limbo()
+                    || entities.iter_with_core().any(|(_, entity, core)| {
+                        core.is_alive()
+                            && !core.status().in_limbo()
                             && entity.owner() != owner
                             && entity.category() == EntityCategory::Structure
                             && crate::sim::world::hostile_gap_for_viewer(
@@ -751,9 +751,9 @@ pub(crate) fn credit_witnessed_kills(
                     commander.army.mode == Mode::Advance && {
                         let (mut sx, mut sy, mut n) = (0i64, 0i64, 0i64);
                         for &id in &commander.army.wave {
-                            if let Some(unit) = entities.get(id)
-                                && unit.is_alive()
-                                && !unit.in_limbo()
+                            if let Some((unit, core)) = entities.get_with_core(id)
+                                && core.is_alive()
+                                && !core.status().in_limbo()
                                 && unit.owner() == owner
                             {
                                 sx += i64::from(unit.position.rx());
@@ -785,6 +785,22 @@ pub(crate) fn credit_witnessed_kills(
     }
 }
 
+/// Test a flat sight footprint without visiting every cell. Ares rings
+/// advance on the longer axis plus half the shorter axis, then apply
+/// the reveal walk's distance cut.
+#[inline]
+pub fn sight_reaches(source: (u16, u16), cell: (u16, u16), radius: i32, ares: bool) -> bool {
+    if !ares {
+        return distance_sq(source, cell) <= radius.saturating_mul(radius);
+    }
+    let radius = i32::from(crate::sim::vision::sight_radius(radius, true));
+    let dx = i32::from(source.0.abs_diff(cell.0));
+    let dy = i32::from(source.1.abs_diff(cell.1));
+    radius > 0
+        && dx.max(dy) + dx.min(dy) / 2 <= radius
+        && distance_sq(source, cell) < (radius + 1).pow(2)
+}
+
 /// Where the witnesses of several deaths have objects that see, from one
 /// walk of their objects: each witness's live objects outside limbo with a
 /// `Sight=`, in buckets of [`SightIndex::BUCKET`] cells a side. A cell asks
@@ -792,6 +808,7 @@ pub(crate) fn credit_witnessed_kills(
 /// sources that see further than a bucket's side one by one, so it answers
 /// as a walk of the witness's objects does.
 struct SightIndex {
+    ares: bool,
     /// The witnesses, sorted, each with its buckets (`rows[by][bx]`) and its
     /// far-seeing sources.
     owners: Vec<(InternedId, SightBuckets)>,
@@ -821,8 +838,11 @@ impl SightIndex {
         let position = |owner: InternedId| owners.binary_search(&owner).ok();
         let sources = entities.par_filter_map_of_owners(
             |owner| position(owner).is_some(),
-            |_, entity| {
-                if !entity.is_alive() || entity.in_limbo() {
+            |id, entity| {
+                if entities
+                    .core_of(id)
+                    .is_none_or(|core| !core.is_alive() || core.status().in_limbo())
+                {
                     return None;
                 }
                 let sight = interner
@@ -861,6 +881,7 @@ impl SightIndex {
             row[bx].push((cell, sight));
         }
         Self {
+            ares: rules.ares(),
             owners: owners.into_iter().zip(buckets).collect(),
         }
     }
@@ -875,7 +896,7 @@ impl SightIndex {
         };
         let buckets = &self.owners[found].1;
         let reaches =
-            |&(source, sight): &((u16, u16), i32)| distance_sq(source, cell) <= sight * sight;
+            |&(source, sight): &((u16, u16), i32)| sight_reaches(source, cell, sight, self.ares);
         let (bx, by) = (
             usize::from(cell.0 / Self::BUCKET),
             usize::from(cell.1 / Self::BUCKET),
@@ -930,16 +951,23 @@ fn witnesses_with_sight(
     };
     let seeing = entities.par_filter_map_of_owners(
         |owner| witness(owner).is_some(),
-        |_, entity| {
-            if !entity.is_alive() || entity.in_limbo() {
+        |id, entity| {
+            if entities
+                .core_of(id)
+                .is_none_or(|core| !core.is_alive() || core.status().in_limbo())
+            {
                 return None;
             }
             let sight = interner
                 .object_type(entity.type_ref(), rules)
                 .map_or(0, |ty| ty.sight.max(0));
             let reaches = sight > 0
-                && distance_sq((entity.position.rx(), entity.position.ry()), death_cell)
-                    <= sight * sight;
+                && sight_reaches(
+                    (entity.position.rx(), entity.position.ry()),
+                    death_cell,
+                    sight,
+                    rules.ares(),
+                );
             reaches.then(|| witness(entity.owner())).flatten()
         },
     );
@@ -1123,6 +1151,63 @@ pub mod fixtures {
 mod tests {
     use super::*;
 
+    #[test]
+    fn extended_sight_agrees_for_spawned_scout_and_witnesses() {
+        use crate::sim::arena_fixture::{OPEN_PLAYFIELD, clear_ground_ini, rival_arena_with_size};
+
+        let mut rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=SCOUT\n[SCOUT]\nStrength=100\nSight=30\nSpeed=7\nOwner=Americans\n",
+        ))
+        .unwrap();
+        rules.set_ares_for_test(true);
+        let mut sim = rival_arena_with_size(&rules, 7, 128);
+        sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
+            base: 64,
+            ..OPEN_PLAYFIELD
+        }));
+        sim.set_playfield_size_height_for_test(Some(64));
+        sim.fog = crate::sim::vision::FogState::new(128, 128);
+        let owner = sim.interner.get("Americans").unwrap();
+        sim.session.set_current_house_for_test(Some(owner));
+        let id = sim
+            .spawn_object("SCOUT", "Americans", 63, 63, 0, &rules)
+            .unwrap();
+        let coverage = &sim.fog.sight_admissions_for_test()[&(id, owner)];
+        assert_eq!(coverage.radius, 30);
+        assert_eq!(coverage.cells.len(), 2521);
+        let cells = [
+            ((93, 63), true),
+            ((93, 64), true),
+            ((94, 63), false),
+            ((85, 83), false),
+        ];
+        let kills = cells.map(|(cell, _)| WitnessedKill {
+            victim: 0,
+            cell,
+            cost: 1,
+            building: false,
+            witnesses: vec![owner],
+            fallen_before: 0,
+        });
+        let index = SightIndex::of(&sim.substrate.entities, &sim.interner, &rules, &kills);
+        for (cell, visible) in cells {
+            assert_eq!(coverage.cells.contains(&cell), visible);
+            assert_eq!(sim.fog.is_cell_visible(owner, cell.0, cell.1), visible);
+            assert_eq!(index.sees(owner, cell), visible);
+            assert_eq!(
+                witnesses_with_sight(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &rules,
+                    &[owner],
+                    cell
+                ),
+                [visible]
+            );
+        }
+        assert!(!sight_reaches((0, 0), (257, 0), i32::MAX, true));
+    }
+
     /// `witnesses_with_sight`'s one walk, and a [`SightIndex`] of several
     /// deaths' witnesses, answer each witness as a walk of the objects for that
     /// witness alone did: a live object of its own outside limbo whose `Sight=`
@@ -1179,20 +1264,19 @@ mod tests {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(dead)
+            .health_mut_for_test(dead)
             .unwrap()
-            .health
             .set_for_test(0);
         sim.substrate
             .entities
-            .get_mut(limbo)
+            .status_mut_for_test(limbo)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(true);
 
         let sees_alone = |sim: &Simulation, owner: InternedId, cell: (u16, u16)| {
-            sim.substrate.entities.values().any(|entity| {
-                if !entity.is_alive() || entity.in_limbo() || entity.owner() != owner {
+            sim.substrate.entities.iter_with_core().any(|(_, entity, core)| {
+                if !core.is_alive() || core.status().in_limbo() || entity.owner() != owner {
                     return false;
                 }
                 let sight = sim
@@ -1294,9 +1378,8 @@ mod tests {
         assert_eq!(both(&sim, (40, 47)), vec![false, true]);
         sim.substrate
             .entities
-            .get_mut(far)
+            .health_mut_for_test(far)
             .unwrap()
-            .health
             .set_for_test(0);
         check(&sim);
         assert_eq!(both(&sim, (39, 30)), vec![false, false]);

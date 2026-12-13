@@ -30,13 +30,13 @@ pub(super) fn mission_repair(
         .get(hospital)
         .and_then(|building| sim.object_type(building.type_ref(), rules))
         .map_or(-1, |object| object.ammo);
-    let Some(building) = sim.substrate.entities.get_mut(hospital) else {
+    let Some((building, mission)) = sim.substrate.entities.get_mut_with_mission(hospital) else {
         return 1;
     };
-    let state = building.mission.handler_state();
+    let state = mission.handler_state();
     if state == 0 {
         //44BA0B: status2, ready0, progress0, stage rate/increment1.
-        building.mission.set_handler_state(2);
+        mission.set_handler_state(2);
         building.mission_leaf.set_building_ready_latch(0);
         building
             .mission_leaf
@@ -145,13 +145,9 @@ pub(super) fn mission_repair(
     }
     //44C819: initial/other states use this mission's configured Rate;
     //subsequent state2 visits return literal1, without random draws.
-    sim.substrate.entities.get(hospital).map_or(1, |building| {
-        rules.mission_control.rate_frames(
-            building
-                .mission
-                .current()
-                .known()
-                .unwrap_or(MissionType::Repair),
-        )
+    sim.substrate.entities.mission(hospital).map_or(1, |mission| {
+        rules
+            .mission_control
+            .rate_frames(mission.current().known().unwrap_or(MissionType::Repair))
     })
 }

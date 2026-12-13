@@ -298,6 +298,7 @@ fn assert_paid_deso_light_lifecycle(packet_path: &'static str, profile_path: &'s
         let mut grid = build_terrain_grid_from_resolved(terrain, None);
         grid.cells.retain(|cell| [cell.rx, cell.ry] == coords);
         assert_eq!(grid.cells.len(), 1);
+        let grid = crate::render::terrain_instances::TerrainDrawGrid::new(grid);
         for (format, batch, atlas, pool) in &mut renderers {
             let lookup = |tile_id, sub_tile, variant| {
                 atlas
@@ -322,7 +323,7 @@ fn assert_paid_deso_light_lifecycle(packet_path: &'static str, profile_path: &'s
                 size[1] as f32,
                 Some(&lookup),
                 Some(terrain),
-                Vec::new(),
+                Default::default(),
             );
             assert_eq!(instances.normal.len(), 1);
             pool.upload_on_device(
@@ -565,37 +566,24 @@ fn assert_retail_amcv_sight_raster(moving: bool) {
                 [2, 2, 1, 1],
                 crate::sim::world::UninitContext::new(&runtime.resources.rules),
             ));
-            assert!(
-                !runtime
-                    .simulation
-                    .entities()
-                    .get(source_id)
-                    .unwrap()
-                    .in_playfield()
-            );
+            assert!(!runtime.simulation.entities().in_playfield(source_id));
             assert!(runtime.simulation.change_visible_map_area(
                 restore_local_size,
                 crate::sim::world::UninitContext::new(&runtime.resources.rules),
             ));
-            assert!(
-                runtime
-                    .simulation
-                    .entities()
-                    .get(source_id)
-                    .unwrap()
-                    .in_playfield()
-            );
+            assert!(runtime.simulation.entities().in_playfield(source_id));
             assert_eq!(runtime.simulation.session().tick(), 2);
         }
-        let entity = scene.sim().entities().get(source_id).unwrap();
-        assert!(entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo());
-        assert!(entity.lifecycle.cell_marked() && entity.in_playfield());
+        let (entity, status) = scene.sim().entities().get_with_status(source_id).unwrap();
+        assert!(status.is_object_alive() && !status.in_limbo());
+        assert!(status.cell_marked() && status.in_playfield());
         let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let xyz = [
             coord.x,
             coord.y,
             crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
+                status.on_bridge(),
                 scene.sim().resolved_terrain(),
             ),
         ];
@@ -709,6 +697,7 @@ fn assert_retail_amcv_sight_raster(moving: bool) {
         let mut grid = build_terrain_grid_from_resolved(terrain, None);
         grid.cells.retain(|cell| [cell.rx, cell.ry] == coords);
         assert_eq!(grid.cells.len(), 1);
+        let grid = crate::render::terrain_instances::TerrainDrawGrid::new(grid);
         for (format, batch, atlas, pool) in &mut renderers {
             let lookup = |tile_id, sub_tile, variant| {
                 atlas
@@ -733,7 +722,7 @@ fn assert_retail_amcv_sight_raster(moving: bool) {
                 size[1] as f32,
                 Some(&lookup),
                 Some(terrain),
-                Vec::new(),
+                Default::default(),
             );
             assert_eq!(instances.normal.len(), 1);
             pool.upload_on_device(
@@ -1119,6 +1108,7 @@ fn assert_retail_tmp_rasters(packet: &Value, filename: &str, sub_tile: u8) {
             let mut grid = build_terrain_grid_from_resolved(terrain, None);
             grid.cells.retain(|cell| [cell.rx, cell.ry] == coords);
             assert_eq!(grid.cells.len(), 1);
+            let grid = crate::render::terrain_instances::TerrainDrawGrid::new(grid);
             let lights = if actual_map {
                 match_lighting.grid().clone()
             } else {
@@ -1198,7 +1188,7 @@ fn assert_retail_tmp_rasters(packet: &Value, filename: &str, sub_tile: u8) {
                 size[1] as f32,
                 Some(&lookup),
                 Some(terrain),
-                Vec::new(),
+                Default::default(),
             );
             if row["output"]["selected_file_index"].as_u64().is_some() {
                 assert_eq!(instances.normal.len(), 1);
@@ -1348,6 +1338,7 @@ fn retail_partial_redraw_continuation_matches_full_reconstruction() {
     let rng = sim.rng_state();
     let terrain = sim.resolved_terrain().unwrap();
     let grid = build_terrain_grid_from_resolved(terrain, None);
+    let grid = crate::render::terrain_instances::TerrainDrawGrid::new(grid);
     let lights = build_cell_light_grid_from_heights_and_units(
         terrain.iter().map(|cell| ((cell.rx, cell.ry), cell.level)),
         profile(&serde_json::json!({"scene_lighting": scene["lighting"]})),
@@ -1395,7 +1386,7 @@ fn retail_partial_redraw_continuation_matches_full_reconstruction() {
             size[1] as f32,
             Some(&lookup),
             Some(terrain),
-            Vec::new(),
+            Default::default(),
         );
         assert!(!instances.normal.is_empty());
         let mut pool = InstanceBufferPool::new();

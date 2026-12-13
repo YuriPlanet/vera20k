@@ -305,8 +305,14 @@ impl Scene {
                 ],
                 "{label}: Location"
             );
+            let core = self
+                .sim
+                .substrate
+                .entities
+                .core_of(entity.stable_id())
+                .unwrap();
             assert_eq!(
-                entity.health.current(),
+                core.health().current(),
                 int(&native["health"]),
                 "{label}: health"
             );
@@ -314,16 +320,17 @@ impl Scene {
                 entity.building_power_health_sample(),
                 Some(int(&native["sampled_health"]))
             );
+            let status = core.status();
             assert_eq!(
-                u8::from(entity.lifecycle.object_alive()),
+                u8::from(status.is_object_alive()),
                 int(&native["alive"]) as u8
             );
             assert_eq!(
-                u8::from(entity.lifecycle.in_limbo()),
+                u8::from(status.in_limbo()),
                 int(&native["limbo"]) as u8
             );
             assert_eq!(
-                u8::from(entity.lifecycle.cell_marked()),
+                u8::from(status.cell_marked()),
                 int(&native["marked"]) as u8
             );
             let passive = self
@@ -596,10 +603,10 @@ fn wall_unlimbo_keeps_exact_overlay_request_and_constructor_building_location() 
     assert_eq!(overlay.world, [requested.x, requested.y, requested.z]);
     assert_eq!(overlay.cell, origin);
     assert!(overlay.queued && !overlay.alive && overlay.limbo);
-    let building = scene.sim.entities().get(id).unwrap();
+    let (building, status) = scene.sim.entities().get_with_status(id).unwrap();
     assert_eq!(
         crate::sim::movement::ground_pose::position_world_coord(&building.position),
         DriveCoord { x: 0, y: 0, z: 0 }
     );
-    assert!(!building.lifecycle.object_alive() && building.lifecycle.in_limbo());
+    assert!(!status.is_object_alive() && status.in_limbo());
 }

@@ -284,10 +284,9 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
     );
     assert_eq!(transitions.len(), 2);
     assert_ground_surface(&scene, true);
-    let source = scene.sim().entities().get(tank).unwrap();
-    assert!(source.is_alive());
+    assert!(scene.sim().entities().is_alive(tank));
     assert!(
-        source.attack_target.target().is_none(),
+        scene.sim().entities().attack_target_of(tank).is_none(),
         "70D4A0 must detach the Cell before the bullet continuation returns"
     );
     let mut guarding = false;
@@ -310,9 +309,8 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
         if scene
             .sim()
             .entities()
-            .get(tank)
+            .mission(tank)
             .unwrap()
-            .mission
             .current()
             .known()
             == Some(crate::sim::mission::MissionType::Guard)

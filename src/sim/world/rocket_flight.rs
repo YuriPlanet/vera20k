@@ -116,8 +116,15 @@ impl RocketHost for RocketProcessHost<'_> {
         );
     }
     fn height(&self) -> i32 {
+        let (owner, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("rocket owner");
         crate::sim::movement::air_movement::current_fly_height(
-            self.owner(),
+            owner,
+            status.on_bridge(),
             self.sim.map.resolved_terrain.as_ref(),
         )
     }
@@ -208,17 +215,30 @@ impl RocketHost for RocketProcessHost<'_> {
         self.sim.substrate.aircraft_tracker_remove(self.id);
     }
     fn is_alive(&self) -> bool {
-        self.owner().is_object_alive()
+        self.sim.substrate.entities.is_object_alive(self.id)
     }
     fn health(&self) -> i32 {
-        self.owner().health.current()
+        self.sim
+            .substrate
+            .entities
+            .health(self.id)
+            .map_or(0, |h| h.current())
     }
     fn facing(&self) -> u16 {
-        self.owner().body_facing_current(self.frame)
+        self.sim
+            .substrate
+            .entities
+            .body_facing_current(self.id, self.frame)
+            .unwrap_or(0)
     }
     fn set_facing(&mut self, facing: u16) {
         let frame = self.frame;
-        self.owner_mut().body_facing.set(facing, frame);
+        self.sim
+            .substrate
+            .entities
+            .body_facing_mut(self.id)
+            .unwrap()
+            .set(facing, frame);
     }
     fn anim(&mut self, name: &str, coord: [i32; 3], delay: i32, z_adjust: i32) {
         let [x, y, z] = coord;

@@ -583,7 +583,7 @@ fn queue_orders_in_sim(
     if !capacity {
         return Err(PlanningRefusal::Capacity);
     }
-    let mut added = false;
+    let mut encoded = Vec::with_capacity(orders.len());
     for order in orders {
         if matches!(
             order.payload,
@@ -603,8 +603,7 @@ fn queue_orders_in_sim(
             let Some(order) = super::commands::encode_ordinary_local_command(sim, order) else {
                 continue;
             };
-            sim.issue_local_command(order);
-            added = true;
+            encoded.push(order);
             continue;
         }
         let Some(record) =
@@ -612,10 +611,35 @@ fn queue_orders_in_sim(
         else {
             continue;
         };
-        sim.issue_local_command(CommandEnvelope::synchronized(record, order.execute_tick));
-        added = true;
+        encoded.push(CommandEnvelope::synchronized(record, order.execute_tick));
     }
-    Ok(added)
+    submit_plan_click(sim, encoded)
+}
+
+// A click must leave room for releasing the key. A partially queued group
+// would make the next waypoint fail the homogeneous selection check.
+fn submit_plan_click(
+    sim: &mut crate::sim::world::Simulation,
+    commands: Vec<CommandEnvelope>,
+) -> Result<bool, PlanningRefusal> {
+    if commands.is_empty() {
+        return Ok(false);
+    }
+    // A relay can stamp several clicks with the same execution frame.
+    // All lockstep edits must use their issue frame for waypoint sharing
+    // and run in submission order, even when the selection size changes.
+    let commands = if sim.session().execution_topology().is_lockstep()
+        || commands.len() > crate::sim::command_queue::OUT_LIST_CAPACITY
+    {
+        crate::sim::command::planning_batch::pack(commands)
+    } else {
+        commands
+    };
+    if commands.len() >= sim.available_local_command_slots() || !sim.issue_local_commands(commands)
+    {
+        return Err(PlanningRefusal::Capacity);
+    }
+    Ok(true)
 }
 
 fn selected_planning_actors(
@@ -915,15 +939,23 @@ pub fn connect_at_cursor(
     if let Some(rt) = bus.sim_runtime.write_sim(SimWrite::Command)
         && let Some(owner) = rt.simulation.control_projection().local_command_house()
     {
-        for actor in rt.simulation.planning_connect_actors(&selected) {
-            if let Some(record) = rt
-                .simulation
-                .encode_plan_connect_record_at_screen(owner, actor, point)
-            {
-                let command = CommandEnvelope::synchronized(record, rt.simulation.session().tick());
-                collected |= rt.simulation.issue_local_command(command);
+        let sim = &mut rt.simulation;
+        let commands = sim
+            .planning_connect_actors(&selected)
+            .into_iter()
+            .filter_map(|actor| {
+                let record = sim.encode_plan_connect_record_at_screen(owner, actor, point)?;
+                Some(CommandEnvelope::synchronized(record, sim.session().tick()))
+            })
+            .collect();
+        match submit_plan_click(sim, commands) {
+            Ok(issued) => collected = issued || !sim.session().has_custom_control_grants(),
+            Err(refusal) => {
+                if input.planning_mut().admit_refusal() {
+                    post_help(bus, strings, refusal.csf_key());
+                }
+                return true;
             }
-            collected |= !rt.simulation.session().has_custom_control_grants();
         }
     }
     if collected && input.planning_mut().admit_help(3, 1) {
@@ -1130,7 +1162,7 @@ mod tests {
         sim.houses_mut_for_test()
             .register(HouseState::new(local, 0, None, false, 0, 10));
         for id in [42, 43] {
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 1,
                 1,
@@ -1144,8 +1176,10 @@ mod tests {
                 5,
                 false,
             );
-            entity.lifecycle.set_in_limbo_for_test(false);
-            sim.entities_mut_for_test().insert(entity);
+            hot.status_mut_for_test()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
+            sim.entities_mut_for_test().insert_pair((entity, hot));
         }
         (sim, local)
     }
@@ -1234,7 +1268,7 @@ mod tests {
     }
 
     #[test]
-    fn retail_planning_primary_click_matches_native_capacity_boundaries() {
+    fn planning_primary_click_stays_available_past_the_retail_capacity() {
         let corpus = crate::test_fixture::json("tools/spatial_oracle/building_manual_primary.json");
         let admission = &corpus["planning_admission"];
         assert_eq!(
@@ -1282,7 +1316,6 @@ mod tests {
             }
             assert_eq!(sim.planning_paths(owner).len(), usize::from(count));
             assert!(sim.pending_command_snapshot().is_empty());
-            let before = sim.state_hash();
             let result = queue_orders_in_sim(
                 &mut sim,
                 owner,
@@ -1295,33 +1328,18 @@ mod tests {
                 None,
             );
             let native = &case["phases"][0];
+            // The formerly refused click now issues the same primary switch
+            // as the admitted control. Neither click consumes a unit path.
             let admitted = native["admitted"].as_bool().unwrap();
-            assert_eq!(result.is_ok_and(|added| added), admitted, "count {count}");
+            assert_eq!(admitted, count < 128);
+            assert!(result.unwrap(), "count {count}");
             let pending = sim.pending_command_snapshot();
-            assert_eq!(pending.len(), native["issued"].as_u64().unwrap() as usize);
-            if admitted {
-                assert_eq!(pending[0].execute_tick, 2);
-                assert!(sim.apply_command("Americans", &pending[0].payload, Some(&retail.rules)));
-            } else {
-                assert!(matches!(result, Err(PlanningRefusal::Capacity)));
-                assert_eq!(
-                    sim.state_hash(),
-                    before,
-                    "refusal may not queue or mutate gameplay"
-                );
-            }
-            for (index, actor) in [first, second].into_iter().enumerate() {
-                assert_eq!(
-                    u8::from(sim.production().is_primary_factory(actor)),
-                    native["state"]["primary"][index].as_u64().unwrap() as u8
-                );
-            }
-            assert_eq!(
-                sim.planning_paths(owner).len(),
-                native["state"]["planning"]["house_nonempty_paths"][0]
-                    .as_u64()
-                    .unwrap() as usize
-            );
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].execute_tick, 2);
+            assert!(sim.apply_command("Americans", &pending[0].payload, Some(&retail.rules)));
+            assert!(!sim.production().is_primary_factory(first));
+            assert!(sim.production().is_primary_factory(second));
+            assert_eq!(sim.planning_paths(owner).len(), usize::from(count));
             if !admitted {
                 // Commit consumes each single-leg path but retains its
                 // executing record until acknowledgement. Those128 empty
@@ -1332,7 +1350,7 @@ mod tests {
                 // PlanMgr 0x00637550 publishes the consumed orders after the DoList.
                 sim.publish_planning_commands_for_test();
                 assert!(sim.planning_paths(owner).is_empty());
-                assert_eq!(sim.pending_command_snapshot().len(), usize::from(count));
+                assert_eq!(sim.pending_command_snapshot().len(), usize::from(count) + 1);
                 assert!(sim.planning_selection_has_capacity(owner, &[second]));
             }
         }
@@ -1552,3 +1570,7 @@ mod tests {
         assert!(input.admit_refusal());
     }
 }
+
+#[cfg(all(test, tests_app_input_d_z))]
+#[path = "planning_scale_tests.rs"]
+mod scale;

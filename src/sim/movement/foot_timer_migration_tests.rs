@@ -38,7 +38,7 @@ fn fixture(kind: LocomotorKind) -> Simulation {
     let mut sim = Simulation::with_seed(41);
     let owner = sim.intern("Americans");
     let type_ref = sim.intern("TIMER");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         8,
         8,
@@ -58,9 +58,6 @@ fn fixture(kind: LocomotorKind) -> Simulation {
     );
     entity.position.set_sub_x_for_test(SimFixed::from_num(128));
     entity.position.set_sub_y_for_test(SimFixed::from_num(128));
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
     match kind {
         LocomotorKind::Drive => assert!(
@@ -81,7 +78,13 @@ fn fixture(kind: LocomotorKind) -> Simulation {
         _ => unreachable!(),
     }
     let id = entity.stable_id();
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(id)
@@ -327,8 +330,8 @@ fn paid_walk_progress_clears_only_blocked_latch_and_retains_timer_words() {
     let mut sim = fixture(LocomotorKind::Walk);
     sim.session.set_binary_frame_for_test(107);
     sim.session.set_tick_for_test(107);
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.body_facing.snap(0x4000, 0);
+    let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
+    body_facing.snap(0x4000, 0);
     entity
         .locomotor
         .as_mut()

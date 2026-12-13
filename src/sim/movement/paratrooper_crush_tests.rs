@@ -90,21 +90,21 @@ fn drop() -> Option<(RuleSet, Simulation, u64, u64, (u16, u16))> {
         dropped = sim
             .substrate
             .entities
-            .values()
-            .find(|e| {
+            .values_with_status()
+            .find(|(e, status)| {
                 sim.interner.resolve(e.type_ref()) == "E1"
                     && e.owner() == owner
-                    && !e.lifecycle.in_limbo()
+                    && !status.in_limbo()
                     && e.is_falling_down()
             })
-            .map(|e| (e.stable_id(), (e.position.rx(), e.position.ry())));
+            .map(|(e, _)| (e.stable_id(), (e.position.rx(), e.position.ry())));
         if dropped.is_some() {
             break;
         }
     }
     let (victim, at) = dropped.expect("the launched plane actually drops an E1");
-    let e = sim.substrate.entities.get(victim).unwrap();
-    assert!(e.lifecycle.object_alive() && e.lifecycle.cell_marked());
+    let (e, e_status) = sim.substrate.entities.get_with_status(victim).unwrap();
+    assert!(e_status.is_object_alive() && e_status.cell_marked());
     assert!(e.position.exact_z_leptons().unwrap() > 0);
     assert!(
         sim.substrate
@@ -159,12 +159,16 @@ fn a_vehicle_leaves_a_naturally_paradropped_falling_infantryman_alive() {
         let loco = vehicle.locomotor.as_ref().unwrap();
         moving |= loco.track_head(TrackFamily::Drive).is_some()
             && loco.track_valid(TrackFamily::Drive) == Some(true);
-        let e = sim.substrate.entities.get(victim).unwrap_or_else(|| {
-            panic!(
-                "paratrooper removed at step {n}, before={before:?}, vehicle={:?}",
-                vehicle.position
-            )
-        });
+        let (e, e_status) = sim
+            .substrate
+            .entities
+            .get_with_status(victim)
+            .unwrap_or_else(|| {
+                panic!(
+                    "paratrooper removed at step {n}, before={before:?}, vehicle={:?}",
+                    vehicle.position
+                )
+            });
         assert!(
             e.is_falling_down(),
             "vehicle must reach the victim before landing; step {n}, vehicle={:?}",
@@ -184,7 +188,7 @@ fn a_vehicle_leaves_a_naturally_paradropped_falling_infantryman_alive() {
             && loco.track_valid(TrackFamily::Drive) == Some(false)
             && super::bump_crush::within_crush_distance_sq((x, y), (vx, vy))
         {
-            assert!(e.lifecycle.object_alive() && e.lifecycle.cell_marked());
+            assert!(e_status.is_object_alive() && e_status.cell_marked());
             assert!(e.position.exact_z_leptons().unwrap() > 0);
             assert!(
                 sim.substrate
@@ -306,13 +310,13 @@ fn a_vehicle_driving_through_the_cell_leaves_the_falling_infantryman_alive() {
          fallback={fallback}, stopped at {last_cell:?}, spawn={spawn:?}, \
          destination={destination:?}"
     );
-    let e = sim
+    let (_, status) = sim
         .substrate
         .entities
-        .get(victim)
+        .get_with_status(victim)
         .unwrap_or_else(|| panic!("the crossed paratrooper is gone after landing"));
     assert!(
-        e.lifecycle.object_alive(),
+        status.is_object_alive(),
         "the paratrooper did not survive the through drive"
     );
 }
@@ -338,9 +342,8 @@ fn a_computer_crusher_chasing_the_falling_target_leaves_him_alive_while_he_falls
         .set_is_human_for_test(false);
     sim.substrate
         .entities
-        .get_mut(crusher)
+        .attack_target_mut_for_test(crusher)
         .unwrap()
-        .attack_target
         .set_for_test(Some(crate::sim::combat::TargetKind::Entity(victim)));
     let now = sim.session.binary_frame();
     sim.substrate
@@ -358,9 +361,8 @@ fn a_computer_crusher_chasing_the_falling_target_leaves_him_alive_while_he_falls
         // are live on every tick the man spends low enough to be in reach.
         sim.substrate
             .entities
-            .get_mut(crusher)
+            .attack_target_mut_for_test(crusher)
             .unwrap()
-            .attack_target
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(victim)));
         frame(&mut sim, &rules);
         let vehicle = sim.substrate.entities.get(crusher).unwrap();
@@ -405,8 +407,8 @@ fn the_same_vehicle_crushes_a_naturally_landed_paratrooper() {
         }
         frame(&mut sim, &rules);
     }
-    let e = sim.substrate.entities.get(victim).unwrap();
-    assert!(e.lifecycle.object_alive() && !e.is_falling_down());
+    let (e, status) = sim.substrate.entities.get_with_status(victim).unwrap();
+    assert!(status.is_object_alive() && !e.is_falling_down());
     assert_eq!(e.position.exact_z_leptons(), Some(0));
     assert_eq!((e.position.rx(), e.position.ry()), at);
     move_to(&mut sim, crusher, at);

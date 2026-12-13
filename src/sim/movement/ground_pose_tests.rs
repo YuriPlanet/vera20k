@@ -79,7 +79,6 @@ fn mover(sim: &mut Simulation, kind: LocomotorKind) -> GameEntity {
     entity.set_owner_for_test(sim.intern("Americans"));
     entity.set_type_ref_for_test(sim.intern("MOVER"));
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
-    entity.body_facing.snap(0x0000, 0);
     entity.position.set_exact_z_leptons_for_test(Some(731));
     match kind {
         LocomotorKind::Drive => {
@@ -206,25 +205,25 @@ fn track(entity: &GameEntity) -> crate::sim::components::TrackProgress {
     }
 }
 
-fn insert(sim: &mut Simulation, mut entity: GameEntity) {
+fn insert(sim: &mut Simulation, entity: GameEntity) {
     // This fixture inserts a live object-list entry, so its lifecycle mark
     // must agree. Forced terminal relinking intentionally respects this flag.
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
+    let id = entity.stable_id();
     sim.substrate.occupancy.add(
         entity.position.rx(),
         entity.position.ry(),
         1,
-        if entity.on_bridge() {
-            MovementLayer::Bridge
-        } else {
-            MovementLayer::Ground
-        },
+        MovementLayer::Ground,
         entity.sub_cell(),
         crate::sim::occupancy::CellListInsertion::from_category(entity.category()),
     );
     sim.substrate.entities.insert(entity);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
 }
 
 fn tick(sim: &mut Simulation, terrain: &ResolvedTerrainGrid, grid: &PathGrid, frame: u32) {
@@ -279,16 +278,21 @@ fn moving_ramp_snapshot_continues_residual_bridge_crossing_through_paid_points()
         set_track_budget(&mut entity, 7);
         seed_track(&mut entity, kind, 11, DriveCoord::cell(3, 2, 731));
         insert(&mut sim, entity);
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(1)
+            .unwrap()
+            .snap(0x0000, 0);
         tick(&mut sim, &terrain, &grid, 0);
         sim.session.set_tick_for_test(1);
         sim.session.set_binary_frame_for_test(1);
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(
             (entity.position.rx(), entity.position.ry()),
             (3, 2),
             "{kind:?}"
         );
-        assert!(entity.on_bridge(), "{kind:?}");
+        assert!(status.on_bridge(), "{kind:?}");
         assert_eq!(entity.position.exact_z_leptons(), prior_paid_z, "{kind:?}");
         assert_ne!(
             entity.position.exact_z_leptons(),
@@ -354,9 +358,9 @@ fn moving_ramp_snapshot_continues_residual_bridge_crossing_through_paid_points()
             restored
                 .session
                 .set_binary_frame_for_test(sim.session.binary_frame());
-            let original = sim.substrate.entities.get(1).unwrap();
-            let loaded = restored.substrate.entities.get(1).unwrap();
-            let pose = |entity: &GameEntity| {
+            let (original, orig_status) = sim.substrate.entities.get_with_status(1).unwrap();
+            let (loaded, loaded_status) = restored.substrate.entities.get_with_status(1).unwrap();
+            let pose = |entity: &GameEntity, status: crate::sim::entity_store::HotStatus| {
                 (
                     entity.position.rx(),
                     entity.position.ry(),
@@ -364,16 +368,16 @@ fn moving_ramp_snapshot_continues_residual_bridge_crossing_through_paid_points()
                     entity.position.sub_y(),
                     entity.position.z(),
                     entity.position.exact_z_leptons(),
-                    entity.on_bridge(),
+                    status.on_bridge(),
                     entity.navigation.path_replay().clone(),
                 )
             };
             assert_eq!(
-                pose(loaded),
-                pose(original),
+                pose(loaded, loaded_status),
+                pose(original, orig_status),
                 "paid continuation {kind:?}, frame {frame}"
             );
-            assert!(loaded.on_bridge());
+            assert!(loaded_status.on_bridge());
             assert_eq!(track(loaded).cursor(), 11 + frame as i32);
             assert_ne!(
                 loaded.position.exact_z_leptons(),

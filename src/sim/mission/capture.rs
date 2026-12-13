@@ -49,7 +49,7 @@ pub(crate) fn mission_capture(
     let Some(entity) = sim.substrate.entities.get(id) else {
         return 1;
     };
-    let target = match entity.attack_target.target() {
+    let target = match sim.substrate.entities.attack_target_of(id) {
         Some(TargetKind::Entity(target)) => Some(target),
         _ => None,
     };
@@ -111,18 +111,18 @@ pub(crate) fn mission_capture(
         }
     }
 
-    let hunts = sim.substrate.entities.get(id).is_some_and(|entity| {
-        entity.attack_target.target().is_none()
-            && !owner_is_human(&sim.session, &sim.houses, entity.owner())
-            && !sim
-                .houses
-                .get(&entity.owner())
-                .is_some_and(|house| house.commander_controls_units(rules))
-            && !(entity.category() == EntityCategory::Infantry
-                && sim
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|object| object.occupier))
-    });
+    let hunts = sim.substrate.entities.attack_target_of(id).is_none()
+        && sim.substrate.entities.get(id).is_some_and(|entity| {
+            !owner_is_human(&sim.session, &sim.houses, entity.owner())
+                && !sim
+                    .houses
+                    .get(&entity.owner())
+                    .is_some_and(|house| house.commander_controls_units(rules))
+                && !(entity.category() == EntityCategory::Infantry
+                    && sim
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|object| object.occupier))
+        });
     if hunts {
         let _ = sim.assign_target_represented(id, None, rules, effects);
         assign_null_destination(

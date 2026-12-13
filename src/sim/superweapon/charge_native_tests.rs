@@ -395,9 +395,8 @@ fn house_power_edge_holds_after_reactor_sample_in_the_same_frame() {
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(reactor)
+        .health_mut_for_test(reactor)
         .unwrap()
-        .health
         .set_for_test(health_before);
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert_eq!(
@@ -422,9 +421,8 @@ fn house_power_edge_holds_after_reactor_sample_in_the_same_frame() {
     // health is an admitted input to the live Building sample -> House rung.
     sim.substrate
         .entities
-        .get_mut(reactor)
+        .health_mut_for_test(reactor)
         .unwrap()
-        .health
         .set_for_test(health_after);
     assert_eq!(
         sim.power_states[&owner].total_output(),

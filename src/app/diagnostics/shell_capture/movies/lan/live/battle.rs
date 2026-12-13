@@ -894,7 +894,10 @@ impl BattleOpening {
                         >= 10
                         && [actor, target].iter().all(|entity| {
                             entity.navigation.nav_com().is_none()
-                                && entity.attack_target.target().is_none()
+                                && sim
+                                    .entities()
+                                    .attack_target_of(entity.stable_id())
+                                    .is_none()
                         })
                     {
                         let index = usize::from(!host);
@@ -954,9 +957,8 @@ impl BattleOpening {
                     let strength = rules.object("GAPILE").context("retail GAPILE")?.strength;
                     let damaged = simulation(owners.match_state.sim_runtime)?
                         .entities()
-                        .get(self.barracks_product.context("paid repair GAPILE")?)
+                        .health(self.barracks_product.context("paid repair GAPILE")?)
                         .context("paid repair GAPILE")?
-                        .health
                         .current();
                     self.repair[index].damage.is_some()
                         && damaged <= strength - 8 * rules.general.repair_step
@@ -1134,10 +1136,10 @@ impl BattleOpening {
                 .view(owner, ProductionCategory::Infantry)
                 .and_then(|factory| factory.object.and_then(|object| object.entity_id))
             {
-                let entity = sim.entities().get(id).context("first held GI")?;
+                let (entity, status) = sim.entities().get_with_status(id).context("first held GI")?;
                 ensure!(
                     entity.owner() == owner
-                        && entity.in_limbo()
+                        && status.in_limbo()
                         && sim.interner().resolve(entity.type_ref()) == "E1",
                     "encounter Factory held a different object"
                 );
@@ -1161,14 +1163,16 @@ impl BattleOpening {
         };
         let [actor, target] = self.fighter_ids()?;
         let sim = simulation(sim_runtime)?;
-        let actor = sim.entities().get(actor).context("firing paid GI")?;
-        let target = sim.entities().get(target).context("shot paid GI")?;
-        if target.health.current() < self.attack_health.context("Attack health baseline")?
-            && actor.seldom.rearm_timer.start_frame() >= admitted as i32
-            && actor.seldom.rearm_timer.duration() > 0
+        let actor_id = actor;
+        let _ = sim.entities().get(actor_id).context("firing paid GI")?;
+        let actor_rearm = sim.entities().rearm_timer(actor_id).unwrap_or_default();
+        let target_health = sim.entities().health(target).context("shot paid GI")?;
+        if target_health.current() < self.attack_health.context("Attack health baseline")?
+            && actor_rearm.start_frame() >= admitted as i32
+            && actor_rearm.duration() > 0
         {
             ensure!(
-                actor.attack_target.target() == Some(TargetKind::Entity(target.stable_id())),
+                sim.entities().attack_target_of(actor_id) == Some(TargetKind::Entity(target)),
                 "observed damage after the attacker lost its manual target"
             );
             let snapshot = combat_snapshot(sim_runtime, self.fighter_ids()?, frame)?;
@@ -1247,23 +1251,25 @@ impl BattleOpening {
                 );
                 let [actor, target] = self.fighter_ids()?;
                 let sim = simulation(sim_runtime)?;
-                let entity = sim.entities().get(actor).context("manual Attack actor")?;
+                let (entity, hot) = sim
+                    .entities()
+                    .get_with_hot(actor)
+                    .context("manual Attack actor")?;
                 ensure!(
                     !entity.is_deployed() && !entity.infantry_deploy_doing(),
                     "manual Attack actor was not an upright GI"
                 );
                 ensure!(
-                    entity.attack_target.target() == Some(TargetKind::Entity(target))
-                        && (entity.mission.current().raw() == 1
-                            || entity.mission.queued().raw() == 1),
+                    sim.entities().attack_target_of(actor) == Some(TargetKind::Entity(target))
+                        && (hot.mission().current().raw() == 1
+                            || hot.mission().queued().raw() == 1),
                     "executed raw Attack did not install its target and current/queued mission"
                 );
                 self.attack_frame = Some(after_execution);
                 self.attack_health = Some(
                     sim.entities()
-                        .get(target)
+                        .health(target)
                         .context("manual Attack target")?
-                        .health
                         .current(),
                 );
                 self.attack_observation =
@@ -1286,12 +1292,10 @@ impl BattleOpening {
                     self.hit_observation.is_some(),
                     "Host Stop executed before the manual Attack's shot"
                 );
-                let entity = simulation(sim_runtime)?
-                    .entities()
-                    .get(actor)
-                    .context("stopped GI")?;
+                let sim = simulation(sim_runtime)?;
+                let entity = sim.entities().get(actor).context("stopped GI")?;
                 ensure!(
-                    entity.attack_target.target().is_none()
+                    sim.entities().attack_target_of(actor).is_none()
                         && entity.navigation.nav_com().is_none()
                         && entity.navigation.suspended_nav_com().is_none()
                         && entity.seldom.suspended_attack_target.target().is_none()
@@ -1359,13 +1363,14 @@ impl BattleOpening {
                     .context("rallied repair GAPILE")?
                     .entity_id,
             )?;
-            let gi = sim
+            let (gi, gi_hot) = sim
                 .entities()
-                .get(u64::try_from(attack.source_id)?)
+                .get_with_hot(u64::try_from(attack.source_id)?)
                 .context("friendly-fire GI")?;
+            let gi_rearm = gi_hot.rearm_timer();
             let current = repair_snapshot(match_state.sim_runtime, producer, frame)?;
             ensure!(
-                current.health > 0 && gi.is_alive(),
+                current.health > 0 && gi_hot.is_alive(),
                 "repair episode destroyed a paid object"
             );
             let attack_due = u32::try_from(attack.frame)?
@@ -1377,8 +1382,9 @@ impl BattleOpening {
                     "capture missed friendly force-fire execution boundary"
                 );
                 ensure!(
-                    gi.attack_target.target() == Some(TargetKind::Entity(producer))
-                        && (gi.mission.current().raw() == 1 || gi.mission.queued().raw() == 1),
+                    gi_hot.attack_target().target() == Some(TargetKind::Entity(producer))
+                        && (gi_hot.mission().current().raw() == 1
+                            || gi_hot.mission().queued().raw() == 1),
                     "executed friendly force-fire did not install GAPILE target/Attack"
                 );
                 observation.attack_health = Some(current.health);
@@ -1389,11 +1395,11 @@ impl BattleOpening {
                 && observation
                     .attack_health
                     .is_some_and(|health| current.health < health)
-                && gi.seldom.rearm_timer.start_frame() >= attack_due as i32
-                && gi.seldom.rearm_timer.duration() > 0
+                && gi_rearm.start_frame() >= attack_due as i32
+                && gi_rearm.duration() > 0
             {
                 ensure!(
-                    gi.attack_target.target() == Some(TargetKind::Entity(producer)),
+                    gi_hot.attack_target().target() == Some(TargetKind::Entity(producer)),
                     "GAPILE damage observed after losing friendly force-fire target"
                 );
                 observation.damage = Some(json!({"state":current,
@@ -1415,7 +1421,7 @@ impl BattleOpening {
                         "friendly-fire Stop preceded real rifle damage"
                     );
                     ensure!(
-                        gi.attack_target.target().is_none()
+                        gi_hot.attack_target().target().is_none()
                             && gi.seldom.suspended_attack_target.target().is_none()
                             && gi.navigation.nav_com().is_none()
                             && gi.navigation.suspended_nav_com().is_none()
@@ -1650,9 +1656,9 @@ impl BattleOpening {
                 }
                 ensure!(
                     sim.entities()
-                        .get(id)
-                        .is_some_and(|entity| entity.is_alive()
-                            && !entity.in_limbo()
+                        .get_with_core(id)
+                        .is_some_and(|(entity, core)| core.is_alive()
+                            && !core.status().in_limbo()
                             && entity.owner() == owner
                             && sim.interner().resolve(entity.type_ref()) == "E1"),
                     "sale lost an existing original GI"
@@ -1735,10 +1741,7 @@ impl BattleOpening {
                     ensure!(
                         factory.head == Some(head)
                             && factory.progress < crate::sim::production::PRODUCTION_STEPS
-                            && sim
-                                .entities()
-                                .get(head)
-                                .is_some_and(|entity| entity.in_limbo()),
+                            && sim.entities().in_limbo(head),
                         "unfinished sale head changed or escaped before actual map exit"
                     );
                 }
@@ -1813,15 +1816,16 @@ impl BattleOpening {
                             "stage1 sale crew differs from owner count or paid identities"
                         );
                         for &id in &observation.crew {
-                            let crew = sim.entities().get(id).context("new sale crew")?;
+                            let (crew, crew_core) =
+                                sim.entities().get_with_core(id).context("new sale crew")?;
                             ensure!(
-                                crew.health.current() == crew_strength
+                                crew_core.health().current() == crew_strength
                                     && sim
                                         .entities()
                                         .estimated_health(id)
                                         .is_some_and(|h| h.get() == crew_strength)
-                                    && crew.is_alive()
-                                    && !crew.in_limbo()
+                                    && crew_core.is_alive()
+                                    && !crew_core.status().in_limbo()
                                     && sim.logic_order().contains(&id)
                                     && sim.display_layers().layer_of(id).is_some()
                                     && sim.occupancy().contains_entity(
@@ -1937,7 +1941,7 @@ impl BattleOpening {
                         .sidebar()
                         .projection()
                         .model
-                        .cameo_factory(sim, owner, e1)
+                        .cameo_factory(sim, owner, ProductionCategory::Infantry.build_type(e1))
                         .is_some();
                     let cameo_present = match_state
                         .match_presentation
@@ -1949,7 +1953,9 @@ impl BattleOpening {
                             ProductionCategory::Infantry,
                         ))
                         .iter()
-                        .any(|cameo| cameo.id == CameoId::Object(e1));
+                        .any(|cameo| {
+                            cameo.id == CameoId::Object(ProductionCategory::Infantry.build_type(e1))
+                        });
                     ensure!(
                         !projected_selection(match_state, Some(rules)).contains(&producer)
                             && !input.selection_order().contains(&producer)
@@ -1973,12 +1979,13 @@ impl BattleOpening {
                 }
             }
             for (crew_index, &id) in observation.crew.iter().enumerate() {
-                let crew = sim.entities().get(id).context("retained sale crew")?;
+                let (crew, crew_core) =
+                    sim.entities().get_with_core(id).context("retained sale crew")?;
                 ensure!(
-                    crew.is_alive()
-                        && !crew.in_limbo()
+                    crew_core.is_alive()
+                        && !crew_core.status().in_limbo()
                         && crew.owner() == owner
-                        && crew.health.current() == crew_strength,
+                        && crew_core.health().current() == crew_strength,
                     "sale crew died, changed owner or lost full health"
                 );
                 let born = &observation.crew_birth[crew_index];
@@ -2446,13 +2453,13 @@ impl BattleOpening {
                 .get(&local_owner(match_state.session)?)
                 .context("original paid-GI House")?;
             for product in &self.gi_products {
-                let entity = sim
+                let (entity, core) = sim
                     .entities()
-                    .get(product.id)
+                    .get_with_core(product.id)
                     .context("original paid GI after output phase")?;
                 ensure!(
-                    entity.is_alive()
-                        && !entity.in_limbo()
+                    core.is_alive()
+                        && !core.status().in_limbo()
                         && entity.owner() == owner
                         && sim.interner().resolve(entity.type_ref()) == "E1",
                     "original paid GI was lost or replaced"
@@ -2492,12 +2499,12 @@ impl BattleOpening {
                     "GI Factory constructed a third identity"
                 );
                 if let Some(first) = self.gi_products.first() {
-                    let entity = sim
+                    let (_, core) = sim
                         .entities()
-                        .get(first.id)
+                        .get_with_core(first.id)
                         .context("first GI before successor")?;
                     ensure!(
-                        entity.is_alive() && !entity.in_limbo() && factory.queue_len == 0,
+                        core.is_alive() && !core.status().in_limbo() && factory.queue_len == 0,
                         "FIFO successor constructed before first GI delivery or retained a tail"
                     );
                     self.successor_promotions += 1;
@@ -2516,9 +2523,14 @@ impl BattleOpening {
             }
         }
         for product in &mut self.gi_products {
-            let entity = sim.entities().get(product.id).context("retained paid GI")?;
+            let (entity, hot) = sim
+                .entities()
+                .get_with_hot(product.id)
+                .context("retained paid GI")?;
+            let status = hot.status();
+            let mission = hot.mission();
             ensure!(
-                entity.is_alive()
+                hot.is_alive()
                     && entity.owner() == owner
                     && sim.interner().resolve(entity.type_ref()) == "E1",
                 "paid GI identity died or changed owner/type"
@@ -2529,13 +2541,13 @@ impl BattleOpening {
                 && product.completed_frame.is_none()
             {
                 ensure!(
-                    entity.in_limbo(),
+                    status.in_limbo(),
                     "complete GI escaped before automatic PLACE"
                 );
                 product.completed_frame = Some(frame);
                 actions.push(json!({"native_frame":frame,"observation":"paid GI complete and retained in limbo","id":product.id}));
             }
-            if !entity.in_limbo() && product.delivered_frame.is_none() {
+            if !status.in_limbo() && product.delivered_frame.is_none() {
                 // Exit44499C copies Archive at PLACE, then444CE7 retains the
                 // rally while the GI walks to its dock; Begin alone does not.
                 ensure!(
@@ -2544,11 +2556,11 @@ impl BattleOpening {
                     "paid GI did not inherit the producer's rally at automatic PLACE"
                 );
                 product.delivered_frame = Some(frame);
-                product.rally_inherited = Some(gi_rally_snapshot(entity, frame));
+                product.rally_inherited = Some(gi_rally_snapshot(entity, mission, frame));
                 actions.push(json!({"native_frame":frame,"observation":"same paid GI delivered by automatic PLACE","id":product.id,"position":entity.position}));
             }
             ensure!(
-                product.delivered_frame.is_none() || !entity.in_limbo(),
+                product.delivered_frame.is_none() || !status.in_limbo(),
                 "delivered GI returned to limbo"
             );
             let walk = entity.locomotor.as_ref().context("paid GI Walk")?;
@@ -2559,7 +2571,7 @@ impl BattleOpening {
                 && entity.navigation.nav_com() == destination
                 && walk.walk_is_moving() == Some(true)
             {
-                let snapshot = gi_rally_snapshot(entity, frame);
+                let snapshot = gi_rally_snapshot(entity, mission, frame);
                 actions.push(json!({"native_frame":frame,"observation":"paid GI naturally consumed Archive into rally navigation","gi":snapshot}));
                 product.rally_handoff = Some(snapshot);
             }
@@ -2573,7 +2585,7 @@ impl BattleOpening {
                 && walk.walk_is_moving() == Some(true)
                 && walk.step_head().is_some()
             {
-                product.rally_walk = Some(gi_rally_snapshot(entity, frame));
+                product.rally_walk = Some(gi_rally_snapshot(entity, mission, frame));
             }
             if product.rally_arrival.is_none()
                 && product.rally_walk.is_some()
@@ -2581,9 +2593,9 @@ impl BattleOpening {
                 && entity.archive_target().is_none()
                 && entity.navigation.nav_com().is_none()
                 && walk.walk_is_moving() == Some(false)
-                && entity.mission.current().raw() == 5
+                && mission.current().raw() == 5
             {
-                let snapshot = gi_rally_snapshot(entity, frame);
+                let snapshot = gi_rally_snapshot(entity, mission, frame);
                 actions.push(json!({"native_frame":frame,"observation":"paid GI naturally arrived at rally in Guard with cleared Archive/navigation","gi":snapshot}));
                 product.rally_arrival = Some(snapshot);
             }
@@ -2631,10 +2643,10 @@ impl BattleOpening {
         let sim = simulation(sim_runtime)?;
         let standing = |type_id: &str| {
             sim.entities()
-                .values_sorted()
-                .filter(|entity| {
-                    entity.is_alive()
-                        && !entity.in_limbo()
+                .iter_with_core()
+                .filter(|&(_, entity, core)| {
+                    core.is_alive()
+                        && !core.status().in_limbo()
                         && !entity.in_construction_bstate()
                         && sim.interner().resolve(entity.type_ref()) == type_id
                 })
@@ -2737,13 +2749,13 @@ impl BattleOpening {
                     "executions":observation.executions,"payments":observation.payments,
                     "stopped":observation.stopped,"full":observation.full,
                     "episode_end":observation.previous})).collect::<Vec<_>>()},
-            "infantry":sim.entities().values_sorted().filter(|entity| sim.interner().resolve(entity.type_ref()) == "E1")
-                .map(|entity| json!({"id":entity.stable_id(),"owner":sim.interner().resolve(entity.owner()),
-                    "alive":entity.is_alive(),"in_limbo":entity.in_limbo(),"position":entity.position,
-                    "health":entity.health.current()})).collect::<Vec<_>>(),
-            "buildings":sim.entities().values_sorted().filter(|entity|
-                entity.is_alive() && !entity.in_limbo() && entity.category() == crate::map::entities::EntityCategory::Structure
-            ).map(|entity| json!({"id":entity.stable_id(),"owner":sim.interner().resolve(entity.owner()),
+            "infantry":sim.entities().iter_with_core().filter(|&(_, entity, _)| sim.interner().resolve(entity.type_ref()) == "E1")
+                .map(|(id, entity, core)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
+                    "alive":core.is_alive(),"in_limbo":core.status().in_limbo(),"position":entity.position,
+                    "health":core.health().current()})).collect::<Vec<_>>(),
+            "buildings":sim.entities().iter_with_core().filter(|&(_, entity, core)|
+                core.is_alive() && !core.status().in_limbo() && entity.category() == crate::map::entities::EntityCategory::Structure
+            ).map(|(id, entity, _)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
                 "type":sim.interner().resolve(entity.type_ref()),"position":entity.position})).collect::<Vec<_>>(),
             "houses":sim.houses().order().iter().filter_map(|owner| sim.houses().get(owner).map(|house|
                 json!({"owner":sim.interner().resolve(*owner),"credits":house.economy().credits(),"spent":house.economy().spent_credits(),
@@ -2800,9 +2812,9 @@ fn repair_period(rules: Option<&crate::rules::ruleset::RuleSet>) -> Result<u32> 
 
 fn repair_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<RepairSnapshot> {
     let sim = simulation(sim_runtime)?;
-    let building = sim
+    let (building, core) = sim
         .entities()
-        .get(id)
+        .get_with_core(id)
         .context("repair observation GAPILE")?;
     let economy = sim
         .houses()
@@ -2813,7 +2825,7 @@ fn repair_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<RepairS
         native_frame: frame,
         id,
         owner: sim.interner().resolve(building.owner()).into(),
-        health: building.health.current(),
+        health: core.health().current(),
         estimated_health: sim.entities().estimated_health(id).map_or(0, |h| h.get()),
         repairing: building.building.repairing.is_on(),
         credits: economy.credits(),
@@ -2892,18 +2904,18 @@ fn sale_snapshot(
     };
     let building = sim
         .entities()
-        .get(producer)
-        .map(|building| SaleBuildingSnapshot {
-            health: building.health.current(),
+        .get_with_hot(producer)
+        .map(|(building, hot)| SaleBuildingSnapshot {
+            health: hot.health().current(),
             estimated_health: sim
                 .entities()
                 .estimated_health(producer)
                 .map_or(0, |h| h.get()),
             repairing: building.building.repairing.is_on(),
-            in_limbo: building.in_limbo(),
-            mission: building.mission.current().raw(),
-            queued_mission: building.mission.queued().raw(),
-            status: building.mission.handler_state(),
+            in_limbo: hot.status().in_limbo(),
+            mission: hot.mission().current().raw(),
+            queued_mission: hot.mission().queued().raw(),
+            status: hot.mission().handler_state(),
             body: building.building_body_state(),
             queued_body: building.queued_building_body_state(),
             ready: building.building_ready_latch(),
@@ -2954,17 +2966,18 @@ fn sale_snapshot(
 
 fn sale_crew_snapshot(sim_runtime: &SimHost, id: u64, frame: u32) -> Result<Value> {
     let sim = simulation(sim_runtime)?;
-    let entity = sim.entities().get(id).context("sale crew")?;
+    let (entity, hot) = sim.entities().get_with_hot(id).context("sale crew")?;
+    let mission = hot.mission();
     Ok(
         json!({"native_frame":frame,"id":id,"owner":sim.interner().resolve(entity.owner()),
-        "type":sim.interner().resolve(entity.type_ref()),"health":entity.health.current(),
+        "type":sim.interner().resolve(entity.type_ref()),"health":hot.health().current(),
         "estimated_health":sim.entities().estimated_health(id).map_or(0,|h|h.get()),"nominal":entity.is_nominal_survivor(),
-        "in_limbo":entity.in_limbo(),"alive":entity.is_alive(),"position":entity.position,
-        "mission":entity.mission.current().raw(),"queued_mission":entity.mission.queued().raw(),
+        "in_limbo":hot.status().in_limbo(),"alive":hot.is_alive(),"position":entity.position,
+        "mission":mission.current().raw(),"queued_mission":mission.queued().raw(),
         "destination":entity.navigation.nav_com(),"in_logic":sim.logic_order().contains(&id),
         "display_layer":sim.display_layers().layer_of(id).map(|layer|layer.index()),
         "occupied":sim.occupancy().contains_entity(entity.position.rx(),entity.position.ry(),id),
-        "walk":gi_rally_snapshot(entity,frame)}),
+        "walk":gi_rally_snapshot(entity,mission,frame)}),
     )
 }
 
@@ -3037,25 +3050,31 @@ fn combat_snapshot(sim_runtime: &SimHost, ids: [u64; 2], frame: u32) -> Result<V
     let sim = simulation(sim_runtime)?;
     let mut entities = Vec::new();
     for id in ids {
-        let entity = sim.entities().get(id).context("paid encounter GI")?;
+        let (entity, hot) = sim.entities().get_with_hot(id).context("paid encounter GI")?;
+        let rearm = hot.rearm_timer();
+        let mission = hot.mission();
         entities.push(json!({"id":id,"owner":sim.interner().resolve(entity.owner()),
-            "alive":entity.is_alive(),"position":entity.position,"health":entity.health.current(),
+            "alive":hot.is_alive(),"position":entity.position,"health":hot.health().current(),
             "deployed":entity.is_deployed(),"deploying":entity.infantry_deploy_doing(),
-            "mission":entity.mission.current().raw(),"queued_mission":entity.mission.queued().raw(),
-            "target":entity.attack_target.target(),"destination":entity.navigation.nav_com(),
+            "mission":mission.current().raw(),"queued_mission":mission.queued().raw(),
+            "target":sim.entities().attack_target_of(id),"destination":entity.navigation.nav_com(),
             "suspended_target":entity.seldom.suspended_attack_target.target(),
             "suspended_destination":entity.navigation.suspended_nav_com(),
             "nav_queue":entity.navigation.nav_queue(),
-            "rearm_start":entity.seldom.rearm_timer.start_frame(),"rearm_duration":entity.seldom.rearm_timer.duration()}));
+            "rearm_start":rearm.start_frame(),"rearm_duration":rearm.duration()}));
     }
     Ok(json!({"native_frame":frame,"entities":entities}))
 }
 
-fn gi_rally_snapshot(entity: &crate::sim::game_entity::GameEntity, frame: u32) -> Value {
+fn gi_rally_snapshot(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    frame: u32,
+) -> Value {
     let walk = entity.locomotor.as_ref();
     json!({"native_frame":frame,"id":entity.stable_id(),"position":entity.position,
         "archive":entity.archive_target(),"destination":entity.navigation.nav_com(),
-        "mission":entity.mission.current().raw(),"queued_mission":entity.mission.queued().raw(),
+        "mission":mission.current().raw(),"queued_mission":mission.queued().raw(),
         "tether":entity.seldom.tether.partner(),"radio_partner":entity.seldom.radio_contacts.slot(0),
         "walk_moving":walk.and_then(|walk| walk.walk_is_moving()),
         "walk_destination":walk.and_then(|walk| walk.walk_destination()),
@@ -3164,13 +3183,14 @@ fn staging_centres(match_state: &ShellMatchView<'_>) -> Result<[(u16, u16); 2]> 
     {
         let yard = sim
             .entities()
-            .values_sorted()
-            .find(|entity| {
+            .iter_with_core()
+            .find(|&(_, entity, core)| {
                 entity.owner() == owner
-                    && entity.is_alive()
-                    && !entity.in_limbo()
+                    && core.is_alive()
+                    && !core.status().in_limbo()
                     && sim.interner().resolve(entity.type_ref()) == "GACNST"
             })
+            .map(|(_, yard, _)| yard)
             .context("encounter yard")?;
         yards[index] = (yard.position.rx(), yard.position.ry());
     }
@@ -3352,15 +3372,16 @@ pub(super) fn prepare_latency_view(
             .context("latency local House")?;
         let entity = sim
             .entities()
-            .values_sorted()
-            .filter(|entity| {
+            .iter_with_core()
+            .filter(|&(_, entity, core)| {
                 entity.owner() == owner
-                    && entity.is_alive()
-                    && !entity.in_limbo()
+                    && core.is_alive()
+                    && !core.status().in_limbo()
                     && entity.category() == crate::map::entities::EntityCategory::Unit
                     && entity.locomotor.is_some()
             })
-            .max_by_key(|entity| (entity.health.current(), entity.stable_id()))
+            .max_by_key(|&(id, _, core)| (core.health().current(), id))
+            .map(|(_, entity, _)| entity)
             .context("latency capture requires an owned ground Unit")?;
         (entity.stable_id(), (entity.position.rx(), entity.position.ry()))
     };
@@ -3489,6 +3510,95 @@ fn latency_waypoint(origin: (u16, u16), offset: (i32, i32)) -> Option<(u16, u16)
 
 pub(super) type MobileMoveResult = (u64, (u16, u16), (u16, u16));
 
+/// Wait for a selectable mobile unit after the mission's opening script.
+pub(super) fn campaign_move(
+    capture: &mut dyn ShellCaptureHost,
+) -> Result<Option<MobileMoveResult>> {
+    let order = {
+        let owners = capture.owners();
+        let sim = simulation(owners.match_state.sim_runtime)?;
+        if sim.session().input_locked() {
+            return Ok(None);
+        }
+        let owner = sim
+            .session()
+            .current_house()
+            .context("local campaign House")?;
+        let rules = active_rules_of(&owners);
+        let mut order = None;
+        let mut candidates: Vec<_> = sim
+            .entities()
+            .iter_with_core()
+            .filter(|(_, entity, core)| {
+                entity.owner() == owner
+                    && core.is_alive()
+                    && !core.status().in_limbo()
+                    && entity.locomotor.is_some()
+                    && entity.navigation.nav_com().is_none()
+                    && matches!(
+                        entity.category(),
+                        crate::map::entities::EntityCategory::Unit
+                            | crate::map::entities::EntityCategory::Infantry
+                    )
+            })
+            .map(|(_, entity, core)| (entity, core.health().current()))
+            .collect();
+        candidates.sort_by_key(|&(_, health)| std::cmp::Reverse(health));
+        'actors: for (entity, _) in candidates {
+            let id = entity.stable_id();
+            if !mouse_can_pick(owners.config, &owners.match_state, rules, id)? {
+                continue;
+            }
+            let from = (entity.position.rx(), entity.position.ry());
+            for (dx, dy) in [
+                (12, 0),
+                (-12, 0),
+                (0, 12),
+                (0, -12),
+                (8, 8),
+                (-8, -8),
+                (8, -8),
+                (-8, 8),
+            ] {
+                let (Ok(x), Ok(y)) = (
+                    u16::try_from(i32::from(from.0) + dx),
+                    u16::try_from(i32::from(from.1) + dy),
+                ) else {
+                    continue;
+                };
+                if let Ok(to) = legal_move_cell(&owners.match_state, rules, id, (x, y))
+                    && clicks_own_cell(owners.config, &owners.match_state, rules, to)
+                {
+                    order = Some((id, from, to));
+                    break 'actors;
+                }
+            }
+        }
+        order
+    };
+    if let Some((id, _, to)) = order {
+        ground_order_with_mouse(capture, id, to)?;
+    }
+    Ok(order)
+}
+
+pub(super) fn campaign_can_stop(capture: &mut dyn ShellCaptureHost, id: u64) -> Result<bool> {
+    let owners = capture.owners();
+    let sim = simulation(owners.match_state.sim_runtime)?;
+    let actor = sim
+        .entities()
+        .get(id)
+        .context("campaign unit disappeared")?;
+    Ok(!sim.session().input_locked()
+        && actor.navigation.nav_com().is_some()
+        && mouse_can_pick(
+            owners.config,
+            &owners.match_state,
+            active_rules_of(&owners),
+            id,
+        )?)
+}
+
 /// The bounded live-network input for maps with preplaced mobile units. It uses
 /// the same tactical selection, ground-click and key owners as the Battle route.
 pub(super) fn mobile_move_with_mouse(
@@ -3500,11 +3610,11 @@ pub(super) fn mobile_move_with_mouse(
         let owner = sim.session().current_house().context("local House")?;
         let entity = sim
             .entities()
-            .values_sorted()
-            .filter(|entity| {
+            .iter_with_core()
+            .filter(|&(_, entity, core)| {
                 entity.owner() == owner
-                    && entity.is_alive()
-                    && !entity.in_limbo()
+                    && core.is_alive()
+                    && !core.status().in_limbo()
                     && entity.locomotor.is_some()
                     && matches!(
                         entity.category(),
@@ -3514,7 +3624,8 @@ pub(super) fn mobile_move_with_mouse(
             })
             // Real computer opponents can kill a starting infantryman before the
             // command observation ends. Prefer a durable local mobile object.
-            .max_by_key(|entity| (entity.health.current(), entity.stable_id()))
+            .max_by_key(|&(id, _, core)| (core.health().current(), id))
+            .map(|(_, entity, _)| entity)
             .context("local mobile object")?;
         let id = entity.stable_id();
         let from = (entity.position.rx(), entity.position.ry());
@@ -4145,14 +4256,14 @@ fn live_type(match_state: &ShellMatchView<'_>, type_id: &str) -> Result<Option<(
         .context("local House")?;
     Ok(sim
         .entities()
-        .values_sorted()
-        .find(|entity| {
+        .iter_with_core()
+        .find(|&(_, entity, core)| {
             entity.owner() == owner
-                && entity.is_alive()
-                && !entity.in_limbo()
+                && core.is_alive()
+                && !core.status().in_limbo()
                 && sim.interner().resolve(entity.type_ref()) == type_id
         })
-        .map(|entity| {
+        .map(|(_, entity, _)| {
             (
                 entity.stable_id(),
                 (entity.position.rx(), entity.position.ry()),
@@ -4161,32 +4272,42 @@ fn live_type(match_state: &ShellMatchView<'_>, type_id: &str) -> Result<Option<(
 }
 
 fn cameo(capture: &mut dyn ShellCaptureHost, type_id: &str, right: bool) -> Result<()> {
-    {
+    let category = {
         let owners = capture.owners();
-        let id = simulation(owners.match_state.sim_runtime)?
-            .interner()
-            .get(type_id)
-            .context("retail cameo type")?;
-        ensure!(
-            crate::ui::sidebar::SidebarTab::all()
-                .iter()
-                .any(|tab| owners
-                    .match_state
-                    .match_presentation
-                    .sidebar()
-                    .projection()
-                    .model
-                    .cameo_strips()
-                    .items(*tab)
-                    .iter()
-                    .any(|cameo| cameo.id == CameoId::Object(id))),
-            "{type_id} is absent from the actual retained local sidebar"
-        );
-    }
+        let runtime = owners
+            .match_state
+            .sim_runtime
+            .runtime()
+            .context("live match")?;
+        let sim = &runtime.simulation;
+        let id = sim.interner().get(type_id).context("retail cameo type")?;
+        let rules = &runtime.resources.rules;
+        let strips = owners
+            .match_state
+            .match_presentation
+            .sidebar()
+            .projection()
+            .model
+            .cameo_strips();
+        crate::ui::sidebar::SidebarTab::all()
+            .into_iter()
+            .flat_map(|tab| strips.items(tab))
+            .find_map(|cameo| match cameo.id {
+                CameoId::Object(key) if key.id == id => sim
+                    .interner()
+                    .object_type_in_category(id, key.category, rules)
+                    .map(crate::sim::production::category_for_object),
+                _ => None,
+            })
+            .with_context(|| {
+                format!("{type_id} is absent from the actual retained local sidebar")
+            })?
+    };
     entry::apply_sidebar_action(
         capture,
         SidebarAction::CameoPress {
             type_id: type_id.into(),
+            category,
             right,
             shift: false,
             endless: false,
@@ -4337,7 +4458,7 @@ mod identity_tests {
         let typ = sim.intern("MTNK");
         *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
         sim.fog_mut_for_test().reveal_all_for_owner(owner);
-        let mut unit = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        let (unit, mut hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             7,
             10,
             10,
@@ -4351,13 +4472,16 @@ mod identity_tests {
             5,
             false,
         );
-        unit.lifecycle.set_object_alive_for_test(true);
-        unit.lifecycle.set_in_limbo_for_test(false);
         let point = crate::render::locomotor_visual::screen_position(
             &unit,
             crate::render::locomotor_visual::HighTerrainLift::Native,
         );
-        sim.entities_mut_for_test().insert(unit);
+        let status = hot.status_mut_for_test();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((unit, hot));
         sim.resubmit_entity_display_for_test(7);
         assert!(!empty_ground_point(&sim, point, "Human"));
         assert!(empty_ground_point(&sim, (point.0 + 100., point.1), "Human"));

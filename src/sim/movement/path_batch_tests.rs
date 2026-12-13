@@ -39,8 +39,10 @@ impl Simulation {
 
     /// A pass's searches alone, within `bounds`.
     fn answer_searches_within(&mut self, rules: &RuleSet, bounds: RepathBounds) {
-        let nothing = (0, |_: &Simulation, _: usize| None::<()>);
-        self.answer_path_searches_within(rules, bounds, nothing);
+        if let Some(work) = self.prepare_path_turn(rules) {
+            let (answers, _) = self.run_path_turn(&work, rules, bounds, (0, |_| None::<()>));
+            self.commit_path_turn(rules, work, answers);
+        }
     }
 }
 
@@ -115,9 +117,9 @@ fn send(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) {
 
 /// A Foot rolling at full speed along `facing`.
 fn rolling(sim: &mut Simulation, id: u64, facing: u16) {
-    let foot = sim.substrate.entities.get_mut(id).unwrap();
+    let (foot, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
     foot.foot_speed.set_speed_fraction(SIM_ONE);
-    foot.body_facing = FacingClass::new(facing, 0);
+    *body_facing = FacingClass::new(facing, 0);
 }
 
 /// A tank at (10,10) and an infantryman at (10,14), both rolling east toward
@@ -258,13 +260,13 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
 fn redirected(
     rules: &RuleSet,
     batched: bool,
-    set: impl FnOnce(&mut GameEntity),
+    set: impl FnOnce(&mut crate::sim::entity_store::EntityStore, u64),
 ) -> (Simulation, u64) {
     let (mut sim, _) = arena(rules);
     let tank = spawn(&mut sim, rules, "TANK", (10, 10));
     send(&mut sim, rules, tank, (20, 10));
     spawn(&mut sim, rules, "HUT", (20, 10));
-    set(sim.substrate.entities.get_mut(tank).unwrap());
+    set(&mut sim.substrate.entities, tank);
     if batched {
         batch_path_searches(&mut sim.path_batch);
         register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
@@ -288,7 +290,7 @@ fn has_answer(sim: &Simulation, foot: u64) -> bool {
 fn a_redirected_request_takes_the_answer_its_own_search_finds() {
     let rules = rules();
     let run = |batched: bool| {
-        let (mut sim, tank) = redirected(&rules, batched, |_| {});
+        let (mut sim, tank) = redirected(&rules, batched, |_, _| {});
         if batched {
             assert!(has_answer(&sim, tank), "the pass answers the request");
         }
@@ -328,8 +330,10 @@ fn a_redirected_request_takes_the_answer_its_own_search_finds() {
 fn a_redirect_leaves_a_nav_com_readers_request_to_its_find_path() {
     let rules = rules();
     for (mission, enters) in [(MissionType::Enter, true), (MissionType::Guard, false)] {
-        let (sim, tank) = redirected(&rules, true, |foot| {
-            foot.mission
+        let (sim, tank) = redirected(&rules, true, |entities, tank| {
+            entities
+                .mission_mut_for_test(tank)
+                .unwrap()
                 .set_current_for_test(MissionId::from_known(mission), 0);
         });
         assert_eq!(has_answer(&sim, tank), !enters, "{mission:?}");
@@ -346,7 +350,7 @@ fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
     let rules = rules();
     crate::sim::parallel::on_single_worker_for_test(|| {
         fresh_oracle_seam::install_nearby_only(vec![None]);
-        let (sim, tank) = redirected(&rules, true, |_| {});
+        let (sim, tank) = redirected(&rules, true, |_, _| {});
         let (_, unused) = fresh_oracle_seam::finish();
         assert_eq!(unused, 0, "the pass asked for a nearby cell");
         assert!(!has_answer(&sim, tank));
@@ -363,7 +367,7 @@ fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
 fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
     let rules = rules();
     for repath in [CODE2, URGENT] {
-        let (mut sim, tank) = redirected(&rules, false, |_| {});
+        let (mut sim, tank) = redirected(&rules, false, |_, _| {});
         let plain = spawn(&mut sim, &rules, "TANK", (10, 14));
         send(&mut sim, &rules, plain, (20, 14));
         batch_path_searches(&mut sim.path_batch);
@@ -377,7 +381,6 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
             &sim.interner,
             &rules,
         );
-        let counts = sim.movement_pass_cache.current_blocker_plane();
         let dummy = sim
             .map
             .resolved_terrain
@@ -388,33 +391,10 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
         let before = search_steps();
         let answer = dummy.detached(|| {
             batched_search(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.fog,
-                &sim.house_alliances,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                sim.map.path_grid.as_deref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
+                &sim.search_inputs(&rules, None),
                 tank,
                 repath,
-                &rules,
-                &grid,
-                counts,
-                None,
-                false,
-                &sim.approach_threat_memos,
+                GroupRoute::default(),
                 None,
                 &mut redirected_at,
             )
@@ -548,9 +528,8 @@ fn the_outer_row_sees_the_far_gap_and_a_closure_releases_only_the_affected_files
             send(&mut sim, &rules, id, (x + 20, y));
             sim.substrate
                 .entities
-                .get_mut(id)
+                .mission_mut_for_test(id)
                 .unwrap()
-                .mission
                 .assign_transition(MissionId::from_known(MissionType::Move), 0);
             ids.push(id);
         }
@@ -626,9 +605,8 @@ fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
             send(&mut sim, &rules, id, (x + 18, y));
             sim.substrate
                 .entities
-                .get_mut(id)
+                .mission_mut_for_test(id)
                 .unwrap()
-                .mission
                 .assign_transition(MissionId::from_known(MissionType::Move), 0);
             ids.push(id);
         }
@@ -658,9 +636,13 @@ fn two_file_order_survives_a_save_and_expires_when_the_gap_closes() {
         assert!(serial.remaining().is_none());
         let frame = sim.session.binary_frame();
         let actor = sim.substrate.entities.get(ids[0]).unwrap();
-        assert!(batch.file_waiting(actor, frame));
-        assert!(!batch.file_waiting(actor, frame.wrapping_add(100)));
-        assert!(!batch.file_waiting(sim.substrate.entities.get(ids[1]).unwrap(), frame));
+        assert!(batch.file_waiting(&sim.substrate.entities, actor, frame));
+        assert!(!batch.file_waiting(&sim.substrate.entities, actor, frame.wrapping_add(100)));
+        assert!(!batch.file_waiting(
+            &sim.substrate.entities,
+            sim.substrate.entities.get(ids[1]).unwrap(),
+            frame
+        ));
     };
     check(&sim);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "files", 0);
@@ -697,8 +679,8 @@ fn an_idle_vehicle_can_use_the_first_search_pass_after_a_move() {
             sim.pending_path_search_actor_ids().any(|k| k == id),
             corridor,
             "mission {:?} next {:?} goal {:?}",
-            actor.mission.current(),
-            actor.mission.queued(),
+            sim.substrate.entities.mission(id).unwrap().current(),
+            sim.substrate.entities.mission(id).unwrap().queued(),
             no_queue_destination(actor)
         );
         sim.answer_searches_within(&rules, RepathBounds::PASS);
@@ -723,10 +705,12 @@ fn returning_to_a_slot_waits_for_a_clear_line_and_survives_a_crossing() {
     let frame = sim.session.binary_frame();
     let mut add = |y, goal| {
         let id = spawn(&mut sim, &rules, "TANK", (9, y));
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
             .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
         let arrival = formation_arrival::Arrival::new(actor.owner(), goal, frame, 1000);
         sim.path_batch
             .as_mut()
@@ -744,9 +728,9 @@ fn returning_to_a_slot_waits_for_a_clear_line_and_survives_a_crossing() {
     send(&mut sim, &rules, crossing, (11, 20));
     sim.substrate
         .entities
-        .get_mut(crossing)
+        .status_mut_for_test(crossing)
         .unwrap()
-        .set_on_bridge(true);
+        .set_on_bridge_for_test(true);
     sim.apply_formation_requests(&rules);
     let nav = |id| sim.substrate.entities.get(id).unwrap().navigation.nav_com();
     assert_eq!(nav(east), None);
@@ -770,10 +754,12 @@ fn an_open_slot_gets_a_normal_move_but_a_new_order_cancels_the_return() {
     let frame = sim.session.binary_frame();
     let mut add = |y, expiry| {
         let id = spawn(&mut sim, &rules, "TANK", (9, y));
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
             .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
         let arrival = formation_arrival::Arrival::new(
             actor.owner(),
             (10, y),
@@ -836,18 +822,21 @@ fn a_distant_driver_resumes_a_lost_order_but_respects_stop() {
     batch_path_searches(&mut sim.path_batch);
     let frame = sim.session.binary_frame();
     let id = spawn(&mut sim, &rules, "TANK", (9, 10));
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
-    actor
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(id)
+        .unwrap()
         .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
     let slot = formation_arrival::Arrival::new(actor.owner(), (21, 10), frame, 100);
     sim.path_batch.as_mut().unwrap().arrivals.insert(id, slot);
     sim.apply_formation_requests(&rules);
     let actor = sim.substrate.entities.get(id).unwrap();
     assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(21, 10)));
+    let actor = sim.substrate.entities.get(id).unwrap();
     let batch = sim.path_batch.as_ref().unwrap();
-    assert!(batch.pending_slot(actor, frame));
-    assert!(!batch.pending_slot(actor, frame.wrapping_add(101)));
+    assert!(batch.pending_slot(&sim.substrate.entities, actor, frame));
+    assert!(!batch.pending_slot(&sim.substrate.entities, actor, frame.wrapping_add(101)));
     assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
     sim.apply_formation_requests(&rules);
     assert!(!sim.path_batch.as_ref().unwrap().arrivals.contains_key(&id));
@@ -867,10 +856,12 @@ fn an_isolated_driver_can_close_up_without_displacing_a_parked_row() {
     for y in [10, 14] {
         let id = spawn(&mut sim, &rules, "TANK", (9, y));
         spawn(&mut sim, &rules, "TANK", (12, y));
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
             .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
         let slot = formation_arrival::Arrival::new(actor.owner(), (12, y), frame, 100);
         sim.path_batch.as_mut().unwrap().arrivals.insert(id, slot);
         ids.push(id);
@@ -903,10 +894,12 @@ fn an_open_slot_behind_a_parked_diagonal_can_be_approached_from_the_side() {
     for x in [5, 14, 23] {
         let id = spawn(&mut sim, &rules, "TANK", (x, 5));
         spawn(&mut sim, &rules, "TANK", (x + 1, 6));
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
             .assign_transition(MissionId::from_known(MissionType::Guard), frame);
+        let actor = sim.substrate.entities.get_mut(id).unwrap();
         let slot = formation_arrival::Arrival::new(actor.owner(), (x + 4, 9), frame, 100);
         sim.path_batch.as_mut().unwrap().arrivals.insert(id, slot);
         ids.push(id);
@@ -938,30 +931,34 @@ fn a_redirect_keeps_its_slot_while_the_previous_track_finishes() {
     let id = spawn(&mut sim, &rules, "TANK", (9, 12));
     let frame = sim.session.binary_frame();
     send(&mut sim, &rules, id, (70, 12));
-    let actor = sim.substrate.entities.get_mut(id).unwrap();
-    actor
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(id)
+        .unwrap()
         .assign_transition(MissionId::from_known(MissionType::Move), frame);
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
     actor
         .navigation
         .path_replay_mut()
         .set_directions_for_test(vec![WEST_STEP]);
     let mut batch = PathBatch::default();
+    let actor = sim.substrate.entities.get(id).unwrap();
     batch.prepare_move(
+        &sim.substrate.entities,
         actor,
         sim.map.resolved_terrain.as_ref(),
         frame,
         &sim.interner,
         &rules,
     );
-    assert!(batch.pending_slot(actor, frame));
+    assert!(batch.pending_slot(&sim.substrate.entities, actor, frame));
     assert!(batch.pending.is_empty());
     assert_eq!(
         actor.navigation.path_replay().first_direction(),
         Some(WEST_STEP)
     );
     batch.cancel_arrival(id);
-    assert!(!batch.pending_slot(actor, frame));
+    assert!(!batch.pending_slot(&sim.substrate.entities, actor, frame));
 }
 
 #[test]
@@ -997,21 +994,33 @@ fn the_first_unpaid_direction_stops_at_the_live_terminator() {
 }
 
 #[test]
-fn a_faster_follower_on_deck_closes_the_gap_without_borrowing_speed() {
+fn a_follower_eases_into_a_moving_file_without_borrowing_speed() {
     use vehicle_files::following_budget;
-    assert_eq!(following_budget(17, 18, 240), 17);
-    assert_eq!(following_budget(17, 17, 240), 17);
-    assert_eq!(following_budget(22, 14, 640), 22);
-    assert_eq!(following_budget(22, 14, 360), 14);
-    assert!(following_budget(22, 14, 260) < 14);
+    assert_eq!(following_budget(17, 18, 240, true), 17);
+    assert_eq!(following_budget(17, 17, 240, false), 17);
+    assert_eq!(following_budget(17, 17, 240, true), 15);
+    assert_eq!(following_budget(17, 17, 304, true), 16);
+    assert_eq!(following_budget(17, 17, 320, true), 17);
+    assert_eq!(following_budget(8, 8, 256, true), 7);
+    assert_eq!(following_budget(22, 14, 640, true), 22);
+    // A rolling leader gets a gradual approach on both sides of the ramp.
+    assert_eq!(following_budget(22, 14, 360, true), 17);
+    assert_eq!(following_budget(22, 14, 320, true), 15);
+    assert_eq!(following_budget(22, 14, 304, true), 14);
+    assert_eq!(following_budget(22, 14, 288, true), 13);
+    assert_eq!(following_budget(22, 0, 360, true), 7);
+    assert!(following_budget(22, 14, 260, true) < 14);
     // An extreme effect multiplier can saturate the reported lead speed.
-    assert_eq!(following_budget(22, i32::MIN, 256), 7);
-    assert_eq!(following_budget(i32::MAX, i32::MAX - 1, 640), i32::MAX);
+    assert_eq!(following_budget(22, i32::MIN, 256, true), 7);
+    assert_eq!(
+        following_budget(i32::MAX, i32::MAX - 1, 640, true),
+        i32::MAX
+    );
     for driver in 0..=32 {
         for gap in (0..=768).step_by(16) {
-            let cap = following_budget(driver, 10, gap);
+            let cap = following_budget(driver, 10, gap, true);
             assert!((0..=driver).contains(&cap));
-            assert!(cap <= following_budget(driver, 10, gap + 16));
+            assert!(cap <= following_budget(driver, 10, gap + 16, true));
         }
     }
 }
@@ -1032,9 +1041,8 @@ fn outer_files_do_not_all_start_on_the_same_tick() {
             send(&mut sim, &rules, id, (x + 20, y));
             sim.substrate
                 .entities
-                .get_mut(id)
+                .mission_mut_for_test(id)
                 .unwrap()
-                .mission
                 .assign_transition(MissionId::from_known(MissionType::Move), 0);
             ids.push(id);
         }
@@ -1046,7 +1054,13 @@ fn outer_files_do_not_all_start_on_the_same_tick() {
     let release = |i: usize| {
         let actor = sim.substrate.entities.get(ids[i]).unwrap();
         (0..=4 * rules.general.blockage_path_delay_ticks as u32)
-            .find(|dt| !batch.file_waiting(actor, sim.session.binary_frame() + dt))
+            .find(|dt| {
+                !batch.file_waiting(
+                    &sim.substrate.entities,
+                    actor,
+                    sim.session.binary_frame() + dt,
+                )
+            })
             .expect("bounded wait")
     };
     let waves = [4, 3, 2, 1, 0].map(release);
@@ -1162,7 +1176,13 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
     let (mut sim, [tank, infantry]) = jam(&rules);
     batch_path_searches(&mut sim.path_batch);
     let batch = sim.path_batch.as_mut().unwrap();
-    batch.left_out_code2.insert(tank, 2);
+    batch.dispatch.take(
+        &mut vec![(tank, URGENT)],
+        &mut [0; 2],
+        &mut 0,
+        &mut BTreeMap::new(),
+        0,
+    );
     batch.left_out_recursions.insert(
         infantry,
         WaitingRequest::StraightReentry { allow_retry: true },
@@ -1359,7 +1379,7 @@ fn a_drive_retry_recursion_batches_and_routes_next_frame() {
         "the new route goes round the enemy: {route:?}"
     );
     assert_eq!(
-        foot.body_facing_current(frame),
+        sim.substrate.entities.body_facing_current(tank, frame).unwrap(),
         u16::from(route[0]) << 13,
         "the tank turns toward the new route's first step"
     );
@@ -1506,6 +1526,132 @@ fn a_saved_reentry_runs_the_new_route_straight() {
     assert!(sim.path_batch.as_ref().unwrap().pending.is_empty());
 }
 
+#[test]
+fn interleaved_searches_keep_each_request_once_in_its_own_queue_order() {
+    for urgent in [0, 1, 13, SEARCHES_PER_PASS] {
+        for normal in [0, 1, 17, SEARCHES_PER_PASS] {
+            for fresh in [0, 1, 23, SEARCHES_PER_PASS] {
+                let total = urgent + normal + fresh;
+                let schedule = search_order(total, [urgent, normal]);
+                assert_eq!(schedule.len(), total);
+                for queue in [0..urgent, urgent..urgent + normal, urgent + normal..total] {
+                    let actual = schedule.iter().copied().filter(|i| queue.contains(i));
+                    assert!(actual.eq(queue.clone()));
+                }
+            }
+        }
+    }
+}
+
+/// One turn of a pass over `pending`, one registration per Foot in
+/// ascending id: from `next` on, wrapping round to the lowest ids, the first
+/// `limit` it takes, in that order, and the rest it leaves out; `next` then
+/// moves to the first one left out, if any.
+fn take_turn<'a>(
+    pending: &'a [(u64, WaitingRequest)],
+    next: &mut u64,
+    limit: usize,
+    chosen: &mut Vec<(u64, WaitingRequest)>,
+) -> impl Iterator<Item = (u64, WaitingRequest)> + 'a {
+    // In a jam most registrations wait. Copy only the bounded prefix in
+    // service order and leave the rest in the original allocation.
+    let split = pending.partition_point(|&(id, _)| id < *next);
+    let (low, high) = pending.split_at(split);
+    let mut remaining = high.iter().chain(low).copied();
+    chosen.extend(remaining.by_ref().take(limit));
+    if let Some((id, _)) = remaining.clone().next() {
+        *next = id;
+    }
+    remaining
+}
+
+/// Compare independent bucket selection to the former sorted queue,
+/// including replacement, wrap inside a page and arbitrarily sparse IDs.
+#[test]
+fn dispatch_matches_sorted_turns_carry_and_retries() {
+    let mut dispatch = path_schedule::Dispatch::default();
+    let mut retries = BTreeMap::new();
+    let mut cursors = [65, 4095, u64::MAX];
+    let mut seed = 0x39df_152b_0991_u64;
+    let mut draw = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for pass in 0..60 {
+        let limit = [0, 1, 3, 83, 256, 1500][pass % 6];
+        let mut pending = Vec::new();
+        for _ in 0..(pass * 43) {
+            let id = match draw() % 6 {
+                0 => u64::MAX - draw() % 130,
+                1 => draw(),
+                _ => draw() % 701,
+            };
+            let request = match draw() % 5 {
+                0 => WaitingRequest::NoQueue,
+                1 => CODE2,
+                2 => URGENT,
+                3 => WaitingRequest::RetryRecursion,
+                _ => WaitingRequest::StraightReentry {
+                    allow_retry: draw() & 1 == 0,
+                },
+            };
+            pending.push((id, request));
+        }
+        let sorted: BTreeMap<_, _> = pending.iter().copied().collect();
+        let mut turn = Vec::new();
+        let mut held = BTreeMap::new();
+        let mut left = BTreeMap::new();
+        let mut next = cursors;
+        let mut counts = [0; 3];
+        for lane in 0..3 {
+            let queue: Vec<_> = sorted
+                .iter()
+                .filter(|&(_, r)| r.repath_turn().unwrap_or(2) == lane)
+                .map(|(&id, &r)| (id, r))
+                .collect();
+            counts[lane] = queue.len().min(limit);
+            for (id, r) in take_turn(&queue, &mut next[lane], limit, &mut turn) {
+                if r.is_recursion() {
+                    left.insert(id, r);
+                }
+                held.extend(code2_urgency(&(id, r)));
+            }
+        }
+        let [a, b, mut ordinary] = cursors;
+        let mut repath = [a, b];
+        let actual = dispatch.take(
+            &mut pending,
+            &mut repath,
+            &mut ordinary,
+            &mut retries,
+            limit,
+        );
+        assert!(pending.is_empty());
+        assert_eq!(actual.waiting, sorted.len());
+        assert_eq!(actual.requests, turn);
+        assert_eq!(actual.repaths, [counts[0], counts[1]]);
+        assert_eq!([repath[0], repath[1], ordinary], next);
+        cursors = next;
+        assert_eq!(retries, left);
+        for (index, (id, r)) in turn.into_iter().enumerate() {
+            if let Some(lane) = r.repath_turn() {
+                if index % 4 == 2 {
+                    held.extend(code2_urgency(&(id, r)));
+                } else {
+                    dispatch.release(id, lane);
+                }
+            }
+        }
+        assert_eq!(dispatch.len(), held.len());
+        assert!(dispatch.iter().eq(held.iter().map(|(&id, &u)| (id, u))));
+        for id in sorted.keys() {
+            assert_eq!(dispatch.urgency(*id), held.get(id).copied());
+        }
+    }
+}
+
 /// Over the cap a pass takes the registrations from the next turn on,
 /// wrapping round to the lowest ids, and moves the turn to the first one it
 /// leaves out; under it a pass takes them all and keeps the turn.
@@ -1516,25 +1662,27 @@ fn a_capped_pass_takes_its_turn_round_the_ids() {
             .map(|&id| (id, WaitingRequest::NoQueue))
             .collect()
     };
-    let ids = |turn: (Vec<(u64, WaitingRequest)>, Vec<(u64, WaitingRequest)>)| {
-        let ids = |turn: Vec<(u64, WaitingRequest)>| -> Vec<u64> {
-            turn.into_iter().map(|(id, _)| id).collect()
-        };
-        (ids(turn.0), ids(turn.1))
+    let pick = |queue: Vec<(u64, WaitingRequest)>, next: &mut u64| {
+        let mut chosen = Vec::new();
+        let waiting = take_turn(&queue, next, 3, &mut chosen)
+            .map(|pair| pair.0)
+            .collect::<Vec<_>>();
+        let served = chosen.into_iter().map(|pair| pair.0).collect::<Vec<_>>();
+        (served, waiting)
     };
     let mut next = 5;
-    let turn = take_turn(pending(&[2, 4, 6]), &mut next, 3);
-    assert_eq!(ids(turn), (vec![6, 2, 4], vec![]));
+    let turn = pick(pending(&[2, 4, 6]), &mut next);
+    assert_eq!(turn, (vec![6, 2, 4], vec![]));
     assert_eq!(next, 5, "a pass under the cap keeps the turn");
     let five = [2, 4, 6, 8, 10];
-    let turn = take_turn(pending(&five), &mut next, 3);
-    assert_eq!(ids(turn), (vec![6, 8, 10], vec![2, 4]));
+    let turn = pick(pending(&five), &mut next);
+    assert_eq!(turn, (vec![6, 8, 10], vec![2, 4]));
     assert_eq!(next, 2);
-    let turn = take_turn(pending(&five), &mut next, 3);
-    assert_eq!(ids(turn), (vec![2, 4, 6], vec![8, 10]));
+    let turn = pick(pending(&five), &mut next);
+    assert_eq!(turn, (vec![2, 4, 6], vec![8, 10]));
     assert_eq!(next, 8);
-    let turn = take_turn(pending(&five), &mut next, 3);
-    assert_eq!(ids(turn), (vec![8, 10, 2], vec![4, 6]));
+    let turn = pick(pending(&five), &mut next);
+    assert_eq!(turn, (vec![8, 10, 2], vec![4, 6]));
     assert_eq!(next, 4);
 }
 
@@ -1553,6 +1701,25 @@ fn eight_ladders(rules: &RuleSet) -> (Simulation, Vec<u64>) {
         .collect();
     batch_path_searches(&mut sim.path_batch);
     (sim, ladders)
+}
+
+#[test]
+fn traffic_wait_rechecks_the_current_path_offer_and_keeps_its_urgency() {
+    let rules = rules();
+    let (mut sim, ids) = eight_ladders(&rules);
+    register_as(&mut sim, &ids, CODE2);
+    let work = sim.prepare_path_turn(&rules).unwrap();
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert_eq!(batch.held_request(ids[0]), Some(CODE2));
+    assert_eq!(batch.held_request(u64::MAX), None);
+    let (answers, _) = sim.run_path_turn(&work, &rules, within(1), (0, |_| None::<()>));
+    sim.commit_path_turn(&rules, work, answers);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert_eq!(batch.held_request(ids[0]), None);
+    assert_eq!(batch.held_request(ids[7]), Some(CODE2));
+    let after_reload: PathBatch =
+        serde_json::from_slice(&serde_json::to_vec(batch).unwrap()).unwrap();
+    assert_eq!(after_reload.held_request(ids[7]), Some(CODE2));
 }
 
 /// Registers `request` for each of `ids`.
@@ -1610,8 +1777,6 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             register_as(&mut sim, &ladders, repath);
             sim.answer_searches_within(&rules, within(u64::MAX));
             assert_eq!(sim.path_batch.as_ref().unwrap().answered, ladders);
-            let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
-            let counts = sim.movement_pass_cache.current_blocker_plane();
             let dummy = sim
                 .map
                 .resolved_terrain
@@ -1624,33 +1789,10 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                     let before = search_steps();
                     let answer = dummy.detached(|| {
                         batched_search(
-                            sim.playfield_bounds(),
-                            sim.playfield_size_height(),
-                            sim.object_placement_scope_depth(),
-                            &sim.substrate.occupancy,
-                            &sim.substrate.raw_cell_occupation,
-                            &sim.substrate.entities, &sim.substrate.slave_managers,
-                            &sim.interner,
-                            &sim.terrain_objects,
-                            &sim.session,
-                            &sim.debug_tools,
-                            &sim.fog,
-                            &sim.house_alliances,
-                            &*sim.team_script_vm,
-                            &sim.houses,
-                            sim.map.zone_grid.as_ref(),
-                            sim.map.path_grid.as_deref(),
-                            sim.map.resolved_terrain.as_ref(),
-                            sim.map.overlay_grid.as_ref(),
-                            &sim.ares_firestorm,
+                            &sim.search_inputs(&rules, None),
                             id,
                             repath,
-                            &rules,
-                            &grid,
-                            counts,
-                            None,
-                            false,
-                            &sim.approach_threat_memos,
+                            GroupRoute::default(),
                             None,
                             &mut None,
                         )
@@ -1699,11 +1841,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             sim.answer_searches_within(&rules, within(1));
             let batch = sim.path_batch.as_ref().unwrap();
             assert_eq!(batch.answered, [ladders[3]]);
-            let waiting: Vec<_> = batch
-                .left_out_code2
-                .iter()
-                .map(|(&id, &u)| (id, u))
-                .collect();
+            let waiting: Vec<_> = batch.dispatch.iter().collect();
             let mut expected: Vec<_> = ladders[4..].iter().map(|&id| (id, urgency)).collect();
             expected.insert(0, (ladders[0], urgency));
             assert_eq!(waiting, expected);
@@ -1741,12 +1879,13 @@ fn a_foot_registered_every_pass_gets_its_turn_within_one_sweep() {
                 ids.push(foot);
                 ids.sort_unstable();
             }
-            let pending = ids.into_iter().map(|id| (id, WaitingRequest::NoQueue));
-            if take_turn(pending.collect(), &mut next, limit)
-                .0
-                .iter()
-                .any(|&(id, _)| id == foot)
-            {
+            let pending: Vec<_> = ids
+                .into_iter()
+                .map(|id| (id, WaitingRequest::NoQueue))
+                .collect();
+            let mut chosen = Vec::new();
+            let _ = take_turn(&pending, &mut next, limit, &mut chosen);
+            if chosen.iter().any(|&(id, _)| id == foot) {
                 break;
             }
             assert!(
@@ -1774,11 +1913,22 @@ fn answered_as(
     request: WaitingRequest,
     set: impl FnOnce(&mut GameEntity, [u64; 2]),
 ) -> (Simulation, u64, [u64; 2]) {
+    answered_as_store(rules, type_name, request, |entities, foot, huts| {
+        set(entities.get_mut(foot).unwrap(), huts)
+    })
+}
+
+fn answered_as_store(
+    rules: &RuleSet,
+    type_name: &str,
+    request: WaitingRequest,
+    set: impl FnOnce(&mut crate::sim::entity_store::EntityStore, u64, [u64; 2]),
+) -> (Simulation, u64, [u64; 2]) {
     let (mut sim, _) = arena(rules);
     let huts = [(5, 5), (5, 15)].map(|cell| spawn(&mut sim, rules, "HUT", cell));
     let foot = spawn(&mut sim, rules, type_name, (10, 10));
     send(&mut sim, rules, foot, (20, 10));
-    set(sim.substrate.entities.get_mut(foot).unwrap(), huts);
+    set(&mut sim.substrate.entities, foot, huts);
     batch_path_searches(&mut sim.path_batch);
     register_as(&mut sim, &[foot], request);
     sim.answer_searches_within(rules, RepathBounds::PASS);
@@ -1842,30 +1992,30 @@ fn takes_answer_to(
 #[test]
 fn a_new_queued_mission_refuses_the_answer() {
     let rules = rules();
-    let queue = |mission| {
-        move |foot: &mut GameEntity| {
-            crate::sim::mission::authority::queue_entity_mission_deferred(
-                foot,
-                MissionId::from_known(mission),
-            );
-        }
+    let queue = |entities: &mut crate::sim::entity_store::EntityStore, id: u64, mission| {
+        let (foot, mut hot) = entities.hot_slot_mut_for_test(id).unwrap();
+        crate::sim::mission::authority::queue_entity_mission_deferred(
+            foot,
+            hot.mission_mut(),
+            MissionId::from_known(mission),
+        );
     };
-    let (mut sim, infantry, _) = answered(&rules, "E1", |foot, _| {
-        foot.mission.set_current_for_test(MissionId::NONE, 0);
-        queue(MissionType::Guard)(foot);
-    });
-    assert!(!takes_answer(
-        &mut sim,
+    let (mut sim, infantry, _) = answered_as_store(
         &rules,
-        infantry,
-        queue(MissionType::AreaGuard)
-    ));
-    assert!(takes_answer(
-        &mut sim,
-        &rules,
-        infantry,
-        queue(MissionType::Guard)
-    ));
+        "E1",
+        WaitingRequest::NoQueue,
+        |entities, id, _| {
+            entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .set_current_for_test(MissionId::NONE, 0);
+            queue(entities, id, MissionType::Guard);
+        },
+    );
+    queue(&mut sim.substrate.entities, infantry, MissionType::AreaGuard);
+    assert!(!takes_answer(&mut sim, &rules, infantry, |_| {}));
+    queue(&mut sim.substrate.entities, infantry, MissionType::Guard);
+    assert!(takes_answer(&mut sim, &rules, infantry, |_| {}));
 }
 
 /// An AreaGuard escort refuses the cell of what its ArchiveTarget names
@@ -1875,11 +2025,21 @@ fn a_new_queued_mission_refuses_the_answer() {
 fn a_new_archive_target_refuses_only_an_escorts_answer() {
     let rules = rules();
     for (mission, escort) in [(MissionType::AreaGuard, true), (MissionType::Guard, false)] {
-        let (mut sim, tank, huts) = answered(&rules, "TANK", |foot, huts| {
-            foot.mission
-                .set_current_for_test(MissionId::from_known(mission), 0);
-            foot.set_archive_target(Some(TargetKind::Entity(huts[0])));
-        });
+        let (mut sim, tank, huts) = answered_as_store(
+            &rules,
+            "TANK",
+            WaitingRequest::NoQueue,
+            |entities, id, huts| {
+                entities
+                    .mission_mut_for_test(id)
+                    .unwrap()
+                    .set_current_for_test(MissionId::from_known(mission), 0);
+                entities
+                    .get_mut(id)
+                    .unwrap()
+                    .set_archive_target(Some(TargetKind::Entity(huts[0])));
+            },
+        );
         let guard = |hut| {
             move |foot: &mut GameEntity| {
                 foot.set_archive_target(Some(TargetKind::Entity(hut)));
@@ -1918,12 +2078,27 @@ fn a_released_tether_refuses_an_infantrymans_answer() {
 #[test]
 fn only_a_new_direction_refuses_a_units_answer() {
     let rules = rules();
-    let facing = |to| move |foot: &mut GameEntity| foot.body_facing = FacingClass::new(to, 0);
-    let (mut sim, tank, _) = answered(&rules, "TANK", |foot, _| facing(EAST)(foot));
-    assert!(!takes_answer(&mut sim, &rules, tank, facing(EAST + 0x1000)));
-    assert!(takes_answer(&mut sim, &rules, tank, facing(EAST - 0x0800)));
-    let (mut sim, infantry, _) = answered(&rules, "E1", |foot, _| facing(EAST)(foot));
-    assert!(takes_answer(&mut sim, &rules, infantry, facing(WEST)));
+    let set_facing = |entities: &mut crate::sim::entity_store::EntityStore, id: u64, to: u16| {
+        *entities.body_facing_mut_for_test(id).unwrap() = FacingClass::new(to, 0);
+    };
+    let (mut sim, tank, _) = answered_as_store(
+        &rules,
+        "TANK",
+        WaitingRequest::NoQueue,
+        |entities, id, _| set_facing(entities, id, EAST),
+    );
+    set_facing(&mut sim.substrate.entities, tank, EAST + 0x1000);
+    assert!(!takes_answer(&mut sim, &rules, tank, |_| {}));
+    set_facing(&mut sim.substrate.entities, tank, EAST - 0x0800);
+    assert!(takes_answer(&mut sim, &rules, tank, |_| {}));
+    let (mut sim, infantry, _) = answered_as_store(
+        &rules,
+        "E1",
+        WaitingRequest::NoQueue,
+        |entities, id, _| set_facing(entities, id, EAST),
+    );
+    set_facing(&mut sim.substrate.entities, infantry, WEST);
+    assert!(takes_answer(&mut sim, &rules, infantry, |_| {}));
 }
 
 /// An infantryman's code-2 re-path at urgency 1 reads the 8-way direction of
@@ -1933,10 +2108,15 @@ fn only_a_new_direction_refuses_a_units_answer() {
 #[test]
 fn a_new_direction_refuses_an_infantrymans_repath() {
     let rules = rules();
-    let facing = |to| move |foot: &mut GameEntity| foot.body_facing = FacingClass::new(to, 0);
-    let (mut sim, infantry, _) = answered_as(&rules, "E1", CODE2, |foot, _| facing(EAST)(foot));
+    let (mut sim, infantry, _) = answered_as_store(&rules, "E1", CODE2, |entities, id, _| {
+        *entities.body_facing_mut_for_test(id).unwrap() = FacingClass::new(EAST, 0);
+    });
     let takes = |sim: &mut Simulation, to| {
-        takes_answer_to(sim, &rules, infantry, CODE2, |goal| goal, facing(to))
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(infantry)
+            .unwrap() = FacingClass::new(to, 0);
+        takes_answer_to(sim, &rules, infantry, CODE2, |goal| goal, |_| {})
     };
     assert!(!takes(&mut sim, WEST));
     assert!(takes(&mut sim, EAST + 0x0800));
@@ -1991,11 +2171,18 @@ fn a_new_nav_com_refuses_only_an_entering_units_answer() {
                     .set_nav_com_for_test(Some(NavTargetRef::object(hut)));
             }
         };
-        let (mut sim, tank, huts) = answered(&rules, "TANK", |foot, huts| {
-            foot.mission
-                .set_current_for_test(MissionId::from_known(mission), 0);
-            head_for(huts[0])(foot);
-        });
+        let (mut sim, tank, huts) = answered_as_store(
+            &rules,
+            "TANK",
+            WaitingRequest::NoQueue,
+            |entities, id, huts| {
+                entities
+                    .mission_mut_for_test(id)
+                    .unwrap()
+                    .set_current_for_test(MissionId::from_known(mission), 0);
+                head_for(huts[0])(entities.get_mut(id).unwrap());
+            },
+        );
         assert_eq!(
             takes_answer(&mut sim, &rules, tank, head_for(huts[1])),
             !enters,
@@ -2011,19 +2198,28 @@ fn a_new_nav_com_refuses_only_an_entering_units_answer() {
 fn a_new_target_refuses_only_an_engineers_answer() {
     let rules = rules();
     for (type_name, engineer) in [("ENGR", true), ("E1", false)] {
-        let aim = |hut| {
-            move |foot: &mut GameEntity| {
-                foot.attack_target
-                    .set_for_test(Some(TargetKind::Entity(hut)));
-            }
-        };
-        let (mut sim, infantry, huts) = answered(&rules, type_name, |foot, huts| {
-            foot.mission
-                .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
-            aim(huts[0])(foot);
-        });
+        let (mut sim, infantry, huts) = answered_as_store(
+            &rules,
+            type_name,
+            WaitingRequest::NoQueue,
+            |entities, id, huts| {
+                entities
+                    .mission_mut_for_test(id)
+                    .unwrap()
+                    .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+                entities
+                    .attack_target_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(Some(TargetKind::Entity(huts[0])));
+            },
+        );
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(infantry)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(huts[1])));
         assert_eq!(
-            takes_answer(&mut sim, &rules, infantry, aim(huts[1])),
+            takes_answer(&mut sim, &rules, infantry, |_| {}),
             !engineer,
             "{type_name}"
         );

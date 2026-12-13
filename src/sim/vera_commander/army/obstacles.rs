@@ -106,10 +106,7 @@ impl<'a> StructureAvoidance<'a> {
     /// `MOVE_DESTROYABLE` blocker). Reading a unit's own active target never
     /// leaks fog of war.
     pub(crate) fn unit_attacking_passive_structure(&self, unit_id: u64) -> bool {
-        let Some(unit) = self.entities.get(unit_id) else {
-            return false;
-        };
-        match unit.attack_target.target() {
+        match self.entities.attack_target_of(unit_id) {
             Some(TargetKind::Entity(target_id)) => self.is_live_passive_structure(target_id),
             Some(TargetKind::Cell(rx, ry)) => self.occupancy.get(rx, ry).is_some_and(|cell_occ| {
                 cell_occ
@@ -121,11 +118,11 @@ impl<'a> StructureAvoidance<'a> {
     }
 
     fn is_live_passive_structure(&self, entity_id: u64) -> bool {
-        let Some(target) = self.entities.get(entity_id) else {
+        let Some((target, core)) = self.entities.get_with_core(entity_id) else {
             return false;
         };
         target.category() == EntityCategory::Structure
-            && target.is_alive()
+            && core.is_alive()
             && !self
                 .interner
                 .object_type(target.type_ref(), self.rules)
@@ -146,10 +143,10 @@ impl<'a> StructureAvoidance<'a> {
         let owner = self.view.owner;
         let mut friendly_block = false;
         for occ in cell_occ.iter_layer(MovementLayer::Ground) {
-            let Some(building) = self.entities.get(occ.entity_id) else {
+            let Some((building, core)) = self.entities.get_with_core(occ.entity_id) else {
                 continue;
             };
-            if building.category() != EntityCategory::Structure || !building.is_alive() {
+            if building.category() != EntityCategory::Structure || !core.is_alive() {
                 continue;
             }
             let obj = self.interner.object_type(building.type_ref(), self.rules);

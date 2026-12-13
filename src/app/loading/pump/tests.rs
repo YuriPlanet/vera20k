@@ -171,6 +171,63 @@ fn authored_campaign_replay_uses_campaign_prefix_and_no_stock_seats() {
 }
 
 #[test]
+fn shared_campaign_waits_for_both_players_without_constructing_skirmish_houses() {
+    use crate::app::match_bootstrap::{PreparedCampaignStart, PreparedNetworkStartup};
+    use crate::app::match_runtime::session::SessionMode;
+    use crate::map::campaign_manifest::CampaignManifest;
+    use crate::sim::scenario_bootstrap::AuthoredCampaignStart;
+
+    let fixture =
+        &crate::test_fixture::json("tests/fixtures/lobby/options.json")["rooms"]["shared_campaign"];
+    let manifest =
+        CampaignManifest::read("campaign.ini", &b"[Stage M0]\nMap=Mission.map\n"[..]).unwrap();
+    for (mode, local) in [
+        (SessionMode::Lan, 0),
+        (SessionMode::Lan, 1),
+        (SessionMode::Wol, 1),
+    ] {
+        let mut launch: SkirmishLaunchSession =
+            serde_json::from_value(fixture["launch"].clone()).unwrap();
+        launch.local_player_index = local;
+        let name = launch.local_player().name.clone();
+        let start = PreparedCampaignStart {
+            authored: AuthoredCampaignStart::for_players(
+                &manifest.stages[0],
+                0,
+                1,
+                Default::default(),
+                2,
+            )
+            .unwrap(),
+            primary_houses: vec!["Blue".into(), "Blue".into()],
+            map_name: "Mission.map".into(),
+            map_source: crate::map::source::LoadedMapSource::LegacyFallback {
+                label: "Mission.map".into(),
+            },
+            map_effective_digest: "a".repeat(64),
+            local_source: Some(local as i8),
+            game_speed: 3,
+        };
+        let network =
+            PreparedNetworkStartup::new(launch, 19, mode, local == 0, 3, Default::default())
+                .with_campaign(start);
+        let startup = LoadingStartup::Network(std::sync::Arc::new(network));
+        assert!(startup.launch_session().is_none());
+        let loading = LoadingSession::from_request(LoadingRequest::network(startup));
+        let mut screen = loading.native.expect("campaign needs network progress");
+        let rows = &mut screen.progress_row;
+        assert_eq!(rows.participants.len(), 2);
+        assert_eq!(rows.local_player_index, local);
+        assert_eq!(rows.participants[local].label, name);
+        screen.progress.advance_progress(100);
+        assert_eq!(rows.incomplete_remote_indices(), [1 - local]);
+        assert_eq!(rows.total_fraction(&screen.progress), 0.5);
+        assert!(rows.update_remote_progress(1 - local, 100));
+        assert_eq!(rows.total_fraction(&screen.progress), 1.0);
+    }
+}
+
+#[test]
 fn failed_network_load_retries_its_shell_without_installing_an_offline_fallback() {
     use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext, SessionMode};
     let mut session = MatchSession::default();

@@ -165,17 +165,22 @@ fn emit_ares_promotion(
     sound: Option<&str>,
     eva: Option<&str>,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     let owner = entity.owner();
     let type_id = entity.type_ref();
-    let source = entity
+    let (source, source_status) = entity
         .passenger_role()
         .transporter()
-        .and_then(|transporter| entities.get(transporter))
-        .unwrap_or(entity);
-    let world = crate::sim::movement::ground_pose::object_location(source, terrain).into();
+        .and_then(|transporter| entities.get_with_status(transporter))
+        .unwrap_or((entity, status));
+    let world = crate::sim::movement::ground_pose::object_location(
+        source,
+        source_status.on_bridge(),
+        terrain,
+    )
+    .into();
     let sound_id = sound.map(|name| interner.intern(name));
     let eva = eva.map(|name| interner.intern(name));
     sounds.emit(SimSoundEvent::UnitPromoted {
@@ -202,11 +207,11 @@ pub(crate) fn update_ares_academy_membership(
     added: bool,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
     if entity.category() != crate::map::entities::EntityCategory::Structure
-        || (!added && !entity.lifecycle.cell_marked())
+        || (!added && !status.cell_marked())
         || !entity_object_type(interner, entity, rules)
             .is_some_and(|object| object.academy().is_academy())
     {

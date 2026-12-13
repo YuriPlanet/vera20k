@@ -63,6 +63,7 @@ use super::track_process::TrackFamily;
 /// `rules` gives Drive/Ship the owner's type and `VeteranSpeed`.
 pub(crate) fn ready_state_for(
     entity: &GameEntity,
+    body_facing: super::FacingClass,
     rules: super::SpeedRules<'_>,
     binary_frame: u32,
 ) -> Option<LocomotorReadyState> {
@@ -70,18 +71,25 @@ pub(crate) fn ready_state_for(
     match locomotor.active_kind() {
         LocomotorKind::Drive => Some(drive_family(
             entity,
+            body_facing,
             rules,
             binary_frame,
             TrackFamily::Drive,
         )),
-        LocomotorKind::Ship => Some(drive_family(entity, rules, binary_frame, TrackFamily::Ship)),
+        LocomotorKind::Ship => Some(drive_family(
+            entity,
+            body_facing,
+            rules,
+            binary_frame,
+            TrackFamily::Ship,
+        )),
         LocomotorKind::Teleport => Some(teleport(entity)),
         LocomotorKind::Jumpjet => Some(jumpjet(locomotor)),
         LocomotorKind::Walk => Some(walk(entity, locomotor)),
         // Mech::Is_Moving_Now 5B19E0: turning, or moving with a paid head and
         // a positive signed result from the owner's GetCurrentSpeed.
         LocomotorKind::Mech => Some(LocomotorReadyState::Mech {
-            turning: entity.body_facing.is_rotating(binary_frame),
+            turning: body_facing.is_rotating(binary_frame),
             advancing: locomotor.walk_is_moving() == Some(true)
                 && locomotor.step_head().is_some()
                 && rules.owner_current_speed(entity) > 0,
@@ -126,11 +134,12 @@ const F64_BITS_ONE: u64 = 0x3FF0_0000_0000_0000;
 /// model.
 fn drive_family(
     entity: &GameEntity,
+    body_facing: super::FacingClass,
     rules: super::SpeedRules<'_>,
     binary_frame: u32,
     family: TrackFamily,
 ) -> LocomotorReadyState {
-    let turning_active = entity.body_facing.is_rotating(binary_frame);
+    let turning_active = body_facing.is_rotating(binary_frame);
 
     let (slot_moving, head_to_nonnull) = super::track_head::motion_state(entity, family);
 

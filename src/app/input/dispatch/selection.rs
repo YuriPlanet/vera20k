@@ -359,11 +359,7 @@ pub fn selection_order_for_world(
         let mut ordered: VecDeque<u64> = order
             .iter()
             .copied()
-            .filter(|id| {
-                sim.entities()
-                    .get(*id)
-                    .is_some_and(|entity| entity.lifecycle.object_alive())
-            })
+            .filter(|id| sim.entities().is_object_alive(*id))
             .collect();
         // Native Selects all write the one vector at once, so a logic Select
         // joins the provisional ledger too.

@@ -330,7 +330,7 @@ pub(crate) fn unit_damage_response(
         });
         return;
     }
-    let Some(unit) = substrate.entities.get(id) else {
+    let Some((unit, unit_core)) = substrate.entities.get_with_core(id) else {
         return;
     };
     let Some(object) = interner.object_type(unit.type_ref(), rules) else {
@@ -343,8 +343,8 @@ pub(crate) fn unit_damage_response(
             rules,
             capture_effective_count(&substrate.entities, interner, id, rules),
         ) <= 0
-        || unit
-            .health
+        || unit_core
+            .health()
             .compare_ratio(object.strength, rules.general.condition_yellow)
             == MaskedX87Ordering::Greater
     {
@@ -424,7 +424,10 @@ fn unit_should_crush(
     source: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(unit), Some(victim)) = (entities.get(id), entities.get(source)) else {
+    let (Some((unit, unit_status)), Some((victim, victim_status))) = (
+        entities.get_with_status(id),
+        entities.get_with_status(source),
+    ) else {
         return false;
     };
     let Some(object) = interner.object_type(unit.type_ref(), rules) else {
@@ -434,8 +437,9 @@ fn unit_should_crush(
         return false;
     };
     let terrain = resolved_terrain;
-    let coords = |entity: &GameEntity| {
-        let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    let coords = |entity: &GameEntity, status: crate::sim::entity_store::HotStatus| {
+        let coord =
+            crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
         [coord.x, coord.y, coord.z]
     };
     CrushCharge {
@@ -457,7 +461,7 @@ fn unit_should_crush(
                 )
             },
         ),
-        distance: crush_distance(coords(unit), coords(victim)),
+        distance: crush_distance(coords(unit, unit_status), coords(victim, victim_status)),
         reach: rules.combat_damage.crush,
         easy: house.difficulty() == crate::sim::house_state::HouseDifficulty::Easy,
         iq: house.current_iq(),

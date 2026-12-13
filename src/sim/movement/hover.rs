@@ -46,12 +46,13 @@ pub(crate) use process::{HoverMoveTo, hover_is_powered, hover_move_to, hover_sto
 /// [`ground_locomotor_matrix`]: crate::map::voxel_pose::ground_locomotor_matrix
 pub fn hover_draw_slope(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     angles: [f32; 2],
 ) -> u8 {
-    if entity.on_bridge()
+    if on_bridge
         || crate::map::voxel_pose::voxel_tilt_applies(angles)
-        || hover_is_powered(entity, cells)
+        || hover_is_powered(entity, on_bridge, cells)
     {
         return 0;
     }

@@ -384,7 +384,7 @@ pub(crate) fn enter_idle_mode_with(
     {
         return false;
     }
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return false;
     };
     let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
@@ -401,7 +401,11 @@ pub(crate) fn enter_idle_mode_with(
         ) >= 0;
     if no_crash {
         let team = sim.team_script_vm.team_of(id).is_some();
-        let area_guard = entity.mission.current().known() == Some(MissionType::AreaGuard);
+        let area_guard = sim
+            .substrate
+            .entities
+            .mission(id)
+            .is_some_and(|mission| mission.current().known() == Some(MissionType::AreaGuard));
         let needs_archive = !team && (!area_guard || entity.archive_target().is_none());
         let needs_destination = entity.navigation.nav_com().is_none();
         if needs_archive || needs_destination {
@@ -454,11 +458,16 @@ pub(crate) fn enter_idle_mode_with(
     ) == Some(DisplayLayer::GROUND)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         ) <= landing
         || object.missile_spawn;
     let facts = IdleFacts {
-        suspended: entity.mission.suspended() != MissionId::NONE,
+        suspended: sim
+            .substrate
+            .entities
+            .mission(id)
+            .is_some_and(|m| m.suspended() != MissionId::NONE),
         airstrike: entity.airstrike_link().is_some(),
         mission_only: entity.is_mission_only(),
         passengers: entity
@@ -482,7 +491,7 @@ pub(crate) fn enter_idle_mode_with(
         type_ammo: object.ammo,
         docks: !object.dock.is_empty(),
         airport_bound: object.airport_bound,
-        in_playfield: entity.in_playfield(),
+        in_playfield: status.in_playfield(),
         landed,
     };
     enter_idle_mode(
@@ -527,11 +536,21 @@ impl WorldIdle<'_> {
 
 impl IdleHost for WorldIdle<'_> {
     fn current(&mut self) -> MissionId {
-        self.entity().mission.current()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .current()
     }
 
     fn queued(&mut self) -> MissionId {
-        self.entity().mission.queued()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .queued()
     }
 
     fn restore(&mut self) -> MissionId {
@@ -546,11 +565,22 @@ impl IdleHost for WorldIdle<'_> {
                 self.id
             );
         }
-        self.entity().mission.current()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .current()
     }
 
     fn restart_patrol(&mut self) {
-        super::restart_patrol(self.sim.substrate.entities.get_mut(self.id).unwrap());
+        let (entity, mission) = self
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_mission(self.id)
+            .unwrap();
+        super::restart_patrol(entity, mission);
     }
 
     fn commence(&mut self) {
@@ -605,7 +635,7 @@ impl IdleHost for WorldIdle<'_> {
 
     fn target(&mut self) -> bool {
         crate::sim::combat::target_present(
-            self.entity().attack_target.target(),
+            self.sim.substrate.entities.attack_target_of(self.id),
             &self.sim.substrate.entities,
             &self.sim.terrain_objects,
         )
@@ -616,8 +646,15 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn in_air(&mut self) -> bool {
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("idle-mode aircraft");
         crate::sim::movement::air_movement::is_high_flying(
-            self.entity(),
+            entity,
+            status,
             self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )

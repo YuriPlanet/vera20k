@@ -1099,7 +1099,7 @@ fn ares_fire(
         range,
         (centre.0 as u16, centre.1 as u16),
     ) {
-        let Some(entity) = sim.substrate.entities.get(id) else {
+        let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
             continue;
         };
         let Some(object) = sim.object_type(entity.type_ref(), rules) else {
@@ -1119,6 +1119,7 @@ fn ares_fire(
         ) || object.balloon_hover
             || crate::sim::movement::air_movement::is_high_flying(
                 entity,
+                status,
                 sim.map.resolved_terrain.as_ref(),
                 Some((rules, &sim.interner)),
             )
@@ -1132,6 +1133,7 @@ fn ares_fire(
             || !super::protect::techno_affected(
                 sim.map.resolved_terrain.as_ref(),
                 entity,
+                status.on_bridge(),
                 targeting.affects_target(),
             )
             || controlled && !dominator.capture_mind_controlled

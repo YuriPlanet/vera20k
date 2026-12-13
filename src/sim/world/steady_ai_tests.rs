@@ -121,16 +121,14 @@ fn steady_movers_match_their_twins_frame_by_frame() {
                 40 => sim
                     .substrate
                     .entities
-                    .get_mut(TANK)
+                    .health_mut_for_test(TANK)
                     .unwrap()
-                    .health
                     .set(200),
                 70 => sim
                     .substrate
                     .entities
-                    .get_mut(TANK)
+                    .health_mut_for_test(TANK)
                     .unwrap()
-                    .health
                     .set(300),
                 200 => sim.substrate.entities.restart_native_stage(GI, 0, now, 3),
                 // The client names the objects whose voice it waits on before
@@ -305,15 +303,20 @@ fn steady_movers_with_a_queued_mission_match_their_twins_frame_by_frame() {
                 crate::sim::movement::SpeedRules::new(rules, &steady.interner, &steady.houses);
             let now = steady.session.binary_frame();
             for &(id, _) in &movers {
-                let entity = steady.substrate.entities.get(id).unwrap();
-                if entity.mission.queued() == MissionId::NONE {
+                let (entity, entity_hot) = steady.substrate.entities.get_with_hot(id).unwrap();
+                if entity_hot.mission().queued() == MissionId::NONE {
                     continue;
                 }
                 queued_frames += 1;
                 if steady.steady_for_test(id) {
                     steady_queued += 1;
                 }
-                if crate::sim::movement::motion_query::is_moving_now(entity, speed, now) {
+                if crate::sim::movement::motion_query::is_moving_now(
+                    entity,
+                    entity_hot.body_facing(),
+                    speed,
+                    now,
+                ) {
                     waited_moving.insert(id);
                 }
             }
@@ -330,9 +333,8 @@ fn steady_movers_with_a_queued_mission_match_their_twins_frame_by_frame() {
             "every queued mission waited while its mover moved (turn streams {streams})"
         );
         for &(id, mission) in &movers {
-            let entity = steady.substrate.entities.get(id).unwrap();
             assert_eq!(
-                entity.mission.queued(),
+                steady.substrate.entities.mission(id).unwrap().queued(),
                 MissionId::NONE,
                 "{id}'s queued {mission:?} commenced once it stopped (turn streams {streams})"
             );
@@ -546,8 +548,8 @@ fn steady_charge_turrets_and_gattlings_match_their_twins_frame_by_frame() {
         let left = steady
             .substrate
             .entities
-            .values()
-            .filter(|entity| entity.owner() == russians && entity.health.current() > 0)
+            .iter_with_core()
+            .filter(|(_, entity, core)| entity.owner() == russians && core.health().current() > 0)
             .count();
         assert_eq!(
             left, 1,

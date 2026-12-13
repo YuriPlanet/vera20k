@@ -13,12 +13,12 @@ use crate::util::save_codec;
 use serde_json::{Value, json};
 
 fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
-    let mut actor = sim.test_parts().substrate.entities.get(source).unwrap().clone();
+    let actor = sim.test_parts().substrate.entities.get(source).unwrap().clone();
     let owed = sim.test_parts().substrate.entities.owed_visits(source);
-    if owed != 0 {
-        actor.settle_sleep(owed);
-    }
     let mut hot = sim.test_parts().substrate.entities.hot_of(source).unwrap();
+    if owed != 0 {
+        hot.mission_mut_for_test().add_owed_ai_visits(owed);
+    }
     if expected_load {
         // Unit/Foot Load executes FootClass::Load's audio-reset tail
         // @ 0x004DB60D..0x004DB624, rebuilding Foot+0x544 and clearing the
@@ -76,8 +76,9 @@ fn transient_ids(sim: &Simulation, ambient: &AmbientAnims) -> Vec<u64> {
 }
 
 fn settled(sim: &Simulation, source: u64, ambient: &AmbientAnims) -> bool {
-    let actor = sim.test_parts().substrate.entities.get(source).unwrap();
-    actor.attack_target.target().is_none()
+    let entities = sim.entities();
+    let (actor, hot) = entities.get_with_hot(source).unwrap();
+    hot.attack_target().target().is_none()
         && actor.navigation.nav_com().is_none()
         && actor
             .locomotor
@@ -85,8 +86,8 @@ fn settled(sim: &Simulation, source: u64, ambient: &AmbientAnims) -> bool {
             .and_then(|l| l.selected_drive_runtime())
             .and_then(|r| r.retained())
             .is_some_and(|drive| drive.destination().is_none() && drive.head_to().is_none())
-        && actor.mission.current() == MissionId::from_known(MissionType::Guard)
-        && actor.mission.queued() == MissionId::NONE
+        && hot.mission().current() == MissionId::from_known(MissionType::Guard)
+        && hot.mission().queued() == MissionId::NONE
         && transient_ids(sim, ambient).is_empty()
         && sim.test_parts().substrate.pending_delete.is_empty()
 }
@@ -178,9 +179,10 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             )
             .unwrap();
         let sim = scene.sim();
-        let actor = sim.test_parts().substrate.entities.get(source).unwrap();
+        let entities = sim.entities();
+        let actor = entities.get(source).unwrap();
         let name = match checkpoints.len() {
-            0 if actor.attack_target.target().is_some()
+            0 if entities.attack_target_of(source).is_some()
                 && actor.navigation.nav_com().is_some()
                 && actor
                     .locomotor
@@ -205,7 +207,7 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
                 Some("both_missiles")
             }
             2 if output.tick.bridge_state_changed
-                && actor.attack_target.target().is_none()
+                && entities.attack_target_of(source).is_none()
                 && sim
                     .test_parts().map
                     .overlay_grid

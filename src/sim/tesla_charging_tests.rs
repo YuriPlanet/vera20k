@@ -94,8 +94,11 @@ impl Fixture {
                 .unwrap()
                 .electric_assault
         );
+        let (target_entity, target_status) =
+            self.sim.substrate.entities.get_with_status(target).unwrap();
         let at = ground_pose::object_get_coords(
-            self.sim.substrate.entities.get(target).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             self.sim.map.resolved_terrain.as_ref(),
         );
         let payload = ProjectilePayload::new(
@@ -149,9 +152,8 @@ impl Fixture {
         self.sim
             .substrate
             .entities
-            .get_mut(source)
+            .mission_mut_for_test(source)
             .unwrap()
-            .mission
             .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                 current: MissionId::from_known(mission),
                 suspended: MissionId::NONE,
@@ -180,36 +182,23 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
         .spawn_object("MTNK", "Russians", 20, 12, 0, &f.rules)
         .unwrap();
     f.assign(f.troopers[0], Some(f.coil));
-    let health = f
-        .sim
-        .substrate
-        .entities
-        .get(f.coil)
-        .unwrap()
-        .health
-        .current();
+    let health = f.sim.substrate.entities.health(f.coil).unwrap().current();
     f.hit(f.troopers[0], f.coil);
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(f.coil)
-            .unwrap()
-            .health
-            .current(),
+        f.sim.substrate.entities.health(f.coil).unwrap().current(),
         health
     );
     assert!(
         f.sim
             .object_ai_visit_one(f.coil, Some(&f.rules), &mut ObjectAiCtx::default())
     );
-    let coil = f.sim.substrate.entities.get(f.coil).unwrap();
+    let (coil, coil_hot) = f.sim.substrate.entities.get_with_hot(f.coil).unwrap();
     let object = f.rules.object("TESLA").unwrap();
     let selected = combat_weapon::select_weapon_against(
         &f.rules,
         coil,
         object,
-        &combat_weapon::attacker_facts(coil, object),
+        &combat_weapon::attacker_facts(coil, coil_hot.mission(), object),
         Some(&TargetKind::Entity(target)),
         &f.sim.substrate.entities,
         &f.sim.terrain_objects,
@@ -231,15 +220,8 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
 fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() {
     let Some(mut f) = Fixture::new() else { return };
     let [a, b, c] = f.troopers;
-    let health = f
-        .sim
-        .substrate
-        .entities
-        .get(f.coil)
-        .unwrap()
-        .health
-        .current();
-    let rearm = f.sim.substrate.entities.get(a).unwrap().seldom.rearm_timer;
+    let health = f.sim.substrate.entities.health(f.coil).unwrap().current();
+    let rearm = f.sim.substrate.entities.rearm_timer(a).unwrap();
     for source in [a, b, c, a] {
         f.hit(source, f.coil);
     }
@@ -249,13 +231,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         "impact does not sample the AI latch"
     );
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(f.coil)
-            .unwrap()
-            .health
-            .current(),
+        f.sim.substrate.entities.health(f.coil).unwrap().current(),
         health
     );
     // The complete detonation still runs its existing animation tail. Only
@@ -265,16 +241,13 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         .substrate
         .electric_assault_detonation(a, Some(f.coil), f.rules.ares());
     assert_eq!(f.sim.scenario_rng.logical_state(), rng);
-    assert_eq!(
-        f.sim.substrate.entities.get(a).unwrap().seldom.rearm_timer,
-        rearm
-    );
+    assert_eq!(f.sim.substrate.entities.rearm_timer(a).unwrap(), rearm);
 
     let tank = f
         .sim
         .spawn_object("MTNK", "Americans", 20, 12, 0, &f.rules)
         .unwrap();
-    let tank_health = f.sim.substrate.entities.get(tank).unwrap().health.current();
+    let tank_health = f.sim.substrate.entities.health(tank).unwrap().current();
     f.hit(tank, f.coil); // wrong firer class
     f.hit(a, tank); // wrong target class, still no ordinary area damage
     // Ares BulletClass_Fire_Overpower (1005C650, hook 0x4693B0) admits a
@@ -285,7 +258,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         assert_eq!(f.charge().chargers(), &[b, c, a]);
     }
     assert_eq!(
-        f.sim.substrate.entities.get(tank).unwrap().health.current(),
+        f.sim.substrate.entities.health(tank).unwrap().current(),
         tank_health
     );
     // Impact has no Overpowerable or alliance gate: these belong to targeting.
@@ -366,14 +339,16 @@ fn operational_power_and_overpowered_weapon_use_different_thresholds() {
 #[test]
 fn two_retained_chargers_bypass_the_buildings_offline_latch() {
     let Some(mut f) = Fixture::new() else { return };
-    f.sim
+    let (coil, coil_status) = f
+        .sim
         .substrate
         .entities
-        .get_mut(f.coil)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-            f.troopers[2],
-        ));
+        .get_mut_with_status_for_test(f.coil)
+        .unwrap();
+    coil.set_temporal_for_test(
+        coil_status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(f.troopers[2]),
+    );
     assert!(
         !f.sim
             .substrate
@@ -629,13 +604,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
         .insert("Russians".into());
     assert!(f.acquire(foot));
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(foot)
-            .unwrap()
-            .attack_target
-            .target(),
+        f.sim.substrate.entities.attack_target_of(foot),
         Some(TargetKind::Entity(east))
     );
     assert!(
@@ -666,13 +635,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
     f.assign(foot, None);
     assert!(f.acquire(foot));
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(foot)
-            .unwrap()
-            .attack_target
-            .target(),
+        f.sim.substrate.entities.attack_target_of(foot),
         Some(TargetKind::Entity(north))
     );
 }
@@ -732,25 +695,23 @@ fn guard_and_area_guard_queue_charging_before_their_normal_cadence() {
         f.sim
             .substrate
             .entities
-            .get_mut(source)
+            .rearm_timer_mut_for_test(source)
             .unwrap()
-            .seldom
-            .rearm_timer
             .start(now as i32, 7);
         let rng = f.sim.scenario_rng.logical_state();
         f.dispatch(source, mission);
-        let actor = f.sim.substrate.entities.get(source).unwrap();
+        let (actor, actor_hot) = f.sim.substrate.entities.get_with_hot(source).unwrap();
         assert_eq!(
-            actor.attack_target.target(),
+            actor_hot.attack_target().target(),
             Some(TargetKind::Entity(f.coil))
         );
         assert!(actor.seldom.tesla_charger.is_active());
         assert_eq!(
-            actor.mission.queued(),
+            actor_hot.mission().queued(),
             MissionId::from_known(MissionType::Attack)
         );
-        let delay = actor
-            .mission
+        let delay = actor_hot
+            .mission()
             .dispatch_timer()
             .remaining_if_pending(now)
             .unwrap();
@@ -778,13 +739,7 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
     let passive = f.sim.substrate.entities.passive_scan(source).unwrap();
     f.dispatch(source, MissionType::Attack);
     assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(source)
-            .unwrap()
-            .attack_target
-            .target(),
+        f.sim.substrate.entities.attack_target_of(source),
         Some(TargetKind::Entity(f.coil))
     );
     assert!(
@@ -811,17 +766,17 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
     let owner = f.sim.substrate.entities.get(source).unwrap().owner();
     f.sim.fog.reveal_all_for_owner(owner);
     f.dispatch(source, MissionType::Attack);
-    let source = f.sim.substrate.entities.get(source).unwrap();
+    let source_entity = f.sim.substrate.entities.get(source).unwrap();
     assert_eq!(
-        source.attack_target.target(),
+        f.sim.substrate.entities.attack_target_of(source),
         Some(TargetKind::Entity(enemy))
     );
-    assert!(!source.seldom.tesla_charger.is_active());
+    assert!(!source_entity.seldom.tesla_charger.is_active());
     assert_eq!(
         f.sim
             .substrate
             .entities
-            .passive_scan(source.stable_id())
+            .passive_scan(source_entity.stable_id())
             .unwrap()
             .timer(),
         passive.timer(),
@@ -862,7 +817,7 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
             .temporal_ai_prologue(source, &f.rules, &mut ObjectAiCtx::default(), &mut false,)
     );
     let actor = f.sim.substrate.entities.get(source).unwrap();
-    assert!(actor.attack_target.target().is_none());
+    assert!(f.sim.substrate.entities.attack_target_of(source).is_none());
     // Infantry51BBEF calls its concrete +3C8 setter, whose reached tail
     // clears +68E at51B33F before the frozen object returns from AI.
     assert!(!actor.seldom.tesla_charger.is_active());
@@ -883,17 +838,11 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
         cleg,
         f.rules.ares_form(),
     );
-    assert!(!f.sim.substrate.entities.get(source).unwrap().ai_frozen());
+    let (source_entity, source_status) = f.sim.substrate.entities.get_with_status(source).unwrap();
+    assert!(!source_entity.ai_frozen(source_status));
     f.dispatch(source, MissionType::Attack);
     assert!(
-        f.sim
-            .substrate
-            .entities
-            .get(source)
-            .unwrap()
-            .attack_target
-            .target()
-            .is_none(),
+        f.sim.substrate.entities.attack_target_of(source).is_none(),
         "released Attack takes the ordinary no-target idle path, not the charger scan",
     );
 }
@@ -983,4 +932,248 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
         ),
         Some(false)
     );
+}
+
+fn update_charge(f: &mut Fixture) {
+    crate::sim::world::Simulation::update_tesla_charge(
+        &f.sim.interner,
+        &mut f.sim.substrate,
+        &f.sim.power_states,
+        f.coil,
+        &f.rules,
+    );
+}
+
+fn operational(f: &Fixture) -> Option<bool> {
+    building_operational_state(
+        &f.sim.substrate.entities,
+        &f.sim.interner,
+        &f.sim.power_states,
+        f.sim.session.binary_frame(),
+        f.coil,
+        &f.rules,
+    )
+}
+
+fn set_custom_overpower(f: &mut Fixture, keep_online: i32, charge_weapon: i32, level: i32) {
+    f.rules.set_phobos_for_test(true);
+    let tesla = f.rules.object_mut_for_test("TESLA").unwrap();
+    tesla.overpower_keep_online = keep_online;
+    tesla.overpower_charge_weapon = charge_weapon;
+    let warhead = f
+        .rules
+        .weapon("AssaultBolt")
+        .unwrap()
+        .warhead
+        .clone()
+        .unwrap();
+    f.rules
+        .warhead_mut(&warhead)
+        .unwrap()
+        .electric_assault_level = level;
+}
+
+/// Phobos `Overpower.ChargeWeapon` compares the summed
+/// `ElectricAssaultLevel`s with `KeepOnline + ChargeWeapon`, not with a
+/// charger count. One level-2 charger therefore keeps the building online
+/// (`KeepOnline=2`) but does not switch its weapon under low power
+/// (`ChargeWeapon=2`); the second charger supplies four layers and does.
+#[test]
+fn phobos_charge_levels_use_summed_levels_and_custom_charge_thresholds() {
+    let Some(mut f) = Fixture::new() else { return };
+    set_custom_overpower(&mut f, 2, 2, 2);
+    f.set_power(0, 100);
+    f.assign(f.troopers[0], Some(f.coil));
+    f.hit(f.troopers[0], f.coil);
+    update_charge(&mut f);
+    assert_eq!(
+        operational(&f),
+        Some(true),
+        "two levels keep the coil online"
+    );
+    assert!(!f.charge().is_overpowered(), "two levels do not switch");
+
+    f.assign(f.troopers[1], Some(f.coil));
+    f.hit(f.troopers[1], f.coil);
+    update_charge(&mut f);
+    assert_eq!(operational(&f), Some(true));
+    assert!(f.charge().is_overpowered(), "four levels switch");
+}
+
+/// `ChargeWeapon < 0` never switches the secondary weapon, while
+/// `KeepOnline < 0` never bypasses the missing-power gate. The second case
+/// still follows Phobos' threshold arithmetic (`KeepOnline + ChargeWeapon`),
+/// which can mark a building overpowered even when the power gate refuses it.
+#[test]
+fn phobos_negative_charge_weapon_never_switches_the_secondary() {
+    let Some(mut f) = Fixture::new() else { return };
+    set_custom_overpower(&mut f, 1, -1, 1);
+    f.set_power(0, 100);
+    f.assign(f.troopers[0], Some(f.coil));
+    f.hit(f.troopers[0], f.coil);
+    update_charge(&mut f);
+    assert_eq!(operational(&f), Some(true));
+    assert!(!f.charge().is_overpowered());
+}
+
+#[test]
+fn phobos_negative_keep_online_never_keeps_a_building_online() {
+    let Some(mut f) = Fixture::new() else { return };
+    set_custom_overpower(&mut f, -1, 1, 1);
+    f.set_power(0, 100);
+    f.assign(f.troopers[0], Some(f.coil));
+    f.hit(f.troopers[0], f.coil);
+    update_charge(&mut f);
+    assert_eq!(operational(&f), Some(false));
+    assert!(
+        f.charge().is_overpowered(),
+        "the AI latch still evaluates KeepOnline + ChargeWeapon"
+    );
+}
+
+/// The Phobos hook reads each charger's current secondary warhead. A charger
+/// whose secondary has lost `ElectricAssault` is removed from the list before
+/// levels are summed, exactly like a changed target.
+#[test]
+fn phobos_prunes_a_charger_whose_secondary_no_longer_electric_assaults() {
+    let Some(mut f) = Fixture::new() else { return };
+    set_custom_overpower(&mut f, 2, 1, 1);
+    let source = f.troopers[0];
+    f.assign(source, Some(f.coil));
+    f.hit(source, f.coil);
+    assert_eq!(f.charge().chargers(), &[source]);
+    let warhead = f
+        .rules
+        .weapon("AssaultBolt")
+        .unwrap()
+        .warhead
+        .clone()
+        .unwrap();
+    f.rules.warhead_mut(&warhead).unwrap().electric_assault = false;
+    update_charge(&mut f);
+    assert!(f.charge().chargers().is_empty());
+    assert!(!f.charge().is_overpowered());
+}
+
+/// Phobos keys are retained from the rules read even with the switch off, but
+/// the stock path ignores both their thresholds and their levels.
+#[test]
+fn phobos_off_ignores_custom_thresholds_and_levels() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.rules.set_phobos_for_test(false);
+    let tesla = f.rules.object_mut_for_test("TESLA").unwrap();
+    tesla.overpower_keep_online = 1;
+    tesla.overpower_charge_weapon = 1;
+    let warhead = f
+        .rules
+        .weapon("AssaultBolt")
+        .unwrap()
+        .warhead
+        .clone()
+        .unwrap();
+    f.rules
+        .warhead_mut(&warhead)
+        .unwrap()
+        .electric_assault_level = 2;
+    f.set_power(0, 100);
+    f.assign(f.troopers[0], Some(f.coil));
+    f.hit(f.troopers[0], f.coil);
+    assert_eq!(operational(&f), Some(false), "stock requires two chargers");
+    update_charge(&mut f);
+    assert!(!f.charge().is_overpowered());
+}
+
+/// With Phobos on but no custom values, the summed level defaults and the
+/// custom thresholds reproduce the stock count behavior exactly.
+#[test]
+fn phobos_default_thresholds_match_the_stock_charger_counts() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.rules.set_phobos_for_test(true);
+    for (count, output, drain, is_operational, overpowered) in [
+        (0, 0, 0, true, false),
+        (1, 0, 100, false, false),
+        (2, 0, 100, true, false),
+        (3, 0, 100, true, true),
+        (1, 100, 100, true, true),
+    ] {
+        f.sim
+            .substrate
+            .entities
+            .get_mut(f.coil)
+            .unwrap()
+            .building
+            .tesla_charge = BuildingCharge::default();
+        f.set_power(output, drain);
+        for i in 0..count {
+            f.assign(f.troopers[i], Some(f.coil));
+            f.hit(f.troopers[i], f.coil);
+        }
+        assert_eq!(operational(&f), Some(is_operational), "{count}");
+        update_charge(&mut f);
+        assert_eq!(f.charge().is_overpowered(), overpowered, "{count}");
+    }
+}
+
+/// Phobos' AI latch requires `ElectricAssault=yes` on the charger's secondary
+/// and removes it otherwise, but its power gate only reads
+/// `ElectricAssaultLevel` from any secondary warhead. The two passes must
+/// therefore disagree between the AI update and the following power query.
+#[test]
+fn phobos_power_gate_reads_a_plain_secondary_but_the_ai_latch_removes_it() {
+    let Some(mut f) = Fixture::new() else { return };
+    set_custom_overpower(&mut f, 1, -1, 1);
+    f.set_power(0, 100);
+    let source = f.troopers[0];
+    f.assign(source, Some(f.coil));
+    f.hit(source, f.coil);
+    assert_eq!(
+        operational(&f),
+        Some(true),
+        "the power gate reads the retained entry"
+    );
+    let warhead = f
+        .rules
+        .weapon("AssaultBolt")
+        .unwrap()
+        .warhead
+        .clone()
+        .unwrap();
+    f.rules.warhead_mut(&warhead).unwrap().electric_assault = false;
+    assert_eq!(
+        operational(&f),
+        Some(true),
+        "the power gate only needs a weapon and a warhead"
+    );
+    update_charge(&mut f);
+    assert_eq!(
+        operational(&f),
+        Some(false),
+        "the AI latch removed the non-ElectricAssault charger"
+    );
+}
+#[test]
+fn phobos_overpower_keys_are_read_even_when_the_switch_is_off() {
+    let rules = |general: &str| {
+        RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [AudioVisual]\nConditionYellow=0.5\nConditionRed=0.25\n\
+             [General]\n{general}\
+             [BuildingTypes]\n0=TEST\n\
+             [TEST]\nPower=0\nOverpower.KeepOnline=3\nOverpower.ChargeWeapon=2\n\
+             [Warheads]\n0=WH\n\
+             [WH]\nElectricAssault=yes\nElectricAssaultLevel=4"
+        )))
+        .expect("overpower fixture rules")
+    };
+    let off = rules("Phobos=no\n");
+    assert!(!off.phobos());
+    let building = off.object("TEST").unwrap();
+    assert_eq!(building.overpower_keep_online, 3);
+    assert_eq!(building.overpower_charge_weapon, 2);
+    assert_eq!(off.warhead("WH").unwrap().electric_assault_level, 4);
+
+    let on = rules("Phobos=yes\n");
+    assert!(on.phobos());
+    assert_eq!(on.object("TEST").unwrap().overpower_keep_online, 3);
+    assert_eq!(on.warhead("WH").unwrap().electric_assault_level, 4);
 }

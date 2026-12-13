@@ -278,59 +278,10 @@ pub use crate::sim::sim_geo::DriveCoord;
 /// to blockers found on the way.
 pub const FIND_PATH_WINDOW_WORDS: usize = 24;
 
-/// Foot-owned path replay. Native shifts a 24-dword queue on consumption;
-/// Rust retains the consumed prefix with an explicit cursor. Consumers must
-/// interpret the remaining suffix, not vector emptiness, as the native queue.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct FootPathQueue {
-    /// Foot+5E0: octants0..7, explicit tube direction8, native -1 terminator.
-    /// Find_Path4D3E98 writes it; Drive/Ship movement consumes the same owner
-    /// memory, independently of which locomotor is currently installed.
-    #[serde(default)]
-    directions: Vec<u8>,
-    #[serde(default)]
-    cursor: u16,
-    /// Foot+558. Fresh acceptance writes this reference (4B4618/6A3C47);
-    /// chain consumption preserves it (4B1DF7/6A143A).
-    #[serde(default)]
-    reference_cell: Option<(i16, i16)>,
-}
+mod path_window;
+pub use path_window::FootPathQueue;
 
 impl FootPathQueue {
-    /// `Foot+0x5E0`, every direction word, consumed prefix included.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn directions(&self) -> &[u8] {
-        &self.directions
-    }
-
-    /// The index of the first unconsumed word.
-    pub fn cursor(&self) -> u16 {
-        self.cursor
-    }
-
-    /// `Foot+0x558`, the reference cell.
-    pub fn reference_cell(&self) -> Option<(i16, i16)> {
-        self.reference_cell
-    }
-
-    /// Write the native `-1` terminator at `slot`, when there is a word there:
-    /// the NavCom trim cuts the queue short.
-    pub fn terminate_at(&mut self, slot: usize) {
-        if let Some(word) = self.directions.get_mut(slot) {
-            *word = u8::MAX;
-        }
-    }
-
-    /// `Path[0] = -1`: every word consumed, the empty queue.
-    pub fn exhaust(&mut self) {
-        self.cursor = self.directions.len().min(u16::MAX as usize) as u16;
-    }
-
-    /// `Foot+0x558`, the cell the remaining directions start from.
-    pub fn rebase(&mut self, reference_cell: (i16, i16)) {
-        self.reference_cell = Some(reference_cell);
-    }
-
     /// Build a fixture's queue and reference from a coordinate path.
     #[cfg(any(test, feature = "test-support"))]
     pub fn install(
@@ -351,79 +302,6 @@ impl FootPathQueue {
             .collect();
         self.install_directions(&words, false);
         self.rebase((reference.0 as i16, reference.1 as i16));
-    }
-
-    /// Find_Path's direction copy (`0x004D3E82..0x004D3EA1`) precedes
-    /// follower callbacks; its separate reference write is at `0x004D4003`.
-    /// Copy up to the end of the 24-word window. A train's one retained
-    /// head is the current word after the consumed prefix. The Vec's end
-    /// represents the native terminator.
-    pub fn install_directions(&mut self, directions: &[i32], retain_head: bool) {
-        let head = self.directions.get(usize::from(self.cursor)).copied();
-        self.directions.clear();
-        if retain_head {
-            self.directions.push(head.unwrap_or(u8::MAX));
-        }
-        self.directions.extend(
-            directions
-                .iter()
-                .take(FIND_PATH_WINDOW_WORDS - usize::from(retain_head))
-                .map(|&dir| dir as u8),
-        );
-        self.cursor = 0;
-    }
-
-    /// Fresh acceptance (`0x004B4618`/`0x006A3C47`): `endpoint` becomes the
-    /// reference and `consumed_directions` words are popped.
-    pub fn accept(&mut self, endpoint: (i16, i16), consumed_directions: usize) {
-        self.reference_cell = Some(endpoint);
-        self.consume(consumed_directions);
-    }
-
-    /// Accepted chain `0x004B1DF7`/`0x006A143A` and the tube entries (Walk
-    /// `0x0075B3E0..0x0075B3EB`, Drive `0x004B135D..0x004B1373`, Ship
-    /// `0x006A0A25..0x006A0A3B`) pop the queue without rewriting `Foot+0x558`.
-    pub fn consume(&mut self, consumed_directions: usize) {
-        let cursor = usize::from(self.cursor)
-            .saturating_add(consumed_directions)
-            .min(self.directions.len());
-        self.cursor = cursor.min(u16::MAX as usize) as u16;
-    }
-
-    /// A fixture's cursor.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_cursor_for_test(&mut self, cursor: u16) {
-        self.cursor = cursor;
-    }
-
-    /// A fixture's reference cell.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_reference_cell_for_test(&mut self, reference_cell: Option<(i16, i16)>) {
-        self.reference_cell = reference_cell;
-    }
-
-    /// A fixture's direction word at `slot`, when there is one.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_direction_for_test(&mut self, slot: usize, direction: u8) {
-        if let Some(word) = self.directions.get_mut(slot) {
-            *word = direction;
-        }
-    }
-
-    /// A fixture's direction words.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_directions_for_test(&mut self, directions: Vec<u8>) {
-        self.directions = directions;
-    }
-
-    /// A fixture's queue.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test(directions: Vec<u8>, cursor: u16, reference_cell: Option<(i16, i16)>) -> Self {
-        Self {
-            directions,
-            cursor,
-            reference_cell,
-        }
     }
 
     /// `start` followed by the cells `words` step through from it. A tube
@@ -469,9 +347,9 @@ impl FootPathQueue {
     /// The reference cell followed by the unpaid cells walked from it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn route_cells(&self) -> Vec<(u16, u16)> {
-        self.reference_cell
+        self.reference_cell()
             .into_iter()
-            .chain(self.remaining_cells_from(self.reference_cell.unwrap_or((0, 0))))
+            .chain(self.remaining_cells_from(self.reference_cell().unwrap_or((0, 0))))
             .map(|(x, y)| (x as u16, y as u16))
             .collect()
     }
@@ -484,40 +362,10 @@ impl FootPathQueue {
         std::iter::once((start.0 as i16, start.1 as i16))
             .chain(Self::walk_words(
                 (start.0 as i16, start.1 as i16),
-                &self.directions,
+                self.directions(),
             ))
             .map(|(x, y)| (x as u16, y as u16))
             .collect()
-    }
-
-    /// The next unpaid word. A head read need not scan for the
-    /// terminator at the end of the remaining queue.
-    #[inline]
-    pub fn first_direction(&self) -> Option<u8> {
-        self.directions
-            .get(usize::from(self.cursor))
-            .copied()
-            .filter(|&word| word != u8::MAX)
-    }
-
-    /// Native queue emptiness tests the unconsumed head, not retained history.
-    pub fn remaining_directions(&self) -> &[u8] {
-        let suffix = &self.directions[usize::from(self.cursor).min(self.directions.len())..];
-        &suffix[..suffix
-            .iter()
-            .position(|&direction| direction == u8::MAX)
-            .unwrap_or(suffix.len())]
-    }
-
-    /// Drive4B224F/Ship6A1899 overwrites the live queue head with -1 after
-    /// terminal PerCell2, preserving the backing suffix and reference cell.
-    pub fn clear_live_head(&mut self) {
-        let cursor = usize::from(self.cursor).min(self.directions.len());
-        if cursor == self.directions.len() {
-            self.directions.push(u8::MAX);
-        } else {
-            self.directions[cursor] = u8::MAX;
-        }
     }
 }
 

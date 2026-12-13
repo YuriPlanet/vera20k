@@ -81,12 +81,12 @@ fn script31_uses_fatal_damage_and_finishes_the_death_weapon_chain() {
     for member in members {
         assert!(
             sim.entities()
-                .get(member)
-                .is_none_or(|e| e.health.current() <= 0)
+                .health(member)
+                .is_none_or(|h| h.current() <= 0)
         );
     }
     assert!(
-        sim.entities().get(neighbor).unwrap().health.current() < 500,
+        sim.entities().health(neighbor).unwrap().current() < 500,
         "the script must run DeathWeapon, rather than dispose of the unit"
     );
     let state = sim.team_script_vm().vm().team(team).unwrap();
@@ -108,9 +108,9 @@ fn script31_skips_unmarked_and_limbo_members_and_still_advances() {
         .spawn_object_at_height("SCRIPTBOMB", "Russians", 13, 10, 0, 0, &rules)
         .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(unmarked)
+        .status_mut_for_test(unmarked)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_cell_marked_for_test(false);
     let limbo = sim
         .construct_object_limbo_at_height(
@@ -134,13 +134,9 @@ fn script31_skips_unmarked_and_limbo_members_and_still_advances() {
 
     sim.team_step_script(team, &rules, None, &mut Default::default());
 
-    assert!(
-        sim.entities()
-            .get(live)
-            .is_none_or(|e| e.health.current() <= 0)
-    );
-    assert_eq!(sim.entities().get(unmarked).unwrap().health.current(), 200);
-    assert_eq!(sim.entities().get(limbo).unwrap().health.current(), 200);
+    assert!(sim.entities().health(live).is_none_or(|h| h.current() <= 0));
+    assert_eq!(sim.entities().health(unmarked).unwrap().current(), 200);
+    assert_eq!(sim.entities().health(limbo).unwrap().current(), 200);
     assert!(
         sim.team_script_vm()
             .vm()
@@ -250,17 +246,18 @@ fn script37_caches_native_next_and_uses_ordered_limbo_uninit_before_drain() {
         }
         assert_eq!(limbos, members.len());
         for &member in &members {
-            let entity = sim
+            let (_, core) = sim
                 .entities()
-                .get(member)
+                .get_with_core(member)
                 .expect("physical removal is deferred");
-            assert!(entity.lifecycle.in_limbo() && !entity.lifecycle.object_alive());
+            let status = core.status();
+            assert!(status.in_limbo() && !status.is_object_alive());
             assert_eq!(
-                entity.health.current(),
+                core.health().current(),
                 200,
                 "Script37 is not a damage/RecordKill caller"
             );
-            assert!(!entity.lifecycle.cell_marked());
+            assert!(!status.cell_marked());
             assert!(!sim.team_script_vm().vm().member_team.contains_key(&member));
             assert_eq!(sim.sound_events().iter().filter(|event|
                 matches!(event, SimSoundEvent::ObjectSoundDetached { owner } if *owner == member)
@@ -327,8 +324,8 @@ fn first_unit_limbo_uses_shared_stop_driver_before_hiding_the_actor() {
         Some(target)
     );
     sim.techno_limbo_with_context(member, UninitContext::new(&rules));
-    let entity = sim.entities().get(member).unwrap();
-    assert!(entity.lifecycle.in_limbo());
+    let (entity, status) = sim.entities().get_with_status(member).unwrap();
+    assert!(status.in_limbo());
     assert_eq!(
         entity
             .locomotor

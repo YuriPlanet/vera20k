@@ -46,7 +46,7 @@ fn insert_structure(
     rx: u16,
 ) {
     let type_ref = sim.interner.intern(type_name);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         stable_id,
         rx,
         12,
@@ -60,8 +60,6 @@ fn insert_structure(
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(false);
     // These aggregate/map controls supply already-discovered providers.
     // Controlled campaign Houses require this retained +41B (508FCE).
     entity
@@ -69,7 +67,16 @@ fn insert_structure(
         .discovery
         .set_discovered_by_current_house_for_test(true);
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(stable_id + 1));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
+    {
+        let status = sim
+            .substrate
+            .entities
+            .status_mut_for_test(stable_id)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
+    }
     sim.add_entity_occupancy(stable_id);
     // Unlimbo's House+0x68 append, which the SpySat scan walks.
     append_house_base_building_for_test(&sim.substrate, &mut sim.houses, stable_id);
@@ -77,7 +84,7 @@ fn insert_structure(
 
 fn insert_sight_unit(sim: &mut Simulation, stable_id: u64, owner: InternedId, rx: u16, ry: u16) {
     let type_ref = sim.interner.intern("GSI418SIGHT");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let entity = GameEntity::new_at_frame_zero_for_test(
         stable_id,
         rx,
         ry,
@@ -91,10 +98,17 @@ fn insert_sight_unit(sim: &mut Simulation, stable_id: u64, owner: InternedId, rx
         3,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(false);
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(stable_id + 1));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(entity);
+    {
+        let status = sim
+            .substrate
+            .entities
+            .status_mut_for_test(stable_id)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
+    }
     sim.add_entity_occupancy(stable_id);
 }
 
@@ -236,9 +250,9 @@ fn shroud_current_sight_world_collector_and_native_frame_restore() {
     );
     sim.substrate
         .entities
-        .get_mut(2)
+        .status_mut_for_test(2)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     assert!(
         sim.fog.is_cell_revealed(owner, 12, 12),
@@ -332,8 +346,12 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
     sim.fog.reveal_all_for_owner(reverse);
     insert_sight_unit(&mut sim, 2, a, 13, 13);
     {
-        let entity = sim.substrate.entities.get_mut(2).unwrap();
-        entity.set_in_playfield(true);
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(2)
+            .unwrap();
+        status.set_in_playfield_for_test(true);
         let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
         loco.set_layer_for_test(MovementLayer::Air);
         // Keep the admitted high-flight height through the actual Process below.
@@ -444,9 +462,9 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
     );
     sim.substrate
         .entities
-        .get_mut(2)
+        .status_mut_for_test(2)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     refresh_fog(
         sim.object_placement_scope_depth(),
@@ -496,9 +514,9 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
     );
     sim.substrate
         .entities
-        .get_mut(2)
+        .status_mut_for_test(2)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
     // Re-entry is an explicit UpdateReveal event. Unchanged frames may
     // not resurrect a retained inactive250 cache.
@@ -801,9 +819,9 @@ fn shroud_current_sight_live_refresh_gates_preserve_or_reload_native_timer() {
     assert!(sim.fog.sight_admissions_for_test().is_empty());
     sim.substrate
         .entities
-        .get_mut(2)
+        .status_mut_for_test(2)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     sim.session.set_binary_frame_for_test(134);
     sim.refresh_high_flying_sight_before_process(
@@ -823,9 +841,13 @@ fn shroud_current_sight_live_refresh_gates_preserve_or_reload_native_timer() {
         "temporary limbo preserves the due clock"
     );
     {
-        let entity = sim.substrate.entities.get_mut(2).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity.set_in_playfield(true);
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(2)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_in_playfield_for_test(true);
         entity.seldom.sight.stamp_type_sight(-1);
     }
     sim.refresh_high_flying_sight_before_process(
@@ -965,9 +987,9 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
         );
         sim.substrate
             .entities
-            .get_mut(source)
+            .status_mut_for_test(source)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(true);
         refresh_fog(
             sim.object_placement_scope_depth(),
@@ -1017,9 +1039,9 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
         );
         sim.substrate
             .entities
-            .get_mut(source)
+            .status_mut_for_test(source)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
         // Re-entry is an explicit UpdateReveal event. Unchanged frames may
         // not resurrect a retained inactive250 cache.
@@ -1180,9 +1202,9 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
         restored
             .substrate
             .entities
-            .get_mut(4)
+            .status_mut_for_test(4)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(true);
         reconcile_active_vision_structures(
             restored.playfield_bounds(),

@@ -683,6 +683,9 @@ pub fn choose_map_paint(
     // Native owner-draw lists keep the composed backing; only the
     // asset-missing fallback fills the search line.
     let backed = super::modals::choose_map_background_entry(atlas, layout).is_some();
+    // Warm muted gold keeps the placeholder distinct from an active query
+    // while staying inside the classic yellow shell palette.
+    const CHOOSE_MAP_SEARCH_HINT_RGB: [f32; 3] = [0.76, 0.68, 0.24];
     let style = GuiStyle {
         // The right column shows while no slide runs.
         buttons: if sliding {
@@ -693,6 +696,7 @@ pub fn choose_map_paint(
         rows_of: Some(&rows_of),
         text_of: Some(&text_of),
         hint_of: Some(&hint_of),
+        hint_rgb: Some(CHOOSE_MAP_SEARCH_HINT_RGB),
         edit_face_of: Some(&edit_face_of),
         edit_fill: (!backed).then_some(super::SHELL_MODAL_PANEL_RGB),
         empty_of: Some(&empty_of),
@@ -821,10 +825,7 @@ fn choose_map_empty_text(
         Some(tr("VERA:OnlineMapsEmpty"))
     } else if modal.selected_mode.id == crate::ui::skirmish_shell::map_browser::CHOICE {
         Some(
-            if modal
-                .mode_rows()
-                .contains(&crate::ui::skirmish_shell::ONLINE_MAPS_ROW.into())
-            {
+            if modal.preloads_online_maps() {
                 maps.library().empty_online_maps_text()
             } else {
                 tr("VERA:OnlineMapsEmpty")

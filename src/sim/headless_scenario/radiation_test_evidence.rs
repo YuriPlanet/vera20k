@@ -175,11 +175,11 @@ pub fn visit_paid_deso_light_lifecycle(
                         scene
                             .sim()
                             .entities()
-                            .values()
-                            .any(|entity| entity.owner() == owner
+                            .iter_with_core()
+                            .any(|(_, entity, core)| entity.owner() == owner
                                 && scene.sim().resolve(entity.type_ref()) == name
-                                && entity.is_alive()
-                                && !entity.lifecycle.in_limbo()
+                                && core.is_alive()
+                                && !core.status().in_limbo()
                                 && entity.building_art.actually_placed()),
                         "ordinary prerequisite {name} must be placed"
                     );
@@ -195,13 +195,13 @@ pub fn visit_paid_deso_light_lifecycle(
             .iter()
             .any(|order| matches!(order.payload, Command::ToggleInfantryDeploy { .. }))
         {
-            let actor = scene
+            let (actor, actor_status) = scene
                 .sim()
                 .entities()
-                .get(deso)
+                .get_with_status(deso)
                 .expect("actual paid DESO before Deploy");
-            assert!(delivered && actor.is_object_alive() && !actor.lifecycle.in_limbo());
-            assert!(actor.lifecycle.cell_marked() && actor.seldom.in_logic_vector.is_member());
+            assert!(delivered && actor_status.is_object_alive() && !actor_status.in_limbo());
+            assert!(actor_status.cell_marked() && actor.seldom.in_logic_vector.is_member());
             assert_eq!(
                 (actor.position.rx(), actor.position.ry()),
                 center,
@@ -256,11 +256,11 @@ pub fn visit_paid_deso_light_lifecycle(
             deso = actual;
             bound_deso = true;
         }
-        if bound_deso && let Some(actor) = scene.sim().entities().get(deso) {
+        if bound_deso && let Some((actor, actor_core)) = scene.sim().entities().get_with_core(deso) {
             assert_eq!(scene.sim().resolve(actor.type_ref()), "DESO");
             assert_eq!(actor.owner(), owner);
-            assert!(actor.is_alive() && actor.health.current() == health);
-            if actor.lifecycle.in_limbo() {
+            assert!(actor_core.is_alive() && actor_core.health().current() == health);
+            if actor_core.status().in_limbo() {
                 assert!(
                     !delivered,
                     "delivered paid identity cannot return to held state"
@@ -374,9 +374,8 @@ pub fn visit_paid_deso_light_lifecycle(
                     scene
                         .sim()
                         .entities()
-                        .get(deso)
+                        .mission(deso)
                         .unwrap()
-                        .mission
                         .current()
                         .known(),
                     Some(crate::sim::mission::MissionType::Guard),

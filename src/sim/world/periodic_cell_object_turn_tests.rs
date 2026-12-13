@@ -95,9 +95,11 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
         tag_dispatch_trace_for_test(&sim.trigger_runtime).is_empty(),
         "this visit's pre-Process height is below208"
     );
+    let (actor_entity, actor_status) = sim.substrate.entities.get_with_status(actor).unwrap();
     assert!(
         crate::sim::movement::air_movement::is_high_flying(
-            sim.substrate.entities.get(actor).unwrap(),
+            actor_entity,
+            actor_status,
             sim.map.resolved_terrain.as_ref(),
             Some((&rules, &sim.interner)),
         ),

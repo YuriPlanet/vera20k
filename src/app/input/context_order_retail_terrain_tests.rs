@@ -127,7 +127,7 @@ fn a_tree_under_ctrl_is_attacked() {
     );
     assert!(sim.apply_command("Americans", &dispatch.commands[0], Some(rules)));
     assert_eq!(
-        sim.entities().get(tank).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(tank),
         Some(TargetKind::Entity(tree))
     );
 }
@@ -292,7 +292,7 @@ fn ctrl_over_a_tree_in_the_attack_move_mode_attack_moves_onto_it() {
     );
     assert!(sim.apply_command("Americans", &dispatch.commands[0], Some(rules)));
     assert_eq!(
-        sim.entities().get(tank).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(tank),
         Some(TargetKind::Entity(tree))
     );
 }
@@ -331,7 +331,7 @@ fn ctrl_on_the_ground_in_the_attack_move_mode_attack_moves_onto_the_cell() {
     );
     assert!(sim.apply_command("Americans", &promoted[0], Some(rules)));
     assert_eq!(
-        sim.entities().get(tank).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(tank),
         Some(ground)
     );
 }

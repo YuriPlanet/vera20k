@@ -30,16 +30,23 @@ fn entities(target_type: &str) -> EntityStore {
     // (`UnitClass::GetFireError @ 0x00740FD0` step 17) compares its HULL
     // `+0x388` against the target. Face it east at the target one cell away so
     // this fixture exercises the DecloakToFire arm rather than turn-to-fire.
-    bsub.body_facing.snap(0x4000, 0);
-    bsub.attack_target.set_for_test(Some(TargetKind::Entity(2)));
     let mut cloak = CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
     bsub.install_cloak(Some(Box::new(cloak)));
     store.insert(bsub);
+    store.body_facing_mut_for_test(1).unwrap().snap(0x4000, 0);
+    store
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(2)));
     // On the map: GetFireError refuses a target in limbo (T12, `0x006FC1BE`).
-    let mut target = GameEntity::test_default(2, target_type, "Americans", 11, 10);
-    target.lifecycle.set_in_limbo_for_test(false);
+    let target = GameEntity::test_default(2, target_type, "Americans", 11, 10);
     store.insert(target);
+    store
+        .status_mut_for_test(2)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     store
 }
 
@@ -51,8 +58,14 @@ fn resolve_once(
     out: &mut CombatEmit,
 ) {
     let attacker = entities.get(1).unwrap();
-    let attack = attacker.attack_target.target().unwrap();
-    let snap = build_attacker_snapshot(attacker, attack, None);
+    let attack = entities.attack_target_of(1).unwrap();
+    let snap = build_attacker_snapshot(
+        attacker,
+        entities.body_facing(1).unwrap(),
+        entities.mission(1).unwrap(),
+        attack,
+        None,
+    );
     let mut rng = SimRng::new(0xC10A_F1AE);
     let mut hooks: Option<&mut FixtureTrace> = None;
     resolve_attacker_fire(
@@ -83,7 +96,7 @@ fn resolve_once(
 fn bsub_cruise_launcher_uncloaks_without_same_tick_fire_then_retry_fires() {
     let rules = boomer_rules();
     let mut entities = entities("TGTWOOD");
-    let rearm_before = entities.get(1).unwrap().seldom.rearm_timer.timer();
+    let rearm_before = entities.rearm_timer(1).unwrap().timer();
     let mut interner = test_interner();
     let mut sounds = Vec::new();
     let mut blocked = CombatEmit::default();
@@ -102,13 +115,13 @@ fn bsub_cruise_launcher_uncloaks_without_same_tick_fire_then_retry_fires() {
         "0x736DF0 case 9 calls StartUncloaking"
     );
     assert!(
-        entities.get(1).unwrap().attack_target.target().is_some(),
+        entities.attack_target_of(1).is_some(),
         "target is retained for retry"
     );
     assert!(blocked.fire_events.is_empty());
     assert!(blocked.damage_events.is_empty());
     assert_eq!(
-        entities.get(1).unwrap().seldom.rearm_timer.timer(),
+        entities.rearm_timer(1).unwrap().timer(),
         rearm_before,
         "no ROF/burst write on the surfacing visit"
     );
@@ -167,7 +180,7 @@ fn bsub_cruise_launcher_uncloaks_without_same_tick_fire_then_retry_fires() {
     );
     assert_eq!(retry.fire_events[0].weapon_slot, WeaponSlot::Secondary);
     assert!(
-        entities.get(1).unwrap().seldom.rearm_timer.duration() > 0,
+        entities.rearm_timer(1).unwrap().duration() > 0,
         "normal retry owns rearm state"
     );
     assert_eq!(

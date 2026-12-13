@@ -249,8 +249,7 @@ pub struct ChooseMapModalState {
     pub selected_mode: SkirmishModeSelection,
     /// `0x583`'s enable, set when the map list is built (`0x005E6CB3`).
     random_maps_allowed: bool,
-    /// [`ChooseMapContext::official_only`].
-    official_only: bool,
+    context: ChooseMapContext,
     pub filtered_record_indices: Vec<usize>,
     /// A saved seed becomes a playable scenario only after generation.
     saved_seeds: Vec<SavedSeed>,
@@ -278,6 +277,9 @@ pub struct ChooseMapModalState {
     /// The lists' first rows; their scrollbars move them.
     pub mode_top_index: usize,
     pub map_top_index: usize,
+    /// Partial wheel notches belong to the list under the pointer.
+    pub(crate) mode_wheel: f32,
+    pub(crate) map_wheel: f32,
     /// Heading `0x694` and status line `0x695`, alive while `0x105` hides
     /// the chooser. A child writes the status help from its own mouse moves;
     /// `0x6B` has no dialog hit test that clears it, so it keeps the last
@@ -380,7 +382,7 @@ impl ChooseMapModalState {
             selected_mode: selected_mode_id.into(),
             online_folders: OnlineMapFolders::default(),
             random_maps_allowed: false,
-            official_only: context.official_only(),
+            context,
             filtered_record_indices: Vec::new(),
             saved_seeds: Vec::new(),
             filtered_seed_indices: Vec::new(),
@@ -395,6 +397,8 @@ impl ChooseMapModalState {
             highlighted_filtered_index: None,
             mode_top_index: 0,
             map_top_index: 0,
+            mode_wheel: 0.0,
+            map_wheel: 0.0,
             statics: DialogStatics::default(),
             message_box: None,
             use_selection: None,
@@ -440,6 +444,13 @@ impl ChooseMapModalState {
         {
             return;
         }
+        // A remembered view must not start a network request on opening
+        // Skirmish. Local collections can still restore their selection.
+        let previous = previous.filter(|&id| {
+            self.context != ChooseMapContext::Skirmish
+                || (id != ONLINE_MAPS_ROW
+                    && SkirmishModeSelection::from(id).online_category().is_none())
+        });
         // A saved online category belongs to the expandable Online Maps row.
         // Only expand it when this room admits the library.
         let mut fallback = CHOICE;
@@ -456,7 +467,7 @@ impl ChooseMapModalState {
         self.select_mode(target, modes, records, layout);
         if target == CHOICE
             && self.map_row_count() == 0
-            && (!self.mode_rows.contains(&ONLINE_MAPS_ROW.into())
+            && (!self.preloads_online_maps()
                 || records.iter().any(SkirmishScenarioRecord::is_online))
         {
             self.select_mode(ALL, modes, records, layout);
@@ -603,7 +614,7 @@ impl ChooseMapModalState {
     /// VERA: list the Online Maps row last. A room that takes only official
     /// maps has none.
     pub fn add_online_maps_row(&mut self) {
-        if self.official_only {
+        if self.context.official_only() {
             return;
         }
         if !self.mode_rows.contains(&ONLINE_MAPS_ROW.into()) {
@@ -658,6 +669,13 @@ impl ChooseMapModalState {
         if self.row_labels.is_none() {
             self.rebuild_keeping_highlight(modes, records, layout);
         }
+    }
+
+    /// Only an online room can wait for library entries before the
+    /// player chooses Online Maps. Skirmish starts with the local catalog.
+    pub fn preloads_online_maps(&self) -> bool {
+        self.context != ChooseMapContext::Skirmish
+            && self.mode_rows.contains(&ONLINE_MAPS_ROW.into())
     }
 
     /// Whether Online Maps or one of its categories is selected.
@@ -769,7 +787,7 @@ impl ChooseMapModalState {
                 })
                 .filter_map(|index| {
                     let (row, _) = listed.iter().find(|(_, mode)| {
-                        is_valid_map(&records[index], mode, self.official_only)
+                        is_valid_map(&records[index], mode, self.context.official_only())
                     })?;
                     Some((index, *row))
                 })
@@ -792,7 +810,7 @@ impl ChooseMapModalState {
         let mode = self.selected_mode.resolve(modes);
         // A specific mode lists its installed scenarios.
         self.filtered_record_indices = mode
-            .map(|mode| filter_records_for_mode(records, mode, self.official_only))
+            .map(|mode| filter_records_for_mode(records, mode, self.context.official_only()))
             .unwrap_or_default()
             .into_iter()
             .filter(|index| {
@@ -1230,14 +1248,19 @@ mod tests {
 
     #[test]
     fn size_and_capacity_dropdowns_accept_pointer_selections() {
+        for (width, height) in [(640, 480), (800, 600)] {
+            check_filter_selection(compute_choose_map_modal_layout(width, height));
+        }
+    }
+
+    fn check_filter_selection(layout: ChooseMapModalLayout) {
         use crate::ui::skirmish_shell::{choose_map_page, page::Pointer};
-        let layout = compute_choose_map_modal_layout(800, 600);
         let modes = stock_skirmish_modes();
         let mut controller = crate::ui::shell::controller::DialogController::default();
         let mut modal =
             ChooseMapModalState::open(ChooseMapContext::Skirmish, 1, None, &modes, &[], &layout);
         let mut last = None;
-        for face in layout.map_filters {
+        for (index, face) in layout.map_filters.into_iter().enumerate() {
             for at in [Pointer::Down, Pointer::Up] {
                 choose_map_page::pointer(
                     &mut controller,
@@ -1252,7 +1275,19 @@ mod tests {
             }
             let gui = controller.gui();
             let popup = gui.combo_drop_down(gui.popup().unwrap()).unwrap().popup;
-            let row = popup.row_rect(1).unwrap();
+            assert!(
+                popup.rect.y >= 0 && popup.rect.y + popup.rect.h <= layout.status_help.y,
+                "filter {index} popup {:?} must stay above the status bar",
+                popup.rect
+            );
+            assert!(popup.scrollbar().is_none());
+            let option = if index == 1 {
+                // Even two-player maps must be reachable without scrolling.
+                map_browser::CAPACITIES.len() - 1
+            } else {
+                1
+            };
+            let row = popup.row_rect(option).unwrap();
             for at in [Pointer::Move, Pointer::Down, Pointer::Up] {
                 choose_map_page::pointer(
                     &mut controller,
@@ -1266,7 +1301,130 @@ mod tests {
                 );
             }
         }
-        assert_eq!((modal.filters.size, modal.filters.players), (1, 1));
+        assert_eq!(modal.filters.size, 1);
+        assert_eq!(map_browser::CAPACITIES[modal.filters.players], 2);
+    }
+
+    /// The wheel over Choose Map's map list scrolls it three rows a notch, up
+    /// toward the first. The chooser used to swallow the wheel, so the list
+    /// could only be moved with its scrollbar.
+    #[test]
+    fn the_wheel_scrolls_the_map_list() {
+        use crate::ui::skirmish_shell::choose_map_page;
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let modes = stock_skirmish_modes();
+        let records: Vec<_> = (0..60)
+            .map(|index| record_for(&format!("Map {index:02}"), &["standard"]))
+            .collect();
+        let mut controller = crate::ui::shell::controller::DialogController::default();
+        let mut modal = ChooseMapModalState::open(
+            ChooseMapContext::Skirmish,
+            1,
+            None,
+            &modes,
+            &records,
+            &layout,
+        );
+        modal.open_collections(Some(ALL), &modes, &records, &layout);
+        assert_eq!(modal.selected_mode.id, ALL);
+        let over = (layout.map_list.x + 5, layout.map_list.y + 5);
+        assert_eq!(
+            modal.filtered_record_indices.len(),
+            60,
+            "every map is listed"
+        );
+        assert_eq!(modal.map_top_index, 0);
+        assert!(choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            -1.0,
+            over
+        ));
+        assert_eq!(modal.map_top_index, 3);
+        assert!(choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            1.0,
+            over
+        ));
+        assert_eq!(modal.map_top_index, 0);
+        assert!(!choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            1.0,
+            over
+        ));
+
+        let mode = (layout.mode_list.x + 5, layout.mode_list.y + 5);
+        let mut scroll = |point, lines| {
+            choose_map_page::wheel(&mut controller, &mut modal, &layout, lines, point)
+        };
+        assert!(!scroll(over, -0.5));
+        assert!(!scroll(mode, -0.5));
+        assert!(scroll(over, -0.5));
+        assert_eq!(modal.map_top_index, 3);
+
+        modal.hide();
+        assert!(!choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            -1.0,
+            over
+        ));
+        modal.show();
+        let face = layout.map_filters[0];
+        use crate::ui::skirmish_shell::page::Pointer;
+        for at in [Pointer::Down, Pointer::Up] {
+            choose_map_page::pointer(
+                &mut controller,
+                &mut modal,
+                &layout,
+                (&modes, &records),
+                &mut None,
+                at,
+                face.x + 5,
+                face.y + 5,
+            );
+        }
+        assert!(controller.gui().popup().is_some());
+        assert!(!choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            -1.0,
+            over
+        ));
+        assert_eq!(modal.map_top_index, 3);
+    }
+
+    #[test]
+    fn skirmish_opens_local_maps_even_after_browsing_an_online_category() {
+        let modes = stock_skirmish_modes();
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let records = [record_for("Local Custom", &["standard"])];
+        for previous in [None, Some(ONLINE_MAPS_ROW), Some(FIRST_ONLINE_CATEGORY)] {
+            let mut modal = ChooseMapModalState::open(
+                ChooseMapContext::Skirmish,
+                1,
+                None,
+                &modes,
+                &records,
+                &layout,
+            );
+            modal.add_online_maps_row();
+            modal.open_collections(previous, &modes, &records, &layout);
+            assert!(!modal.preloads_online_maps());
+            assert_eq!(modal.selected_mode.id, ALL);
+            assert_eq!(modal.filtered_record_indices, [0]);
+            assert!(modal.select_mode(CHOICE, &modes, &records, &layout));
+            assert_eq!(modal.map_row_count(), 0);
+            assert!(modal.select_mode(ONLINE_MAPS_ROW, &modes, &records, &layout));
+            assert!(modal.online_maps_selected());
+        }
     }
 
     #[test]
@@ -1498,17 +1656,16 @@ mod tests {
             &[],
             &layout,
         );
-        // VERA: both lists are 20 px wider, the game types to the left and
-        // the maps to the right.
-        assert_eq!(
-            modal.mode_geometry(&layout).row(0),
-            RectPx::new(97, 155, 215, 19)
-        );
+        // VERA: compact Game Type column and wider Game Map column, both on
+        // the same 19-row height and y origin.
+        let mode_geom = modal.mode_geometry(&layout);
+        assert_eq!(mode_geom.visible_rows, 19);
+        assert_eq!(mode_geom.row(0), RectPx::new(57, 105, 187, 19));
         modal.filtered_record_indices = (0..60).collect();
         let maps = modal.map_geometry(&layout);
-        // VERA: the map rows start 20 px lower, under the search box.
-        assert_eq!(maps.row(0), RectPx::new(339, 148, 195, 19));
-        assert_eq!(maps.scrollbar.map(|bar| bar.x), Some(534));
+        assert_eq!(maps.visible_rows, 19);
+        assert_eq!(maps.row(0), RectPx::new(263, 105, 293, 19));
+        assert_eq!(maps.scrollbar.map(|bar| bar.x), Some(556));
         let lines = vera20k_gui::shell::list::list_frame_lines(layout.mode_list);
         let left = lines.iter().map(|(r, _)| r.x).min();
         let right = lines.iter().map(|(r, _)| r.x + r.w - 1).max();
@@ -1516,7 +1673,7 @@ mod tests {
         let bottom = lines.iter().map(|(r, _)| r.y + r.h - 1).max();
         assert_eq!(
             (left, right, top, bottom),
-            (Some(95), Some(313), Some(153), Some(472))
+            (Some(55), Some(245), Some(103), Some(467))
         );
     }
 

@@ -2586,13 +2586,14 @@ fn owned_live_buildings<'w>(
         .get(&owner)
         .into_iter()
         .flat_map(|house| house.base_projection().buildings())
-        .filter_map(|&id| entities.get(id))
-        .filter(move |building| {
+        .filter_map(|&id| entities.get_with_status(id))
+        .filter(move |&(building, status)| {
             building.category() == crate::map::entities::EntityCategory::Structure
-                && !building.death.is_dying()
-                && !building.lifecycle.in_limbo()
+                && !status.is_dying()
+                && !status.in_limbo()
                 && building.owner() == owner
         })
+        .map(|(building, _)| building)
 }
 
 /// Whether `owner` meets `sw`'s `AuxBuilding=` (`+0xC8`, which
@@ -3180,14 +3181,12 @@ fn provider_supers(
             && (!ares
                 || (building.emp_remaining() <= 0
                     && ares_is_operated(entities, interner, building.stable_id(), rules)));
-        let charging = ares && powered && !building.is_warped_out() && {
+        let charging = ares && powered && !entities.is_warped_out(building.stable_id()) && {
             use crate::sim::mission::MissionType::{Construction, Selling};
-            ![
-                building.mission.current().known(),
-                building.mission.queued().known(),
-            ]
-            .iter()
-            .any(|mission| matches!(mission, Some(Construction | Selling)))
+            let mission = entities.mission(building.stable_id()).unwrap_or_default();
+            ![mission.current().known(), mission.queued().known()]
+                .iter()
+                .any(|mission| matches!(mission, Some(Construction | Selling)))
         };
         for name in provided_supers(
             entities,

@@ -78,7 +78,11 @@
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
 //! overrides), the paradrop drop delays (`[General] ParadropDelay`/
-//! `ParadropEndDelay` and an AircraftType's same nullable overrides), the
+//! `ParadropEndDelay` and an AircraftType's same nullable overrides), the Fly
+//! landing animation (`[AudioVisual] DefaultLandingAnim`,
+//! `DefaultLandingAnim.Dropship`, `DefaultLandingAnim.Carryall` and an
+//! AircraftType's `LandingAnim`), the crash spin multiplier (a non-building
+//! TechnoType's `CrashSpin.Multiplier`), the
 //! ApproachTarget pursuit and in-range stop (`[General]
 //! ApproachTarget.StopWhenInRange` and a TechnoType's
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
@@ -91,7 +95,9 @@
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
 //! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
-//! parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
+//! building considered-vehicle override (a BuildingType's `ConsideredVehicle`),
+//! the custom sell buildup length (a BuildingType's `SellBuildupLength`),
+//! the parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
 //! TechnoType's same key), the crush tilt and slowdown keys (`[General]
 //! CrushSlowdownMultiplier`/`SkipCrushSlowdown` and a VehicleType's
 //! `TiltsWhenCrushes.Vehicles`/`TiltsWhenCrushes.Overlays`,
@@ -100,7 +106,8 @@
 //! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
 //! `WeaponGroupAsN`), custom landing directions (a BuildingType's
 //! `AircraftDockingDir`/`AircraftDockingDirN` and an AircraftType's
-//! `LandingDir`), and the power plant
+//! `LandingDir`), a BuildingType's `DisableDamageSound`, custom barracks exit
+//! cells (a BuildingType's `BarracksExitCell`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
@@ -126,9 +133,12 @@
 //! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
 //! `WarheadAnimZAdjust` fallbacks), the powered spawner blackout (a
 //! BuildingType's `Powered.KillSpawns`) and the missile target cell
-//! (`[CombatDamage] MissileSpawnAttackCell`), and the beacon placement options
-//! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`).
-//! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
+//! (`[CombatDamage] MissileSpawnAttackCell`), the beacon placement options
+//! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
+//! and the custom overpower thresholds (a BuildingType's
+//! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
+//! `ElectricAssaultLevel`). `AllowParallelAIQueues`, which Ares reads too, turns
+//! neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
 //! one, and the resolver's owner clears the aliases again if the master switch

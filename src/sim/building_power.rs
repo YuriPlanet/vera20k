@@ -131,13 +131,17 @@ impl GameEntity {
     /// Phobos `TechnoExt::IsActive` (`src/Ext/Techno/Body.cpp`) plus the power
     /// plant enhancer loops' `HasPower` (Building+660) gate. Phobos tests
     /// TemporalTargetingMe and IsBeingWarpedOut independently.
-    pub fn is_power_plant_enhancer_active(&self) -> bool {
-        self.is_active()
-            && self.health.current() > 0
-            && !self.lifecycle.in_limbo()
+    pub fn is_power_plant_enhancer_active(
+        &self,
+        status: crate::sim::entity_store::HotStatus,
+        health: crate::sim::combat::Health,
+    ) -> bool {
+        status.is_active()
+            && health.is_alive()
+            && !status.in_limbo()
             && self.temporal.chain_head().is_none()
-            && !self.is_warped_out()
-            && !self.deactivated.is_offline()
+            && !status.is_warped_out()
+            && !status.is_offline()
             && self.emp_remaining() <= 0
             && self.building_online()
     }

@@ -115,8 +115,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
     );
     assert!(
         !sim.entities()
-            .get(harvester)?
-            .health
+            .health(harvester)?
             .is_full(harvester_strength),
         "the contacted HARV satisfies MissionRepairAndProduce's native damaged gate"
     );
@@ -160,9 +159,8 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
     for _ in 0..800 {
         let commands = sim.take_due_commands();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), Some(registry), 33);
-        if sim.entities().get(depot).is_some_and(|building| {
-            building.mission.current().known() == Some(MissionType::Repair)
-                && building.mission.handler_state() == 1
+        if sim.entities().mission(depot).is_some_and(|mission| {
+            mission.current().known() == Some(MissionType::Repair) && mission.handler_state() == 1
         }) {
             repair_service_ready = true;
             break;
@@ -173,7 +171,7 @@ fn useless_harvester_contact() -> Option<(Simulation, RuleSet, PathGrid, u64, u6
         "a real HELLO/Enter/DockNow path reaches the depot's Repair state 1"
     );
     assert!(
-        sim.entities().get(harvester)?.health.current() < harvester_strength,
+        sim.entities().health(harvester)?.current() < harvester_strength,
         "the dock is ready before the first RepairTick heals the damaged HARV"
     );
     Some((sim, rules, grid, harvester, depot, targeter))
@@ -235,40 +233,40 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     for _ in 0..8 {
         let commands = sim.take_due_commands();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-        if sim
-            .entities()
-            .get(harvester)
-            .is_none_or(|entity| !entity.is_object_alive())
-        {
+        if !sim.entities().is_object_alive(harvester) {
             break;
         }
     }
-    let stop_state = sim.entities().get(depot).map(|building| {
-        format!(
-            "depot current={:?} queued={:?} effective={:?} state={} contact={:?}",
-            building.mission.current().known(),
-            building.mission.queued().known(),
-            building.mission.effective().known(),
-            building.mission.handler_state(),
-            building.seldom.radio_contacts.slot(0),
-        )
-    });
-    let unit_state = sim.entities().get(harvester).map(|unit| {
-        format!(
-            "owner={:?} useless={} health={} current={:?} queued={:?} nav={:?} contact={:?}",
-            unit.owner(),
-            unit.is_useless_for_test(),
-            unit.health.current(),
-            unit.mission.current().known(),
-            unit.mission.queued().known(),
-            unit.navigation.nav_com(),
-            unit.seldom.radio_contacts.slot(0),
-        )
-    });
+    let stop_state = sim
+        .entities()
+        .get_with_hot(depot)
+        .map(|(building, building_hot)| {
+            format!(
+                "depot current={:?} queued={:?} effective={:?} state={} contact={:?}",
+                building_hot.mission().current().known(),
+                building_hot.mission().queued().known(),
+                building_hot.mission().effective().known(),
+                building_hot.mission().handler_state(),
+                building.seldom.radio_contacts.slot(0),
+            )
+        });
+    let unit_state = sim
+        .entities()
+        .get_with_hot(harvester)
+        .map(|(unit, unit_hot)| {
+            format!(
+                "owner={:?} useless={} health={} current={:?} queued={:?} nav={:?} contact={:?}",
+                unit.owner(),
+                unit.is_useless_for_test(),
+                unit_hot.health().current(),
+                unit_hot.mission().current().known(),
+                unit_hot.mission().queued().known(),
+                unit.navigation.nav_com(),
+                unit.seldom.radio_contacts.slot(0),
+            )
+        });
     assert!(
-        sim.entities()
-            .get(harvester)
-            .is_none_or(|entity| !entity.is_object_alive()),
+        !sim.entities().is_object_alive(harvester),
         "native sale gate should consume the first accepted RepairTick; {stop_state:?} {unit_state:?}"
     );
     assert_eq!(
@@ -291,9 +289,9 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         None,
         "Limbo broadcasts BREAK before UnInit"
     );
-    let depot_state = sim.entities().get(depot).unwrap();
+    let (depot_state, depot_hot) = sim.entities().get_with_hot(depot).unwrap();
     assert_eq!(
-        depot_state.mission.handler_state(),
+        depot_hot.mission().handler_state(),
         0,
         "MissionRepairAndProduce resets the native +0xBC service state after On_Sold"
     );
@@ -303,7 +301,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         "MissionRepairAndProduce sets the native +0x6DD ready latch after On_Sold"
     );
     assert_eq!(
-        sim.entities().get(targeter).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(targeter),
         None,
         "Techno Stun Detach_All expires external targeters"
     );
@@ -317,9 +315,8 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     // Native 0x0044C819 returns Repair Rate; the no-contact visit is timer-gated.
     let next_visit_delay = sim
         .entities()
-        .get(depot)
+        .mission(depot)
         .unwrap()
-        .mission
         .dispatch_timer()
         .remaining_if_pending(sim.session().binary_frame())
         .unwrap_or(0)
@@ -329,14 +326,14 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
         if sim
             .entities()
-            .get(depot)
-            .is_some_and(|building| building.mission.current().known() == Some(MissionType::Guard))
+            .mission(depot)
+            .is_some_and(|mission| mission.current().known() == Some(MissionType::Guard))
         {
             break;
         }
     }
     assert_eq!(
-        sim.entities().get(depot).unwrap().mission.current().known(),
+        sim.entities().mission(depot).unwrap().current().known(),
         Some(MissionType::Guard),
         "the ready, state-zero repair depot promotes to Guard on its next no-contact visit"
     );

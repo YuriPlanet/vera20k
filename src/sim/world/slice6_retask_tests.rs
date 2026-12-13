@@ -448,12 +448,15 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 // Control: omitting only that fold returns the previous value, with every
 // actor observation, all three RNG streams and every other hash-owner digest
 // unchanged. Previous: 0x3A0E_D950_8413_8E77.
+// #6275 hashes navigation in fixed regions and batches hierarchy cell IDs.
+// Restoring only those two folds recovered both stock path baselines,
+// including 0x6804_F700_0F28_EB04 with the corridor enabled.
 fn original_path_baseline_hash(ares: bool) -> u64 {
     if ares {
         0x949A_7C55_B2F8_4F0B
     } else {
-        // Ground order (`DisplayLayers::submit`) plus radiation site folds.
-        0xE885_E068_703E_7775
+        // Before the navigation hash change this was 0xE885_E068_703E_7775.
+        0xCC46_4D08_EE72_B6A8
     }
 }
 
@@ -464,7 +467,7 @@ fn replay_hash_stable_through_slice6() {
     // Corridor A* changes the tank's fourth and fifth path directions.
     // The GI approaches the same cell from an eastward first step instead
     // of northeast. Both routes consume the same three RNG streams below.
-    check_retask_replay(&rules, "slice6", 0x6804_F700_0F28_EB04);
+    check_retask_replay(&rules, "slice6", 0x92C9_72D6_20E3_DC03);
     rules.general.astar_corridor = false;
     check_retask_replay(
         &rules,
@@ -647,17 +650,22 @@ fn check_retask_replay(rules: &RuleSet, name: &str, expected_hash: u64) {
             // committed toward its Move destination, on Move, with no `+0xB8`
             // bypass. So Attack stays queued, behind the Move committed at
             // frame 1, and Stop keeps it there.
-            let tank = parts.substrate.entities.get(1).expect("retasked tank lives");
+            let (tank, tank_hot) = parts
+                .substrate
+                .entities
+                .get_with_hot(1)
+                .expect("retasked tank lives");
+            let tank_mission = tank_hot.mission();
             assert_eq!(
-                tank.mission.current(),
+                tank_mission.current(),
                 MissionId::from_known(MissionType::Move)
             );
             assert_eq!(
-                tank.mission.queued(),
+                tank_mission.queued(),
                 MissionId::from_known(MissionType::Attack)
             );
-            assert_eq!(tank.mission.mission_start_frame(), 1);
-            assert_eq!(tank.mission.movement_bypass_latch(), 0);
+            assert_eq!(tank_mission.mission_start_frame(), 1);
+            assert_eq!(tank_mission.movement_bypass_latch(), 0);
             assert!(
                 !sim.mission_ready_to_commence_for_test(1, rules),
                 "the queued Attack waits for the drive to stop"
@@ -697,7 +705,7 @@ fn check_retask_replay(rules: &RuleSet, name: &str, expected_hash: u64) {
                 "Stop clears the live path head"
             );
             assert!(
-                tank.attack_target.target().is_none(),
+                sim.entities().attack_target_of(tank.stable_id()).is_none(),
                 "Stop retires the previous attack"
             );
         }
@@ -746,9 +754,8 @@ fn check_retask_replay(rules: &RuleSet, name: &str, expected_hash: u64) {
             sim_parts
                 .substrate
                 .entities
-                .get(id)
+                .health(id)
                 .expect("actor lives")
-                .health
                 .current(),
             health,
             "retask window must not turn into a combat/death fixture"
@@ -779,9 +786,8 @@ fn check_retask_replay(rules: &RuleSet, name: &str, expected_hash: u64) {
         sim_parts
             .substrate
             .entities
-            .get(3)
+            .body_facing(3)
             .unwrap()
-            .body_facing
             .rot_per_frame(),
         0x7F00
     );

@@ -224,6 +224,7 @@
 //! cell when the foundation covers it.
 
 use crate::util::direction_tables::dir_from_facing16;
+use crate::util::lookup_hash::LookupMap;
 use crate::util::time::{Duration, Instant};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -267,7 +268,6 @@ use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::gated::DebugTools;
-use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{EntryFacts, Simulation, infantry_mission_tests_targets};
 
 /// The most registrations one turn of a live object pass takes: the turn of
@@ -463,8 +463,29 @@ impl PassWindow {
 
 #[path = "formation_arrival.rs"]
 pub(super) mod formation_arrival;
+/// Order-local hints for one path search. Read them at the same time for a
+/// batched search and its serial fallback. Neither hint creates a reservation.
+#[derive(Default)]
+pub(super) struct GroupRoute {
+    pub(super) departing: bool,
+    pub(super) file: Option<crate::sim::pathfinding::FileApproach>,
+}
+
+impl GroupRoute {
+    pub(super) fn for_unit(batch: Option<&PathBatch>, id: u64) -> Self {
+        Self {
+            departing: group_pace::departing(batch, id),
+            file: batch
+                .and_then(|batch| batch.files.get(&id))
+                .map(|entry| entry.files),
+        }
+    }
+}
+
 #[path = "group_pace.rs"]
 pub(crate) mod group_pace;
+#[path = "path_schedule.rs"]
+mod path_schedule;
 #[path = "vehicle_files.rs"]
 mod vehicle_files;
 
@@ -484,13 +505,14 @@ pub struct PathBatch {
     pending: Vec<(u64, WaitingRequest)>,
     /// The urgency of each code-2 re-path the last pass left out, which the
     /// Foot's registrations this frame keep.
-    left_out_code2: BTreeMap<u64, u8>,
+    #[serde(rename = "left_out_code2")]
+    dispatch: path_schedule::Dispatch,
     /// The recursions the last pass left out, by Foot, which the Foot's
     /// no-queue registrations this frame repeat.
     #[serde(default)]
     left_out_recursions: BTreeMap<u64, WaitingRequest>,
     /// The lowest Foot id the next capped pass answers first; see
-    /// [`take_turn`].
+    /// [`path_schedule::Dispatch::take`].
     next_turn: u64,
     /// The lowest Foot id each re-path turn, urgency 2's then urgency 1's,
     /// takes first at the next pass: the first re-path a pass left out.
@@ -499,13 +521,17 @@ pub struct PathBatch {
     /// request made between passes waits whether or not the game was saved
     /// in between.
     #[serde(skip)]
-    ready: BTreeMap<u64, ReadySlot>,
+    ready: LookupMap<u64, ReadySlot>,
     /// The kept cell and blocker entry facts of the last pass, or of the
     /// last search a Foot ran at its own turn, and the code-2 chains of the
     /// last pass, each emptied before the next
     /// ([`Simulation::empty_entry_facts`]).
     #[serde(skip)]
     entry_facts: EntryFacts,
+    /// Reconstructible movement decisions. Registrations and their
+    /// urgency live in the regular queue, including after reload.
+    #[serde(skip)]
+    waits: super::parallel_pass::queued::TrafficWaits,
     /// Answers Find_Path used, by [`WaitingRequest`].
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
@@ -532,9 +558,9 @@ impl std::hash::Hash for PathBatch {
             id.hash(hasher);
             request.hash_bytes().hash(hasher);
         }
-        if !self.left_out_code2.is_empty() {
-            (self.left_out_code2.len() as u64).hash(hasher);
-            for (&id, &urgency) in &self.left_out_code2 {
+        if self.dispatch.len() != 0 {
+            (self.dispatch.len() as u64).hash(hasher);
+            for (id, urgency) in self.dispatch.iter() {
                 id.hash(hasher);
                 urgency.hash(hasher);
             }
@@ -565,24 +591,6 @@ impl std::hash::Hash for PathBatch {
             self.arrivals.hash(hasher);
         }
     }
-}
-
-/// One turn of a pass over `pending`, one registration per Foot in
-/// ascending id: from `next` on, wrapping round to the lowest ids, the first
-/// `limit` it takes, in that order, and the rest it leaves out; `next` then
-/// moves to the first one left out, if any.
-fn take_turn(
-    mut pending: Vec<(u64, WaitingRequest)>,
-    next: &mut u64,
-    limit: usize,
-) -> (Vec<(u64, WaitingRequest)>, Vec<(u64, WaitingRequest)>) {
-    let split = pending.partition_point(|&(id, _)| id < *next);
-    pending.rotate_left(split);
-    let left_out = pending.split_off(limit.min(pending.len()));
-    if let Some(&(id, _)) = left_out.first() {
-        *next = id;
-    }
-    (pending, left_out)
 }
 
 /// The Find_Path request a waiting Foot repeats at its next frame's turn.
@@ -656,6 +664,24 @@ fn code2_urgency(&(id, request): &(u64, WaitingRequest)) -> Option<(u64, u8)> {
         | WaitingRequest::RetryRecursion
         | WaitingRequest::StraightReentry { .. } => None,
     }
+}
+
+/// Keep independent searches in flight while an expensive detour works
+/// toward its expansion budget. Issuing all urgent detours first lets
+/// several workers start searches that the earliest detours will exclude.
+/// Each queue stays in service order. Returned indices address the original
+/// turn, which still determines eligibility, cuts and commit order.
+fn search_order(total: usize, repaths: [usize; 2]) -> Vec<usize> {
+    let mut urgent = 0..repaths[0];
+    let mut normal = repaths[0]..repaths[0] + repaths[1];
+    let mut fresh = normal.end..total;
+    let mut order = Vec::with_capacity(total);
+    while order.len() < total {
+        order.extend(urgent.by_ref().take(1));
+        order.extend(normal.by_ref().take(4));
+        order.extend(fresh.by_ref().take(5));
+    }
+    order
 }
 
 /// Whether a re-path falls past its turn's cut whatever it makes: the
@@ -941,13 +967,16 @@ pub(super) fn defer_path_search_in(
 /// plain ground move queued on an idle guard has the same entry rules
 /// as the move itself. Include that pending order when forming files
 /// without changing mission timing or admitting a step.
-pub(super) fn corridor_move(actor: &GameEntity) -> bool {
-    actor.mission.effective().known() == Some(MissionType::Move)
-        || (actor.mission.current().known() == Some(MissionType::Guard)
-            && actor.mission.queued().known() == Some(MissionType::Move)
+pub(super) fn corridor_move(entities: &EntityStore, actor: &GameEntity) -> bool {
+    let Some(mission) = entities.mission(actor.stable_id()) else {
+        return false;
+    };
+    mission.effective().known() == Some(MissionType::Move)
+        || (mission.current().known() == Some(MissionType::Guard)
+            && mission.queued().known() == Some(MissionType::Move)
             && actor.category() == EntityCategory::Unit
             && matches!(actor.navigation.nav_com(), Some(NavTargetRef::Cell { .. }))
-            && actor.attack_target.target().is_none()
+            && entities.attack_target_of(actor.stable_id()).is_none()
             && actor.navigation.nav_queue().is_empty()
             && actor
                 .locomotor
@@ -956,12 +985,21 @@ pub(super) fn corridor_move(actor: &GameEntity) -> bool {
 }
 
 impl PathBatch {
+    pub(super) fn traffic_waits(&self) -> &super::parallel_pass::queued::TrafficWaits {
+        &self.waits
+    }
+
+    pub(crate) fn traffic_waits_mut(&mut self) -> &mut super::parallel_pass::queued::TrafficWaits {
+        &mut self.waits
+    }
+
     /// A cell move is committed before the next live pass. Enrol a
     /// stationary driver in that pass instead of spending its first
     /// turn asking for a route. The ordinary budget, live search key,
     /// heading and cell checks still decide whether the route is used.
     pub(crate) fn prepare_move(
         &mut self,
+        entities: &EntityStore,
         actor: &GameEntity,
         terrain: Option<&ResolvedTerrainGrid>,
         frame: u32,
@@ -972,9 +1010,9 @@ impl PathBatch {
             return;
         };
         if loco.active_kind() != LocomotorKind::Drive
-            || actor.on_bridge()
+            || entities.on_bridge(actor.stable_id())
             || actor.unit_follower().is_some()
-            || !actor.is_live_on_map()
+            || !entities.is_live_on_map(actor.stable_id())
             || actor.active_tube().is_some()
             || actor.seldom.tether.partner().is_some()
             || !actor.navigation.nav_queue().is_empty()
@@ -1028,12 +1066,21 @@ impl PathBatch {
     /// pass left out keeps the urgency it had, and a no-queue request of a
     /// Foot whose recursion it left out registers as that recursion. Asking
     /// again with the answer gives the same answer.
+    pub(super) fn held_request(&self, id: u64) -> Option<WaitingRequest> {
+        let urgency = self.dispatch.urgency(id)?;
+        if self.ready.get(&id).is_some_and(|answer| !answer.claimed) {
+            return None;
+        }
+        Some(WaitingRequest::Code2Ladder { urgency })
+    }
+
     fn registered_request(&self, id: u64, request: WaitingRequest) -> WaitingRequest {
-        match (request, self.left_out_code2.get(&id)) {
-            (WaitingRequest::Code2Ladder { .. }, Some(&urgency)) => {
-                WaitingRequest::Code2Ladder { urgency }
-            }
-            (WaitingRequest::NoQueue, _) => self
+        match request {
+            WaitingRequest::Code2Ladder { .. } => self
+                .dispatch
+                .urgency(id)
+                .map_or(request, |urgency| WaitingRequest::Code2Ladder { urgency }),
+            WaitingRequest::NoQueue => self
                 .left_out_recursions
                 .get(&id)
                 .copied()
@@ -1249,204 +1296,328 @@ pub(super) fn claim_and_take_ready_batched_route(
     answer.found.ok()
 }
 
-impl Simulation {
-    /// The start of the live object pass: search for the Foots registered
-    /// last frame, at most [`SEARCHES_PER_PASS`] of them besides their code-2
-    /// re-paths, which take a turn per urgency within `bounds`, each at
-    /// least 1. The pass's are [`RepathBounds::PASS`]: each turn within its
-    /// [`REPATH_STEPS_PER_PASS`], an urgency-2 re-path in a turn of
-    /// [`URGENT_LIMIT_FROM`] or more stopping at [`URGENT_SEARCH_STEPS`].
-    /// The pass ([`Self::answer_batched_work`]) holds the PATHFINDING profile
-    /// area around this call alone.
-    ///
-    /// `beside` is other work of the pass, a count of indices and the answer
-    /// for one of them in the world the searches read: the pass answers it
-    /// as one body of work with its searches
-    /// ([`crate::sim::parallel::map_in_order_then_filter_map_indices`]), so
-    /// it does not wait for the slowest search. Returns its answers in index
-    /// order, or `None` when the pass had no search to run and asked none.
-    pub(crate) fn answer_path_searches_within<B: Send>(
-        &mut self,
-        rules: &RuleSet,
-        bounds: RepathBounds,
-        beside: (usize, impl Fn(&Simulation, usize) -> Option<B> + Sync),
-    ) -> Option<Vec<B>> {
-        let frame = self.session.binary_frame();
-        let Some(batch) = self.path_batch.as_mut() else {
-            return None;
+/// Frozen service order. Scheduling may overlap map preparation, while
+/// publication of results is always in this order on the simulation thread.
+pub(crate) struct PathTurn {
+    started: Instant,
+    selection: path_schedule::Turn,
+}
+
+#[derive(Default)]
+pub(crate) struct PathAnswers {
+    turns: Vec<Turn>,
+    expanded: u64,
+    repaths_made: [u64; 2],
+    largest_search: u64,
+}
+
+impl PathAnswers {
+    /// Capping a search restarts its mover's blockage timer. This is the
+    /// only result that writes an actor before the first AI visit.
+    pub(crate) fn restarting(&self, turn: &PathTurn) -> impl Iterator<Item = u64> {
+        turn.selection
+            .requests
+            .iter()
+            .zip(&self.turns)
+            .filter_map(|(&(id, _), result)| matches!(result, Turn::Capped).then_some(id))
+    }
+}
+
+/// Finish corridor changes before scheduling requests and rebuilding the
+/// read-only map in parallel. The two jobs have disjoint write sets.
+#[allow(clippy::too_many_arguments)]
+fn prepare_path_turn(
+    playfield_bounds: Option<PlayfieldBounds>,
+    frame: u32,
+    paths: &mut Option<PathBatch>,
+    entities: &mut EntityStore,
+    occupancy: &mut OccupancyGrid,
+    raw_cell_occupation: &mut RawCellOccupationGrid,
+    movement_pass_cache: &mut super::movement_tick::MovementPassCache,
+    approach_threat_memos: &mut super::ApproachThreatMemoCache,
+    map: &crate::sim::world::WorldMap,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    houses: &Houses,
+    teams: &dyn TeamRoster,
+    rules: &RuleSet,
+) -> Option<PathTurn> {
+    let batch = paths.as_mut()?;
+    let started = Instant::now();
+    batch.ready.clear();
+    batch.pace_orders(
+        entities,
+        interner,
+        houses,
+        map.path_grid.as_deref(),
+        frame,
+        rules,
+    );
+    if !batch.files.is_empty() {
+        let grid = map.path_grid.as_deref();
+        batch.files.retain(|&id, entry| {
+            if !rules.general.astar_corridor {
+                return false;
+            }
+            if entry.active(entities, id, grid, frame) {
+                return true;
+            }
+            if let Some(grid) = grid
+                && let Some(actor) = entities.get(id)
+                && let Some(keep) = entry.reroute_after(entities, actor, grid)
+                && let Some(actor) = entities.get_mut(id)
+            {
+                // The track already in motion and the order survive.
+                // End only the pending queue before the closed lane.
+                let queue = actor.navigation.path_replay_mut();
+                queue.terminate_at(usize::from(queue.cursor()) + keep);
+            }
+            false
+        });
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    batch.answered.clear();
+    let mut selection = None;
+    let has_requests = !batch.pending.is_empty();
+    let split = batch.pending.len() >= 1024;
+    let mut dispatch = || {
+        selection = Some(batch.dispatch.take(
+            &mut batch.pending,
+            &mut batch.next_repath,
+            &mut batch.next_turn,
+            &mut batch.left_out_recursions,
+            SEARCHES_PER_PASS,
+        ));
+    };
+    let terrain = map.resolved_terrain.as_ref();
+    let overlays = map.overlay_grid.as_ref();
+    let grid = map.path_grid.as_deref();
+    if let (true, Some(grid), Some(terrain), Some(overlays)) =
+        (has_requests, grid, terrain, overlays)
+    {
+        let mut sync_map = || {
+            movement_pass_cache.blocker_plane(
+                entities,
+                grid,
+                Some(terrain),
+                terrain_objects,
+                Some(overlays),
+                interner,
+                rules,
+            );
+            batch.entry_facts.sync_for_pass(
+                entities,
+                occupancy,
+                raw_cell_occupation,
+                terrain_objects,
+                terrain,
+                Some(overlays),
+                playfield_bounds,
+                frame,
+                rules,
+            );
+            batch.entry_facts.reset_chains(terrain.cells().len());
         };
-        let started = Instant::now();
-        batch.ready.clear();
-        batch.pace_orders(
-            &self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.map.path_grid.as_deref(),
+        if split {
+            crate::sim::parallel::alongside(dispatch, sync_map);
+        } else {
+            dispatch();
+            sync_map();
+        }
+    } else {
+        dispatch();
+    }
+    let selection = selection.expect("path scheduling ran");
+    if !has_requests {
+        batch
+            .stats
+            .finish(started.elapsed(), 0, 0, 0, 0, 0, [0; 2], 0);
+        return None;
+    }
+    let work = PathTurn { started, selection };
+    if grid.is_none() || terrain.is_none() || overlays.is_none() {
+        commit_path_turn(
+            batch,
+            entities,
+            interner,
+            grid,
             frame,
             rules,
+            work,
+            PathAnswers::default(),
         );
-        if !batch.files.is_empty() {
-            let grid = self.map.path_grid.as_deref();
-            batch.files.retain(|&id, entry| {
-                if !rules.general.astar_corridor {
-                    return false;
-                }
-                if entry.active(&self.substrate.entities, id, grid, frame) {
-                    return true;
-                }
-                if let Some(grid) = grid
-                    && let Some(actor) = self.substrate.entities.get(id)
-                    && let Some(keep) = entry.reroute_after(actor, grid)
-                    && let Some(actor) = self.substrate.entities.get_mut(id)
-                {
-                    // The track already in motion and the order survive.
-                    // End only the pending queue before the closed lane.
-                    let queue = actor.navigation.path_replay_mut();
-                    queue.terminate_at(usize::from(queue.cursor()) + keep);
-                }
-                false
-            });
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        batch.answered.clear();
-        // Last pass's left-outs went into this frame's registrations.
-        batch.left_out_code2.clear();
-        batch.left_out_recursions.clear();
-        let pending = &mut batch.pending;
-        if pending.is_empty() {
-            batch
-                .stats
-                .finish(started.elapsed(), 0, 0, 0, 0, 0, [0; 2], 0);
-            return None;
-        }
-        // Saves and hashes see registrations in arrival order. At the pass,
-        // sort stably by Foot id and keep each Foot's latest registration.
-        // Drain the buffer into the turns so the next frame can reuse it.
-        pending.sort_by_key(|&(id, _)| id);
-        pending.dedup_by(|later, earlier| {
-            if later.0 == earlier.0 {
-                earlier.1 = later.1;
-                true
-            } else {
-                false
-            }
-        });
-        let waiting = pending.len();
-        let mut repath_turns: [Vec<(u64, WaitingRequest)>; 2] = Default::default();
-        let mut others = Vec::new();
-        for entry in pending.drain(..) {
-            match entry.1.repath_turn() {
-                Some(turn) => repath_turns[turn].push(entry),
-                None => others.push(entry),
-            }
-        }
-        // The code-2 re-paths this pass leaves out keep their urgencies.
-        let mut turn = Vec::new();
-        let mut repaths = [0; 2];
-        for ((count, next), taken) in repaths
-            .iter_mut()
-            .zip(&mut batch.next_repath)
-            .zip(repath_turns)
-        {
-            let (taken, left_out) = take_turn(taken, next, SEARCHES_PER_PASS);
-            batch
-                .left_out_code2
-                .extend(left_out.iter().filter_map(code2_urgency));
-            *count = taken.len();
-            turn.extend(taken);
-        }
-        // The recursions it leaves out stay recursions.
-        let (others, left_out) = take_turn(others, &mut batch.next_turn, SEARCHES_PER_PASS);
-        batch.left_out_recursions = left_out
-            .into_iter()
-            .filter(|&(_, request)| request.is_recursion())
-            .collect();
-        turn.extend(others);
-        let searched = turn.len();
-        let (turns, expanded, repaths_made, largest_search, beside) =
-            match path_grid_snapshot(&self.map.path_grid) {
-                Some(grid)
-                    if self.map.overlay_grid.is_some() && self.map.resolved_terrain.is_some() =>
-                {
-                    self.search_batch(&turn, repaths, bounds, rules, &grid, beside)
-                }
-                _ => (Vec::new(), 0, [0; 2], 0, None),
+        return None;
+    }
+    let turn = &work.selection.requests;
+    // Pre-insert pass-scoped threat-weighted zone precheck memos for active
+    // threat `(owner, threat_gen, movement_zone, threat_coeff)` tuples
+    // present in this batch so parallel path searches share coarse corridor
+    // results (and subsequent `ApproachBatch` calls reuse the same warmed
+    // memos). Zero/below-threshold movers use `ZoneHierarchy::memo` directly.
+    if let Some(zones) = map.zone_grid.as_ref() {
+        let hierarchy_gen = zones.hierarchy_generation();
+        let mut memo_keys = Vec::new();
+        for &(id, _) in turn {
+            let Some(actor) = entities.get(id) else {
+                continue;
             };
-        let mut turns = turns.into_iter();
-        let batch = self.path_batch.as_mut().expect("batching is on");
-        let mut cut = [false; 2];
-        let mut capped = 0;
-        for (id, request) in turn {
-            match turns.next().unwrap_or(Turn::Searched(None)) {
-                Turn::Searched(answer) => {
-                    if request == WaitingRequest::NoQueue
-                        && let Some(route) = &answer
-                        && let Some(files) = route.files
-                        && route.found.as_ref().is_ok_and(|steps| !steps.is_empty())
-                        && let Some(entry) = vehicle_files::Entry::new(
-                            files,
-                            &route.key,
-                            frame,
-                            &self.interner,
-                            rules,
-                        )
-                        && entry.active(
-                            &self.substrate.entities,
-                            id,
-                            self.map.path_grid.as_deref(),
-                            frame,
-                        )
-                    {
-                        batch.arrivals.entry(id).or_insert_with(|| entry.arrival());
-                        batch.files.entry(id).or_insert(entry);
-                    }
-                    let slot = ReadySlot {
-                        claimed: false,
-                        request,
-                        answer,
-                    };
-                    batch.ready.insert(id, slot);
+            let coeff = actor
+                .navigation
+                .path_threat_coefficient_for_team(teams.member_avoids_threats(id));
+            if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+                continue;
+            }
+            let owner = actor.owner();
+            let threat_gen = houses
+                .get(&owner)
+                .map_or(0, |h| h.spatial_threat_generation());
+            let mz = actor
+                .locomotor
+                .as_ref()
+                .map_or(MovementZone::Normal, |l| l.movement_zone());
+            let key = (owner, threat_gen, mz, coeff.bits());
+            if !memo_keys.contains(&key) {
+                memo_keys.push(key);
+            }
+        }
+        approach_threat_memos.prepare_keys(hierarchy_gen, memo_keys);
+    }
+    Some(work)
+}
+
+/// The only writer of search results and path budgets. A denied re-path
+/// keeps its pending urgency until it receives a later turn.
+#[allow(clippy::too_many_arguments)]
+fn commit_path_turn(
+    batch: &mut PathBatch,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    grid: Option<&PathGrid>,
+    frame: u32,
+    rules: &RuleSet,
+    work: PathTurn,
+    answers: PathAnswers,
+) {
+    let PathTurn { started, selection } = work;
+    let path_schedule::Turn {
+        requests: turn,
+        waiting,
+        ..
+    } = selection;
+    let PathAnswers {
+        turns,
+        expanded,
+        repaths_made,
+        largest_search,
+    } = answers;
+    let searched = turn.len();
+    let mut turns = turns.into_iter();
+    let mut cut = [false; 2];
+    let mut capped = 0;
+    for (id, request) in turn {
+        let result = turns.next().unwrap_or(Turn::Searched(None));
+        if !matches!(result, Turn::OverBudget)
+            && let Some(lane) = request.repath_turn()
+        {
+            batch.dispatch.release(id, lane);
+        }
+        match result {
+            Turn::Searched(answer) => {
+                if request == WaitingRequest::NoQueue
+                    && let Some(route) = &answer
+                    && let Some(files) = route.files
+                    && route.found.as_ref().is_ok_and(|steps| !steps.is_empty())
+                    && let Some(entry) =
+                        vehicle_files::Entry::new(files, &route.key, frame, interner, rules)
+                    && entry.active(entities, id, grid, frame)
+                {
+                    batch.arrivals.entry(id).or_insert_with(|| entry.arrival());
+                    batch.files.entry(id).or_insert(entry);
                 }
-                // No slot: the Foot's requests register again, and its
-                // blockage timer starts again, so for BlockagePathDelay
-                // frames its ladder asks urgency 1; see the module docs.
-                Turn::Capped => {
-                    capped += 1;
-                    if let Some(foot) = self.substrate.entities.get_mut(id) {
-                        foot.navigation
-                            .path_runtime_mut()
-                            .start_blocked(frame, rules.general.blockage_path_delay_ticks);
-                    }
+                let slot = ReadySlot {
+                    claimed: false,
+                    request,
+                    answer,
+                };
+                batch.ready.insert(id, slot);
+            }
+            // No slot: the Foot's requests register again, and its
+            // blockage timer starts again, so for BlockagePathDelay
+            // frames its ladder asks urgency 1; see the module docs.
+            Turn::Capped => {
+                capped += 1;
+                if let Some(foot) = entities.get_mut(id) {
+                    foot.navigation
+                        .path_runtime_mut()
+                        .start_blocked(frame, rules.general.blockage_path_delay_ticks);
                 }
-                // No slot: the Foot's requests this frame register again,
-                // still at the re-path's urgency, and the first the budget
-                // cuts starts its turn at the next pass.
-                Turn::OverBudget => {
-                    batch.left_out_code2.extend(code2_urgency(&(id, request)));
-                    if let Some(index) = request.repath_turn()
-                        && !std::mem::replace(&mut cut[index], true)
-                    {
-                        batch.next_repath[index] = id;
-                    }
+            }
+            // No slot: the Foot's requests this frame register again,
+            // still at the re-path's urgency, and the first the budget
+            // cuts starts its turn at the next pass.
+            Turn::OverBudget => {
+                if let Some(index) = request.repath_turn()
+                    && !std::mem::replace(&mut cut[index], true)
+                {
+                    batch.next_repath[index] = id;
                 }
             }
         }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            batch.answered = batch.ready.keys().copied().collect();
-        }
-        let answered = batch.ready.len();
-        batch.stats.finish(
-            started.elapsed(),
-            waiting,
-            searched,
-            answered,
-            capped,
-            expanded,
-            repaths_made,
-            largest_search,
-        );
-        beside
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        batch.answered = batch.ready.keys().copied().collect();
+        batch.answered.sort_unstable();
+    }
+    let answered = batch.ready.len();
+    batch.stats.finish(
+        started.elapsed(),
+        waiting,
+        searched,
+        answered,
+        capped,
+        expanded,
+        repaths_made,
+        largest_search,
+    );
+}
+
+impl Simulation {
+    pub(crate) fn prepare_path_turn(&mut self, rules: &RuleSet) -> Option<PathTurn> {
+        prepare_path_turn(
+            self.playfield_bounds(),
+            self.session.binary_frame(),
+            &mut self.path_batch,
+            &mut self.substrate.entities,
+            &mut self.substrate.occupancy,
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.movement_pass_cache,
+            &mut self.approach_threat_memos,
+            &self.map,
+            &self.interner,
+            &self.terrain_objects,
+            &self.houses,
+            &*self.team_script_vm,
+            rules,
+        )
+    }
+
+    pub(crate) fn commit_path_turn(
+        &mut self,
+        rules: &RuleSet,
+        work: PathTurn,
+        answers: PathAnswers,
+    ) {
+        commit_path_turn(
+            self.path_batch.as_mut().expect("batching is on"),
+            &mut self.substrate.entities,
+            &self.interner,
+            self.map.path_grid.as_deref(),
+            self.session.binary_frame(),
+            rules,
+            work,
+            answers,
+        )
     }
 
     /// What the latest path batch pass did: its own counts and durations.
@@ -1464,7 +1635,40 @@ pub fn path_batch_stats(
     Some(path_batch?.stats.stats())
 }
 
+/// A read-only view of movement decisions for the replay inspector.
+/// No events are stored or collected during a normal match.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MovementWait {
+    Merge,
+    EmptyPath,
+    Traffic { urgency: u8 },
+    RefusedStep,
+    Reentry,
+}
+
 impl Simulation {
+    /// The last request of each waiting unit wins at the next search pass.
+    /// Report a scheduled merge hold only while the original order is live.
+    pub fn movement_waits(&self) -> impl Iterator<Item = (u64, MovementWait)> + '_ {
+        self.path_batch.iter().flat_map(|batch| {
+            let merging = batch.files.keys().copied().filter_map(|id| {
+                let actor = self.substrate.entities.get(id)?;
+                batch
+                    .file_waiting(&self.substrate.entities, actor, self.session.binary_frame())
+                    .then_some((id, MovementWait::Merge))
+            });
+            merging.chain(batch.pending.iter().map(|&(id, request)| {
+                let reason = match request {
+                    WaitingRequest::NoQueue => MovementWait::EmptyPath,
+                    WaitingRequest::Code2Ladder { urgency } => MovementWait::Traffic { urgency },
+                    WaitingRequest::RetryRecursion => MovementWait::RefusedStep,
+                    WaitingRequest::StraightReentry { .. } => MovementWait::Reentry,
+                };
+                (id, reason)
+            }))
+        })
+    }
+
     /// Actor ids whose requests are waiting for the next live object pass.
     /// A Foot can register more than once in a pass; callers needing a set
     /// deduplicate this read-only projection of the existing pending queue.
@@ -1540,250 +1744,292 @@ pub(crate) fn finish_batched_path_searches(
     }
 }
 
+/// The immutable projection shared by every search in one pass. Each
+/// job reads this projection and its own request. It cannot reach the
+/// answer table, the request queue, or any of the random streams.
+pub(crate) struct SearchInputs<'a> {
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &'a OccupancyGrid,
+    raw_occupation: &'a RawCellOccupationGrid,
+    entities: &'a EntityStore,
+    slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
+    interner: &'a StringInterner,
+    terrain_objects: &'a TerrainObjectStore,
+    session: &'a ScenarioSession,
+    debug_tools: &'a DebugTools,
+    fog: &'a FogState,
+    alliances: &'a HouseAlliances,
+    teams: &'a dyn TeamRoster,
+    houses: &'a Houses,
+    zone_grid: Option<&'a ZoneGrid>,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
+    ares_firestorm: &'a FirestormHouses,
+    rules: &'a RuleSet,
+    grid: &'a PathGrid,
+    counts: &'a BlockerNeighborCounts,
+    facts: Option<&'a EntryFacts>,
+    threat_memos: &'a super::ApproachThreatMemoCache,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_inputs<'a>(
+    objects: &'a crate::sim::world::ObjectSubstrate,
+    map: &'a crate::sim::world::WorldMap,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    interner: &'a StringInterner,
+    terrain_objects: &'a TerrainObjectStore,
+    session: &'a ScenarioSession,
+    debug_tools: &'a DebugTools,
+    fog: &'a FogState,
+    alliances: &'a HouseAlliances,
+    teams: &'a dyn TeamRoster,
+    houses: &'a Houses,
+    ares_firestorm: &'a FirestormHouses,
+    rules: &'a RuleSet,
+    cache: &'a crate::sim::movement::movement_tick::MovementPassCache,
+    facts: Option<&'a EntryFacts>,
+    threat_memos: &'a super::ApproachThreatMemoCache,
+) -> SearchInputs<'a> {
+    SearchInputs {
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy: &objects.occupancy,
+        raw_occupation: &objects.raw_cell_occupation,
+        entities: &objects.entities,
+        slave_managers: &objects.slave_managers,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        zone_grid: map.zone_grid.as_ref(),
+        terrain: map.resolved_terrain.as_ref(),
+        overlays: map.overlay_grid.as_ref(),
+        ares_firestorm,
+        rules,
+        grid: map.path_grid.as_deref().expect("prepared path grid"),
+        counts: cache.current_blocker_plane(),
+        facts,
+        threat_memos,
+    }
+}
+
 impl Simulation {
-    /// The searches for `turn`, which starts with its re-path turns in
-    /// order, `repaths` registrations each, within `bounds`. Returns its
-    /// turns, the cells every search expanded, each re-path turn's share of
-    /// them, the most one search expanded, and `beside`'s answers
-    /// ([`Self::answer_path_searches_within`]).
-    fn search_batch<B: Send>(
-        &mut self,
-        turn: &[(u64, WaitingRequest)],
-        repaths: [usize; 2],
-        bounds: RepathBounds,
-        rules: &RuleSet,
-        grid: &PathGrid,
-        (beside_len, beside): (usize, impl Fn(&Simulation, usize) -> Option<B> + Sync),
-    ) -> (Vec<Turn>, u64, [u64; 2], u64, Option<Vec<B>>) {
-        // One blocker plane for every search. With an overlay grid movers
-        // reach it through their Foot+55C counters, which Mark0 leaves alone,
-        // so it is the plane each Find_Path would read after its Mark0.
-        self.movement_pass_cache.blocker_plane(
-            &mut self.substrate.entities,
-            grid,
-            self.map.resolved_terrain.as_ref(),
-            &self.terrain_objects,
-            self.map.overlay_grid.as_ref(),
+    pub(crate) fn search_inputs<'a>(
+        &'a self,
+        rules: &'a RuleSet,
+        facts: Option<&'a EntryFacts>,
+    ) -> SearchInputs<'a> {
+        search_inputs(
+            &self.substrate,
+            &self.map,
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
             &self.interner,
-            rules,
-        );
-        // Every search reads the same world, so unchanged cell/blocker entry
-        // facts persist incrementally across batches and ticks; code-2 chains
-        // reset per batch.
-        let playfield_bounds = self.playfield_bounds();
-        sync_entry_facts(
-            &mut self.substrate.entities,
-            &mut self.substrate.occupancy,
-            &mut self.substrate.raw_cell_occupation,
             &self.terrain_objects,
-            &mut self.path_batch,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            playfield_bounds,
-            self.session.binary_frame(),
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &*self.team_script_vm,
+            &self.houses,
+            &self.ares_firestorm,
             rules,
-            true,
-        );
-        // Pre-insert pass-scoped threat-weighted zone precheck memos for active
-        // threat `(owner, threat_gen, movement_zone, threat_coeff)` tuples
-        // present in this batch so parallel path searches share coarse corridor
-        // results (and subsequent `ApproachBatch` calls reuse the same warmed
-        // memos). Zero/below-threshold movers use `ZoneHierarchy::memo` directly.
-        if let Some(zones) = self.map.zone_grid.as_ref() {
-            let hierarchy_gen = zones.hierarchy_generation();
-            let mut memo_keys = Vec::new();
-            for &(id, _) in turn {
-                let Some(actor) = self.substrate.entities.get(id) else {
-                    continue;
-                };
-                let coeff = actor
-                    .navigation
-                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id));
-                if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
-                    continue;
-                }
-                let owner = actor.owner();
-                let threat_gen = self
-                    .houses
-                    .get(&owner)
-                    .map_or(0, |h| h.spatial_threat_generation());
-                let mz = actor
-                    .locomotor
-                    .as_ref()
-                    .map_or(MovementZone::Normal, |l| l.movement_zone());
-                let key = (owner, threat_gen, mz, coeff.bits());
-                if !memo_keys.contains(&key) {
-                    memo_keys.push(key);
-                }
-            }
-            self.approach_threat_memos
-                .prepare_keys(hierarchy_gen, memo_keys);
-        }
-        let sim = &*self;
-        let counts = sim.movement_pass_cache.current_blocker_plane();
-        let facts = entry_facts(&sim.path_batch).expect("batching is on");
-        let threat_memos = &sim.approach_threat_memos;
-        let dummy = sim
-            .map
-            .resolved_terrain
-            .as_ref()
-            .expect("checked by the caller")
-            .shared_cell_dummy();
-        // The searches hold `&Simulation`, and its Scenario, Main and MapGen
-        // streams are plain fields drawn through `&mut`, so a search cannot
-        // draw; tests check it anyway, as a guard against a draw added
-        // through some other owner.
-        #[cfg(any(test, feature = "test-support"))]
-        let rng = crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        // Urgency-2 re-paths route around every moving friendly and cost the
-        // most by far (match bench: a median of ~720 expansions against ~70
-        // for the rest), so they start first, then the urgency-1 ones, each
-        // turn in its order, and none runs alone at the end. An answer
-        // depends on its request alone, so the order changes none. `made`
-        // holds each re-path's expansions so far, which it publishes as it
-        // searches: one whose predecessors in its turn reach the budget falls
-        // past the cut below whatever it makes, so it does not start, or
-        // stops. One that reaches its turn's limit stops there, at an ask its
-        // own expansions decide. No search runs other pool work on its
-        // thread, which would count there.
-        let budgeted = repaths[0] + repaths[1];
-        let limits = bounds.limits(repaths);
-        let made: Vec<AtomicU64> = (0..budgeted).map(|_| AtomicU64::new(0)).collect();
-        let search_one = |index: usize, &(id, request): &(u64, WaitingRequest)| {
-            // The re-paths before this one in its turn.
-            let start = if index < repaths[0] { 0 } else { repaths[0] };
-            debug_assert_eq!(
-                request.repath_turn(),
-                (index < budgeted).then_some(usize::from(index >= repaths[0])),
-            );
-            let base = search_steps();
-            // Set when the search's Find_Path redirects: see batched_search.
-            let mut redirected_at = None;
-            let mut search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
-                dummy.detached(|| {
-                    batched_search(
-                        sim.playfield_bounds(),
-                        sim.playfield_size_height(),
-                        sim.object_placement_scope_depth(),
-                        &sim.substrate.occupancy,
-                        &sim.substrate.raw_cell_occupation,
-                        &sim.substrate.entities, &sim.substrate.slave_managers,
-                        &sim.interner,
-                        &sim.terrain_objects,
-                        &sim.session,
-                        &sim.debug_tools,
-                        &sim.fog,
-                        &sim.house_alliances,
-                        &*sim.team_script_vm,
-                        &sim.houses,
-                        sim.map.zone_grid.as_ref(),
-                        sim.map.path_grid.as_deref(),
-                        sim.map.resolved_terrain.as_ref(),
-                        sim.map.overlay_grid.as_ref(),
-                        &sim.ares_firestorm,
-                        id,
-                        request,
-                        rules,
-                        grid,
-                        counts,
-                        Some(facts),
-                        group_pace::departing(sim.path_batch.as_ref(), id),
-                        threat_memos,
-                        keep_searching,
-                        &mut redirected_at,
-                    )
-                })
-            };
-            if index >= budgeted {
-                let answer = search(None);
-                let steps = search_steps() - base;
-                return Some((answer, steps, SearchEnd::Done, steps));
-            }
-            let repath = usize::from(index >= repaths[0]);
-            let (limit, budget) = (limits[repath], bounds.pass[repath]);
-            if past_cut(&made[start..index], budget) {
-                return None;
-            }
-            let end = Cell::new(SearchEnd::Done);
-            let answer = search(Some(&|expanded| {
-                let made_so_far = search_steps() - base + u64::from(expanded);
-                made[index].store(made_so_far, Ordering::Relaxed);
-                if past_cut(&made[start..index], budget) {
-                    end.set(SearchEnd::PastCut);
-                } else if made_so_far >= limit {
-                    end.set(SearchEnd::AtLimit);
-                }
-                end.get() == SearchEnd::Done
-            }));
-            let steps = search_steps() - base;
-            // A redirected re-path's own search counts toward no budget.
-            let counted = redirected_at.map_or(steps, |at| at - base);
-            made[index].store(counted, Ordering::Relaxed);
-            Some((answer, counted, end.get(), steps))
-        };
-        // Every thread starts on the searches, in their order, and goes on
-        // to `beside`'s indices once none is left.
-        let (mut searched, beside) = crate::sim::parallel::map_in_order_then_filter_map_indices(
-            turn,
-            search_one,
-            beside_len,
-            |index| beside(sim, index),
-        );
-        #[cfg(any(test, feature = "test-support"))]
+            &self.movement_pass_cache,
+            facts,
+            &self.approach_threat_memos,
+        )
+    }
+
+    #[cfg(all(test, tests_sim_movement))]
+    fn run_path_turn<B: Send>(
+        &self,
+        work: &PathTurn,
+        rules: &RuleSet,
+        bounds: RepathBounds,
+        beside: (usize, impl Fn(usize) -> Option<B> + Sync),
+    ) -> (PathAnswers, Vec<B>) {
+        let rng =
+            crate::sim::world::rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng);
+        let answers = self
+            .search_inputs(rules, entry_facts(&self.path_batch))
+            .run_path_turn(self.path_batch.as_ref(), work, bounds, beside);
         assert_eq!(
             rng,
-            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-            "batched searches draw no RNG"
+            crate::sim::world::rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng)
         );
-        // Expansions the pass actually made, counted before the cut drops the
-        // answers past the budget: that work was still done.
-        let expanded: u64 = searched.iter().flatten().map(|entry| entry.3).sum();
-        let largest = searched.iter().flatten().map(|entry| entry.3).max();
-        // Each turn's cut, which depends on its re-paths' expansions alone: in
-        // turn order a re-path is answered while the ones before it stay
-        // under the budget.
-        let mut repaths_made = [0; 2];
-        let mut start = 0;
-        for ((turn_made, count), budget) in repaths_made.iter_mut().zip(repaths).zip(bounds.pass) {
-            let end = start + count;
-            *turn_made = made[start..end]
-                .iter()
-                .map(|made| made.load(Ordering::Relaxed))
-                .sum();
-            let mut steps = 0;
-            for searched in &mut searched[start..end] {
-                if steps < budget {
-                    let &(_, made, how, _) = searched
-                        .as_ref()
-                        .expect("a re-path before the cut was searched");
-                    assert_ne!(
-                        how,
-                        SearchEnd::PastCut,
-                        "a re-path before the cut searched to its end or its limit"
-                    );
-                    steps += made;
-                } else {
-                    *searched = None;
-                }
-            }
-            start = end;
+        answers
+    }
+}
+
+impl SearchInputs<'_> {
+    /// Give the path executor only a read-only search and an independent
+    /// stream of scan jobs. Neither the executor nor its workers can apply
+    /// results or advance the world's random streams.
+    pub(crate) fn run_path_turn<B: Send>(
+        &self,
+        batch: Option<&PathBatch>,
+        work: &PathTurn,
+        bounds: RepathBounds,
+        beside: (usize, impl Fn(usize) -> Option<B> + Sync),
+    ) -> (PathAnswers, Vec<B>) {
+        let reads = self;
+        let dummy = reads
+            .terrain
+            .expect("prepared path terrain")
+            .shared_cell_dummy();
+        execute_searches(
+            &work.selection.requests,
+            work.selection.repaths,
+            bounds,
+            |id, request, keep_searching, redirected_at| {
+                let group = GroupRoute::for_unit(batch, id);
+                dummy.detached(|| {
+                    batched_search(reads, id, request, group, keep_searching, redirected_at)
+                })
+            },
+            beside,
+        )
+    }
+}
+
+/// Keep long detours and independent scans in flight together. Each
+/// worker returns its own result. Only the ordered prefix sets the cut.
+fn execute_searches<B: Send>(
+    turn: &[(u64, WaitingRequest)],
+    repaths: [usize; 2],
+    bounds: RepathBounds,
+    search_path: impl Fn(
+        u64,
+        WaitingRequest,
+        Option<&dyn Fn(u32) -> bool>,
+        &mut Option<u64>,
+    ) -> Option<BatchedSearch>
+    + Sync,
+    (beside_len, beside): (usize, impl Fn(usize) -> Option<B> + Sync),
+) -> (PathAnswers, Vec<B>) {
+    // A search depends only on its own request and the snapshot. `made`
+    // holds each re-path's expansions so far, which it publishes as it
+    // searches: one whose predecessors in its turn reach the budget falls
+    // past the cut below whatever it makes, so it does not start, or
+    // stops. One that reaches its turn's limit stops there, at an ask its
+    // own expansions decide. No search runs other pool work on its
+    // thread, which would count there.
+    let budgeted = repaths[0] + repaths[1];
+    let limits = bounds.limits(repaths);
+    let made: Vec<AtomicU64> = (0..budgeted).map(|_| AtomicU64::new(0)).collect();
+    let search_one = |index: usize, &(id, request): &(u64, WaitingRequest)| {
+        // The re-paths before this one in its turn.
+        let start = if index < repaths[0] { 0 } else { repaths[0] };
+        debug_assert_eq!(
+            request.repath_turn(),
+            (index < budgeted).then_some(usize::from(index >= repaths[0])),
+        );
+        let base = search_steps();
+        // Set when the search's Find_Path redirects: see batched_search.
+        let mut redirected_at = None;
+        let mut search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
+            search_path(id, request, keep_searching, &mut redirected_at)
+        };
+        if index >= budgeted {
+            let answer = search(None);
+            let steps = search_steps() - base;
+            return Some((answer, steps, SearchEnd::Done, steps));
         }
-        let turns = searched
-            .into_iter()
-            .map(|searched| match searched {
-                None => Turn::OverBudget,
-                Some((_, _, SearchEnd::AtLimit, _)) => Turn::Capped,
-                Some((answer, ..)) => Turn::Searched(answer),
-            })
-            .collect();
-        (
+        let repath = usize::from(index >= repaths[0]);
+        let (limit, budget) = (limits[repath], bounds.pass[repath]);
+        if past_cut(&made[start..index], budget) {
+            return None;
+        }
+        let end = Cell::new(SearchEnd::Done);
+        let answer = search(Some(&|expanded| {
+            let made_so_far = search_steps() - base + u64::from(expanded);
+            made[index].store(made_so_far, Ordering::Relaxed);
+            if past_cut(&made[start..index], budget) {
+                end.set(SearchEnd::PastCut);
+            } else if made_so_far >= limit {
+                end.set(SearchEnd::AtLimit);
+            }
+            end.get() == SearchEnd::Done
+        }));
+        let steps = search_steps() - base;
+        // A redirected re-path's own search counts toward no budget.
+        let counted = redirected_at.map_or(steps, |at| at - base);
+        made[index].store(counted, Ordering::Relaxed);
+        Some((answer, counted, end.get(), steps))
+    };
+    let order = search_order(turn.len(), repaths);
+    let (mut searched, beside) = crate::sim::parallel::map_in_order_then_filter_map_indices(
+        &order,
+        |_, &index| search_one(index, &turn[index]),
+        beside_len,
+        beside,
+    );
+    let mut result_index = vec![0; turn.len()];
+    for (result, &index) in order.iter().enumerate() {
+        result_index[index] = result;
+    }
+    // Expansions the pass actually made, counted before the cut drops the
+    // answers past the budget: that work was still done.
+    let expanded: u64 = searched.iter().flatten().map(|entry| entry.3).sum();
+    let largest = searched.iter().flatten().map(|entry| entry.3).max();
+    // Each turn's cut, which depends on its re-paths' expansions alone: in
+    // turn order a re-path is answered while the ones before it stay
+    // under the budget.
+    let mut repaths_made = [0; 2];
+    let mut start = 0;
+    for ((turn_made, count), budget) in repaths_made.iter_mut().zip(repaths).zip(bounds.pass) {
+        let end = start + count;
+        *turn_made = made[start..end]
+            .iter()
+            .map(|made| made.load(Ordering::Relaxed))
+            .sum();
+        let mut steps = 0;
+        for &index in &result_index[start..end] {
+            let searched = &mut searched[index];
+            if steps < budget {
+                let &(_, made, how, _) = searched
+                    .as_ref()
+                    .expect("a re-path before the cut was searched");
+                assert_ne!(
+                    how,
+                    SearchEnd::PastCut,
+                    "a re-path before the cut searched to its end or its limit"
+                );
+                steps += made;
+            } else {
+                *searched = None;
+            }
+        }
+        start = end;
+    }
+    let turns = result_index
+        .into_iter()
+        .map(|index| match searched[index].take() {
+            None => Turn::OverBudget,
+            Some((_, _, SearchEnd::AtLimit, _)) => Turn::Capped,
+            Some((answer, ..)) => Turn::Searched(answer),
+        })
+        .collect();
+    (
+        PathAnswers {
             turns,
             expanded,
             repaths_made,
-            largest.unwrap_or(0),
-            Some(beside),
-        )
-    }
+            largest_search: largest.unwrap_or(0),
+        },
+        beside,
+    )
 }
 
 /// `id`'s search as its `request`'s Find_Path would run it now, without
@@ -1795,37 +2041,40 @@ impl Simulation {
 /// [`search_steps`] as it starts, so its pass counts toward a re-path
 /// budget only the expansions before it.
 fn batched_search(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    object_placement_scope_depth: u32,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    zone_grid: Option<&ZoneGrid>,
-    path_grid: Option<&PathGrid>,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    ares_firestorm: &FirestormHouses,
+    reads: &SearchInputs<'_>,
     id: u64,
     request: WaitingRequest,
-    rules: &RuleSet,
-    grid: &PathGrid,
-    counts: &BlockerNeighborCounts,
-    facts: Option<&EntryFacts>,
-    coordinated_departure: bool,
-    threat_memos: &super::ApproachThreatMemoCache,
+    group: GroupRoute,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
     redirected_at: &mut Option<u64>,
 ) -> Option<BatchedSearch> {
+    let &SearchInputs {
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        slave_managers,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        zone_grid,
+        terrain,
+        overlays,
+        ares_firestorm,
+        rules,
+        grid,
+        counts,
+        facts,
+        threat_memos,
+    } = reads;
+    let path_grid = Some(grid);
     let request = match request {
         WaitingRequest::Code2Ladder { urgency } => {
             code2_ladder_request(playfield_bounds, entities, id, urgency)?
@@ -1881,12 +2130,17 @@ fn batched_search(
         rules,
     )
     .ok()?;
+    // Resolve the actor's storage slot once and reuse it for both the
+    // redirect-reads check and the threat-memo owner lookup below.
+    let (actor_slot, actor) = entities.get_in_hot_slot(id)?;
     // A redirect's search heads for the redirect's cell, with the NavCom the
     // redirect installs; see the module docs for the ones left to the Foot.
     let goal = match redirect {
         None => request.destination,
         Some((0, 0)) => return None,
-        Some(_) if search_reads(entities.get(id)?, interner, rules)?.nav_com => return None,
+        Some(_) if search_reads(actor, entities.mission_at(actor_slot), interner, rules)?.nav_com => {
+            return None;
+        }
         Some(near) => {
             *redirected_at = Some(search_steps());
             DriveCoord::from(cell_center(near.into(), 0))
@@ -1898,7 +2152,6 @@ fn batched_search(
         if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
             return None;
         }
-        let actor = entities.get(id)?;
         let owner = actor.owner();
         let threat_gen = houses
             .get(&owner)
@@ -1930,7 +2183,7 @@ fn batched_search(
         grid,
         counts,
         MoverLift::Emulated,
-        coordinated_departure,
+        group,
         facts,
         threat_memo,
         keep_searching,
@@ -2007,32 +2260,38 @@ fn foot_search_key(
     rules: &RuleSet,
 ) -> Option<FootSearchKey> {
     let id = request.entity_id;
-    let actor = entities.get(id)?;
+    let (actor, hot) = entities.get_with_hot(id)?;
+    let status = hot.status();
     let category = actor.category();
     let infantry = category == EntityCategory::Infantry;
     // Can_Enter_Cell reads the receiver's own class's type; the train and
     // passive tests read the one the type name finds.
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
     let is_train = interner.object_type(actor.type_ref(), rules)?.is_train;
-    let mission = if rules.general.astar_corridor && !is_train && corridor_move(actor) {
+    let mission = if rules.general.astar_corridor && !is_train && corridor_move(entities, actor) {
         MissionId::from_known(MissionType::Move)
     } else {
-        actor.mission.effective()
+        hot.mission().effective()
     };
-    let reads = search_reads(actor, interner, rules)?;
+    let reads = search_reads(actor, hot.mission(), interner, rules)?;
     let (start, goal) = super::movement_tick::core_search_cells(actor, goal, terrain);
     Some(FootSearchKey {
         start,
         goal,
         urgency: request.urgency,
-        on_bridge: actor.on_bridge(),
+        on_bridge: status.on_bridge(),
         cell: (actor.position.rx(), actor.position.ry()),
         location: (!infantry || is_train).then(|| {
             let location = super::ground_pose::position_world_coord(&actor.position);
             (location.x, location.y, location.z)
         }),
-        direction: (!infantry || is_train || request.urgency != 0)
-            .then(|| dir_from_facing16(actor.body_facing.current(session.binary_frame()))),
+        direction: (!infantry || is_train || request.urgency != 0).then(|| {
+            dir_from_facing16(
+                entities
+                    .body_facing_current(id, session.binary_frame())
+                    .unwrap_or(0),
+            )
+        }),
         category,
         type_ref: actor.type_ref(),
         movement_zone: request.snapshot().movement_zone,
@@ -2049,7 +2308,7 @@ fn foot_search_key(
         threat_coefficient: foot_path_threat_coefficient(entities, teams, id).bits(),
         owner: actor.owner(),
         veterancy: actor.veterancy.rank(),
-        in_playfield: actor.in_playfield(),
+        in_playfield: status.in_playfield(),
         outside_playfield: foot_allows_outside_playfield(
             playfield_bounds,
             entities,
@@ -2062,8 +2321,8 @@ fn foot_search_key(
         .ok()?,
         mission,
         nav_com: actor.navigation.nav_com().filter(|_| reads.nav_com),
-        attack_target: actor
-            .attack_target
+        attack_target: hot
+            .attack_target()
             .target()
             .and_then(TargetKind::object_id)
             .filter(|_| reads.target),
@@ -2080,7 +2339,7 @@ fn foot_search_key(
             combat_weapon::what_weapon_should_i_use(
                 rules,
                 entry,
-                &combat_weapon::attacker_facts(actor, entry),
+                &combat_weapon::attacker_facts(actor, hot.mission(), entry),
                 Some(&combat_weapon::TargetFacts::Terrain),
                 |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),
             )
@@ -2102,13 +2361,14 @@ struct SearchReads {
 /// `0x0051C2E1..0x0051C37D`) or NavCom (Unit `0x0073F5EF`).
 fn search_reads(
     actor: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
     interner: &StringInterner,
     rules: &RuleSet,
 ) -> Option<SearchReads> {
     let category = actor.category();
     if category != EntityCategory::Infantry {
         let nav_com = matches!(
-            actor.mission.effective().known(),
+            mission.effective().known(),
             Some(MissionType::Enter | MissionType::Eaten)
         );
         return Some(SearchReads {
@@ -2117,7 +2377,7 @@ fn search_reads(
         });
     }
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
-    let tests_targets = infantry_mission_tests_targets(actor, entry, rules.ares());
+    let tests_targets = infantry_mission_tests_targets(actor, mission, entry, rules.ares());
     Some(SearchReads {
         nav_com: tests_targets,
         target: tests_targets,

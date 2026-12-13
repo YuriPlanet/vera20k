@@ -162,10 +162,11 @@ GetFLH also asks the transport.
 
 ## Burst parity
 
-Under Phobos the alternate arm and an open-topped carrier port skip the stock
-burst-parity lateral mirror, so their lateral offset does not flip on
-alternate shots. Regular weapons keep the stock mirror. The full burst index
-is retained for `BurstPerTurret`; only the mirror reduces it to parity.
+With Phobos enabled, alternate ports keep their lateral offset throughout
+a burst. For a regular weapon, an odd burst index mirrors the weapon's
+lateral offset before adding the launch offset. Stock play adds the two
+first, then mirrors the sum. `BurstPerTurret` uses the full burst
+index to select the turret.
 
 ## Native sites
 

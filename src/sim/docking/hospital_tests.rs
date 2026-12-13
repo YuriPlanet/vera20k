@@ -40,8 +40,7 @@ impl SoundBoundary for Heard {
                     [self.patient],
                     "native7509E0 precedes hospital Cargo.RemoveFirst473430"
                 );
-                let patient = sim.entities().get(self.patient).unwrap();
-                assert!(patient.lifecycle.in_limbo());
+                assert!(sim.entities().in_limbo(self.patient));
                 assert_eq!(
                     sound_id.name_in(rules),
                     "HealCrate",
@@ -114,7 +113,7 @@ fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
         &mut FrameEffects::empty(),
     );
     assert_eq!(
-        sim.entities().get(patient).unwrap().health.current(),
+        sim.entities().health(patient).unwrap().current(),
         strength - 2
     );
     // House50B6F0 admits a campaign PlayerControl house even when it is
@@ -180,7 +179,7 @@ fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
         FrameEffects::for_sound(&mut heard).flush_sound(|| sim.client_world(), &rules);
         let building = sim.entities().get(hospital).unwrap();
         assert_eq!(
-            sim.entities().get(patient).unwrap().health.current(),
+            sim.entities().health(patient).unwrap().current(),
             health
         );
         assert_eq!(heard.heals.get(), cues);

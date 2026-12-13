@@ -185,7 +185,7 @@ pub(crate) fn aircraft_find_fire_location(
     rules: &RuleSet,
 ) -> Option<NavTargetRef> {
     let target = target?;
-    let entity = entities.get(id)?;
+    let (entity, status) = entities.get_with_status(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     if combat_weapon::aircraft_strafes(rules, object, entity.veterancy.rank()) {
         return Some(target);
@@ -207,7 +207,7 @@ pub(crate) fn aircraft_find_fire_location(
     let reference = destination
         .and_then(|d| fire_location_center(entities, voxel_anims, terrain_objects, terrain, d))
         .filter(|c| *c != (DriveCoord { x: 0, y: 0, z: 0 }))
-        .unwrap_or_else(|| ground_pose::object_get_coords(entity, terrain));
+        .unwrap_or_else(|| ground_pose::object_get_coords(entity, status.on_bridge(), terrain));
     let check_shroud = session.uses_local_player_shroud() && !entity.is_mission_only();
     let mut claims = None;
     let mut radius = range.wrapping_sub(256);
@@ -374,13 +374,13 @@ fn landing_cell_claims(
     let mut reserved: Vec<usize> = Vec::new();
     let mut reserved_dummy = false;
     let mut reserved_cells = Vec::new();
-    for other in entities.values() {
+    for (other, status) in entities.values_with_status() {
         if carried == Some(other.stable_id())
             || own == Some(other.stable_id())
             //419C13..419C22 reads InLimbo+81 and Marked+74, not Alive+90.
             // A fatal ship receiver unmarks its retained, living hull.
-            || !other.lifecycle.cell_marked()
-            || other.lifecycle.in_limbo()
+            || !status.cell_marked()
+            || status.in_limbo()
             || !matches!(
                 other.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
@@ -422,9 +422,8 @@ pub(super) fn aircraft_nav_claims(
 ) -> AircraftNavClaims {
     let mut cells = Vec::new();
     let mut objects = Vec::new();
-    for other in entities.values_of_category(EntityCategory::Aircraft) {
-        if other.stable_id() == id || !other.lifecycle.object_alive() || other.lifecycle.in_limbo()
-        {
+    for (other, status) in entities.values_of_category_with_status(EntityCategory::Aircraft) {
+        if other.stable_id() == id || !status.is_object_alive() || status.in_limbo() {
             continue;
         }
         match other.navigation.nav_com() {

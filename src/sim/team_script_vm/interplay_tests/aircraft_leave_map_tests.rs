@@ -65,27 +65,34 @@ fn world(row: &Value) -> Simulation {
     plane.position.set_sub_x_for_test(SimFixed::from_num(128));
     plane.position.set_sub_y_for_test(SimFixed::from_num(128));
     plane.position.set_exact_z_leptons_for_test(Some(1500));
-    if flag(row, "target") {
-        plane
-            .attack_target
-            .set_for_test(Some(TargetKind::Cell(40, 40)));
-    }
-    plane.mission.apply_test_fixture(MissionTestFixture {
-        current: MissionId::from_raw(int(&row["current"])),
-        suspended: MissionId::NONE,
-        queued: MissionId::from_raw(int(&row["queued"])),
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::at_frame(0),
-    });
-    plane.set_in_playfield(flag(row, "in_playfield"));
     if flag(row, "mission_only") {
         plane.seldom.mission_only.mark();
     }
     let mut sim = Simulation::with_seed(0);
     sim.entities_mut_for_test().insert(plane);
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(1)
+        .unwrap()
+        .apply_test_fixture(MissionTestFixture {
+            current: MissionId::from_raw(int(&row["current"])),
+            suspended: MissionId::NONE,
+            queued: MissionId::from_raw(int(&row["queued"])),
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
+    sim.entities_mut_for_test()
+        .status_mut_for_test(1)
+        .unwrap()
+        .set_in_playfield_for_test(flag(row, "in_playfield"));
+    if flag(row, "target") {
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Cell(40, 40)));
+    }
     *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
     let playfield = &row["playfield"];
     sim.set_playfield_bounds_for_test(Some(PlayfieldBounds {
@@ -119,7 +126,7 @@ fn removal_past_the_map_matches_native() {
         sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(removed, flag(&row, "removed"), "{row}");
         // UnInit: dead, and deleted at the frame's end.
-        let alive = sim.entities().get(1).unwrap().lifecycle.object_alive();
+        let alive = sim.entities().is_object_alive(1);
         assert_eq!(alive, !removed, "{row}");
         assert_eq!(sim.pending_delete().contains_object(&1), removed, "{row}");
     }
@@ -143,12 +150,15 @@ fn removal_releases_the_planes_sounds() {
         sim.reveal(1),
         crate::sim::world::RevealOutcome::Revealed { .. }
     ));
-    let plane = sim.entities_mut_for_test().get_mut(1).unwrap();
+    let (plane, plane_status) = sim
+        .entities_mut_for_test()
+        .get_mut_with_status_for_test(1)
+        .unwrap();
     // Reveal recomputes +3D5 from this already-outside location. Reapply
     // the original row's AI-entry pose and retained visited-playfield byte;
     // the excluded flight that reached this boundary is not being replayed.
     plane.position = position;
-    plane.set_in_playfield(flag(&row, "in_playfield"));
+    plane_status.set_in_playfield_for_test(flag(&row, "in_playfield"));
     *sim.entities_mut_for_test()
         .move_sound_mut_for_test(1)
         .unwrap() = crate::sim::world::move_sound::MoveSoundState::new_for_test(true, 3);
@@ -190,9 +200,8 @@ fn cleanup_world() -> (Simulation, RuleSet, u64) {
         .spawn_object_with_overlay_registry("HORNET", "Americans", 15, 15, 0, &rules, &registry)
         .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(plane)
+        .mission_mut_for_test(plane)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::SpyplaneOverfly), 0);
     (sim, rules, plane)
 }
@@ -207,11 +216,12 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
         Some(crate::map::cell_index::NativeCellIdentity::Real(_))
     ));
     for pointer in [None, Some(alias), Some(NavTargetRef::object(plane))] {
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(plane)
+            .unwrap()
+            .set_for_test(pointer.map(TargetKind::from));
         let entity = sim.entities_mut_for_test().get_mut(plane).unwrap();
         entity.navigation.set_nav_com_for_test(pointer);
-        entity
-            .attack_target
-            .set_for_test(pointer.map(TargetKind::from));
         let before = entity.navigation.path_runtime().clone();
         let rng = sim.scenario_rng().logical_state();
         sim.resolved_terrain()
@@ -220,7 +230,10 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
         sim.cleanup_aircraft_dummy_cells_for_test(plane, &rules, &mut Default::default());
         let entity = sim.entities().get(plane).unwrap();
         assert_eq!(entity.navigation.nav_com(), pointer);
-        assert_eq!(entity.attack_target.target(), pointer.map(TargetKind::from));
+        assert_eq!(
+            sim.entities().attack_target_of(plane),
+            pointer.map(TargetKind::from)
+        );
         assert_eq!(entity.navigation.path_runtime(), &before);
         assert_eq!(sim.scenario_rng().logical_state(), rng);
         assert_eq!(
@@ -247,7 +260,7 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
     sim.cleanup_aircraft_dummy_cells_for_test(plane, &rules, &mut Default::default());
     let entity = sim.entities().get(plane).unwrap();
     assert_eq!(entity.navigation.nav_com(), None);
-    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(sim.entities().attack_target_of(plane), None);
 }
 
 /// The first Idle restores a suspended Target. AI415016 must read that new
@@ -255,18 +268,21 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
 #[test]
 fn dummy_cleanup_rereads_the_target_after_idle_restores_a_mission() {
     let (mut sim, rules, plane) = cleanup_world();
-    let entity = sim.entities_mut_for_test().get_mut(plane).unwrap();
     let mission = MissionId::from_known(MissionType::SpyplaneOverfly);
-    entity.mission.apply_test_fixture(MissionTestFixture {
-        current: mission,
-        suspended: mission,
-        queued: MissionId::NONE,
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::at_frame(0),
-    });
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(plane)
+        .unwrap()
+        .apply_test_fixture(MissionTestFixture {
+            current: mission,
+            suspended: mission,
+            queued: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
+    let entity = sim.entities_mut_for_test().get_mut(plane).unwrap();
     entity
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(700, 700)));
@@ -278,16 +294,16 @@ fn dummy_cleanup_rereads_the_target_after_idle_restores_a_mission() {
         .suspended_attack_target
         .set_for_test(Some(TargetKind::Cell(701, 701)));
     sim.cleanup_aircraft_dummy_cells_for_test(plane, &rules, &mut Default::default());
-    let entity = sim.entities().get(plane).unwrap();
-    assert_eq!(entity.mission.current(), mission);
-    assert_eq!(entity.mission.suspended(), MissionId::NONE);
+    let (entity, entity_hot) = sim.entities().get_with_hot(plane).unwrap();
+    assert_eq!(entity_hot.mission().current(), mission);
+    assert_eq!(entity_hot.mission().suspended(), MissionId::NONE);
     assert_eq!(
         entity.navigation.nav_com(),
         None,
         "second clear drops restored NavCom"
     );
     assert_eq!(
-        entity.attack_target.target(),
+        sim.entities().attack_target_of(plane),
         None,
         "second clear drops restored Target"
     );
