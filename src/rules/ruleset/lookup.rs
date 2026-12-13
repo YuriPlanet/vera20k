@@ -1028,11 +1028,15 @@ impl RuleSet {
     /// `0x004FD538..0x004FD71E`) reads each candidate's centre at
     /// `0x004FD63A`, `0x004FD649` and `0x004FD651`, as its distance compare
     /// (`0x004FD6A5..0x004FD6FC`) and game.exe's same search (`0x004E8990`)
-    /// mean, for every computer house: under [`Self::fixes_original_bugs`]
-    /// alone. Natively the three reads take the searching house's own
-    /// centre (`EBX` for the candidate's `ESI`), so every distance is zero
-    /// and the first house in HouseClass::Array that is not the house, not
-    /// passive and not defeated takes the anger point.
+    /// mean, and the search in both games passes the house's allies, for
+    /// every computer house: under [`Self::fixes_original_bugs`] alone.
+    /// Natively the three reads take the searching house's own centre (`EBX`
+    /// for the candidate's `ESI`), so every distance is zero and the first
+    /// house in HouseClass::Array that is not the house, not passive and not
+    /// defeated takes the anger point. The search runs only while the house
+    /// has no enemy (`+0x5600 == -1`), and UpdateAngerNodes (`0x00504790`,
+    /// game.exe `0x004EEBA0`) never makes an ally the enemy, so an ally's
+    /// point leaves the house without one.
     #[inline]
     pub fn fixes_original_ai_enemy_search(&self) -> bool {
         self.fixes_original_bugs()

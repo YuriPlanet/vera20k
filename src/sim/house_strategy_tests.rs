@@ -1506,60 +1506,116 @@ fn the_fixed_enemy_search_angers_the_house_the_intended_native_search_angers() {
     assert_eq!(differ, 7, "cases where the fix changes the choice");
 }
 
-/// Fix Original Gameplay Bugs' measure exists only with the switch on, and
-/// not in RA2 mode, whose search (game.exe `0x004E8990`) already reads each
-/// candidate's centre.
+/// Fix Original Gameplay Bugs' search exists only with the switch on; in RA2
+/// mode it measures game.exe's centres, as RA2's search (`0x004E8990`)
+/// already reads each candidate's.
 #[test]
-fn the_fixed_enemy_search_follows_fix_original_bugs_outside_ra2_mode() {
+fn the_fixed_enemy_search_follows_fix_original_bugs() {
     for (fix, ra2) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut rules = rules();
         rules.general.fix_original_bugs = fix;
         rules.set_ra2_for_test(ra2);
-        assert_eq!(
-            NearestEnemy::fixed_search(&rules, None).is_some(),
-            fix && !ra2,
+        let search = NearestEnemy::fixed_search(&rules, None);
+        assert_eq!(search.is_some(), fix, "fix {fix}, ra2 {ra2}");
+        assert!(
+            search.is_none_or(|search| search.ra2 == ra2),
             "fix {fix}, ra2 {ra2}"
         );
     }
 }
 
-/// The fix changes only what the search measures. A nearest ally still takes
-/// the anger point, and the anger rescan, which passes allies, leaves the
-/// house without an enemy, as the original's search does with an ally first.
-#[test]
-fn the_fixed_enemy_search_still_angers_a_nearest_ally() {
-    let (mut sim, names) = houses(true, 3);
-    let [owner, far, near] = names[..] else {
-        panic!("three houses")
-    };
-    for (&id, centre) in names.iter().zip([(10, 10), (40, 40), (10, 12)]) {
+/// Houses `H0..` with these base centres, `owner`'s allies on its side
+/// alone (the rescan reads the owner's view).
+fn allied_houses(
+    centres: &[(u16, u16)],
+    owner: usize,
+    allies: &[usize],
+) -> (Simulation, Vec<InternedId>) {
+    let (mut sim, names) = houses(true, centres.len());
+    for (&id, &centre) in names.iter().zip(centres) {
         sim.houses
             .get_mut(&id)
             .unwrap()
             .set_base_center_for_test(Some(centre));
     }
-    let owner_name = sim.interner.resolve(owner).to_owned();
-    let ally = sim.interner.resolve(near).to_owned();
+    let key = |index: usize| sim.interner.resolve(names[index]).to_owned();
+    let owner_key = key(owner);
+    let ally_keys: BTreeSet<String> = allies.iter().map(|&index| key(index)).collect();
     sim.house_alliances_mut_for_test()
-        .insert(owner_name, BTreeSet::from([ally]));
-    pick_enemy(
-        &sim.interner,
-        &sim.session,
-        &sim.house_alliances,
-        &mut sim.houses,
-        owner,
-        false,
-        None,
-        false,
-        Some(NearestEnemy {
-            terrain: None,
-            ra2: false,
-        }),
-    );
-    let house = &sim.houses[&owner];
-    assert_eq!(house.grudge_scores().get(&near), Some(&1));
-    assert_eq!(house.grudge_scores().get(&far), None);
-    assert_eq!(house.enemy_house(), None);
+        .insert(owner_key, ally_keys);
+    (sim, names)
+}
+
+/// The fixed search passes a nearest ally, in both modes: the anger rescan
+/// never takes an ally as the enemy, so the point goes to the nearest house
+/// that is no ally, which becomes the enemy.
+#[test]
+fn the_fixed_enemy_search_passes_a_nearest_ally() {
+    for ra2 in [false, true] {
+        let (mut sim, names) = allied_houses(&[(10, 10), (40, 40), (10, 12)], 0, &[2]);
+        let [owner, far, near] = names[..] else {
+            panic!("three houses")
+        };
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            None,
+            ra2,
+            Some(NearestEnemy { terrain: None, ra2 }),
+        );
+        let house = &sim.houses[&owner];
+        assert_eq!(house.grudge_scores().get(&near), None, "ra2 {ra2}");
+        assert_eq!(house.grudge_scores().get(&far), Some(&1), "ra2 {ra2}");
+        assert_eq!(house.enemy_house(), Some(far), "ra2 {ra2}");
+    }
+}
+
+/// When every candidate is an ally, the fixed search finds none and the
+/// original's choice stands: gamemd's first house, not the nearest ally;
+/// game.exe's nearest house, or, with VERA's RA2 Mode lobby teams, none.
+/// The house has no enemy either way, as without the fix.
+#[test]
+fn the_fixed_enemy_search_keeps_the_original_choice_when_every_candidate_is_an_ally() {
+    for (ra2, teams) in [(false, false), (true, false), (true, true)] {
+        let (mut sim, names) = allied_houses(&[(10, 10), (40, 40), (10, 12)], 0, &[1, 2]);
+        let [owner, far, near] = names[..] else {
+            panic!("three houses")
+        };
+        if teams {
+            sim.session.set_computer_slot_has_team();
+        }
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            None,
+            ra2,
+            Some(NearestEnemy { terrain: None, ra2 }),
+        );
+        let angered = if teams {
+            None
+        } else if ra2 {
+            Some(near)
+        } else {
+            Some(far)
+        };
+        let house = &sim.houses[&owner];
+        for peer in [far, near] {
+            assert_eq!(
+                house.grudge_scores().get(&peer),
+                (Some(peer) == angered).then_some(&1),
+                "ra2 {ra2}, teams {teams}"
+            );
+        }
+        assert_eq!(house.enemy_house(), None, "ra2 {ra2}, teams {teams}");
+    }
 }
 
 /// `AINearestEnemy=` keeps its own package under the fixed search too: when
@@ -1633,6 +1689,53 @@ fn every_computer_takes_the_fixed_enemy_search_only_with_fix_original_bugs() {
                 sim.houses[&owner].enemy_house(),
                 Some(if fix { near } else { far }),
                 "fix {fix}, {profile:?}"
+            );
+        }
+    }
+}
+
+/// A computer's strategy tick in a team game whose nearest house is its
+/// teammate (`H2`), with the first house (`H0`) far away and the nearest
+/// opponent (`H3`) between. Without Fix Original Gameplay Bugs the original
+/// stands: gamemd angers the first house; game.exe the teammate, leaving the
+/// computer without an enemy, unless VERA's RA2 Mode lobby teams pass it.
+/// With the fix the computer takes the nearest opponent in every case.
+#[test]
+fn a_computer_whose_nearest_house_is_a_teammate_takes_the_nearest_opponent_with_fix_original_bugs()
+{
+    for (ra2, teams) in [(false, true), (false, false), (true, true), (true, false)] {
+        for fix in [false, true] {
+            let mut rules = rules();
+            rules.general.fix_original_bugs = fix;
+            rules.set_ra2_for_test(ra2);
+            let (mut sim, names) =
+                allied_houses(&[(60, 60), (10, 10), (10, 12), (20, 20)], 1, &[2]);
+            let [first, owner, mate, foe] = names[..] else {
+                panic!("four houses")
+            };
+            // The teammate's side of the alliance, as the lobby makes it.
+            let (owner_key, mate_key) = (
+                sim.interner.resolve(owner).to_owned(),
+                sim.interner.resolve(mate).to_owned(),
+            );
+            sim.house_alliances_mut_for_test()
+                .insert(mate_key, BTreeSet::from([owner_key]));
+            if teams {
+                sim.session.set_computer_slot_has_team();
+            }
+            update_strategy(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+            let expected = match (fix, ra2, teams) {
+                (true, ..) | (false, true, true) => Some(foe),
+                (false, false, _) => Some(first),
+                (false, true, false) => None,
+            };
+            let house = &sim.houses[&owner];
+            let case = format!("ra2 {ra2}, teams {teams}, fix {fix}");
+            assert_eq!(house.enemy_house(), expected, "{case}");
+            assert_eq!(
+                house.grudge_scores().get(&mate),
+                (!fix && ra2 && !teams).then_some(&1),
+                "{case}"
             );
         }
     }
