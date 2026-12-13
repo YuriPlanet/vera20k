@@ -534,6 +534,33 @@ impl RuleSet {
                     .collect::<BTreeMap<_, _>>()
                     .hash(&mut hasher);
             }
+            // Phobos factory restrictions change production cost, refunds and
+            // the MultipleFactory count. Fold them only when a type authors one,
+            // so an unused game keeps its old hash.
+            let factory_restrictions_changed = self.object_list.iter().any(|object| {
+                object.exclude_from_multiple_factory_bonus()
+                    || !object.factory_plant_allow_types().is_empty()
+                    || !object.factory_plant_disallow_types().is_empty()
+                    || object.factory_plant_max_count() != -1
+            });
+            if factory_restrictions_changed {
+                b"phobos-factory-plant-restrictions-v1".hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.exclude_from_multiple_factory_bonus(),
+                                object.factory_plant_allow_types().to_vec(),
+                                object.factory_plant_disallow_types().to_vec(),
+                                object.factory_plant_max_count(),
+                            ),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
             // Phobos `Parasite.AllowWaterExit` changes whether a parasite
             // released over water can exit. Fold it only when a game sets the
             // global or a type's key, so an unused game keeps its old hash.

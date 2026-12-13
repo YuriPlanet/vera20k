@@ -51,21 +51,23 @@ fn award_kill_experience(
     killer_id: u64,
     victim_id: u64,
     points: i32,
-    victim_house: Option<&HouseCostFactors>,
+    victim_house: Option<&crate::sim::house_state::HouseState>,
     gained: Option<&mut Vec<(u64, i64)>>,
 ) {
     if killer_id == RAD_NO_ATTACKER || killer_id == victim_id {
         return;
     }
-    let cost_of = |object: &ObjectType| rules.cost_of(object, victim_house);
+    let victim_source =
+        victim_house.map(|house| house as &dyn crate::rules::ruleset::HouseCostFactorSource);
+    let cost_of = |object: &ObjectType| rules.cost_of_with(object, victim_source);
     let recipient_cost = |recipient_id: u64, object: &ObjectType| -> i32 {
         if rules.npatch_fixes() {
             let house = entities
                 .get(recipient_id)
                 .map(|entity| entity.owner())
                 .and_then(|owner| houses.get(&owner))
-                .map(crate::sim::house_state::HouseState::cost_factors);
-            rules.cost_of(object, house.as_ref())
+                .map(|house| house as &dyn crate::rules::ruleset::HouseCostFactorSource);
+            rules.cost_of_with(object, house)
         } else {
             cost_of(object)
         }
@@ -315,10 +317,10 @@ fn award_ares_kill_experience(
             return;
         };
         // GetActualCost(pTechno->Owner): the recipient's own House.
-        let factors = houses
+        let house = houses
             .get(&entity.owner())
-            .map(crate::sim::house_state::HouseState::cost_factors);
-        let cost = rules.cost_of(object, factors.as_ref());
+            .map(|house| house as &dyn crate::rules::ruleset::HouseCostFactorSource);
+        let cost = rules.cost_of_with(object, house);
         let weighted =
             X87::ftol_i32_low_masked(X87::mul(X87::load_i32(points), X87::load_f64(factor)));
         if let Some(entity) = entities.get_mut(id) {
@@ -493,9 +495,7 @@ fn record_kill_and_award(
             )
         })
     } else {
-        let victim_house = houses
-            .get(&victim_owner)
-            .map(crate::sim::house_state::HouseState::cost_factors);
+        let victim_house = houses.get(&victim_owner);
         if let Some(killer_id) = killer_id {
             award_kill_experience(
                 entities,
@@ -505,7 +505,7 @@ fn record_kill_and_award(
                 killer_id,
                 victim_id,
                 points,
-                victim_house.as_ref(),
+                victim_house,
                 gained,
             );
         }
@@ -677,11 +677,11 @@ impl crate::sim::world::Simulation {
         let victim_house = self
             .houses
             .get(&victim.owner())
-            .map(HouseState::cost_factors);
+            .map(|house| house as &dyn crate::rules::ruleset::HouseCostFactorSource);
         let victim_cost = self
             .interner
             .object_type(victim.type_ref(), rules)
-            .map_or(0, |object| rules.cost_of(object, victim_house.as_ref()));
+            .map_or(0, |object| rules.cost_of_with(object, victim_house));
         self.record_kill_tag_prefix(victim_id, source, context.reborrow());
         let witness_terminal = matches!(callback, KillCallback::Terminal)
             && self
