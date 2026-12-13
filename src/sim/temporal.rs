@@ -912,14 +912,17 @@ impl Simulation {
                 return;
             }
         }
-        // Ares 3.0 TemporalClass_UpdateA (1004BB60, hook 0x71A84E): the
-        // target's JammerClass unjams everything and is freed (its next
-        // TechnoClass_Update makes a new one). Its AttachEffect anim hiding
-        // (`TemporalHidesAnim`) belongs to the AttachEffect owner's residual.
+        // A temporal attack interrupts radar jamming and can hide
+        // selected effect animations until the target resumes activity.
         if rules.ares_form()
             && let Some(target) = link.target
         {
             remove_radar_jammer(&mut self.substrate.entities, &mut self.power_states, target);
+        }
+        if rules.ares()
+            && let Some(target) = link.target
+        {
+            self.hide_temporal_attach_effect_anims(target, rules);
         }
         // 0x0071A84E..0x0071A88A: the chain first, then the head's own weapon.
         let chain = link.next.map_or(0, |next| {
