@@ -102,6 +102,9 @@ pub(super) struct CenterPlan {
 /// Precomputed per-pass team centers and per-`(owner, class)` recruit index.
 #[derive(Default)]
 pub(crate) struct TeamPassPrep {
+    /// Guard scans in pass order, including leaders an earlier team could
+    /// replace. The scan owner checks each answer before use.
+    pub(super) patrol_leaders: Vec<u64>,
     recruit_buckets: LookupMap<(InternedId, EntityCategory), RecruitBucket>,
     group_overrides: LookupMap<u64, i32>,
     entity_len: usize,
@@ -132,6 +135,7 @@ struct TeamOrder {
     stamp: u64,
     runs: bool,
     recruits: bool,
+    patrol_leader: Option<u64>,
     center: Option<CenterPlan>,
 }
 
@@ -318,6 +322,26 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
             stamp,
             runs,
             recruits: false,
+            patrol_leader: if view.scans_batched
+                && super::team_ai::patrol_leader_due(
+                    team,
+                    view.teams,
+                    true,
+                    binary_frame,
+                    patrol_period,
+                    team_id,
+                ) {
+                super::actions::team_leader(
+                    view.object_placement_scope_depth,
+                    view.entities,
+                    view.interner,
+                    view.teams,
+                    team_id,
+                    view.rules,
+                )
+            } else {
+                None
+            },
             center: None,
         };
         if !runs
@@ -378,7 +402,11 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         Some(order)
     });
     let mut recruit_key_list: Vec<(InternedId, EntityCategory)> = Vec::new();
+    let mut patrol_leaders = Vec::new();
     for order in answers.iter().flatten() {
+        if let Some(leader) = order.patrol_leader {
+            patrol_leaders.push(leader);
+        }
         if order.recruits
             && let Some(team) = view.teams.teams.get(&order.id)
         {
@@ -434,6 +462,7 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
     }
 
     TeamPassPrep {
+        patrol_leaders,
         recruit_buckets,
         group_overrides: LookupMap::default(),
         entity_len: view.entities.len(),
@@ -517,15 +546,16 @@ fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
     if terrain.native_fixed_cell_index(x, y).is_none() {
         return false;
     }
-    // For ordinary moving units with a live cell destination, neither
-    // side of the stray-distance check can issue an order. The far side
-    // keeps Move and the near side does not enter idle. A nonempty
-    // destination also keeps the group from advancing its script.
-    team.members.iter().all(|m| {
+    // A member fighting under Aggressive= can ignore a distant move
+    // order. It may still count as finished, so at least one other
+    // member must be certain to keep this action open.
+    let aggressive = team
+        .team_type_id
+        .and_then(|id| view.teams.definitions.team_type(id))
+        .is_some_and(|definition| definition.aggressive);
+    let mut unfinished = false;
+    for m in &team.members {
         let Some((actor, core, mission)) = view.entities.get_with_core_and_mission(m.id) else {
-            return false;
-        };
-        let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
             return false;
         };
         if !matches!(
@@ -533,18 +563,15 @@ fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
             EntityCategory::Unit | EntityCategory::Infantry
         ) || !member_is_live_joined(actor, core.status(), core.health(), m.initiated, false)
             || actor.is_warping_in()
-            || core.attack_target().target().is_some()
-            || mission.effective().known() != Some(MissionType::Move)
-            || mission.queued().known() == Some(MissionType::Unload)
-            || view
-                .interner
-                .object_type(actor.type_ref(), view.rules)
-                .is_none_or(|object| object.balloon_hover)
-            || terrain
-                .native_fixed_cell_index(rx as i16, ry as i16)
-                .is_none()
         {
             return false;
+        }
+        let current = mission.effective().known();
+        if current == Some(MissionType::Unload)
+            || mission.queued().known() == Some(MissionType::Unload)
+        {
+            unfinished = true;
+            continue;
         }
         let xy = position_world_xy(&actor.position);
         if xy[0] < 0
@@ -555,19 +582,50 @@ fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
         {
             return false;
         }
-        crate::sim::movement::motion_query::is_moving(actor) == Some(true)
-            || team_member_distance(
-                view.entities,
-                view.voxel_anims,
-                view.terrain_objects,
-                Some(terrain),
-                actor,
-                Some(TeamTarget::Cell {
-                    x: rx as i16,
-                    y: ry as i16,
-                }),
-            ) > view.rules.general.close_enough
-    })
+        let fighting = core.attack_target().target().is_some();
+        let keeps_target = aggressive && fighting && !actor.tesla_charger_active();
+        let nav = actor.navigation.nav_com();
+        if keeps_target && (current != Some(MissionType::Move) || nav.is_none()) {
+            // No destination lookup close to the focus, no recall when far.
+            continue;
+        }
+        let Some(NavTargetRef::Cell { rx, ry }) = nav else {
+            return false;
+        };
+        if current != Some(MissionType::Move)
+            || terrain
+                .native_fixed_cell_index(rx as i16, ry as i16)
+                .is_none()
+        {
+            return false;
+        }
+        if keeps_target {
+            // A close Move can check the distance but cannot go idle.
+            continue;
+        }
+        if fighting
+            || view
+                .interner
+                .object_type(actor.type_ref(), view.rules)
+                .is_none_or(|object| object.balloon_hover)
+            || (crate::sim::movement::motion_query::is_moving(actor) != Some(true)
+                && team_member_distance(
+                    view.entities,
+                    view.voxel_anims,
+                    view.terrain_objects,
+                    Some(terrain),
+                    actor,
+                    Some(TeamTarget::Cell {
+                        x: rx as i16,
+                        y: ry as i16,
+                    }),
+                ) <= view.rules.general.close_enough)
+        {
+            return false;
+        }
+        unfinished = true;
+    }
+    unfinished
 }
 
 #[cfg(all(test, tests_sim_teams))]
@@ -1407,6 +1465,147 @@ mod tests {
             .set_binary_frame_for_test(attack_frame(true));
         sim.answer_team_patrol_scans(&[], &rules, None);
         assert_eq!(ongoing(&prepare(&sim), &sim), rules.ra2());
+    }
+
+    #[test]
+    fn workers_collect_due_patrol_leaders_in_team_order() {
+        use crate::sim::team_script_vm::{TeamScriptAction, team_ai::due_patrol_leaders};
+
+        let rules = team_rules();
+        let action = TeamScriptAction {
+            action_id: 16,
+            argument: 2,
+        };
+        let (mut sim, teams, ..) = formed_teams(&rules, 0x97, 17, vec![action]);
+        sim.batch_target_scans();
+        let dummy = sim.effective_shared_cell_dummy();
+        let period = rules.general.patrol_scan_frames();
+        let mut scanned = 0;
+        for frame in 0..=period.unsigned_abs().min(1024) + 4 {
+            sim.session_mut_for_test().set_binary_frame_for_test(frame);
+            let prep = prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);
+            let due = due_patrol_leaders(
+                0,
+                sim.entities(),
+                sim.interner(),
+                sim.team_script_vm().vm(),
+                true,
+                frame,
+                period,
+                &rules,
+            );
+            scanned += due.len();
+            assert_eq!(prep.patrol_leaders, due);
+        }
+        assert!(scanned >= teams.len());
+    }
+
+    #[test]
+    fn fighting_member_needs_another_order_to_hold_a_moving_patrol_open() {
+        use crate::rules::mission_data::MissionType;
+        use crate::sim::components::NavTargetRef;
+        use crate::sim::mission::MissionId;
+        use crate::sim::team_script_vm::{TeamScriptAction, actions::patrol_scan_due};
+
+        let rules = team_rules();
+        let action = TeamScriptAction {
+            action_id: 16,
+            argument: 2,
+        };
+        let (mut sim, teams, _, kind) = formed_teams(&rules, 0x98, 1, vec![action]);
+        let id = teams[0];
+        let moving = sim.team_script_vm().vm().teams.get(&id).unwrap().members[0].id;
+        let fighting = sim
+            .spawn_object("E1", "Russians", 10, 10, 0, &rules)
+            .unwrap();
+        let enemy = sim
+            .spawn_object("HTNK", "Americans", 12, 12, 0, &rules)
+            .unwrap();
+        sim.resolve_type_handles(&rules);
+        let vm = sim.team_script_vm_mut().vm_mut();
+        let mut force = vm.task_force_of(kind).unwrap().clone();
+        force.entries[0].count = 2;
+        vm.register_task_force(force);
+        let mut def = *vm.team_type_definition(kind).unwrap();
+        def.aggressive = true;
+        vm.register_team_type(def);
+        assert!(sim.team_add_member(id, fighting, false, &rules));
+        let team = sim
+            .team_script_vm_mut()
+            .vm_mut()
+            .teams
+            .get_mut(&id)
+            .unwrap();
+        team.focus = Some(TeamTarget::Cell { x: 24, y: 22 });
+        team.reforming = false;
+        team.altered = false;
+        team.under_strength = false;
+        for member in &mut team.members {
+            member.initiated = true;
+        }
+        sim.session_mut_for_test()
+            .install_waypoints(&std::collections::HashMap::from([(
+                2,
+                crate::map::waypoints::Waypoint {
+                    index: 2,
+                    rx: 24,
+                    ry: 22,
+                },
+            )]));
+        sim.batch_target_scans();
+        let period = rules.general.patrol_scan_frames();
+        let frame = (1..=1000)
+            .find(|&frame| {
+                team_own_turn(true, frame, id)
+                    && patrol_scan_due(period, true, frame, id) == Some(false)
+            })
+            .unwrap();
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        sim.entities_mut_for_test()
+            .mission_mut_for_test(moving)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        sim.entities_mut_for_test()
+            .get_mut(moving)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(24, 22)));
+        sim.entities_mut_for_test()
+            .mission_mut_for_test(fighting)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(fighting)
+            .unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(enemy)));
+        sim.answer_team_patrol_scans(&[], &rules, None);
+        let dummy = sim.effective_shared_cell_dummy();
+        let prepare = |s: &Simulation| prepare_team_pass(&s.team_prep_view(&rules, &dummy), &teams);
+        let continues = |p: &TeamPassPrep, s: &Simulation| {
+            p.continuing_patrol(
+                0,
+                id,
+                s.team_script_vm().vm(),
+                s.entities(),
+                s.occupancy(),
+                s.raw_cell_occupation(),
+            )
+            .is_some()
+        };
+        let underway = prepare(&sim);
+        assert!(continues(&underway, &sim));
+        def.aggressive = false;
+        sim.team_script_vm_mut().vm_mut().register_team_type(def);
+        assert!(!continues(&underway, &sim));
+        assert!(!continues(&prepare(&sim), &sim));
+        def.aggressive = true;
+        sim.team_script_vm_mut().vm_mut().register_team_type(def);
+        assert!(continues(&prepare(&sim), &sim));
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(moving)
+            .unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(enemy)));
+        assert!(!continues(&prepare(&sim), &sim));
     }
 
     /// The precompute's answer to whether a team updates this frame holds

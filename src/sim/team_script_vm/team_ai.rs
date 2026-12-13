@@ -359,21 +359,13 @@ impl SimTeamAi for Simulation {
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
-        if self.target_scans_batched() {
-            let leaders = due_patrol_leaders(
-                self.object_placement_scope_depth(),
-                self.entities(),
-                self.interner(),
-                self.team_script_vm().vm(),
-                self.target_scans_batched(),
-                self.session().binary_frame(),
-                patrol_period,
-                rules,
-            );
-            self.answer_team_patrol_scans(&leaders, rules, registry);
-        }
         let mut prep =
             super::parallel_team::prepare_team_pass(&self.team_prep_view(rules, &dummy), &teams);
+        if self.target_scans_batched() {
+            // The read phase has not changed the world. Start the scan pass
+            // here so its write stamps cover all ordered team turns.
+            self.answer_team_patrol_scans(&prep.patrol_leaders, rules, registry);
+        }
         for (at, &team_id) in teams.iter().enumerate() {
             // A stable team which is waiting takes no world access at all.
             let answer = prep.turn(at, self.team_script_vm().vm());
@@ -1184,31 +1176,43 @@ pub fn due_patrol_leaders(
     patrol_period: i32,
     rules: &RuleSet,
 ) -> Vec<u64> {
-    let frame = binary_frame as i32;
-    let vm = teams;
-    vm.teams
+    teams
+        .teams
         .iter()
-        .filter(|&(&id, team)| {
-            team.formed
-                && !team.reforming
-                && !team.under_strength
-                && !team.waits_out_suspension(frame)
-                && !team.advance_pending
-                // The frame test first: it is due for few teams.
-                && patrol_scan_due(patrol_period, scans_batched, binary_frame, id) == Some(true)
-                && team.current_action(vm) == 16
-        })
-        .filter_map(|(&id, _)| {
-            team_leader(
-                object_placement_scope_depth,
-                entities,
-                interner,
-                teams,
-                id,
-                rules,
-            )
+        .filter_map(|(&id, team)| {
+            patrol_leader_due(team, teams, scans_batched, binary_frame, patrol_period, id)
+                .then(|| {
+                    team_leader(
+                        object_placement_scope_depth,
+                        entities,
+                        interner,
+                        teams,
+                        id,
+                        rules,
+                    )
+                })
+                .flatten()
         })
         .collect()
+}
+
+/// This test uses the team at the beginning of the pass. It also runs
+/// before the script owner, suspension and recruitment gates on a worker.
+pub(super) fn patrol_leader_due(
+    team: &TeamScriptState,
+    teams: &super::TeamScriptVm,
+    scans_batched: bool,
+    binary_frame: u32,
+    patrol_period: i32,
+    id: u64,
+) -> bool {
+    team.formed
+        && !team.reforming
+        && !team.under_strength
+        && !team.waits_out_suspension(binary_frame as i32)
+        && !team.advance_pending
+        && patrol_scan_due(patrol_period, scans_batched, binary_frame, id) == Some(true)
+        && team.current_action(teams) == 16
 }
 
 /// Outcome of [`Simulation::team_recalc`], distinguishing an empty-team
