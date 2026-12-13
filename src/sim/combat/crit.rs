@@ -60,6 +60,7 @@ use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::combat::veterancy::{VeterancyRank, has_weapon_ability};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -203,9 +204,39 @@ pub(crate) fn detonate(
     }
     let invoker = (source_id != 0).then_some(source_id);
     let mut active = false;
-    for target_id in detonation_targets(world, rules, warhead, impact, intended_target, receivers) {
+    // A special impact has no ordinary damage receivers. Collect its
+    // spread independently, keeping the ordinary hit order unchanged.
+    let targets = if receivers.is_none() && warhead.cell_spread_f64 > 0.0 {
+        super::phobos_airburst::cell_spread_technos(
+            &world.substrate.occupancy,
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            &world.session,
+            world.map.resolved_terrain.as_ref(),
+            rules,
+            impact,
+            warhead.cell_spread_f64,
+            false,
+        )
+    } else {
+        detonation_targets(
+            &world.substrate.entities,
+            world.map.resolved_terrain.as_ref(),
+            warhead,
+            impact,
+            intended_target,
+            receivers.unwrap_or_default(),
+        )
+    };
+    for target_id in targets {
         if !can_detonate_on(
-            world,
+            &world.substrate.entities,
+            &world.interner,
+            &world.session,
+            &world.house_alliances,
+            &world.houses,
+            world.map.resolved_terrain.as_ref(),
             rules,
             warhead,
             house,
@@ -300,7 +331,12 @@ pub(crate) fn detonate(
 /// placed, non-sinking target not being warped out, then
 /// `WarheadTypeExt::CanTargetHouse` and `CanAffectTarget`.
 fn can_detonate_on(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     warhead: &WarheadType,
     house: Option<InternedId>,
@@ -308,7 +344,7 @@ fn can_detonate_on(
     invoker: Option<u64>,
     special_impact: bool,
 ) -> bool {
-    let Some((target, core)) = world.substrate.entities.get_with_core(target_id) else {
+    let Some((target, core)) = entities.get_with_core(target_id) else {
         return false;
     };
     let status = core.status();
@@ -324,9 +360,9 @@ fn can_detonate_on(
         warhead,
         house,
         target.owner(),
-        &world.interner,
-        &world.house_alliances,
-        &world.houses,
+        interner,
+        alliances,
+        houses,
     ) {
         return false;
     }
@@ -336,22 +372,14 @@ fn can_detonate_on(
             warhead,
             target,
             core.health(),
-            world.interner.object_type(target.type_ref(), rules),
+            interner.object_type(target.type_ref(), rules),
             invoker,
             rules.phobos_globals.ignore_invoker_state,
         )
     {
         return false;
     }
-    can_affect_target(
-        &world.interner,
-        &world.session,
-        world.map.resolved_terrain.as_ref(),
-        rules,
-        warhead,
-        target,
-        status,
-    )
+    can_affect_target(interner, session, terrain, rules, warhead, target, status)
 }
 
 /// `WarheadTypeExt::CanAffectTarget` (`WarheadType/Body.cpp:37..57`) past
@@ -1028,34 +1056,17 @@ fn spawn_anim_at_coord(
     }
 }
 
-/// Ordinary impacts supply their damage receivers, even when empty.
-/// Special impacts supply none and must collect each nearby object once.
+/// Use the ordinary receiver order for spread damage. A direct hit
+/// requires the intended target to be within 64 leptons of the impact.
 fn detonation_targets(
-    world: &Simulation,
-    rules: &RuleSet,
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     warhead: &WarheadType,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
-    receivers: Option<&[AreaDamageReceiver]>,
+    receivers: &[AreaDamageReceiver],
 ) -> Vec<u64> {
-    let entities = &world.substrate.entities;
-    let terrain = world.map.resolved_terrain.as_ref();
     if warhead.cell_spread_f64 > 0.0 {
-        let Some(receivers) = receivers else {
-            return super::phobos_airburst::cell_spread_technos(
-                &world.substrate.occupancy,
-                entities,
-                &world.interner,
-                &world.terrain_objects,
-                &world.session,
-                terrain,
-                rules,
-                impact,
-                warhead.cell_spread_f64,
-                false,
-            );
-        };
-        // Ordinary effects retain the existing receiver order.
         return receivers
             .iter()
             .filter_map(|receiver| match receiver {

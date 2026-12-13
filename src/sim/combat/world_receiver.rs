@@ -4142,16 +4142,16 @@ fn emit_detonation_receivers<'r>(
                 // Immediate effect shots have no projectile listening for
                 // expiry. Only clear references retired during this pass.
                 let immediate = world.projectiles.get(current.projectile_id).is_none();
-                let live = |world: &Simulation, id| {
-                    world
-                        .substrate
-                        .entities
-                        .status(id)
-                        .is_some_and(|status| status.is_object_alive())
+                // A destroyed building can keep its object until the
+                // explosion finishes, even though its health reached zero.
+                let live = |entities: &EntityStore, id| {
+                    entities
+                        .get_with_core(id)
+                        .is_some_and(|(_, core)| core.status().is_object_alive() && core.is_alive())
                 };
-                let source_live = immediate && live(world, current.source_id);
+                let source_live = immediate && live(&world.substrate.entities, current.source_id);
                 let target_live = immediate
-                    && matches!(current.target, ProjectileTarget::Entity(id) if live(world, id));
+                    && matches!(current.target, ProjectileTarget::Entity(id) if live(&world.substrate.entities, id));
                 let source_house = detonation_source_house(
                     &world.substrate.entities,
                     &world.projectiles,
@@ -4176,12 +4176,12 @@ fn emit_detonation_receivers<'r>(
                     &mut out.effects,
                 );
                 if immediate {
-                    if source_live && !live(world, current.source_id) {
+                    if source_live && !live(&world.substrate.entities, current.source_id) {
                         current.source_id = RAD_NO_ATTACKER;
                     }
                     if target_live
                         && let ProjectileTarget::Entity(id) = current.target
-                        && !live(world, id)
+                        && !live(&world.substrate.entities, id)
                     {
                         current.target = ProjectileTarget::None;
                     }

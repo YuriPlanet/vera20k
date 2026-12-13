@@ -542,9 +542,20 @@ fn an_ordinary_impact_applies_a_cumulative_effect_once_in_either_mode() {
 
 #[test]
 fn an_immediate_critical_hit_cannot_trade_a_live_captive_for_a_dead_unit() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
+    check_lethal_capture("TARGET");
+}
+
+#[test]
+fn an_immediate_critical_hit_cannot_capture_an_exploding_building() {
+    check_lethal_capture("BARREL");
+}
+
+fn check_lethal_capture(second_type: &str) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n\
          [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [BuildingTypes]\n0=BARREL\n\
+         [BARREL]\nStrength=500\nArmor=none\nExplodes=yes\nImmuneToPsionics=no\n\
          [WeaponTypes]\n0=GUN\n\
          [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=GRAB\n\
          [Warheads]\n0=GRAB\n1=LETHAL\n\
@@ -564,7 +575,7 @@ fn an_immediate_critical_hit_cannot_trade_a_live_captive_for_a_dead_unit() {
         .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
         .unwrap();
     let second = sim
-        .spawn_object("TARGET", "Russians", 23, 20, 0, &rules)
+        .spawn_object(second_type, "Russians", 23, 20, 0, &rules)
         .unwrap();
     let captives = |sim: &Simulation| {
         sim.entities()
@@ -587,6 +598,9 @@ fn an_immediate_critical_hit_cannot_trade_a_live_captive_for_a_dead_unit() {
         run.finish();
         if id == first {
             assert_eq!(sim.entities().health(id).unwrap().current(), 470);
+        } else if second_type == "BARREL" {
+            assert!(sim.entities().status(id).unwrap().is_object_alive());
+            assert_eq!(sim.entities().health(id).unwrap().current(), 0);
         } else {
             assert!(
                 !sim.entities()
