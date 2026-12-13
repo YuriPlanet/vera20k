@@ -557,13 +557,13 @@ pub fn render_skirmish_shell_to_target(
     let prompt_box = message_box
         .as_ref()
         .map(|prompt| shell_box::choose_map_prompt_shell_box(maps, strings, prompt));
-    let size = shell_box::render_size(renderer, chrome.screen());
+    let size = renderer.window_chrome_size(chrome.screen());
     let validation_parts = validation
         .as_ref()
-        .map(|b| shell_box::skirmish_parts(b, size));
+        .map(|b| crate::app::frontend::shell_layout::shell_box_parts_at(size, b));
     let prompt_parts = prompt_box
         .as_ref()
-        .map(|b| shell_box::skirmish_parts(b, size));
+        .map(|b| crate::app::frontend::shell_layout::shell_box_parts_at(size, b));
     {
         let controller = &mut *dialogs;
         if let Some(prompt_box) = prompt_box.as_ref() {

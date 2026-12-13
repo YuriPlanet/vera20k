@@ -1228,7 +1228,8 @@ fn sale_survivors(
 /// SellSound=` unless the building converts, then the type's
 /// `PackupSound=`, both at its Location (`VocClass::PlayAt @ 0x007509E0`). An
 /// `UndeploysInto=` type on a 1x1 foundation plays neither (`vt+0x80`,
-/// `0x00465D40`).
+/// `0x00465D40`); Phobos `ConsideredVehicle=` replaces that answer, so the
+/// gate reads [`crate::rules::object_type::ObjectType::is_1x1_with_undeploy`].
 fn sale_sounds(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -1243,7 +1244,7 @@ fn sale_sounds(
         Some((
             entity.owner(),
             entity.position,
-            undeploys(rules, object) && object.foundation.dimensions() == (1, 1),
+            object.is_1x1_with_undeploy(),
             object.packup_sound.as_deref(),
         ))
     }) else {
@@ -1459,4 +1460,83 @@ pub fn sell_building_now_for_test(sim: &mut Simulation, rules: &RuleSet, id: u64
         &mut crate::sim::world::FrameEffects::default(),
     );
     true
+}
+
+#[cfg(all(test, tests_sim_production))]
+mod considered_vehicle_sale_sound_tests {
+    use super::sale_sounds;
+    use crate::map::entities::EntityCategory;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::world::Simulation;
+
+    fn rules() -> RuleSet {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\nSellSound=SELL\n\
+             [BuildingTypes]\n0=YESBLD\n1=NOBLD\n\
+             [VehicleTypes]\n0=TANK\n\
+             [YESBLD]\nStrength=750\nPackupSound=PACK\n\
+             ConsideredVehicle=yes\n\
+             [NOBLD]\nStrength=750\nPackupSound=PACK\n\
+             UndeploysInto=TANK\nConsideredVehicle=no\n\
+             [TANK]\nStrength=100\n",
+        );
+        let art = IniFile::from_str("[YESBLD]\nFoundation=2x2\n[NOBLD]\nFoundation=1x1\n");
+        RuleSet::from_ini_with_fixed_art_and_sounds_for_test(&ini, &art, &["SELL", "PACK"])
+            .expect("rules read")
+    }
+
+    fn insert(sim: &mut Simulation, id: u64, type_id: &str) {
+        let owner = sim.intern("me");
+        let mut entity = GameEntity::test_default_of_category(
+            id,
+            type_id,
+            "me",
+            10,
+            10,
+            EntityCategory::Structure,
+        );
+        entity.set_owner_for_test(owner);
+        entity.set_type_ref_for_test(sim.intern(type_id));
+        sim.substrate.entities.insert(entity);
+    }
+
+    /// Sell's stage-1 sound block (`0x0044A7A9..0x0044A899`) reads
+    /// `0x00465D40`: a considered vehicle plays neither sound, and
+    /// `ConsideredVehicle=no` restores the stock non-vehicle path.
+    #[test]
+    fn considered_vehicle_controls_sale_sounds() {
+        let rules = rules();
+        let mut yes = Simulation::new();
+        insert(&mut yes, 1, "YESBLD");
+        sale_sounds(
+            &yes.substrate.entities,
+            &yes.interner,
+            &yes.session,
+            &mut yes.sound_events,
+            &yes.houses,
+            &rules,
+            1,
+        );
+        assert_eq!(yes.sound_events.iter().count(), 0);
+
+        let mut no = Simulation::new();
+        insert(&mut no, 1, "NOBLD");
+        sale_sounds(
+            &no.substrate.entities,
+            &no.interner,
+            &no.session,
+            &mut no.sound_events,
+            &no.houses,
+            &rules,
+            1,
+        );
+        assert_eq!(
+            no.sound_events.iter().count(),
+            1,
+            "the pack-up sound plays once, without the sell sound"
+        );
+    }
 }

@@ -1,7 +1,9 @@
 //! Immutable Theme catalog shared by playback and trigger operand reads.
 //!
 //! Native ThemeClass::ReadINI720590/Fill720480/Scan7207F0 establish the YR
-//! prefix. Preserve the user-requested RA2 playlist extension after that prefix.
+//! prefix. Preserve the user-requested RA2 playlist extension after that prefix;
+//! [`ThemeCatalog::edition_len`] marks where it starts, so a player who picks
+//! Original YR Style can leave those songs out of the playlist.
 //! The process audio owner selects this once after neutral archive registration;
 //! physical playback and scenario-specific side admission remain with that owner.
 
@@ -48,6 +50,9 @@ pub struct ThemeCatalog {
     /// override for (docs/en/opus-audio.md). Empty for retail data, whose
     /// playback then never looks for one.
     opus_sounds: Arc<BTreeSet<String>>,
+    /// How many leading entries came from the edition's own theme INI; the
+    /// rest are VERA's appended RA2 `THEME.INI` songs.
+    edition_len: usize,
 }
 
 impl ThemeCatalog {
@@ -59,6 +64,7 @@ impl ThemeCatalog {
             crate::rules::retail_sources::select_ini(assets, assets.ini_roots().theme())
                 .map_or_else(|_| Vec::new(), |selected| catalog_from_ini(&selected.ini));
         scan_catalog_availability(&mut entries, assets, &mut opus_sounds);
+        let edition_len = entries.len();
         if let Ok(selected) = crate::rules::retail_sources::select_ini(assets, RA2_THEME_INI_NAME) {
             let mut ra2_entries = catalog_from_ini(&selected.ini);
             scan_catalog_availability(&mut ra2_entries, assets, &mut opus_sounds);
@@ -76,6 +82,7 @@ impl ThemeCatalog {
         Self {
             entries,
             opus_sounds: Arc::new(opus_sounds),
+            edition_len,
         }
     }
 
@@ -87,6 +94,14 @@ impl ThemeCatalog {
 
     pub fn entries(&self) -> &[ThemeEntry] {
         &self.entries
+    }
+
+    /// The entries read from the edition's own theme INI (`THEMEMD.INI` in
+    /// Yuri's Revenge), the prefix native gamemd's catalog holds. Entries past
+    /// it are the appended RA2 songs; they keep their indices either way, so
+    /// trigger operands resolve the same for every player.
+    pub fn edition_len(&self) -> usize {
+        self.edition_len
     }
 
     pub fn entry(&self, index: i32) -> Option<&ThemeEntry> {
@@ -124,9 +139,22 @@ impl ThemeCatalog {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn from_entries_for_test(entries: Vec<ThemeEntry>) -> Self {
+        Self::from_edition_and_appended_for_test(entries, Vec::new())
+    }
+
+    /// A catalog whose `appended` entries follow the edition's own, as the
+    /// RA2 songs follow `THEMEMD.INI`'s.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_edition_and_appended_for_test(
+        mut entries: Vec<ThemeEntry>,
+        appended: Vec<ThemeEntry>,
+    ) -> Self {
+        let edition_len = entries.len();
+        entries.extend(appended);
         Self {
             entries,
             opus_sounds: Arc::default(),
+            edition_len,
         }
     }
 }

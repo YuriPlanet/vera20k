@@ -19,11 +19,15 @@ use crate::sim::world::Simulation;
 /// One ordinary building (`GAPOWR`, no `UndeploysInto`) and one construction
 /// yard that undeploys into its vehicle form.
 fn rules(general: &str) -> RuleSet {
+    rules_with_gapowr(general, "")
+}
+
+fn rules_with_gapowr(general: &str, gapowr_extra: &str) -> RuleSet {
     let ini = format!(
         "[General]\n{general}\
          [BuildingTypes]\n0=GAPOWR\n1=GACNST\n\
          [VehicleTypes]\n0=AMCV\n\
-         [GAPOWR]\nStrength=750\n\
+         [GAPOWR]\nStrength=750\n{gapowr_extra}\
          [GACNST]\nStrength=1000\nUndeploysInto=AMCV\n\
          [AMCV]\nStrength=200\n"
     );
@@ -134,6 +138,23 @@ fn a_plain_building_is_not_a_type_select_seed_without_the_switch() {
     assert!(
         tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
         "the retail gate admits no plain building"
+    );
+}
+
+#[test]
+fn a_considered_vehicle_is_a_type_select_seed() {
+    let (sim, order) = two_buildings("GAPOWR");
+    let rules = rules_with_gapowr("Phobos=yes\n", "ConsideredVehicle=yes\n");
+    assert!(
+        rules
+            .object("GAPOWR")
+            .is_some_and(|object| object.is_1x1_with_undeploy()),
+        "ConsideredVehicle=yes replaces the stock CanBeSelectedNow answer"
+    );
+    assert!(rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        tap(sim.entities(), &order, &rules, sim.interner()),
+        vec![1, 2]
     );
 }
 

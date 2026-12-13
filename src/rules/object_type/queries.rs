@@ -1247,6 +1247,12 @@ impl ObjectType {
         self.phobos_is_a_loaner
     }
 
+    /// The authored Phobos `BuildingTypeExt::ConsideredVehicle`; `None` keeps
+    /// the stock 1x1-with-`UndeploysInto` answer.
+    pub const fn phobos_considered_vehicle(&self) -> Option<bool> {
+        self.phobos_considered_vehicle
+    }
+
     /// Phobos `TechnoTypeExt::LaserTargetColor`, unset when the key is absent.
     pub const fn laser_target_color(&self) -> Option<i32> {
         self.laser_target_color
@@ -2271,7 +2277,14 @@ impl ObjectType {
     /// Ares 3.0 BuildingTypeClass_IsUndeployable 100101D0 (hook 0x465D4A)
     /// tests a custom foundation's own width and height, which
     /// `Foundation::dimensions` already answers.
+    ///
+    /// Phobos `BuildingTypeExt::ConsideredVehicle` replaces the whole stock
+    /// answer at its `0x00465D40` `BuildingTypeClass_IsVehicle` hook, including
+    /// types that do not have a 1x1 foundation or `UndeploysInto`.
     pub fn is_1x1_with_undeploy(&self) -> bool {
+        if let Some(considered_vehicle) = self.phobos_considered_vehicle {
+            return considered_vehicle;
+        }
         self.undeploys_into.is_some() && self.foundation.dimensions() == (1, 1)
     }
 

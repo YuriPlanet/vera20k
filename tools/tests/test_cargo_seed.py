@@ -213,6 +213,25 @@ class SeedTests(unittest.TestCase):
         self.assertNotIn('Cache deletion stopped', stderr.getvalue())
         return stderr.getvalue()
 
+    def test_guard_first_checkout_can_still_seed_its_first_engine_build(self):
+        guard = 'vera20k-arch-guards-' + APP
+        paths = [f'.fingerprint/{guard}/test-lib-vera20k_arch_guards',
+                 f'deps/vera20k_arch_guards-{APP}', '.cargo-lock', '.cargo-build-lock',
+                 '.cargo-artifact-lock', 'incremental/guard/session']
+        self.warm('guard-only', files=paths, used=99999)
+        self.assertIsNone(seeding.seed_source(self.root, self.store, self.target, 'debug'))
+        self.warm('engine', used=1)
+        profile = self.target / 'debug'
+        for relative in paths:
+            path = profile / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(relative)
+        self.assertFalse(seeding.warm_profile(profile))
+        self.assertIn('Seeded debug from', self.run_cargo())
+        self.assertEqual(self.copied(), sorted([*paths, *SEEDED]))
+        self.assertTrue(seeding.warm_profile(profile))
+        self.assertNotIn('Seeded', self.run_cargo())
+
     def test_runner_seeds_a_new_profile_once_and_builds_after_a_failed_seed(self):
         self.warm()
         self.assertIn('Seeded debug from', self.run_cargo())

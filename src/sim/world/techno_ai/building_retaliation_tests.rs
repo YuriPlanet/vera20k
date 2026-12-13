@@ -359,9 +359,13 @@ fn the_block_matches_the_original() {
 /// turretless `Insignificant=` one, and the enemy `GUN` that hits them (a
 /// building, which the bare test map can place).
 fn production_rules(extra: &str) -> RuleSet {
+    production_rules_with("", "", extra)
+}
+
+fn production_rules_with(general_extra: &str, def_extra: &str, extra: &str) -> RuleSet {
     RuleSet::from_ini_with_fixed_art_for_test(&crate::sim::arena_fixture::clear_ground_ini(&format!(
-        "[General]\nGuardAreaTargetingDelay=36\n[BuildingTypes]\n0=DEF\n1=SHACK\n2=GUN\n3=MINER\n\
-         [DEF]\nStrength=1000\nArmor=concrete\nPrimary=Gun\nTurret=yes\nROT=10\n\
+        "[General]\nGuardAreaTargetingDelay=36\n{general_extra}[BuildingTypes]\n0=DEF\n1=SHACK\n2=GUN\n3=MINER\n\
+         [DEF]\nStrength=1000\nArmor=concrete\nPrimary=Gun\nTurret=yes\nROT=10\n{def_extra}\
          [SHACK]\nStrength=1000\nArmor=concrete\nPrimary=Gun\nROT=10\n\
          Insignificant=yes\n\
          [GUN]\nStrength=1000\nArmor=concrete\nPrimary=Gun\n\
@@ -500,6 +504,22 @@ fn npatch_c4_demolition_alarm_reaches_the_owner() {
             .count(),
         1
     );
+}
+
+/// A 2x2 building is not a stock `IsVehicle` answer, but the Phobos key can
+/// make it one; `BuildingClass::NotifyUnderAttack` then has no base-under-attack
+/// ping to submit.
+#[test]
+fn considered_vehicle_suppresses_the_under_attack_ping() {
+    let rules = production_rules_with("Phobos=yes\n", "ConsideredVehicle=yes\n", "");
+    assert!(rules.object("DEF").unwrap().is_1x1_with_undeploy());
+    let (mut sim, building, source) = production_fixture(&rules, "DEF", true, OUT_OF_RANGE);
+    assert_eq!(hit(&mut sim, &rules, building, source), 0);
+
+    let stock = production_rules("");
+    let (mut stock_sim, stock_building, stock_source) =
+        production_fixture(&stock, "DEF", true, OUT_OF_RANGE);
+    assert_eq!(hit(&mut stock_sim, &stock, stock_building, stock_source), 1);
 }
 
 /// A computer's defence whose target has left its range drops it when that

@@ -678,7 +678,8 @@ impl RuleSet {
         }
         // VERA `PerFactoryQueues=yes`: T also selects factories of a type.
         self.object(id).is_some_and(|object| {
-            object.undeploys_into.is_some()
+            object.is_1x1_with_undeploy()
+                || object.undeploys_into.is_some()
                 || (self.general.per_factory_queues && object.has_factory())
         })
     }
