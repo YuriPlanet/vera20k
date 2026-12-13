@@ -5,7 +5,7 @@
 use vera20k_wasm_ext::{DOMAIN_ALL, Status};
 
 use super::tests::{ext_hash, install, mem_i32, mem_i64, prop, saved_and_loaded, vars_section};
-use super::{ModuleSource, PreparedExtModules, house_ref};
+use super::{ACTION_ADD_MONEY, ModuleSource, PreparedExtModules, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::skirmish_launch::{AiDifficulty, BotSeat, LaunchCountry};
 
@@ -19,27 +19,54 @@ const HOUSES: usize = 6;
 /// What a bot's `order` and house writes read as "not called".
 const SKIPPED: i32 = 99;
 
+/// Credits the bot gives its own house.
+const BONUS: i64 = 500;
+/// `AddScore` (RFC appendix action 1032): an action on a house that a bot
+/// may not run, on its own house either.
+const ADD_SCORE: i32 = 1032;
+
 /// A bot. `on_scenario_start` reads `SeatHouse` (value at 0, status at 8),
 /// writes `ControlDomains` = 15 on houses 0..[`HOUSES`] (statuses at
-/// 16 + 4i), a variable (status at 48) and `IgnorePrerequisites` on its own
-/// house (status at 56), and sends an empty order (the zeros at 4096) to
-/// each other house that exists (statuses at 64 + 4i, [`SKIPPED`] for its
-/// own and for none); `on_frame` counts its calls at 52 and traps on call
-/// `trap_at` (never for -1).
+/// 16 + 4i), a variable (status at 48), `IgnorePrerequisites` on its own
+/// house (status at 56) and `InstantProduction` = 1 on it (status at 92),
+/// runs `AddScore` on its own house (status at 96), and sends an empty
+/// order (the zeros at 4096) to each other house that exists (statuses at
+/// 64 + 4i, [`SKIPPED`] for its own and for none; `Index` read into 200).
+/// It gives houses 0..[`HOUSES`] [`BONUS`] credits with `AddMoney`
+/// (statuses at 320 + 4i, its own house's `Money` before at 400 and after
+/// at 408, the action's parameters at 128..200) and writes
+/// `IgnorePrerequisites` (statuses at 352 + 4i) and `InstantProduction` = 1
+/// (statuses at 416 + 4i) on each.
+/// `on_frame` counts its calls at 52 and traps on call `trap_at` (never
+/// for -1).
 fn bot(trap_at: i32) -> Vec<u8> {
     let (seat, control) = (prop("SeatHouse"), prop("ControlDomains"));
     let (index, controls) = (prop("Index"), prop("IgnorePrerequisites"));
+    let (instant, money) = (prop("InstantProduction"), prop("Money"));
     let claims: String = (0..HOUSES)
         .map(|i| {
             let house = house_ref(i);
             format!(
                 "(i32.store (i32.const {}) (call $set (i64.const {house}) (i32.const {control}) (i64.const 15)))
     (i32.store (i32.const {at}) (i32.const {SKIPPED}))
-    (if (i32.eqz (call $get (i64.const {house}) (i32.const {index}) (i32.const 128)))
+    (if (i32.eqz (call $get (i64.const {house}) (i32.const {index}) (i32.const 200)))
       (then (if (i64.ne (i64.load (i32.const 0)) (i64.const {house}))
         (then (i32.store (i32.const {at}) (call $order (i64.const {house}) (i32.const 4096) (i32.const 24)))))))\n",
                 16 + 4 * i,
                 at = 64 + 4 * i,
+            )
+        })
+        .collect();
+    let cheats: String = (0..HOUSES)
+        .map(|i| {
+            let house = house_ref(i);
+            format!(
+                "(i32.store (i32.const {}) (call $action (i32.const {ACTION_ADD_MONEY}) (i64.const {house}) (i32.const 128) (i32.const 72) (i32.const 256)))
+    (i32.store (i32.const {}) (call $set (i64.const {house}) (i32.const {controls}) (i64.const 1)))
+    (i32.store (i32.const {}) (call $set (i64.const {house}) (i32.const {instant}) (i64.const 1)))\n",
+                320 + 4 * i,
+                352 + 4 * i,
+                416 + 4 * i,
             )
         })
         .collect();
@@ -49,12 +76,19 @@ fn bot(trap_at: i32) -> Vec<u8> {
   (import "vera:sim@1.0" "set" (func $set (param i64 i32 i64) (result i32)))
   (import "vera:sim@1.0" "var_set" (func $var_set (param i64 i32 i64) (result i32)))
   (import "vera:sim@1.0" "order" (func $order (param i64 i32 i32) (result i32)))
+  (import "vera:sim@1.0" "action" (func $action (param i32 i64 i32 i32 i32) (result i32)))
   (memory (export "memory") 1)
   (func (export "on_scenario_start")
     (i32.store (i32.const 8) (call $get (i64.const {GLOBAL}) (i32.const {seat}) (i32.const 0)))
     {claims}
     (i32.store (i32.const 48) (call $var_set (i64.const 0) (i32.const 0) (i64.const 1)))
-    (i32.store (i32.const 56) (call $set (i64.load (i32.const 0)) (i32.const {controls}) (i64.const 1))))
+    (i32.store (i32.const 56) (call $set (i64.load (i32.const 0)) (i32.const {controls}) (i64.const 1)))
+    (i32.store (i32.const 92) (call $set (i64.load (i32.const 0)) (i32.const {instant}) (i64.const 1)))
+    (drop (call $get (i64.load (i32.const 0)) (i32.const {money}) (i32.const 400)))
+    (i64.store (i32.const 144) (i64.const {BONUS}))
+    (i32.store (i32.const 96) (call $action (i32.const {ADD_SCORE}) (i64.load (i32.const 0)) (i32.const 128) (i32.const 72) (i32.const 256)))
+    {cheats}
+    (drop (call $get (i64.load (i32.const 0)) (i32.const {money}) (i32.const 408))))
   (func (export "on_frame")
     (i32.store (i32.const 52) (i32.add (i32.load (i32.const 52)) (i32.const 1)))
     (if (i32.eq (i32.load (i32.const 52)) (i32.const {trap_at})) (then unreachable))))"#
@@ -108,11 +142,12 @@ fn house_index(scene: &HeadlessScenario, name: &str) -> usize {
 }
 
 /// Each bot plays its own seat: `SeatHouse` names it, it holds every
-/// domain there, and every other house and every write past its own play
-/// refuse: claims and orders elsewhere, a variable, its own house's
-/// production controls. A map module cannot set a bot's unit's mission. A
-/// save keeps the seats. A bot that traps stops alone and its house keeps
-/// the claims, so the native AI never takes it over.
+/// domain there, it may give its own house money and production controls,
+/// and every other house and every write past its own play refuse: claims,
+/// orders, money and production controls elsewhere, a variable. A map
+/// module cannot set a bot's unit's mission. A save keeps the seats. A bot
+/// that traps stops alone and its house keeps the claims, so the native AI
+/// never takes it over.
 #[test]
 #[ignore = "slow; CI runs it"]
 fn two_bots_each_play_their_own_seat() {
@@ -144,7 +179,23 @@ fn two_bots_each_play_their_own_seat() {
             );
         }
         assert_eq!(mem_i32(&scene, slot, 48), Status::Refused as i32);
-        assert_eq!(mem_i32(&scene, slot, 56), Status::Refused as i32);
+        assert_eq!(mem_i32(&scene, slot, 56), Status::Ok as i32);
+        assert_eq!(mem_i32(&scene, slot, 92), Status::Ok as i32);
+        assert_eq!(mem_i32(&scene, slot, 96), Status::Refused as i32, "bot {slot} AddScore");
+        for house in 0..HOUSES {
+            for (what, at) in [("AddMoney", 320), ("IgnorePrerequisites", 352), ("InstantProduction", 416)] {
+                let status = mem_i32(&scene, slot, at + 4 * house);
+                assert_eq!(
+                    status == Status::Ok as i32,
+                    house == own,
+                    "bot {slot} {what} on house {house}: status {status}"
+                );
+            }
+        }
+        assert_eq!(mem_i64(&scene, slot, 408) - mem_i64(&scene, slot, 400), BONUS);
+        let controls = scene.sim().ext_modules().held().house_controls(own as u32);
+        assert!(controls.ignore_prerequisites, "bot {slot}'s house ignores prerequisites");
+        assert_eq!(controls.instant_production, 1, "bot {slot}'s house finishes buildings at once");
         let orders: Vec<_> = (0..HOUSES)
             .map(|house| mem_i32(&scene, slot, 64 + 4 * house))
             .collect();
@@ -180,6 +231,9 @@ fn two_bots_each_play_their_own_seat() {
     );
     assert_eq!(mem_i32(&scene, 1, 52), 3);
     assert!(mem_i32(&scene, 0, 52) > 3, "alpha's frames go on");
+    // What beta set for its house stays, as completed effects do.
+    let controls = scene.sim().ext_modules().held().house_controls(seats[1] as u32);
+    assert!(controls.ignore_prerequisites && controls.instant_production == 1, "{controls:?}");
 
     // A map module gives a bot's unit a Guard mission: refused.
     let unit = {

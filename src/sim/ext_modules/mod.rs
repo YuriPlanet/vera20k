@@ -1025,11 +1025,15 @@ impl SimHost for Host<'_, '_> {
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
         let name = property_name(prop).unwrap_or_default();
-        // A bot writes its own house's `ControlDomains` and its own
-        // objects' `Mission`, and nothing else (RFC 0001 6j).
+        // A bot writes its own house's `ControlDomains`, `InstantProduction`
+        // and `IgnorePrerequisites` and its own objects' `Mission`, and
+        // nothing else (RFC 0001 6j).
         if self.source.is_bot() {
             let own = match (decode_ref(reference)?, name) {
-                (Some(Ref::House(index)), "ControlDomains") => self.seat_house() == Some(index),
+                (
+                    Some(Ref::House(index)),
+                    "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
+                ) => self.seat_house() == Some(index),
                 (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
                 (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
                 _ => false,
@@ -1208,8 +1212,13 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
+        // A bot runs one action: `AddMoney` on its own house (RFC 0001 6j).
         if self.source.is_bot() {
-            return Ok((0, Status::Refused));
+            let own_money = kind == ACTION_ADD_MONEY
+                && matches!(decode_ref(target), Ok(Some(Ref::House(index))) if self.seat_house() == Some(index));
+            if !own_money {
+                return Ok((0, Status::Refused));
+            }
         }
         let context = ActionContext {
             rules: self.rules,
