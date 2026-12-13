@@ -64,10 +64,12 @@ gh workflow view android-release.yml -R "$SHELL_REPO" --ref "$SHELL_MAIN" --yaml
 
 Start only missing work. Skip completed steps, including candidate creation when
 resuming a promotion or a published release. Dispatch a new desktop candidate from
-engine `main`.
+engine `main`. For a coordinated start, record the shell pin in its run title for
+[automatic recovery](recovery.md). Omit `test_shell_sha` for desktop alone.
+The input records the intended test. Still dispatch the test APK below.
 
 ```bash
-gh workflow run release.yml -R "$ENGINE" --ref main -f publish=draft
+gh workflow run release.yml -R "$ENGINE" --ref main -f publish=draft -f test_shell_sha="$SHELL_SHA"
 ```
 
 Capture the run URL and ID. Check `gh run view "$RUN" -R "$ENGINE" --json headSha,event,headBranch,url`
@@ -118,16 +120,19 @@ optimized rebuild are required for a new dev build.
 
 `nightly.yml` can publish a dev build from main at 18:00 UTC on days main has changed.
 Check `gh workflow list -R "$ENGINE" --all` for its state. For a standalone dev build
-use the desktop command above. Use `publish=none` for tests and artifacts without a tag,
+omit `test_shell_sha` from the desktop command above. Use `publish=none` for tests and artifacts without a tag,
 or `publish=prerelease` only for an explicitly requested public dev build.
 
 1. Tell the maintainer when the run starts. Only they approve the three `sign and notarize`
    jobs in `macos-signing` through Review deployments, including on nightlies. These cover
    both game images and the launcher's universal image.
-2. Follow each run once with `gh run watch "$RUN" -R "$ENGINE" --exit-status` or the
-   shell equivalent. For a manual Release run with only "not acquired by Runner" failures,
-   check `release-rerun.yml` for automatic retries through the third attempt. Nightly
-   dispatches can need manual recovery. Tell the maintainer if signing needs approval again.
+2. Monitor each candidate, including early failed jobs, with
+   `python3 -m tools.release_recovery status` (Python 3.11+). Follow the
+   [recovery loop](recovery.md) on failure. Only verified infrastructure faults
+   qualify for same-commit retries. For a confirmed code defect, fix it, validate
+   it, get independent review, merge the repair and restart from the corrected
+   commit within the maintainer's authorization. Continue with the new run.
+   Tell the maintainer when signing needs approval again.
 3. Check all jobs including the launcher, installer and updater tests. Verify five game
    and three launcher files and, when created, the dev tag (`DEV_TAG`) and its commit.
    Exercise the packaged game and launcher together, including updating from the previous
