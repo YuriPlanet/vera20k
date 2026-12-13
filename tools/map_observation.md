@@ -5,6 +5,23 @@
 and retains a hidden-window GPU readback. This is a production observation, not a
 native comparator or a gameplay/pixel parity certification.
 
+## Comparing loose maps across directories
+
+For an absolute `launch.selected_map_file`, the loader opens that path and the
+simulation keeps just the file name, including its extension and case. A logical
+relative name keeps its subdirectories. Keep the same name, bytes, seed, rules
+and commands when moving a test between folders.
+
+The session hashes that name as part of the state reported in
+`final.deterministic_state_hash`. Saves use the session name alongside separate
+map and rules hashes. Replay reconstruction checks the same name for a rooted
+launch. A map beside the replay can supply the bytes.
+
+Compare the `map_source` length and SHA-256 separately to check the input bytes.
+Two maps with the same name can contain different data, and a change to a comment
+can alter the file digest without changing play. A state hash alone cannot
+establish file identity.
+
 ## Accepted random maps
 
 A profile selecting the exact normal `RandMap.Sed` record can observe a generated
