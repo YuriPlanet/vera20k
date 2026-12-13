@@ -53,9 +53,10 @@ bunker link.
 
 The install machine's state owner is `BunkerRuntime`; `has_odd_foundation`
 gates every odd-centre branch on `rules.phobos()`, so unmodified retail data
-still plays the stock even-foundation behaviour. The rules digest includes the
-global delay when it differs from 15 and any authored per-type delay or
-`BunkerableAnyway`.
+still plays the stock even-foundation behaviour. The rules digest includes an
+effective global delay (when it differs from 15 and a bunker type exists),
+per-type delays on bunker types that differ from that global value, and
+`BunkerableAnyway` types while a bunker type exists.
 
 `[General] Phobos=no` keeps stock even-foundation docking, stock 15-frame
 repair cadence and the stock admission checks. The keys themselves turn the

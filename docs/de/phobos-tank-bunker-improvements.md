@@ -57,9 +57,10 @@ keine allgemeine Umgehung der Bunkerverbindung.
 Der Zustandsbesitzer der Installationsmaschine ist `BunkerRuntime`;
 `has_odd_foundation` beschränkt jeden Zweig für ungerade Mitten auf
 `rules.phobos()`, sodass unveränderte Retail-Daten weiterhin das ursprüngliche
-Verhalten mit geradem Fundament spielen. Der Regel-Digest enthält das globale
-Intervall, wenn es von 15 abweicht, sowie jeden autorisierten Typwert oder
-`BunkerableAnyway`.
+Verhalten mit geradem Fundament spielen. Der Regel-Digest enthält ein
+wirksames globales Intervall, wenn es von 15 abweicht und ein Bunkertyp
+existiert, typbezogene Intervalle auf Bunkertypen, die von diesem globalen Wert
+abweichen, sowie `BunkerableAnyway`-Typen, solange ein Bunkertyp existiert.
 
 `[General] Phobos=no` behält das ursprüngliche Andocken mit geradem Fundament,
 den 15-Frame-Reparaturtakt und die ursprünglichen Zulassungsprüfungen. Die

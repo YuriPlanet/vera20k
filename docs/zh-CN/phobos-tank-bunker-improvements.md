@@ -33,6 +33,6 @@ BunkerableAnyway=false             ; 跳过静态准入检查
 
 `BunkerableAnyway=yes` 只绕过静态检查。载具仍需要 `Bunkerable=yes`；被寄生的载具和主 `Locomotor` 为 `Hover` 的载具仍会被拒绝，且主 `Locomotor` 必须是 Drive、Walk、Tunnel、Teleport 或 Jumpjet。没有炮塔或 `OmniFire=no` 的载具进入碉堡后仍会转身。这是 Phobos 的 `0x70FB73` 钩子，不是对碉堡链接的全面绕过。
 
-安装状态机的状态所有者是 `BunkerRuntime`；`has_odd_foundation` 把每个奇数中心分支都限定在 `rules.phobos()` 下，所以未修改的零售数据仍按原版偶数占地行为运行。规则摘要会在全局间隔不是 15，或存在按类型定义的间隔、`BunkerableAnyway` 时包含本功能。
+安装状态机的状态所有者是 `BunkerRuntime`；`has_odd_foundation` 把每个奇数中心分支都限定在 `rules.phobos()` 下，所以未修改的零售数据仍按原版偶数占地行为运行。规则摘要会在存在 Bunker 建筑、且全局间隔不是 15 时包含全局间隔；在 Bunker 类型上的按类型间隔与该全局值不同，或存在 `BunkerableAnyway` 类型时也会包含相应值。
 
 `[General] Phobos=no` 保持原版偶数占地停靠、15 帧维修节奏和原版准入检查。没有 `Phobos=` 键回答时，这些键本身会打开 Phobos 开关。

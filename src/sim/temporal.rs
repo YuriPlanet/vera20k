@@ -1190,6 +1190,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 self.map.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
                 &self.ares_tunnels,
                 self.session.binary_frame(),
                 target,

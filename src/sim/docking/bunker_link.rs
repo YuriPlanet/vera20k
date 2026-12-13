@@ -551,6 +551,7 @@ pub(crate) fn release_normal(
         unit_id,
         movement_zone,
         rules,
+        odd_foundation,
     ) {
         sim.set_unit_destination(
             unit_id,
@@ -636,6 +637,7 @@ impl Simulation {
             &self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             self.map.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
             &self.ares_tunnels,
             self.session.binary_frame(),
             building_id,
@@ -665,6 +667,7 @@ pub(crate) fn release_sell_destroy(
     resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlays: Option<&OverlayGrid>,
+    zone_grid: Option<&ZoneGrid>,
     ares_tunnels: &AresTunnels,
     binary_frame: u32,
     building_id: u64,
@@ -701,6 +704,7 @@ pub(crate) fn release_sell_destroy(
             path_grid_slot,
             resolved_terrain,
             overlays,
+            zone_grid,
             binary_frame,
             building_id,
             unit_id,
@@ -768,6 +772,7 @@ fn queue_odd_foundation_eject(
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
     resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
+    zone_grid: Option<&ZoneGrid>,
     binary_frame: u32,
     building_id: u64,
     unit_id: u64,
@@ -789,7 +794,7 @@ fn queue_odd_foundation_eject(
         &substrate.entities,
         interner,
         terrain_objects,
-        None,
+        zone_grid,
         path_grid_slot.as_deref(),
         resolved_terrain.as_ref(),
         overlays,
@@ -798,6 +803,7 @@ fn queue_odd_foundation_eject(
         unit_id,
         movement_zone,
         rules,
+        true,
     ) else {
         return;
     };
@@ -1326,7 +1332,8 @@ pub(super) fn reset_bunker_idle(substrate: &mut ObjectSubstrate, building_id: u6
 /// SpeedType, zone -1, MovementZone Normal, 1x1, bridges allowed and a
 /// zeroed target. A failed search is the zero cell, which the caller still
 /// takes as the destination (`0x004597E8..0x004597FA`). Phobos' odd-foundation
-/// eject reuses this seed and search with the unit type's MovementZone.
+/// eject reuses this seed and search with the unit type's MovementZone and
+/// keeps the seed target when no cell passes.
 fn bunker_exit_cell(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1344,6 +1351,7 @@ fn bunker_exit_cell(
     unit_id: u64,
     movement_zone: crate::rules::locomotor_type::MovementZone,
     rules: &RuleSet,
+    fallback_to_seed: bool,
 ) -> Option<(u16, u16)> {
     use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
     let building = entities.get(building_id)?;
@@ -1353,6 +1361,20 @@ fn bunker_exit_cell(
         i32::from((building.position.rx() as i16).wrapping_sub(1)),
         i32::from((building.position.ry() as i16).wrapping_add(1)),
     );
+    let mut args = NearbyArgs::plain(
+        PassabilityArgs {
+            speed_type,
+            required_zone_id: None,
+            movement_zone,
+            bridge_aware_zone: false,
+        },
+        NearbyFootprint::SINGLE,
+    );
+    if fallback_to_seed {
+        // Phobos' EjectBunkeredUnit passes the same `cell` as NearByLocation's
+        // target; the nearest-to-target pick replaces native's frame-modulo pick.
+        args.target_cell = Some(seed);
+    }
     Some(
         nearby_passable_cell(
             playfield_bounds,
@@ -1367,17 +1389,16 @@ fn bunker_exit_cell(
             overlays,
             binary_frame,
             seed,
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type,
-                    required_zone_id: None,
-                    movement_zone,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::SINGLE,
-            ),
+            args,
         )
-        .unwrap_or((0, 0)),
+        .unwrap_or(if fallback_to_seed {
+            (
+                u16::try_from(seed.0).unwrap_or(0),
+                u16::try_from(seed.1).unwrap_or(0),
+            )
+        } else {
+            (0, 0)
+        }),
     )
 }
 
@@ -2591,6 +2612,7 @@ mod tests {
             &sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             sim.map.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             2,

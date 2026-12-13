@@ -815,20 +815,31 @@ impl RuleSet {
             // Tank-bunker admission and its install cadence change what a
             // match does; hash authored values only, so a Phobos game that
             // never uses the feature keeps its earlier digest.
+            let has_bunker = self.object_list.iter().any(|object| object.bunker);
             let bunker_types: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
-                self.object_list
-                    .iter()
-                    .filter(|object| {
-                        object.bunkerable_anyway || object.bunker_state_update_delay.is_some()
-                    })
-                    .map(|object| {
-                        (
-                            (object.category, object.id.to_ascii_uppercase()),
-                            (object.bunkerable_anyway, object.bunker_state_update_delay),
-                        )
-                    })
-                    .collect();
-            if self.general.bunker_state_update_delay != 15 || !bunker_types.is_empty() {
+                if has_bunker {
+                    self.object_list
+                        .iter()
+                        .filter(|object| {
+                            object.bunkerable_anyway
+                                || (object.bunker
+                                    && object.bunker_state_update_delay.is_some_and(|delay| {
+                                        delay != self.general.bunker_state_update_delay
+                                    }))
+                        })
+                        .map(|object| {
+                            (
+                                (object.category, object.id.to_ascii_uppercase()),
+                                (object.bunkerable_anyway, object.bunker_state_update_delay),
+                            )
+                        })
+                        .collect()
+                } else {
+                    BTreeMap::new()
+                };
+            if (has_bunker && self.general.bunker_state_update_delay != 15)
+                || !bunker_types.is_empty()
+            {
                 b"phobos-bunker-enhancement-v1".hash(&mut hasher);
                 self.general.bunker_state_update_delay.hash(&mut hasher);
                 bunker_types.hash(&mut hasher);
