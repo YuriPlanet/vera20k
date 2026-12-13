@@ -1477,3 +1477,19 @@ fn simulation_config_hash_covers_spawner_blackout_and_missile_cell() {
         "the non-default MissileSpawnAttackCell changes the Phobos digest"
     );
 }
+
+#[test]
+fn simulation_config_hash_covers_per_aircraft_curley_shuffle() {
+    let aircraft = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=100\n{key}"
+        )))
+        .unwrap()
+    };
+    let inherited = aircraft("");
+    assert_ne!(
+        inherited.simulation_config_hash(),
+        aircraft("CurleyShuffle=no\n").simulation_config_hash(),
+        "an authored per-type CurleyShuffle changes the Phobos digest"
+    );
+}
