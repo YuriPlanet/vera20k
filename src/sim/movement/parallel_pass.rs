@@ -180,8 +180,7 @@ pub(crate) enum MovePlan {
     Deferred,
 }
 
-/// Boxed payload for [`PureMove::TrackActiveSameCell`] so the common small
-/// `MovePlan` variants keep `Vec<MovePlan>` compact in L2 cache.
+/// Motion and optional reservation changes from a vehicle already on a track.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TrackActiveSameCellPlan {
     pub(crate) family: TrackFamily,
@@ -197,8 +196,7 @@ pub(crate) struct TrackActiveSameCellPlan {
     pub(crate) crossing: Option<TrackCellCrossing>,
 }
 
-/// Boxed payload for [`PureMove::TrackFreshAccept`] so the common small
-/// `MovePlan` variants keep `Vec<MovePlan>` compact in L2 cache.
+/// Motion, route and reservation changes for the first step of a track.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TrackFreshAcceptPlan {
     pub(crate) family: TrackFamily,
@@ -387,89 +385,32 @@ impl PureMove {
     }
 }
 
-impl PureMove {
-    /// Only same-cell steps with no raw marks, fresh claims or slope
-    /// transition can be published after the ordered occupancy commits.
-    /// The remaining commits read their own actor and the cell indexes.
-    #[inline]
-    fn local_steps(&self) -> Option<u32> {
-        match self {
-            Self::WalkSameCell { .. } => Some(0),
-            Self::TrackActiveSameCell(plan)
-                if plan.slope.is_none()
-                    && plan.unmark_start.is_none()
-                    && plan.unmark_handoff.is_none()
-                    && plan.crossing.is_none() =>
-            {
-                Some(plan.moved_steps)
-            }
-            _ => None,
-        }
-    }
-}
-
-/// Both the serial and the parallel path use the same local update.
-#[inline]
-fn apply_pose(pose: GroundPoseMut<'_>, update: &PureMove) {
-    match update {
-        &PureMove::WalkSameCell {
-            new_pos,
-            new_facing,
-        } => {
-            if let Some(loco) = pose.locomotor {
-                loco.begin_walk_motion();
-            }
-            pose.speed.set_speed_fraction(SIM_ONE);
-            *pose.facing = new_facing;
-            *pose.position = new_pos;
-            pose.path.clear_blockage();
-            pose.path.clear_scold_latch();
-        }
-        PureMove::TrackActiveSameCell(plan) => {
-            if let Some(loco) = pose.locomotor {
-                if let Some(target) = plan.new_target {
-                    loco.store_track_target_fraction_native(plan.family, target);
-                }
-                loco.store_track_progress(plan.family, plan.new_progress);
-            }
-            if let Some(bits) = plan.new_applied_bits {
-                pose.speed.set_speed_fraction_native_bits(bits);
-            }
-            *pose.position = plan.new_pos;
-            *pose.facing = plan.new_facing;
-        }
-        _ => unreachable!("only walking and active track steps write a local pose"),
-    }
-}
+mod stream;
+pub(crate) use stream::MovementBatch;
+use stream::{Command, Decision, GroundUpdate};
 
 /// Evaluate movement plans for all `candidates` in parallel over immutable
 /// narrow component borrows.
 pub(crate) fn compute_movement_batch(
     view: &ParallelMoveView<'_>,
     candidates: &[MoveCandidate],
-) -> Vec<MovePlan> {
+) -> MovementBatch {
     let admission = EntryReadContext::for_movement(view);
-    crate::sim::parallel::map_indices_with_worker_init(
-        candidates.len(),
-        || view.dummy.detach(),
-        |detached, idx| {
-            if let Some(ahead) = candidates.get(idx + 4) {
-                view.entities.warm_at_slot(ahead.slot);
-            }
-            let candidate = candidates[idx];
-            // These vehicles need to see the cell just released by the
-            // vehicle in front of them during the ordered movement commit.
-            if view
-                .path_batch
-                .is_some_and(|batch| batch.in_file(candidate.id))
-            {
-                return MovePlan::Deferred;
-            }
-            let (plan, stamped) =
-                detached.scope_stamps(|| compute_one_mover(view, &admission, candidate));
-            if stamped { MovePlan::Deferred } else { plan }
-        },
-    )
+    MovementBatch::build(candidates.len(), view.dummy, |idx| {
+        if let Some(ahead) = candidates.get(idx + 4) {
+            view.entities.warm_at_slot(ahead.slot);
+        }
+        let candidate = candidates[idx];
+        // These vehicles need to see the cell just released by the
+        // vehicle in front of them during the ordered movement commit.
+        if view
+            .path_batch
+            .is_some_and(|batch| batch.in_file(candidate.id))
+        {
+            return Decision::Ordered(MovePlan::Deferred);
+        }
+        compute_one_mover(view, &admission, candidate)
+    })
 }
 
 /// Commit all [`MovePlan::Pure`] updates directly into `entities`,
@@ -492,63 +433,86 @@ pub(crate) fn apply_pure_movement_batch(
     ares_form: bool,
     binary_frame: u32,
     candidates: &[MoveCandidate],
-    plans: &[MovePlan],
+    plans: &MovementBatch,
 ) -> (Vec<bool>, Vec<usize>) {
     let mut local = GroundSteps::for_batch(entities, candidates.len());
     let mut admitted = vec![false; candidates.len()];
     let mut deferred = Vec::new();
     let mut claimed_vehicle_cells: LookupSet<(u16, u16)> = LookupSet::default();
-    for (idx, (candidate, plan)) in candidates.iter().zip(plans.iter()).enumerate() {
-        // VERA-only (sim-scale, results unchanged): ask for what the commit a
-        // few plans on writes (`util::prefetch`).
-        if let Some(MovePlan::Pure { slot, update }) =
-            plans.get(idx + crate::util::prefetch::COMMIT_AHEAD)
-            && update.writes_entity()
-        {
-            entities.warm_movement_at(*slot);
-        }
-        match plan {
-            MovePlan::NotAdmitted => {}
-            MovePlan::Deferred => {
-                deferred.push(idx);
-            }
-            MovePlan::Pure { slot, update } => {
-                if let Some(writes) = local.as_mut()
-                    && let Some(steps) = update.local_steps()
-                {
-                    writes.stage(entities, *slot, candidate.id, update);
-                    stats.movers_total = stats.movers_total.saturating_add(1);
-                    stats.moved_steps = stats.moved_steps.saturating_add(steps);
-                    admitted[idx] = true;
-                    continue;
+    for (idx, command) in plans.commands().enumerate() {
+        let candidate = candidates[idx];
+        match command {
+            Command::Wait(request) => {
+                if let Some(request) = request {
+                    register_deferred(
+                        path_batch,
+                        resolved_terrain,
+                        overlay_grid,
+                        entities,
+                        candidate.id,
+                        request,
+                        request,
+                    );
                 }
-                if apply_pure_one(
-                    entities,
-                    occupancy,
-                    hidden_occupation,
-                    raw_cell_occupation,
-                    path_batch,
-                    locomotor_rests,
-                    stats,
-                    &mut claimed_vehicle_cells,
-                    path_grid,
-                    resolved_terrain,
-                    overlay_grid,
-                    ares_form,
-                    binary_frame,
-                    candidate.id,
-                    *slot,
-                    update,
-                ) {
-                    admitted[idx] = true;
+                stats.movers_total = stats.movers_total.saturating_add(1);
+            }
+            Command::Local(slot, step) => {
+                if let Some(writes) = local.as_mut() {
+                    writes.stage(entities, slot, candidate.id, step);
                 } else {
-                    deferred.push(idx);
+                    entities.with_steady_preserving_mut_and_facing_at_slot(
+                        slot,
+                        candidate.id,
+                        true,
+                        resolved_terrain,
+                        |actor, facing| {
+                            step.apply(GroundPoseMut::borrow(actor, facing));
+                        },
+                    );
+                }
+                stats.movers_total = stats.movers_total.saturating_add(1);
+                stats.moved_steps = stats.moved_steps.saturating_add(step.moved_steps());
+            }
+            Command::Ordered(plan, ahead) => {
+                if let Some(slot) = ahead {
+                    entities.warm_movement_at(slot);
+                }
+                match plan {
+                    MovePlan::NotAdmitted => continue,
+                    MovePlan::Deferred => {
+                        deferred.push(idx);
+                        continue;
+                    }
+                    MovePlan::Pure { slot, update } => {
+                        if !apply_pure_one(
+                            entities,
+                            occupancy,
+                            hidden_occupation,
+                            raw_cell_occupation,
+                            path_batch,
+                            locomotor_rests,
+                            stats,
+                            &mut claimed_vehicle_cells,
+                            path_grid,
+                            resolved_terrain,
+                            overlay_grid,
+                            ares_form,
+                            binary_frame,
+                            candidate.id,
+                            *slot,
+                            update,
+                        ) {
+                            deferred.push(idx);
+                            continue;
+                        }
+                    }
                 }
             }
         }
+        admitted[idx] = true;
     }
     if let Some(writes) = local {
-        writes.publish(entities, resolved_terrain, apply_pose);
+        writes.publish(entities, resolved_terrain, |pose, step| step.apply(pose));
     }
     (admitted, deferred)
 }
@@ -708,10 +672,10 @@ fn compute_one_mover(
     view: &ParallelMoveView<'_>,
     admission: &EntryReadContext<'_>,
     candidate: MoveCandidate,
-) -> MovePlan {
+) -> Decision {
     let id = candidate.id;
     let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, id) else {
-        return MovePlan::NotAdmitted;
+        return Decision::Ordered(MovePlan::NotAdmitted);
     };
     let status = view.entities.movement_columns().status(slot);
     let quiet = candidate.entered_quiet && view.entities.is_quiet_at(slot);
@@ -724,70 +688,75 @@ fn compute_one_mover(
                     EntityCategory::Unit | EntityCategory::Infantry
                 ) && entity.active_tube().is_some())))
     {
-        return MovePlan::NotAdmitted;
+        return Decision::Ordered(MovePlan::NotAdmitted);
     }
     let Some(loco) = entity.locomotor.as_ref() else {
-        return MovePlan::NotAdmitted;
+        return Decision::Ordered(MovePlan::NotAdmitted);
     };
     if entity.sinking.is_active() || (!quiet && entity.is_falling_down()) || status.in_limbo() {
-        return MovePlan::NotAdmitted;
+        return Decision::Ordered(MovePlan::NotAdmitted);
     }
     if view.rules.ares() && entity.ares_drop_pod().is_some() {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     }
     if view.module_motion_active {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     }
     let kind = loco.active_kind();
     if !matches!(
         kind,
         LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Walk | LocomotorKind::Mech
     ) {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     }
     if view.rules.kratos()
         && entity_object_type(view.interner, entity, view.rules)
             .is_some_and(|object| object.kratos_freeze().frozen())
     {
-        return MovePlan::Pure {
+        return Decision::Ordered(MovePlan::Pure {
             slot,
             update: PureMove::NoOp,
-        };
+        });
     }
     // Phobos `FootExt::CannotMove`: a stationary Vehicle does not consume a
     // path, turn its hull or drive, even if one survived an older order.
     if entity_object_type(view.interner, entity, view.rules)
         .is_some_and(|object| view.rules.fixed_vehicle_for(object))
     {
-        return MovePlan::Pure {
+        return Decision::Ordered(MovePlan::Pure {
             slot,
             update: PureMove::NoOp,
-        };
+        });
     }
     if view.entities.is_locomotor_resting_at(slot) {
         let slope = sampled_slope_change(entity, status.on_bridge(), view.resolved_terrain);
-        return MovePlan::Pure {
+        return Decision::Ordered(MovePlan::Pure {
             slot,
             update: PureMove::RestingSlope { slope },
-        };
+        });
     }
     if !quiet && entity.navigation.destination_setter_owed() {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     }
-    match kind {
+    let plan = match kind {
         LocomotorKind::Mech => MovePlan::Deferred,
         LocomotorKind::Walk => {
             if loco.piggyback().is_some() {
-                return MovePlan::Deferred;
+                return Decision::Ordered(MovePlan::Deferred);
             }
             compute_walk(view, admission, id, slot, entity, status)
         }
         LocomotorKind::Drive | LocomotorKind::Ship => {
             let family = TrackFamily::from_kind(kind).expect("Drive/Ship family");
+            if super::track_head::active_track_family(entity).is_some() {
+                let slope = sampled_slope_change(entity, status.on_bridge(), view.resolved_terrain);
+                return compute_active_track(view, id, slot, entity, status, family, slope);
+            }
             compute_track(view, admission, id, slot, entity, status, quiet, family)
         }
         _ => MovePlan::Deferred,
-    }
+    };
+    Decision::Ordered(plan)
 }
 
 fn sampled_slope_change(
@@ -1392,11 +1361,6 @@ fn compute_track(
     let frame = view.session.binary_frame();
     let slope = sampled_slope_change(entity, status.on_bridge(), view.resolved_terrain);
     let loco = entity.locomotor.as_ref().expect("Drive/Ship locomotor");
-
-    // Active retained track (`active_track_family(entity).is_some()`).
-    if super::track_head::active_track_family(entity).is_some() {
-        return compute_active_track(view, id, slot, entity, status, family, slope);
-    }
 
     // Outer `process_track_turn`: same-cell Cell NavCom stops via world callbacks.
     if !quiet
@@ -2551,7 +2515,7 @@ fn compute_active_track(
     status: HotStatus,
     family: TrackFamily,
     slope: Option<u8>,
-) -> MovePlan {
+) -> Decision {
     // OpenTopped riders and parasites (Ares form or Fix Original Gameplay
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
     if (view.rules.parasite_follows_set_location() && entity.parasite.eater().is_some())
@@ -2560,11 +2524,11 @@ fn compute_active_track(
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty())
     {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     }
     let loco = entity.locomotor.as_ref().expect("active track locomotor");
     let Some(progress) = loco.track_progress(family) else {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     };
     let valid = loco.track_valid(family).unwrap_or(false);
     let latched = loco.track_turn_latched(family).unwrap_or(false);
@@ -2576,18 +2540,18 @@ fn compute_active_track(
         ((valid && progress.turn_index() != -1) || queue_eight) && (!latched || has_turret);
     if !admitted {
         let rest_speed_zero = track_rest_speed_writes(entity, status, family, false);
-        return MovePlan::Pure {
+        return Decision::Ordered(MovePlan::Pure {
             slot,
             update: PureMove::TrackNotAdmitted {
                 family,
                 slope,
                 rest_speed_zero,
             },
-        };
+        });
     }
     // Tube head with no selected track enters `track_tube_head`.
     if progress.turn_index() == -1 && queue_eight {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     }
     let mover_facts = view.entities.mover_facts_at(slot);
     let Some(speed) = super::track_speed::advance_pure(
@@ -2600,10 +2564,10 @@ fn compute_active_track(
         view.resolved_terrain,
         view.path_grid,
     ) else {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     };
     if speed.first_car.is_some() {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     }
 
     let head = loco
@@ -2625,12 +2589,12 @@ fn compute_active_track(
         first_dir,
         allow_cross_cell,
     ) else {
-        return MovePlan::Deferred;
+        return Decision::Ordered(MovePlan::Deferred);
     };
 
-    MovePlan::Pure {
+    Decision::active(
         slot,
-        update: PureMove::TrackActiveSameCell(Box::new(TrackActiveSameCellPlan {
+        TrackActiveSameCellPlan {
             family,
             slope,
             new_pos: step.new_pos,
@@ -2642,8 +2606,8 @@ fn compute_active_track(
             unmark_start: step.unmark_start,
             unmark_handoff: step.unmark_handoff,
             crossing: step.crossing,
-        })),
-    }
+        },
+    )
 }
 
 fn track_rest_speed_writes(
@@ -2920,15 +2884,8 @@ fn apply_pure_one(
                 entity.navigation.path_runtime_mut().clear_scold_latch();
             });
         }
-        PureMove::WalkSameCell { .. } => {
-            stats.movers_total = stats.movers_total.saturating_add(1);
-            entities.with_steady_preserving_mut_and_facing_at_slot(
-                slot,
-                id,
-                true,
-                resolved_terrain,
-                |entity, facing| apply_pose(GroundPoseMut::borrow(entity, facing), update),
-            );
+        PureMove::WalkSameCell { .. } | PureMove::BlockedWait { .. } => {
+            unreachable!("local steps and waits have their own movement streams")
         }
         &PureMove::WalkCrossCell {
             old_cell,
@@ -2974,20 +2931,6 @@ fn apply_pure_one(
                 Some(new_sub_cell),
                 CellListInsertion::PrependNonBuilding,
             );
-        }
-        &PureMove::BlockedWait { defer_path } => {
-            stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(request) = defer_path {
-                register_deferred(
-                    path_batch,
-                    resolved_terrain,
-                    overlay_grid,
-                    entities,
-                    id,
-                    request,
-                    request,
-                );
-            }
         }
         &PureMove::WalkBlockedCode2 {
             bridge_mismatch,
@@ -3192,7 +3135,8 @@ fn apply_pure_one(
                         if unmark_start.is_some() {
                             entity.navigation.path_runtime_mut().clear_blockage();
                         }
-                        apply_pose(GroundPoseMut::borrow(entity, hot.body_facing_mut()), update);
+                        GroundUpdate::track(plan)
+                            .apply(GroundPoseMut::borrow(entity, hot.body_facing_mut()));
                         if let Some(c) = crossing {
                             super::movement_bridge::apply_bridge_layer_state(
                                 &mut entity.locomotor,
@@ -3833,6 +3777,30 @@ mod tests {
         }
         candidates.reverse();
         plans.reverse();
+        let packed = MovementBatch::pack(&plans);
+        assert_eq!(packed.commands().count(), candidates.len());
+        for (command, candidate) in packed.commands().zip(&candidates) {
+            match (candidate.id % 4, command) {
+                (
+                    0,
+                    Command::Ordered(
+                        MovePlan::Pure {
+                            slot,
+                            update: PureMove::NoOp,
+                        },
+                        _,
+                    ),
+                ) => {
+                    assert_eq!(*slot, candidate.slot);
+                }
+                (kind @ (1 | 2), Command::Local(slot, step)) => {
+                    assert_eq!(slot, candidate.slot);
+                    assert_eq!(u64::from(step.moved_steps()), kind - 1);
+                }
+                (3, Command::Wait(None)) => {}
+                _ => panic!("movement plan out of order for {}", candidate.id),
+            }
+        }
         let run = |sim: &mut Simulation, chunk| {
             sim.substrate.entities.begin_pass();
             let mut stats = MovementTickStats::default();
@@ -3852,7 +3820,7 @@ mod tests {
                     false,
                     0,
                     ids,
-                    updates,
+                    &MovementBatch::pack(updates),
                 );
                 assert!(deferred.is_empty() && admitted.iter().all(|&ok| ok));
             }
@@ -3925,7 +3893,7 @@ mod tests {
             let view = move_view(&sim, &rules, &dummy);
             compute_movement_batch(&view, &candidates)
         };
-        let handoff = match &plans[0] {
+        let handoff = match plans.ordered_for_test(0) {
             MovePlan::Pure {
                 update: PureMove::TrackFreshAccept(plan),
                 ..
@@ -4018,7 +3986,7 @@ mod tests {
 
         // Pre-gate TrackTail (count_mover: false) keeps residual untouched.
         seed_residual(&mut sim, 19);
-        let plans = [MovePlan::Pure {
+        let plans = MovementBatch::pack(&[MovePlan::Pure {
             slot,
             update: PureMove::TrackTail {
                 family: TrackFamily::Drive,
@@ -4030,7 +3998,7 @@ mod tests {
                 defer_path: None,
                 count_mover: false,
             },
-        }];
+        }]);
         let mut rests = 0;
         let mut stats = MovementTickStats::default();
         let _ = apply_pure_movement_batch(
@@ -4095,10 +4063,10 @@ mod tests {
         ];
         for update in post_gate_updates {
             seed_residual(&mut sim, 23);
-            let plans = [MovePlan::Pure {
+            let plans = MovementBatch::pack(&[MovePlan::Pure {
                 slot,
                 update: update.clone(),
-            }];
+            }]);
             let _ = apply_pure_movement_batch(
                 &mut sim.substrate.entities,
                 &mut sim.substrate.occupancy,
@@ -4199,7 +4167,7 @@ mod tests {
                 body_frame_before_process: Some(0),
             },
         ];
-        let plans = [
+        let plans = MovementBatch::pack(&[
             MovePlan::Pure {
                 slot: s1,
                 update: base_tank.clone(),
@@ -4234,7 +4202,7 @@ mod tests {
                     install_batched_path: false,
                 },
             },
-        ];
+        ]);
         let mut rests = 0;
         let mut stats = MovementTickStats::default();
         let (admitted, deferred) = apply_pure_movement_batch(
@@ -4303,8 +4271,8 @@ mod tests {
         );
         let view = move_view(&sim, &rules, &dummy);
         let plans = compute_movement_batch(&view, &candidates);
-        assert!(matches!(plans[0], MovePlan::NotAdmitted));
-        assert!(matches!(plans[1], MovePlan::NotAdmitted));
+        assert!(matches!(*plans.ordered_for_test(0), MovePlan::NotAdmitted));
+        assert!(matches!(*plans.ordered_for_test(1), MovePlan::NotAdmitted));
     }
 
     #[test]
@@ -4464,7 +4432,7 @@ mod tests {
         };
         assert!(
             matches!(
-                plans[0],
+                *plans.ordered_for_test(0),
                 MovePlan::Pure {
                     update: PureMove::TrackTail {
                         latch: Some(false),
@@ -4474,7 +4442,7 @@ mod tests {
                 }
             ),
             "turn completion in empty cell must produce Pure TrackTail(latch=Some(false)), got {:?}",
-            plans[0]
+            *plans.ordered_for_test(0)
         );
         // Simulate another mover entering (10, 10) earlier in the same commit batch.
         let intruder = sim
@@ -4570,7 +4538,7 @@ mod tests {
         };
         assert!(
             matches!(
-                plans[0],
+                *plans.ordered_for_test(0),
                 MovePlan::Pure {
                     update: PureMove::WalkCrossCell {
                         old_cell: (10, 10),
@@ -4581,7 +4549,7 @@ mod tests {
                 }
             ),
             "clean infantry cell crossing must run pure, got {:?}",
-            plans[0]
+            *plans.ordered_for_test(0)
         );
         let mut rests = 0;
         let mut stats = MovementTickStats::default();
@@ -4686,14 +4654,14 @@ mod tests {
         };
         assert!(
             matches!(
-                &plans[0],
+                plans.ordered_for_test(0),
                 MovePlan::Pure {
                     update: PureMove::TrackFreshAccept(plan),
                     ..
                 } if plan.install_batched_path && plan.accepted_cell == (11, 10)
             ),
             "ready no-queue batched route must be consumed in parallel, got {:?}",
-            plans[0]
+            *plans.ordered_for_test(0)
         );
         assert!(
             std::mem::size_of::<MovePlan>() <= 96,
@@ -4776,7 +4744,7 @@ mod tests {
             entered_quiet: false,
             body_frame_before_process: Some(0),
         }];
-        let plans = [MovePlan::Pure {
+        let plans = MovementBatch::pack(&[MovePlan::Pure {
             slot,
             update: PureMove::TrackBlockedCode2 {
                 family: TrackFamily::Drive,
@@ -4789,7 +4757,7 @@ mod tests {
                 install_batched_path: Some(BatchedPathInstall::Code2Route),
                 clear_head_and_retire: false,
             },
-        }];
+        }]);
         let mut rests = 0;
         let mut stats = MovementTickStats::default();
         let (admitted, deferred) = apply_pure_movement_batch(
@@ -4943,7 +4911,7 @@ mod tests {
             entered_quiet: false,
             body_frame_before_process: Some(0),
         }];
-        let plans = [MovePlan::Pure {
+        let plans = MovementBatch::pack(&[MovePlan::Pure {
             slot,
             update: PureMove::TrackActiveSameCell(Box::new(TrackActiveSameCellPlan {
                 family: TrackFamily::Drive,
@@ -4964,7 +4932,7 @@ mod tests {
                     bridge_update: super::super::movement_bridge::BridgeStateUpdate::Unchanged,
                 }),
             })),
-        }];
+        }]);
         let mut rests = 0;
         let mut stats = MovementTickStats::default();
         let (admitted, deferred) = apply_pure_movement_batch(
