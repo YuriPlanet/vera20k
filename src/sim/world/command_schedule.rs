@@ -22,6 +22,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::command::MoveTogetherRecord;
 use crate::sim::command::{
     ABSTRACT_OBJECT_TARGET_KIND, CELL_TARGET_KIND, Command, CommandEnvelope, CommandSender,
     MEGAMISSION_ACTION_OFFSET, MEGAMISSION_DESTINATION_KIND_OFFSET,
@@ -1525,8 +1526,8 @@ impl Simulation {
             Command::Scatter { entity_id } => self
                 .substrate
                 .entities
-                .get(entity_id)
-                .map(|entity| (entity_id, entity.on_bridge())),
+                .status(entity_id)
+                .map(|status| (entity_id, status.on_bridge())),
             _ => None,
         };
         // PLACE resolves the completed Factory head before dispatch and may
@@ -1553,7 +1554,7 @@ impl Simulation {
         let placed_building_owner = placed_building_owner.filter(|_| applied);
         let synchronous_deploy = applied
             && matches!(cmd.payload, Command::DeployMcv { entity_id }
-            if self.substrate.entities.get(entity_id).is_none_or(|e| e.death.is_dying()));
+            if self.substrate.entities.status(entity_id).is_none_or(|status| status.is_dying()));
         let spawned_entity = synchronous_deploy
             || placed_building_owner.is_some()
             || applied && matches!(cmd.payload, Command::PlaceProducedMobile { .. })
@@ -1572,8 +1573,8 @@ impl Simulation {
             || scatter_bridge_before.is_some_and(|(id, before)| {
                 self.substrate
                     .entities
-                    .get(id)
-                    .is_some_and(|entity| entity.on_bridge() != before)
+                    .status(id)
+                    .is_some_and(|status| status.on_bridge() != before)
             });
         self.raise_module_command_outcome(rules, frame_effects, cmd, outcome);
         (applied, spawned_entity)
@@ -1660,6 +1661,21 @@ impl Simulation {
     fn native_formation_key(
         record: &crate::sim::command::CommandRecord,
     ) -> Option<((u8, i32, u8, i32), u16, u16)> {
+        if let Some(order) = MoveTogetherRecord::decode(record) {
+            let (x, y) = order.destination;
+            let (token, _) = crate::sim::command::MegaMissionTarget::Cell {
+                x: x as i16,
+                y: y as i16,
+            }
+            .token()
+            .ok()?;
+            // Keep each synchronized click separate from ordinary spreads.
+            return Some((
+                (MoveTogetherRecord::OPCODE, order.group as i32, 0, token),
+                x,
+                y,
+            ));
+        }
         let p = record.payload();
         if record.opcode() != MEGAMISSION_OPCODE
             || p[MEGAMISSION_DESTINATION_KIND_OFFSET] != CELL_TARGET_KIND
@@ -1702,6 +1718,9 @@ impl Simulation {
                 _ => None,
             });
         if let Some(record) = raw {
+            if let Some(order) = MoveTogetherRecord::decode(record) {
+                return Some(u64::from(order.actor));
+            }
             let p = record.payload();
             if record.opcode() != MEGAMISSION_OPCODE
                 || p[MEGAMISSION_SOURCE_KIND_OFFSET] != ABSTRACT_OBJECT_TARGET_KIND
@@ -1933,7 +1952,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                 else {
                     continue;
                 };
-                let Some(entity) = entities.get(entity_id) else {
+                let Some((entity, status)) = entities.get_with_status(entity_id) else {
                     continue;
                 };
                 // The receiver refuses an attached slave in every game mode.
@@ -1947,7 +1966,8 @@ pub(super) fn adjust_staged_megamission_destinations(
                     let granted_source = granted_source.filter(|_| {
                         command.admitted_formation_record().is_some_and(|record| {
                             record.house_id() == source
-                                && MegaMissionRecord::decode_planned(record).is_some()
+                                && (MegaMissionRecord::decode_planned(record).is_some()
+                                    || MoveTogetherRecord::decode(record).is_some())
                         })
                     });
                     let capability = if granted_source.is_some() {
@@ -1976,8 +1996,11 @@ pub(super) fn adjust_staged_megamission_destinations(
                 {
                     continue;
                 }
-                let location =
-                    crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
+                let location = crate::sim::movement::ground_pose::object_location(
+                    entity,
+                    status.on_bridge(),
+                    Some(terrain),
+                );
                 //64D27A reads the probe ray's origin through vt+0x4C. An
                 // error names a state native has no outcome for (a Tube
                 // member is filtered above, a Foot always has a
@@ -2002,10 +2025,13 @@ pub(super) fn adjust_staged_megamission_destinations(
             let mut member_target: Option<GroupMemberTarget> = None;
             // Only plain vehicle moves can use spare ground slots.
             // Keep mission targets, shared infantry cells and trains intact.
-            let plain_move = rules.general.astar_corridor && key.0.0 == 2 && key.0.2 == 0;
-            let mut assignments = group_destination::distribute_with_overflow(
+            let plain_move = rules.general.astar_corridor
+                && matches!(key.0.0, 2 | MoveTogetherRecord::OPCODE)
+                && key.0.2 == 0;
+            let mut assignments = group_destination::distribute_on_terrain(
                 clicked_target,
                 &members,
+                Some(terrain),
                 |member| {
                     use crate::rules::locomotor_type::{LocomotorKind, SpeedType};
                     plain_move
@@ -2491,6 +2517,10 @@ fn write_formation_destination(
     .token() else {
         return;
     };
+    if record.opcode() == MoveTogetherRecord::OPCODE {
+        MoveTogetherRecord::assign(record, destination);
+        return;
+    }
     record.payload_mut()[MEGAMISSION_DESTINATION_VALUE_OFFSET..MEGAMISSION_DESTINATION_KIND_OFFSET]
         .copy_from_slice(&token.to_le_bytes());
 }
@@ -2646,6 +2676,33 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 .command_applied(self.sim, record, applied);
             return;
         }
+        if let Some(record) = entry.record()
+            && record.opcode() == crate::sim::command::planning_batch::OPCODE
+        {
+            // Keep a large click ahead of a same-frame commit, including the
+            // last packet of a split click. Its members use the usual live
+            // sender/actor checks. Generated missions still get the normal
+            // formation spread together when their leg starts.
+            if let Some(orders) = crate::sim::command::planning_batch::unpack(record) {
+                // Unit types cannot change between members of one Connect.
+                // Discard negative capability checks before the next record.
+                self.sim.planning.unarmed_in_batch = Some(Default::default());
+                for order in orders {
+                    self.execute_order(&QueuedCommand::Native {
+                        record: order,
+                        diagnostic_issue_tick: self.execute_tick,
+                    });
+                }
+                self.sim.planning.unarmed_in_batch = None;
+            }
+            return;
+        }
+        self.execute_order(entry);
+    }
+}
+
+impl WorldCommandHost<'_, '_, '_> {
+    fn execute_order(&mut self, entry: &QueuedCommand) {
         let command = match entry {
             QueuedCommand::Native { record, .. } => decode_native_command_record(
                 &self.sim.substrate.entities,

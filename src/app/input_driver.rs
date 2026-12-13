@@ -1329,6 +1329,7 @@ pub(crate) fn in_game_key_edge(
             .input
             .formation_line_mut()
             .release_key(edge.physical);
+        state.match_state.input.release_move_together(edge.physical);
     }
     // VERA improvement (`[General] ClearHeldScrollKeysOnPause=`, default true)
     // and NPatch (NPExt item 95, #2941): a release clears the held key even
@@ -1551,6 +1552,16 @@ pub(crate) fn in_game_key_edge(
             );
             consumed
         };
+        if edge.state.is_pressed()
+            && !edge.repeat
+            && !consumed
+            && !locked
+            && !paused_at_event
+            && resolution
+                == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::MoveTogether)
+        {
+            state.match_state.input.press_move_together(edge.physical);
+        }
         // VERA formation line: its key is held, not run.
         if edge.state.is_pressed()
             && !consumed
@@ -2370,15 +2381,14 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         &state.settings,
     );
     // Minimap: gamemd re-centers only on press edges and ignores held motion
-    // (decompile 0x006539D0: `param_1 & 0x22` early-out). The touch HUD is the
-    // exception: a finger held on its small radar follows the finger, and the
-    // release only finishes that pan instead of issuing a minimap order.
+    // A finger drag on either Android radar or the browser HUD moves the
+    // camera and consumes the release without an order.
     #[cfg(any(
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
     if state.match_state.input.minimap_press_button() == Some(MouseButton::Left)
-        && crate::touch_hud::active()
+        && (cfg!(target_os = "android") || crate::touch_hud::active())
         && state.match_state.input.cursor_from_touch()
         && !state.match_state.is_input_locked()
     {

@@ -874,71 +874,59 @@ impl Simulation {
                 // and passengers board in their class PerCellProcess.
             }
             FrameStep::LocalAnims => {
-                // A visit can make and end local anims. The walk visits those
-                // that stood when it began, as a copy of the list would; an
-                // ended one's visit did nothing. It reads the list a stretch
-                // at a time, so most anims cost it no search of the list.
-                let end = self.substrate.anims.local_id_end();
-                let mut stretch = [0; 64];
-                let mut cursor = None;
-                loop {
-                    let count = self
-                        .substrate
-                        .anims
-                        .local_ids_after(cursor, end, &mut stretch);
-                    let Some(&last) = stretch[..count].last() else {
-                        break;
-                    };
-                    cursor = Some(last);
-                    for &id in &stretch[..count] {
-                        // No expiry reaches a presentation anim, which nothing
-                        // lists: it ends with its owner's UnInit instead
-                        // (`AnimConstructorInput::Presentation`).
-                        if presentation_anim_orphaned(
-                            &self.substrate.entities,
-                            &self.substrate.anims,
+                let callbacks = self.substrate.anims.advance_local_clocks(
+                    &self.interner,
+                    rules,
+                    self.session.binary_frame(),
+                    overlay_registry.is_some(),
+                );
+                for id in callbacks {
+                    // Owner expiry already concealed an attached flash.
+                    // Retire it here before another animation step.
+                    if presentation_anim_orphaned(
+                        &self.substrate.entities,
+                        &self.substrate.anims,
+                        id,
+                    ) {
+                        destroy_anim(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.building_upgrade_art_names,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.fog,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.expiry_listeners,
+                            &mut self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            &mut self.map.overlay_grid,
+                            &mut self.map.smudge_grid,
+                            &mut self.dirty_cells,
+                            &self.power_states,
+                            &mut self.alpha_shapes,
                             id,
-                        ) {
-                            destroy_anim(
-                                self.object_placement_scope_depth(),
-                                &mut self.substrate,
-                                &mut self.interner,
-                                &self.building_upgrade_art_names,
-                                &mut self.terrain_objects,
-                                &self.ore_growth_config,
-                                &mut self.ore_growth_state,
-                                &self.session,
-                                &mut self.scenario_rng,
-                                &mut self.native_unique_ids,
-                                &mut self.fog,
-                                &mut self.lifecycle_test_events,
-                                &mut self.sound_events,
-                                &mut self.projectiles,
-                                &mut self.waves,
-                                &mut self.expiry_listeners,
-                                &mut self.map.resolved_terrain,
-                                &self.map.shared_cell_dummy,
-                                &mut self.map.overlay_grid,
-                                &mut self.map.smudge_grid,
-                                &mut self.dirty_cells,
-                                &self.power_states,
-                                &mut self.alpha_shapes,
-                                id,
-                                rules,
-                            );
-                            continue;
-                        }
-                        frame.bridge_state_changed |= self
-                            .visit_anim(id, rules, overlay_registry, effects)
-                            .map_err(|error| {
-                                FrameAdvanceError::new(
-                                    self.session.tick(),
-                                    self.session.binary_frame(),
-                                    id,
-                                    error.to_string(),
-                                )
-                            })?;
+                            rules,
+                        );
+                        continue;
                     }
+                    frame.bridge_state_changed |= self
+                        .visit_anim(id, rules, overlay_registry, effects)
+                        .map_err(|error| {
+                            FrameAdvanceError::new(
+                                self.session.tick(),
+                                self.session.binary_frame(),
+                                id,
+                                error.to_string(),
+                            )
+                        })?;
                 }
                 // The presentation particle systems, which no Logic slot
                 // holds, run after it as the presentation anims do.

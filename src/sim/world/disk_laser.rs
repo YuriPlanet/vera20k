@@ -221,8 +221,10 @@ pub(crate) fn fire_disk_laser(
         cells.as_ref(),
     )
     .expect("retained Disk target");
-    let source_coord =
-        object_get_coords(entities.get(source).expect("retained Disk source"), terrain);
+    let (source_entity, source_status) = entities
+        .get_with_status(source)
+        .expect("retained Disk source");
+    let source_coord = object_get_coords(source_entity, source_status.on_bridge(), terrain);
     let facing = crate::util::direction_tables::facing16_between(
         [source_coord.x, source_coord.y],
         [target_coord.x, target_coord.y],
@@ -302,12 +304,16 @@ impl Simulation {
             let weapon = rules
                 .weapon(self.interner.resolve(weapon_id))
                 .expect("retained Disk weapon");
-            let source = self
+            let (source, source_status) = self
                 .substrate
                 .entities
-                .get(source_id)
+                .get_with_status(source_id)
                 .expect("live Disk source before Detach");
-            let mut from = object_get_coords(source, self.map.resolved_terrain.as_ref());
+            let mut from = object_get_coords(
+                source,
+                source_status.on_bridge(),
+                self.map.resolved_terrain.as_ref(),
+            );
             let cells = self
                 .map
                 .resolved_terrain
@@ -323,6 +329,7 @@ impl Simulation {
             .expect("live Disk target before Detach");
             if crate::sim::movement::air_movement::is_high_flying(
                 source,
+                source_status,
                 self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ) {
@@ -350,6 +357,11 @@ impl Simulation {
                 .interner
                 .object_type(source.type_ref(), rules)
                 .expect("Disk source type");
+            let source_hot = self
+                .substrate
+                .entities
+                .hot_of(source.stable_id())
+                .unwrap_or_default();
             let muzzle = fire_coordinate(
                 &self.substrate.entities,
                 &self.interner,
@@ -357,7 +369,11 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 rules,
-                &FireSource::of_entity(source),
+                &FireSource::of_entity(
+                    source,
+                    source_hot.body_facing(),
+                    source_hot.attack_target().target(),
+                ),
                 obj,
                 0,
                 source.seldom.weapon_burst.index(),

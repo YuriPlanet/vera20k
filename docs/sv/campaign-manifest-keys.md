@@ -22,7 +22,7 @@ Byt ut `<id>` mot uppdragets ID. Booleska nycklar tar `Yes`, `No`, `True`, `Fals
 | `Map` | Relativ sökväg | Obligatoriskt | Rummet och kartladdaren öppnar filen i seriemappen. Exempel `Map=maps/opening.map`. Filen måste ligga kvar inom serien när sökvägen löses. |
 | `MapSha256` | 64 hexsiffror | — | Kartkontrollen jämför filens SHA-256 med värdet. Deltagarna jämför kartfiler också när nyckeln saknas. |
 | `MinPlayers` | 1–128 | `1` | Minst så många spelare måste vara med före start. Sätt `MinPlayers=2` om båda rollerna krävs. Åskådare räknas inte. |
-| `MaxPlayers` | 1–128 | Roll- och rumsgräns | Vid anslutning gäller det minsta av värdet, antalet roller och rumsgränsen. Ett uppdrag utan roller har en plats. Använd `MaxPlayers=2` för två platser. |
+| `MaxPlayers` | 1–128 | Rummets kapacitet | Begränsar antalet spelare även när de delar fraktion. `MaxPlayers=2` tillåter högst två spelare. Rummets kapacitet gäller alltid. |
 | `Title` | Text | `ID` | Uppdragsväljaren och resultatskärmen visar titeln. Exempel `Title=Genombrott`. |
 | `Title.<locale>` | Text | `Title` | Uppdragsväljaren och resultatet använder titeln för gränssnittets språk. Exempel `Title.sv=Genombrott`. Reservordningen är densamma som för `[Campaign] Title.<locale>`. |
 
@@ -30,7 +30,7 @@ Byt ut `<id>` mot uppdragets ID. Booleska nycklar tar `Yes`, `No`, `True`, `Fals
 
 | Nyckel | Värden | Standard | När och hur nyckeln används |
 | --- | --- | --- | --- |
-| `RoleId=HouseId` | Fraktions-ID på kartan | `[Basic] Player` för en spelare | Vid start knyts rollen till en fraktion i kartans `[Houses]`. `Lead=Americans` och `Support=Americans` delar huvudfraktion. Varje roll tilldelas en spelare. |
+| `RoleId=HouseId` | Fraktions-ID på kartan | `[Basic] Player` för alla spelare | Flera spelare kan dela en roll och dess behörigheter. Olika roller som `Lead=Americans` och `Support=Americans` kan styra samma fraktion med egna behörigheter. |
 
 ## `[Grants <id>]`
 

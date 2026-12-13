@@ -39,7 +39,7 @@ fn npatch_kill_award_prices_the_recipient_with_its_own_house() {
     for (stable_id, owner) in [(1, victim_owner), (2, killer_owner)] {
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 stable_id,
                 2,
                 3,
@@ -56,9 +56,8 @@ fn npatch_kill_award_prices_the_recipient_with_its_own_house() {
     }
     sim.substrate
         .entities
-        .get_mut(1)
+        .health_mut_for_test(1)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.record_the_kill(
         1,

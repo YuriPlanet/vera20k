@@ -78,9 +78,8 @@ fn scene(extra: &str, target_x: u16) -> (Simulation, RuleSet, u64, u64) {
         .expect("target");
     sim.substrate
         .entities
-        .get_mut(attacker)
+        .attack_target_mut_for_test(attacker)
         .expect("attacker")
-        .attack_target
         .set_for_test(Some(TargetKind::Entity(target)));
     (sim, rules, attacker, target)
 }
@@ -104,7 +103,7 @@ fn a_move_keeps_a_reachable_target_and_sets_the_latch() {
     move_order(&mut sim, &rules, attacker, (20, 10));
     let entity = sim.entities().get(attacker).expect("attacker");
     assert_eq!(
-        entity.attack_target.target(),
+        sim.entities().attack_target_of(attacker),
         Some(TargetKind::Entity(target))
     );
     assert!(entity.keep_target_on_move);
@@ -195,9 +194,12 @@ fn stock_move_still_clears_the_target() {
     let (mut sim, rules, attacker, _target) = scene("", 14);
     move_order(&mut sim, &rules, attacker, (20, 10));
     let entity = sim.entities().get(attacker).expect("attacker");
-    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(sim.entities().attack_target_of(attacker), None);
     assert!(!entity.keep_target_on_move);
-    assert_eq!(entity.mission.queued().known(), Some(MissionType::Move));
+    assert_eq!(
+        sim.entities().mission(attacker).unwrap().queued().known(),
+        Some(MissionType::Move)
+    );
 }
 
 #[test]
@@ -205,7 +207,7 @@ fn a_target_outside_the_weapon_reach_keeps_the_stock_move_clear() {
     let (mut sim, rules, attacker, _target) = scene("KeepTargetOnMove=yes\n", 30);
     move_order(&mut sim, &rules, attacker, (20, 10));
     let entity = sim.entities().get(attacker).expect("attacker");
-    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(sim.entities().attack_target_of(attacker), None);
     assert!(!entity.keep_target_on_move);
 }
 
@@ -214,12 +216,14 @@ fn the_unit_ai_drops_a_target_that_left_the_weapon_reach() {
     let (mut sim, rules, attacker, _target) = scene("KeepTargetOnMove=yes\n", 20);
     let entity = sim.substrate.entities.get_mut(attacker).expect("attacker");
     entity.keep_target_on_move = true;
-    entity
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(attacker)
+        .unwrap()
         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
     run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
-    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(sim.entities().attack_target_of(attacker), None);
     assert!(!entity.keep_target_on_move);
 }
 
@@ -231,13 +235,15 @@ fn extra_distance_widens_the_per_turn_range_check() {
     );
     let entity = sim.substrate.entities.get_mut(attacker).expect("attacker");
     entity.keep_target_on_move = true;
-    entity
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(attacker)
+        .unwrap()
         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
     run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
     assert_eq!(
-        entity.attack_target.target(),
+        sim.entities().attack_target_of(attacker),
         Some(TargetKind::Entity(target))
     );
     assert!(entity.keep_target_on_move);
@@ -251,12 +257,14 @@ fn a_negative_extra_distance_tightens_the_per_turn_check() {
     );
     let entity = sim.substrate.entities.get_mut(attacker).expect("attacker");
     entity.keep_target_on_move = true;
-    entity
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(attacker)
+        .unwrap()
         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
     run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
-    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(sim.entities().attack_target_of(attacker), None);
     assert!(!entity.keep_target_on_move);
 }
 
@@ -268,14 +276,19 @@ fn a_stopped_guard_without_pursuit_queues_attack() {
     );
     let entity = sim.substrate.entities.get_mut(attacker).expect("attacker");
     entity.keep_target_on_move = true;
-    entity
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(attacker)
+        .unwrap()
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
-    assert_eq!(entity.mission.queued().known(), Some(MissionType::Attack));
     assert_eq!(
-        entity.attack_target.target(),
+        sim.entities().mission(attacker).unwrap().queued().known(),
+        Some(MissionType::Attack)
+    );
+    assert_eq!(
+        sim.entities().attack_target_of(attacker),
         Some(TargetKind::Entity(target))
     );
     assert!(!entity.keep_target_on_move);
@@ -286,12 +299,14 @@ fn a_guard_that_still_pursues_drops_the_target() {
     let (mut sim, rules, attacker, _target) = scene("KeepTargetOnMove=yes\n", 30);
     let entity = sim.substrate.entities.get_mut(attacker).expect("attacker");
     entity.keep_target_on_move = true;
-    entity
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(attacker)
+        .unwrap()
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
-    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(sim.entities().attack_target_of(attacker), None);
     assert!(!entity.keep_target_on_move);
 }
 
@@ -300,11 +315,13 @@ fn a_type_without_the_key_clears_the_latched_target() {
     let (mut sim, rules, attacker, _target) = scene("", 14);
     let entity = sim.substrate.entities.get_mut(attacker).expect("attacker");
     entity.keep_target_on_move = true;
-    entity
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(attacker)
+        .unwrap()
         .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
     run_post_foot_ai(&mut sim, &rules, attacker);
     let entity = sim.entities().get(attacker).expect("attacker");
-    assert_eq!(entity.attack_target.target(), None);
+    assert_eq!(sim.entities().attack_target_of(attacker), None);
     assert!(!entity.keep_target_on_move);
 }

@@ -32,14 +32,18 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     let victim_owner = sim.substrate.entities.get(target_id).unwrap().owner();
     register_computer_houses(&mut sim.houses, &[source_owner, victim_owner]);
     let arm_source_target = |sim: &mut crate::sim::world::Simulation| {
-        let source = sim.substrate.entities.get_mut(source_id).unwrap();
+        let (_, mut source_hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(source_id)
+            .unwrap();
         set_mission(
-            source,
+            source_hot.mission_mut(),
             MissionType::Attack,
             MissionId::from_known(MissionType::Guard),
         );
-        source
-            .attack_target
+        source_hot
+            .attack_target_mut()
             .set_for_test(Some(TargetKind::Entity(target_id)));
     };
     arm_source_target(&mut sim);
@@ -81,10 +85,11 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     assert_eq!(pending.timer().start_frame(), 0);
     assert_eq!(pending.timer().duration(), 5);
     assert_eq!(pending.source_entity_id(), None);
-    let target = sim.substrate.entities.get(target_id).unwrap();
-    assert_eq!(target.health.current(), 1);
-    assert!(target.lifecycle.object_alive() && !target.lifecycle.in_limbo());
-    assert!(target.seldom.in_logic_vector.is_member() && target.lifecycle.cell_marked());
+    let (target, target_core) = sim.substrate.entities.get_with_core(target_id).unwrap();
+    let target_status = target_core.status();
+    assert_eq!(target_core.health().current(), 1);
+    assert!(target_status.is_object_alive() && !target_status.in_limbo());
+    assert!(target.seldom.in_logic_vector.is_member() && target_status.cell_marked());
     assert!(
         !target.seldom.selection.is_selected(),
         "ObjectClass::Detach_All(1) deselects before detach"
@@ -96,9 +101,12 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
         None,
         "the synchronous callback consumes attribution before HP1 restore"
     );
-    let source = sim.substrate.entities.get(source_id).unwrap();
-    assert_eq!(source.mission.current().known(), Some(MissionType::Guard));
-    assert!(source.attack_target.target().is_none());
+    let source_mission = sim.substrate.entities.mission(source_id).unwrap();
+    assert_eq!(
+        source_mission.current().known(),
+        Some(MissionType::Guard)
+    );
+    assert!(sim.substrate.entities.attack_target_of(source_id).is_none());
     assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 1);
     assert_eq!(sim.houses[&source_owner].stats().buildings_killed(), 1);
     assert_eq!(sim.houses[&source_owner].economy().score(), 700);
@@ -177,13 +185,14 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     arm_source_target(&mut sim);
     sim.clear_lifecycle_test_events_for_test();
     hit(&mut sim);
-    let target = sim.substrate.entities.get(target_id).unwrap();
-    assert_eq!(target.health.current(), 1);
+    let (target, target_core) = sim.substrate.entities.get_with_core(target_id).unwrap();
+    let target_status = target_core.status();
+    assert_eq!(target_core.health().current(), 1);
     assert_eq!(
         target.building.pending_c4_detonation.pending(),
         Some(original_pending)
     );
-    assert!(target.lifecycle.object_alive() && target.seldom.in_logic_vector.is_member());
+    assert!(target_status.is_object_alive() && target.seldom.in_logic_vector.is_member());
     assert!(sim.substrate.occupancy.contains_entity(8, 5, target_id));
     assert!(!sim.substrate.pending_delete.contains_object(&target_id));
     assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 2);
@@ -198,10 +207,7 @@ fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
     assert!(
         sim.substrate
             .entities
-            .get(source_id)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(source_id)
             .is_none()
     );
 }
@@ -358,8 +364,8 @@ fn v3_killing_aoe_emits_exactly_one_detonation_anim() {
     initialize_fixture_anim_types(&mut rules);
 
     let mut store = EntityStore::new();
-    store.insert(make_entity(1, "MTNK", 5, 5, 300));
-    store.insert(make_entity(2, "WEAK", 8, 5, 10)); // dies in one hit
+    insert_live(&mut store, make_entity(1, "MTNK", 5, 5, 300));
+    insert_live(&mut store, make_entity(2, "WEAK", 8, 5, 10)); // dies in one hit
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
 
@@ -407,8 +413,8 @@ fn an_inviso_death_weapon_scatters_its_anim_inside_the_receiver() {
     initialize_fixture_anim_types(&mut rules);
 
     let mut store = EntityStore::new();
-    store.insert(make_entity(1, "TNK", 5, 5, 300));
-    store.insert(make_entity(2, "DEMO", 8, 5, 100));
+    insert_live(&mut store, make_entity(1, "TNK", 5, 5, 300));
+    insert_live(&mut store, make_entity(2, "DEMO", 8, 5, 100));
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
 
@@ -430,7 +436,7 @@ fn an_inviso_death_weapon_scatters_its_anim_inside_the_receiver() {
     let result = tick(&mut store, &rules, &mut interner, 0, &mut scenario_rng);
 
     assert_eq!(scenario_rng.logical_state(), expected_rng.logical_state());
-    assert_eq!(store.get(2).unwrap().health.current(), 0);
+    assert_eq!(store.health(2).unwrap().current(), 0);
     let ucexplod = interner.intern("UCEXPLOD");
     let tankexp = interner.intern("TANKEXP");
     assert_eq!(
@@ -476,7 +482,7 @@ fn a_dying_buildings_debris_leaves_from_its_centre() {
         8 * 256 + building.position.sub_x().to_num::<i32>(),
         5 * 256 + building.position.sub_y().to_num::<i32>(),
     );
-    store.insert(building);
+    insert_live(&mut store, building);
     let mut interner = test_interner();
 
     let effects = run_combat_death_handoff(&mut store, &rules, &mut interner, &[2], &[]);
@@ -522,9 +528,15 @@ fn gsi_05_14_a_dying_harvester_throws_voxel_tires_and_no_shp_debris() {
     .expect("voxel-debris fixture parses");
 
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"),
+    );
     let _ = test_intern("HTNK");
-    store.insert(make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"));
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
@@ -571,9 +583,15 @@ fn gsi_05_14_a_type_without_maxdebris_takes_no_draw() {
     let rules = RuleSet::from_ini(&IniFile::from_str(ini)).expect("no-debris fixture parses");
 
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"),
+    );
     let _ = test_intern("HTNK");
-    store.insert(make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"));
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
@@ -662,8 +680,8 @@ fn passenger_survives_transport_death(kill_passengers: Option<bool>) -> bool {
 
     sim.substrate
         .entities
-        .get(passenger)
-        .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
+        .status(passenger)
+        .is_some_and(|status| status.is_object_alive() && !status.in_limbo())
 }
 
 #[test]
@@ -723,7 +741,10 @@ fn building_death_weapon_hits_victim(during_buildup: Option<bool>, mission: Miss
     let victim_owner = sim.substrate.entities.get(victim).unwrap().owner();
     register_computer_houses(&mut sim.houses, &[building_owner, victim_owner]);
     set_mission(
-        sim.substrate.entities.get_mut(building).unwrap(),
+        sim.substrate
+            .entities
+            .mission_mut_for_test(building)
+            .unwrap(),
         mission,
         MissionId::from_known(mission),
     );
@@ -740,8 +761,8 @@ fn building_death_weapon_hits_victim(during_buildup: Option<bool>, mission: Miss
 
     sim.substrate
         .entities
-        .get(victim)
-        .is_none_or(|entity| entity.health.current() <= 0)
+        .health(victim)
+        .is_none_or(|health| health.current() <= 0)
 }
 
 #[test]

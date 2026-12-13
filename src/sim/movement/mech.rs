@@ -96,14 +96,14 @@ pub(crate) fn mech_set_head(
         cell,
         registry,
     );
-    let Some(actor) = substrate.entities.get_mut(id) else {
+    let Some((actor, status)) = substrate.entities.get_mut_with_status(id) else {
         return Ok(false);
     };
-    let head = coord.filter(|_| !actor.lifecycle.in_limbo());
+    let head = coord.filter(|_| !status.in_limbo());
     if let Some(loco) = actor.locomotor.as_mut() {
         loco.set_step_head(head);
     }
-    if actor.lifecycle.in_limbo() && !actor.lifecycle.object_alive() {
+    if status.in_limbo() && !status.is_object_alive() {
         return Ok(false);
     }
     let mark = head.unwrap_or_else(|| ground_pose::position_world_coord(&actor.position));
@@ -208,7 +208,11 @@ pub(crate) fn process_mech_head(
         .as_ref()
         .filter(|l| l.active_kind() == LocomotorKind::Mech)?;
     let frame = session.binary_frame();
-    if actor.body_facing.is_rotating(frame) {
+    if substrate
+        .entities
+        .body_facing(id)
+        .is_some_and(|facing| facing.is_rotating(frame))
+    {
         return Some(MechHead::Paid);
     }
     let head = loco.step_head()?;
@@ -222,7 +226,7 @@ pub(crate) fn process_mech_head(
         houses,
     );
     let current = ground_pose::position_world_coord(&actor.position);
-    let Some(actor) = substrate.entities.get_mut(id) else {
+    let Some((actor, body_facing)) = substrate.entities.get_mut_with_body_facing(id) else {
         return Some(MechHead::Paid);
     };
     actor.foot_speed.set_speed_fraction(SIM_ONE);
@@ -235,8 +239,8 @@ pub(crate) fn process_mech_head(
         head.x.wrapping_sub(current.x),
         head.y.wrapping_sub(current.y),
     );
-    super::drive_do_turn(actor, facing, frame);
-    if actor.body_facing.is_rotating(frame) {
+    super::drive_do_turn(body_facing, facing, frame);
+    if body_facing.is_rotating(frame) {
         return Some(MechHead::Paid);
     }
     if substrate.entities.foot_occupation_enabled(id) {
@@ -282,9 +286,9 @@ pub(crate) fn process_mech_head(
     } else {
         let marked = substrate.replace_foot_marked_byte(id, false);
         ground_pose::foot_set_location(&mut substrate.entities, id, step, rules, interner);
-        if let Some(actor) = substrate.entities.get_mut(id) {
+        if let Some((actor, status)) = substrate.entities.get_mut_with_status(id) {
             actor.position.set_height(
-                actor.on_bridge(),
+                status.on_bridge(),
                 0,
                 map.resolved_terrain.as_ref(),
                 map.path_grid.as_deref(),

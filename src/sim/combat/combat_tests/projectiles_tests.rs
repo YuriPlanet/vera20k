@@ -48,8 +48,8 @@ fn fire_admission_preserves_flat_projectile_layer_through_save_and_retirement() 
         ).unwrap();
         assert_eq!(rules.projectile("TESTPROJ").unwrap().flat, flat);
         let mut entities = EntityStore::new();
-        entities.insert(make_entity(1, "SHOOTER", 5, 5, 300));
-        entities.insert(make_entity(2, "TARGET", 8, 5, 500));
+        insert_live(&mut entities, make_entity(1, "SHOOTER", 5, 5, 300));
+        insert_live(&mut entities, make_entity(2, "TARGET", 8, 5, 500));
         let mut interner = test_interner();
         install_entity_attack_target_for_test(&mut entities, 1, 2);
         align_attackers_to_targets(&mut entities);
@@ -95,15 +95,15 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
         ProjectileDelivery { .. }
     ));
     let mut entities = EntityStore::new();
-    entities.insert(make_entity(1, "SHOOTER", 5, 5, 300));
-    entities.insert(make_entity(2, "TARGET", 8, 5, 500));
+    insert_live(&mut entities, make_entity(1, "SHOOTER", 5, 5, 300));
+    insert_live(&mut entities, make_entity(2, "TARGET", 8, 5, 500));
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut entities, 1, 2);
 
     let mut scenario_rng = SimRng::new(1);
     align_attackers_to_targets(&mut entities);
     let fire = tick(&mut entities, &rules, &mut interner, 0, &mut scenario_rng);
-    assert_eq!(entities.get(2).unwrap().health.current(), 500);
+    assert_eq!(entities.health(2).unwrap().current(), 500);
     assert_eq!(fire.projectile_spawns.len(), 1);
 
     let mut sim = crate::sim::world::Simulation::new();
@@ -173,7 +173,7 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
         &mut scenario_rng,
         &mut SimRng::new(1),
     );
-    assert_eq!(entities.get(2).unwrap().health.current(), 490);
+    assert_eq!(entities.health(2).unwrap().current(), 490);
 }
 
 /// One Inviso bullet's detonation draws in the frame's tail: the anim
@@ -225,12 +225,12 @@ fn a_flak_burst_goes_off_where_fire_moved_it() {
     initialize_fixture_anim_types(&mut rules);
     let altitude = 1_177;
     let mut store = EntityStore::new();
-    store.insert(make_entity(1, "SHOOTER", 5, 5, 300));
+    insert_live(&mut store, make_entity(1, "SHOOTER", 5, 5, 300));
     let mut aircraft = make_entity(2, "TARGET", 8, 5, 500);
     aircraft
         .position
         .set_exact_z_leptons_for_test(Some(altitude));
-    store.insert(aircraft);
+    insert_live(&mut store, aircraft);
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     let centre = |cell: i32| cell * 256 + 128;
@@ -297,13 +297,16 @@ fn gsi_08_06_homing_launch_uses_one_lepton_and_stores_speed_as_the_ceiling() {
 
     let mut store = EntityStore::new();
     let mut shooter = make_entity_owned(1, "LNCHR", 5, 5, 300, "Soviet");
-    shooter.body_facing.snap(0x0000, 0);
     shooter.barrel_facing = Some(crate::sim::movement::facing_class::FacingClass::new(
         0x4000, 0,
     ));
-    store.insert(shooter);
+    insert_live(&mut store, shooter);
+    store.body_facing_mut_for_test(1).unwrap().snap(0x0000, 0);
     let _ = test_intern("HTNK");
-    store.insert(make_entity_owned(2, "HTNK", 8, 5, 2000, "Americans"));
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "HTNK", 8, 5, 2000, "Americans"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
 
@@ -369,7 +372,7 @@ fn gsi_08_08_special_arm_suppresses_damage_but_keeps_the_detonation_tail() {
     fn run(rules: &RuleSet, warhead_name: &str) -> TailOutcome {
         let mut interner = test_interner();
         let mut entities = EntityStore::new();
-        entities.insert(make_entity(10, "TARGET", 8, 5, 200));
+        insert_live(&mut entities, make_entity(10, "TARGET", 8, 5, 200));
         let warhead_ref = interner.intern(warhead_name);
         let detonation = ProjectileDetonation {
             projectile_id: 1,
@@ -532,7 +535,7 @@ fn gsi_08_33_direct_rocker_only_claims_a_vehicle_target() {
         let mut entities = EntityStore::new();
         let mut target = make_entity(10, type_ref, 8, 5, 200);
         target.set_category_for_test(category);
-        entities.insert(target);
+        insert_live(&mut entities, target);
         let detonation = ProjectileDetonation {
             projectile_id: 1,
             source_id: 77,

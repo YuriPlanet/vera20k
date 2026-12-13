@@ -155,27 +155,26 @@ fn building_toggle_scans_tagged_live_marked_unlimboed_buildings_and_returns_a_re
     }
     sim.substrate
         .entities
-        .get_mut(local)
+        .health_mut_for_test(local)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.substrate
         .entities
-        .get_mut(unmarked)
+        .status_mut_for_test(unmarked)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_cell_marked_for_test(false);
     sim.substrate
         .entities
-        .get_mut(dead)
+        .status_mut_for_test(dead)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
     sim.substrate
         .entities
-        .get_mut(limbo)
+        .status_mut_for_test(limbo)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.sound_events.clear_for_test();

@@ -67,10 +67,11 @@ pub(super) fn emit_projectile_shrapnel(
     };
 
     // 46A336..46A3C2: negative count uses the original firer's GetCoords.
-    let firer = world.substrate.entities.get(detonation.source_id);
-    let distance_cells = firer.map_or(0, |firer| {
+    let firer = world.substrate.entities.get_with_status(detonation.source_id);
+    let distance_cells = firer.map_or(0, |(firer, status)| {
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             firer,
+            status.on_bridge(),
             world.map.resolved_terrain.as_ref(),
         );
         crate::util::native_x87::distance_3d_leptons(
@@ -85,7 +86,7 @@ pub(super) fn emit_projectile_shrapnel(
     ) else {
         return;
     };
-    let source_owner = firer.map(|source| source.owner());
+    let source_owner = firer.map(|(source, _)| source.owner());
     let center_rx = crate::util::lepton::lepton_to_cell(location.x);
     let center_ry = crate::util::lepton::lepton_to_cell(location.y);
     // `46A3D6..46A406`: GetCell's first ground object decides admission. The
@@ -175,13 +176,14 @@ pub(super) fn emit_projectile_shrapnel(
         } else {
             match target {
                 ProjectileTarget::Entity(id) => {
-                    let Some(entity) = world.substrate.entities.get(id) else {
+                    let Some((entity, status)) = world.substrate.entities.get_with_status(id) else {
                         return;
                     };
                     // `0x0046A614`: the object's GetCoords (vt+0x48), a
                     // building's foundation center (`0x00447AC0`).
                     let coord = crate::sim::movement::ground_pose::object_get_coords(
                         entity,
+                        status.on_bridge(),
                         world.map.resolved_terrain.as_ref(),
                     );
                     ProjectileCoord::new(coord.x, coord.y, coord.z)

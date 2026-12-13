@@ -147,12 +147,17 @@ pub(crate) enum HoverMoveTo {
 /// [`HoverMoveTo::PathStepOwed`].
 pub(crate) fn hover_move_to(
     entity: &mut GameEntity,
+    on_bridge: bool,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     frame: u32,
 ) -> HoverMoveTo {
     let paralyzed = entity.parasite.is_paralyzed(frame);
-    let airborne = hover_is_powered(entity, terrain.map(NativeCellQuery::canonical).as_ref());
+    let airborne = hover_is_powered(
+        entity,
+        on_bridge,
+        terrain.map(NativeCellQuery::canonical).as_ref(),
+    );
     let Some(hover) = runtime_mut(entity) else {
         return HoverMoveTo::NotHover;
     };
@@ -208,12 +213,16 @@ pub(crate) fn hover_stop_moving(entity: &mut GameEntity) -> bool {
 /// (0x00513F88) asks it too ([`super::hover_draw_slope`]), so the height reads
 /// through the caller's cell query: the simulation's canonical one, or an
 /// isolated one whose miss stamps its own dummy.
-pub(crate) fn hover_is_powered(entity: &GameEntity, cells: Option<&NativeCellQuery<'_>>) -> bool {
+pub(crate) fn hover_is_powered(
+    entity: &GameEntity,
+    on_bridge: bool,
+    cells: Option<&NativeCellQuery<'_>>,
+) -> bool {
     entity
         .locomotor
         .as_ref()
         .is_some_and(|loco| loco.is_powered())
-        || super::super::air_movement::queried_flight_height(entity, cells) > 0
+        || super::super::air_movement::queried_flight_height(entity, on_bridge, cells) > 0
 }
 
 fn hover_error(
@@ -235,7 +244,7 @@ fn hover(entities: &EntityStore, id: u64) -> Option<&HoverRuntime> {
 }
 
 fn hover_alive(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(|e| e.lifecycle.object_alive())
+    entities.is_object_alive(id)
 }
 
 fn hover_is_moving(entities: &EntityStore, id: u64) -> bool {
@@ -330,21 +339,23 @@ impl Simulation {
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         id: u64,
     ) -> bool {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
             return false;
         };
+        let status = hot.status();
         if runtime(entity).is_none() {
             return false;
         }
         let powered = hover_is_powered(
             entity,
+            status.on_bridge(),
             resolved_terrain
                 .as_ref()
                 .map(NativeCellQuery::canonical)
                 .as_ref(),
         );
         let settled = matches!(
-            entity.mission.current().known(),
+            hot.mission().current().known(),
             Some(MissionType::Sleep | MissionType::Enter)
         );
         if powered && !settled {
@@ -684,11 +695,7 @@ impl Simulation {
         if !matches!(code, 3 | 4 | 5 | 7) {
             return Ok(None);
         }
-        let layer = if substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.on_bridge())
-        {
+        let layer = if substrate.entities.on_bridge(id) {
             super::super::locomotor::MovementLayer::Bridge
         } else {
             super::super::locomotor::MovementLayer::Ground
@@ -1029,18 +1036,24 @@ fn hover_step(
         interner,
     );
     let terrain = resolved_terrain.as_ref();
-    if let (Some(terrain), Some(entity)) = (terrain, substrate.entities.get(id)) {
+    if let (Some(terrain), Some((entity, status))) =
+        (terrain, substrate.entities.get_with_status(id))
+    {
         let cells = NativeCellQuery::canonical(terrain);
         let entered = cells.lookup_world(x, y);
         let structural = cells.flags(entered) & 0x100 != 0;
-        let height = super::super::air_movement::current_fly_height(entity, Some(terrain));
+        let height = super::super::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            Some(terrain),
+        );
         let reaches_deck = ground_pose::corrected_deck_z(terrain, entered)
             .map_or(height >= BRIDGE_DECK_HEIGHT_LEPTONS, |deck| next.z >= deck);
-        let on_bridge = structural && (entity.on_bridge() || reaches_deck);
+        let on_bridge = structural && (status.on_bridge() || reaches_deck);
         let level = cells.ground_fields(entered).0;
         let deck = terrain.corrected_high_bridge_deck_at(entered);
-        if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.on_bridge.store(on_bridge);
+        if let Some((entity, status)) = substrate.entities.get_mut_with_status(id) {
+            status.on_bridge_mut().store(on_bridge);
             entity
                 .position
                 .store_cell_level_on_deck(level, on_bridge, deck);
@@ -1192,9 +1205,11 @@ impl Simulation {
         let cells = resolved_terrain.as_ref().map(NativeCellQuery::canonical);
         let powered = substrate
             .entities
-            .get(id)
-            .is_some_and(|entity| hover_is_powered(entity, cells.as_ref()));
-        let Some(entity) = substrate.entities.get_mut(id) else {
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| {
+                hover_is_powered(entity, status.on_bridge(), cells.as_ref())
+            });
+        let Some((entity, body_facing)) = substrate.entities.get_mut_with_body_facing(id) else {
             return;
         };
         let Some(hover) = runtime_mut(entity) else {
@@ -1212,10 +1227,8 @@ impl Simulation {
         let steps = hover.shove_steps();
         let paid = steps.signum();
         hover.pay_shove_steps(paid);
-        let current = entity.body_facing.current(frame);
-        entity
-            .body_facing
-            .snap(current.wrapping_add((steps << 8) as u16), frame);
+        let current = body_facing.current(frame);
+        body_facing.snap(current.wrapping_add((steps << 8) as u16), frame);
     }
 
     /// 0x00513D20 on the Foot: GetHeight, the controller, SetHeight with the
@@ -1229,10 +1242,11 @@ impl Simulation {
     ) {
         let frame = session.binary_frame() as i32;
         let terrain = resolved_terrain.as_ref();
-        let Some(entity) = substrate.entities.get_mut(id) else {
+        let Some((entity, status)) = substrate.entities.get_mut_with_status(id) else {
             return;
         };
-        let height = super::super::air_movement::current_fly_height(entity, terrain);
+        let height =
+            super::super::air_movement::current_fly_height(entity, status.on_bridge(), terrain);
         let location = ground_pose::position_world_coord(&entity.position);
         //513D45..513DDC: the ground (0x00578080) one direction step ahead
         //above the ground here.
@@ -1267,7 +1281,7 @@ impl Simulation {
     ) -> Result<(), FrameAdvanceError> {
         let frame = self.session.binary_frame();
         let terrain = self.map.resolved_terrain.as_ref();
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(());
         };
         let Some(hover) = runtime(entity) else {
@@ -1283,7 +1297,11 @@ impl Simulation {
             return Ok(());
         };
         let foot = ground_pose::position_world_coord(&entity.position);
-        let airborne = hover_is_powered(entity, terrain.map(NativeCellQuery::canonical).as_ref());
+        let airborne = hover_is_powered(
+            entity,
+            status.on_bridge(),
+            terrain.map(NativeCellQuery::canonical).as_ref(),
+        );
         let pushed = hover.is_pushed();
         let boost = matches!(
             (path_word(entity, 0), path_word(entity, 1)),
@@ -1295,10 +1313,10 @@ impl Simulation {
             }
             _ => head,
         };
-        let entity = self
+        let (entity, body_facing) = self
             .substrate
             .entities
-            .get_mut(id)
+            .get_mut_with_body_facing(id)
             .expect("same Hover Foot");
         let Some(hover) = runtime_mut(entity) else {
             return Ok(());
@@ -1313,7 +1331,7 @@ impl Simulation {
                 look_ahead.x.wrapping_sub(foot.x),
                 look_ahead.y.wrapping_sub(foot.y),
             );
-            entity.body_facing.set(look, frame);
+            body_facing.set(look, frame);
         }
         Ok(())
     }
@@ -1840,10 +1858,10 @@ fn hover_failed_path(
         );
         return Ok(());
     }
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return Ok(());
     };
-    let mission = entity.mission.effective().known();
+    let mission = hot.mission().effective().known();
     let location = ground_pose::position_world_coord(&entity.position);
     //5166E7..5167BD: not Enter, close enough, Move or AreaGuard.
     if mission != Some(MissionType::Enter)
@@ -2003,7 +2021,7 @@ fn hover_can_enter(
             "Hover Can_Enter_Cell requires map cells",
         )
     })?;
-    let entity = entities.get(id).ok_or_else(|| {
+    let (entity, status) = entities.get_with_status(id).ok_or_else(|| {
         hover_error(
             session.binary_frame(),
             session.tick(),
@@ -2015,7 +2033,7 @@ fn hover_can_enter(
     let height = ground_pose::query_object_cell_height(
         &cells,
         ground_pose::position_world_coord(&entity.position),
-        entity.on_bridge(),
+        status.on_bridge(),
     );
     foot_can_enter(
         playfield_bounds,
@@ -2207,11 +2225,7 @@ impl Simulation {
             //in limbo rejoins the ordinary checks; a dead or falling one
             //returns; a live one drops its path head, head and speeds and
             //returns.
-            let in_limbo = self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.lifecycle.in_limbo());
+            let in_limbo = self.substrate.entities.in_limbo(id);
             if !in_limbo {
                 if track_survives(&self.substrate.entities, id) {
                     hover_drop_track(
@@ -2251,12 +2265,7 @@ impl Simulation {
             return Ok(7);
         }
         //5154A8..515513: the candidate cell's bridge bit against OnBridge.
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .expect("surviving Hover Foot");
-        if probe_structural != entity.on_bridge() {
+        if probe_structural != self.substrate.entities.on_bridge(id) {
             self.substrate.latch_foot_68b(id);
         }
         let code = hover_can_enter(
@@ -2296,11 +2305,7 @@ impl Simulation {
                 if !track_survives(&self.substrate.entities, id) {
                     return Ok(7);
                 }
-                let in_playfield = self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|entity| entity.in_playfield());
+                let in_playfield = self.substrate.entities.in_playfield(id);
                 if in_playfield
                     && let Some(head) =
                         self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head)
@@ -2658,9 +2663,9 @@ mod tests {
             None,
         );
 
-        let entity = sim.substrate.entities.get(1).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!((entity.position.rx(), entity.position.ry()), (10, 9));
-        assert!(entity.on_bridge());
+        assert!(status.on_bridge());
         assert_eq!(entity.position.z(), 9);
     }
 

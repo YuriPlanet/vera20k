@@ -52,6 +52,7 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
+        rules.bind_grinding_type_lists();
         // A save from before this PR's master switches has an empty
         // `phobos_inputs` and no marker. It must keep the answer it was saved
         // with: its keys still decide, but the new `[General] Ares/Kratos/
@@ -109,6 +110,10 @@ impl RuleSet {
                 // Area Guard override and the native 0x1000 lepton cap.
                 object.area_guard_range = None;
                 object.max_guard_range = crate::rules::object_type::DEFAULT_MAX_GUARD_RANGE_LEPTONS;
+                // `ConsideredVehicle=` is a Phobos-only BuildingType override.
+                // With the switch off, `is_1x1_with_undeploy` must answer the
+                // stock `UndeploysInto`/Foundation question.
+                object.phobos_considered_vehicle = None;
                 // `SubterraneanHeight=` and `SubterraneanSpeed=` are Phobos
                 // keys too; the Tunnel locomotor keeps its -256 / 19 lepton
                 // shape unless the switch plays.
@@ -1041,6 +1046,40 @@ impl RuleSet {
         }
     }
 
+    /// Resolve Phobos' grinder `ValueableVector<TechnoTypeClass*>` fields
+    /// after the complete type list exists. The native parser trims each
+    /// comma-separated token, skips blank/`none` and keeps only names `Find`
+    /// resolves; storing raw strings would turn a typo into an empty allow
+    /// list that rejects every victim.
+    fn bind_grinding_type_lists(&mut self) {
+        let known: Vec<(String, String)> = self
+            .object_list
+            .iter()
+            .map(|object| (object.id.to_ascii_uppercase(), object.id.clone()))
+            .collect();
+        let resolve = |names: &[String]| {
+            let mut resolved = Vec::with_capacity(names.len());
+            for name in names {
+                let name = crate::rules::ini_value::strtrim_ascii(name);
+                if name.is_empty() || crate::rules::ini_parser::is_native_none_type_name(name) {
+                    continue;
+                }
+                if let Some((_, stored)) =
+                    known.iter().find(|(id, _)| id.eq_ignore_ascii_case(name))
+                {
+                    resolved.push(stored.clone());
+                }
+            }
+            resolved
+        };
+        for object in &mut self.object_list {
+            if object.category == ObjectCategory::Building {
+                object.grinding_allow_types = resolve(&object.grinding_allow_types);
+                object.grinding_disallow_types = resolve(&object.grinding_disallow_types);
+            }
+        }
+    }
+
     /// Resolve type sound readers against the startup-selected
     /// SOUNDMD registry. The processed projection retains only passes where
     /// each type existed, including the native current-ID retention order.
@@ -1339,6 +1378,13 @@ impl RuleSet {
                 sounds.read_rules_sound_list(section, "VoiceFeedback")
             });
             if object.category == crate::rules::object_type::ObjectCategory::Building {
+                // Phobos `Grinding.Sound` is a ValueableIdx<VocClass>: bind it
+                // through the sound registry so an unknown name keeps the
+                // previous valid value. The native parser drops `Key=` with
+                // an empty value before rules see it, so blank cannot reset.
+                object.grinding_sound = section.and_then(|section| {
+                    sounds.read_rules_reference(section, "Grinding.Sound", None)
+                });
                 object.buildup_sound = section
                     .and_then(|section| sounds.read_rules_reference(section, "BuildupSound", None));
                 // BuildingType46088F/4608DD read WorkingSound (+0xE80) and
@@ -2296,7 +2342,9 @@ impl RuleSet {
             particle_system_types_by_name,
             voxel_anim_types,
             voxel_anim_types_by_name,
-            smudge_types: SmudgeTypeRegistry::from_rules_ini(ini),
+            smudge_types: SmudgeTypeRegistry::from_type_sections(
+                processed.smudge_type_read_sections(),
+            ),
             art_registry: crate::rules::art_data::ArtRegistry::empty(),
             anim_type_art_read_states: Vec::new(),
             anim_type_images: Vec::new(),
@@ -2435,16 +2483,22 @@ fn project_country_side_registry<'a>(
             u16::try_from(country_ids.len())
                 .expect("COUNTRY_LIMIT keeps the Country registry within u16"),
         );
-        country_ids.push(id.to_owned());
-        country_indices
-            .entry(id.to_ascii_uppercase())
-            .or_insert(index);
+        // A full name can allocate a new country even when its first 24
+        // characters are already stored. The first slot owns name lookup.
+        // A house constructed with a later slot keeps that slot's defaults.
+        let key = if country_indices.contains_key(&id.to_ascii_uppercase()) {
+            format!("{id}\0{}", index.0)
+        } else {
+            id.to_owned()
+        };
+        country_indices.insert(key.to_ascii_uppercase(), index);
+        country_ids.push(key.clone());
         country_sides.push((side >= 0).then(|| {
             let index = usize::try_from(side).expect("nonnegative Side index");
             assert!(index < side_ids.len(), "retained Country Side exists");
             SideIdx(u8::try_from(side).expect("SIDE_LIMIT keeps the Side registry within u8"))
         }));
-        let fields = rules.entry(id.to_owned()).or_insert_with(|| {
+        let fields = rules.entry(key.clone()).or_insert_with(|| {
             let mut fields = CountryRules::from_ini_section(section);
             fields.color_scheme = color;
             fields.parent_country = parent.to_owned();
@@ -2460,7 +2514,7 @@ fn project_country_side_registry<'a>(
         // identity matches, so an earlier Country keeps a name a later one
         // repeats. The alias is the one the scan reads for this identity
         // (`RuleSet::country_lookup_members`).
-        for name in fields.name.as_deref().into_iter().chain([id]) {
+        for name in fields.name.as_deref().into_iter().chain([key.as_str()]) {
             country_name_indices
                 .entry(name.to_ascii_uppercase())
                 .or_insert(index);
@@ -2722,6 +2776,25 @@ mod tests {
             (rules.tiberium_near_scan, rules.tiberium_far_scan),
             (6 * 256, 48 * 256)
         );
+    }
+
+    /// A projectile allocates its `AirburstWeapon=` while the weapon sweep
+    /// has already passed. The child weapon still reads its own fields
+    /// (`Projectile=`, `Damage=`), as a Phobos airburst/splits child does.
+    #[test]
+    fn a_projectile_allocated_airburst_weapon_reads_its_fields() {
+        let ini = IniFile::from_str(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nPrimary=PARENT\n\
+             [PARENT]\nProjectile=PARENTP\nDamage=1\n\
+             [PARENTP]\nAirburst=yes\nAirburstWeapon=CHILD\nCluster=1\n\
+             [CHILD]\nProjectile=CHILDP\nDamage=8\nWarhead=HE\nRange=9\nSpeed=40\nROF=30\n\
+             [WarheadTypes]\n0=HE\n[HE]\nVerses=100%\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the rules read");
+        let child = rules.weapon("CHILD").expect("the child weapon reads");
+        assert_eq!(child.projectile.as_deref(), Some("CHILDP"));
+        assert_eq!(child.damage, 8);
+        assert_eq!(child.range_leptons, 9 * 256);
     }
 
     #[test]

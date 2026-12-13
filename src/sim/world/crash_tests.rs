@@ -16,6 +16,7 @@ use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_object_admission::construct_projectile;
 use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::util::fixed_math::SimFixed;
+use crate::util::native_x87::NativeF64Bits;
 
 /// A supplied impact boundary. C4 hurts the adjacent unarmored observer;
 /// Crush hurts none, and both leave the lightly armored falling owner alive
@@ -112,10 +113,8 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         );
         let lifted = input["lifted"].as_bool().unwrap();
         sim.remove_entity_occupancy(falling);
-        let entity = sim.substrate.entities.get_mut(falling).unwrap();
-        entity
-            .health
-            .set_for_test(input["health"].as_i64().unwrap() as i32);
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(falling).unwrap();
+        health.set_for_test(input["health"].as_i64().unwrap() as i32);
         entity
             .position
             .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
@@ -149,20 +148,14 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(observer)
+                .health(observer)
                 .unwrap()
-                .health
                 .current(),
             2000 - ground_damage,
             "{name}"
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(falling)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            sim.substrate.entities.is_object_alive(falling),
             row["return_value"] == 0,
             "{name}"
         );
@@ -675,10 +668,11 @@ fn rules_for(input: &serde_json::Value) -> RuleSet {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[General]\nFlightLevel=1500\n\
          [AudioVisual]\nConditionRed=0.25\nImpactLandSound=RulesLand\nImpactWaterSound=RulesWater\n\
-         [AircraftTypes]\n0=TEST\n[VehicleTypes]\n0=VICTIM\n[Animations]\n0=SGRYSMK1\n\
+         [AircraftTypes]\n0=TEST\n[VehicleTypes]\n0=VICTIM\n1=GROUND\n[Animations]\n0=SGRYSMK1\n\
          [TEST]\nStrength={}\nSpeed={}\nLandable=yes\nPrimary=CrashGun\n\
          Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n{sounds}{}\n\
          [VICTIM]\nStrength=1000\nArmor=none\n\
+         [GROUND]\nStrength=150\nSpeed=5\nLocomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
          [CrashGun]\nDamage=150\nWarhead=CrashWH\n\
          [CrashWH]\nCellSpread=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [Clear]\nTrack=100%\n",
@@ -767,12 +761,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     });
     assert_eq!((xyz[0], xyz[1]), (START, START));
     let frame = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
-    entity.health.set_for_test(int(input, "health", 0) as i32);
-    entity
-        .crash
-        .set_crashing_for_test(int(input, "crashing", 1) != 0);
     let mut facing = FacingClass::new(
         int(input, "facing", 0x4000) as u16,
         int(input, "rot", 5) as i32,
@@ -780,7 +768,13 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     if let Some(turn_to) = input["turn_to"].as_i64() {
         facing.set(turn_to as u16, frame - int(input, "turn_age", 0) as u32);
     }
-    entity.body_facing = facing;
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing;
+    let (entity, health) = sim.substrate.entities.get_mut_with_health(1).unwrap();
+    entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
+    health.set_for_test(int(input, "health", 0) as i32);
+    entity
+        .crash
+        .set_crashing_for_test(int(input, "crashing", 1) != 0);
     let loco = entity.locomotor.as_mut().unwrap();
     loco.set_fly_target_height(int(input, "target_height", 1500) as i32);
     loco.fly_runtime_mut()
@@ -871,7 +865,7 @@ fn live_null_crash_books_one_loss_through_impact_and_retirement() {
         reached_impact,
         "the ordinary dead-Fly movement reaches ground"
     );
-    assert!(!sim.substrate.entities.get(1).unwrap().is_active());
+    assert!(!sim.substrate.entities.is_active(1));
     assert_eq!(
         sim.houses[&owner].stats().units_lost(),
         callbacks,
@@ -885,6 +879,171 @@ fn live_null_crash_books_one_loss_through_impact_and_retirement() {
     );
     assert!(!sim.substrate.entities.contains(1));
     assert_eq!(sim.houses[&owner].stats().units_lost(), callbacks);
+}
+
+/// Phobos `CrashSpin.Multiplier` (hook `0x4DECBB`,
+/// `Ext/Techno/Hooks.Misc.cpp:978-999`): positive values scale the two visual
+/// rates before the f32 store chop; the RNG stream and impact path stay the
+/// same. The retail 1.0 default leaves the rates untouched.
+#[test]
+fn crash_spin_multiplier_scales_the_written_rates_only() {
+    let call = |extra: &str| {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "health": 150,
+            "crashing": 0,
+            "seed": 7,
+            "type_extra": extra,
+        }));
+        let owner = sim.substrate.entities.get(1).unwrap().owner();
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                owner, 0, None, true, 0, 10,
+            ));
+        assert!(sim.foot_crash(
+            1,
+            None,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        let state = sim
+            .substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .rocking
+            .as_ref()
+            .expect("Crash writes the spin");
+        (
+            state.vel_sideways().to_num::<f32>(),
+            state.vel_forwards().to_num::<f32>(),
+            sim.scenario_rng.native_state_hex(),
+            rules.phobos(),
+        )
+    };
+
+    let retail = call("");
+    let scaled = call("CrashSpin.Multiplier=2\n");
+
+    assert!(!retail.3, "the retail type does not open Phobos");
+    assert!(scaled.3, "the type key alone opens Phobos");
+    assert_eq!(
+        retail.2, scaled.2,
+        "the multiplier must not spend another Scenario draw"
+    );
+    assert_eq!(
+        scaled.0,
+        retail.0 * 2.0,
+        "sideways rate doubles before the f32 store: {} -> {}",
+        retail.0,
+        scaled.0
+    );
+    assert_eq!(
+        scaled.1,
+        retail.1 * 2.0,
+        "forward rate doubles before the f32 store: {} -> {}",
+        retail.1,
+        scaled.1
+    );
+}
+
+/// The multiplier folds into the whole double product before the store chop
+/// (`Ext/Techno/Hooks.Misc.cpp:982-997`), so a factor of two is exact in both
+/// rates, floor included; this does not rely on `SimFixed` re-scaling.
+#[test]
+fn the_crash_spin_multiplier_folds_before_the_f32_store() {
+    let two = NativeF64Bits::from_bits(f64::from(2.0_f32).to_bits());
+    let one = NativeF64Bits::from_bits(f64::from(1.0_f32).to_bits());
+    let sideways = NativeF64Bits::from_bits(0x3fc3_3333_3333_3333);
+    let tenth = NativeF64Bits::from_bits(0x3fb9_9999_9999_999a);
+    for draw in [1, 0x1234_5678, 0x7fff_fffe] {
+        for (spread, floor) in [(sideways, Some(tenth)), (tenth, None)] {
+            let scaled =
+                f32::from_bits(super::crash::spin_rate_bits(draw, spread, floor, Some(two)).bits());
+            let stock =
+                f32::from_bits(super::crash::spin_rate_bits(draw, spread, floor, Some(one)).bits());
+            assert_eq!(scaled, stock * 2.0, "draw {draw:#x}");
+        }
+    }
+}
+
+/// The multiplier is a Fly-only consumer: a ground crash on a type that also
+/// carries the key keeps the retail spin rates.
+#[test]
+fn crash_spin_multiplier_does_not_scale_a_ground_crash() {
+    let call = |extra: &str| {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "health": 150,
+            "crashing": 0,
+            "seed": 7,
+            "type_extra": extra,
+        }));
+        let owner = sim.substrate.entities.get(1).unwrap().owner();
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                owner, 0, None, true, 0, 10,
+            ));
+        let ground = rules.object("GROUND").unwrap();
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        entity.set_category_for_test(EntityCategory::Unit);
+        entity.locomotor = Some(LocomotorState::from_object_type(ground, 0));
+        assert!(sim.foot_crash(
+            1,
+            None,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        let state = sim
+            .substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .rocking
+            .as_ref()
+            .expect("Crash writes the spin");
+        (
+            state.vel_sideways().to_num::<f32>(),
+            state.vel_forwards().to_num::<f32>(),
+        )
+    };
+
+    let retail = call("");
+    let scaled = call("CrashSpin.Multiplier=2\n");
+    assert_eq!(scaled, retail, "a non-Fly crash ignores the multiplier");
+}
+
+/// A value `<= 0` replaces the whole spin block: neither the three Scenario
+/// draws nor the `RockingState` happen, matching `0x4DECBB`'s `SkipGameCode`.
+#[test]
+fn crash_spin_multiplier_at_or_below_zero_skips_the_spin_and_draws() {
+    for multiplier in ["0.0", "-1.0"] {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "health": 150,
+            "crashing": 0,
+            "seed": 7,
+            "type_extra": format!("CrashSpin.Multiplier={multiplier}\n"),
+        }));
+        let owner = sim.substrate.entities.get(1).unwrap().owner();
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                owner, 0, None, true, 0, 10,
+            ));
+        let before = sim.scenario_rng.state();
+        assert!(sim.foot_crash(
+            1,
+            None,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        assert!(
+            sim.substrate.entities.get(1).unwrap().rocking.is_none(),
+            "{multiplier} skips the spin state"
+        );
+        assert_eq!(
+            sim.scenario_rng.state(),
+            before,
+            "{multiplier} skips all three Scenario draws"
+        );
+    }
 }
 
 /// A save in mid-fall restores the latch, its seen edge, the fall counter and
@@ -937,12 +1096,7 @@ fn a_crash_saved_in_mid_fall_lands_like_the_original() {
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
 
-    let alive = |sim: &Simulation| {
-        sim.substrate
-            .entities
-            .get(1)
-            .is_some_and(|entity| entity.lifecycle.object_alive())
-    };
+    let alive = |sim: &Simulation| sim.substrate.entities.is_object_alive(1);
     let mut frames = 0;
     while alive(&sim) {
         frames += 1;

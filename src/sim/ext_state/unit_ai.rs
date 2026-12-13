@@ -126,7 +126,10 @@ impl Simulation {
         let Some(entity) = self.entities().get(id) else {
             return (queue, delay);
         };
-        let (target, destination) = (entity.attack_target.target(), entity.navigation.nav_com());
+        let (target, destination) = (
+            self.entities().attack_target_of(id),
+            entity.navigation.nav_com(),
+        );
         let native = MissionStepResult {
             target: match target {
                 None => 0,

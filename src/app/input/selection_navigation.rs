@@ -27,10 +27,10 @@ pub enum ObjectDirection {
 
 /// Display4AA2B0/4AA380 walk retained Ground/Air/Top vectors, reversing
 /// both the layer and member order for Previous. No navigation cache or sort.
-/// Sim-scale deviation: the simulation keeps Ground unordered
-/// (`DisplayLayers::submit`), so the walk visits Ground in that set's order
-/// (submission order until a removal swaps a member) rather than gamemd's
-/// roughly GetYSort-sorted vector.
+/// Sim-scale deviation: the simulation keeps every display layer unordered
+/// (`DisplayLayers::submit`), so the walk visits Ground, Air and Top in set
+/// order (submission order until a removal swaps a member) rather than
+/// gamemd's roughly GetYSort-sorted Ground and append-ordered Air/Top vectors.
 fn next_object(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -47,7 +47,7 @@ fn next_object(
         .copied();
     let control = sim.control_projection();
     let eligible = |id| {
-        let Some(entity) = sim.entities().get(id) else {
+        let Some((entity, core)) = sim.entities().get_with_core(id) else {
             return false;
         };
         crate::app::input::entity_pick::is_local_player_selectable_object(
@@ -55,6 +55,8 @@ fn next_object(
             &control,
             rules,
             entity,
+            core.status(),
+            core.health(),
         ) && crate::app::input::entity_pick::selection_dynamic_prefix(
             entity,
             sim.entities(),
@@ -182,8 +184,8 @@ fn combatant_selection(
     // Limbo, discovery or in-playfield state. These are not N/M candidates.
     let local_alive = |id: &u64| {
         sim.entities()
-            .get(*id)
-            .is_some_and(|entity| entity.lifecycle.object_alive() && player_owned(entity.owner()))
+            .get_with_status(*id)
+            .is_some_and(|(entity, status)| status.is_object_alive() && player_owned(entity.owner()))
     };
     // Final7325C0 calls the existing dynamic13C prefix (which refuses the
     // offline latch +1C8) and Object138 owner.
@@ -396,12 +398,12 @@ fn entity_navigation_category(
     id: u64,
     kind: CategoryNavigationKind,
 ) -> Option<u8> {
-    let entity = sim.entities().get(id)?;
+    let (entity, core) = sim.entities().get_with_core(id)?;
     match kind {
         CategoryNavigationKind::Health => {
             let object = sim.interner().object_type(entity.type_ref(), rules)?;
             Some(health_category(
-                entity.health.current(),
+                core.health().current(),
                 object.strength,
                 rules.general.condition_red,
                 rules.general.condition_yellow,
@@ -447,11 +449,13 @@ fn category_selection(
             .iter()
             .copied()
             .filter(|id| {
-                sim.entities().get(*id).is_some_and(|entity| {
-                    entity.lifecycle.object_alive()
-                        && entity.category() != EntityCategory::Structure
-                        && control.can_select(entity.owner())
-                })
+                sim.entities()
+                    .get_with_status(*id)
+                    .is_some_and(|(entity, status)| {
+                        status.is_object_alive()
+                            && entity.category() != EntityCategory::Structure
+                            && control.can_select(entity.owner())
+                    })
             })
             .collect()
     } else {
@@ -754,7 +758,7 @@ mod tests {
             let type_id = sim.intern("MTNK");
             for id in [10, 20, 30] {
                 sim.entities_mut_for_test()
-                    .insert(GameEntity::new_at_frame_zero_for_test(
+                    .insert_pair(GameEntity::new_at_frame_zero_for_test(
                         id,
                         2,
                         3,
@@ -810,7 +814,7 @@ mod tests {
             } else {
                 sim.detach_all_pointer_expired(20, &rules, &mut FrameEffects::empty());
             }
-            assert!(sim.entities().get(20).unwrap().is_object_alive());
+            assert!(sim.entities().is_object_alive(20));
             let frame = sim
                 .advance_app_frame(
                     &[],
@@ -874,7 +878,7 @@ mod tests {
                 input.type_select().selection_scope_view(),
                 ("veterancy", true, None)
             );
-            assert!(sim.entities().get(20).unwrap().is_object_alive());
+            assert!(sim.entities().is_object_alive(20));
             let next = sim
                 .advance_app_frame(
                     &[],

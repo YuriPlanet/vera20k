@@ -178,9 +178,8 @@ fn phobos_attack_greatest_prefers_the_damaged_equal_distance_target() {
         .strength;
     sim.substrate
         .entities
-        .get_mut(damaged)
+        .health_mut_for_test(damaged)
         .unwrap()
-        .health
         .set_for_test(strength / 2);
     let target = greatest_threat_represented(
         sim.playfield_bounds(),
@@ -257,9 +256,8 @@ fn phobos_attack_greatest_keeps_a_fractional_threat_difference() {
     for (id, health) in [(lower, strength / 2 + 1), (higher, strength / 2)] {
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(health);
     }
     let target = greatest_threat_represented(
@@ -453,9 +451,8 @@ fn phobos_attack_house_threat_follows_the_current_target_owner() {
         .expect("infantry targeting the leader");
     sim.substrate
         .entities
-        .get_mut(threat)
+        .attack_target_mut_for_test(threat)
         .unwrap()
-        .attack_target
         .set_for_test(Some(crate::sim::combat::TargetKind::Entity(hunter)));
     let target = greatest_threat_represented(
         sim.playfield_bounds(),
@@ -694,9 +691,8 @@ fn phobos_area_threats_uses_area_guard_range() {
         .expect("tank on land");
     sim.substrate
         .entities
-        .get_mut(hunter)
+        .mission_mut_for_test(hunter)
         .expect("hunter")
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::AreaGuard), 0);
     let candidate = sim
         .spawn_object("DEST", "Americans", 32, 24, 64, rules)

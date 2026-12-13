@@ -319,14 +319,14 @@ pub(crate) fn update_super_weapon_anims(
     rules: &RuleSet,
 ) {
     use crate::sim::mission::MissionType;
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
     let ares = rules.ares_form();
     let owner = entity.owner();
-    let health = entity.health;
+    let health = hot.health();
     if matches!(
-        entity.mission.current().known(),
+        hot.mission().current().known(),
         Some(MissionType::Construction | MissionType::Selling)
     ) {
         return;
@@ -608,9 +608,8 @@ mod tests {
             .set_binary_frame_for_test(u32::try_from(int(&row["frame"])).unwrap());
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(int(&row["health"]));
         (sim, rules, id)
     }
@@ -678,21 +677,24 @@ mod tests {
                 continue;
             }
             let (mut sim, rules, id) = world(row, Some(minutes));
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.mission.apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(int(&row["mission"])),
-                suspended: MissionId::NONE,
-                queued: MissionId::NONE,
-                movement_bypass_latch: 0,
-                handler_state: 0,
-                mission_start_frame: 0,
-                ai_counter: 0,
-                dispatch_timer: MissionDispatchTimer::at_frame(0),
-            });
+            sim.substrate
+                .entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .apply_test_fixture(MissionTestFixture {
+                    current: MissionId::from_raw(int(&row["mission"])),
+                    suspended: MissionId::NONE,
+                    queued: MissionId::NONE,
+                    movement_bypass_latch: 0,
+                    handler_state: 0,
+                    mission_start_frame: 0,
+                    ai_counter: 0,
+                    dispatch_timer: MissionDispatchTimer::at_frame(0),
+                });
             // The slots stand in the building's damage state, as PlayAnim
             // keeps every slot (`0x00451890`).
             let damaged = super::super::requested_damage_state(
-                sim.substrate.entities.get(id).unwrap().health,
+                sim.substrate.entities.health(id).unwrap(),
                 int(&row["strength"]),
                 rules.general.condition_yellow,
             );
@@ -792,7 +794,7 @@ mod tests {
         for row in rows {
             let (mut sim, rules, id) = world(row, None);
             let damaged = super::super::requested_damage_state(
-                sim.substrate.entities.get(id).unwrap().health,
+                sim.substrate.entities.health(id).unwrap(),
                 int(&row["strength"]),
                 rules.general.condition_yellow,
             );

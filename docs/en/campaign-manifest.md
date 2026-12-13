@@ -7,9 +7,9 @@ title: Campaign series
 
 **English** · [简体中文](../zh-CN/campaign-manifest.md) · [Deutsch](../de/campaign-manifest.md) · [العربية](../ar/campaign-manifest.md) · [Русский](../ru/campaign-manifest.md) · [Svenska](../sv/campaign-manifest.md) · [ไทย](../th/campaign-manifest.md) · [Türkçe](../tr/campaign-manifest.md)
 
-A series lives in `campaigns/<series>/campaign.ini`. Each stage names a map and can set rules, roles, routes and the state to carry into the next stage. The guide starts with one map. Add roles when the stage needs more players.
+A series lives in `campaigns/<series>/campaign.ini`. Each stage names a map and can set rules, roles, routes and the state to carry into the next stage. Players can share one faction or take separate roles.
 
-Use `asset campaign-check` to run a stage without opening a room. For a playable session, an authored stage can run in a room with one player or with one player per assigned role. Internet rooms also need lobby support. The ordinary **Campaign** menu uses the game’s `battlemd.ini` campaign list.
+Use `asset campaign-check` to run a stage without opening a room. To play together, host a LAN room. Internet rooms also need lobby support. The ordinary **Campaign** menu uses the game’s `battlemd.ini` campaign list.
 
 [Key reference](campaign-manifest-keys.md) lists the accepted values, defaults and read points for every section.
 
@@ -28,7 +28,9 @@ campaigns/broken-line/
 Map=maps/opening.map
 ```
 
-With this file, the authored stage uses the House named by the map’s `[Basic] Player`. The author check runs it with one local source. A room with the same stage has one playing seat.
+Every player in the room controls the map’s `[Basic] Player` by default. They share units, buildings and credits. The author check still runs this stage with one local source.
+
+Leave the map unchanged. To limit this stage to two to four players, add `MinPlayers=2` and `MaxPlayers=4` under `[Stage Opening]`. Use `MaxPlayers=1` for solo play.
 
 Save `campaign.ini` as UTF-8 and keep it within 64 KiB. Semicolons start comments. Section names, keys, stage IDs, role IDs and branch IDs compare without regard to ASCII case. IDs use ASCII letters, digits, underscores and hyphens. The map path is relative to the series directory and uses forward slashes. Both the manifest and its maps must resolve inside the series. Use ordinary file names, without drive letters, parent-directory segments or reserved Windows device names such as `CON` and `COM1`.
 
@@ -104,8 +106,8 @@ Set `NetworkDiplomacyBriefing=Yes` to show the mission and read-only role and au
 
 Put the series under `campaigns/<series>/` in the game folder or the active mod. Every player needs the same game build, rules and campaign files. Keep the directory layout, including any files included by the maps. If both locations contain a series with the same name, the active mod supplies it.
 
-1. Host a LAN room. In the mode list, choose the campaign by its title. **Standard multiplayer** returns to the regular game modes. The campaign list appears when the host has at least one readable `campaign.ini`.
-2. Pick a stage and difficulty. If the stage lists roles, assign one per player in the **Role** column. Two different roles can use the same House. A stage without a role list uses `[Basic] Player` and seats one player.
+1. Host a LAN room. The mode list includes installed campaigns and custom series. For installed missions, select the campaign and map directly. No `campaign.ini` or map extraction is needed.
+2. Pick the stage and difficulty. **Shared faction** gives everyone control of `[Basic] Player`. For a stage with roles, choose the same role for several players to share its faction and grants. A `+` marks a role another player holds. The room fills unused roles first, then assigns extra players to the first role. Check the assignments before starting.
 3. Start when the room is ready. A missing role, mismatched files or a player count outside the stage limits keeps the match from starting.
 
 Internet rooms require a WOL lobby advertising `campaign_rooms` and forwarding the campaign options at admission, at start and to watchers. Use LAN if the Internet lobby reports that campaign rooms are unavailable. [Networking reference](Networking.md#multiplayer-campaign-rooms)

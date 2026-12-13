@@ -170,6 +170,100 @@ fn sim_type(_sim: &Simulation, p: &Particle) -> &'static str {
 }
 
 #[test]
+fn cloud_workers_match_ordered_drifts_hits_births_and_expiry() {
+    let input = &corpus()["controls"][0]["input"];
+    let rules = rules(input);
+    let at = IVec3::new(44 * 256 + 100, 48 * 256 + 100, 8);
+    let (mut reference, system) = setup(&rules, input, at);
+    for i in 0..1031 {
+        let kind = rules
+            .p_type_id_by_name(if i % 3 == 0 {
+                "VirusCloudD1"
+            } else {
+                "VirusCloud1"
+            })
+            .unwrap();
+        let coords = match i % 19 {
+            0 => IVec3::new(81 * 256, 200, 8),
+            _ => at + IVec3::new(i % 30, i % 15, i % 25),
+        };
+        let mut p = Particle::new(
+            kind,
+            coords,
+            IVec3::ZERO,
+            &rules,
+            &mut reference.substrate,
+            &mut reference.scenario_rng,
+            &mut reference.native_unique_ids,
+            reference.map.resolved_terrain.as_ref(),
+            &mut reference.alpha_shapes,
+        );
+        p.damage_counter = (1 + i % 13) as i16;
+        p.lifetime_remaining = (1 + i % 31) as i16;
+        reference
+            .substrate
+            .particle_systems
+            .get_mut(system)
+            .unwrap()
+            .particles
+            .push(p);
+    }
+    // A real worker pass should compact the marked parents, keeping the
+    // order of both the survivors and the deferred callbacks.
+    let mut cloud = reference.particle_systems().get(system).unwrap().clone();
+    let particles = &mut cloud.particles;
+    for p in particles.iter_mut().step_by(7) {
+        p.marked_for_deletion = true;
+    }
+    let ids = |marked| {
+        particles
+            .iter()
+            .filter(|p| p.marked_for_deletion == marked)
+            .map(Particle::stable_id)
+            .collect::<Vec<_>>()
+    };
+    let (survivors, expired) = (ids(false), ids(true));
+    let detached = cloud
+        .advance_cloud_positions(reference.map.resolved_terrain.as_ref(), 2, &rules)
+        .unwrap();
+    assert!(
+        cloud
+            .particles
+            .iter()
+            .map(Particle::stable_id)
+            .eq(survivors)
+    );
+    assert!(detached.iter().map(Particle::stable_id).eq(expired));
+    for p in &mut cloud.particles {
+        p.coords = at;
+    }
+    assert!(
+        cloud
+            .advance_cloud_positions(reference.map.resolved_terrain.as_ref(), 3, &rules,)
+            .unwrap()
+            .is_empty()
+    );
+    let mut batched = reference.clone();
+    for frame in 2..16 {
+        for (sim, batch) in [(&mut reference, false), (&mut batched, true)] {
+            sim.session.set_binary_frame_for_test(frame);
+            super::gas::tick_system(sim, &rules, system, UninitContext::new(&rules), batch);
+        }
+        let bytes =
+            |s: &Simulation| crate::util::save_codec::serialize(s.particle_systems()).unwrap();
+        assert!(
+            bytes(&reference) == bytes(&batched),
+            "particles on frame {frame}"
+        );
+        assert_eq!(
+            reference.scenario_rng.logical_state(),
+            batched.scenario_rng.logical_state()
+        );
+        assert_eq!(reference.state_hash(), batched.state_hash());
+    }
+}
+
+#[test]
 fn gas_system_motion_lifetime_replacement_and_rng_match_original_histories() {
     for case in corpus()["controls"].as_array().unwrap() {
         let name = case["input"]["name"].as_str().unwrap();

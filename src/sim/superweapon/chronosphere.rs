@@ -484,13 +484,17 @@ fn warp_object(
     claimed: &mut BTreeSet<(i32, i32)>,
 ) {
     let in_air = |sim: &Simulation, id: u64| {
-        sim.substrate.entities.get(id).is_some_and(|entity| {
-            crate::sim::movement::air_movement::is_high_flying(
-                entity,
-                sim.map.resolved_terrain.as_ref(),
-                Some((rules, &sim.interner)),
-            )
-        })
+        sim.substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| {
+                crate::sim::movement::air_movement::is_high_flying(
+                    entity,
+                    status,
+                    sim.map.resolved_terrain.as_ref(),
+                    Some((rules, &sim.interner)),
+                )
+            })
     };
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
@@ -554,14 +558,14 @@ fn warp_object(
         return;
     }
     let frame = sim.session.binary_frame();
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return;
     };
     if crate::sim::superweapon::invulnerability::is_invulnerable(
         entity.invulnerability.as_ref(),
         frame,
     ) || entity.chrono_warp_latch()
-        || entity.is_warped_out()
+        || status.is_warped_out()
         || entity.is_warping_in()
         || on_factory
     {
@@ -709,12 +713,13 @@ fn arm_chrono_warp(
     // goes unread (`0x006CCB4A`).
     locomotor.begin_piggyback(LocomotorKind::Teleport, frame);
     if category != EntityCategory::Unit {
-        let Some(entity) = sim.substrate.entities.get(id) else {
+        let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
             return;
         };
         // The object's GetCoords (vt+0x48, `0x006CCB99`).
         let here = crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         // Both cells' GetCoords (vt+0x48, `0x00486840`).
@@ -1129,7 +1134,7 @@ fn ares_chronoport(
     claimed: &mut BTreeSet<(i32, i32)>,
 ) {
     use crate::rules::superweapon_targeting::TargetMask;
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return;
     };
     let relation = ares_house_relation(
@@ -1142,6 +1147,7 @@ fn ares_chronoport(
         || !super::protect::techno_affected(
             sim.map.resolved_terrain.as_ref(),
             entity,
+            status.on_bridge(),
             targeting.affects_target(),
         )
     {
@@ -1183,12 +1189,13 @@ fn ares_chronoport(
     let frame = sim.session.binary_frame();
     let in_air = crate::sim::movement::air_movement::is_high_flying(
         entity,
+        status,
         sim.map.resolved_terrain.as_ref(),
         Some((rules, &sim.interner)),
     );
     if entity.chrono_warp_latch()
         || in_air
-        || entity.is_warped_out()
+        || status.is_warped_out()
         || entity.is_warping_in()
         || !warpable && !chrono.affect_unwarpable
         || crate::sim::superweapon::invulnerability::is_invulnerable(
@@ -1466,16 +1473,24 @@ fn ares_begin_building_chronoshift(
         id,
         rules,
     );
-    let entity = substrate.entities.get_mut(id)?;
-    entity.begin_ares_chronoshift();
-    let owner = entity.owner();
-    let (rx, ry) = (entity.position.rx() as i16, entity.position.ry() as i16);
+    let (owner, rx, ry) = {
+        let entity = substrate.entities.get(id)?;
+        (
+            entity.owner(),
+            entity.position.rx() as i16,
+            entity.position.ry() as i16,
+        )
+    };
+    substrate.entities.begin_ares_chronoshift(id);
     houses.request_house_tech_tree_recheck(owner);
     Simulation::invalidate_house_power(houses, power_states, owner, false);
     substrate.set_building_online_for_temporal(id, false, rules.ares_form());
-    let entity = substrate.entities.get(id)?;
-    let origin =
-        crate::sim::movement::ground_pose::object_location(entity, map.resolved_terrain.as_ref());
+    let (entity, status) = substrate.entities.get_with_status(id)?;
+    let origin = crate::sim::movement::ground_pose::object_location(
+        entity,
+        status.on_bridge(),
+        map.resolved_terrain.as_ref(),
+    );
     let target = (
         rx.wrapping_sub(warp.source.0 as i16)
             .wrapping_add(warp.target.0 as i16),
@@ -1550,12 +1565,7 @@ fn ares_chrono_warp_update(
     // InvalidatePointer drops a building that leaves the game.
     let buildings: Vec<_> = std::mem::take(&mut machine.buildings)
         .into_iter()
-        .filter(|item| {
-            sim.substrate
-                .entities
-                .get(item.building)
-                .is_some_and(|entity| entity.lifecycle.object_alive())
-        })
+        .filter(|item| sim.substrate.entities.is_object_alive(item.building))
         .collect();
     let mut context = crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
     for item in &buildings {
@@ -1601,9 +1611,9 @@ fn ares_chrono_warp_put_back(
     if entity.temporal.is_warped() {
         return;
     }
-    let dir = crate::util::direction_tables::quantize::round_facing16_to_8(
-        entity.body_facing_current(frame),
-    );
+    let Some(dir) = sim.substrate.entities.body_facing_dir(id, frame) else {
+        return;
+    };
     let Some(object) = sim.object_type(entity.type_ref(), rules) else {
         return;
     };
@@ -1685,11 +1695,10 @@ fn ares_chrono_warp_put_back(
         }
         sim.object_placement_scope.close(bracket);
     }
-    let Some(entity) = sim.substrate.entities.get_mut(id) else {
+    let Some(building_owner) = sim.substrate.entities.owner_of(id) else {
         return;
     };
-    entity.end_ares_chronoshift();
-    let building_owner = entity.owner();
+    sim.substrate.entities.end_ares_chronoshift(id);
     Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, building_owner, false);
     sim.houses.request_house_tech_tree_recheck(building_owner);
     sim.substrate
@@ -1751,7 +1760,7 @@ fn ares_arm_chrono_warp(
     frame_effects: &mut FrameEffects<'_>,
     claimed: &mut BTreeSet<(i32, i32)>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return;
     };
     if entity.locomotor.is_none() {
@@ -1759,6 +1768,7 @@ fn ares_arm_chrono_warp(
     }
     let here = crate::sim::movement::ground_pose::object_get_coords(
         entity,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     let (dx, dy) = (
@@ -1909,16 +1919,20 @@ fn selected_cell_list_isolated(
 /// shared fallback Dummy cell (`object_flight_predicate`).
 fn is_high_flying_isolated(
     entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     query: Option<&NativeCellQuery<'_>>,
     rules_context: Option<(&RuleSet, &StringInterner)>,
 ) -> bool {
     match query {
         Some(cells) => crate::sim::movement::air_movement::is_high_flying_in_query(
             entity,
+            status,
             cells,
             rules_context,
         ),
-        None => crate::sim::movement::air_movement::is_high_flying(entity, None, rules_context),
+        None => {
+            crate::sim::movement::air_movement::is_high_flying(entity, status, None, rules_context)
+        }
     }
 }
 
@@ -2211,7 +2225,7 @@ fn stock_warp_target_in_playfield(
         };
         for member in cell_occupancy.iter_layer(layer) {
             let id = member.entity_id;
-            let Some(entity) = entities.get(id) else {
+            let Some((entity, status)) = entities.get_with_status(id) else {
                 continue;
             };
             let category = entity.category();
@@ -2219,7 +2233,7 @@ fn stock_warp_target_in_playfield(
                 category,
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
             ) || entity.locomotor.is_none()
-                || is_high_flying_isolated(entity, query.as_ref(), Some((rules, interner)))
+                || is_high_flying_isolated(entity, status, query.as_ref(), Some((rules, interner)))
             {
                 continue;
             }
@@ -2235,7 +2249,7 @@ fn stock_warp_target_in_playfield(
                 entity.invulnerability.as_ref(),
                 frame,
             ) || entity.chrono_warp_latch()
-                || entity.is_warped_out()
+                || status.is_warped_out()
                 || entity.is_warping_in()
                 || on_factory
             {
@@ -2244,7 +2258,11 @@ fn stock_warp_target_in_playfield(
             let dest = if category == EntityCategory::Unit {
                 (i32::from(destination_cell.0), i32::from(destination_cell.1))
             } else {
-                let here = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+                let here = crate::sim::movement::ground_pose::object_get_coords(
+                    entity,
+                    status.on_bridge(),
+                    terrain,
+                );
                 let dest_x = target_origin_x.wrapping_add(here.x.wrapping_sub(source_origin_x));
                 let dest_y = target_origin_y.wrapping_add(here.y.wrapping_sub(source_origin_y));
                 // A shift moves this coordinate by whole cells into the
@@ -2292,7 +2310,7 @@ fn ares_warp_target_in_playfield(
     );
     let mut dest_cells = Vec::new();
     for &id in technos {
-        let Some(entity) = entities.get(id) else {
+        let Some((entity, status)) = entities.get_with_status(id) else {
             continue;
         };
         let category = entity.category();
@@ -2301,7 +2319,12 @@ fn ares_warp_target_in_playfield(
         }
         let relation = ares_house_relation(interner, house_alliances, owner, entity.owner());
         if !targeting.affects_house().intersects(relation)
-            || !super::protect::techno_affected(terrain, entity, targeting.affects_target())
+            || !super::protect::techno_affected(
+                terrain,
+                entity,
+                status.on_bridge(),
+                targeting.affects_target(),
+            )
         {
             continue;
         }
@@ -2315,10 +2338,11 @@ fn ares_warp_target_in_playfield(
             crate::sim::ext_modules::modifiers::Immunity::Chrono,
             !object.warpable,
         );
-        let in_air = is_high_flying_isolated(entity, query.as_ref(), Some((rules, interner)));
+        let in_air =
+            is_high_flying_isolated(entity, status, query.as_ref(), Some((rules, interner)));
         if entity.chrono_warp_latch()
             || in_air
-            || entity.is_warped_out()
+            || status.is_warped_out()
             || entity.is_warping_in()
             || (!warpable && !chrono.affect_unwarpable)
             || (crate::sim::superweapon::invulnerability::is_invulnerable(

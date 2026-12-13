@@ -997,6 +997,13 @@ impl Simulation {
         viewer_is_defeated(&self.houses, viewer)
     }
 
+    /// Whether seeing a mobile object needs current sight on its cell.
+    /// Frozen buildings follow their own Fog of War rules.
+    pub fn requires_local_sight(&self, viewer: InternedId) -> bool {
+        self.houses
+            .requires_local_sight(viewer, self.effective_fog_of_war(Some(viewer)))
+    }
+
     /// Whether `FogOfWar` concealment applies to `viewer`
     /// (`gamemd 0x00480249..0x00480290`): defeated houses and seated observers
     /// drop FogOfWar and keep only ground shroud.

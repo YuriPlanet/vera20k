@@ -179,7 +179,7 @@ def _invoke(
     try:
         proc = subprocess.run(
             argv,
-            # The CLI resolves config.toml relative to its working directory, and
+            # The CLI resolves VERA.INI relative to its working directory, and
             # writes PNG/WAV output under a relative `target/asset` root. Pinning
             # the workspace makes both behave as if run from the repo, and makes
             # the absolute paths it reports land inside the repo's target/.
@@ -268,7 +268,7 @@ def asset_find(
             normal lookup resolves to. Default False (the CLI's `--all`, which
             sweeps every mounted archive).
         ra2_dir: Retail install root. Omit to let the CLI resolve it from
-            $RA2_DIR then config.toml.
+            $RA2_DIR then VERA.INI.
         all_mixes: Also mount archives the game's startup path skips. Tooling
             only — hits found this way are NOT what the game would resolve.
             Default False.

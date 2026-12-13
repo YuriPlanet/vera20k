@@ -29,7 +29,7 @@ RUNS = ('rally-clear-v2', 'rally-stop-v2',
         'rally-shroud-v2', 'rally-shroud-stop-v2')
 FINAL_RUN = 'rally-clear-final'
 ATTACK_OBSERVER_OFF_RUN = 'moving-attack-observer-off-v1'
-FILES = ('run.json', 'profile.json', 'contract.json', 'config.toml',
+FILES = ('run.json', 'profile.json', 'contract.json', 'VERA.INI',
          'stdout.log', 'stderr.log', 'child-output/capture.json',
          'child-output/frame.bgra')
 # Chosen by inspecting the terrain below the barracks, before pixel comparison.

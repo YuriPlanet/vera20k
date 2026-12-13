@@ -61,13 +61,14 @@ fn assert_member(sim: &Simulation, id: u64, native: &Value) {
         native["being_warped"].as_bool().unwrap()
     );
     assert_eq!(actor.chrono_warp_delay_for_test(), number(&native["delay"]));
-    assert_eq!(actor.mission.current().raw(), number(&native["mission"]));
-    assert_eq!(actor.mission.queued().raw(), number(&native["queued"]));
+    let actor_mission = sim.entities().mission(actor.stable_id()).unwrap();
+    assert_eq!(actor_mission.current().raw(), number(&native["mission"]));
+    assert_eq!(actor_mission.queued().raw(), number(&native["queued"]));
     if native.get("target_id").is_some() {
         let expected = native["target_id"].as_i64().unwrap_or(0);
-        let target = actor
-            .attack_target
-            .target()
+        let target = sim
+            .entities()
+            .attack_target_of(actor.stable_id())
             .and_then(|target| match target {
                 crate::sim::combat::TargetKind::Entity(id) => {
                     sim.entities().get(id).map(|actor| actor.native_unique_id())
@@ -77,7 +78,7 @@ fn assert_member(sim: &Simulation, id: u64, native: &Value) {
         assert_eq!(target.unwrap_or(0), expected as i32);
     }
     assert_eq!(
-        actor.lifecycle.in_limbo(),
+        sim.entities().in_limbo(actor.stable_id()),
         native["limbo"].as_bool().unwrap()
     );
     if let Some(warp) = actor.chrono_warp_for_test() {
@@ -280,10 +281,10 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
     for row in rows {
         let input = &row["input"];
         for prior in row["prior"].as_array().unwrap() {
-            let actor = sim
+            let (actor, status) = sim
                 .entities()
-                .values()
-                .find(|actor| actor.native_unique_id() == number(&prior["native_id"]))
+                .values_with_status()
+                .find(|(actor, _)| actor.native_unique_id() == number(&prior["native_id"]))
                 .unwrap();
             let coord = position_world_coord(&actor.position);
             assert_eq!(
@@ -303,15 +304,15 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
                 sim.houses().order()[number(&prior["owner_house_index"]) as usize]
             );
             assert_eq!(
-                actor.in_playfield(),
+                status.in_playfield(),
                 prior["in_playfield"].as_bool().unwrap()
             );
             assert_eq!(
-                actor.lifecycle.in_limbo(),
+                status.in_limbo(),
                 prior["limbo"].as_bool().unwrap()
             );
             assert_eq!(
-                actor.lifecycle.object_alive(),
+                status.is_object_alive(),
                 prior["alive"].as_bool().unwrap()
             );
             assert_eq!(

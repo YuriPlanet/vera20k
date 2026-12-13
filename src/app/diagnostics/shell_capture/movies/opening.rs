@@ -245,8 +245,8 @@ impl OpeningCapture {
             && match self.target {
                 OpeningTarget::Locked => locked,
                 OpeningTarget::CameraPan => mid_pan(&view),
-                OpeningTarget::Flash => sim.entities().iter_sorted().any(|(id, entity)| {
-                    entity.is_active()
+                OpeningTarget::Flash => sim.entities().iter_sorted().any(|(id, _)| {
+                    sim.entities().is_active(id)
                         && sim
                             .entities()
                             .flashing(id)
@@ -935,10 +935,13 @@ impl OpeningCapture {
             .context("campaign terrain")?;
         let mut orders = Vec::new();
         for (id, actor) in sim.entities().iter_sorted() {
-            if !actor.is_active()
-                || actor.lifecycle.in_limbo()
+            let Some(status) = sim.entities().status(id) else {
+                continue;
+            };
+            if !status.is_active()
+                || status.in_limbo()
                 || sim.interner().resolve(actor.owner()) != "Russians"
-                || actor.attack_target.target().is_some()
+                || sim.entities().attack_target_of(id).is_some()
             {
                 continue;
             }
@@ -949,7 +952,11 @@ impl OpeningCapture {
             let target = sim
                 .entities()
                 .iter_sorted()
-                .filter(|(_, enemy)| enemy.is_active() && !enemy.lifecycle.in_limbo())
+                .filter(|&(enemy_id, _)| {
+                    sim.entities()
+                        .status(enemy_id)
+                        .is_some_and(|s| s.is_active() && !s.in_limbo())
+                })
                 .filter(|(_, enemy)| {
                     !crate::sim::vision::cell_is_shrouded(
                         sim.fog(),
@@ -1169,16 +1176,19 @@ impl OpeningCapture {
             } else { None },
             "encounter_entities": if matches!(self.target, OpeningTarget::SovietTick(_) | OpeningTarget::SovietNavy(_) | OpeningTarget::SovietGroups(_) | OpeningTarget::SovietFortresses(_)) {
                 let sim = &match_state.sim_runtime.runtime().context("encounter runtime")?.simulation;
-                Some(sim.entities().iter_sorted().map(|(_, entity)| json!({
-                    "id": entity.stable_id(), "type": sim.interner().resolve(entity.type_ref()),
-                    "owner": sim.interner().resolve(entity.owner()), "active": entity.is_active(),
-                    "limbo": entity.lifecycle.in_limbo(),
+                Some(sim.entities().iter_with_hot().map(|(id, entity, hot)| {
+                    let status = hot.status();
+                    json!({
+                    "id": id, "type": sim.interner().resolve(entity.type_ref()),
+                    "owner": sim.interner().resolve(entity.owner()), "active": status.is_active(),
+                    "limbo": status.in_limbo(),
                     "cell": [entity.position.rx(), entity.position.ry()],
-                    "health": entity.health.current(), "mission": format!("{:?}", entity.mission),
+                    "health": hot.health().current(), "mission": format!("{:?}", hot.mission()),
                     "group": entity.object_group(),
-                    "target": format!("{:?}", entity.attack_target),
+                    "target": format!("{:?}", hot.attack_target()),
                     "spawn_manager": entity.spawn_manager(),
-                })).collect::<Vec<_>>())
+                })
+                }).collect::<Vec<_>>())
             } else { None },
             "aircraft_raster": if matches!(self.target, OpeningTarget::AlliedTick(_)) {
                 Some(aircraft::observe(platform, renderer, frontend, match_state, rules, process_assets, settings, &self.save_directory)?)
@@ -1237,10 +1247,10 @@ fn opening_observation(
     let mut flashing = Vec::new();
     let mut building_receivers = Vec::new();
     let mut aircraft = Vec::new();
-    for (_, entity) in sim
+    for (_, entity, core) in sim
         .entities()
-        .iter_sorted()
-        .filter(|(_, entity)| entity.is_active())
+        .iter_with_core()
+        .filter(|&(_, _, core)| core.status().is_active())
     {
         let name = sim.interner().resolve(entity.type_ref()).to_owned();
         *active_types.entry(name.clone()).or_default() += 1;
@@ -1253,7 +1263,7 @@ fn opening_observation(
                 "voxel": entity.is_voxel(),
                 "display_layer": sim.display_layers().layer_of(entity.stable_id()).map(|layer| layer.index()),
                 "crashing": entity.crash.is_crashing(),
-                "health": entity.health.current(),
+                "health": core.health().current(),
             }));
         }
         if entity.category() == crate::map::entities::EntityCategory::Structure {
@@ -1263,7 +1273,7 @@ fn opening_observation(
                 "id": entity.stable_id(), "type": name,
                 "owner": sim.interner().resolve(entity.owner()),
                 "cell": [entity.position.rx(), entity.position.ry()],
-                "health": entity.health.current(),
+                "health": core.health().current(),
                 "estimated_health": sim
                     .entities()
                     .estimated_health(entity.stable_id())
@@ -1619,9 +1629,10 @@ fn armed_player_units(
         .iter_sorted()
         .filter_map(|(id, actor)| {
             let object = rules.object(sim.interner().resolve(actor.type_ref()))?;
+            let status = sim.entities().status(id)?;
             (actor.owner() == viewer
-                && actor.is_active()
-                && !actor.lifecycle.in_limbo()
+                && status.is_active()
+                && !status.in_limbo()
                 && actor.category() != crate::map::entities::EntityCategory::Structure
                 && !object.resource_gatherer
                 && crate::sim::combat::combat_weapon::is_armed(
@@ -1663,8 +1674,8 @@ fn trace_houses(sim_runtime: &SimHost) -> Result<Value> {
         .context("trigger trace runtime")?
         .simulation;
     let mut houses = std::collections::BTreeMap::<String, [u32; 4]>::new();
-    for (_, entity) in sim.entities().iter_sorted() {
-        if !entity.is_active() || entity.lifecycle.in_limbo() {
+    for (entity, status) in sim.entities().values_with_status() {
+        if !status.is_active() || status.in_limbo() {
             continue;
         }
         use crate::map::entities::EntityCategory;

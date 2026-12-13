@@ -50,7 +50,7 @@ pub fn team_assign_mission_target(
                     continue;
                 };
                 //6E907B/6E9080 compare the retained allocation, not XYZ.
-                let aimed = entity.attack_target.target().is_some_and(|attack| {
+                let aimed = entities.attack_target_of(member).is_some_and(|attack| {
                     NavTargetRef::from(attack)
                         .same_pointer(old.target_kind().into(), resolved_terrain)
                 });

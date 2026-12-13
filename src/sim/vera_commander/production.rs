@@ -15,14 +15,14 @@
 //! builds transports for the land army first, and warships only where water
 //! reaches the enemy.
 
-use super::model::{Force, Kind, Part, Profile, Profiles, edge};
+use super::model::{Force, Kind, Part, Profile, Profiles, distance_sq, edge};
 use super::view::{Memory, View};
 use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
 use crate::sim::commander_bridge::player_can_build;
-use crate::sim::commander_state::Plan;
+use crate::sim::commander_state::{Approach, Plan};
 use crate::sim::intern::InternedId;
 use crate::sim::world::{Simulation, cost_of};
 
@@ -105,6 +105,7 @@ pub(crate) fn buildable(
 /// What the army stands against when it chooses what to build.
 #[derive(Default)]
 pub(crate) struct Situation {
+    pub approach: Approach,
     /// The enemy as one force, for the report.
     pub enemy: Force,
     /// The enemy's units (with `AirFront=`, those on the ground and the
@@ -122,6 +123,8 @@ pub(crate) struct Situation {
     pub naval_reach: bool,
     /// A building an engineer should take, if one is wanted.
     pub wants_engineer: bool,
+    /// The opening scout has not yet located the opposing base.
+    pub finding: bool,
     /// Transports carry the land army over the water.
     pub ferry: bool,
     /// How many more transports it wants.
@@ -253,6 +256,56 @@ pub(crate) fn own_force(view: &View, profiles: &Profiles) -> Force {
 /// nothing a tank force cannot: the army keeps a core of vehicles.
 const INFANTRY_SHARE: i64 = 25;
 
+/// Cheap infantry can fill the field before the first vehicle is even
+/// available. Account for the starting force and for bodies as well as cost.
+/// A rush at the base is a reason to keep the barracks running.
+fn enough_on_foot(
+    view: &View,
+    factories: &Factories,
+    infantry_value: i64,
+    share: i64,
+    rich: bool,
+    vehicle_available: bool,
+) -> bool {
+    let danger = view
+        .seen
+        .iter()
+        .any(|enemy| enemy.kind.fights() && distance_sq(enemy.cell, view.base_center) <= 22 * 22);
+    let count = view
+        .army()
+        .filter(|unit| unit.kind == Kind::Infantry)
+        .count();
+    if factories.war_factories == 0 {
+        // A cheap screen can be a little larger. Release this opening
+        // limit even without a factory if production was interrupted.
+        return view.frame < 4500 && !danger && (count >= 18 || infantry_value >= 2000);
+    }
+    if !vehicle_available {
+        return false;
+    }
+    let budget = if danger {
+        30
+    } else if rich {
+        24
+    } else {
+        16
+    };
+    share >= budget
+        || (!danger && count >= 5 + view.army().filter(|u| u.kind == Kind::Vehicle).count())
+}
+
+/// The mobile core can both break a base and survive the approach. A
+/// specialist may rate highly against one target but cannot do that job.
+fn line_vehicle(p: &Profile) -> bool {
+    p.kind == Kind::Vehicle
+        && !p.parasite
+        && p.hp >= 250
+        && p.ground_range >= 4
+        && p.rate_vs_buildings() > 0
+        && p.crusher
+        && !p.flies
+}
+
 /// An edge past this, in millionths, counts no more: the army has enough on
 /// that front.
 const EDGE_ENOUGH: i128 = 4_000_000;
@@ -298,7 +351,9 @@ pub(crate) fn edges(army: &Force, situation: &Situation, profiles: &Profiles) ->
 /// The weights of the units front on the ground and in the air: the units
 /// front's, shared by the worth of the enemy's units and fliers.
 fn unit_weights(situation: &Situation) -> (i128, i128, i128) {
-    let (units_weight, static_weight) = if situation.siege_pressure {
+    let (units_weight, static_weight) = if situation.approach == Approach::Defend {
+        (90, 10)
+    } else if situation.siege_pressure {
         (45i128, 55i128)
     } else {
         (UNITS_WEIGHT, STATIC_WEIGHT)
@@ -463,6 +518,63 @@ pub(crate) fn plan(
     let army = own_force(view, profiles);
     let base = edges(&army, situation, profiles);
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
+    // Keep a cheap, fast replacement ready so that losing the opening
+    // scout does not pull another tank out of the formation.
+    let quick_scout =
+        |p: &Profile| p.kind == Kind::Infantry && p.speed >= 6 && p.cost <= 300 && !p.parasite;
+    let wants_scout = tuning.next_gen
+        && tuning.cheap_scout
+        && situation.land_reach
+        && situation.finding
+        && view.frame < 9000
+        && money >= 1000
+        && !view
+            .army()
+            .any(|unit| profiles.get(unit.type_id).is_some_and(quick_scout));
+    let needs_cover = tuning.next_gen
+        && situation.enemy_air.value >= 1200
+        && view
+            .army()
+            .filter_map(|unit| profiles.get(unit.type_id))
+            .filter(|p| p.hits_air() && !p.airport_bound)
+            .map(|p| i64::from(p.cost))
+            .sum::<i64>()
+            * 2
+            < situation.enemy_air.value;
+    let needs_armor = tuning.next_gen
+        && situation.land_reach
+        && !needs_cover
+        && situation.enemy_air.value * 2 < situation.enemy_units.value
+        && view
+            .army()
+            .filter_map(|unit| profiles.get(unit.type_id))
+            .filter(|p| line_vehicle(p))
+            .map(|p| i64::from(p.cost))
+            .sum::<i64>()
+            < (army.value / 2).max(3500);
+    // When scouting shows a substantial base but little protection
+    // against aircraft, add a flying wing. Stop investing as soon as the
+    // opponent responds, or a third of the army can already fly.
+    let open_sky = tuning.next_gen
+        && !needs_cover
+        && situation.enemy_static.value >= 1500
+        && situation
+            .enemy
+            .parts()
+            .filter_map(|(part, count, _)| {
+                let p = profiles.part(part)?;
+                p.hits_air().then_some(count * i64::from(p.cost) / 100)
+            })
+            .sum::<i64>()
+            < 1200
+        && view
+            .army()
+            .filter_map(|u| profiles.get(u.type_id))
+            .filter(|p| p.flies && !p.airport_bound)
+            .map(|p| i64::from(p.cost))
+            .sum::<i64>()
+            * 3
+            < army.value.max(4500);
     let airport_bound = view
         .army()
         .filter(|object| {
@@ -475,15 +587,13 @@ pub(crate) fn plan(
     let mut notes = Vec::new();
     // Infantry's share of the army's worth, in percent: cheap infantry
     // crowd, die to splash and crushing, and cannot break a base alone.
-    let infantry_share = {
-        let infantry: i64 = view
-            .army()
-            .filter(|object| object.kind == Kind::Infantry)
-            .filter_map(|object| profiles.get(object.type_id))
-            .map(|profile| i64::from(profile.cost))
-            .sum();
-        infantry * 100 / army.value.max(1)
-    };
+    let infantry_value: i64 = view
+        .army()
+        .filter(|object| object.kind == Kind::Infantry)
+        .filter_map(|object| profiles.get(object.type_id))
+        .map(|profile| i64::from(profile.cost))
+        .sum();
+    let infantry_share = infantry_value * 100 / army.value.max(1);
     let is_siege_breaker = |profile: &Profile| {
         (profile.siege_range >= 8 || profile.drains_buildings) && profile.rate_vs_buildings() > 0
     };
@@ -559,7 +669,8 @@ pub(crate) fn plan(
         }
         // Infantry waits for money while vehicles can be built, but for
         // engineers, requested spies, and the seats free in the army's carriers.
-        let infantry_waits = kind == UnitChoiceKind::Infantry
+        let infantry_waits = situation.approach != Approach::LastStand
+            && kind == UnitChoiceKind::Infantry
             && factories.war_factories > 0
             && money < tuning.infantry_credits
             && !situation.wants_engineer
@@ -573,6 +684,7 @@ pub(crate) fn plan(
         // carrier infantry counts in, and whether that is a free seat.
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
         let mut engineer = None;
+        let mut scout = None;
         let mut spy = None;
         let mut repairer = None;
         let mut transport = None;
@@ -671,6 +783,9 @@ pub(crate) fn plan(
             if !buildable(sim, rules, owner, object) {
                 continue;
             }
+            if wants_scout && quick_scout(profile) {
+                scout.get_or_insert(index as i32);
+            }
             let cost = cost_of(sim.interner(), sim.houses(), owner, object, rules);
             let mut with = army.clone();
             with.add(type_id, profile, profile.hp);
@@ -740,6 +855,33 @@ pub(crate) fn plan(
                     entry.4 = true;
                 }
             }
+            if needs_cover && profile.hits_air() && !profile.airport_bound {
+                entry.0 = entry.0.saturating_mul(3);
+            } else if open_sky
+                && profile.flies
+                && !profile.airport_bound
+                && profile.rate_vs_buildings() > 0
+            {
+                entry.0 = entry.0.saturating_mul(3);
+            } else if tuning.next_gen
+                && situation.siege_pressure
+                && siege_share < 30
+                && is_siege_breaker(profile)
+            {
+                entry.0 = entry.0.saturating_mul(2);
+            } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
+                entry.0 = entry.0.saturating_mul(2);
+            }
+            // Mobility pays more on short-lived openings. Cheap units can
+            // get out of a threatened factory before the enemy reaches it.
+            let speed = i128::from(profile.speed.clamp(3, 10) - 3);
+            let bonus = match situation.approach {
+                Approach::Raid if profile.hits_ground() => speed * speed,
+                Approach::Counter if line_vehicle(profile) => speed * 4,
+                Approach::Defend | Approach::LastStand => 30000 / (i128::from(cost.max(200)) + 600),
+                _ => 0,
+            };
+            entry.0 = entry.0.saturating_mul(100 + bonus) / 100;
             scored.push(entry);
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -756,23 +898,36 @@ pub(crate) fn plan(
         // can be built, unless there is more money than the war factories
         // spend and the infantry walks to the enemy: over the water,
         // transports carry few. Infantry for the free seats does not wait.
-        if kind == UnitChoiceKind::Infantry
-            && (scored.iter().any(|entry| entry.4)
-                || infantry_waits
-                || best_vehicle > 0
+        if kind == UnitChoiceKind::Infantry {
+            let rich = tuning.rich_infantry_credits > 0
+                && money >= tuning.rich_infantry_credits
+                && situation.land_reach;
+            let enough = if tuning.next_gen {
+                enough_on_foot(
+                    view,
+                    factories,
+                    infantry_value,
+                    infantry_share,
+                    rich,
+                    best_vehicle > 0,
+                )
+            } else {
+                best_vehicle > 0
                     && infantry_share >= INFANTRY_SHARE
-                    && (tuning.rich_infantry_credits <= 0
-                        || money < tuning.rich_infantry_credits
-                        || !situation.land_reach
-                        || (tuning.smart_macro && infantry_share >= 45)))
-        {
-            scored.retain(|entry| entry.4);
+                    && (!rich || (tuning.smart_macro && infantry_share >= 45))
+            };
+            if situation.approach != Approach::LastStand
+                && (enough || infantry_waits || scored.iter().any(|entry| entry.4))
+            {
+                scored.retain(|entry| entry.4);
+            }
         }
         let best = scored.first().map_or(0, |entry| entry.0);
         let mut list: Vec<i32> = mcv
             .into_iter()
             .chain(engineer)
             .chain(spy)
+            .chain(scout)
             .chain(repairer)
             .chain(transport)
             .chain(lift)
@@ -793,7 +948,13 @@ pub(crate) fn plan(
                     .map_or("?", String::as_str)
             ));
         }
-        list.extend(scored.iter().take(3).map(|entry| entry.1));
+        // Keep even the cheapest payable fallback in a final push.
+        let limit = if situation.approach == Approach::LastStand {
+            scored.len()
+        } else {
+            3
+        };
+        list.extend(scored.iter().take(limit).map(|entry| entry.1));
         if let Some(index) = transport {
             notes.push(format!(
                 "{:?}:{}(transport)",

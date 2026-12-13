@@ -40,7 +40,7 @@ fn a_frame_finds_records_by_id() {
     let tank = sim.intern("MTNK");
     for id in [3, 7, 20] {
         sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 10 + id as u16,
                 10,
@@ -59,6 +59,7 @@ fn a_frame_finds_records_by_id() {
     for id in [3, 7, 20] {
         let record = frame.object(id).expect("captured");
         assert_eq!(record.stable_id(), id);
+        assert!(!record.has_deploy_anim());
         assert!(record.answers.phobos.is_none());
         assert!(record.phobos_attach_effects().is_empty());
         assert!(record.shield().is_none());
@@ -100,7 +101,7 @@ fn a_frame_lists_its_buildings_in_id_order() {
         (25, yard, EntityCategory::Structure),
     ] {
         sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 10 + id as u16,
                 10,
@@ -149,7 +150,7 @@ fn build_area_providers_survive_the_presentation_copy() {
     let other = sim.intern("Russians");
     let kind = sim.intern("GACNST");
     sim.session_mut_for_test().set_current_house_for_test(Some(owner));
-    let mut yard = GameEntity::new_at_frame_zero_for_test(
+    let (mut yard, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         10,
@@ -166,7 +167,7 @@ fn build_area_providers_survive_the_presentation_copy() {
     yard.seldom
         .type_facts
         .set_foundation_for_test("2x2".to_owned().into());
-    sim.entities_mut_for_test().insert(yard);
+    sim.entities_mut_for_test().insert_with_hot_for_test(yard, hot);
     sim.add_entity_occupancy(1);
 
     let expected = sim.build_area_provider_cells(&rules, owner);
@@ -209,7 +210,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
     let owner = sim.intern("Americans");
     let tank = sim.intern("MTNK");
     for id in [3, 7, 12, 20, 25] {
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             10 + id as u16,
             10,
@@ -231,7 +232,7 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
             25 => entity.seldom.mind_control = MindControlLink::controlled_by_for_test(12),
             _ => {}
         }
-        sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
     }
     let frame = PresentationFrame::of_test(&sim, crate::rules::ruleset::RuleSet::empty_for_test());
     let sources: Vec<u64> = frame
@@ -269,14 +270,16 @@ fn an_shp_body_reads_primary_facing_through_the_games_current() {
     ))
     .unwrap();
     assert!(ares.ares());
-    let mut entity =
+    let entity =
         GameEntity::test_default_of_category(1, "TANK", "Americans", 0, 0, EntityCategory::Unit);
-    entity.body_facing = FacingClass::new(0, 5);
-    entity.body_facing.snap(0x4000, 0);
-    entity.body_facing.set(0, 0);
+    let mut body_facing = FacingClass::new(0, 5);
+    body_facing.snap(0x4000, 0);
+    body_facing.set(0, 0);
     assert_eq!(
-        [RuleSet::empty_for_test(), &ares]
-            .map(|rules| ObjectRecord::of_test_in(&entity, None, rules).shp_body_facing),
+        [RuleSet::empty_for_test(), &ares].map(|rules| {
+            ObjectRecord::of_test_in_with_body_facing(&entity, body_facing, None, rules)
+                .shp_body_facing
+        }),
         [0x3FFC, 0x4000]
     );
 }
@@ -355,9 +358,8 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
 
     let binary_frame = sim.session().binary_frame();
     sim.entities_mut_for_test()
-        .get_mut_for_test(visible)
+        .body_facing_mut_for_test(visible)
         .unwrap()
-        .body_facing
         .snap(0x8000, binary_frame);
     {
         let mut disguise = DisguiseRuntime::new(binary_frame);
@@ -434,7 +436,7 @@ fn translucent_fog_concealment_captures_multi_cell_building_fog_for_presentation
     let insert = |sim: &mut Simulation, id: u64, rx: u16, ry: u16, owner, kind: &str, cat| {
         let type_id = sim.intern(kind);
         sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 rx,
                 ry,

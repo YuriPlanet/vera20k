@@ -59,7 +59,7 @@ class RetainedEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             run = Path(directory)
             (run / 'child-output').mkdir()
-            for name, text in (('config.toml', f'ra2_dir = "{home / "ra2"}"\n'), ('stderr.log', f'{home / "x"}\n'),
+            for name, text in (('VERA.INI', f'[Paths]\nGameDir="{home / "ra2"}"\n'), ('stderr.log', f'{home / "x"}\n'),
                                ('stdout.log', ''), ('profile.json', '{}'), ('contract.json', '{}')):
                 (run / name).write_text(text)
             frame = str(home / 'pixels').encode()
@@ -72,14 +72,14 @@ class RetainedEvidenceTests(unittest.TestCase):
                 raw = (run / name).read_bytes()
                 return {'byte_length': len(raw), 'path': str(run / name), 'sha256': production.digest(raw)}
 
-            write('child-output/capture.json', {'inputs': {'config': identity('config.toml')},
+            write('child-output/capture.json', {'inputs': {'config': identity('VERA.INI')},
                                                 'frame': identity('child-output/frame.bgra')})
-            write('run.json', {'inputs': {'config': identity('config.toml')},
+            write('run.json', {'inputs': {'config': identity('VERA.INI')},
                                'logs': {'stderr.log': identity('stderr.log')},
                                'capture': {'manifest': identity('child-output/capture.json')}})
             kept = production.retained_run(run, {})
         capture, report = json.loads(kept['child-output/capture.json']), json.loads(kept['run.json'])
-        for pin, name in ((capture['inputs']['config'], 'config.toml'), (report['inputs']['config'], 'config.toml'),
+        for pin, name in ((capture['inputs']['config'], 'VERA.INI'), (report['inputs']['config'], 'VERA.INI'),
                           (report['logs']['stderr.log'], 'stderr.log'),
                           (report['capture']['manifest'], 'child-output/capture.json')):
             self.assertEqual((pin['byte_length'], pin['sha256']), (len(kept[name]), production.digest(kept[name])))

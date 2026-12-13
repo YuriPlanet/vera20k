@@ -141,19 +141,29 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
         captured.seldom.mind_control.controller(),
         Some(controller),
         "ordinary weapon captures; controller={:?}, captive={:?}",
-        sim.substrate.entities.get(controller).map(|entity| (
-            entity.lifecycle.object_alive(),
-            entity.health.current(),
-            entity.mission.current(),
-            entity.attack_target.target(),
-            entity.position
-        )),
-        sim.substrate.entities.get(captive).map(|entity| (
-            entity.lifecycle.object_alive(),
-            entity.health.current(),
-            entity.mission.current(),
-            entity.position
-        ))
+        sim.substrate
+            .entities
+            .get_with_hot(controller)
+            .map(|(entity, hot)| {
+                (
+                    hot.status().is_object_alive(),
+                    hot.health().current(),
+                    hot.mission().current(),
+                    hot.attack_target().target(),
+                    entity.position,
+                )
+            }),
+        sim.substrate
+            .entities
+            .get_with_hot(captive)
+            .map(|(entity, hot)| {
+                (
+                    hot.status().is_object_alive(),
+                    hot.health().current(),
+                    hot.mission().current(),
+                    entity.position,
+                )
+            })
     );
     assert_eq!(captured.owner(), controller_owner);
     let manager = sim
@@ -254,12 +264,7 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
         let commands = sim.take_due_commands();
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-        if sim
-            .substrate
-            .entities
-            .get(controller)
-            .is_none_or(|entity| !entity.lifecycle.object_alive())
-        {
+        if !sim.substrate.entities.is_object_alive(controller) {
             assert!(sim.sound_events().iter().any(|event| matches!(event,
                 crate::sim::world::SimSoundEvent::EntityCrushed { crush_sound_id, .. }
                     if sim.interner.resolve(*crush_sound_id) == rules.object("YURI").unwrap().crush_sound.as_deref().unwrap())),
@@ -275,9 +280,9 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
                     > 0,
                 "the fortress receives kill credit"
             );
-            if let Some(controller) = sim.substrate.entities.get(controller) {
+            if let Some((controller, core)) = sim.substrate.entities.get_with_core(controller) {
                 assert!(
-                    controller.health.current() > 0,
+                    core.health().current() > 0,
                     "crushing retires without a fatal HP store"
                 );
                 assert_eq!(controller.capture_manager().unwrap().count(), 0);
@@ -298,15 +303,15 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
     }
     panic!(
         "ordinary Move must crush the hostile controller: crusher={:?}, controller={:?}",
-        sim.substrate.entities.get(crusher).map(|entity| (
+        sim.substrate.entities.get_with_hot(crusher).map(|(entity, hot)| (
             &entity.position,
             entity.owner(),
-            entity.mission.current()
+            hot.mission().current()
         )),
-        sim.substrate.entities.get(controller).map(|entity| (
+        sim.substrate.entities.get_with_hot(controller).map(|(entity, hot)| (
             &entity.position,
             entity.owner(),
-            entity.mission.current()
+            hot.mission().current()
         ))
     );
 }
@@ -356,13 +361,7 @@ fn a_battle_fortress_crushing_a_tank_plays_its_death_explosion() {
         &mut FrameEffects::default(),
     )
     .unwrap();
-    assert!(
-        sim.substrate
-            .entities
-            .get(tank)
-            .is_none_or(|tank| !tank.lifecycle.object_alive()),
-        "crushed"
-    );
+    assert!(!sim.substrate.entities.is_object_alive(tank), "crushed");
     let played: Vec<_> = sim
         .substrate
         .anims
@@ -426,14 +425,10 @@ fn ares_crush_damage_hurts_the_crusher() {
             &mut FrameEffects::default(),
         )
         .unwrap();
-        let crushed = sim
-            .substrate
-            .entities
-            .get(spike)
-            .is_none_or(|spike| !spike.lifecycle.object_alive());
+        let crushed = !sim.substrate.entities.is_object_alive(spike);
         (
             crushed,
-            sim.substrate.entities.get(tank).unwrap().health.current(),
+            sim.substrate.entities.health(tank).unwrap().current(),
         )
     };
     assert_eq!(crush("SPIKEWH"), (true, 260));

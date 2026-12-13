@@ -132,9 +132,8 @@ fn an_empty_fire_plan_launches_nothing() {
     let full = scene
         .sim()
         .entities()
-        .get(target)
+        .health(target)
         .expect("target")
-        .health
         .current();
     let order = CommandEnvelope::new(
         scene
@@ -165,9 +164,8 @@ fn an_empty_fire_plan_launches_nothing() {
     let now = scene
         .sim()
         .entities()
-        .get(target)
+        .health(target)
         .expect("target")
-        .health
         .current();
     assert_eq!(now, full, "no bullet, no hit");
     let record = &memory(&scene)[512..672];
@@ -205,9 +203,8 @@ fn hits_after_first(scene: &mut HeadlessScenario, attacker: u64, target: u64) ->
         scene
             .sim()
             .entities()
-            .get(target)
+            .health(target)
             .expect("target lives")
-            .health
             .current()
     };
     super::tests::first_hit(scene, attacker, target, |_| {});

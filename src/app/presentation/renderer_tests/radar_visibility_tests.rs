@@ -49,22 +49,41 @@ fn radar_visibility_fresh_mode_one_ignores_stale_stored_membership() {
     let terrain = flat_terrain(32);
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
     let mut entity = crate::sim::game_entity::GameEntity::test_default(1, "DOT", "Enemy", 12, 10);
-    entity.set_in_playfield(false);
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status.set_in_playfield_for_test(false);
     assert!(radar_fresh_mode_one_membership(
-        &crate::app::presentation::frame::ObjectRecord::of_test(&entity),
+        &crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
+            &entity,
+            crate::sim::movement::FacingClass::default(),
+            status,
+            None,
+            RuleSet::empty_for_test(),
+        ),
         Some(bounds),
         Some(&cells),
     ));
-    entity.set_in_playfield(true);
+    status.set_in_playfield_for_test(true);
     entity.position.set_rx_for_test(2);
     entity.position.set_ry_for_test(2);
     assert!(!radar_fresh_mode_one_membership(
-        &crate::app::presentation::frame::ObjectRecord::of_test(&entity),
+        &crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
+            &entity,
+            crate::sim::movement::FacingClass::default(),
+            status,
+            None,
+            RuleSet::empty_for_test(),
+        ),
         Some(bounds),
         Some(&cells),
     ));
     assert!(!radar_fresh_mode_one_membership(
-        &crate::app::presentation::frame::ObjectRecord::of_test(&entity),
+        &crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
+            &entity,
+            crate::sim::movement::FacingClass::default(),
+            status,
+            None,
+            RuleSet::empty_for_test(),
+        ),
         Some(bounds),
         None,
     ));
@@ -87,9 +106,13 @@ fn radar_shroud_is_tested_at_the_height_raised_location() {
         for &(rx, ry) in revealed {
             fog.mark_visible_for_owner(local, rx, ry);
         }
+        let mut status = crate::sim::entity_store::HotStatus::default();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         build_radar_object_update(
-            &crate::app::presentation::frame::ObjectRecord::of_test_in(
+            &crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
                 entity,
+                crate::sim::movement::FacingClass::default(),
+                status,
                 Some(&terrain),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
             ),
@@ -116,7 +139,6 @@ fn radar_shroud_is_tested_at_the_height_raised_location() {
     let mut unit = crate::sim::game_entity::GameEntity::test_default(1, "DOT", "Enemy", 10, 10);
     // Standing on its ground: GetHeight (`vt+0x1C8`) is zero.
     unit.position.set_z_for_test(4);
-    unit.lifecycle.set_in_limbo_for_test(false);
     assert!(
         !visible(&unit, &[(10, 10)]),
         "mapping its own cell leaves a raised unit shrouded"
@@ -130,7 +152,6 @@ fn radar_shroud_is_tested_at_the_height_raised_location() {
         .seldom
         .type_facts
         .set_foundation_for_test("2x2".to_string().into());
-    building.lifecycle.set_in_limbo_for_test(false);
     assert!(!visible(&building, &[(10, 10), (11, 11)]));
     assert!(visible(&building, &[(9, 9)]), "the raised far corner");
 }
@@ -142,10 +163,13 @@ fn translucent_fog_drops_enemy_dots_out_of_current_sight() {
     let local = crate::sim::intern::test_intern("Local");
     let terrain = flat_terrain(32);
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
-    let mut unit = crate::sim::game_entity::GameEntity::test_default(1, "DOT", "Enemy", 10, 10);
-    unit.lifecycle.set_in_limbo_for_test(false);
-    let record = crate::app::presentation::frame::ObjectRecord::of_test_in(
+    let unit = crate::sim::game_entity::GameEntity::test_default(1, "DOT", "Enemy", 10, 10);
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    let record = crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
         &unit,
+        crate::sim::movement::FacingClass::default(),
+        status,
         Some(&terrain),
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
@@ -191,6 +215,8 @@ fn translucent_fog_hides_enemy_building_on_radar_only_when_all_cells_fogged() {
     let local = crate::sim::intern::test_intern("Local");
     let terrain = flat_terrain(32);
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     let mut enemy_bldg =
         crate::sim::game_entity::GameEntity::test_default(1, "BLDG", "Enemy", 10, 10);
     enemy_bldg.set_category_for_test(EntityCategory::Structure);
@@ -198,9 +224,10 @@ fn translucent_fog_hides_enemy_building_on_radar_only_when_all_cells_fogged() {
         .seldom
         .type_facts
         .set_foundation_for_test("2x2".to_string().into());
-    enemy_bldg.lifecycle.set_in_limbo_for_test(false);
-    let enemy_record = crate::app::presentation::frame::ObjectRecord::of_test_in(
+    let enemy_record = crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
         &enemy_bldg,
+        crate::sim::movement::FacingClass::default(),
+        status,
         Some(&terrain),
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
@@ -212,9 +239,10 @@ fn translucent_fog_hides_enemy_building_on_radar_only_when_all_cells_fogged() {
         .seldom
         .type_facts
         .set_foundation_for_test("2x2".to_string().into());
-    own_bldg.lifecycle.set_in_limbo_for_test(false);
-    let own_record = crate::app::presentation::frame::ObjectRecord::of_test_in(
+    let own_record = crate::app::presentation::frame::ObjectRecord::of_test_in_with_hot(
         &own_bldg,
+        crate::sim::movement::FacingClass::default(),
+        status,
         Some(&terrain),
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
@@ -300,7 +328,7 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
     );
 
     let make_building = |id, owner, rx, ry| {
-        let mut b = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        let (mut b, mut hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             id,
             rx,
             ry,
@@ -317,11 +345,18 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
         b.seldom
             .type_facts
             .set_foundation_for_test("3x3Refinery".to_string().into());
-        b.lifecycle.set_in_limbo_for_test(false);
-        crate::app::presentation::frame::ObjectRecord::of_test_in(&b, Some(&terrain), &rules)
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        crate::app::presentation::frame::ObjectRecord::of_test_in_with_row(
+            &b,
+            hot,
+            Some(&terrain),
+            &rules,
+        )
     };
     let make_unit = |id, owner, rx, ry| {
-        let mut u = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        let (u, mut hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
             id,
             rx,
             ry,
@@ -335,8 +370,15 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
             0,
             false,
         );
-        u.lifecycle.set_in_limbo_for_test(false);
-        crate::app::presentation::frame::ObjectRecord::of_test_in(&u, Some(&terrain), &rules)
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        crate::app::presentation::frame::ObjectRecord::of_test_in_with_row(
+            &u,
+            hot,
+            Some(&terrain),
+            &rules,
+        )
     };
 
     let enemy_refinery = make_building(1, enemy, 10, 10);
@@ -407,27 +449,32 @@ fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
             })
             .collect(),
     );
-    let mut edge_bldg = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-        5,
-        30,
-        30,
-        4,
-        0,
-        enemy,
-        crate::sim::combat::Health::new(1000),
-        narefn_type,
-        EntityCategory::Structure,
-        0,
-        0,
-        false,
-    );
+    let (mut edge_bldg, mut edge_hot) =
+        crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            5,
+            30,
+            30,
+            4,
+            0,
+            enemy,
+            crate::sim::combat::Health::new(1000),
+            narefn_type,
+            EntityCategory::Structure,
+            0,
+            0,
+            false,
+        );
     edge_bldg
         .seldom
         .type_facts
         .set_foundation_for_test("3x3Refinery".to_string().into());
-    edge_bldg.lifecycle.set_in_limbo_for_test(false);
-    let edge_refinery = crate::app::presentation::frame::ObjectRecord::of_test_in(
+    edge_hot
+        .status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    let edge_refinery = crate::app::presentation::frame::ObjectRecord::of_test_in_with_row(
         &edge_bldg,
+        edge_hot,
         Some(&raised),
         &rules,
     );

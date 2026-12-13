@@ -86,7 +86,10 @@ pub(super) struct VoxelRecoil {
 
 impl GameEntity {
     pub(crate) fn initialize_voxel_recoil(&mut self, config: RecoilConfig) {
-        self.voxel_recoil = config.enabled().then(|| {
+        if !config.enabled() && self.attachments.is_none() {
+            return;
+        }
+        self.attachments_mut().voxel_recoil = config.enabled().then(|| {
             Box::new(VoxelRecoil {
                 parts: config.controls().map(Recoil::new),
             })
@@ -94,7 +97,12 @@ impl GameEntity {
     }
 
     pub(crate) fn fire_voxel_recoil(&mut self, has_turret: bool) {
-        if has_turret && let Some(recoil) = self.voxel_recoil.as_mut() {
+        if has_turret
+            && let Some(recoil) = self
+                .attachments
+                .as_mut()
+                .and_then(|a| a.voxel_recoil.as_mut())
+        {
             for part in &mut recoil.parts {
                 part.fire();
             }
@@ -105,7 +113,12 @@ impl GameEntity {
     /// a Unit's shot zeroes both parts' travel before arming them. The
     /// native arm preserves displacement; this helper is the Phobos arm.
     pub(crate) fn record_phobos_voxel_recoil(&mut self, has_turret: bool) {
-        if has_turret && let Some(recoil) = self.voxel_recoil.as_mut() {
+        if has_turret
+            && let Some(recoil) = self
+                .attachments
+                .as_mut()
+                .and_then(|a| a.voxel_recoil.as_mut())
+        {
             for part in &mut recoil.parts {
                 part.travel = 0.0;
                 part.fire();
@@ -116,13 +129,18 @@ impl GameEntity {
     /// Whether [`Self::update_voxel_recoil`] moves a part: one is recoiling.
     /// A part at rest (state 0) keeps its values.
     pub(crate) fn voxel_recoil_moves(&self) -> bool {
-        self.voxel_recoil
+        self.attachments
             .as_ref()
+            .and_then(|a| a.voxel_recoil.as_ref())
             .is_some_and(|recoil| recoil.parts.iter().any(|part| part.state != 0))
     }
 
     pub(crate) fn update_voxel_recoil(&mut self) {
-        if let Some(recoil) = self.voxel_recoil.as_mut() {
+        if let Some(recoil) = self
+            .attachments
+            .as_mut()
+            .and_then(|a| a.voxel_recoil.as_mut())
+        {
             for part in &mut recoil.parts {
                 part.update();
             }
@@ -131,8 +149,9 @@ impl GameEntity {
 
     /// Immutable drawing inputs: turret/barrel displacement and cache bypass.
     pub fn voxel_recoil(&self) -> ([f32; 2], bool) {
-        self.voxel_recoil
+        self.attachments
             .as_ref()
+            .and_then(|a| a.voxel_recoil.as_ref())
             .map_or(([0.0; 2], false), |recoil| {
                 (
                     recoil.parts.each_ref().map(|part| part.travel),

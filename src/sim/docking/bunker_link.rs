@@ -262,7 +262,15 @@ pub(crate) fn install_bunker_link(
         now,
         &LiveReadyInputProvider { rules },
     );
-    emit_bunker_wall_sound(&*substrate, terrain, &mut *sounds, building_id, true);
+    emit_bunker_wall_sound(
+        &*substrate,
+        terrain,
+        &mut *sounds,
+        building_id,
+        true,
+        rules,
+        interner,
+    );
 }
 
 /// Clear BOTH sides of the link and send the radio BREAK. Returns the unit id
@@ -308,8 +316,9 @@ pub(crate) fn break_bunker_link(
 }
 
 /// Emit the positional wall sound event (`up` = walls rising on install,
-/// `false` = walls falling on a teardown). The app layer resolves the actual
-/// sound id and skips it when the rules key is empty.
+/// `false` = walls falling on a teardown). The building type's own
+/// `BunkerWallsUpSound=` / `BunkerWallsDownSound=` wins when set; otherwise
+/// the `[AudioVisual]` cue applies. An explicit silent override suppresses it.
 /// Played by `BuildingClass::UpdateBunker` (`0x00458E50`) state 5 (`0x0045936F`), and on
 /// teardown by `EmptyBunker` (`0x004595C0`) and `ClearBunker` (`0x00459470`).
 /// Every site plays at the bunker building's Location (`0x0045934A..0x0045936F`,
@@ -320,15 +329,40 @@ pub(crate) fn emit_bunker_wall_sound(
     sound_events: &mut FrameChannel<SimSoundEvent>,
     building_id: u64,
     up: bool,
+    rules: &RuleSet,
+    interner: &StringInterner,
 ) {
-    let Some(b) = substrate.entities.get(building_id) else {
+    let Some((b, b_status)) = substrate.entities.get_with_status(building_id) else {
         return;
     };
-    let world = crate::sim::movement::ground_pose::object_location(b, terrain).into();
-    sound_events.emit(if up {
-        SimSoundEvent::BunkerWallsUp { world }
+    let world =
+        crate::sim::movement::ground_pose::object_location(b, b_status.on_bridge(), terrain).into();
+    let type_sound = if rules.phobos() {
+        interner
+            .object_type(b.type_ref(), rules)
+            .and_then(|object| {
+                if up {
+                    object.bunker_walls_up_sound()
+                } else {
+                    object.bunker_walls_down_sound()
+                }
+            })
     } else {
-        SimSoundEvent::BunkerWallsDown { world }
+        None
+    };
+    let global_sound = if up {
+        rules.general.bunker_walls_up_sound.as_deref()
+    } else {
+        rules.general.bunker_walls_down_sound.as_deref()
+    };
+    let sound = type_sound
+        .unwrap_or(global_sound)
+        .filter(|name| !name.is_empty())
+        .map(|name| rules.sound_name(name));
+    sound_events.emit(if up {
+        SimSoundEvent::BunkerWallsUp { world, sound }
+    } else {
+        SimSoundEvent::BunkerWallsDown { world, sound }
     });
 }
 
@@ -406,6 +440,8 @@ pub(crate) fn release_normal(
         &mut sim.sound_events,
         building_id,
         false,
+        rules,
+        &sim.interner,
     );
     let Some(unit_id) = sim
         .substrate
@@ -665,11 +701,15 @@ fn power_and_force_release(
         .power_on();
     #[cfg(test)]
     release_tests::record(&substrate.entities, building_id, unit_id, "power");
-    let Some(building) = substrate.entities.get(building_id) else {
+    let Some((building, building_status)) = substrate.entities.get_with_status(building_id) else {
         return;
     };
     //4593F0..459407: the building's GetCoords, X - 128 and Y + 128, Z kept.
-    let mut head = object_get_coords(building, resolved_terrain.as_ref());
+    let mut head = object_get_coords(
+        building,
+        building_status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     head.x = head.x.wrapping_sub(128);
     head.y = head.y.wrapping_add(128);
     // No entity borrow spans Force's synchronous world receiver. Its bool
@@ -1041,6 +1081,8 @@ pub(crate) fn clear_bunker(
         &mut *sounds,
         building_id,
         false,
+        rules,
+        &*interner,
     );
     break_first_contact(
         &mut *substrate,
@@ -1207,14 +1249,14 @@ pub(crate) fn emit_bunker_wall_anim(
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = bunker_wall_events;
-    let Some(b) = substrate.entities.get(building_id) else {
+    let Some((b, b_core)) = substrate.entities.get_with_core(building_id) else {
         return;
     };
     let Some(object) = interner.object_type(b.type_ref(), rules) else {
         return;
     };
     let damaged = at_or_below_condition_yellow(
-        b.health.current(),
+        b_core.health().current(),
         object.strength,
         rules.general.condition_yellow,
     );
@@ -1281,8 +1323,13 @@ mod tests {
     }
 
     fn rules_with(extra: &str) -> RuleSet {
+        rules_with_general("", extra)
+    }
+
+    fn rules_with_general(general: &str, extra: &str) -> RuleSet {
         RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[VehicleTypes]\n0=TANK\n1=NOGUN\n2=NOTURRET\n3=HOVER\n4=NOBUNKER\n\n\
+            "[General]\n{general}\
+             [VehicleTypes]\n0=TANK\n1=NOGUN\n2=NOTURRET\n3=HOVER\n4=NOBUNKER\n\n\
              [InfantryTypes]\n0=GI\n\n[AircraftTypes]\n\n\
              [BuildingTypes]\n0=NATBNK\n\n\
              [TANK]\nStrength=400\nArmor=heavy\nSpeed=6\nTurret=yes\nPrimary=120mm\n\n\
@@ -1306,7 +1353,7 @@ mod tests {
     ) {
         let owner_id = interner.intern(owner);
         let type_id = interner.intern("NATBNK");
-        let mut ge = GameEntity::new_at_frame_zero_for_test(
+        let (mut ge, ge_hot) = GameEntity::new_at_frame_zero_for_test(
             sid,
             10,
             10,
@@ -1321,7 +1368,7 @@ mod tests {
             false,
         );
         ge.building.bunker_runtime = Some(BunkerRuntime::idle());
-        entities.insert(ge);
+        entities.insert_with_hot_for_test(ge, ge_hot);
     }
 
     fn spawn_tank(
@@ -1344,7 +1391,7 @@ mod tests {
     ) {
         let owner_id = interner.intern(owner);
         let type_id = interner.intern(type_name);
-        let mut ge = GameEntity::new_at_frame_zero_for_test(
+        let (mut ge, ge_hot) = GameEntity::new_at_frame_zero_for_test(
             sid,
             rx,
             ry,
@@ -1367,7 +1414,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .ensure_installed_track_state();
-        entities.insert(ge);
+        entities.insert_with_hot_for_test(ge, ge_hot);
     }
 
     /// The install's +214 clear (`0x00459315`) also drops a network game's
@@ -1546,15 +1593,15 @@ mod tests {
             BunkerState::Occupied
         );
 
-        let unit = sim.substrate.entities.get(1).unwrap();
+        let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::Installed(2));
         assert!(
             unit.seldom.in_logic_vector.is_member(),
             "install leaves the unit active"
         );
-        assert!(unit.lifecycle.object_alive());
-        assert!(!unit.lifecycle.in_limbo());
-        assert!(unit.lifecycle.cell_marked());
+        assert!(unit_status.is_object_alive());
+        assert!(!unit_status.in_limbo());
+        assert!(unit_status.cell_marked());
         assert!(!unit.seldom.selection.is_selected());
         assert_eq!(unit.object_group(), -1);
         let follow: Vec<_> = sim
@@ -1572,9 +1619,8 @@ mod tests {
             [crate::sim::world::LifecycleOutput::FollowReleased { stable_id: 1 }],
             "UpdateBunker clears membership before Deselect releases Follow"
         );
-        let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(
-            unit.mission.current(),
+            sim.substrate.entities.mission(1).unwrap().current(),
             MissionId::from_known(MissionType::Guard)
         );
 
@@ -1582,7 +1628,7 @@ mod tests {
             .sound_events
             .iter()
             .filter_map(|e| match e {
-                SimSoundEvent::BunkerWallsUp { world } => Some(*world),
+                SimSoundEvent::BunkerWallsUp { world, .. } => Some(*world),
                 _ => None,
             })
             .collect();
@@ -1597,6 +1643,135 @@ mod tests {
             }],
             "exactly one walls-up sound on install, at the bunker's Location"
         );
+    }
+
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn building_type_bunker_wall_sounds_override_the_global_cues() {
+        let rules =
+            rules_with("BunkerWallsUpSound=TypeBunkerUp\nBunkerWallsDownSound=TypeBunkerDown\n");
+        let mut sim = Simulation::new();
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+
+        emit_bunker_wall_sound(
+            &sim.substrate,
+            None,
+            &mut sim.sound_events,
+            2,
+            true,
+            &rules,
+            &sim.interner,
+        );
+        emit_bunker_wall_sound(
+            &sim.substrate,
+            None,
+            &mut sim.sound_events,
+            2,
+            false,
+            &rules,
+            &sim.interner,
+        );
+
+        let up = sim.sound_events.iter().find_map(|event| match event {
+            SimSoundEvent::BunkerWallsUp { sound, .. } => sound.clone(),
+            _ => None,
+        });
+        let down = sim.sound_events.iter().find_map(|event| match event {
+            SimSoundEvent::BunkerWallsDown { sound, .. } => sound.clone(),
+            _ => None,
+        });
+        assert_eq!(up, Some(rules.sound_name("TypeBunkerUp")));
+        assert_eq!(down, Some(rules.sound_name("TypeBunkerDown")));
+    }
+
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn building_type_bunker_wall_silence_suppresses_only_the_selected_global_cue() {
+        let mut rules = rules_with_general("Phobos=yes\n", "BunkerWallsUpSound=<none>\n");
+        rules.general.bunker_walls_up_sound = Some("GlobalUp".into());
+        rules.general.bunker_walls_down_sound = Some("GlobalDown".into());
+        let mut sim = Simulation::new();
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+        for up in [true, false] {
+            emit_bunker_wall_sound(
+                &sim.substrate,
+                None,
+                &mut sim.sound_events,
+                2,
+                up,
+                &rules,
+                &sim.interner,
+            );
+        }
+        let mut events = sim.sound_events.iter();
+        assert!(matches!(
+            events.next(),
+            Some(SimSoundEvent::BunkerWallsUp { sound: None, .. })
+        ));
+        assert!(matches!(
+            events.next(),
+            Some(SimSoundEvent::BunkerWallsDown { sound: Some(name), .. })
+                if name == &rules.sound_name("GlobalDown")
+        ));
+    }
+
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn building_type_bunker_wall_sounds_require_the_phobos_switch() {
+        let rules = rules_with_general(
+            "Phobos=no\n",
+            "BunkerWallsUpSound=TypeBunkerUp\nBunkerWallsDownSound=TypeBunkerDown\n",
+        );
+        assert!(!rules.phobos());
+        let mut sim = Simulation::new();
+        spawn_bunker(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            2,
+            "Americans",
+        );
+
+        emit_bunker_wall_sound(
+            &sim.substrate,
+            None,
+            &mut sim.sound_events,
+            2,
+            true,
+            &rules,
+            &sim.interner,
+        );
+        emit_bunker_wall_sound(
+            &sim.substrate,
+            None,
+            &mut sim.sound_events,
+            2,
+            false,
+            &rules,
+            &sim.interner,
+        );
+
+        let up = sim.sound_events.iter().find_map(|event| match event {
+            SimSoundEvent::BunkerWallsUp { sound, .. } => sound.clone(),
+            _ => None,
+        });
+        let down = sim.sound_events.iter().find_map(|event| match event {
+            SimSoundEvent::BunkerWallsDown { sound, .. } => sound.clone(),
+            _ => None,
+        });
+        // No [AudioVisual] cue is set: with Phobos off, the type-side keys
+        // stay dormant and both events carry no sound.
+        assert_eq!(up, None);
+        assert_eq!(down, None);
     }
 
     #[cfg(tests_sim_c_g)]
@@ -1789,18 +1964,16 @@ mod tests {
         );
 
         assert!(
-            !sim.substrate
-                .entities
-                .get(2)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            !sim.substrate.entities.is_object_alive(2),
             "the bunker dies to the splash"
         );
-        let tank = sim.substrate.entities.get(1).unwrap();
-        assert!(tank.lifecycle.object_alive(), "the installed tank survives");
+        let (tank, tank_core) = sim.substrate.entities.get_with_core(1).unwrap();
+        assert!(
+            tank_core.status().is_object_alive(),
+            "the installed tank survives"
+        );
         assert_eq!(
-            tank.health.current(),
+            tank_core.health().current(),
             400,
             "the gate nullified, not reduced"
         );
@@ -1895,7 +2068,7 @@ mod tests {
         );
         // The rival-arena drive can leave fixture damage; only the splash's
         // own delta is asserted.
-        let tank_hp_before = sim.substrate.entities.get(tank).unwrap().health.current();
+        let tank_hp_before = sim.substrate.entities.health(tank).unwrap().current();
 
         // The shot's impact: the bunker's target coordinate.
         let impact = {
@@ -1945,21 +2118,16 @@ mod tests {
         );
 
         assert!(
-            !sim.substrate
-                .entities
-                .get(bunker)
-                .unwrap()
-                .lifecycle
-                .object_alive(),
+            !sim.substrate.entities.is_object_alive(bunker),
             "the bunker dies to the splash"
         );
-        let tank_after = sim.substrate.entities.get(tank).unwrap();
+        let (tank_after, tank_after_core) = sim.substrate.entities.get_with_core(tank).unwrap();
         assert!(
-            tank_after.lifecycle.object_alive(),
+            tank_after_core.status().is_object_alive(),
             "the installed tank survives the splash"
         );
         assert_eq!(
-            tank_after.health.current(),
+            tank_after_core.health().current(),
             tank_hp_before,
             "the gate nullified the tank's record"
         );
@@ -2052,9 +2220,9 @@ mod tests {
             &mut Vec::new(),
         );
 
-        let tank = sim.substrate.entities.get(1).unwrap();
+        let (tank, tank_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert!(
-            !tank.lifecycle.object_alive(),
+            !tank_status.is_object_alive(),
             "the penetrating splash kills the installed tank"
         );
         assert_eq!(
@@ -2062,9 +2230,9 @@ mod tests {
             BunkerLink::None,
             "the kill instant cleared the tank's link"
         );
-        let bunker = sim.substrate.entities.get(2).unwrap();
+        let (bunker, bunker_status) = sim.substrate.entities.get_with_status(2).unwrap();
         assert!(
-            !bunker.lifecycle.object_alive(),
+            !bunker_status.is_object_alive(),
             "the bunker's record read the emptied occupant and took the splash"
         );
         assert_eq!(
@@ -2138,17 +2306,23 @@ mod tests {
         // again while the bunker is held stores the bunker again.
         for _ in 0..2 {
             let held = stored(&sim, 3, &rules);
-            let (receiver, passive_scan) =
-                sim.substrate.entities.get_mut_with_passive_scan(3).unwrap();
+            let mission = sim.substrate.entities.mission(3).unwrap();
+            let (receiver, attack_target, passive_scan) = sim
+                .substrate
+                .entities
+                .get_mut_with_target_and_passive_scan(3)
+                .unwrap();
             crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                 receiver,
+                mission,
+                attack_target,
                 passive_scan,
                 tank,
                 held,
                 rules.ares_form(),
                 rules.keeps_interrupted_burst(),
             );
-            assert_eq!(receiver.attack_target.target(), Some(TargetKind::Entity(2)));
+            assert_eq!(attack_target.target(), Some(TargetKind::Entity(2)));
         }
         // An object only approaching its bunker (no +0x2E4) is not redirected.
         sim.substrate

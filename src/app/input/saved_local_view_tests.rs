@@ -26,7 +26,7 @@ fn fixture() -> (Simulation, RuleSet, MatchInputState) {
     sim.session_mut_for_test()
         .set_current_house_for_test(Some(owner));
     for id in 1..=3 {
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             0,
             0,
@@ -40,11 +40,14 @@ fn fixture() -> (Simulation, RuleSet, MatchInputState) {
             5,
             false,
         );
-        entity.lifecycle.set_object_alive_for_test(true);
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.seldom.selection.set_selected_for_test(id != 2);
         entity.set_object_group_for_test(if id == 1 { 8 } else { 9 });
-        sim.entities_mut_for_test().insert(entity);
+        let status = hot.status_mut_for_test();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
     }
     let mut input = MatchInputState::new(Default::default());
     input.selection_order = vec![3, 1];

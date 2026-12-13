@@ -453,11 +453,14 @@ const MIN_DISTINCT_DECK_CELLS: usize = 6;
 // temporary control omitting only that fold gave the previous values in
 // both games, with every tripwire above green. Control removed.
 // Previous: 0x0D31_C373_DA29_2EB6, Ares 0xA06F_A011_54C1_FA40.
+// #6275 hashes navigation in fixed regions and batches hierarchy cell IDs.
+// Restoring only the previous two folds recovered the stock value
+// 0x0B89_5F77_D605_0FD2 with the same crossing, replay and RNG checks.
 fn bridge_harness_final_hash(ares: bool) -> u64 {
     if ares {
         0xEE33_C786_8C32_77EA
     } else {
-        0x0B89_5F77_D605_0FD2
+        0xA3FF_1F58_56DA_7A16
     }
 }
 
@@ -827,11 +830,11 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
             &due,
             &draws,
         );
-        let entity = rec
+        let (entity, status) = rec
             .test_parts()
             .substrate
             .entities
-            .get(TANK_ID)
+            .get_with_status(TANK_ID)
             .expect("the crossing tank must stay alive for the whole run");
         // Nodes of the route the first Find_Path installed: the start cell
         // plus one Foot+5E0 word per later cell.
@@ -850,7 +853,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
             tick,
             cell,
             z: entity.position.z(),
-            on_bridge: entity.on_bridge(),
+            on_bridge: status.on_bridge(),
             terrain_level: facts.signed_level(),
             structural: facts.has_structural_bridge(),
         });

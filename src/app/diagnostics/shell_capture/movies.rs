@@ -1179,35 +1179,9 @@ impl MoviesCapture {
                     && Self::slide_settled(&host.owners().frontend, ShellSlideKind::LoadSavedGame)
                 {
                     if check_sidebar {
-                        {
-                            let owners = host.owners_mut();
-                            // Start with the process state a confirmed Abort leaves behind.
-                            owners.match_state.menus.set_modal_latch(false);
-                            let layout = crate::app::frontend::shell_layout::load_saved_game_layout(
-                                &owners.renderer.gpu,
-                                owners.saved_games,
-                                owners.shell_layout,
-                            );
-                            set_window_pointer_to_rect_center(
-                                owners.renderer,
-                                owners.frontend.chrome.screen(),
-                                owners.match_state.input,
-                                layout.browser.action,
-                            );
-                        }
-                        for pressed in [true, false] {
-                            let results = {
-                                let owners = host.owners_mut();
-                                crate::app::shell_load_saved_game::handle_load_saved_game_mouse(
-                                    &owners.renderer.gpu,
-                                    owners.shell_layout,
-                                    owners.match_state.input,
-                                    owners.saved_games,
-                                    pressed,
-                                )
-                            };
-                            entry::apply_saved_game_input(host, results);
-                        }
+                        // Start with the process state a confirmed Abort leaves behind.
+                        host.owners_mut().match_state.menus.set_modal_latch(false);
+                        click_load_page_button(host, crate::ui::shell::saved_games::LOAD_BUTTON)?;
                         ensure!(
                             host.owners().persistence.pending_load.is_some(),
                             "Load did not queue the selected save"
@@ -2610,6 +2584,7 @@ impl MoviesCapture {
                     "defeat-returned-escape",
                 CampaignStartTarget::Restart(RestartTarget::DefeatReturnedRepeatedEnter) =>
                     "defeat-returned-repeated-enter",
+                CampaignStartTarget::Restart(RestartTarget::GameControls) => "game-controls",
                 CampaignStartTarget::Restart(RestartTarget::Restate) => "restate",
                 CampaignStartTarget::Restart(RestartTarget::ObjectiveExpiry) =>
                     "objective-expired-after-menu",
@@ -2829,6 +2804,40 @@ fn queue_peer_command(
         sim.session().tick(),
         command,
     ));
+    Ok(())
+}
+
+fn click_load_page_button(host: &mut dyn ShellCaptureHost, id: u16) -> Result<()> {
+    {
+        let owners = host.owners_mut();
+        let layout = crate::app::frontend::shell_layout::load_saved_game_layout(
+            &owners.renderer.gpu,
+            owners.saved_games,
+            owners.shell_layout,
+        );
+        set_window_pointer_to_rect_center(
+            owners.renderer,
+            owners.frontend.chrome.screen(),
+            owners.match_state.input,
+            layout
+                .page
+                .button_rect(id)
+                .context("Load Saved Game button")?,
+        );
+    }
+    for pressed in [true, false] {
+        let results = {
+            let owners = host.owners_mut();
+            crate::app::shell_load_saved_game::handle_load_saved_game_mouse(
+                &owners.renderer.gpu,
+                owners.shell_layout,
+                owners.match_state.input,
+                owners.saved_games,
+                pressed,
+            )
+        };
+        entry::apply_saved_game_input(host, results);
+    }
     Ok(())
 }
 
@@ -3191,25 +3200,18 @@ fn installed_campaign_runtime_receipt(
         })
     };
     let rules = &runtime.resources.rules;
-    let player_buildings: Vec<_> = sim
-        .entities()
-        .iter_sorted()
-        .filter(|(_, entity)| {
-            entity.owner() == current
-                && entity.category() == crate::map::entities::EntityCategory::Structure
-        })
-        .map(|(id, entity)| {
-            json!({
+    let player_buildings: Vec<_> = sim.entities().iter_with_hot().filter_map(|(id, entity, hot)| {
+        (entity.owner() == current && entity.category() == crate::map::entities::EntityCategory::Structure)
+            .then(|| json!({
                 "id": id, "type": sim.interner().resolve(entity.type_ref()),
                 "cell": [entity.position.rx(), entity.position.ry()],
-                "in_playfield": entity.in_playfield(),
+                "in_playfield": hot.status().in_playfield(),
                 "discovered": entity.seldom.discovery.discovered_by_current_house(),
                 "opened": entity.building_art.actually_placed(),
                 "ready": entity.building_ready_latch(),
-                "mission": entity.mission.current().raw(), "queued": entity.mission.queued().raw(),
-            })
-        })
-        .collect();
+                "mission": hot.mission().current().raw(), "queued": hot.mission().queued().raw(),
+            }))
+    }).collect();
     Ok(json!({
         "tick": sim.session().tick(), "binary_frame": sim.session().binary_frame(),
         "scenario_started": sim.session().started(),

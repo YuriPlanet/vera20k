@@ -448,25 +448,42 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 // Control: omitting only that fold returns the previous value, with every
 // actor observation, all three RNG streams and every other hash-owner digest
 // unchanged. Previous: 0x3A0E_D950_8413_8E77.
-fn slice6_baseline_hash(ares: bool) -> u64 {
+// #6275 hashes navigation in fixed regions and batches hierarchy cell IDs.
+// Restoring only those two folds recovered both stock path baselines,
+// including 0x6804_F700_0F28_EB04 with the corridor enabled.
+fn original_path_baseline_hash(ares: bool) -> u64 {
     if ares {
         0x949A_7C55_B2F8_4F0B
     } else {
-        // Ground order (`DisplayLayers::submit`) plus radiation site folds.
-        0xE885_E068_703E_7775
+        // Before the navigation hash change this was 0xE885_E068_703E_7775.
+        0xCC46_4D08_EE72_B6A8
     }
 }
 
 #[test]
 fn replay_hash_stable_through_slice6() {
-    let rules = slice6_rules();
+    let mut rules = slice6_rules();
+    assert!(rules.general.astar_corridor);
+    // Corridor A* changes the tank's fourth and fifth path directions.
+    // The GI approaches the same cell from an eastward first step instead
+    // of northeast. Both routes consume the same three RNG streams below.
+    check_retask_replay(&rules, "slice6", 0x92C9_72D6_20E3_DC03);
+    rules.general.astar_corridor = false;
+    check_retask_replay(
+        &rules,
+        "slice6_original",
+        original_path_baseline_hash(rules.ares()),
+    );
+}
+
+fn check_retask_replay(rules: &RuleSet, name: &str, expected_hash: u64) {
     let mut sim = Simulation::new();
     sim.hash_state_every(std::num::NonZeroU64::MIN);
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let grid = (*sim.path_grid_snapshot().unwrap()).clone();
     // id 1: Americans MTNK (the unit we retask). id 2: enemy MTNK (Soviet, hostile
     // by default — no alliance entry). id 3: Americans E1 (second attacker).
-    let mut diagnostic = super::global_parity_harness_tests::replay_diagnostic_file("slice6");
+    let mut diagnostic = super::global_parity_harness_tests::replay_diagnostic_file(name);
     let mut seed = || {
         sim.spawn_from_map(
             &[
@@ -474,7 +491,7 @@ fn replay_hash_stable_through_slice6() {
                 unit("Soviet", "MTNK", 25, 3, EntityCategory::Unit),
                 unit("Americans", "E1", 5, 5, EntityCategory::Infantry),
             ],
-            Some(&rules),
+            Some(rules),
         )
     };
     let (_, seed_draws) = if diagnostic.is_some() {
@@ -554,7 +571,7 @@ fn replay_hash_stable_through_slice6() {
             .filter(|(t, _)| *t == tick + 1)
             .map(|(t, c)| cmd_envelope(&sim, "Americans", *t, c.clone()))
             .collect();
-        let mut advance = || sim.advance_tick(&due, Some(&rules), Some(&grid), None, 67);
+        let mut advance = || sim.advance_tick(&due, Some(rules), Some(&grid), None, 67);
         let (result, draws) = if diagnostic.is_some() {
             crate::sim::rng::trace_draws(advance)
         } else {
@@ -600,7 +617,7 @@ fn replay_hash_stable_through_slice6() {
                     parts.interner,
                     parts.houses,
                     3,
-                    &rules
+                    rules
                 ),
                 10
             );
@@ -633,19 +650,24 @@ fn replay_hash_stable_through_slice6() {
             // committed toward its Move destination, on Move, with no `+0xB8`
             // bypass. So Attack stays queued, behind the Move committed at
             // frame 1, and Stop keeps it there.
-            let tank = parts.substrate.entities.get(1).expect("retasked tank lives");
+            let (tank, tank_hot) = parts
+                .substrate
+                .entities
+                .get_with_hot(1)
+                .expect("retasked tank lives");
+            let tank_mission = tank_hot.mission();
             assert_eq!(
-                tank.mission.current(),
+                tank_mission.current(),
                 MissionId::from_known(MissionType::Move)
             );
             assert_eq!(
-                tank.mission.queued(),
+                tank_mission.queued(),
                 MissionId::from_known(MissionType::Attack)
             );
-            assert_eq!(tank.mission.mission_start_frame(), 1);
-            assert_eq!(tank.mission.movement_bypass_latch(), 0);
+            assert_eq!(tank_mission.mission_start_frame(), 1);
+            assert_eq!(tank_mission.movement_bypass_latch(), 0);
             assert!(
-                !sim.mission_ready_to_commence_for_test(1, &rules),
+                !sim.mission_ready_to_commence_for_test(1, rules),
                 "the queued Attack waits for the drive to stop"
             );
             let drive = tank
@@ -683,7 +705,7 @@ fn replay_hash_stable_through_slice6() {
                 "Stop clears the live path head"
             );
             assert!(
-                tank.attack_target.target().is_none(),
+                sim.entities().attack_target_of(tank.stable_id()).is_none(),
                 "Stop retires the previous attack"
             );
         }
@@ -699,12 +721,12 @@ fn replay_hash_stable_through_slice6() {
             unit("Soviet", "MTNK", 25, 3, EntityCategory::Unit),
             unit("Americans", "E1", 5, 5, EntityCategory::Infantry),
         ],
-        Some(&rules),
+        Some(rules),
     );
     let replayed = ReplayRunner::run_fixture_with_overlay_registry(
         &mut replay,
         &log,
-        Some(&rules),
+        Some(rules),
         Some(&grid),
         None,
         67,
@@ -732,15 +754,14 @@ fn replay_hash_stable_through_slice6() {
             sim_parts
                 .substrate
                 .entities
-                .get(id)
+                .health(id)
                 .expect("actor lives")
-                .health
                 .current(),
             health,
             "retask window must not turn into a combat/death fixture"
         );
     }
-    super::global_parity_harness_tests::print_replay_summary("slice6", &sim);
+    super::global_parity_harness_tests::print_replay_summary(name, &sim);
     assert_eq!(
         [1, 2, 3].map(|id| sim_parts.substrate.entities.mission_ai_counter(id).unwrap()),
         [15, 16, 7],
@@ -765,15 +786,14 @@ fn replay_hash_stable_through_slice6() {
         sim_parts
             .substrate
             .entities
-            .get(3)
+            .body_facing(3)
             .unwrap()
-            .body_facing
             .rot_per_frame(),
         0x7F00
     );
     assert_eq!(
         sim.state_hash(),
-        slice6_baseline_hash(rules.ares()),
+        expected_hash,
         "scripted-retask state drifted: establish the changed behavior, RNG producer, or hash composition before updating"
     );
 }

@@ -9,13 +9,15 @@
 #[path = "test_group_cfgs.rs"]
 mod test_group_cfgs;
 
-#[path = "util/sha256.rs"]
-mod sha256;
+#[path = "util/sha256_hex.rs"]
+mod sha256_hex;
+
+use sha2::{Digest, Sha256};
 
 fn main() {
     println!("cargo::rerun-if-changed=../render_build.rs");
     println!("cargo::rerun-if-changed=../test_group_cfgs.rs");
-    println!("cargo::rerun-if-changed=../util/sha256.rs");
+    println!("cargo::rerun-if-changed=../util/sha256_hex.rs");
     test_group_cfgs::emit();
     language_folder();
     font_coverage();
@@ -70,7 +72,7 @@ fn font_coverage() {
     let mut code = String::from("pub(super) const FONTS: &[(&str, &str, &[(u32, u32)])] = &[\n");
     for file in &files {
         let data = std::fs::read(format!("{DIRECTORY}/{file}")).expect("read a bundled font");
-        let version = &sha256::sha256_hex(&data)[..16];
+        let version = &sha256_hex::digest_hex(Sha256::digest(&data).into())[..16];
         code.push_str(&format!("    ({file:?}, {version:?}, &["));
         for (start, end) in mapped_ranges(&data) {
             code.push_str(&format!("({start:#x}, {end:#x}),"));
@@ -92,7 +94,7 @@ fn font_coverage() {
     code.push_str("pub(super) const TABLES: &[(&str, &str)] = &[\n");
     for file in &tables {
         let data = std::fs::read(format!("{DIRECTORY}/{file}")).expect("read a glyph table");
-        let version = &sha256::sha256_hex(&data)[..16];
+        let version = &sha256_hex::digest_hex(Sha256::digest(&data).into())[..16];
         code.push_str(&format!("    ({file:?}, {version:?}),\n"));
     }
     code.push_str("];\n");

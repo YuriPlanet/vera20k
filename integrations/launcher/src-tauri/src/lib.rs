@@ -123,7 +123,6 @@ pub fn run() {
         return;
     }
     let initial_cfg = config::load_config();
-    vera_cli::recover_orphaned_bundle_config(initial_cfg.vera_bin.as_deref());
     let initial_bounds = initial_cfg.window_bounds.clone();
 
     tauri::Builder::default()

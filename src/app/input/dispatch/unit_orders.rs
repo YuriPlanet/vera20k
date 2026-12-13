@@ -544,7 +544,9 @@ fn deploy_key_command_with(
         // Its native receiver owns NULL setters and Unload; self-click keeps
         // the separate MEGAMISSION/absorber admission in transport_orders.
         EntityCategory::Structure => (!entity.passenger_role().occupants().is_empty()
-            && local_owner.is_none_or(|owner| control.can_order_from(entity.owner(), owner)))
+            && local_owner.is_none_or(|owner| {
+                super::transport_orders::can_order_self(control, entity, owner)
+            }))
         .then_some(Command::DeployMcv { entity_id }),
         EntityCategory::Infantry => Some(Command::ToggleInfantryDeploy { entity_id }),
         // A unit in a tank bunker deploys out of it: its Unload's bunker arm

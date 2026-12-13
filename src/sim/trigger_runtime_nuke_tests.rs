@@ -337,7 +337,7 @@ fn high_explosive_revenge_authored_strikes_launch_and_reach_damage() {
             &rules,
         )
         .unwrap();
-    let health = sim.entities().get(victim).unwrap().health.current();
+    let health = sim.entities().health(victim).unwrap().current();
     let entry = map.actions[retail["actions"][0]["trigger_id"].as_str().unwrap()]
         .entries()
         .iter()
@@ -367,8 +367,8 @@ fn high_explosive_revenge_authored_strikes_launch_and_reach_damage() {
     assert!(sim.projectiles.get(id).is_none(), "the missile retires");
     assert!(
         sim.entities()
-            .get(victim)
-            .is_none_or(|e| e.health.current() < health)
+            .health(victim)
+            .is_none_or(|current| current.current() < health)
     );
     assert!(sim.radiation.site_at(impact_cell).is_some());
 }

@@ -211,6 +211,10 @@ where
                 options.room.is_none() && options.map.is_none(),
                 "options cannot target a room or map"
             );
+            ensure!(
+                options.start.is_none() && !options.art_check,
+                "options cannot go with a start probe or an art check"
+            );
             return super::desktop_options::run(
                 options.ra2_dir.as_deref(),
                 mod_switch.as_ref(),
@@ -231,6 +235,24 @@ where
             None => None,
         };
         let probe = parse_probe_args(args.into_iter())?;
+        // docs/en/spawn.md "Start probe" and "Art check".
+        if let Some(spawn) = probe.start.as_deref() {
+            let report = crate::app::spawn_probe::run_desktop_start(
+                probe.ra2_dir.as_deref(),
+                spawn,
+                mod_switch.as_ref(),
+                ares,
+            )?;
+            return Ok(serde_json::to_string(&report)?);
+        }
+        if probe.art_check {
+            let report = crate::app::spawn_probe::run_desktop_art_check(
+                probe.ra2_dir.as_deref(),
+                mod_switch.as_ref(),
+                ares,
+            )?;
+            return Ok(serde_json::to_string(&report)?);
+        }
         let service_url = probe
             .service_url
             .as_deref()
@@ -251,7 +273,9 @@ where
 
 /// `--probe`'s paths and options: the game folder, the map, an optional
 /// interface language tag, and an online room with the lobby to fetch its
-/// official rules from (docs/en/spawn.md "Online rooms").
+/// official rules from (docs/en/spawn.md "Online rooms"); or a launch file
+/// whose match start to report (`--start`, "Start probe"), or an art check
+/// (`--art-check`, "Art check").
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[derive(Debug, Default, PartialEq)]
 struct ProbeArgs {
@@ -260,14 +284,21 @@ struct ProbeArgs {
     room: Option<PathBuf>,
     service_url: Option<PathBuf>,
     lang: Option<String>,
+    start: Option<PathBuf>,
+    art_check: bool,
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn parse_probe_args(args: impl Iterator<Item = OsString>) -> Result<ProbeArgs> {
-    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] [--map <map-file>] [--lang <tag>] [--room <room-file> [--service-url <lobby>]]";
+    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] ([--map <map-file>] [--lang <tag>] [--room <room-file> [--service-url <lobby>]] | --start <spawn.ini> | --art-check)";
     let mut args = args;
     let mut probe = ProbeArgs::default();
     while let Some(flag) = args.next() {
+        if flag == OsStr::new("--art-check") {
+            ensure!(!probe.art_check, "{flag:?} given twice; {USAGE}");
+            probe.art_check = true;
+            continue;
+        }
         if flag == OsStr::new("--lang") {
             ensure!(probe.lang.is_none(), "{flag:?} given twice; {USAGE}");
             let value = args
@@ -296,6 +327,8 @@ fn parse_probe_args(args: impl Iterator<Item = OsString>) -> Result<ProbeArgs> {
             &mut probe.room
         } else if flag == OsStr::new("--service-url") {
             &mut probe.service_url
+        } else if flag == OsStr::new("--start") {
+            &mut probe.start
         } else {
             bail!("unexpected probe argument {flag:?}; {USAGE}");
         };
@@ -308,6 +341,17 @@ fn parse_probe_args(args: impl Iterator<Item = OsString>) -> Result<ProbeArgs> {
     ensure!(
         probe.service_url.is_none() || probe.room.is_some(),
         "\"--service-url\" fetches a room's rules: give \"--room\" too; {USAGE}"
+    );
+    // A start probe reads its map and rules from the launch file; an art
+    // check reads every theater's, with neither.
+    ensure!(
+        !(probe.start.is_some() && probe.art_check),
+        "\"--start\" and \"--art-check\" are two probes; {USAGE}"
+    );
+    ensure!(
+        (probe.start.is_none() && !probe.art_check)
+            || (probe.map.is_none() && probe.room.is_none() && probe.lang.is_none()),
+        "\"--start\" and \"--art-check\" take no \"--map\", \"--room\" or \"--lang\"; {USAGE}"
     );
     Ok(probe)
 }
@@ -704,6 +748,8 @@ mod tests {
                 room: Some("room.json".into()),
                 service_url: Some("https://lobby.example".into()),
                 lang: None,
+                start: None,
+                art_check: false,
             }
         );
         assert_eq!(
@@ -727,6 +773,34 @@ mod tests {
                 ..ProbeArgs::default()
             }
         );
+        // docs/en/spawn.md "Start probe" and "Art check".
+        assert_eq!(
+            parse_probe_args(args(&["--ra2-dir", "game", "--start", "spawn.ini"]).into_iter())
+                .unwrap(),
+            ProbeArgs {
+                ra2_dir: Some("game".into()),
+                start: Some("spawn.ini".into()),
+                ..ProbeArgs::default()
+            }
+        );
+        assert_eq!(
+            parse_probe_args(args(&["--art-check"]).into_iter()).unwrap(),
+            ProbeArgs {
+                art_check: true,
+                ..ProbeArgs::default()
+            }
+        );
+        for bad in [
+            &["--start"][..],
+            &["--start", "a.ini", "--start", "b.ini"],
+            &["--start", "spawn.ini", "--art-check"],
+            &["--art-check", "--art-check"],
+            &["--start", "spawn.ini", "--map", "spawnmap.ini"],
+            &["--art-check", "--room", "room.json"],
+            &["--start", "spawn.ini", "--lang", "zh-CN"],
+        ] {
+            assert!(parse_probe_args(args(bad).into_iter()).is_err(), "{bad:?}");
+        }
         for bad in [
             &["--service-url", "https://lobby.example"][..],
             &["--room"],

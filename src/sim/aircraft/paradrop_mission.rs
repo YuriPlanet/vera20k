@@ -63,10 +63,10 @@ pub(super) fn approach(
     id: u64,
     rules: &RuleSet,
 ) -> i32 {
-    let Some(entity) = substrate.entities.get(id) else {
+    if !substrate.entities.contains(id) {
         return APPROACH_FRAMES;
-    };
-    match entity.attack_target.target() {
+    }
+    match substrate.entities.attack_target_of(id) {
         None => {
             let notes = &mut substrate.call_follow_ups;
             notes.push(CallFollowUp::AircraftDestination { id, target: None });
@@ -123,11 +123,11 @@ pub(super) fn overfly(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
+    let target = sim.substrate.entities.attack_target_of(id);
     let Some(entity) = sim.substrate.entities.get_mut(id) else {
         return OVERFLY_FRAMES;
     };
     entity.mission_leaf.set_aircraft_action_latch(true);
-    let target = entity.attack_target.target();
     let carrying = entity
         .passenger_role()
         .cargo()
@@ -164,21 +164,60 @@ pub(super) fn overfly(
         }
         return OVERFLY_FRAMES;
     }
-    let over_playfield = sim.substrate.entities.get(id).is_some_and(|plane| {
-        let location = crate::sim::movement::ground_pose::object_location(
-            plane,
-            sim.map.resolved_terrain.as_ref(),
-        );
-        crate::sim::cell_rect::cell_is_in_playfield_leptons(
-            (location.x, location.y, location.z),
-            sim.playfield_bounds(),
-            sim.map.resolved_terrain.as_ref(),
-        )
-    });
+    let over_playfield = sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .is_some_and(|(plane, status)| {
+            let location = crate::sim::movement::ground_pose::object_location(
+                plane,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            );
+            crate::sim::cell_rect::cell_is_in_playfield_leptons(
+                (location.x, location.y, location.z),
+                sim.playfield_bounds(),
+                sim.map.resolved_terrain.as_ref(),
+            )
+        });
     if over_playfield {
         super::drop_payload::drop_payload(sim, id, rules, frame_effects);
+        // Phobos hooks this visit's return (`0x00415A00`, the `MOV EAX,5`
+        // after `Drop_Payload`): the type's or the global delay, and the end
+        // delay once this drop emptied the cargo, `INT32_MAX` when negative.
+        return drop_delay_frames(&sim.substrate.entities, &sim.interner, id, rules);
     }
     OVERFLY_FRAMES
+}
+
+/// Phobos `AircraftClass__Mission_ParadropOverfly`: the frames this Overfly
+/// visit returns, read after its drop.
+fn drop_delay_frames(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    if !rules.phobos() {
+        return OVERFLY_FRAMES;
+    }
+    let Some(entity) = entities.get(id) else {
+        return OVERFLY_FRAMES;
+    };
+    let object = interner.object_type(entity.type_ref(), rules);
+    let carrying = entity
+        .passenger_role()
+        .cargo()
+        .is_some_and(|cargo| cargo.count() > 0);
+    if carrying {
+        rules.paradrop_delay_for(object)
+    } else {
+        // The hook answers `INT32_MAX` for a negative end delay, so the
+        // timer never comes back and [`super::leave_map`] takes the plane
+        // once it is past the playfield.
+        let end = rules.paradrop_end_delay_for(object);
+        if end < 0 { i32::MAX } else { end }
+    }
 }
 
 /// Overfly's way out (`0x00415A0A..0x00415A33`): the latch cleared, no
@@ -186,10 +225,17 @@ pub(super) fn overfly(
 /// queued.
 fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
     let before = module_target_before(&sim.substrate.entities, &sim.trigger_runtime, id);
-    if let Some((entity, passive_scan)) = sim.substrate.entities.get_mut_with_passive_scan(id) {
+    let mission = sim.substrate.entities.mission(id).unwrap_or_default();
+    if let Some((entity, attack_target, passive_scan)) = sim
+        .substrate
+        .entities
+        .get_mut_with_target_and_passive_scan(id)
+    {
         entity.mission_leaf.set_aircraft_action_latch(false);
         crate::sim::mission::concrete_effects::represented_assign_target(
             entity,
+            mission,
+            attack_target,
             passive_scan,
             None,
             rules.ares_form(),

@@ -102,7 +102,11 @@ impl Patriot {
     }
 
     fn complete(&mut self) {
-        while self.entity().building_up() || !self.entity().building_art.actually_placed() {
+        while self
+            .entity()
+            .building_up(self.runtime.simulation.entities().mission(self.id).unwrap())
+            || !self.entity().building_art.actually_placed()
+        {
             assert!(self.runtime.simulation.session().tick() < 100);
             self.step();
         }
@@ -170,7 +174,14 @@ fn retail_patriot_turret_appears_on_the_last_buildup_frame() {
     assert_eq!(entity.building_body_state(), Some(0));
     assert!(!entity.building_art.actually_placed());
     assert_eq!(
-        entity.mission.queued().known(),
+        scene
+            .runtime
+            .simulation
+            .entities()
+            .mission(scene.id)
+            .unwrap()
+            .queued()
+            .known(),
         Some(crate::sim::mission::MissionType::Construction)
     );
     assert!(

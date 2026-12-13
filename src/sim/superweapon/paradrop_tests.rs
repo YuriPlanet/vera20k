@@ -9,6 +9,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::drop_payload::{OBSERVED, Observed, drop_payload};
 use crate::sim::combat::TargetKind;
@@ -17,9 +18,9 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord};
 use crate::sim::superweapon::chronosphere_tests::charge_super;
 use crate::sim::superweapon::spy_plane_tests::{
-    edge, events, expected_pick, flag, int, oracle, rows, world,
+    edge, events, expected_pick, flag, install_campaign_edge, int, oracle, rows, world,
 };
-use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::edge_cell::{Edge, find_aircraft_edge_cell};
 use crate::sim::world::{PlacementEvidence, SimSoundEvent, Simulation};
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
@@ -133,14 +134,38 @@ fn planes(sim: &Simulation) -> Vec<u64> {
     let mut planes: Vec<u64> = sim
         .substrate
         .entities
-        .values()
-        .filter(|entity| {
-            sim.interner.resolve(entity.type_ref()) == "PDPLANE" && !entity.death.is_dying()
+        .values_with_status()
+        .filter(|(entity, status)| {
+            sim.interner.resolve(entity.type_ref()) == "PDPLANE" && !status.is_dying()
         })
-        .map(|entity| entity.stable_id())
+        .map(|(entity, _)| entity.stable_id())
         .collect();
     planes.sort_unstable();
     planes
+}
+
+/// The cell `send_planes` picks after its one constructor draw, for the
+/// requested mode. `PDPLANE`'s constructor spends one Scenario word before
+/// the edge pick (`send_paradrop_planes_matches_native`).
+fn expected_reinforcement_edge_cell(
+    sim: &Simulation,
+    owner: InternedId,
+    mode: AircraftEdgeMode,
+    target: (u16, u16),
+) -> (u16, u16) {
+    let mut rng = sim.scenario_rng.clone();
+    rng.next_u32();
+    let house = sim.houses.get(&owner).expect("owner house");
+    let edge = Edge::authored_or_waypoint(house.authored_edge(), house.waypoint_edge());
+    find_aircraft_edge_cell(
+        sim.playfield_bounds(),
+        sim.map.resolved_terrain.as_ref(),
+        edge,
+        mode,
+        Some((target.0 as i16, target.1 as i16)),
+        &mut rng,
+    )
+    .expect("edge cell")
 }
 
 /// The plane's passengers, head first.
@@ -328,9 +353,12 @@ fn launch_cases_five_and_six_match_native() {
         let planes = planes(&sim);
         assert_eq!(planes.len(), sends.len(), "{row}");
         for (&plane, send) in planes.iter().zip(&sends) {
-            let entity = sim.substrate.entities.get(plane).unwrap();
             let sent_to = TargetKind::Cell(int(&send[4][0]) as u16, int(&send[4][1]) as u16);
-            assert_eq!(entity.attack_target.target(), Some(sent_to), "{row}");
+            assert_eq!(
+                sim.substrate.entities.attack_target_of(plane),
+                Some(sent_to),
+                "{row}"
+            );
             // The counts RESIDUAL in `paradrop`'s module doc: a count read
             // past the list or a negative one sends the plane empty.
             let num = int(&send[7]);
@@ -442,13 +470,7 @@ fn a_water_click_sends_the_plane_to_land_beside_it() {
     let [plane] = planes(&sim)[..] else {
         panic!("one plane");
     };
-    let target = sim
-        .substrate
-        .entities
-        .get(plane)
-        .unwrap()
-        .attack_target
-        .target();
+    let target = sim.substrate.entities.attack_target_of(plane);
     let Some(TargetKind::Cell(x, y)) = target else {
         panic!("a cell target: {target:?}");
     };
@@ -465,6 +487,122 @@ fn a_water_click_sends_the_plane_to_land_beside_it() {
 /// Unlimbos at the picked cell's centre facing North in the bracket again,
 /// takes its passengers (each at the cargo's head, so the last built drops
 /// first) and starts its mission.
+#[test]
+fn send_planes_applies_the_closest_spawn_edge() {
+    let (mut rules, mut sim, americans) = paradrop_world(retail_list_rules(1024));
+    let (mut stock_rules, mut stock_sim, stock_americans) = paradrop_world(retail_list_rules(1024));
+    rules.set_phobos_for_test(true);
+    stock_rules.set_phobos_for_test(true);
+    let plane_type = rules
+        .object_list
+        .iter_mut()
+        .find(|object| object.id.eq_ignore_ascii_case("PDPLANE"))
+        .expect("PDPLANE");
+    plane_type.spawn_from_edge = Some(AircraftEdgeMode::Closest);
+    // Stock would leave from the house edge; closest must ignore it and pick
+    // the side nearest the target at (5, 5).
+    install_campaign_edge(&mut sim, americans, 1);
+    install_campaign_edge(&mut stock_sim, stock_americans, 1);
+    let expected =
+        expected_reinforcement_edge_cell(&sim, americans, AircraftEdgeMode::Closest, (5, 5));
+    assert!(send_planes(
+        &mut sim,
+        &rules,
+        americans,
+        "PDPLANE",
+        MissionType::ParadropApproach,
+        (5, 5),
+        Payload::Infantry("E1", 1),
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(send_planes(
+        &mut stock_sim,
+        &stock_rules,
+        stock_americans,
+        "PDPLANE",
+        MissionType::ParadropApproach,
+        (5, 5),
+        Payload::Infantry("E1", 1),
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    let featured = sim
+        .substrate
+        .entities
+        .get(planes(&sim)[0])
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    let stock = stock_sim
+        .substrate
+        .entities
+        .get(planes(&stock_sim)[0])
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    assert_eq!(
+        featured,
+        Some(expected),
+        "closest must place the plane on its exact scattered closest-side cell"
+    );
+    assert_ne!(
+        featured, stock,
+        "closest must choose a different edge from the house's east edge"
+    );
+}
+
+#[test]
+fn send_planes_applies_a_random_spawn_edge() {
+    let (mut rules, mut sim, americans) = paradrop_world(retail_list_rules(1024));
+    let (mut stock_rules, mut stock_sim, stock_americans) = paradrop_world(retail_list_rules(1024));
+    rules.set_phobos_for_test(true);
+    stock_rules.set_phobos_for_test(true);
+    let plane_type = rules
+        .object_list
+        .iter_mut()
+        .find(|object| object.id.eq_ignore_ascii_case("PDPLANE"))
+        .expect("PDPLANE");
+    plane_type.spawn_from_edge = Some(AircraftEdgeMode::Random);
+    install_campaign_edge(&mut sim, americans, 1);
+    install_campaign_edge(&mut stock_sim, stock_americans, 1);
+    let expected =
+        expected_reinforcement_edge_cell(&sim, americans, AircraftEdgeMode::Random, (40, 40));
+    assert!(send_planes(
+        &mut sim,
+        &rules,
+        americans,
+        "PDPLANE",
+        MissionType::ParadropApproach,
+        (40, 40),
+        Payload::Infantry("E1", 1),
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(send_planes(
+        &mut stock_sim,
+        &stock_rules,
+        stock_americans,
+        "PDPLANE",
+        MissionType::ParadropApproach,
+        (40, 40),
+        Payload::Infantry("E1", 1),
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    let featured = sim
+        .substrate
+        .entities
+        .get(planes(&sim)[0])
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    let stock = stock_sim
+        .substrate
+        .entities
+        .get(planes(&stock_sim)[0])
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    assert_eq!(
+        featured,
+        Some(expected),
+        "random must place the plane on the exact picked random-side cell"
+    );
+    assert_ne!(
+        featured, stock,
+        "random must consume the side-index draw before the stock scan"
+    );
+}
+
 #[test]
 fn send_paradrop_planes_matches_native() {
     let oracle = oracle();
@@ -560,15 +698,15 @@ fn send_paradrop_planes_matches_native() {
         let [plane] = planes(&sim)[..] else {
             panic!("one plane: {row}");
         };
-        let entity = sim.substrate.entities.get(plane).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(plane).unwrap();
         assert!(entity.is_mission_only());
         assert_eq!(
-            entity.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::ParadropApproach)
         );
-        assert_eq!(entity.mission.queued(), MissionId::NONE);
+        assert_eq!(hot.mission().queued(), MissionId::NONE);
         assert_eq!(
-            entity.attack_target.target(),
+            sim.substrate.entities.attack_target_of(plane),
             Some(TargetKind::Cell(TARGET.0, TARGET.1))
         );
         assert_eq!(entity.navigation.nav_com(), None);
@@ -581,7 +719,13 @@ fn send_paradrop_planes_matches_native() {
             (entity.position.sub_x(), entity.position.sub_y()),
             (SimFixed::from_num(128), SimFixed::from_num(128))
         );
-        assert_eq!(entity.body_facing_current(sim.session.binary_frame()), 0);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(plane, sim.session.binary_frame())
+                .unwrap(),
+            0
+        );
         let mut infantry: Vec<u64> = sim
             .substrate
             .entities
@@ -594,8 +738,8 @@ fn send_paradrop_planes_matches_native() {
         assert_eq!(cargo(&sim, plane), infantry, "{row}");
         assert_eq!(infantry.len(), int(&row["cargo"][0]) as usize, "{row}");
         for &passenger in &infantry {
-            let passenger = sim.substrate.entities.get(passenger).unwrap();
-            assert!(passenger.lifecycle.in_limbo());
+            let (passenger, status) = sim.substrate.entities.get_with_status(passenger).unwrap();
+            assert!(status.in_limbo());
             assert_eq!(
                 passenger.passenger_role().inside_transport_id(),
                 Some(plane)
@@ -675,8 +819,8 @@ fn spawn_parachuted_matches_native() {
             .collect();
         assert_eq!(after, expected, "{row}");
         if let Some(Observed::Queue(_, mission)) = expected.first() {
-            let entity = sim.substrate.entities.get(passenger).unwrap();
-            assert_eq!(entity.mission.queued(), *mission, "{row}");
+            let entity_mission = sim.substrate.entities.mission(passenger).unwrap();
+            assert_eq!(entity_mission.queued(), *mission, "{row}");
         }
     }
 }
@@ -821,4 +965,134 @@ fn a_huge_passenger_count_boards_only_the_bound() {
     let (rules, mut sim, _) = paradrop_world(retail_list_rules(1024));
     let plane = plane_at(&mut sim, &rules, TARGET, limit + 1);
     assert_eq!(cargo(&sim, plane).len(), limit as usize);
+}
+
+/// Rules with the Phobos delay keys: `global` goes into `[General]`, `plane`
+/// into `[PDPLANE]`; the paradrop lists stay retail's.
+fn delay_rules(global: &str, plane: &str) -> RuleSet {
+    let text = format!(
+        "[General]\n{}FlightLevel=1500\nParadropRadius=1024\n{global}\
+         [InfantryTypes]\n0=E1\n[VehicleTypes]\n[AircraftTypes]\n0=PDPLANE\n\
+         [BuildingTypes]\n[SuperWeaponTypes]\n\
+         [E1]\nStrength=125\n\
+         [PDPLANE]\nStrength=400\nSpeed=15\nROT=2\nAmmo=100\nLandable=no\nSelectable=no\n\
+         Spawned=yes\nSight=0\nLocomotor={FLY}\n{plane}",
+        list_keys(&retail_lists()),
+    );
+    let processed = crate::rules::native_processing::RulesLayerStack::new(IniFile::from_str(&text))
+        .process()
+        .expect("delay rules process");
+    RuleSet::from_processed_rules(&processed).expect("delay rules projection")
+}
+
+/// The plane over `at` with `passengers`, aimed at `at` and standing on the
+/// Overfly visit its timer has already reached. `at` must sit inside the
+/// fixture's isometric playfield; `(25, 25)` is its centre, local `(14, 14)`.
+fn overfly_plane(sim: &mut Simulation, rules: &RuleSet, at: (u16, u16), passengers: u32) -> u64 {
+    let plane = plane_at(sim, rules, at, passengers);
+    sim.assign_target_represented(
+        plane,
+        Some(TargetKind::Cell(at.0, at.1)),
+        rules,
+        &mut Default::default(),
+    )
+    .unwrap();
+    plane
+}
+
+/// The Overfly visit's return, as the mission timer it restarts holds it.
+fn dispatch_overfly(sim: &mut Simulation, plane: u64, rules: &RuleSet) -> i32 {
+    sim.substrate_mut_for_test()
+        .mission_assign_exact(
+            plane,
+            MissionId::from_known(MissionType::ParadropOverfly),
+            0,
+        )
+        .unwrap();
+    crate::sim::test_hooks::dispatch_mission_for_test(
+        sim,
+        plane,
+        rules,
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
+    sim.substrate
+        .entities
+        .mission(plane)
+        .unwrap()
+        .dispatch_timer()
+        .delay()
+}
+
+/// A drop visit answers the type's `ParadropDelay=` while a passenger
+/// remains, then the global `ParadropEndDelay=` after the one that empties
+/// the cargo, and `INT32_MAX` when that end delay is negative.
+#[test]
+fn a_drop_visit_answers_the_configured_delays() {
+    let (rules, mut sim, _) = paradrop_world(delay_rules(
+        "ParadropDelay=9\nParadropEndDelay=13\n",
+        "ParadropDelay=7\n",
+    ));
+    let plane = overfly_plane(&mut sim, &rules, (25, 25), 3);
+    assert!(rules.phobos(), "the delay keys turn Phobos on");
+    for (index, expected) in [7, 7, 13].into_iter().enumerate() {
+        assert_eq!(dispatch_overfly(&mut sim, plane, &rules), expected);
+        assert_eq!(cargo(&sim, plane).len(), 2 - index, "one unit per drop");
+    }
+
+    let (rules, mut sim, _) = paradrop_world(delay_rules("ParadropEndDelay=-1\n", ""));
+    let plane = overfly_plane(&mut sim, &rules, (25, 25), 1);
+    assert_eq!(dispatch_overfly(&mut sim, plane, &rules), i32::MAX);
+    let (_, plane_state) = sim.substrate.entities.get_with_hot(plane).unwrap();
+    assert!(cargo(&sim, plane).is_empty());
+    assert_eq!(
+        plane_state.mission().current(),
+        MissionId::from_known(MissionType::ParadropOverfly),
+        "no give-up visit runs behind the standing timer"
+    );
+    assert!(
+        plane_state.attack_target().target().is_some(),
+        "the Target the plane flew at is kept"
+    );
+}
+
+/// A negative end delay flies the plane straight off the map: past the
+/// playfield it is removed although `0x0041B890` still refuses its
+/// paradrop mission. A non-negative one, or Phobos off, keeps it.
+#[test]
+fn a_negative_end_delay_flies_the_empty_plane_off_the_map() {
+    for (global, plane, removed, expected) in [
+        ("ParadropEndDelay=-1\n", "", true, i32::MAX),
+        ("", "ParadropEndDelay=-1\n", true, i32::MAX),
+        ("ParadropEndDelay=0\n", "", false, 0),
+        ("", "", false, 5),
+        // The AircraftType's own value wins over a negative global.
+        ("ParadropEndDelay=-1\n", "ParadropEndDelay=3\n", false, 3),
+    ] {
+        let (rules, mut sim, _) = paradrop_world(delay_rules(global, plane));
+        let plane = overfly_plane(&mut sim, &rules, (25, 25), 1);
+        assert_eq!(dispatch_overfly(&mut sim, plane, &rules), expected);
+        // One cell outside the playfield, still inside the map's Size diamond.
+        let plane_state = sim.substrate.entities.get_mut(plane).unwrap();
+        plane_state.position.set_rx_for_test(0);
+        plane_state.position.set_ry_for_test(0);
+        assert_eq!(
+            sim.remove_aircraft_off_map_for_test(plane, &rules),
+            removed,
+            "{global:?} {plane:?}"
+        );
+    }
+
+    // A plane that still carries a passenger stays even with a negative end
+    // delay: Phobos' condition asks for an empty cargo.
+    let (rules, mut sim, _) = paradrop_world(delay_rules("ParadropEndDelay=-1\n", ""));
+    let plane = overfly_plane(&mut sim, &rules, (25, 25), 2);
+    assert_eq!(
+        dispatch_overfly(&mut sim, plane, &rules),
+        rules.general.paradrop_delay,
+        "a remaining passenger still answers the drop delay"
+    );
+    let plane_state = sim.substrate.entities.get_mut(plane).unwrap();
+    plane_state.position.set_rx_for_test(0);
+    plane_state.position.set_ry_for_test(0);
+    assert!(!sim.remove_aircraft_off_map_for_test(plane, &rules));
 }

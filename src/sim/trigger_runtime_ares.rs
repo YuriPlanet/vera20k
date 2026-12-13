@@ -428,11 +428,10 @@ pub(super) fn ares_execute_action(
             let Some(value) = value else {
                 return Some(false);
             };
-            if let Some(entity) = context
+            if let Some((entity, _)) = context
                 .input
                 .actor
-                .and_then(|id| entities.get_mut(id))
-                .filter(|entity| entity.lifecycle.object_alive())
+                .and_then(|id| entities.get_mut_if_with_status(id, |_, status| status.is_object_alive()))
             {
                 entity.assign_object_group(value);
             }
@@ -607,11 +606,12 @@ fn kill_driver_eligible(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    entities.get(id).is_some_and(|foot| {
-        foot.health.current() > 0
-            && foot.lifecycle.object_alive()
-            && foot.lifecycle.cell_marked()
-            && !foot.lifecycle.in_limbo()
+    entities.get_with_core(id).is_some_and(|(foot, core)| {
+        let status = core.status();
+        core.is_alive()
+            && status.is_object_alive()
+            && status.cell_marked()
+            && !status.in_limbo()
             && !foot.driver_killed()
     }) && tag_contains_live_trigger(trigger_runtime, super::TagAttachment::Object(id), live)
         && ares_can_kill_driver(

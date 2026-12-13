@@ -48,7 +48,10 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
     assert!(restored.rebuild_dynamic_navigation(rules));
     for id in [ifv, passenger, target] {
         let (before, after) = (entity(&sim, id), entity(&restored, id));
-        assert_eq!(before.seldom.rearm_timer, after.seldom.rearm_timer);
+        assert_eq!(
+            sim.substrate.entities.rearm_timer(id),
+            restored.substrate.entities.rearm_timer(id)
+        );
         assert_eq!(
             before.seldom.weapon_burst.index(),
             after.seldom.weapon_burst.index()
@@ -77,11 +80,11 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
             gunner.passenger_role().is_none(),
             "ordinary unload must finish"
         );
-        assert!(!gunner.lifecycle.in_limbo());
+        assert!(!sim.substrate.entities.in_limbo(passenger));
         assert!(gunner.temporal.has_link());
         assert!(!entity(&sim, ifv).temporal.has_link());
         assert!(!entity(&sim, target).temporal.is_warped());
-        let rearm = gunner.seldom.rearm_timer;
+        let rearm = sim.substrate.entities.rearm_timer(passenger).unwrap();
         assert!(rearm.start_frame() >= commanded);
         assert!(rearm.remaining(sim.session.binary_frame() as i32) > 0);
         assert!(sim.apply_command(
@@ -95,7 +98,12 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
         let mut first_shot = None;
         for _ in 0..240 {
             let frame = sim.session.binary_frame() as i32;
-            let waiting = entity(&sim, passenger).seldom.rearm_timer.remaining(frame);
+            let waiting = sim
+                .substrate
+                .entities
+                .rearm_timer(passenger)
+                .unwrap()
+                .remaining(frame);
             sim.fire_events.clear_for_test();
             sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
             if let Some(shot) = sim
@@ -122,7 +130,7 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
             rearm.start_frame(),
             rearm.duration(),
             first_shot,
-            entity(&sim, passenger).seldom.rearm_timer,
+            sim.substrate.entities.rearm_timer(passenger).unwrap(),
             sim.scenario_rng.native_state_hex(),
         ));
     }

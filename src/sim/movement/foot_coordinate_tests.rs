@@ -190,9 +190,11 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
             "restored {input}"
         );
         if input["tube"].is_array() {
-            let e = sim.substrate.entities.get_mut(1).unwrap();
-            e.lifecycle.set_object_alive_for_test(false);
-            e.lifecycle.set_in_limbo_for_test(true);
+            let (e, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(false);
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
             e.locomotor = None;
             assert_eq!(
                 foot_navigation_coordinate(
@@ -346,8 +348,6 @@ fn flight_queries_follow_live_altitude_producers_and_keep_jumpjet_exact_z() {
         Some(104)
     );
     let mut fly = entity(1, LocomotorKind::Fly, base, NULL_COORD);
-    fly.lifecycle.set_object_alive_for_test(true);
-    fly.lifecycle.set_in_limbo_for_test(false);
     let loco = fly.locomotor.as_mut().unwrap();
 
     loco.set_fly_target_height(1000);
@@ -356,6 +356,9 @@ fn flight_queries_follow_live_altitude_producers_and_keep_jumpjet_exact_z() {
         .unwrap()
         .retain_destination(DriveCoord::cell(12, 6, 0), None, || 0);
     sim.substrate.entities.insert(fly);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     sim.interner = crate::sim::intern::test_interner();
     sim.map.resolved_terrain = Some(terrain);
     sim.tick_air_movement_with_cell_lists_one(
@@ -365,9 +368,10 @@ fn flight_queries_follow_live_altitude_producers_and_keep_jumpjet_exact_z() {
         &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
-    let e = sim.substrate.entities.get(1).unwrap();
+    let (e, status) = sim.substrate.entities.get_with_status(1).unwrap();
     let height = crate::sim::movement::air_movement::current_fly_height(
         e,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     assert!(height > 0);

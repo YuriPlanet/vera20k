@@ -1,7 +1,8 @@
 //! DisplayClass lifecycle queries. The vectors belong to ObjectSubstrate;
-//! queries borrow the object stores without copying coordinates. Ground is an
-//! unordered set in the simulation (`DisplayLayers::submit`); the picture and
-//! entity picking order it by GetYSort through [`Simulation::ground_draw_order`].
+//! queries borrow the object stores without copying coordinates. Every layer is
+//! an unordered set in the simulation (`DisplayLayers::submit`); the picture
+//! and entity picking order Ground by GetYSort through
+//! [`Simulation::ground_draw_order`] and every other layer by submission order.
 //! Upper-layer GPU interleaving and remaining locomotor resubmission writers
 //! are still open.
 //! Native query/membership comparisons: tools/spatial_oracle/display_non_entity.json.
@@ -28,6 +29,7 @@ use crate::sim::world::display_layers::DisplayLayers;
 /// [`is_high_flying`]: crate::sim::movement::air_movement::is_high_flying
 pub(crate) fn entity_layer(
     entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: Option<(&RuleSet, &crate::sim::intern::StringInterner)>,
 ) -> DisplayLayer {
@@ -50,7 +52,12 @@ pub(crate) fn entity_layer(
             return DisplayLayer::GROUND;
         }
         if kind == Some(LocomotorKind::Fly) {
-            return if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0 {
+            return if crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ) > 0
+            {
                 DisplayLayer::TOP
             } else {
                 DisplayLayer::GROUND
@@ -58,9 +65,13 @@ pub(crate) fn entity_layer(
         }
     }
     let raw = position_world_coord(&entity.position);
-    let height = crate::sim::movement::air_movement::current_fly_height(entity, terrain);
+    let height = crate::sim::movement::air_movement::current_fly_height(
+        entity,
+        status.on_bridge(),
+        terrain,
+    );
     let mut adjusted_height = height;
-    if kind == Some(LocomotorKind::Jumpjet) && !entity.on_bridge() {
+    if kind == Some(LocomotorKind::Jumpjet) && !status.on_bridge() {
         // This map lookup precedes the high-flying gate even when +74 is false.
         if let Some(terrain) = terrain {
             let cell = terrain.native_cell_identity(((raw.x / 256) as i16, (raw.y / 256) as i16));
@@ -77,7 +88,7 @@ pub(crate) fn entity_layer(
         }
     }
     // The owner's +54 (Foot4DE620 -> Object5F6B90, Aircraft41B920).
-    if !crate::sim::movement::air_movement::is_high_flying(entity, terrain, rules)
+    if !crate::sim::movement::air_movement::is_high_flying(entity, status, terrain, rules)
         || adjusted_height == 0
     {
         return DisplayLayer::GROUND;
@@ -244,9 +255,9 @@ pub fn ground_draw_order(
 
 impl Simulation {
     /// Every Display member in draw order: the five layers in index order,
-    /// Ground as [`Self::ground_draw_order`] sorts it, the other layers as
-    /// they hold their members. What the native walks of the retained
-    /// vectors (Tactical6D8F19, TacticalPick6DA380) read.
+    /// Ground as [`Self::ground_draw_order`] sorts it, the other layers by
+    /// [`DisplayLayers::submission_order`]. What the native walks of the
+    /// retained vectors (Tactical6D8F19, TacticalPick6DA380) read.
     pub fn display_draw_order(&self, rules: Option<&RuleSet>) -> Vec<(DisplayLayer, u64)> {
         display_draw_order(
             &self.substrate.display,
@@ -261,8 +272,8 @@ impl Simulation {
 }
 
 /// Every Display member in draw order: the five layers in index order,
-/// Ground as [`Self::ground_draw_order`] sorts it, the other layers as
-/// they hold their members. What the native walks of the retained
+/// Ground as [`Self::ground_draw_order`] sorts it, the other layers by
+/// [`DisplayLayers::submission_order`]. What the native walks of the retained
 /// vectors (Tactical6D8F19, TacticalPick6DA380) read.
 pub fn display_draw_order(
     display: &DisplayLayers,
@@ -454,14 +465,32 @@ fn visit_layer_draws(
 ) {
     let display = display_layers;
     let members = display.members(layer);
-    let local: &[u64] = if layer == DisplayLayer::GROUND {
-        display.local_ground()
-    } else {
-        &[]
-    };
-    // The other layers already hold their members in submission order.
-    if layer != DisplayLayer::GROUND && unshared.is_empty() {
-        for &id in members {
+    let local = display.local_members(layer);
+    if layer != DisplayLayer::GROUND {
+        let total = members.len() + local.len() + unshared.len();
+        if total == 0 {
+            return;
+        }
+        if total == 1 {
+            let id = members
+                .first()
+                .or_else(|| local.first())
+                .copied()
+                .unwrap_or_else(|| unshared[0].1);
+            visit(id, 0);
+            return;
+        }
+        let mut keyed: Vec<(u64, u64)> = Vec::with_capacity(total);
+        keyed.extend(
+            members
+                .iter()
+                .chain(local)
+                .map(|&id| (display.submission_order(id).unwrap_or(0), id)),
+        );
+        keyed.extend(unshared.iter().copied());
+        // Each id appears once, so the order is total.
+        keyed.sort_unstable();
+        for (_, id) in keyed {
             visit(id, 0);
         }
         return;
@@ -474,20 +503,20 @@ fn visit_layer_draws(
         interner,
         rules,
     };
-    let key = |id: u64| {
-        if layer == DisplayLayer::GROUND {
-            view.key(id).unwrap_or(i32::MIN)
-        } else {
-            0
-        }
-    };
-    let mut keyed: Vec<(i32, u64, u64)> = members
-        .iter()
-        .chain(local)
-        .map(|&id| (id, display.submission_order(id).unwrap_or(0)))
-        .chain(unshared.iter().map(|&(place, id)| (id, place)))
-        .map(|(id, place)| (key(id), place, id))
-        .collect();
+    let mut keyed: Vec<(i32, u64, u64)> =
+        Vec::with_capacity(members.len() + local.len() + unshared.len());
+    keyed.extend(members.iter().chain(local).map(|&id| {
+        (
+            view.key(id).unwrap_or(i32::MIN),
+            display.submission_order(id).unwrap_or(0),
+            id,
+        )
+    }));
+    keyed.extend(
+        unshared
+            .iter()
+            .map(|&(place, id)| (view.key(id).unwrap_or(i32::MIN), place, id)),
+    );
     // Each id appears once, so the order is total.
     keyed.sort_unstable();
     for (key, _, id) in keyed {
@@ -504,11 +533,12 @@ impl Simulation {
         rules: &RuleSet,
         terrain: Option<&ResolvedTerrainGrid>,
     ) {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
         };
         let layer = entity_layer(
             entity,
+            status,
             terrain.or(resolved_terrain.as_ref()),
             Some((rules, interner)),
         );
@@ -525,9 +555,9 @@ pub fn entity_display_layer(
     id: u64,
     rules: &RuleSet,
 ) -> Option<DisplayLayer> {
-    entities
-        .get(id)
-        .map(|entity| entity_layer(entity, terrain, Some((rules, interner))))
+    entities.get_with_status(id).map(|(entity, status)| {
+        entity_layer(entity, status, terrain, Some((rules, interner)))
+    })
 }
 
 impl Simulation {
@@ -576,11 +606,16 @@ impl Simulation {
         before: DisplayLayer,
         rules: &RuleSet,
     ) {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
         };
-        if entity.lifecycle.object_alive()
-            && entity_layer(entity, resolved_terrain.as_ref(), Some((rules, interner))) != before
+        if status.is_object_alive()
+            && entity_layer(
+                entity,
+                status,
+                resolved_terrain.as_ref(),
+                Some((rules, interner)),
+            ) != before
         {
             Self::submit_entity_display(interner, substrate, resolved_terrain, id, rules, None);
         }
@@ -618,7 +653,7 @@ mod tests {
         .enumerate()
         {
             let id = index as u64 + 1;
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 10,
                 20,
@@ -639,7 +674,7 @@ mod tests {
                 expected,
                 "{name}"
             );
-            sim.substrate.entities.insert(entity);
+            sim.substrate.entities.insert_pair((entity, hot));
             Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
         }
         assert_eq!(
@@ -682,6 +717,43 @@ mod tests {
         );
     }
 
+    /// Non-Ground layers swap-remove in simulation too; presentation still
+    /// draws them in submission order.
+    #[test]
+    fn non_ground_layers_keep_submission_order_after_a_swap_removal() {
+        let mut sim = Simulation::new();
+        for layer in [
+            DisplayLayer::UNDERGROUND,
+            DisplayLayer::SURFACE,
+            DisplayLayer::AIR,
+            DisplayLayer::TOP,
+        ] {
+            let base = u64::from(layer.index()) * 10 + 1;
+            for offset in 0..4 {
+                Simulation::submit_object_display(&mut sim.substrate, base + offset, layer);
+            }
+            sim.substrate.display.remove(base);
+            assert_eq!(
+                sim.substrate.display.members(layer),
+                [base + 3, base + 1, base + 2]
+            );
+        }
+        let ordered = sim.display_draw_order(None);
+        for layer in [
+            DisplayLayer::UNDERGROUND,
+            DisplayLayer::SURFACE,
+            DisplayLayer::AIR,
+            DisplayLayer::TOP,
+        ] {
+            let base = u64::from(layer.index()) * 10 + 1;
+            let layer_ids: Vec<u64> = ordered
+                .iter()
+                .filter_map(|&(l, id)| (l == layer).then_some(id))
+                .collect();
+            assert_eq!(layer_ids, [base + 1, base + 2, base + 3]);
+        }
+    }
+
     #[test]
     fn entity_layer_matches_original_queries() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
@@ -703,7 +775,7 @@ mod tests {
                     EntityCategory::Unit
                 },
             );
-            let entity = sim.substrate.entities.get_mut(1).unwrap();
+            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
             entity.position.set_rx_for_test(10);
             entity.position.set_ry_for_test(10);
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -711,10 +783,10 @@ mod tests {
             entity
                 .position
                 .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap_or(true));
-            entity.set_on_bridge(input["on_bridge"].as_bool().unwrap_or(false));
+            status.set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
             entity.set_falling_down_for_test(input["falling"].as_bool().unwrap_or(false));
             let loco_kind = match kind {
                 "walk" => Some(LocomotorKind::Walk),
@@ -757,15 +829,15 @@ mod tests {
             );
             let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
             assert_eq!(
-                entity_layer(entity, Some(&terrain), Some((&rules, &sim.interner))),
+                entity_layer(entity, *status, Some(&terrain), Some((&rules, &sim.interner))),
                 DisplayLayer::from_index(row["layer"].as_u64().unwrap() as u8).unwrap(),
                 "{name}"
             );
             // Place_Down and Pick_Up ask this query: a list exactly when the
             // native answer is Ground, then the OnBridge one.
             assert_eq!(
-                crate::sim::occupancy::cell_list_layer_for_entity(entity, Some(&terrain)),
-                (row["layer"] == 2).then_some(if entity.on_bridge() {
+                crate::sim::occupancy::cell_list_layer_for_entity(entity, *status, Some(&terrain)),
+                (row["layer"] == 2).then_some(if status.on_bridge() {
                     crate::sim::movement::locomotor::MovementLayer::Bridge
                 } else {
                     crate::sim::movement::locomotor::MovementLayer::Ground

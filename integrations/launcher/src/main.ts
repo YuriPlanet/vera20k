@@ -1,4 +1,6 @@
 import './styles.css';
+import './features/play.css';
+import './features/socialDock.css';
 import {
   DEFAULT_AUDIO_CUE_EVENTS,
   DEFAULT_ENGINE_SETTINGS,
@@ -45,8 +47,17 @@ import { createUpdatesController } from './controllers/updatesController';
 import { initSpinningEarth, type EarthController } from './earth/spinningEarth';
 import { clampAudioVolume } from './features/audioCues';
 import { normalizeAvatarId, saveLocalPreviewAvatarId } from './features/avatars';
-import { closeColorPickerMenuIfDetached } from './features/colorPicker';
-import { closeCustomSelectMenuIfDetached, installCustomSelects } from './features/customSelect';
+import {
+  captureOpenColorPicker,
+  closeColorPickerMenuIfDetached,
+  restoreOrCloseColorPicker,
+} from './features/colorPicker';
+import {
+  captureOpenCustomSelect,
+  closeCustomSelectMenuIfDetached,
+  installCustomSelects,
+  restoreOrCloseCustomSelect,
+} from './features/customSelect';
 import { saveLocalRecentMaps } from './features/mapLibraryTools';
 import { DEFAULT_MENU_MUSIC_VOLUME, clampMenuMusicVolume } from './features/menuMusic';
 import { resolvePageRecipient } from './features/onlineCompat';
@@ -62,6 +73,7 @@ import { updateLiveDownloadProgressDom } from './features/updateModal';
 import { detectSystemUiLang, normalizeUiLang, type UiLang } from './i18n/translations';
 import type { ChatMessage, HostMapDraft } from './state/catalog';
 import { hydrateSkirmishSetup, persistConfig, recordRecentMap } from './state/persistence';
+import { hydratePreferences, isPage, pages } from './state/playPreferences';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
 import {
   applyUiScale,
@@ -72,6 +84,7 @@ import {
   setStageDelegation,
   showToast,
   snapshotScrollPositions,
+  syncLauncherViewport,
 } from './ui/dom';
 import {
   cleanupActiveTeamDrag,
@@ -96,6 +109,7 @@ import {
   setChatChannel as setChatChannelWithCtx,
   toggleChatDrawer as toggleChatDrawerWithCtx,
   togglePlayersDrawer as togglePlayersDrawerWithCtx,
+  wireSocialDock,
   type ChatDrawersContext,
 } from './views/chatDrawers';
 import {
@@ -110,7 +124,7 @@ import {
   toggleUiLang as toggleUiLangWithCtx,
   type ChromeViewContext,
 } from './views/chrome';
-import { renderLeaderboard } from './views/leaderboard';
+import { patchLeaderboardStatsDom, renderLeaderboard } from './views/leaderboard';
 import { renderMapLibrary } from './views/mapLibrary';
 import { createAuthAndPlayerModals, type OnlineAuthTab } from './views/modals/authAndPlayerModals';
 import { createCommandAndSettingsModals } from './views/modals/commandAndSettingsModals';
@@ -134,6 +148,7 @@ import {
 import { renderReplays } from './views/replays';
 import { patchRoomStudioLiveDom, renderRoomStudio } from './views/roomStudio';
 import { renderSkirmishPreview } from './views/skirmish';
+import { renderHome } from './views/home';
 import { renderWatchLive, resetWatchLiveSpotlight } from './views/watchLive';
 
 let earthCtrl: EarthController | null = null;
@@ -295,6 +310,13 @@ function maybeVisitLobbyIfSeated(targetSub: string): void {
   }
 }
 
+function rememberPage(id: string) {
+  const page = id === 'room' ? 'lobbies' : id;
+  if (!isPage(page) || state.lastPage === page) return;
+  state.lastPage = page;
+  if (isTauriRuntime()) void persistConfig();
+}
+
 function setTopSection(section: string, preferredSub?: string): void {
   if (state.planetView) togglePlanetView();
   const norm = section === 'custom' ? 'multiplayer' : section;
@@ -303,6 +325,7 @@ function setTopSection(section: string, preferredSub?: string): void {
   const nextSub =
     preferredSub && subs.some((s) => s.id === preferredSub) ? preferredSub : subs[0].id;
   state.subTab = nextSub;
+  rememberPage(nextSub);
   if (nextSub === 'room') state.chatChannel = 'room';
   maybeVisitLobbyIfSeated(nextSub);
   if (nextSub === 'profile' || nextSub === 'badges') void onlineCtrl.ensureMyProfileLoaded(false);
@@ -311,6 +334,7 @@ function setTopSection(section: string, preferredSub?: string): void {
 }
 
 function setSubTab(id: string): void {
+  rememberPage(id);
   if (state.planetView) togglePlanetView();
   state.subTab = id;
   if (id === 'room') state.chatChannel = 'room';
@@ -654,7 +678,6 @@ const chromeCtx: ChromeViewContext = {
   renderAll: () => renderAll(),
   setTopSection,
   setSubTab,
-  openActiveRoom,
   toggleQuickMatch: () => roomActions.toggleQuickMatch(),
   openAccountModal: (tab) => commandModals.openAccountModal(tab),
   openUpdatesCenter: () => updatesCtrl.openUpdatesCenter(),
@@ -681,14 +704,12 @@ const chatCtx: ChatDrawersContext = {
 function getPreflightBannerHandlers(): PreflightBannerHandlers {
   return {
     onAutoDetect: () => {
-      void detectInstall(null, null).then((det) => {
-        if (!det) return;
+      const { veraBin, ra2Dir } = state.engine;
+      void detectInstall(veraBin, ra2Dir).then((det) => {
+        if (!det || veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
         state.engine.veraBin = det.veraBin;
         state.engine.ra2Dir = det.ra2Dir;
-        state.engine.ra2Valid = det.ra2Valid;
-        state.engine.isAppBundle = det.isAppBundle;
-        state.engine.veraDataDir = det.veraDataDir;
-        state.engine.retailArchives = det.retailArchives ?? [];
+        applyManualInstallDetection(det);
         state.hdPreviewFailed.clear();
         void persistConfig();
         renderAll();
@@ -725,12 +746,7 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
         state.engine.veraBin = picked;
         await persistConfig();
         const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
-        if (det) {
-          state.engine.isAppBundle = det.isAppBundle;
-          state.engine.ra2Valid = det.ra2Valid;
-          state.engine.veraDataDir = det.veraDataDir;
-          state.engine.retailArchives = det.retailArchives ?? [];
-        }
+        applyManualInstallDetection(det);
         renderAll();
         void engineCtrl.refreshEngineProbe(true);
         void engineCtrl.refreshLocalCatalogs();
@@ -740,6 +756,8 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
       void pickRa2FolderDialog().then(async (picked) => {
         if (!picked) return;
         state.engine.ra2Dir = picked;
+        state.engine.ra2Valid = false;
+        state.engine.retailArchives = [];
         state.hdPreviewFailed.clear();
         await persistConfig();
         const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
@@ -820,9 +838,32 @@ function renderSocialList(q: string): void {
 function applyLiveTickDomPatches(flags: LiveTickDirtyFlags): void {
   const stage = document.getElementById('main-stage');
   let needsFullRender = false;
+  let chromePatched = false;
+  const patchChromeOnce = () => {
+    if (!chromePatched) {
+      chromePatched = true;
+      patchChromeTelemetryDom(chromeCtx);
+    }
+  };
+
+  if (flags.snapshotDirty) {
+    patchChromeOnce();
+    if (state.subTab === 'lobbies' || state.subTab === 'watch') {
+      needsFullRender = true;
+    } else if (state.subTab === 'leaderboard' && stage) {
+      patchLeaderboardStatsDom(stage);
+    }
+  }
+
+  if (flags.membersDirty) {
+    patchChromeOnce();
+    if (state.playersOpen) {
+      renderSocialList((document.getElementById('social-filter') as HTMLInputElement | null)?.value || '');
+    }
+  }
 
   if (flags.roomLiveDirty) {
-    patchChromeTelemetryDom(chromeCtx);
+    patchChromeOnce();
     if (state.subTab === 'room') {
       if (!stage || !patchRoomStudioLiveDom(stage)) {
         needsFullRender = true;
@@ -833,7 +874,7 @@ function applyLiveTickDomPatches(flags: LiveTickDirtyFlags): void {
   }
 
   if (flags.qmLiveDirty) {
-    patchChromeTelemetryDom(chromeCtx);
+    patchChromeOnce();
     if (state.subTab === 'quickmatch') {
       if (!patchQuickMatchLiveDom()) {
         needsFullRender = true;
@@ -842,7 +883,7 @@ function applyLiveTickDomPatches(flags: LiveTickDirtyFlags): void {
   }
 
   if (flags.ladderRatingsDirty) {
-    patchChromeTelemetryDom(chromeCtx);
+    patchChromeOnce();
     if (state.chatOpen) {
       patchChatSenderBadgesDom();
     }
@@ -904,14 +945,29 @@ function renderAll(): void {
     }
     renderChrome();
     const stage = document.getElementById('main-stage');
-    const nextViewKey = `${state.topSection}:${state.subTab}:${state.subTab === 'maps' ? state.mapLibView : ''}`;
+    const nextViewKey = `${state.topSection}:${state.subTab}:${
+      state.subTab === 'maps'
+        ? state.mapLibView
+        : state.subTab === 'room'
+          ? state.activeRoom.id
+          : ''
+    }`;
     const sameView = Boolean(stage && lastRenderedViewKey === nextViewKey);
     const savedScroll = stage && sameView ? snapshotScrollPositions(stage) : null;
+    const openSelectSnap = stage && sameView ? captureOpenCustomSelect(stage) : null;
+    const openColorSnap = stage && sameView ? captureOpenColorPicker(stage) : null;
     lastRenderedViewKey = nextViewKey;
     if (stage) {
+      stage.dataset.view = state.subTab;
       setStageDelegation(stage, {});
       clearTeamDragOnContainer(stage);
-      if (state.subTab === 'lobbies') {
+      if (state.subTab === 'home') {
+        renderHome(stage, getPreflightSnapshot(), getPreflightBannerHandlers(), {
+          setTopSection,
+          options: () => commandModals.openAccountModal(state.engine.ra2Valid && state.engine.veraBin ? 'game' : 'install'),
+          commands: () => commandModals.openCommandPalette(),
+        });
+      } else if (state.subTab === 'lobbies') {
         renderOpenLobbies(stage, {
           renderAll,
           closeModal,
@@ -974,7 +1030,6 @@ function renderAll(): void {
           renderAll,
           isQuickMatchQueued,
           toggleQuickMatch: () => roomActions.toggleQuickMatch(),
-          openOnlineAuthModal: (tab, prefill) => authModals.openOnlineAuthModal(tab, prefill),
           openLaunchMatchModal: (custom) => authModals.openLaunchMatchModal(custom),
           openMapLightbox: (id, interactive) => mapModals.openMapLightbox(id, interactive),
           openLocalMapLightbox: (entry, path, preview) => mapModals.openLocalMapLightbox(entry, path, preview),
@@ -994,6 +1049,7 @@ function renderAll(): void {
       } else if (state.subTab === 'leaderboard') {
         renderLeaderboard(stage, {
           renderAll,
+          loadLeaderboard: onlineCtrl.loadLeaderboard,
           setSubTab,
           openOnlineAuthModal: (tab, prefill) => authModals.openOnlineAuthModal(tab, prefill),
           openPlayerCard: (name) => authModals.openPlayerCard(name),
@@ -1044,6 +1100,8 @@ function renderAll(): void {
       } else if (state.subTab === 'mods') {
         renderModsProbe(stage, {
           renderAll,
+          setTopSection,
+          openSetup: () => commandModals.openAccountModal('install'),
           isQuickMatchQueued,
           leaveQuickMatchQueueIfActive,
           refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
@@ -1070,6 +1128,7 @@ function renderAll(): void {
       } else {
         renderSkirmishPreview(stage, {
           renderAll,
+          setOriginalAi: engineCtrl.setOriginalAi,
           getPreflightSnapshot,
           getPreflightBannerHandlers,
           addSkirmishAiToTeam: (teamIdx, maxSeats, diff) =>
@@ -1090,8 +1149,8 @@ function renderAll(): void {
         stage.scrollTop = 0;
         stage.scrollLeft = 0;
       }
-      closeCustomSelectMenuIfDetached();
-      closeColorPickerMenuIfDetached();
+      restoreOrCloseCustomSelect(stage, openSelectSnap);
+      restoreOrCloseColorPicker(stage, openColorSnap);
     }
 
     renderChatDrawer();
@@ -1117,7 +1176,7 @@ function wireStaticListeners(): void {
   const stageRoot = document.getElementById('main-stage');
   if (!stageRoot || !wiredStaticStages.has(stageRoot)) {
     if (stageRoot) wiredStaticStages.add(stageRoot);
-  document.getElementById('brand-home-btn')?.addEventListener('click', () => setTopSection('multiplayer', 'lobbies'));
+  document.getElementById('brand-home-btn')?.addEventListener('click', () => setTopSection('home'));
   document.getElementById('menu-music-btn')?.addEventListener('click', () => audioCtrl.toggleMenuMusicMute());
   document.getElementById('audio-cues-btn')?.addEventListener('click', () => audioCtrl.toggleAudioCuesMute());
   document.getElementById('lang-toggle-btn')?.addEventListener('click', (e) => {
@@ -1141,41 +1200,7 @@ function wireStaticListeners(): void {
   document.getElementById('players-toggle-btn')?.addEventListener('click', () => togglePlayersDrawer());
   document.getElementById('chat-toggle-btn')?.addEventListener('click', () => toggleChatDrawer());
 
-  const wireDrawerResize = (
-    handleId: string,
-    drawerId: string,
-    getHeight: () => number,
-    setHeight: (h: number) => void
-  ) => {
-    document.getElementById(handleId)?.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      const drawer = document.getElementById(drawerId);
-      if (!drawer) return;
-      e.preventDefault();
-      const startY = e.clientY;
-      const startH = drawer.getBoundingClientRect().height || getHeight();
-      const maxH = Math.min(560, Math.max(260, window.innerHeight - 140));
-      const onMove = (ev: PointerEvent) => {
-        const nextH = Math.round(Math.max(220, Math.min(maxH, startH + (startY - ev.clientY))));
-        setHeight(nextH);
-        drawer.style.height = `${nextH}px`;
-      };
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
-    });
-  };
-  wireDrawerResize('chat-resize-handle', 'chat-drawer', () => state.chatHeightPx, (h) => {
-    state.chatHeightPx = h;
-  });
-  wireDrawerResize('players-resize-handle', 'players-drawer', () => state.playersHeightPx, (h) => {
-    state.playersHeightPx = h;
-  });
+  wireSocialDock();
 
   document.getElementById('bottom-chat-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1310,8 +1335,16 @@ function wireStaticListeners(): void {
     window.addEventListener('keydown', (e) => {
       const tag = document.activeElement?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.key === 'Escape' && document.activeElement instanceof HTMLInputElement &&
+          document.activeElement.type === 'search' && document.activeElement.value) {
+        e.preventDefault();
+        document.activeElement.value = '';
+        document.activeElement.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (!document.getElementById('modal-root')?.classList.contains('hidden')) return;
         commandModals.openCommandPalette();
         return;
       }
@@ -1319,11 +1352,26 @@ function wireStaticListeners(): void {
         dropAndStartupCtrl.hideFileDropOverlay();
         closeLangMenu();
         audioCtrl.closeCreditsRoll();
-        closeModal();
-        toggleChatDrawer(false);
-        togglePlayersDrawer(false);
+        // The settings close action guards pending edits even when focus has
+        // moved outside the options panel, for example to a tab in its header.
+        const settingsClose = document.querySelector<HTMLButtonElement>('#modal-root #acc-close');
+        if (settingsClose) {
+          settingsClose.click();
+          return;
+        }
+        if (!document.getElementById('modal-root')?.classList.contains('hidden')) {
+          closeModal();
+          return;
+        }
+        if (state.chatOpen) {
+          if (document.activeElement?.id === 'bottom-chat-input') document.getElementById('chat-toggle-btn')?.focus();
+          toggleChatDrawer(false);
+        } else if (state.playersOpen) {
+          togglePlayersDrawer(false);
+        }
         return;
       }
+      if (document.activeElement?.closest('#social-bar, .chat-drawer-panel')) return;
       if (!inInput && state.subTab === 'lobbies' && !state.planetView && document.getElementById('modal-root')?.classList.contains('hidden')) {
         const list = getFilteredLobbies();
         if (!list.length) return;
@@ -1417,6 +1465,9 @@ async function boot(): Promise<void> {
   }
 
   wireStaticListeners();
+  syncLauncherViewport();
+  window.addEventListener('resize', syncLauncherViewport);
+  document.addEventListener('fullscreenchange', syncLauncherViewport);
   applyUiScale(state.engine.uiScale);
   renderAll();
   if (state.engine.audioCuesEnabled && state.engine.uiClickSoundsEnabled) {
@@ -1540,6 +1591,11 @@ async function boot(): Promise<void> {
     if (cfg.skirmishSetup) {
       hydrateSkirmishSetup(cfg.skirmishSetup);
     }
+    hydratePreferences(cfg.playPreferences);
+    if (!urlView && isPage(state.lastPage)) {
+      state.topSection = pages[state.lastPage];
+      state.subTab = state.lastPage;
+    }
     state.favoriteMaps = Array.isArray(cfg.favoriteMaps) ? cfg.favoriteMaps : [];
     state.recentMaps = Array.isArray(cfg.recentMaps)
       ? cfg.recentMaps.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
@@ -1591,6 +1647,10 @@ async function boot(): Promise<void> {
     audioCtrl.syncMenuMusicState();
   }
 
+  if (!urlView && isTauriRuntime() && !state.lastPage && !state.engine.running && !state.online.connected) {
+    state.topSection = 'home';
+    state.subTab = 'home';
+  }
   if (urlView === 'credits') {
     audioCtrl.openCreditsRoll();
   } else if (audioCtrl.creditsRollController.isOpen()) {
@@ -1598,7 +1658,8 @@ async function boot(): Promise<void> {
     audioCtrl.creditsRollController.syncMusicDisplay();
   }
 
-  const detecting = detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+  const { veraBin, ra2Dir } = state.engine;
+  const detecting = detectInstall(veraBin, ra2Dir).catch(() => null);
   let installKnown = false;
   window.setTimeout(() => {
     if (installKnown) return;
@@ -1607,13 +1668,12 @@ async function boot(): Promise<void> {
   }, APP_REVEAL_INSTALL_WAIT_MS);
   const det = await detecting;
   installKnown = true;
-  if (det) {
-    if (!state.engine.veraBin && det.veraBin) state.engine.veraBin = det.veraBin;
-    if (!state.engine.ra2Dir && det.ra2Dir) state.engine.ra2Dir = det.ra2Dir;
-    state.engine.ra2Valid = det.ra2Valid;
-    state.engine.isAppBundle = det.isAppBundle;
-    state.engine.veraDataDir = det.veraDataDir;
-    state.engine.retailArchives = det.retailArchives ?? [];
+  // Detection can finish after the window opens. Never replace a newer manual choice,
+  // or label a stale saved path as ready based on a different detected folder.
+  if (det && veraBin === state.engine.veraBin && ra2Dir === state.engine.ra2Dir) {
+    state.engine.veraBin = det.veraBin;
+    state.engine.ra2Dir = det.ra2Dir;
+    applyManualInstallDetection(det);
   }
   engineCtrl.syncAchievementsNow({ notify: false });
   renderAll();

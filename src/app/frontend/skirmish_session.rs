@@ -625,6 +625,7 @@ impl MultiplayerShellRuntime {
                 4 => Some(AiDifficulty::Easy),
                 5 => Some(AiDifficulty::Normal),
                 6 => Some(AiDifficulty::Hard),
+                8 => Some(AiDifficulty::Vera),
                 _ => None,
             };
             // A fallback smaller map cannot admit an extended saved AI. This
@@ -722,6 +723,7 @@ impl MultiplayerShellRuntime {
                         AiDifficulty::Easy => 4,
                         AiDifficulty::Normal => 5,
                         AiDifficulty::Hard => 6,
+                        AiDifficulty::Vera => 8,
                     },
                     country: ai.country_shell_value(),
                     colour: ai.color_shell_value(),
@@ -2208,11 +2210,12 @@ fn ai_row_type_from_persisted(value: i32) -> SkirmishAiRowType {
         4 => SkirmishAiRowType::Hard,
         5 => SkirmishAiRowType::Normal,
         6 => SkirmishAiRowType::Easy,
+        8 => SkirmishAiRowType::Vera,
         _ => SkirmishAiRowType::None,
     }
 }
 
-/// VERA: the profile's codes are the retail ones, so a bot row is kept as
+/// Code 8 extends the original rows past LAN observer code 7. A bot is kept as
 /// the Normal computer whose difficulty it plays (RFC 0001 6j).
 fn persisted_row_type(value: SkirmishAiRowType) -> i32 {
     match value {
@@ -2220,6 +2223,7 @@ fn persisted_row_type(value: SkirmishAiRowType) -> i32 {
         SkirmishAiRowType::Hard => 4,
         SkirmishAiRowType::Normal | SkirmishAiRowType::Bot(_) => 5,
         SkirmishAiRowType::Easy => 6,
+        SkirmishAiRowType::Vera => 8,
     }
 }
 

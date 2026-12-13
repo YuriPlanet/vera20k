@@ -1,0 +1,569 @@
+//! Large Planning Mode clicks through the input, packet, replay and frame owners.
+
+use super::*;
+use crate::net::event_packet::{EventPacketCodec, NATIVE_EVENT_PACKET_CAPACITY};
+use crate::sim::command::{Command, MegaMissionRecord, planning_batch};
+use crate::sim::command_queue::{FRAMEINFO_EVENT_OPCODE, FrameInfo};
+use crate::sim::house_state::HouseState;
+use crate::sim::intern::InternedId;
+use crate::sim::replay::{REPLAY_VERSION, ReplayHeader, ReplayLog, ReplayRunner};
+use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::{FrameEffects, Simulation, TickLane};
+use std::num::{NonZeroU8, NonZeroU64};
+use std::time::Instant;
+
+const LIMIT: usize = 20_000;
+
+fn rules() -> RuleSet {
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=PLANNER\n[PLANNER]\nStrength=100\nSpeed=8\nSpeedType=Track\nSight=0\n\
+         MovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [Clear]\nTrack=100%\nFoot=100%\nWheel=100%\n",
+    ))
+    .unwrap()
+}
+
+fn install_lockstep(sim: &mut Simulation) {
+    let rival = sim.interner().get("Russians").unwrap();
+    sim.houses_mut_for_test()
+        .insert_for_test(HouseState::new(rival, 0, None, true, 0, 10));
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Wol);
+    sim.install_network_timing(10);
+    sim.network_command_queues()
+        .install_timing(1, NonZeroU8::MIN, [0, 1]);
+    sim.network_command_queues().configure_sequenced_clock(30);
+}
+
+// Use real spawns so both houses participate in the ordinary defeat and
+// ownership checks, even on the first frame of the lockstep test.
+fn arena(rules: &RuleSet, size: u16, network: bool) -> (Simulation, InternedId) {
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, size);
+    sim.set_playfield_bounds_for_test(Some(crate::map::playfield::PlayfieldBounds {
+        base: 20,
+        off_fc: -256,
+        off_100: -256,
+        off_104: 512,
+        off_108: 512,
+    }));
+    sim.set_input_delay_ticks(0);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = false;
+    if network {
+        install_lockstep(&mut sim);
+        sim.spawn_object("PLANNER", "Russians", size - 3, size - 3, 0, rules)
+            .unwrap();
+    }
+    (sim, owner)
+}
+
+fn army(rules: &RuleSet, count: usize, network: bool) -> (Simulation, InternedId, Vec<u64>) {
+    let (mut sim, owner) = arena(rules, if count > 1600 { 192 } else { 72 }, network);
+    sim.hash_state_every(NonZeroU64::MIN);
+    sim.session_mut_for_test().set_binary_frame_for_test(3);
+    let width = if count > 1600 { 150 } else { 40 };
+    let ids = (0..count as u16)
+        .map(|i| {
+            sim.spawn_object(
+                "PLANNER",
+                "Americans",
+                24 + i % width,
+                24 + i / width,
+                0,
+                rules,
+            )
+            .unwrap()
+        })
+        .collect();
+    (sim, owner, ids)
+}
+
+fn click(
+    sim: &mut Simulation,
+    owner: InternedId,
+    ids: &[u64],
+    cell: (u16, u16),
+) -> Result<bool, PlanningRefusal> {
+    let orders = ids
+        .iter()
+        .map(|&entity_id| {
+            CommandEnvelope::new(
+                owner,
+                sim.session().tick(),
+                Command::Move {
+                    entity_id,
+                    target_rx: cell.0,
+                    target_ry: cell.1,
+                },
+            )
+        })
+        .collect();
+    queue_orders_in_sim(sim, owner, ids, orders, Some(cell))
+}
+
+#[test]
+fn no_partial_click_when_backlogged() {
+    let (mut sim, owner, ids) = army(&rules(), 300, false);
+    let slots = sim.available_local_command_slots();
+    let commit = plan_commit_command(sim.client_world()).unwrap();
+    assert!(sim.issue_local_commands(std::iter::repeat_n(commit, slots - 2)));
+    assert!(matches!(
+        click(&mut sim, owner, &ids, (12, 12)),
+        Err(PlanningRefusal::Capacity)
+    ));
+    assert_eq!(sim.available_local_command_slots(), 2);
+}
+
+#[test]
+fn packed_orders_round_trip_sparse_ids_and_preserve_distinct_clicks() {
+    let (sim, owner, mut ids) = army(&rules(), 600, false);
+    ids.reverse();
+    ids.swap(18, 19);
+    let original: Vec<_> = ids
+        .iter()
+        .map(|&entity_id| {
+            let order = if entity_id % 301 == 0 {
+                Command::Move {
+                    entity_id,
+                    target_rx: 7,
+                    target_ry: 9,
+                }
+            } else {
+                Command::Move {
+                    entity_id,
+                    target_rx: 12,
+                    target_ry: 11,
+                }
+            };
+            sim.encode_planning_order_record(owner, &order, Some((12, 11)))
+                .unwrap()
+        })
+        .collect();
+    let packed = planning_batch::pack(
+        original
+            .iter()
+            .cloned()
+            .map(|r| CommandEnvelope::synchronized(r, 0))
+            .collect(),
+    );
+    let mut expanded = Vec::new();
+    for cmd in packed {
+        let Command::SynchronizedRecord { mut record } = cmd.payload else {
+            panic!()
+        };
+        record.set_frame_stamp(51);
+        expanded.extend(planning_batch::unpack(&record).unwrap());
+        record.payload_mut()[5] = 0;
+        assert!(planning_batch::unpack(&record).is_none());
+    }
+    assert_eq!(expanded, original);
+}
+
+// Split a click over two execution frames with the production packet codec.
+// Return bytes and packet count, including the frame headers.
+fn deliver(sim: &mut Simulation, other: &mut Simulation) -> (usize, usize) {
+    let mut total = (0, 0);
+    let frame = sim.session().binary_frame() as i32;
+    while sim.pending_local_command_count() > 0 {
+        let mut queues = sim.network_command_queues();
+        let records = queues.local_records().unwrap();
+        let header = FrameInfo {
+            house_id: 1,
+            event_frame: frame + i32::from(total.1 > 0),
+            checksum: 0,
+            timing_word: 0,
+            delay: 0,
+        };
+        let packet = EventPacketCodec::default()
+            .encode_packet(&records, header, frame, NATIVE_EVENT_PACKET_CAPACITY)
+            .unwrap();
+        assert!(!packet.mirrors.is_empty());
+        queues.commit_local_mirrors(&packet.mirrors).unwrap();
+        let mut received = Vec::new();
+        EventPacketCodec::default()
+            .decode_packet(&packet.bytes, |record| {
+                if record.opcode() != FRAMEINFO_EVENT_OPCODE {
+                    assert!(
+                        other
+                            .network_command_queues()
+                            .admit_received(record.clone())
+                    );
+                    received.push(record);
+                }
+                true
+            })
+            .unwrap();
+        assert_eq!(packet.mirrors, received);
+        total.0 += packet.bytes.len();
+        total.1 += 1;
+    }
+    total
+}
+
+fn shared_waypoints(count: usize, network: bool) {
+    let rules = rules();
+    let (mut sim, owner, ids) = army(&rules, count + 1, network);
+    let mut peer = network.then(|| sim.clone());
+    if let Some(peer) = peer.as_mut() {
+        let rival = peer.interner().get("Russians").unwrap();
+        peer.session_mut_for_test()
+            .set_current_house_for_test(Some(rival));
+    }
+    let mut playback = sim.clone();
+    let mut log = ReplayLog::new(ReplayHeader {
+        version: REPLAY_VERSION,
+        tick_hz: 30,
+        seed: sim.session().seed(),
+        map_name: sim.session().map_name().to_owned(),
+        rules_hash: 0,
+        pixel_conversion_bounds: sim.session().pixel_conversion_bounds(),
+    });
+    let selected = &ids[..count];
+    let mut applied = Vec::new();
+    let mut packets = (0, 0);
+    let mut cells = Vec::new();
+    for cell in [(12, 12), (18, 18)] {
+        let start = Instant::now();
+        assert!(click(&mut sim, owner, selected, cell).unwrap());
+        let encode = start.elapsed();
+        if let Some(peer) = peer.as_mut() {
+            let sent = deliver(&mut sim, peer);
+            if count == LIMIT {
+                assert!(sent.1 > 1);
+            }
+            packets.0 += sent.0;
+            packets.1 += sent.1;
+        }
+        let transfer = start.elapsed() - encode;
+        for _ in 0..if network { 2 } else { 1 } {
+            let mut out = sim
+                .advance_app_frame(
+                    &[],
+                    &rules,
+                    33,
+                    TickLane::Ordinary,
+                    &mut FrameEffects::empty(),
+                )
+                .unwrap();
+            assert!(out.tick.frame_committed && out.network_failure.is_none());
+            log.record_tick(
+                out.tick.tick,
+                out.take_admitted_commands(),
+                out.tick.state_hash,
+            );
+            if let Some(peer) = peer.as_mut() {
+                let other = peer
+                    .advance_app_frame(
+                        &[],
+                        &rules,
+                        33,
+                        TickLane::Ordinary,
+                        &mut FrameEffects::empty(),
+                    )
+                    .unwrap();
+                assert_eq!(out.tick.state_hash.unwrap(), other.tick.state_hash.unwrap());
+            }
+        }
+        eprintln!(
+            "units={count} network={network} cell={cell:?} encode={encode:?} transfer={transfer:?} frames including hashes and peers={:?}",
+            start.elapsed() - encode - transfer
+        );
+        cells.push(cell);
+        let paths = sim.planning_paths(owner);
+        assert_eq!(paths.len(), count);
+        assert!(
+            paths
+                .iter()
+                .zip(selected)
+                .all(|(p, &id)| p.actor_id == id && p.cells == cells && p.editing)
+        );
+        assert_eq!(sim.planning_connect_actors(&[selected[0]]), selected);
+        if count == LIMIT {
+            assert!(matches!(
+                click(&mut sim, owner, &ids[count..], cell),
+                Err(PlanningRefusal::Capacity)
+            ));
+        }
+    }
+    let start = Instant::now();
+    assert!(sim.issue_local_command(plan_commit_command(sim.client_world()).unwrap()));
+    if let Some(peer) = peer.as_mut() {
+        deliver(&mut sim, peer);
+    }
+    for _ in 0..6 {
+        let mut observe =
+            |_: &Simulation, record: &crate::sim::command::CommandRecord, accepted: bool| {
+                if let Some((order, 2)) = MegaMissionRecord::decode_planned(record) {
+                    assert!(accepted, "rejected dispatch {}", order.source_id);
+                    applied.push(order.source_id as u64);
+                }
+            };
+        let mut out = sim
+            .advance_app_frame(
+                &[],
+                &rules,
+                33,
+                TickLane::Ordinary,
+                &mut FrameEffects::empty().with_command_applied(&mut observe),
+            )
+            .unwrap();
+        assert!(out.tick.frame_committed && out.network_failure.is_none());
+        log.record_tick(
+            out.tick.tick,
+            out.take_admitted_commands(),
+            out.tick.state_hash,
+        );
+        if let Some(peer) = peer.as_mut() {
+            let other = peer
+                .advance_app_frame(
+                    &[],
+                    &rules,
+                    33,
+                    TickLane::Ordinary,
+                    &mut FrameEffects::empty(),
+                )
+                .unwrap();
+            assert_eq!(out.tick.state_hash.unwrap(), other.tick.state_hash.unwrap());
+        }
+        if applied.len() >= count {
+            break;
+        }
+    }
+    eprintln!(
+        "units={count} network={network} commit and dispatch={:?} wire={packets:?}",
+        start.elapsed()
+    );
+    assert_eq!(applied.len(), count);
+    assert_eq!(applied, selected);
+    assert!(selected.iter().all(|&id| {
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_some()
+    }));
+    let remaining = sim.planning_paths(owner);
+    assert_eq!(remaining.len(), count);
+    assert!(
+        remaining
+            .iter()
+            .all(|p| p.cells == [(18, 18)] && !p.editing)
+    );
+    let mut bytes = Vec::new();
+    log.write_json(&mut bytes).unwrap();
+    let replay = ReplayLog::decode_json(&bytes).unwrap();
+    let hashes = ReplayRunner::run_fixture(&mut playback, &replay, Some(&rules), None, 33);
+    assert_eq!(
+        hashes,
+        log.ticks.iter().map(|t| t.state_hash).collect::<Vec<_>>()
+    );
+    assert_eq!(sim.state_hash(), playback.state_hash());
+}
+
+#[test]
+fn packetized_waypoints_execute_and_replay() {
+    shared_waypoints(1300, true);
+}
+
+fn execute_at_current_frame(sim: &mut Simulation, rules: &RuleSet) {
+    let frame = sim.session().binary_frame() as i32;
+    let mut queues = sim.network_command_queues();
+    let records: Vec<_> = queues
+        .local_records()
+        .unwrap()
+        .into_iter()
+        .cloned()
+        .map(|mut record| {
+            record.set_frame_stamp(frame);
+            record
+        })
+        .collect();
+    queues.commit_local_mirrors(&records).unwrap();
+    let out = sim
+        .advance_app_frame(
+            &[],
+            rules,
+            33,
+            TickLane::Ordinary,
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(out.tick.frame_committed && out.network_failure.is_none());
+}
+
+#[test]
+fn restamped_small_and_large_clicks_keep_separate_groups_and_order() {
+    let rules = rules();
+    let (mut sim, owner, ids) = army(&rules, 130, true);
+    assert!(click(&mut sim, owner, &ids[..1], (12, 12)).unwrap());
+    sim.session_mut_for_test().set_binary_frame_for_test(4);
+    assert!(click(&mut sim, owner, &ids[1..], (12, 12)).unwrap());
+    execute_at_current_frame(&mut sim, &rules);
+    assert_eq!(sim.planning_connect_actors(&ids[..1]), &ids[..1]);
+    assert_eq!(sim.planning_connect_actors(&ids[1..2]), &ids[1..]);
+
+    // A small edit followed by a large edit for the same actor must
+    // reach that actor's path in the order the player issued them.
+    let (mut sim, owner, ids) = army(&rules, 130, true);
+    assert!(click(&mut sim, owner, &ids[..1], (14, 14)).unwrap());
+    assert!(click(&mut sim, owner, &ids, (18, 18)).unwrap());
+    execute_at_current_frame(&mut sim, &rules);
+    let paths = sim.planning_paths(owner);
+    let first = paths.iter().find(|p| p.actor_id == ids[0]).unwrap();
+    assert_eq!(first.cells, [(14, 14), (18, 18)]);
+}
+
+#[test]
+fn unarmed_group_can_close_a_patrol_across_multiple_batches() {
+    let rules = rules();
+    let (mut sim, owner, ids) = army(&rules, 510, true);
+    assert!(!sim.techno_can_attack_move(ids[0], &rules));
+    for cell in [(12, 12), (18, 18)] {
+        assert!(click(&mut sim, owner, &ids, cell).unwrap());
+        execute_at_current_frame(&mut sim, &rules);
+    }
+    let commands = ids
+        .iter()
+        .map(|&id| {
+            let order = sim.encode_plan_connect_record(owner, id, (12, 12)).unwrap();
+            CommandEnvelope::synchronized(order, sim.session().tick())
+        })
+        .collect();
+    assert!(submit_plan_click(&mut sim, commands).unwrap());
+    execute_at_current_frame(&mut sim, &rules);
+    let paths = sim.planning_paths(owner);
+    assert_eq!(paths.len(), ids.len());
+    assert!(paths.iter().all(|p| p.loop_start == Some(0)));
+}
+
+#[test]
+#[ignore = "20,000-unit planning and replay stress test"]
+fn full_army_offline_and_lockstep() {
+    for network in [false, true] {
+        shared_waypoints(LIMIT, network);
+    }
+}
+
+// A free two-cell lane for every tank exercises actual movement, completion
+// and idle continuation, independently of collisions at a shared destination.
+fn drive_lanes(rows: u16, network: bool) {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, 320, network);
+    sim.hash_state_every(NonZeroU64::new(1000).unwrap());
+    let start = Instant::now();
+    let mut lanes = Vec::new();
+    for row in 0..rows {
+        for column in 0..100 {
+            let (x, y) = (4 + 3 * column, 4 + row);
+            let id = sim
+                .spawn_object("PLANNER", "Americans", x, y, 0, &rules)
+                .unwrap();
+            lanes.push((id, x, y));
+        }
+    }
+    let spawn = start.elapsed();
+    let mut peer = network.then(|| sim.clone());
+    if let Some(other) = peer.as_mut() {
+        let rival = other.interner().get("Russians").unwrap();
+        other
+            .session_mut_for_test()
+            .set_current_house_for_test(Some(rival));
+    }
+    let step = |sim: &mut Simulation, peer: &mut Option<Simulation>| {
+        let out = sim
+            .advance_app_frame(
+                &[],
+                &rules,
+                33,
+                TickLane::Ordinary,
+                &mut FrameEffects::empty(),
+            )
+            .unwrap();
+        assert!(out.tick.frame_committed && out.network_failure.is_none());
+        if let Some(other) = peer.as_mut() {
+            let remote = other
+                .advance_app_frame(
+                    &[],
+                    &rules,
+                    33,
+                    TickLane::Ordinary,
+                    &mut FrameEffects::empty(),
+                )
+                .unwrap();
+            assert!(remote.tick.frame_committed && remote.network_failure.is_none());
+            assert_eq!(
+                out.multiplayer_checksum.unwrap().checksum.unwrap().value,
+                remote.multiplayer_checksum.unwrap().checksum.unwrap().value
+            );
+        }
+    };
+    for delta in [1, 2] {
+        for &(id, x, y) in &lanes {
+            assert!(click(&mut sim, owner, &[id], (x + delta, y)).unwrap());
+        }
+        if let Some(other) = peer.as_mut() {
+            deliver(&mut sim, other);
+            step(&mut sim, &mut peer);
+        }
+        step(&mut sim, &mut peer);
+        let paths = sim.planning_paths(owner);
+        assert_eq!(paths.len(), lanes.len());
+        assert!(paths.iter().all(|p| p.cells.len() == usize::from(delta)));
+    }
+    let edits = start.elapsed() - spawn;
+    eprintln!(
+        "{} moving units spawn={spawn:?}, edit={edits:?}",
+        lanes.len()
+    );
+    assert!(sim.issue_local_command(plan_commit_command(sim.client_world()).unwrap()));
+    if let Some(other) = peer.as_mut() {
+        deliver(&mut sim, other);
+    }
+    let mut first = vec![false; lanes.len()];
+    let mut arrived = 0;
+    for frame in 1..=120 {
+        step(&mut sim, &mut peer);
+        arrived = 0;
+        for (i, &(id, x, y)) in lanes.iter().enumerate() {
+            let unit = sim.entities().get(id).unwrap();
+            let cell = (unit.position.rx(), unit.position.ry());
+            first[i] |= cell == (x + 1, y);
+            if first[i] && cell == (x + 2, y) && unit.navigation.nav_com().is_none() {
+                arrived += 1;
+            }
+        }
+        if arrived == lanes.len() {
+            eprintln!(
+                "network={network} {arrived} units finished both legs in {frame} frames, {:?}",
+                start.elapsed() - spawn - edits
+            );
+            break;
+        }
+    }
+    assert_eq!(
+        arrived,
+        lanes.len(),
+        "{} saw first leg",
+        first.iter().filter(|&&b| b).count()
+    );
+    assert!(sim.planning_paths(owner).is_empty());
+    if let Some(other) = peer.as_ref() {
+        assert_eq!(sim.state_hash(), other.state_hash());
+        assert!(other.planning_paths(owner).is_empty());
+    }
+}
+
+#[test]
+#[ignore = "20,000 spawned units driving two legs"]
+fn full_army_moves_through_both_waypoints() {
+    for network in [false, true] {
+        drive_lanes(200, network);
+    }
+}

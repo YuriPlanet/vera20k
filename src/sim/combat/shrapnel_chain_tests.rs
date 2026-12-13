@@ -67,9 +67,8 @@ impl PrismScene {
             world
                 .substrate
                 .entities
-                .get_mut(victim)
+                .health_mut_for_test(victim)
                 .unwrap()
-                .health
                 .set_for_test(1);
         }
         if elite {
@@ -127,7 +126,7 @@ impl PrismScene {
                 self.world.interner.intern(""),
             ),
         };
-        let actor = self.world.substrate.entities.get(source).unwrap();
+        let (actor, actor_hot) = self.world.substrate.entities.get_with_hot(source).unwrap();
         let object = self
             .world
             .interner
@@ -143,7 +142,13 @@ impl PrismScene {
         )
         .unwrap();
         let shot = world_fire::AdmittedFire {
-            snap: build_attacker_snapshot(actor, target, None),
+            snap: build_attacker_snapshot(
+                actor,
+                actor_hot.body_facing(),
+                actor_hot.mission(),
+                target,
+                None,
+            ),
             obj: object,
             selected,
             target_coords,
@@ -519,10 +524,7 @@ fn stock_truck_death_notifies_a_child_selected_before_parent_damage() {
             .world
             .substrate
             .entities
-            .get(scene.neighbor)
-            .unwrap()
-            .lifecycle
-            .object_alive(),
+            .is_object_alive(scene.neighbor),
         "stock Demobomb callback kills the selected ring neighbor"
     );
     assert!(scene.world.lifecycle_test_events_for_test().iter().any(|event| matches!(event,
@@ -653,10 +655,16 @@ fn spawn_shrapnel_matches_the_original(ares_way: bool) {
                 .position
                 .set_sub_y_for_test(SimFixed::from_num(coord.y % 256));
             entity.position.set_exact_z_leptons_for_test(Some(coord.z));
-            entity.lifecycle.set_cell_marked_for_test(
-                !(row["input"]["refused"] == true && actor_name == "victim"),
-            );
             world.substrate.entities.insert(entity);
+            world
+                .substrate
+                .entities
+                .status_mut_for_test(id)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(
+                    !(row["input"]["refused"] == true && actor_name == "victim"),
+                );
         }
         // Native actors are supplied boundaries, but Terrain representation
         // still enters through its real constructor/registration owner.
@@ -1013,9 +1021,10 @@ fn building_bounce_places_child_at_get_coords_and_beam_at_target_offset() {
         .spawn_object("GAYARD", "Russians", 18, 15, 0, &scene.rules)
         .unwrap();
     scene.world.map.resolved_terrain = terrain;
-    let target = scene.world.substrate.entities.get(yard).unwrap();
+    let (target, target_status) = scene.world.substrate.entities.get_with_status(yard).unwrap();
     let center = crate::sim::movement::ground_pose::object_get_coords(
         target,
+        target_status.on_bridge(),
         scene.world.map.resolved_terrain.as_ref(),
     );
     let center = crate::sim::projectile::ProjectileCoord::new(center.x, center.y, center.z);

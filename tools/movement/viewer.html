@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VERA20K · Movement inspector</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--muted:#a3afa9;--gold:#ffce80;--ink:#e7ece9;--edge:#303c39;--leaf:#76d6bc}
+body{margin:0 auto;padding:16px clamp(12px,3vw,54px);max-width:1700px;background:#0e1516;color:var(--ink);font:14px/1.35 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,.bar,.title,.controls,footer,.facts,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.title,footer{justify-content:space-between}
+header{margin-bottom:14px}
+h1,h2,p{margin:0}h1{font-size:21px;font-weight:600;letter-spacing:-.4px}h2{font-size:16px}
+small,.small,footer,dt{font-size:12px;color:var(--muted)}
+strong{color:var(--gold);font-weight:600}
+button,select{font:inherit;border:1px solid #42514d;background:#1f2c2a;color:inherit;padding:6px 12px;border-radius:6px;cursor:pointer}
+button:hover,select:hover{border-color:var(--leaf)}
+button:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid var(--gold)}
+#play{background:var(--leaf);border-color:var(--leaf);color:#0a1c17;min-width:76px;font-weight:650}
+.controls{margin:8px 0 16px}.controls label{color:var(--muted)}
+input{min-width:100px;flex:1;accent-color:var(--leaf);cursor:pointer}output{min-width:96px;text-align:right}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}article{min-width:0;background:#151f20;border-radius:10px;overflow:hidden;border:1px solid var(--edge)}
+.title,.stats,.readout,.facts{padding:10px 15px}
+canvas{display:block;width:100%;height:clamp(195px,31vh,400px);background:#192625;cursor:crosshair}
+.stats{border-bottom:1px solid var(--edge);display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.stats b{display:block;font-size:19px;font-weight:550;letter-spacing:-.3px}.facts{padding-bottom:0}
+.readout{min-height:77px}.readout p{margin-bottom:3px}
+footer{padding-top:14px}
+.legend span::before{content:'';display:inline-block;width:8px;height:8px;background:var(--color);margin-right:5px;border-radius:50%}
+.speed{height:56px;background:#111b1b;border-top:1px solid var(--edge);cursor:pointer}
+details{margin-top:15px;color:var(--muted);max-width:940px;font-size:13px}summary{cursor:pointer}
+details p{margin:8px 0 12px}
+@media(max-width:820px){main{grid-template-columns:1fr}.stats b{font-size:17px}.stats small{font-size:11px}.controls{gap:7px}.controls input{order:6;flex-basis:100%}}
+</style>
+<header>
+  <div><small>VERA20K &nbsp; / &nbsp; MOVEMENT INSPECTOR</small><h1 id="name"></h1></div>
+  <div class="bar"><label for="unit">Track vehicle</label><select id="unit"></select><button id="next">Next stop</button><button id="decision">Next decision</button><button id="focus">Follow</button></div>
+</header>
+<div class="controls">
+  <button id="play">Play</button>
+  <button id="back" title="Previous tick (Left arrow)">−1</button>
+  <button id="forward" title="Next tick (Right arrow)">+1</button>
+  <select id="rate" aria-label="Ticks per second"><option>15</option><option>30</option><option selected>60</option><option>90</option></select>
+  <label for="rate">ticks/s</label>
+  <input type="range" min="0" value="0" id="time" aria-label="Replay tick">
+  <output id="tick"></output>
+</div>
+<main></main>
+<footer>
+  <div class="legend">
+    <span style="--color:#ffce80">Selected</span><span style="--color:#a7c7ee">Travelled</span>
+    <span style="--color:#76d6bc">Planned</span><span style="--color:#f3edde">Slot</span>
+    <span style="--color:#fa9583">Stationary</span>
+  </div>
+  <span>Pick a vehicle in either view. Click a speed graph to seek.</span>
+</footer>
+<details><summary>How to read this comparison</summary>
+<p>Both panels use the same command sequence and map. Each vehicle is plotted at its recorded world position, with a line showing its hull facing. Travel is shown left to right. The dashed vertical line marks the last constrained cell. Map shading shows the starting walkable area and bridge deck. It omits scenery, later terrain changes and unit footprints.</p>
+<p>The dashed route shows the committed track endpoint and remaining queue. A path can finish well before the destination because the game plans in sections. The diamond marks the first assigned slot following the order. The speed graph uses actual horizontal displacement each tick, in leptons. Both traces share a vertical scale. One cell is 256 leptons. A pause is a stationary period between movements, excluding time before the first move and rest at the end. Total stationary time includes the initial wait.</p>
+<p>Group clearance uses the first tick each vehicle reaches the far side. Alignment measures how many vehicles crossed the indicated line in their assigned column, among those with at least three more cells to travel. Vehicle wait states come from the engine's active merge schedule and pending searches. A label marked “inferred” is an interpretation of the track, heading, or blockage state. The inspector does not alter movement.</p>
+</details>
+<script>
+"use strict";
+const D = /* RECORDING */;
+const el = id => document.getElementById(id);
+const [a,wall,sign]=D.plane, N=D.ticks, F=256, keys=Object.keys(D.runs[0].units);
+const directions=[[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
+const orient=(x,y)=>a?[sign*y,-sign*x]:[sign*x,sign*y];
+const label={merge:"Scheduled merge hold",path:"Requested a path with an empty queue",urgent:"Urgent replan after blockage",traffic:"Blocked by traffic · replan requested",retry:"Retry after a refused step",reentry:"Fresh path after a rejected entry"};
+function sample(records,t){
+  let i=0,j=records.length;
+  while(i+1<j){const k=(i+j)>>1;if(records[k][0]<=t)i=k;else j=k;}
+  return records[i];
+}
+function speed(u,t) {
+  const x=sample(u.p,t), y=sample(u.p,Math.max(0,t-1));
+  return Math.hypot(x[1]-y[1],x[2]-y[2]);
+}
+const bounds=[Infinity,Infinity,-Infinity,-Infinity];
+function include(x,y){
+  const [u,v]=orient(x,y);
+  bounds[0]=Math.min(bounds[0],u);bounds[1]=Math.min(bounds[1],v);
+  bounds[2]=Math.max(bounds[2],u);bounds[3]=Math.max(bounds[3],v);
+}
+for (const r of D.runs)for(const u of Object.values(r.units)){
+  for(const [,x,y] of u.p)include(x/F,y/F);
+  include(u.stats.slot_x+.5,u.stats.slot_y+.5);
+}
+const cx=(bounds[0]+bounds[2])/2,cy=(bounds[1]+bounds[3])/2;
+const main=document.querySelector("main");
+const scene=D.map.split(/[\/\\]/).pop().replace(/\.[^.]+$/,"");
+el("name").textContent=scene+"  ·  "+keys.length+" vehicles";
+el("time").max=N;
+keys.forEach(k=>el("unit").add(new Option(D.runs[0].units[k].stats.unit+"  #"+k,k)));
+let t=Math.min(N,Math.floor((D.runs[0].summary.last||N)*.72)),running=false,prior=0,carry=0;
+let follow=false;
+const crossingTick=k=>D.runs[0].units[k].stats.cleared??Infinity;
+const original=keys.reduce((first,k)=>crossingTick(k)<crossingTick(first)?k:first,keys[0]);
+el("unit").value=original;
+function choices(u){
+  const events=[];
+  let prev="";
+  for(const [tick,,,,decision] of u.q){
+    if(decision && decision!==prev)events.push([tick,decision]);
+    prev=decision;
+  }
+  return events;
+}
+for(const r of D.runs)for(const u of Object.values(r.units))u.decisions=choices(u);
+function canvas(c){
+  let w=c.clientWidth,h=c.clientHeight,k=window.devicePixelRatio||1;
+  if(c.width!==Math.round(w*k)||c.height!==Math.round(h*k)){c.width=Math.round(w*k);c.height=Math.round(h*k)}
+  const g=c.getContext("2d");g.setTransform(k,0,0,k,0,0);g.clearRect(0,0,w,h);
+  return [g,w,h];
+}
+const panels=D.runs.map((r,j)=>{
+  const panel=document.createElement("article");
+  panel.innerHTML='<div class="title"><h2></h2><small></small></div><canvas aria-label="Top-down vehicle positions"></canvas><div class="stats"></div><div class="facts"></div><div class="readout"><p></p><small></small><div class="small last"></div></div><canvas class="speed" aria-label="Selected vehicle speed"></canvas>';
+  main.append(panel);
+  const get=s=>panel.querySelector(s),c=get("canvas"),graph=get(".speed");
+  get("h2").textContent=r.name;
+  const s=r.summary;
+  function stat(num,title){
+    const box=document.createElement("div"),v=document.createElement("b"),text=document.createElement("small");
+    v.textContent=num;text.textContent=title;box.append(v,text);get(".stats").append(box);
+  }
+  stat(s.last??"Incomplete","Last clear · tick");
+  const d=[17,13,9,5,1].find(i=>r.spread.some(w=>w.distance===i));
+  const cross=r.spread.filter(w=>w.distance===d),sum=k=>cross.reduce((n,w)=>n+w[k],0);
+  stat(d?Math.round(100*sum("aligned")/sum("count"))+"%":"—", d?"Aligned at +"+d:"Aligned");
+  stat(s.stops,"Stops / vehicle");
+  stat(s.exact+" / "+s.vehicles,"Exact arrival");
+  let dots=[],bg=null;
+  c.onclick=e=>{
+    const rect=c.getBoundingClientRect(),dist=v=>Math.hypot(v[0]-e.clientX+rect.left,v[1]-e.clientY+rect.top);
+    if(!dots.length)return;
+    const v=dots.reduce((a,b)=>dist(a)<dist(b)?a:b);
+    el("unit").value=v[2];render();
+  };
+  graph.onclick=e=>seek(Math.round((e.clientX-graph.getBoundingClientRect().left)/graph.clientWidth*N));
+  return function draw(){
+    const id=el("unit").value,u=r.units[id],stats=u.stats;
+    const [g,w,h]=canvas(c), fit=Math.min(w/(bounds[2]-bounds[0]+6),h/(bounds[3]-bounds[1]+5));
+    const pos=sample(u.p,t), center=follow?orient(pos[1]/F,pos[2]/F):[cx,cy];
+    const scale=follow?fit*2.7:fit;
+    const dx=w/2-center[0]*scale,dy=h/2-center[1]*scale;
+    const coord=(x,y)=>{const [a,b]=orient(x,y);return [dx+a*scale,dy+b*scale]};
+    if(follow||!bg||bg.width!==c.width||bg.height!==c.height){
+      for(let y=0;y<D.terrain.length;y++)for(let x=0;x<D.terrain[y].length;x++){
+        const [i,k]=coord(x+.5,y+.5);
+        if(i<-scale||k<-scale||i>w+scale||k>h+scale)continue;
+        g.fillStyle=({"#":"#101a20","=":"#43514d",".":"#1c2b29"})[D.terrain[y][x]];
+        g.fillRect(i-scale/2,k-scale/2,scale-.25,scale-.25);
+      }
+      const line=dx+(sign*(wall+.5)+.5)*scale;
+      g.beginPath();g.strokeStyle="#869c90";g.setLineDash([2,4]);g.moveTo(line,0);g.lineTo(line,h);g.stroke();g.setLineDash([]);
+      if(follow)bg=null;else {bg=document.createElement("canvas");bg.width=c.width;bg.height=c.height;bg.getContext("2d").drawImage(c,0,0);}
+    }else g.drawImage(bg,0,0,w,h);
+    const [,x,y,heading]=sample(u.p,t),[,goal,head,steps,wait,blocked,timer]=sample(u.q,t);
+    const [X,Y]=coord(x/F,y/F);
+    g.strokeStyle="#a7c7ee";g.lineWidth=1.6;g.beginPath();g.moveTo(X,Y);
+    for(let i=t-2;i>=0;i-=2){const p=sample(u.p,i);g.lineTo(...coord(p[1]/F,p[2]/F))}
+    g.stroke();
+    dots=[];let passed=0;
+    for(const k of [...keys.filter(k=>k!==id),id]){
+      const v=r.units[k],p=sample(v.p,t),[x,y]=coord(p[1]/F,p[2]/F),focus=k===id;
+      if(v.stats.cleared!==null&&t>=v.stats.cleared)passed++;
+      dots.push([x,y,k]);
+      const radius=focus?Math.max(5,scale*.54):Math.max(2.4,scale*.42);
+      g.save();g.translate(x,y);
+      const angle=p[3]*Math.PI/32768;
+      const [u1,v1]=orient(Math.sin(angle),-Math.cos(angle));g.rotate(Math.atan2(v1,u1));
+      const parked=t>=v.stats.finish;
+      g.fillStyle=focus?"#ffce80":parked?"#819890":speed(v,t)===0&&t>=D.start?"#fa9583":"#d4e2dc";
+      g.fillRect(-radius,-radius*.68,radius*2,radius*1.36);
+      g.strokeStyle="#10211e";g.lineWidth=1.3;g.beginPath();g.moveTo(0,0);g.lineTo(radius*1.35,0);g.stroke();
+      if(focus){g.strokeStyle="#ffce80";g.beginPath();g.arc(0,0,radius+4,0,Math.PI*2);g.stroke()}
+      g.restore();
+    }
+    g.setLineDash([4,3]);g.strokeStyle="#78f8cc";g.beginPath();g.moveTo(X,Y);
+    let [rx,ry]=(head||[x,y]).map(k=>Math.floor(k/F)+.5);
+    if(head)g.lineTo(...coord(head[0]/F,head[1]/F));
+    for(const dir of steps){if(dir>=8)break;rx+=directions[dir][0];ry+=directions[dir][1];g.lineTo(...coord(rx,ry))}
+    g.stroke();g.setLineDash([]);
+    if(steps.length||head){
+      const [ix,iy]=coord(rx,ry);
+      g.fillStyle="#78f8cc";g.beginPath();g.arc(ix,iy,2.7,0,Math.PI*2);g.fill();
+    }
+    const [gx,gy]=coord(stats.slot_x+.5,stats.slot_y+.5);
+    g.save();g.translate(gx,gy);g.rotate(Math.PI/4);g.strokeStyle="#f3edde";g.lineWidth=1.8;g.strokeRect(-5,-5,10,10);g.restore();
+    get(".title small").textContent=passed+" / "+keys.length+" clear";
+    const velocity=speed(u,t);
+    const detail=(t<D.start?"Before command":wait?label[wait]:velocity>0?(sample(u.p,t)[4]?"Crossing bridge":"Moving"):
+      !goal&&t>=stats.finish?"Stationary · no active destination":
+      sample(u.p,Math.max(0,t-1))[3]!==heading?"Turning in place (inferred)":blocked?"Waiting behind a blockage (inferred)":timer?"Movement timer active":"Stationary · reason unobserved");
+    get(".facts").textContent="#"+id+"   ·   "+velocity.toFixed(1)+" leptons/tick   ·   Slot "+stats.slot_x+", "+stats.slot_y;
+    get(".readout p").textContent=detail;
+    const count=(n,label)=>n+" "+label+(n===1?"":"s");
+    get(".readout small").textContent=count(stats.first_wait,"tick")+" to start · "+count(stats.stops,"stop")+" · "+count(stats.stopped_ticks,"stationary tick")+" · "+Math.round(stats.heading_degrees)+"° of turning";
+    const last=u.decisions.findLast(x=>x[0]<=t);
+    get(".last").textContent=last?"Last recorded decision at tick "+last[0]+" · "+label[last[1]]:"No search request or merge hold recorded yet";
+    const [b,bw,bh]=canvas(graph);
+    b.strokeStyle="#76d6bc";b.lineWidth=1;b.beginPath();
+    for(let i=0;i<=N;i++)b.lineTo(i*bw/N,bh-4-speed(u,i)*(bh-8)/maxSpeed);
+    b.stroke();b.fillStyle="#ffce80";b.fillRect(t*bw/N,0,1.7,bh);
+  };
+});
+let maxSpeed=1,selected=null;
+function render(){
+  const id=el("unit").value;
+  if(id!==selected){
+    selected=id;maxSpeed=1;
+    for(const r of D.runs)for(let i=1;i<=N;i++)maxSpeed=Math.max(maxSpeed,speed(r.units[id],i));
+  }
+  el("tick").textContent=t+" / "+N;el("time").value=t;
+  panels.forEach(f=>f());
+}
+function play(on){
+  running=on;el("play").textContent=on?"Pause":"Play";prior=performance.now();carry=0;
+  if(on){if(t>=N)t=0;requestAnimationFrame(step)}
+}
+function seek(next){play(false);t=Math.max(0,Math.min(N,next));render()}
+function step(now){
+  if(!running)return;
+  carry+=Math.min(now-prior,200)*Number(el("rate").value)/1000;prior=now;
+  const n=Math.floor(carry);carry-=n;
+  if(n){t=Math.min(N,t+n);render()}
+  if(t===N)play(false);else requestAnimationFrame(step);
+}
+el("time").oninput=e=>seek(+e.target.value);
+el("unit").onchange=render;
+el("play").onclick=()=>play(!running);
+el("back").onclick=()=>seek(t-1);
+el("forward").onclick=()=>seek(t+1);
+el("focus").onclick=()=>{follow=!follow;el("focus").textContent=follow?"Overview":"Follow";render()};
+el("decision").onclick=()=>{
+  const times=D.runs.flatMap(r=>r.units[el("unit").value].decisions.map(x=>x[0])).sort((a,b)=>a-b);
+  if(times.length)seek(times.find(v=>v>t)??times[0]);
+};
+el("next").onclick=()=>{
+  const times=D.runs.flatMap(r=>r.units[el("unit").value].events).sort((a,b)=>a-b);
+  if(times.length)seek(times.find(v=>v>t)??times[0]);
+};
+window.onresize=render;
+document.onkeydown=e=>{
+  if(e.target.matches("input,button,select"))return;
+  if(e.key==="ArrowLeft")seek(t-1);
+  if(e.key==="ArrowRight")seek(t+1);
+  if(e.key===" "){e.preventDefault();play(!running)}
+};
+render();
+</script>
+</html>

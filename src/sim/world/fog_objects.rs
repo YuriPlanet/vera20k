@@ -155,6 +155,8 @@ pub(super) fn freeze_building_in_fog(
         type_ref: entity.type_ref(),
         frame: crate::sim::building_art::current_body_frame(
             entity,
+            entities.health_at(slot),
+            entities.mission_at(slot),
             entities.stage_at(slot).value(),
             object,
             rules,
@@ -365,9 +367,16 @@ mod tests {
                 z: 0,
             });
         sim.reveal_entity_with_rules(id, rules);
-        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-        entity.finish_building_construction_for_test(stage);
-        entity.seldom.selection.set_selected_for_test(true);
+        sim.substrate
+            .entities
+            .finish_building_construction_for_test(id);
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .seldom
+            .selection
+            .set_selected_for_test(true);
         id
     }
 
@@ -604,6 +613,79 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_whole_map_reveal_shows_mobile_enemies_independently_of_building_snapshots() {
+        for fix in [false, true] {
+            let (mut sim, mut rules, viewer) = world();
+            rules.general.fix_original_bugs = fix;
+            let building = place(&mut sim, &rules);
+            let scout = sim
+                .spawn_object("SCOUT", "Other", 17, 15, 0, &rules)
+                .unwrap();
+            freeze_depot(&mut sim, &rules, viewer, building);
+            let remote = sim
+                .spawn_object("SCOUT", "Other", 23, 23, 0, &rules)
+                .unwrap();
+            let visible = |sim: &Simulation, id| {
+                crate::sim::world::object_seen_by(
+                    sim.interner(),
+                    sim.session(),
+                    sim.houses(),
+                    sim.fog(),
+                    sim.house_alliances(),
+                    sim.resolved_terrain(),
+                    &rules,
+                    sim.entities().get(id).unwrap(),
+                    sim.entities().status(id).unwrap(),
+                    viewer,
+                )
+            };
+            assert!(!visible(&sim, scout));
+            assert!(!visible(&sim, remote));
+            sim.reveal_map_for_owner(viewer, &rules);
+            sim.houses
+                .get_mut(&viewer)
+                .unwrap()
+                .set_spy_sat_active_for_test(true);
+            assert!(visible(&sim, scout));
+            assert!(visible(&sim, remote));
+            assert_eq!(sim.fog.is_object_fogged(viewer, building), !fix);
+            assert_eq!(visible(&sim, building), fix, "live building state");
+            assert!(!sim.fog.is_cell_visible(viewer, 17, 15), "no local sight");
+
+            let gap = crate::sim::vision::GapGeneratorSource {
+                stable_id: 100,
+                owner: sim.interner.get("Other").unwrap(),
+                rx: 17,
+                ry: 15,
+                radius: 2,
+            };
+            for active in [true, false] {
+                crate::sim::vision::publish_gap_generator_event(
+                    &mut sim.fog,
+                    &sim.house_alliances,
+                    viewer,
+                    gap,
+                    active,
+                    false,
+                    &sim.interner,
+                    &[viewer].into(),
+                );
+                assert!(!sim.fog.whole_map_revealed_for_owner(viewer));
+                assert_eq!(visible(&sim, scout), !active);
+                assert!(visible(&sim, remote), "outside the gap");
+            }
+            sim.reset_shroud_for_owner(viewer, &rules);
+            assert!(!visible(&sim, scout));
+            assert!(!visible(&sim, remote));
+
+            // Exploring the terrain alone grants no live mobile tracking.
+            sim.fog.reveal_all_for_owner(viewer);
+            assert!(sim.fog.is_cell_revealed(viewer, 23, 23));
+            assert!(!visible(&sim, remote));
+        }
+    }
+
     /// Without Fix Original Gameplay Bugs the reveal plays as the original:
     /// `MapClass::Reveal` (`0x00577D90`) never reaches `CellClass::CleanFog`,
     /// so the building stays frozen and keeps its cell stamps.
@@ -736,13 +818,15 @@ mod tests {
                 .is_selected()
         );
         assert!(sim.fog.is_object_fogged(viewer, id));
-        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-        entity.health.set(1);
+        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+        hot.health_mut().set(1);
         assert_ne!(
             record.drawing.as_ref().unwrap().records[0].frame,
             crate::sim::building_art::current_body_frame(
                 entity,
-                stage.value(),
+                hot.health(),
+                hot.mission(),
+                hot.stage().value(),
                 rules.object("DEPOT").unwrap(),
                 &rules,
                 0,

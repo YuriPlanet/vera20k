@@ -572,8 +572,7 @@ impl Simulation {
         let mut owned: WireOwned =
             crate::util::save_codec::deserialize(&bytes).expect("deserialize simulation fixture");
         owned.sim.reseed_rngs_for_stock_load();
-        owned.manager_stores.install(&mut owned.sim);
-        ManagerStores::mirror_caches(&mut owned.sim);
+        owned.manager_stores.install_decoded(&mut owned.sim);
         owned.sim
     }
 
@@ -615,6 +614,49 @@ impl Simulation {
             &mut self.lighting_sources,
             rules,
         );
+    }
+
+    /// Align an unsaved reference [`Simulation`] with the stock player-load
+    /// boundary resets (Scenario RNG to seed 0, active planning cleared,
+    /// per-entity load-time audio/timer resets, kamikaze timer, and tiberium
+    /// growth queues rebuilt) without mutating the untouched restored
+    /// simulation under test.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn align_reference_for_stock_player_load_for_test(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        assert!(
+            !retains_snapshot_continuation(&self.session),
+            "stock player-load reference alignment applies only to stock sessions"
+        );
+        let frame = self.session.binary_frame();
+        self.scenario_rng = crate::sim::rng::SimRng::new(0);
+        self.reset_planning_after_player_load();
+        restart_cloak_progress_after_player_load(&mut self.substrate, frame);
+        restore_object_timers_after_player_load(&mut self.substrate, frame);
+        for id in self.substrate.entities.keys_sorted() {
+            self.substrate.restore_move_sound_state_after_load(id);
+            if let Some(entity) = self.substrate.entities.get_mut(id) {
+                entity.clear_distributed_fire_after_load();
+                entity.parasite.restart_timers_after_load(frame);
+            }
+        }
+        self.kamikaze.restart_after_load(frame);
+        simulation_restore::rebuild_native_tiberium_queues_after_snapshot_load(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            frame,
+            rules,
+            rules.overlay_registry(),
+        )
+        .expect("rebuild tiberium queues for stock load reference alignment");
     }
 
     /// Capture the six manager stores for external snapshot-crate tests.

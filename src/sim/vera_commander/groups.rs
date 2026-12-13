@@ -24,7 +24,7 @@ const GROUP_LINK: i32 = 6;
 const TRAIL_FRAMES: u32 = 120;
 const TRAIL_SAMPLES: usize = 4;
 /// Frames it keeps a group it no longer sees where it was last seen.
-const GROUP_KEEP: u32 = 900;
+pub(super) const GROUP_KEEP: u32 = 900;
 /// A group heads for a building or miner of its own within `MEET_CELLS`
 /// that it came `CLOSING_CELLS` closer to, having moved `MOVED_CELLS`; its
 /// units meet it halfway, at most `MEET_OUT` cells out from what it heads
@@ -537,7 +537,17 @@ pub(crate) fn hunt(
         let alive = memory
             .objects
             .get(&hunt.target)
-            .filter(|object| !object.lost);
+            .filter(|object| {
+                // A miner disappearing on a return trip is no reason to
+                // turn a column around twice. Check the last known field
+                // for a short time, without tracking a hidden miner.
+                !object.lost
+                    || (tuning.next_gen
+                        && frame.saturating_sub(object.seen) <= HUNT_FRESH
+                        && profiles.get(object.type_id).is_some_and(|p| p.kind == Kind::Harvester)
+                        && distance_sq(center, hunt.cell) > HUNT_GUARD * HUNT_GUARD
+                        && !dangers.is_some_and(|map| map.defended(hunt.cell)))
+            });
         match alive {
             Some(object) => hunt.cell = object.cell,
             None => {
@@ -614,7 +624,12 @@ pub(crate) fn hunt(
         .copied()
         .filter(|unit| distance_sq(unit.cell, view.base_center) <= home_radius * home_radius)
         .collect();
-    let budget = force_of(&home, profiles).value * HUNT_SHARE / 100;
+    let share = match state.strategy.approach {
+        crate::sim::commander_state::Approach::Raid => 50,
+        crate::sim::commander_state::Approach::Defend => 20,
+        _ => HUNT_SHARE,
+    };
+    let budget = force_of(&home, profiles).value * share / 100;
     let mut able: Vec<&Own> = home
         .iter()
         .copied()

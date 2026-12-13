@@ -481,7 +481,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         );
         return Ok(());
     }
-    let room = match campaign_room::publication(game_config, session) {
+    let room = match campaign_room::publication(game_config, process_assets, session) {
         Ok(Some(room)) => room,
         Ok(None) => return Ok(()),
         Err(error) => {
@@ -676,20 +676,8 @@ pub fn begin_external_lan_go(
 /// partners count even on one start. VERA's own room (`watch_ai`) also
 /// starts with everyone watching while two or more AI play.
 fn has_minimum_players(launch: &SkirmishLaunchSession, watch_ai: bool) -> bool {
-    let houses = launch
-        .humans_with_house_leaders()
-        .filter(|(index, human, leader)| index == leader && !human.is_observer())
-        .count();
-    let players = if launch.mode.class.uses_cooperative_setup() {
-        launch
-            .humans
-            .iter()
-            .filter(|human| !human.is_observer())
-            .count()
-    } else {
-        houses
-    };
-    (houses >= 1 || watch_ai) && players + launch.opponents.len() >= 2
+    let players = launch.human_start_owners().count();
+    (players >= 1 || watch_ai) && players + launch.opponents.len() >= 2
 }
 
 fn all_allied(session: &MatchSession) -> bool {

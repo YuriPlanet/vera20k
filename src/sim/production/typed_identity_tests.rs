@@ -154,14 +154,14 @@ fn held(sim: &Simulation, owner: InternedId, category: ProductionCategory) -> Op
 
 fn assert_type(runtime: &SimRuntime, id: u64, family: ObjectCategory, name: &str) {
     let rules = &runtime.resources.rules;
-    let entity = runtime.simulation.entities().get(id).unwrap();
+    let (entity, core) = runtime.simulation.entities().get_with_core(id).unwrap();
     let object = rules.object_in_category(family, name).unwrap();
     assert_eq!(entity.category(), EntityCategory::from(family));
     assert!(std::ptr::eq(
         entity_object_type(&runtime.simulation.interner, entity, rules).unwrap(),
         object
     ));
-    assert_eq!(entity.health.current(), object.strength);
+    assert_eq!(core.health().current(), object.strength);
     assert_eq!(entity.seldom.crushable_facts.crushable(), object.crushable);
     assert_eq!(entity.ammo().map(|ammo| ammo.current()), Some(object.ammo));
     assert_eq!(entity.seldom.type_facts.foundation(), &object.foundation);
@@ -193,15 +193,7 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
         frame(&mut runtime, owner, &commands);
         let first = held(&runtime.simulation, owner, ProductionCategory::Infantry).unwrap();
         assert_type(&runtime, first, ObjectCategory::Infantry, "E1");
-        assert!(
-            runtime
-                .simulation
-                .entities()
-                .get(first)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(runtime.simulation.entities().in_limbo(first));
         assert_eq!(
             runtime
                 .simulation
@@ -232,27 +224,12 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
                     place = true;
                 }
             }
-            if !runtime
-                .simulation
-                .entities()
-                .get(first)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-            {
+            if !runtime.simulation.entities().in_limbo(first) {
                 break;
             }
         }
         assert!(place, "ordinary strip issued native mobile PLACE");
-        assert!(
-            !runtime
-                .simulation
-                .entities()
-                .get(first)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(!runtime.simulation.entities().in_limbo(first));
         assert_type(&runtime, first, ObjectCategory::Infantry, "E1");
         let next = held(&runtime.simulation, owner, ProductionCategory::Infantry).unwrap();
         assert_ne!(next, first);
@@ -516,7 +493,11 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             bad.resolve_type_handles(rules);
             let invalid_owner = InternedId::from_index(u32::MAX);
             let wrong_type = bad.interner.get("HOST").unwrap();
-            let entity = bad.substrate.entities.get_mut(product).unwrap();
+            let (entity, status) = bad
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(product)
+                .unwrap();
             match corruption {
                 0 => entity.set_owner_for_test(invalid_owner),
                 1 => entity.set_type_ref_for_test(wrong_type),
@@ -525,7 +506,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                 } else {
                     EntityCategory::Infantry
                 }),
-                _ => entity.lifecycle.set_in_limbo_for_test(false),
+                _ => status.lifecycle_mut_for_test().set_in_limbo_for_test(false),
             }
             assert!(
                 validate_restored_factory_state(
@@ -571,13 +552,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                     .complete_object()
                     .is_some()
             } else {
-                !live
-                    .simulation
-                    .entities()
-                    .get(product)
-                    .unwrap()
-                    .lifecycle
-                    .in_limbo()
+                !live.simulation.entities().in_limbo(product)
             };
             if complete {
                 finished = true;
@@ -615,15 +590,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                 frame(runtime, owner, &[command]);
                 assert_eq!(held(&runtime.simulation, owner, category), Some(product));
                 assert!(held(&runtime.simulation, owner, ProductionCategory::Vehicle).is_none());
-                assert!(
-                    runtime
-                        .simulation
-                        .entities()
-                        .get(product)
-                        .unwrap()
-                        .lifecycle
-                        .in_limbo()
-                );
+                assert!(runtime.simulation.entities().in_limbo(product));
                 assert_type(runtime, product, family, "E1");
                 // A raw matching-slot wildcard cancels the head, rather than
                 // the indexed ABANDON arm that would remove a queued copy.
@@ -754,14 +721,7 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
     let infantry = held(&runtime.simulation, owner, ProductionCategory::Infantry).unwrap();
     for _ in 0..2048 {
         frame(&mut runtime, owner, &[]);
-        if !runtime
-            .simulation
-            .entities()
-            .get(infantry)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-        {
+        if !runtime.simulation.entities().in_limbo(infantry) {
             break;
         }
     }
@@ -777,15 +737,7 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
     assert_eq!(copies.len(), 2, "source and ordinary vat copy");
     for id in copies {
         assert_type(&runtime, id, ObjectCategory::Infantry, "E1");
-        assert!(
-            !runtime
-                .simulation
-                .entities()
-                .get(id)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(!runtime.simulation.entities().in_limbo(id));
     }
     // An ordinary Anim constructor plus its producer's SetOwnerHouse prior,
     // then normal frame AI; no direct MakeInfantry leaf call or completed flag.
@@ -850,15 +802,7 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
     );
     for id in converted {
         assert_type(&runtime, id, ObjectCategory::Infantry, "E1");
-        assert!(
-            !runtime
-                .simulation
-                .entities()
-                .get(id)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(!runtime.simulation.entities().in_limbo(id));
     }
     // Known-family constructor children: Enslaves714DD7/67BAC0 and
     // Spawns714E9E/67BD30, both with names also registered as UnitTypes.

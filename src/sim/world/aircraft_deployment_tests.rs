@@ -5,11 +5,22 @@ use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::sim_state_access::retain_process_state_for_load;
 
 fn rules(selectable: bool, landable: bool, weapon: &str, elite: &str) -> RuleSet {
+    rules_with(selectable, landable, weapon, elite, "", "")
+}
+
+fn rules_with(
+    selectable: bool,
+    landable: bool,
+    weapon: &str,
+    elite: &str,
+    general: &str,
+    aircraft_extra: &str,
+) -> RuleSet {
     let yes = |value| if value { "yes" } else { "no" };
     RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[AircraftTypes]\n0=PLANE\n[InfantryTypes]\n[VehicleTypes]\n[BuildingTypes]\n\
+        "[General]\n{general}[AircraftTypes]\n0=PLANE\n[InfantryTypes]\n[VehicleTypes]\n[BuildingTypes]\n\
          [PLANE]\nStrength=100\nSpeed=10\nSelectable={}\nLandable={}\nPrimary={}\nElitePrimary={}\n\
-         Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n\
+         {aircraft_extra}Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n\
          [gun]\nDamage=1\n[camera]\nDamage=1\nCamera=yes\n",
         yes(selectable),
         yes(landable),
@@ -17,6 +28,94 @@ fn rules(selectable: bool, landable: bool, weapon: &str, elite: &str) -> RuleSet
         if elite == "none" { "" } else { elite },
     )))
     .unwrap()
+}
+
+fn revealed_mission_only(rules: &RuleSet) -> bool {
+    let mut sim = Simulation::new();
+    let id = sim
+        .construct_object_limbo_at_height(
+            "PLANE",
+            "Americans",
+            10,
+            10,
+            0,
+            0,
+            rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    assert!(!sim.substrate.entities.get(id).unwrap().is_mission_only());
+    assert!(
+        sim.reveal_constructed_object_at_height(
+            id,
+            10,
+            10,
+            0,
+            0,
+            PlacementEvidence::MarkSucceeded,
+            rules,
+            &mut crate::sim::world::FrameEffects::default()
+        )
+        .is_some()
+    );
+    sim.substrate.entities.get(id).unwrap().is_mission_only()
+}
+
+#[test]
+fn phobos_is_a_loaner_replaces_the_stock_unlimbo_flag() {
+    // Phobos AircraftClass_UnLimbo_CargoPlane @ 0x4143A8 writes +0x3D4 from
+    // the authored value and skips 0x4143EB. Both authored values must beat
+    // the stock Selectable/Landable/camera answer.
+    let cases = [
+        (true, true, "gun", "yes", true),
+        (true, true, "camera", "no", false),
+        (false, true, "gun", "no", false),
+        (false, true, "gun", "yes", true),
+    ];
+    for (selectable, landable, weapon, loaner, expected) in cases {
+        let rules = rules_with(
+            selectable,
+            landable,
+            weapon,
+            "none",
+            "",
+            &format!("IsALoaner={loaner}\n"),
+        );
+        assert!(rules.phobos(), "{loaner}");
+        assert_eq!(
+            rules.object("PLANE").unwrap().phobos_is_a_loaner(),
+            Some(loaner == "yes")
+        );
+        assert_eq!(revealed_mission_only(&rules), expected, "{loaner} {weapon}");
+    }
+}
+
+#[test]
+fn phobos_switch_off_keeps_the_stock_unlimbo_flag() {
+    let normal = rules_with(true, true, "gun", "none", "Phobos=no\n", "IsALoaner=yes\n");
+    assert!(!normal.phobos());
+    assert!(!revealed_mission_only(&normal));
+
+    let camera = rules_with(
+        true,
+        true,
+        "camera",
+        "none",
+        "Phobos=no\n",
+        "IsALoaner=no\n",
+    );
+    assert!(!camera.phobos());
+    assert!(revealed_mission_only(&camera));
+}
+
+#[test]
+fn is_a_loaner_is_only_read_for_aircraft_types() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nIsALoaner=no\n",
+    ))
+    .unwrap();
+    assert!(!rules.phobos());
+    assert_eq!(rules.object("TANK").unwrap().phobos_is_a_loaner(), None);
 }
 
 #[test]
@@ -273,7 +372,7 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(revealed.is_some(), flag("success"), "{row}");
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let (entity, entity_status) = sim.substrate.entities.get_with_status(id).unwrap();
         let entity_stage = sim.substrate.entities.stage(id).unwrap();
         if !flag("success") {
             assert_eq!(
@@ -314,6 +413,7 @@ fn aircraft_unlimbo_height_and_tail_match_original_runs() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
+                entity_status.on_bridge(),
                 sim.map.resolved_terrain.as_ref()
             ),
             z - int("ground"),

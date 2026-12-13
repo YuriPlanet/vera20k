@@ -25,7 +25,7 @@ pub enum RotationDirection {
     Negative,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FacingClass {
     /// Destination — where the rotation will end up. 16-bit DirStruct.
     current: u16,

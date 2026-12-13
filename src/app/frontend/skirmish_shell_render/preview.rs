@@ -23,13 +23,13 @@ use crate::assets::asset_manager::AssetManager;
 use crate::map::preview::{DecodedPreview, PreviewSourceBounds};
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
-use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
+use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
 use crate::rules::ini_parser::IniFile;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellScale;
 use crate::ui::skirmish_shell::RectPx;
 
-use super::chrome::push_entry_grown;
+use super::chrome::{push_entry_grown, push_entry_sized, push_solid_rect_px};
 use super::{SHELL_PREVIEW_SURFACE_DEPTH, START_MARKER_OFFSET_X, START_MARKER_OFFSET_Y};
 
 /// The enlarged preview's margin from the window's edges, in retail pixels.
@@ -51,6 +51,283 @@ pub fn ensure_received_preview_texture(
     received: Option<(u32, &crate::map::preview::DecodedPreview)>,
 ) {
     shell_art.show_received_preview(renderer, received);
+}
+
+/// How start positions are rendered over a map preview, chosen from the
+/// preview's fitted size and marker density so small maps keep classic
+/// numbered badges while 30–120-start maps stay legible instead of turning
+/// into overlapping digits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StartMarkerStyle {
+    /// Classic `STARTBUT.SHP` badge and full-size yellow number.
+    Retail,
+    /// Scaled `STARTBUT.SHP` badge and centred compact yellow number (for
+    /// dense maps on large or zoomed previews where numbers still fit).
+    CompactNumbered { factor: f32 },
+    /// Crisp dark-crimson-framed yellow tactical pip with no digits (for dense
+    /// maps inside compact preview boxes).
+    CompactPip { base_size: i32 },
+}
+
+/// Dark crimson rim and classic RA2 red body for compact dense-map start pips.
+const COMPACT_PIP_RIM_RGB: [f32; 3] = [0.24, 0.0, 0.0];
+const COMPACT_PIP_BODY_RGB: [f32; 3] = [0.85, 0.06, 0.0];
+
+/// Choose the marker rendering style for `projected_positions` inside
+/// `fitted_preview_rect` at `scale`.
+///
+/// Maps with up to 8 starts always keep classic numbered badges. Past 8
+/// starts, both the average cell spacing and the 15th-percentile nearest-
+/// neighbor spacing (in authored 800x600 pixels) decide whether full numbers,
+/// compact centred numbers, or crisp tactical pips fit cleanly without hiding
+/// the map.
+fn preview_start_marker_style(
+    fitted_preview_rect: RectPx,
+    projected_positions: &[(i32, i32)],
+    scale: ShellScale,
+) -> StartMarkerStyle {
+    let count = projected_positions.len();
+    if count <= crate::ui::skirmish_shell::SKIRMISH_ROW_COUNT
+        || fitted_preview_rect.w <= 0
+        || fitted_preview_rect.h <= 0
+    {
+        return StartMarkerStyle::Retail;
+    }
+    let inv_scale = 1.0 / scale.factor().max(0.01);
+    let base_w = fitted_preview_rect.w as f32 * inv_scale;
+    let base_h = fitted_preview_rect.h as f32 * inv_scale;
+    let avg_spacing = ((base_w * base_h) / count as f32).sqrt();
+
+    if avg_spacing < 16.0 {
+        return StartMarkerStyle::CompactPip { base_size: 4 };
+    }
+    let mut nearest: Vec<f32> = projected_positions
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, y))| {
+            let min_sq = projected_positions
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, &(ox, oy))| {
+                    let dx = x as f32 - ox as f32;
+                    let dy = y as f32 - oy as f32;
+                    dx * dx + dy * dy
+                })
+                .fold(f32::INFINITY, f32::min);
+            min_sq.sqrt() * inv_scale
+        })
+        .collect();
+    nearest.sort_by(f32::total_cmp);
+    let p15 = nearest[count * 15 / 100];
+
+    if avg_spacing >= 72.0 && p15 >= 30.0 {
+        StartMarkerStyle::Retail
+    } else if avg_spacing >= 44.0 && p15 >= 16.0 {
+        StartMarkerStyle::CompactNumbered { factor: 0.72 }
+    } else if p15 < 11.5 {
+        StartMarkerStyle::CompactPip { base_size: 4 }
+    } else {
+        StartMarkerStyle::CompactPip { base_size: 5 }
+    }
+}
+
+/// Paint start positions over `fitted_preview_rect` using the density-aware
+/// [`StartMarkerStyle`]: retail badges for 1–8 starts and uncrowded zooms,
+/// compact centred numbered badges for dense zooms, and crisp tactical pips
+/// for dense compact previews.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_preview_start_markers(
+    sprites: &mut Vec<SpriteInstance>,
+    labels: &mut Vec<SpriteInstance>,
+    atlas: &SkirmishShellChromeAtlas,
+    bit_font: &BitFont,
+    chooser_rect: Option<RectPx>,
+    projected_positions: &[(i32, i32)],
+    scale: ShellScale,
+    sprite_depth: f32,
+    label_depth: f32,
+) {
+    let Some(fitted_preview_rect) = chooser_rect else {
+        push_start_marker_sprites(sprites, atlas, projected_positions, scale, sprite_depth);
+        super::text::push_start_marker_labels(
+            labels,
+            bit_font,
+            projected_positions,
+            scale,
+            label_depth,
+        );
+        return;
+    };
+    push_preview_start_markers_with(
+        sprites,
+        labels,
+        atlas.start_marker,
+        atlas.white_pixel,
+        bit_font,
+        fitted_preview_rect,
+        projected_positions,
+        scale,
+        sprite_depth,
+        label_depth,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_preview_start_markers_with(
+    sprites: &mut Vec<SpriteInstance>,
+    labels: &mut Vec<SpriteInstance>,
+    start_marker: Option<SkirmishShellChromeEntry>,
+    white_pixel: Option<SkirmishShellChromeEntry>,
+    bit_font: &BitFont,
+    fitted_preview_rect: RectPx,
+    projected_positions: &[(i32, i32)],
+    scale: ShellScale,
+    sprite_depth: f32,
+    label_depth: f32,
+) {
+    match preview_start_marker_style(fitted_preview_rect, projected_positions, scale) {
+        StartMarkerStyle::Retail => {
+            if let Some(marker) = start_marker {
+                for &(x, y) in projected_positions {
+                    let (marker_x, marker_y) = start_marker_top_left(x, y, scale);
+                    push_entry_grown(sprites, marker, marker_x, marker_y, scale, sprite_depth);
+                }
+            }
+            super::text::push_start_marker_labels(
+                labels,
+                bit_font,
+                projected_positions,
+                scale,
+                label_depth,
+            );
+        }
+        StartMarkerStyle::CompactNumbered { factor } => {
+            push_compact_numbered_markers(
+                sprites,
+                labels,
+                start_marker,
+                bit_font,
+                fitted_preview_rect,
+                projected_positions,
+                scale.factor() * factor,
+                sprite_depth,
+                label_depth,
+            );
+        }
+        StartMarkerStyle::CompactPip { base_size } => {
+            push_compact_start_pips(
+                sprites,
+                white_pixel,
+                fitted_preview_rect,
+                projected_positions,
+                base_size,
+                scale,
+                sprite_depth,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_compact_numbered_markers(
+    sprites: &mut Vec<SpriteInstance>,
+    labels: &mut Vec<SpriteInstance>,
+    start_marker: Option<SkirmishShellChromeEntry>,
+    bit_font: &BitFont,
+    fitted: RectPx,
+    projected_positions: &[(i32, i32)],
+    glyph_scale: f32,
+    sprite_depth: f32,
+    label_depth: f32,
+) {
+    let min_x = fitted.x as f32;
+    let max_x = (fitted.x + fitted.w) as f32;
+    let min_y = fitted.y as f32;
+    let max_y = (fitted.y + fitted.h) as f32;
+    for (idx, &(x, y)) in projected_positions.iter().enumerate() {
+        let label = (idx + 1).to_string();
+        let text_w = bit_font.text_width(&label) as f32 * glyph_scale;
+        let text_h = bit_font.glyph_height() * glyph_scale;
+        let (center_x, top_y) = if let Some(marker) = start_marker {
+            let w = (marker.pixel_size[0] * glyph_scale).round().max(1.0);
+            let h = (marker.pixel_size[1] * glyph_scale).round().max(1.0);
+            let mx = (x as f32 + START_MARKER_OFFSET_X as f32 * glyph_scale)
+                .clamp(min_x, (max_x - w).max(min_x));
+            let my = (y as f32 + START_MARKER_OFFSET_Y as f32 * glyph_scale)
+                .clamp(min_y, (max_y - h).max(min_y));
+            push_entry_sized(sprites, marker, mx, my, [w, h], sprite_depth);
+            (mx + w * 0.5, my)
+        } else {
+            (
+                x as f32,
+                y as f32 + START_MARKER_OFFSET_Y as f32 * glyph_scale,
+            )
+        };
+        let lx = (center_x - text_w * 0.5).clamp(min_x, (max_x - text_w).max(min_x));
+        let ly = top_y.clamp(min_y, (max_y - text_h).max(min_y));
+        labels.extend(bit_font.build_text(
+            &label,
+            lx,
+            ly,
+            glyph_scale,
+            label_depth,
+            super::SHELL_LABEL_TEXT_RGB,
+            [0.0, 0.0],
+        ));
+    }
+}
+
+fn push_compact_start_pips(
+    sprites: &mut Vec<SpriteInstance>,
+    white_pixel: Option<SkirmishShellChromeEntry>,
+    fitted: RectPx,
+    projected_positions: &[(i32, i32)],
+    base_size: i32,
+    scale: ShellScale,
+    depth: f32,
+) {
+    let Some(pixel) = white_pixel else {
+        return;
+    };
+    let outer = ((base_size as f32 * scale.factor()).round() as i32).max(4);
+    let max_x = (fitted.x + fitted.w - outer).max(fitted.x);
+    let max_y = (fitted.y + fitted.h - outer).max(fitted.y);
+    for &(x, y) in projected_positions {
+        let px = (x - outer / 2).clamp(fitted.x, max_x);
+        let py = (y - outer / 2).clamp(fitted.y, max_y);
+        push_solid_rect_px(
+            sprites,
+            Some(pixel),
+            RectPx::new(px, py, outer, outer),
+            COMPACT_PIP_RIM_RGB,
+            depth,
+        );
+        if outer >= 6 {
+            push_solid_rect_px(
+                sprites,
+                Some(pixel),
+                RectPx::new(px + 1, py + 1, outer - 2, outer - 2),
+                COMPACT_PIP_BODY_RGB,
+                depth - 0.000005,
+            );
+            push_solid_rect_px(
+                sprites,
+                Some(pixel),
+                RectPx::new(px + 2, py + 2, outer - 4, outer - 4),
+                super::SHELL_LABEL_TEXT_RGB,
+                depth - 0.00001,
+            );
+        } else {
+            push_solid_rect_px(
+                sprites,
+                Some(pixel),
+                RectPx::new(px + 1, py + 1, outer - 2, outer - 2),
+                super::SHELL_LABEL_TEXT_RGB,
+                depth - 0.00001,
+            );
+        }
+    }
 }
 
 pub fn push_start_marker_sprites(
@@ -192,18 +469,6 @@ pub fn selected_preview_texture_is_current(
             settings.shows_hd_map_previews(platform.capture.choices()),
             (preview_box.w, preview_box.h),
         )
-            // The black awaiting the map's picture stands only while the
-            // picture is drawn: a run that failed, or stopped as a match
-            // began, leaves the map's own preview or a new run to show.
-            && (!cached.awaits_picture() || drawing_picture(maps, selected_map_idx))
-    })
-}
-
-/// Whether VERA's picture of the catalog's map `map` is being drawn or waits
-/// for its turn ([`crate::app::map_picture::drawing_map`]).
-fn drawing_picture(maps: &Maps, map: usize) -> bool {
-    maps.catalog().records().get(map).is_some_and(|record| {
-        crate::app::map_picture::drawing_map(maps.pictures(), &record.file_name)
     })
 }
 
@@ -489,35 +754,10 @@ pub fn ensure_map_preview_texture(
         );
         return;
     }
-    // Until that picture comes the menus show the map's own, smaller preview.
-    // A map without one shows black where its picture will go, which stays
-    // while the picture is drawn. A co-op score page, where no picture is
-    // drawn, shows the preview.
-    if hd_setting
-        && !selected_is_random_sentinel
-        && menus_draw
-        && decoded.is_none()
-        && drawing_picture(maps, selected_map_idx)
-    {
-        // Such a map is drawn over `[Header]`'s preview rectangle, or without
-        // one as far as the camera shows: the black takes that rectangle's
-        // shape, or the whole box.
-        let header = || {
-            let bounds = selected_entry.as_ref()?.preview_source_bounds.as_ref()?;
-            let area = crate::app::map_picture::canvas::WorldRect::of_preview_bounds(bounds)?;
-            Some((area.w, area.h))
-        };
-        let whole_box = || {
-            Some((
-                u32::try_from(preview_box.w).ok()?,
-                u32::try_from(preview_box.h).ok()?,
-            ))
-        };
-        let shape = header().or_else(whole_box);
-        shell_art.show_map_awaiting_picture(renderer, selected_map_idx, shape);
-    } else {
-        shell_art.show_map_thumbnail(renderer, selected_map_idx, hd_setting, decoded);
-    }
+    // The map's own preview, from its file, shows while the HD picture is
+    // drawn and after a run fails. A map with no preview shows nothing
+    // rather than a black box.
+    shell_art.show_map_thumbnail(renderer, selected_map_idx, hd_setting, decoded);
     // A box stays as made, an empty one too: made again every frame, it would
     // read the map's file each time and warn each time of a `[PreviewPack]`
     // that does not decode. With HD Map Previews on it would also look for the
@@ -697,6 +937,18 @@ pub fn zoom_draws(
     bounds: Option<&PreviewSourceBounds>,
     scale: ShellScale,
 ) -> ZoomDraws {
+    zoom_draws_for_page(renderer, screen, atlas, layout, bounds, scale, false)
+}
+
+pub(super) fn zoom_draws_for_page(
+    renderer: &RendererState,
+    screen: &GameScreen,
+    atlas: &SkirmishShellChromeAtlas,
+    layout: &ZoomLayout,
+    bounds: Option<&PreviewSourceBounds>,
+    scale: ShellScale,
+    choosing_map: bool,
+) -> ZoomDraws {
     let fitted = layout.picture;
     let font = &renderer.bit_font;
     // The screen and the briefing's box are darkened alike, and framed as
@@ -737,13 +989,16 @@ pub fn zoom_draws(
         .map(|bounds| project_preview_start_positions(bounds, fitted))
         .unwrap_or_default();
     let mut markers = Vec::new();
-    push_start_marker_sprites(&mut markers, atlas, &positions, scale, ZOOM_DEPTH);
     let mut numbers = Vec::new();
-    super::text::push_start_marker_labels(
+    push_preview_start_markers(
+        &mut markers,
         &mut numbers,
+        atlas,
         &renderer.bit_font,
+        choosing_map.then_some(fitted),
         &positions,
         scale,
+        ZOOM_DEPTH,
         ZOOM_DEPTH,
     );
     let mut briefing = Vec::new();
@@ -989,5 +1244,142 @@ mod tests {
         assert_eq!(pixel(9, 0), [10, 20, 30, 255]);
         assert_eq!(pixel(10, 0), [255, 255, 0, 255]);
         assert_eq!(pixel(7, 1), [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn start_marker_style_keeps_retail_for_small_maps_and_adapts_for_dense_previews() {
+        let retail = crate::ui::shell::geom::RETAIL_SCALE;
+        let scaled = crate::ui::shell::geom::shell_scale(1600, 900);
+        let sidebar = RectPx::new(644, 37, 114, 112);
+        let sidebar_scaled = scaled.scale_rect(sidebar);
+        let zoomed_scaled = RectPx::new(368, 27, 864, 846);
+
+        let grid = |rect: RectPx, cols: usize, rows: usize| -> Vec<(i32, i32)> {
+            (0..rows)
+                .flat_map(|r| {
+                    (0..cols).map(move |c| {
+                        (
+                            rect.x + ((c as i32 * 2 + 1) * rect.w) / (cols as i32 * 2),
+                            rect.y + ((r as i32 * 2 + 1) * rect.h) / (rows as i32 * 2),
+                        )
+                    })
+                })
+                .collect()
+        };
+        let ring = |rect: RectPx, count: usize| -> Vec<(i32, i32)> {
+            let cx = rect.x as f32 + rect.w as f32 * 0.5;
+            let cy = rect.y as f32 + rect.h as f32 * 0.5;
+            let rx = rect.w as f32 * 0.44;
+            let ry = rect.h as f32 * 0.44;
+            (0..count)
+                .map(|i| {
+                    let angle = std::f32::consts::TAU * i as f32 / count as f32;
+                    (
+                        (cx + rx * angle.cos()).round() as i32,
+                        (cy + ry * angle.sin()).round() as i32,
+                    )
+                })
+                .collect()
+        };
+
+        // 2 and 8 starts always keep classic retail numbered markers.
+        assert_eq!(
+            preview_start_marker_style(sidebar, &grid(sidebar, 2, 1), retail),
+            StartMarkerStyle::Retail
+        );
+        assert_eq!(
+            preview_start_marker_style(sidebar, &grid(sidebar, 4, 2), retail),
+            StartMarkerStyle::Retail
+        );
+
+        // 30-start ring and 120-start grid inside the small sidebar box switch
+        // to crisp non-overlapping pips with no overlapping digits.
+        assert_eq!(
+            preview_start_marker_style(sidebar, &ring(sidebar, 30), retail),
+            StartMarkerStyle::CompactPip { base_size: 4 }
+        );
+        assert_eq!(
+            preview_start_marker_style(sidebar_scaled, &grid(sidebar_scaled, 10, 12), scaled),
+            StartMarkerStyle::CompactPip { base_size: 4 }
+        );
+
+        // Opening the zoom brings back full numbered markers for 30 starts and
+        // compact centred numbered markers for 120 starts.
+        assert_eq!(
+            preview_start_marker_style(zoomed_scaled, &ring(zoomed_scaled, 30), scaled),
+            StartMarkerStyle::Retail
+        );
+        assert!(matches!(
+            preview_start_marker_style(zoomed_scaled, &grid(zoomed_scaled, 10, 12), scaled),
+            StartMarkerStyle::CompactNumbered { .. }
+        ));
+
+        // Verify sprite/label emission for pips (no text labels, clamped inside
+        // fitted rect) vs compact numbered zoom (emits both sprites and labels).
+        let font = crate::render::bit_font::tests::make_test_font(
+            &(b'0'..=b'9').map(|b| (u16::from(b), 6)).collect::<Vec<_>>(),
+            4,
+        );
+        let marker = SkirmishShellChromeEntry {
+            uv_origin: [0.0, 0.0],
+            uv_size: [0.1, 0.1],
+            pixel_size: [18.0, 18.0],
+        };
+        let white = SkirmishShellChromeEntry {
+            uv_origin: [0.5, 0.5],
+            uv_size: [0.01, 0.01],
+            pixel_size: [1.0, 1.0],
+        };
+
+        let dense_sidebar = grid(sidebar_scaled, 10, 12);
+        let (mut pip_sprites, mut pip_labels) = (Vec::new(), Vec::new());
+        push_preview_start_markers_with(
+            &mut pip_sprites,
+            &mut pip_labels,
+            Some(marker),
+            Some(white),
+            &font,
+            sidebar_scaled,
+            &dense_sidebar,
+            scaled,
+            0.00056,
+            0.00040,
+        );
+        assert!(pip_labels.is_empty(), "dense sidebar preview omits labels");
+        assert_eq!(
+            pip_sprites.len(),
+            120 * 3,
+            "rim + body + core per pip at 1.5x"
+        );
+        for sprite in &pip_sprites {
+            assert!(sprite.position[0] >= sidebar_scaled.x as f32);
+            assert!(sprite.position[1] >= sidebar_scaled.y as f32);
+            assert!(
+                sprite.position[0] + sprite.size[0] <= (sidebar_scaled.x + sidebar_scaled.w) as f32
+            );
+            assert!(
+                sprite.position[1] + sprite.size[1] <= (sidebar_scaled.y + sidebar_scaled.h) as f32
+            );
+        }
+
+        let dense_zoom = grid(zoomed_scaled, 10, 12);
+        let (mut zoom_sprites, mut zoom_labels) = (Vec::new(), Vec::new());
+        push_preview_start_markers_with(
+            &mut zoom_sprites,
+            &mut zoom_labels,
+            Some(marker),
+            Some(white),
+            &font,
+            zoomed_scaled,
+            &dense_zoom,
+            scaled,
+            ZOOM_DEPTH,
+            ZOOM_DEPTH,
+        );
+        assert_eq!(zoom_sprites.len(), 120);
+        assert!(
+            !zoom_labels.is_empty(),
+            "zoomed 120-start map keeps readable numbers"
+        );
     }
 }

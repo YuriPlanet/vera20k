@@ -114,6 +114,106 @@ impl<T: Copy> GenSlot<T> {
     }
 }
 
+/// A batch's common ground decisions. One 16-byte slot including its
+/// generation holds both entry prices, the land speed mask and the
+/// conditions under which they apply. An unsupported cell is cached too.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) struct GroundTraffic {
+    owner: InternedId,
+    members: u32,
+    speeds: u16,
+    opposing: u8,
+    prices: u8,
+}
+
+/// Scratch for reducing an ordinary ground list. Reservations are folded
+/// into the result only once the entire list has been seen.
+#[derive(Default)]
+pub(super) struct GroundList {
+    pub(super) owner: InternedId,
+    pub(super) members: u32,
+    pub(super) opposing: u8,
+    pub(super) vehicle: u8,
+    pub(super) infantry: u8,
+    pub(super) stationary: u8,
+}
+
+impl GroundTraffic {
+    const READY: u8 = 0x80;
+    const ALLY: u8 = 0x40;
+
+    pub(super) fn prices(list: GroundList, cell: &CellFacts) -> Option<Self> {
+        let (bits, reservation) = cell.ground();
+        if list.members != 0 && reservation.is_some_and(|id| id != list.owner) {
+            return None;
+        }
+        let vehicle_claim = bits & 0x20 != 0;
+        let full = bits & 0x1c == 0x1c;
+        let infantry = if list.infantry != 0 {
+            list.infantry
+        } else if vehicle_claim {
+            2
+        } else if !full {
+            0
+        } else if reservation.is_none() {
+            7
+        } else if list.stationary == 3 {
+            6
+        } else {
+            2
+        };
+        let vehicle = if list.vehicle != 0 {
+            list.vehicle
+        } else if bits & 0x3f == 0 {
+            0
+        } else if vehicle_claim || reservation.is_some() {
+            2
+        } else {
+            // An unowned infantry reservation needs this mover's crush
+            // and weapon rules.
+            return None;
+        };
+        let owner_check = if reservation.is_some() || list.members != 0 {
+            Self::ALLY
+        } else {
+            0
+        };
+        Some(Self {
+            owner: reservation.unwrap_or(list.owner),
+            members: list.members,
+            speeds: cell.speed_mask,
+            opposing: list.opposing,
+            prices: Self::READY | owner_check | (vehicle << 3) | infantry,
+        })
+    }
+
+    /// The caller has already checked height and both ends of the edge.
+    /// A collision in the membership mask only sends the mover to a live
+    /// check. Head-on tests need the precise positions of both vehicles.
+    #[inline]
+    pub(super) fn price(&self, mover: &super::EntryMover<'_>) -> Option<u8> {
+        if self.prices & Self::READY == 0
+            || self.members & (1 << (mover.id & 31)) != 0
+            || (!mover.infantry && self.opposing & (1 << mover.mover_dir) != 0)
+            || (self.prices & Self::ALLY != 0 && !mover.asker_allies.is_allied(self.owner))
+        {
+            return None;
+        }
+        if !(mover.infantry && mover.tethered) {
+            let row = mover.speed_row?;
+            if self.speeds & (1 << row) == 0 {
+                return None;
+            }
+            if self.speeds & (0x100 << row) == 0 {
+                return Some(7);
+            }
+        }
+        Some((self.prices >> if mover.infantry { 0 } else { 3 }) & 7)
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<GenSlot<GroundTraffic>>() == 16);
+
 /// One batch's [`CellFacts`], [`PlainCell`] and code-2 chains by real cell
 /// index and [`BlockerFacts`] by entity slot, each kept incrementally across
 /// batches and ticks while its underlying world state is unchanged.
@@ -151,6 +251,10 @@ pub struct EntryFacts {
     /// Each real cell's ground (`2 * index`) and deck (`2 * index + 1`)
     /// code-2 chain ([`EntryFacts::code2_chain`]).
     chains: Vec<GenSlot<u64>>,
+    /// Ground lists share the chain lifetime, never the longer lifetime
+    /// of cell facts. A blocker can start moving without changing its cell.
+    traffic: Vec<GenSlot<GroundTraffic>>,
+    sharing_traffic: bool,
 }
 
 impl Default for EntryFacts {
@@ -179,6 +283,8 @@ impl Default for EntryFacts {
             cells_entity_layout: 0,
             chains_generation: 2,
             chains: Vec::new(),
+            traffic: Vec::new(),
+            sharing_traffic: false,
         }
     }
 }
@@ -239,6 +345,7 @@ impl EntryFacts {
     /// `slots` entity slots, before a batch. Runs in O(1) via generation bump.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn reset(&mut self, cells: usize, slots: usize) {
+        self.sharing_traffic = false;
         self.bump_cells_generation();
         self.bump_blockers_generation();
         self.cells_synced = false;
@@ -266,6 +373,7 @@ impl EntryFacts {
         binary_frame: u32,
         rules: &RuleSet,
     ) {
+        self.sharing_traffic = false;
         let cells_len = terrain.cells().len();
         let slots_len = entities.slot_count();
         let entity_layout = entities.slot_layout_version();
@@ -328,13 +436,15 @@ impl EntryFacts {
         }
 
         // --- 2. Reconcile blockers ---
-        let touched = entities.take_touched(crate::sim::entity_store::TouchReader::EntryBlockers);
-        let full_blockers_reset = !self.blockers_synced
+        let changed_layout = !self.blockers_synced
             || self.blockers_layout_version != entity_layout
-            || binary_frame < self.blockers_frame
-            || matches!(touched, crate::sim::touch_log::Touched::All);
-
-        if full_blockers_reset {
+            || binary_frame < self.blockers_frame;
+        let reset = entities.drain_blocker_changes(|index| {
+            if !changed_layout && let Some(slot) = self.blockers.get_mut(index) {
+                *slot.state.get_mut() = 0;
+            }
+        });
+        if changed_layout || reset {
             self.bump_blockers_generation();
             self.blockers.resize_with(slots_len, GenSlot::new);
             self.frame_sensitive_slots
@@ -347,16 +457,6 @@ impl EntryFacts {
                 self.blockers.resize_with(slots_len, GenSlot::new);
                 self.frame_sensitive_slots
                     .resize_with(slots_len.div_ceil(64), AtomicU64::default);
-            }
-            if let crate::sim::touch_log::Touched::Ids(ids) = touched {
-                for id in ids {
-                    if let Some(slot) = entities.slot_of(id) {
-                        let idx = slot.index();
-                        if idx < self.blockers.len() {
-                            *self.blockers[idx].state.get_mut() = 0;
-                        }
-                    }
-                }
             }
             if binary_frame > self.blockers_frame {
                 if *self.frame_sensitive_any.get_mut() {
@@ -391,11 +491,37 @@ impl EntryFacts {
             for slot in &mut self.chains {
                 *slot.state.get_mut() = 0;
             }
+            for slot in &mut self.traffic {
+                *slot.state.get_mut() = 0;
+            }
             self.chains_generation = 2;
         } else {
             self.chains_generation = next_gen;
         }
         self.chains.resize_with(2 * cells, GenSlot::new);
+        self.traffic.resize_with(cells, GenSlot::new);
+        self.sharing_traffic = true;
+    }
+
+    /// The movement pass and standalone searches must not reuse a path
+    /// batch's traffic. Within a batch every reader sees the same list.
+    #[inline]
+    pub(super) fn ground_traffic(
+        &self,
+        index: usize,
+        read: impl FnOnce() -> Option<GroundTraffic>,
+    ) -> Option<GroundTraffic> {
+        if !self.sharing_traffic {
+            return None;
+        }
+        let slot = &self.traffic[index];
+        let generation = self.chains_generation;
+        if let Some(&known) = slot.get(generation) {
+            return Some(known);
+        }
+        let value = read().unwrap_or_default();
+        let _ = slot.try_insert(generation, value);
+        Some(value)
     }
 
     /// Real cell `index`'s facts, kept from this batch's first ask, lent to
@@ -1049,7 +1175,12 @@ impl PlainCell {
 #[derive(Clone, Copy)]
 pub(super) enum Blocker<'a> {
     Kept(BlockerFactsRef<'a>),
-    Live(&'a GameEntity, crate::sim::world::MoverFacts, bool, u32),
+    Live(
+        &'a GameEntity,
+        &'a crate::sim::entity_store::HotCore,
+        &'a crate::sim::mission::MissionCom,
+        u32,
+    ),
 }
 
 /// What Can_Enter_Cell reads of one blocker in a cell's object list, at one
@@ -1106,6 +1237,9 @@ impl BlockerFacts {
     pub(super) fn of(
         b: &GameEntity,
         mover_facts: crate::sim::world::MoverFacts,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        mission: crate::sim::mission::MissionCom,
         foot_occupation_enabled: bool,
         frame: u32,
     ) -> Self {
@@ -1116,7 +1250,7 @@ impl BlockerFacts {
             Some(false) => Self::MOVING_FALSE,
             Some(true) => Self::MOVING_TRUE,
         };
-        let rotating = b.body_facing.is_rotating(frame);
+        let rotating = body_facing.is_rotating(frame);
         let mut flags = moving_bits << Self::MOVING_SHIFT;
         if crush.crushable {
             flags |= Self::FLAG_CRUSHABLE;
@@ -1139,7 +1273,7 @@ impl BlockerFacts {
         if rotating || b.invulnerability.is_some() {
             flags |= Self::FLAG_FRAME_SENSITIVE;
         }
-        if b.is_warped_out() {
+        if status.is_warped_out() {
             flags |= Self::FLAG_WARPED_OUT;
         }
         if b.cloak().is_some_and(|s| s.is_fully_cloaked()) {
@@ -1148,7 +1282,7 @@ impl BlockerFacts {
         if b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()) {
             flags |= Self::FLAG_DISGUISED;
         }
-        if b.is_open_gate() {
+        if b.is_open_gate(mission) {
             flags |= Self::FLAG_OPEN_GATE;
         }
         if b.bunker.occupant().is_some() {
@@ -1166,7 +1300,7 @@ impl BlockerFacts {
             owner: b.owner(),
             type_ref: b.type_ref(),
             rx: b.position.rx(),
-            facing: b.body_facing_current(frame),
+            facing: body_facing.current(frame),
             flags,
             category: crush.category,
         }
@@ -1242,8 +1376,8 @@ impl Blocker<'_> {
     pub(super) fn crush(&self) -> CrushTarget {
         match self {
             Self::Kept(facts) => facts.get().crush(),
-            Self::Live(b, mover_facts, _, frame) => {
-                CrushTarget::from_entity(b, *mover_facts, *frame)
+            Self::Live(b, core, _, frame) => {
+                CrushTarget::from_entity(b, core.mover_facts(), *frame)
             }
         }
     }
@@ -1270,7 +1404,7 @@ impl Blocker<'_> {
     pub(super) fn facing(&self) -> u16 {
         match self {
             Self::Kept(facts) => facts.get().facing,
-            Self::Live(b, _, _, frame) => b.body_facing_current(*frame),
+            Self::Live(_, core, _, frame) => core.body_facing().current(*frame),
         }
     }
 
@@ -1294,7 +1428,7 @@ impl Blocker<'_> {
     pub(super) fn rotating(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_ROTATING),
-            Self::Live(b, _, _, frame) => b.body_facing.is_rotating(*frame),
+            Self::Live(_, core, _, frame) => core.body_facing().is_rotating(*frame),
         }
     }
 
@@ -1302,7 +1436,7 @@ impl Blocker<'_> {
     pub(super) fn warped_out(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_WARPED_OUT),
-            Self::Live(b, _, _, _) => b.is_warped_out(),
+            Self::Live(_, core, _, _) => core.status().is_warped_out(),
         }
     }
 
@@ -1326,7 +1460,7 @@ impl Blocker<'_> {
     pub(super) fn open_gate(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_OPEN_GATE),
-            Self::Live(b, _, _, _) => b.is_open_gate(),
+            Self::Live(b, _, mission, _) => b.is_open_gate(**mission),
         }
     }
 
@@ -1342,7 +1476,7 @@ impl Blocker<'_> {
     pub(super) fn foot_occupation(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_FOOT_OCCUPATION),
-            Self::Live(_, _, foot_occupation_enabled, _) => *foot_occupation_enabled,
+            Self::Live(_, core, _, _) => core.foot_occupation_enabled().get(),
         }
     }
 
@@ -1481,30 +1615,49 @@ mod tests {
         use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
         use crate::sim::timer::CdTimer;
 
-        let check_parity =
-            |entity: &GameEntity, mover_facts: crate::sim::world::MoverFacts, foot_occ: bool, frame: u32| {
-                let kept_facts = BlockerFacts::of(entity, mover_facts, foot_occ, frame);
-                let kept = Blocker::Kept(BlockerFactsRef::Owned(kept_facts));
-                let live = Blocker::Live(entity, mover_facts, foot_occ, frame);
-                assert_eq!(kept.category(), live.category());
-                assert_eq!(kept.invulnerable(), live.invulnerable());
-                assert_eq!(kept.owner(), live.owner());
-                assert_eq!(kept.type_ref(), live.type_ref());
-                assert_eq!(kept.crush(), live.crush());
-                assert_eq!(kept.position(), live.position());
-                assert_eq!(kept.rx(), live.rx());
-                assert_eq!(kept.facing(), live.facing());
-                assert_eq!(kept.moving(), live.moving());
-                assert_eq!(kept.nav_com(), live.nav_com());
-                assert_eq!(kept.rotating(), live.rotating());
-                assert_eq!(kept.warped_out(), live.warped_out());
-                assert_eq!(kept.fully_cloaked(), live.fully_cloaked());
-                assert_eq!(kept.disguised(), live.disguised());
-                assert_eq!(kept.open_gate(), live.open_gate());
-                assert_eq!(kept.bunker_occupied(), live.bunker_occupied());
-                assert_eq!(kept.foot_occupation(), live.foot_occupation());
-                assert_eq!(kept.occupant_slot_a4(), live.occupant_slot_a4());
-            };
+        let check_parity = |entity: &GameEntity,
+                            mover_facts: crate::sim::world::MoverFacts,
+                            body_facing: crate::sim::movement::FacingClass,
+                            status: crate::sim::entity_store::HotStatus,
+                            mission: crate::sim::mission::MissionCom,
+                            foot_occ: bool,
+                            frame: u32| {
+            let kept_facts = BlockerFacts::of(
+                entity,
+                mover_facts,
+                body_facing,
+                status,
+                mission,
+                foot_occ,
+                frame,
+            );
+            let kept = Blocker::Kept(BlockerFactsRef::Owned(kept_facts));
+            let core = crate::sim::entity_store::HotCore::for_entry_test(
+                mover_facts,
+                body_facing,
+                status,
+                foot_occ,
+            );
+            let live = Blocker::Live(entity, &core, &mission, frame);
+            assert_eq!(kept.category(), live.category());
+            assert_eq!(kept.invulnerable(), live.invulnerable());
+            assert_eq!(kept.owner(), live.owner());
+            assert_eq!(kept.type_ref(), live.type_ref());
+            assert_eq!(kept.crush(), live.crush());
+            assert_eq!(kept.position(), live.position());
+            assert_eq!(kept.rx(), live.rx());
+            assert_eq!(kept.facing(), live.facing());
+            assert_eq!(kept.moving(), live.moving());
+            assert_eq!(kept.nav_com(), live.nav_com());
+            assert_eq!(kept.rotating(), live.rotating());
+            assert_eq!(kept.warped_out(), live.warped_out());
+            assert_eq!(kept.fully_cloaked(), live.fully_cloaked());
+            assert_eq!(kept.disguised(), live.disguised());
+            assert_eq!(kept.open_gate(), live.open_gate());
+            assert_eq!(kept.bunker_occupied(), live.bunker_occupied());
+            assert_eq!(kept.foot_occupation(), live.foot_occupation());
+            assert_eq!(kept.occupant_slot_a4(), live.occupant_slot_a4());
+        };
 
         let ini = crate::rules::ini_parser::IniFile::from_str(
             "[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nCrushable=yes\nOmniCrushResistant=yes\n",
@@ -1515,8 +1668,31 @@ mod tests {
 
         // 1. Stationary unit with no locomotor (`moving == None`).
         let base = GameEntity::test_default(1, "MTNK", "Americans", 10, 12);
-        check_parity(&base, crate::sim::world::MoverFacts::default(), false, 100);
-        assert_eq!(BlockerFacts::of(&base, Default::default(), false, 100).moving(), None);
+        let default_facing = crate::sim::movement::FacingClass::default();
+        let default_status = crate::sim::entity_store::HotStatus::default();
+        let default_mission = crate::sim::mission::MissionCom::default();
+        check_parity(
+            &base,
+            crate::sim::world::MoverFacts::default(),
+            default_facing,
+            default_status,
+            default_mission,
+            false,
+            100,
+        );
+        assert_eq!(
+            BlockerFacts::of(
+                &base,
+                Default::default(),
+                default_facing,
+                default_status,
+                default_mission,
+                false,
+                100
+            )
+            .moving(),
+            None
+        );
 
         // 2. Stationary walk locomotor (`moving == Some(false)`), rotated, nav_com, invulnerable,
         //    foot_occupation, omni_crush_resistant.
@@ -1525,14 +1701,31 @@ mod tests {
         rich.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
         rich.navigation
             .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 16, ry: 15 }));
-        rich.body_facing.set_rot(10);
-        rich.body_facing.set(0x4000, 100);
+        let mut rich_facing = crate::sim::movement::FacingClass::default();
+        rich_facing.set_rot(10);
+        rich_facing.set(0x4000, 100);
         rich.invulnerability = Some(InvulnerabilityState::new(
             CdTimer::started(50, 200),
             InvulnKind::IronCurtain,
         ));
-        check_parity(&rich, omni_resistant_facts, true, 100);
-        let rich_facts = BlockerFacts::of(&rich, omni_resistant_facts, true, 100);
+        check_parity(
+            &rich,
+            omni_resistant_facts,
+            rich_facing,
+            default_status,
+            default_mission,
+            true,
+            100,
+        );
+        let rich_facts = BlockerFacts::of(
+            &rich,
+            omni_resistant_facts,
+            rich_facing,
+            default_status,
+            default_mission,
+            true,
+            100,
+        );
         assert_eq!(rich_facts.moving(), Some(false));
         assert!(rich_facts.flag(BlockerFacts::FLAG_NAV_COM));
         assert!(rich_facts.flag(BlockerFacts::FLAG_ROTATING));
@@ -1550,9 +1743,26 @@ mod tests {
         }));
         walk.begin_walk_motion();
         mover.locomotor = Some(walk);
-        check_parity(&mover, crate::sim::world::MoverFacts::default(), false, 10);
+        check_parity(
+            &mover,
+            crate::sim::world::MoverFacts::default(),
+            default_facing,
+            default_status,
+            default_mission,
+            false,
+            10,
+        );
         assert_eq!(
-            BlockerFacts::of(&mover, Default::default(), false, 10).moving(),
+            BlockerFacts::of(
+                &mover,
+                Default::default(),
+                default_facing,
+                default_status,
+                default_mission,
+                false,
+                10
+            )
+            .moving(),
             Some(true)
         );
     }
@@ -1561,6 +1771,9 @@ mod tests {
         BlockerFacts::of(
             &GameEntity::test_default(id, "MTNK", "Americans", rx, 0),
             crate::sim::world::MoverFacts::default(),
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            crate::sim::mission::MissionCom::default(),
             true,
             0,
         )
@@ -1623,6 +1836,29 @@ mod tests {
 
     /// Generation wraparound clears stale slots cleanly so a wrapped table
     /// never aliases a previously cached entry.
+    #[test]
+    fn traffic_lasts_for_one_set_of_searches_even_across_wraparound() {
+        let mut facts = EntryFacts::default();
+        let occupied = GroundTraffic {
+            members: 8,
+            prices: GroundTraffic::READY | 2,
+            ..Default::default()
+        };
+        let empty = GroundTraffic::default();
+        facts.reset(1, 0);
+        assert_eq!(facts.ground_traffic(0, || unreachable!()), None);
+        facts.reset_chains(1);
+        assert_eq!(facts.ground_traffic(0, || Some(occupied)), Some(occupied));
+        assert_eq!(facts.ground_traffic(0, || unreachable!()), Some(occupied));
+        facts.reset_chains(1);
+        assert_eq!(facts.ground_traffic(0, || None), Some(empty));
+        facts.chains_generation = u32::MAX - 1;
+        facts.reset_chains(1);
+        assert_eq!(facts.ground_traffic(0, || Some(occupied)), Some(occupied));
+        facts.reset(1, 0);
+        assert_eq!(facts.ground_traffic(0, || unreachable!()), None);
+    }
+
     #[test]
     fn generation_wraparound_clears_stale_entries() {
         let mut facts = EntryFacts::default();
@@ -1801,7 +2037,15 @@ mod tests {
 
         let live_a4 = occupant_slot_a4_answers_true(&inf);
         assert!(live_a4, "fixture must exercise positive occupant_slot_a4");
-        let kept = BlockerFacts::of(&inf, crate::sim::world::MoverFacts::default(), false, 10);
+        let kept = BlockerFacts::of(
+            &inf,
+            crate::sim::world::MoverFacts::default(),
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            crate::sim::mission::MissionCom::default(),
+            false,
+            10,
+        );
         assert_eq!(
             Blocker::Kept(BlockerFactsRef::Owned(kept)).occupant_slot_a4(),
             live_a4
@@ -1827,9 +2071,13 @@ mod tests {
             .unwrap();
         sim.session.set_binary_frame_for_test(100);
         {
-            let rot = sim.substrate.entities.get_mut(rotating_id).unwrap();
-            rot.body_facing.set_rot(8);
-            rot.body_facing.set(0x4000, 100);
+            let rot = sim
+                .substrate
+                .entities
+                .body_facing_mut_for_test(rotating_id)
+                .unwrap();
+            rot.set_rot(8);
+            rot.set(0x4000, 100);
         }
         {
             let inv = sim.substrate.entities.get_mut(invuln_id).unwrap();
@@ -1878,6 +2126,9 @@ mod tests {
             BlockerFacts::of(
                 e,
                 sim.substrate.entities.mover_facts_at(slot),
+                sim.substrate.entities.body_facing_at(slot),
+                sim.substrate.entities.status_at(slot),
+                sim.substrate.entities.mission_at(slot),
                 sim.substrate.entities.foot_occupation_enabled_at(slot),
                 sim.session.binary_frame(),
             )
@@ -1927,9 +2178,8 @@ mod tests {
         // Mutating the static entity invalidates its blocker slot incrementally.
         sim.substrate
             .entities
-            .get_mut(static_id)
+            .body_facing_mut_for_test(static_id)
             .unwrap()
-            .body_facing
             .snap(0x8000, 101);
         sync(&mut facts, &mut sim);
         assert_eq!(facts.blockers_generation, blockers_gen);

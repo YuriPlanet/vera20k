@@ -49,6 +49,11 @@ use crate::util::time::{Duration, Instant};
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
 
+/// Opt-in Android gestures for the original battle sidebar. Keep other
+/// screens, the HUD and the default mapper on their original path.
+#[cfg(any(target_os = "android", test))]
+pub mod classic;
+
 /// A pending touch held this long without leaving its origin becomes a right
 /// click immediately.
 const LONG_PRESS: Duration = Duration::from_millis(400);
@@ -156,6 +161,8 @@ enum Gesture {
 /// Translates winit touch events into the synthetic mouse events they mean.
 #[derive(Debug)]
 pub struct TouchMouseMapper {
+    #[cfg(any(target_os = "android", test))]
+    pub classic: classic::ClassicTouch,
     /// Tracked fingers, oldest first — the survivor of a broken multi-finger
     /// gesture re-anchors from the oldest.
     fingers: [Option<Finger>; MAX_FINGERS],
@@ -180,6 +187,8 @@ pub struct TouchMouseMapper {
 impl TouchMouseMapper {
     pub const fn new() -> Self {
         Self {
+            #[cfg(any(target_os = "android", test))]
+            classic: classic::ClassicTouch::new(),
             fingers: [None, None],
             gesture: Gesture::Pending,
             origin: PhysicalPosition::new(0.0, 0.0),
@@ -245,6 +254,10 @@ impl TouchMouseMapper {
     /// contact is cancelled, or the window loses focus with fingers down — and
     /// a phantom finger would turn every later tap into a second finger.
     pub fn reset(&mut self) {
+        #[cfg(any(target_os = "android", test))]
+        {
+            self.classic = classic::ClassicTouch::new();
+        }
         self.held_at_release = false;
         self.fingers = [None; MAX_FINGERS];
         self.gesture = Gesture::Pending;
@@ -265,7 +278,17 @@ impl TouchMouseMapper {
 
     /// Whether a single-finger drag gesture is active (past the drag threshold).
     pub fn drag_active(&self) -> bool {
+        #[cfg(any(target_os = "android", test))]
+        if self.classic.dragging() {
+            return true;
+        }
         matches!(self.gesture, Gesture::Drag)
+    }
+
+    /// Android's classic radar and floating HUD both reserve a finger
+    /// drag for camera movement. Mouse presses and quick taps keep orders.
+    pub fn minimap_drag(&self, from_touch: bool, android: bool) -> bool {
+        from_touch && (android || self.hud) && self.drag_active()
     }
 
     /// Whether a two-finger pan owns the camera right now. The app inhibits
@@ -292,7 +315,12 @@ impl TouchMouseMapper {
                 self.on_finger_move(touch, now, scale)
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
-                let events = self.on_finger_up(touch, now, scale);
+                let events = self.on_finger_up(
+                    touch,
+                    now,
+                    scale,
+                    in_game && cfg!(target_os = "android"),
+                );
                 self.finger_remove(touch.id);
                 let held = std::mem::take(&mut self.held_at_release);
                 let tapped = self.hud
@@ -552,7 +580,13 @@ impl TouchMouseMapper {
         }
     }
 
-    fn on_finger_up(&mut self, touch: &Touch, now: Instant, scale: f64) -> TouchSynthetics {
+    fn on_finger_up(
+        &mut self,
+        touch: &Touch,
+        now: Instant,
+        scale: f64,
+        android_match: bool,
+    ) -> TouchSynthetics {
         if !self.finger_tracked(touch.id) {
             return none();
         }
@@ -578,6 +612,11 @@ impl TouchMouseMapper {
                 let threshold = drag_threshold(scale);
                 let held = now.duration_since(start) >= LONG_PRESS;
                 let still = distance(touch.location, self.origin) <= threshold;
+                // Android may coalesce a quick swipe into just down/up.
+                // No drag was started, so there is no button to release.
+                if android_match && !still {
+                    return none();
+                }
                 if held && still && self.hud {
                     // The touch HUD's long press, noticed only as it lifts.
                     self.held_at_release = true;
@@ -1009,6 +1048,43 @@ mod tests {
             1.0,
         ));
         assert_eq!(upgrade, vec!["move".to_owned(), "Pressed Left".to_owned()]);
+    }
+
+    #[test]
+    fn an_android_swipe_with_no_move_sample_cannot_click_on_release() {
+        let now = Instant::now();
+        for hud in [false, true] {
+            for (end, click) in [(22.0, true), (65.0, false)] {
+                let mut mapper = TouchMouseMapper::new();
+                mapper.set_touch_hud(hud);
+                mapper.translate(&touch(1, TouchPhase::Started, 20.0, 20.0), now, true, 2.0);
+                let up = touch(1, TouchPhase::Ended, end, 20.0);
+                let events = mapper.on_finger_up(&up, now, 2.0, true);
+                assert_eq!(events.into_iter().flatten().count(), if click { 3 } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn minimap_drag_keeps_taps_and_does_not_depend_on_the_android_hud() {
+        for hud in [false, true] {
+            let mut mapper = TouchMouseMapper::new();
+            mapper.set_touch_hud(hud);
+            let now = Instant::now();
+            let mut send = |phase, x| {
+                mapper.translate(&touch(1, phase, x, 20.0), now, true, 1.0);
+                (
+                    mapper.minimap_drag(true, true),
+                    mapper.minimap_drag(true, false),
+                    mapper.minimap_drag(false, true),
+                )
+            };
+            assert_eq!(send(TouchPhase::Started, 20.0), (false, false, false));
+            assert_eq!(send(TouchPhase::Ended, 20.0), (false, false, false));
+            send(TouchPhase::Started, 20.0);
+            assert_eq!(send(TouchPhase::Moved, 65.0), (true, hud, false));
+            assert_eq!(send(TouchPhase::Ended, 65.0), (false, false, false));
+        }
     }
 
     #[test]

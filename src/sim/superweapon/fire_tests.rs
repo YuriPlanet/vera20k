@@ -353,8 +353,10 @@ fn the_launch_alert_matches_native() {
             let id = sim
                 .spawn_object_at_height(kind, OWNER, rx, ry, 0, 0, &rules)
                 .unwrap();
+            let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
             let at = crate::sim::movement::ground_pose::object_get_coords(
-                sim.substrate.entities.get(id).unwrap(),
+                entity,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(

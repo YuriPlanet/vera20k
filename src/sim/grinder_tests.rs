@@ -8,23 +8,30 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::{EntryBaseAction, EntryClickAction};
 
 fn fixture() -> (Simulation, RuleSet) {
-    let ini = crate::sim::arena_fixture::clear_ground_ini(
+    fixture_with("", "")
+}
+
+fn fixture_with(grinder_keys: &str, extra_rules: &str) -> (Simulation, RuleSet) {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
         "[General]\nRefundPercent=50%\n\
          [Countries]\n0=Russians\n1=Americans\n\
-         [InfantryTypes]\n0=CIV\n[VehicleTypes]\n0=TANK\n[BuildingTypes]\n0=GRINDER\n1=OTHER\n\
+         [InfantryTypes]\n0=CIV\n1=ENG\n[VehicleTypes]\n0=TANK\n[BuildingTypes]\n0=GRINDER\n1=OTHER\n\
          [Animations]\n0=ACTIVE\n1=GRIND\n\
          [CIV]\nImage=GI\nStrength=100\nCost=100\nSoylent=75\nSpeed=4\n\
          VoiceDie=VoiceA,VoiceB\nDieSound=DieA,DieB\n\
-         Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+         Locomotor={{4A582744-9839-11D1-B709-00A024DDAFD1}}\n\
+         [ENG]\nImage=GI\nStrength=100\nCost=100\nSoylent=75\nSpeed=4\nEngineer=yes\n\
+         Locomotor={{4A582744-9839-11D1-B709-00A024DDAFD1}}\n\
          [TANK]\nStrength=300\nCost=600\nSoylent=300\nSpeed=6\nSpeedType=Track\nPassengers=5\nSizeLimit=15\n\
-         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
-         [GRINDER]\nStrength=1000\nGrinding=yes\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [GRINDER]\nStrength=1000\nGrinding=yes\n{grinder_keys}\n\
          [OTHER]\nStrength=1000\n\
          [Eaten]\nRate=.016\n\
-         [AudioVisual]\nEnterGrinderSound=GrinderGrinding\n",
-    );
+         [AudioVisual]\nEnterGrinderSound=GrinderGrinding\n{extra_rules}",
+    ));
     let art = IniFile::from_str(&format!(
         "{}\n[GRINDER]\nFoundation=1x1\nActiveAnim=ACTIVE\nSpecialAnim=GRIND\n\
          [OTHER]\nFoundation=1x1\n[ACTIVE]\nLoopCount=-1\nRate=1\n\
@@ -39,7 +46,8 @@ fn fixture() -> (Simulation, RuleSet) {
     rules.bind_type_sound_references(
         &ini,
         &crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
-            "[SoundList]\n0=GrinderGrinding\n1=VoiceA\n2=VoiceB\n3=DieA\n4=DieB\n",
+            "[SoundList]\n0=GrinderGrinding\n1=VoiceA\n2=VoiceB\n3=DieA\n4=DieB\n\
+             5=CustomGrind\n",
         )),
     );
     let sim = crate::sim::arena_fixture::rival_arena(&rules, 60);
@@ -54,9 +62,8 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, x: u16,
 fn mission(sim: &mut Simulation, id: u64, current: MissionType, queued: MissionId) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(current),
             queued,
@@ -126,6 +133,33 @@ fn grinder_sound_retains_valid_references_across_native_rules_passes() {
 }
 
 #[test]
+fn grinding_sound_binding_keeps_unknown_names_on_the_previous_value() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    let sounds = crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=First\n1=Second\n",
+    ));
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[General]\n[BuildingTypes]\n0=GRINDER\n[GRINDER]\nGrinding.Sound=First\n",
+    ));
+    for (pass, expected) in [
+        ("[GRINDER]\nGrinding.Sound=Unknown\n", Some("First")),
+        ("[GRINDER]\nGrinding.Sound=Second\n", Some("Second")),
+        ("[GRINDER]\nGrinding.Sound=Unknown\n", Some("Second")),
+        ("[GRINDER]\nGrinding.Sound=First\n", Some("First")),
+    ] {
+        layers.push(RulesLayerKind::Scenario, IniFile::from_str(pass));
+        let processed = layers.process().unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        rules.bind_type_sound_references(processed.ini(), &sounds);
+        assert_eq!(
+            rules.object("GRINDER").unwrap().grinding_sound.as_deref(),
+            expected,
+            "{pass:?}"
+        );
+    }
+}
+
+#[test]
 fn eaten_idles_when_its_grinder_expires_without_falling_back_to_hunt() {
     let (mut sim, rules) = fixture();
     let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 18, 10);
@@ -152,21 +186,13 @@ fn eaten_idles_when_its_grinder_expires_without_falling_back_to_hunt() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(civ)
+            .mission(civ)
             .unwrap()
-            .mission
             .queued()
             .known(),
         Some(MissionType::Guard)
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(civ)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(civ));
     let owner = sim.interner.get("Russians").unwrap();
     assert_eq!(sim.houses[&owner].economy().credits(), 0);
 }
@@ -354,4 +380,613 @@ fn grinder_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
     );
     sim.apply_call_follow_ups_for_test(rules);
     found
+}
+
+/// Runs the victim's Eaten arrival on the grinder's cell, as the reverse
+/// engineering fixture does.
+fn grind(sim: &mut Simulation, rules: &RuleSet, foot: u64, grinder: u64) {
+    use crate::sim::mission::state::MissionTestFixture;
+    use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+    use crate::sim::movement::locomotor::MovementLayer;
+
+    let (rx, ry) = {
+        let entity = sim.substrate.entities.get(foot).unwrap();
+        (entity.position.rx(), entity.position.ry())
+    };
+    sim.substrate.occupancy.add(
+        rx,
+        ry,
+        grinder,
+        MovementLayer::Ground,
+        None,
+        crate::sim::occupancy::CellListInsertion::AppendBuilding,
+    );
+    let (_entity, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(foot)
+        .expect("the foot unit");
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
+        current: MissionId::from_known(MissionType::Eaten),
+        queued: MissionId::NONE,
+        suspended: MissionId::NONE,
+        movement_bypass_latch: 0,
+        handler_state: 0,
+        mission_start_frame: 0,
+        ai_counter: 0,
+        dispatch_timer: MissionDispatchTimer::at_frame(0),
+    });
+    hot.attack_target_mut()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(grinder)));
+    assert!(sim.foot_per_cell_eaten(
+        foot,
+        rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+}
+
+fn voc_sounds(sim: &mut Simulation, rules: &RuleSet) -> Vec<String> {
+    sim.take_sound_events_for_test()
+        .into_iter()
+        .filter_map(|event| match event {
+            crate::sim::world::SimSoundEvent::VocAt { sound_id, .. } => {
+                Some(sound_id.name_in(rules).to_owned())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn grinder_admission_honors_owner_allies_and_type_lists() {
+    let (mut sim, rules) = fixture_with(
+        "Grinding.AllowOwner=no\nGrinding.AllowAllies=yes\n\
+         Grinding.AllowTypes=CIV\nGrinding.DisallowTypes=TANK\n",
+        "",
+    );
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+    let own = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
+    let ally = spawn(&mut sim, &rules, "CIV", "Americans", 12, 10);
+    let allied_tank = spawn(&mut sim, &rules, "TANK", "Americans", 13, 10);
+    sim.house_alliances_mut_for_test()
+        .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
+
+    assert!(
+        !crate::sim::building_entry::can_grind_techno(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            grinder,
+            own,
+            &rules,
+        ),
+        "AllowOwner=no refuses the building's own infantry"
+    );
+    assert!(
+        crate::sim::building_entry::can_grind_techno(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            grinder,
+            ally,
+            &rules,
+        ),
+        "an allied infantry in AllowTypes is admitted"
+    );
+    assert!(
+        !crate::sim::building_entry::can_grind_techno(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            grinder,
+            allied_tank,
+            &rules,
+        ),
+        "DisallowTypes and AllowTypes both keep a listed tank out"
+    );
+    assert!(
+        !grinder_seek(&mut sim, &rules, own),
+        "an automatic grinder seek must skip a grinder that refuses it"
+    );
+}
+
+#[test]
+fn grinder_entry_click_uses_the_same_owner_and_alliance_admission() {
+    for (keys, owner, expected) in [
+        (
+            "Grinding.AllowAllies=yes\n",
+            "Russians",
+            EntryClickAction::Grind,
+        ),
+        ("", "Russians", EntryClickAction::NoEnter),
+        (
+            "Grinding.AllowOwner=no\n",
+            "Americans",
+            EntryClickAction::NoEnter,
+        ),
+    ] {
+        let (mut sim, rules) = fixture_with(keys, "");
+        let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+        let grinder = spawn(&mut sim, &rules, "GRINDER", owner, 14, 10);
+        sim.house_alliances_mut_for_test()
+            .insert("AMERICANS".into(), ["RUSSIANS".into()].into());
+        sim.house_alliances_mut_for_test()
+            .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
+        let control = sim.control_projection();
+        assert_eq!(
+            sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules,),
+            Some(expected),
+            "{keys:?} selects the grinder cursor for the {owner} building"
+        );
+    }
+}
+
+#[test]
+fn grinder_entry_click_refuses_enemy_and_warped_targets() {
+    let (mut sim, rules) = fixture_with("Grinding.AllowAllies=yes\n", "");
+    let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    let enemy_grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+    let control = sim.control_projection();
+    assert_eq!(
+        sim.entry_click_action_with(
+            &control,
+            actor,
+            enemy_grinder,
+            EntryBaseAction::Select,
+            &rules,
+        ),
+        Some(EntryClickAction::NoEnter),
+        "0x51F0AF must not let an enemy grinder consume the foot"
+    );
+
+    let (mut sim, rules) = fixture_with("Grinding.AllowAllies=yes\n", "");
+    let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    let (_entity, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(grinder)
+        .expect("the grinder");
+    hot.status_mut().set_warped_out_for_test(true);
+    let control = sim.control_projection();
+    assert_eq!(
+        sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+        Some(EntryClickAction::NoEnter),
+        "a building being warped out must not answer Grind"
+    );
+}
+
+#[test]
+fn grinder_entry_click_accepts_allies_for_non_select_and_one_by_one() {
+    let (mut sim, rules) = fixture_with("Grinding.AllowAllies=yes\n", "");
+    let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    let control = sim.control_projection();
+    assert_eq!(
+        sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Other, &rules),
+        Some(EntryClickAction::Grind),
+        "AllowAllies runs the repair row for a non-Select base action"
+    );
+
+    let (mut sim, rules) = fixture_with("Grinding.AllowAllies=yes\nUndeploysInto=OTHER\n", "");
+    let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    let control = sim.control_projection();
+    assert_eq!(
+        sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+        Some(EntryClickAction::Grind),
+        "Phobos' grinder hook has no stock 1x1-with-undeploy exclusion"
+    );
+}
+
+#[test]
+fn grinding_type_lists_trim_and_keep_only_resolved_types() {
+    let (_, rules) = fixture_with(
+        "Grinding.AllowTypes= Unknown, none, CIV , TANK \nGrinding.DisallowTypes=none\n",
+        "",
+    );
+    assert_eq!(
+        rules.object("GRINDER").unwrap().grinding_allow_types,
+        vec!["CIV".to_owned(), "TANK".to_owned()],
+        "unknown and none entries are dropped; spaces are trimmed; stored IDs are canonical"
+    );
+    assert!(
+        rules
+            .object("GRINDER")
+            .unwrap()
+            .grinding_disallow_types
+            .is_empty()
+    );
+
+    let (mut sim, rules) = fixture_with("Grinding.AllowTypes=Unknown, none\n", "");
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    let civ = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    assert!(
+        crate::sim::building_entry::can_grind_techno(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            grinder,
+            civ,
+            &rules,
+        ),
+        "an allow list with no resolvable type is empty, which allows every victim"
+    );
+}
+
+#[test]
+fn grinder_can_load_uses_the_same_admission_as_the_click_row() {
+    let (mut sim, rules) = fixture_with("Grinding.AllowOwner=no\n", "");
+    let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    assert_ne!(
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            grinder,
+            actor,
+            &rules,
+        ),
+        crate::sim::radio::RadioResponse::Roger,
+        "CAN_LOAD must answer Negatory when CanGrindTechno refuses the foot"
+    );
+}
+
+#[test]
+fn grinder_phobos_switch_off_restores_stock_owner_gate_and_extras() {
+    let (mut sim, rules) = fixture_with(
+        "Grinding.AllowOwner=no\nGrinding.DisallowTypes=CIV\nGrinding.PlayDieSound=no\n\
+         Grinding.Sound=CustomGrind\n",
+        "",
+    );
+    let mut rules = rules;
+    rules.set_phobos_for_test(false);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    let civ = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    assert!(
+        crate::sim::building_entry::can_grind_techno(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            grinder,
+            civ,
+            &rules,
+        ),
+        "with Phobos off the stock owner rule allows its owner and ignores the keys"
+    );
+    grind(&mut sim, &rules, civ, grinder);
+    let sounds = voc_sounds(&mut sim, &rules);
+    assert!(sounds.iter().any(|sound| sound == "GrinderGrinding"));
+    assert!(
+        sounds
+            .iter()
+            .any(|sound| sound == "DieA" || sound == "DieB"),
+        "PlayDieSound=no is a Phobos key and must be ignored with the switch off: {sounds:?}"
+    );
+    assert!(
+        !sounds.iter().any(|sound| sound == "CustomGrind"),
+        "Phobos.grinding extras stay off with the master switch off"
+    );
+}
+
+#[test]
+fn grinder_infantry_click_wins_over_passenger_capacity() {
+    let (mut sim, rules) = fixture_with("InfantryAbsorb=yes\nPassengers=3\nSizeLimit=15\n", "");
+    let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    let control = sim.control_projection();
+    assert_eq!(
+        sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+        Some(EntryClickAction::Grind),
+        "infantry must answer Grind before the passenger row (Phobos 0x51F0AF)"
+    );
+}
+
+#[test]
+fn eaten_denied_grinder_destination_is_not_restored_from_tarcom() {
+    let (mut sim, rules) = fixture_with(
+        "InfantryAbsorb=yes\nSizeLimit=15\nGrinding.AllowOwner=no\n",
+        "",
+    );
+    let engineer = spawn(&mut sim, &rules, "ENG", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    {
+        let entity = sim.substrate.entities.get_mut(engineer).unwrap();
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(grinder)));
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(engineer)
+            .expect("the engineer")
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(grinder)));
+    }
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let _ =
+        crate::sim::mission::eaten::mission_eaten(&mut sim, &rules, None, engineer, &mut effects);
+    assert!(
+        sim.substrate
+            .entities
+            .get(engineer)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_none(),
+        "LoseDestination (0x4D4D43) skips the C4/Engineer TarCom restore"
+    );
+}
+
+#[test]
+fn grinder_ares_hijacker_refund_counts_toward_the_weapon_threshold() {
+    let (mut sim, rules) = fixture_with(
+        "Grinding.Weapon=SelfW\nGrinding.Weapon.RequiredCredits=350\n",
+        "[WeaponTypes]\n2=SelfW\nSelfW=ROF=0\nDamage=1\nWarhead=SelfWH\nRange=10\nProjectile=InvisibleLow\n\
+         [WarheadTypes]\nSelfWH=CellSpread=1\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%\n\
+         AllowDamageOnSelf=yes\n",
+    );
+    let mut rules = rules;
+    rules.set_ares_form_for_test(true);
+    let victim = spawn(&mut sim, &rules, "TANK", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    sim.substrate
+        .entities
+        .get_mut(victim)
+        .unwrap()
+        .seldom
+        .capture_infantry_type_index
+        .record(0);
+    sim.substrate
+        .entities
+        .get_mut(grinder)
+        .unwrap()
+        .building
+        .grinding_weapon
+        .set_last_fired_frame_for_test(-1);
+    sim.session.set_binary_frame_for_test(100);
+
+    grind(&mut sim, &rules, victim, grinder);
+    let grinder = sim
+        .substrate
+        .entities
+        .get(grinder)
+        .unwrap()
+        .building
+        .grinding_weapon
+        .state_for_test();
+    assert_eq!(
+        grinder.1, 0,
+        "the weapon must consume the direct refund plus the Ares hijacker refund"
+    );
+    assert_eq!(
+        grinder.0, 100,
+        "300 Soylent + 75 hijacker clears RequiredCredits=350"
+    );
+}
+
+#[test]
+fn grinder_entry_click_keeps_the_stock_same_owner_rule_without_the_extension() {
+    let (mut sim, rules) = fixture_with("", "");
+    let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    let control = sim.control_projection();
+    assert_eq!(
+        sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+        Some(EntryClickAction::Grind)
+    );
+}
+
+#[test]
+fn grinder_unit_click_uses_owner_and_allies_admission() {
+    // Passenger capacity makes the passenger row answer Enter; the grinder
+    // admission still has to win for a unit (Phobos 0x740134).
+    let absorb = "UnitAbsorb=yes\nPassengers=3\nSizeLimit=15\n";
+    for (keys, owner, expected) in [
+        (
+            format!("Grinding.AllowAllies=yes\n{absorb}"),
+            "Russians",
+            EntryClickAction::Grind,
+        ),
+        (absorb.to_string(), "Russians", EntryClickAction::NoEnter),
+        (
+            format!("Grinding.AllowOwner=no\n{absorb}"),
+            "Americans",
+            EntryClickAction::NoEnter,
+        ),
+    ] {
+        let (mut sim, mut rules) = fixture_with(&keys, "");
+        rules.set_phobos_for_test(true);
+        let actor = spawn(&mut sim, &rules, "TANK", "Americans", 10, 10);
+        let grinder = spawn(&mut sim, &rules, "GRINDER", owner, 14, 10);
+        sim.house_alliances_mut_for_test()
+            .insert("AMERICANS".into(), ["RUSSIANS".into()].into());
+        sim.house_alliances_mut_for_test()
+            .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
+        let control = sim.control_projection();
+        assert_eq!(
+            sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+            Some(expected),
+            "{keys:?} selects the grinder cursor for the {owner} building"
+        );
+    }
+}
+
+#[test]
+fn grinder_unit_click_keeps_the_stock_grind_cursor_without_the_extension() {
+    let absorb = "UnitAbsorb=yes\nPassengers=3\nSizeLimit=15\n";
+    let (mut sim, mut rules) = fixture_with(absorb, "");
+    rules.set_phobos_for_test(false);
+    let actor = spawn(&mut sim, &rules, "TANK", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+    sim.house_alliances_mut_for_test()
+        .insert("AMERICANS".into(), ["RUSSIANS".into()].into());
+    sim.house_alliances_mut_for_test()
+        .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
+    let control = sim.control_projection();
+    assert_eq!(
+        sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+        Some(EntryClickAction::Grind),
+        "stock 0x740134 selects Grind before the passenger row"
+    );
+}
+
+#[test]
+fn grinding_play_die_sound_false_skips_both_death_sounds() {
+    let (mut sim, rules) = fixture_with("Grinding.PlayDieSound=no\n", "");
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+    let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
+    sim.take_sound_events_for_test();
+    grind(&mut sim, &rules, civ, grinder);
+    let sounds = voc_sounds(&mut sim, &rules);
+    assert!(
+        !sounds
+            .iter()
+            .any(|sound| sound == "VoiceA" || sound == "VoiceB"),
+        "PlayDieSound=no skips VoiceDie: {sounds:?}"
+    );
+    assert!(
+        !sounds
+            .iter()
+            .any(|sound| sound == "DieA" || sound == "DieB"),
+        "PlayDieSound=no skips DieSound: {sounds:?}"
+    );
+    assert_eq!(
+        sounds
+            .iter()
+            .filter(|sound| *sound == "GrinderGrinding")
+            .count(),
+        1,
+        "the stock EnterGrinderSound still plays: {sounds:?}"
+    );
+}
+
+#[test]
+fn grinding_sound_replaces_the_stock_enter_grinder_sound() {
+    let (mut sim, rules) = fixture_with("Grinding.Sound=CustomGrind\n", "");
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+    let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
+    sim.take_sound_events_for_test();
+    grind(&mut sim, &rules, civ, grinder);
+    let sounds = voc_sounds(&mut sim, &rules);
+    assert_eq!(
+        sounds
+            .iter()
+            .filter(|sound| *sound == "CustomGrind")
+            .count(),
+        1,
+        "Grinding.Sound plays at the victim's coordinates: {sounds:?}"
+    );
+    assert_eq!(
+        sounds
+            .iter()
+            .filter(|sound| *sound == "GrinderGrinding")
+            .count(),
+        0,
+        "the custom sound suppresses the stock EnterGrinderSound: {sounds:?}"
+    );
+}
+
+#[test]
+fn engineer_grinder_action_keeps_the_stock_answer_with_phobos_off() {
+    use crate::sim::world::EngineerBuildingAction;
+
+    let (mut sim, mut rules) = fixture_with("Grinding.AllowOwner=no\n", "");
+    let engineer = spawn(&mut sim, &rules, "ENG", "Americans", 10, 10);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    rules.set_phobos_for_test(false);
+    assert_eq!(
+        sim.engineer_building_action(engineer, grinder, &rules),
+        Some(EngineerBuildingAction::EnterGrinder),
+        "the stock engineer action ignores Phobos' owner gate"
+    );
+    rules.set_phobos_for_test(true);
+    assert_eq!(
+        sim.engineer_building_action(engineer, grinder, &rules),
+        Some(EngineerBuildingAction::NoEnter),
+        "Phobos 0x51E63A refuses an owner gate that says no"
+    );
+}
+
+#[test]
+fn grinding_weapon_fires_after_the_required_refund() {
+    let (mut sim, rules) = fixture_with(
+        "Grinding.Weapon=SelfW\nGrinding.Weapon.RequiredCredits=10\n",
+        "[Weapons]\n0=SelfW\n[SelfW]\nDamage=5\nWarhead=SelfWH\nROF=0\n\
+         [Warheads]\n0=SelfWH\n[SelfWH]\nAllowDamageOnSelf=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+    let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
+    let health = sim
+        .substrate
+        .entities
+        .health(grinder)
+        .expect("the grinder")
+        .current();
+    sim.session.set_binary_frame_for_test(100);
+    grind(&mut sim, &rules, civ, grinder);
+    let state = sim
+        .substrate
+        .entities
+        .get(grinder)
+        .unwrap()
+        .building
+        .grinding_weapon
+        .state_for_test();
+    assert_eq!(state.0, 100, "the weapon fired at frame 100");
+    assert_eq!(state.1, 0, "firing consumed the refund");
+    assert!(
+        sim.substrate
+            .entities
+            .health(grinder)
+            .is_some_and(|after| after.current() < health),
+        "the weapon detonated on the grinder itself"
+    );
+}
+
+#[test]
+fn grinding_weapon_respects_required_credits_and_rof() {
+    let (mut sim, rules) = fixture_with(
+        "Grinding.Weapon=SelfW\nGrinding.Weapon.RequiredCredits=40\n",
+        "[Weapons]\n0=SelfW\n[SelfW]\nDamage=5\nWarhead=SelfWH\nROF=10\n\
+         [Warheads]\n0=SelfWH\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+    let victims = [
+        spawn(&mut sim, &rules, "CIV", "Russians", 10, 10),
+        spawn(&mut sim, &rules, "CIV", "Russians", 11, 10),
+        spawn(&mut sim, &rules, "CIV", "Russians", 12, 10),
+    ];
+    let state = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(grinder)
+            .unwrap()
+            .building
+            .grinding_weapon
+            .state_for_test()
+    };
+
+    sim.session.set_binary_frame_for_test(100);
+    grind(&mut sim, &rules, victims[0], grinder);
+    assert_eq!(state(&sim), (100, 0), "40 credits fire the weapon at 100");
+
+    sim.session.set_binary_frame_for_test(105);
+    grind(&mut sim, &rules, victims[1], grinder);
+    assert_eq!(
+        state(&sim),
+        (100, 75),
+        "the accumulated credits wait for the ROF gate"
+    );
+
+    sim.session.set_binary_frame_for_test(110);
+    grind(&mut sim, &rules, victims[2], grinder);
+    assert_eq!(
+        state(&sim),
+        (110, 0),
+        "at LastFiredFrame + ROF the weapon fires again"
+    );
 }

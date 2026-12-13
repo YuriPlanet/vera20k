@@ -349,9 +349,7 @@ pub(crate) fn module_target_before(
     if !triggers.module_listens(EVENT_TARGET_CHANGED) {
         return None;
     }
-    entities
-        .get(subject)
-        .and_then(|entity| entity.attack_target.target())
+    entities.attack_target_of(subject)
 }
 
 impl ModuleEvent {
@@ -369,7 +367,7 @@ impl ModuleEvent {
         if !trigger_runtime.module_listens(EVENT_TARGET_CHANGED) {
             return None;
         }
-        let now = entities.get(subject)?.attack_target.target();
+        let now = entities.attack_target(subject)?.target();
         if now == before {
             return None;
         }

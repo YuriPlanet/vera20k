@@ -261,17 +261,25 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
         cloak["depth"] = input["progress"].clone();
         cloak["recloak_delay"] = json!({"start_frame": signed(&input["recloak"][0]), "duration": signed(&input["recloak"][1])});
         actor.install_cloak(Some(Box::new(serde_json::from_value(cloak).unwrap())));
-        actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
-            signed(&input["rearm"][0]),
-            signed(&input["rearm"][1]),
-        ));
-        actor.attack_target.set_for_test(
-            input["target"]
-                .as_bool()
-                .unwrap()
-                .then_some(TargetKind::Entity(target)),
-        );
         let retained = actor.cloak().cloned();
+        sim.substrate
+            .entities
+            .rearm_timer_mut_for_test(source)
+            .unwrap()
+            .set_for_test(CdTimer::from_raw(
+                signed(&input["rearm"][0]),
+                signed(&input["rearm"][1]),
+            ));
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(source)
+            .unwrap()
+            .set_for_test(
+                input["target"]
+                    .as_bool()
+                    .unwrap()
+                    .then_some(TargetKind::Entity(target)),
+            );
         sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
         sim.main_rng =

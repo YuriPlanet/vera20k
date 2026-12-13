@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-12",
+  "generated": "2026-12-13",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -519,8 +519,8 @@
     },
     "de/phobos-ai-dehardcode.md": {
       "source": "en/phobos-ai-dehardcode.md",
-      "sourceHash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
-      "translationHash": "1185ab27095cf96913ada06846839f80487170e9e88bcf4e59a3fc85f861c5be"
+      "sourceHash": "4bdd8d9540008b6a074e9e849e0d956d2d83ff9a2b3640dd2c422b9a159aab1e",
+      "translationHash": "52ec80239e491230264d9fd2ee71a5b0a1fbf89a669869e590fa7e3162dc827b"
     },
     "de/phobos-airstrike-flare.md": {
       "source": "en/phobos-airstrike-flare.md",
@@ -544,8 +544,8 @@
     },
     "de/phobos-art-image-swap.md": {
       "source": "en/phobos-art-image-swap.md",
-      "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
-      "translationHash": "c50074ca1a911a4ec52cbfbe1081b76f5bcfaabd98ccbce5808197b5a6dc349c"
+      "sourceHash": "7fe1093fe9e536b422b281c544bab75733404deefbb728f3326b049153bb43c6",
+      "translationHash": "809801827a243e1a123371690d604bddf766ed6c5414f2d07b704279dfd8ac27"
     },
     "de/phobos-attach-effect.md": {
       "source": "en/phobos-attach-effect.md",
@@ -639,13 +639,13 @@
     },
     "de/phobos-beacon-placement.md": {
       "source": "en/phobos-beacon-placement.md",
-      "sourceHash": "57e2b1ee708840466553e8ea914d9e10260e3f887c2727ffa5ac4d0204fdf48c",
-      "translationHash": "b5489272586480d442c02adf8b3000e5bc234d67aeaf38229885b97f538d25cd"
+      "sourceHash": "47cad75d19107dae00c31efbbbdb7dc40449cc6280b2192ec52d643c906f6aa5",
+      "translationHash": "13c7b306497e0d3cf4b3efaad515767148356c32435fd64d42cb8d91b8df331c"
     },
     "zh-CN/phobos-beacon-placement.md": {
       "source": "en/phobos-beacon-placement.md",
-      "sourceHash": "57e2b1ee708840466553e8ea914d9e10260e3f887c2727ffa5ac4d0204fdf48c",
-      "translationHash": "50c598b6bc78b4f0f5d297eea093e81eb4019965df900181865a1784518bc9e1"
+      "sourceHash": "47cad75d19107dae00c31efbbbdb7dc40449cc6280b2192ec52d643c906f6aa5",
+      "translationHash": "e58cf91ab6ed27f44fbd53c45114148409355988345aa66fe2a54945e4fdb5fa"
     },
     "de/phobos-global-defaults.md": {
       "source": "en/phobos-global-defaults.md",
@@ -686,6 +686,11 @@
       "source": "en/phobos-ore-spawners.md",
       "sourceHash": "bf4b4de43559a69c1b4110105107b1e68637b4463c2b4c17230aa639b630c558",
       "translationHash": "0f40e89dd23b90cdb81547f0629fa8071d97f3f4721156c32910d8360a03a554"
+    },
+    "de/phobos-paradrop-delays.md": {
+      "source": "en/phobos-paradrop-delays.md",
+      "sourceHash": "41c524155e0233aca73fba254299f6f50146dd00fd71c69abca4c98d7ead3d48",
+      "translationHash": "e89d90653a315bfcaffed2ff5e3f298dc3282673389d9bce3756f88c55d98737"
     },
     "de/phobos-paradrop-missions.md": {
       "source": "en/phobos-paradrop-missions.md",
@@ -1529,8 +1534,8 @@
     },
     "zh-CN/phobos-ai-dehardcode.md": {
       "source": "en/phobos-ai-dehardcode.md",
-      "sourceHash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
-      "translationHash": "9bbfee276a3d8dce3b0aaf42d93caccf6a8816fbf3bf6ff287a678d4a79d0e7b"
+      "sourceHash": "4bdd8d9540008b6a074e9e849e0d956d2d83ff9a2b3640dd2c422b9a159aab1e",
+      "translationHash": "654052cc1b6a820d6d66d2b1056982c10023db4d886b837d53a269c538027a13"
     },
     "zh-CN/phobos-airstrike-flare.md": {
       "source": "en/phobos-airstrike-flare.md",
@@ -1554,8 +1559,8 @@
     },
     "zh-CN/phobos-art-image-swap.md": {
       "source": "en/phobos-art-image-swap.md",
-      "sourceHash": "cb8fe02a0375d7e9306c540f3a06a811bccc01d37ad48b29cdbd35f00b42ced7",
-      "translationHash": "d2c046cd6d0db22995965b1b6dc630f044761ed86684bf3ccb1454fdc26fb664"
+      "sourceHash": "7fe1093fe9e536b422b281c544bab75733404deefbb728f3326b049153bb43c6",
+      "translationHash": "f9044761acf3e3a4071fb13900947781dedfb57f6ce679aae7eca25ba6948314"
     },
     "zh-CN/phobos-attach-effect.md": {
       "source": "en/phobos-attach-effect.md",
@@ -1686,6 +1691,11 @@
       "source": "en/phobos-ore-spawners.md",
       "sourceHash": "bf4b4de43559a69c1b4110105107b1e68637b4463c2b4c17230aa639b630c558",
       "translationHash": "7a79a304c450b57bb8c36ed0dd18c53fcb3b74ac0a31a7408083b889f0f9b6b8"
+    },
+    "zh-CN/phobos-paradrop-delays.md": {
+      "source": "en/phobos-paradrop-delays.md",
+      "sourceHash": "41c524155e0233aca73fba254299f6f50146dd00fd71c69abca4c98d7ead3d48",
+      "translationHash": "30b175350cad670f862d86a08374ca34b4dc5501c0f73a05c89182473066d6cb"
     },
     "zh-CN/phobos-paradrop-missions.md": {
       "source": "en/phobos-paradrop-missions.md",
@@ -2086,6 +2096,36 @@
       "source": "en/phobos-no-turret-track-target.md",
       "sourceHash": "4c29625516847ebe65121f89577a3952178cc48fd876bde3c35b7368be4c8b0c",
       "translationHash": "021932bb8a10b1cca0e62356e24e84c3c13e47e0ef6fd2f46b3bb656ce1a8a82"
+    },
+    "de/phobos-pose-dir-split.md": {
+      "source": "en/phobos-pose-dir-split.md",
+      "sourceHash": "63AB5A14F0B6D7FE1860B17634BFF25610441A60BBCE871F508C2CC7D767D920",
+      "translationHash": "58C73514A9824C07C1495D478358401CC562F277503C1584DA1BA967467AC3ED"
+    },
+    "zh-CN/phobos-pose-dir-split.md": {
+      "source": "en/phobos-pose-dir-split.md",
+      "sourceHash": "63AB5A14F0B6D7FE1860B17634BFF25610441A60BBCE871F508C2CC7D767D920",
+      "translationHash": "90901069E0402E30AE2E7988B14295B93D37635EDA9C0714AC2C985BC7590385"
+    },
+    "de/phobos-zshape-point-move-buildup.md": {
+      "source": "en/phobos-zshape-point-move-buildup.md",
+      "sourceHash": "262c9189eba0b1a5351fa730f0d0d3893c166c93b82f101b70009dc6b34b96f9",
+      "translationHash": "00ff640b172926243eaf1e668f1393c0918191f983c288b861306721f051c106"
+    },
+    "zh-CN/phobos-zshape-point-move-buildup.md": {
+      "source": "en/phobos-zshape-point-move-buildup.md",
+      "sourceHash": "262c9189eba0b1a5351fa730f0d0d3893c166c93b82f101b70009dc6b34b96f9",
+      "translationHash": "eab11dfb8d27073a79be0925c86c96cbe291755bf210afbd00c46fa2a0354ca2"
+    },
+    "de/phobos-sell-buildup-length.md": {
+      "source": "en/phobos-sell-buildup-length.md",
+      "sourceHash": "68e8e71afdafb22fe5418e317470dec9e9ff48664bf61daa36591c10bf70f17e",
+      "translationHash": "2422cb5d2ddaa95ae5f23cdd1fe9e515d62d8f2506b40e37d75894dd42791eb5"
+    },
+    "zh-CN/phobos-sell-buildup-length.md": {
+      "source": "en/phobos-sell-buildup-length.md",
+      "sourceHash": "68e8e71afdafb22fe5418e317470dec9e9ff48664bf61daa36591c10bf70f17e",
+      "translationHash": "8a2a9a6ac973f95717c7719eb56042ecf118e3509edad3c8eb60a5f71519c10e"
     }
   }
 }

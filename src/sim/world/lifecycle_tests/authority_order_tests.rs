@@ -21,7 +21,7 @@ fn lifecycle_authority_reveal_mark_failure_keeps_adjusted_coords_alive_limbo() {
         sim.try_reveal_entity(1, request(10, 20, PlacementEvidence::MarkFailed)),
         RevealOutcome::Failed(RevealFailure::MarkFailed)
     );
-    let entity = sim.substrate.entities.get(1).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert_eq!(
         (
             entity.position.rx(),
@@ -30,9 +30,9 @@ fn lifecycle_authority_reveal_mark_failure_keeps_adjusted_coords_alive_limbo() {
         ),
         (10, 20, 2)
     );
-    assert!(entity.lifecycle.object_alive());
-    assert!(entity.lifecycle.in_limbo());
-    assert!(!entity.lifecycle.cell_marked());
+    assert!(status.is_object_alive());
+    assert!(status.in_limbo());
+    assert!(!status.cell_marked());
     assert!(!entity.seldom.in_logic_vector.is_member());
     assert_eq!(
         *sim.lifecycle_test_events,
@@ -54,12 +54,12 @@ fn lifecycle_authority_reveal_early_reject_commits_nothing() {
         sim.try_reveal_entity(1, request(10, 20, PlacementEvidence::RejectedEarly)),
         RevealOutcome::Failed(RevealFailure::RejectedEarly)
     );
-    let entity = sim.substrate.entities.get(1).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert_eq!(
         (entity.position.rx(), entity.position.ry()),
         (before.rx(), before.ry())
     );
-    assert!(entity.lifecycle.in_limbo());
+    assert!(status.in_limbo());
     assert!(sim.lifecycle_test_events.is_empty());
 }
 
@@ -70,22 +70,22 @@ fn lifecycle_authority_reveal_rejects_an_already_marked_limbo_object() {
     let before = sim.substrate.entities.get(1).unwrap().position;
     sim.substrate
         .entities
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_cell_marked_for_test(true);
 
     assert_eq!(
         sim.try_reveal_entity(1, request(10, 20, PlacementEvidence::MarkSucceeded)),
         RevealOutcome::Failed(RevealFailure::RejectedEarly)
     );
-    let entity = sim.substrate.entities.get(1).unwrap();
+    let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert_eq!(
         (entity.position.rx(), entity.position.ry()),
         (before.rx(), before.ry())
     );
-    assert!(entity.lifecycle.in_limbo());
-    assert!(entity.lifecycle.cell_marked());
+    assert!(status.in_limbo());
+    assert!(status.cell_marked());
     assert!(sim.lifecycle_test_events.is_empty());
 }
 

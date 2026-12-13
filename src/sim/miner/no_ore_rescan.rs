@@ -1,7 +1,9 @@
 //! VERA improvement (docs/en/vera-ai.md, "Harvesters from its war factory"):
-//! a VERA AI house whose no-ore latch (`House+0x242`, RA2 `+0x189`,
-//! [`HouseState::harvester_no_ore`]) is set looks for ore again every
-//! [`RESCAN_FRAMES`] frames and clears the latch once ore lies in reach.
+//! a computer house that takes the no-ore fixes ([`takes_no_ore_fixes`]: VERA
+//! AI, and under Fix Original Gameplay Bugs, Original AI too) whose no-ore
+//! latch (`House+0x242`, RA2 `+0x189`, [`HouseState::harvester_no_ore`]) is
+//! set looks for ore again every [`RESCAN_FRAMES`] frames and clears the
+//! latch once ore lies in reach.
 //!
 //! The original game has no clearing writer: once one harvester misses, the
 //! house chooses no harvester again (`AI_Choose_Unit`'s harvester branch) and
@@ -39,6 +41,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
@@ -51,7 +54,9 @@ use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::Simulation;
 
-use super::ore_scan::{HarvesterKey, cell_is_tiberium_land, harvester_value, scan_cells};
+use super::ore_scan::{
+    HarvesterKey, cell_is_structural_bridge, cell_is_tiberium_land, harvester_value, scan_cells,
+};
 
 /// Frames between two rescans of one house: ore that comes in reach is
 /// found within 450 frames, a short wait next to a match, while a house whose
@@ -62,22 +67,38 @@ use super::ore_scan::{HarvesterKey, cell_is_tiberium_land, harvester_value, scan
 /// reach.
 pub(crate) const RESCAN_FRAMES: u32 = 450;
 
-/// Whether `house` plays VERA AI as a computer: the houses VERA's no-ore
-/// improvements apply to. Original AI, human, campaign and map houses keep
-/// the original game's latch.
-pub(crate) fn vera_ai_computer(house: &HouseState) -> bool {
-    !house.is_human() && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+/// Whether `house` is a computer that takes VERA's no-ore fixes: one on VERA
+/// AI, or on Original AI where Fix Original Gameplay Bugs is on
+/// ([`RuleSet::fixes_original_ai_no_ore_latch`], docs/en/original-bug-fixes.md).
+/// Human houses keep the original game's latch, and so, without the switch,
+/// do Original AI, campaign and map-defined houses; with it, those take the
+/// fixes too.
+pub(crate) fn takes_no_ore_fixes(house: &HouseState, rules: &RuleSet, policy: RulePolicy) -> bool {
+    if house.ai_profile() == crate::rules::vera_ai::AiProfile::Original {
+        // Campaign maps can give a house to the player through PlayerControl.
+        rules.fixes_original_ai_no_ore_latch() && !house.is_controlled_by_human(policy)
+    } else {
+        // Preserve the existing VERA AI eligibility with either switch setting.
+        !house.is_human()
+    }
 }
 
 /// Whether the house at position `index` of the house array rescans in
-/// `frame`: a living VERA AI computer whose latch is set, once every
-/// [`RESCAN_FRAMES`] frames. The array position staggers the houses, so two
-/// houses never rescan in the same frame while there are fewer than
-/// [`RESCAN_FRAMES`] of them.
-pub(crate) fn rescan_due(house: &HouseState, index: usize, frame: u32) -> bool {
+/// `frame`: a living computer that takes the no-ore fixes
+/// ([`takes_no_ore_fixes`]) whose latch is set, once every [`RESCAN_FRAMES`]
+/// frames. The array position staggers the houses, so two houses never
+/// rescan in the same frame while there are fewer than [`RESCAN_FRAMES`] of
+/// them.
+pub(crate) fn rescan_due(
+    house: &HouseState,
+    index: usize,
+    frame: u32,
+    rules: &RuleSet,
+    policy: RulePolicy,
+) -> bool {
     house.harvester_no_ore()
         && !house.is_defeated()
-        && vera_ai_computer(house)
+        && takes_no_ore_fixes(house, rules, policy)
         && frame.wrapping_add(index as u32) % RESCAN_FRAMES == 0
 }
 
@@ -122,23 +143,24 @@ impl OreReach<'_> {
             self.rules
                 .country_owner_mask(self.interner.resolve(house.house_type_id())),
         );
-        let live = |entity: &crate::sim::game_entity::GameEntity| {
-            !entity.lifecycle.in_limbo() && !entity.death.is_dying() && entity.health.current() > 0
+        let live = |core: crate::sim::entity_store::HotCore| {
+            let status = core.status();
+            !status.in_limbo() && !status.is_dying() && core.is_alive()
         };
         let refineries = house_harvester.into_iter().flat_map(|harvester| {
             house
                 .base_projection()
                 .buildings()
                 .iter()
-                .filter_map(|&id| self.entities.get(id))
-                .filter(|&building| {
-                    live(building)
+                .filter_map(|&id| self.entities.get_with_core(id))
+                .filter(|&(building, core)| {
+                    live(core)
                         && self
                             .interner
                             .object_type(building.type_ref(), self.rules)
                             .is_some_and(|kind| kind.refinery)
                 })
-                .map(move |building| {
+                .map(move |(building, _)| {
                     // The cell of `BuildingClass::GetCoords @ 0x00447AC0`, the
                     // foundation centre the dock scanner's zone gate reaches for.
                     let [x, y] = crate::sim::movement::ground_pose::object_center_xy(building);
@@ -152,8 +174,11 @@ impl OreReach<'_> {
                     }
                 })
         });
-        let harvesters = self.entities.values().filter_map(|unit| {
-            if unit.owner() != owner || unit.category() != EntityCategory::Unit || !live(unit) {
+        let harvesters = self.entities.iter_with_core().filter_map(|(_, unit, core)| {
+            if unit.owner() != owner
+                || unit.category() != EntityCategory::Unit
+                || !live(core)
+            {
                 return None;
             }
             let kind = self
@@ -162,7 +187,7 @@ impl OreReach<'_> {
                 .filter(|kind| kind.harvester)?;
             Some(Centre {
                 cell: (unit.position.rx(), unit.position.ry()),
-                on_bridge: unit.on_bridge(),
+                on_bridge: core.status().on_bridge(),
                 harvester: kind,
             })
         });
@@ -208,7 +233,13 @@ impl OreReach<'_> {
         for y in (cy - reach).max(0)..=(cy + reach).min(height - 1) {
             for x in (cx - reach).max(0)..=(cx + reach).min(width - 1) {
                 let cell = (x as u16, y as u16);
-                if !cell_is_tiberium_land(Some(terrain), self.overlays, self.overlay_registry, cell)
+                if cell_is_structural_bridge(Some(terrain), cell)
+                    || !cell_is_tiberium_land(
+                        Some(terrain),
+                        self.overlays,
+                        self.overlay_registry,
+                        cell,
+                    )
                     || self.blocked(cell)
                     || !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
                         (x, y),
@@ -242,7 +273,7 @@ impl OreReach<'_> {
 impl Simulation {
     /// The rescan of house `owner`, at position `index` of the house array,
     /// in its update before its production choices (see the module doc).
-    pub(crate) fn rescan_vera_ai_no_ore(
+    pub(crate) fn rescan_no_ore(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
@@ -253,7 +284,7 @@ impl Simulation {
         let Some(house) = self.houses.get(&owner) else {
             return;
         };
-        if !rescan_due(house, index, frame) {
+        if !rescan_due(house, index, frame, rules, self.session.rule_policy()) {
             return;
         }
         let found = OreReach {

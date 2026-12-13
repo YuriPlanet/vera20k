@@ -70,7 +70,7 @@ fn naval_build_const_order_and_membership_roundtrip_with_hash() {
     let house = crate::sim::house_state::HouseState::new(owner, 0, Some(country), false, 0, 10);
     sim.houses.register(house);
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    let entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let pair = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         9,
         4,
         5,
@@ -84,7 +84,7 @@ fn naval_build_const_order_and_membership_roundtrip_with_hash() {
         5,
         false,
     );
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(pair);
 
     let default_hash = sim.state_hash();
 
@@ -182,7 +182,7 @@ fn gsi_04_05_base_plan_and_building_facts_roundtrip_current_snapshot() {
         },
     ]);
     sim.houses.register(house);
-    let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         1,
         12,
         14,
@@ -208,7 +208,7 @@ fn gsi_04_05_base_plan_and_building_facts_roundtrip_current_snapshot() {
         .seldom
         .type_facts
         .set_base_plan_has_undeploy_target_for_test(true);
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
 
@@ -253,7 +253,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
     for ordinal in 1..=3 {
         let stable_id = sim.substrate.allocate_stable_id();
         owner_ids.push(stable_id);
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
             stable_id,
             ordinal,
             2,
@@ -268,7 +268,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
             false,
         );
         entity.seldom.in_logic_vector.set_for_test(true);
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair((entity, hot));
         sim.substrate
             .logic
             .try_push(stable_id, crate::sim::world::ObjectKind::Entity)

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-#[path = "src/app/shell_network_setup/network_build.rs"]
-mod network_build;
 #[path = "src/ice_build.rs"]
 mod ice_build;
-#[path = "src/util/sha256.rs"]
-mod sha256;
+#[path = "src/app/shell_network_setup/network_build.rs"]
+mod network_build;
+#[path = "src/util/sha256_hex.rs"]
+mod sha256_hex;
 #[path = "src/test_group_cfgs.rs"]
 mod test_group_cfgs;
 
@@ -50,6 +50,7 @@ fn main() {
 /// library's fallback fonts (`network_build::add_features`). The same source
 /// and features therefore give the same hash on every platform.
 fn multiplayer_build_identity() {
+    use sha2::{Digest, Sha256};
     use std::path::{Path, PathBuf};
     fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(directory).expect("read build source directory") {
@@ -82,10 +83,13 @@ fn multiplayer_build_identity() {
         files.push(root.join(file));
     }
     files.sort();
-    let mut input = b"VERA20k multiplayer build v1\0".to_vec();
+    // Keep v1's byte stream, but discard each source as soon as it is hashed.
+    let mut input = Sha256::new();
+    input.update(b"VERA20k multiplayer build v1\0");
+    let mut add = |bytes: &[u8]| input.update(bytes);
     for file in files {
         network_build::add_source(
-            &mut input,
+            &mut add,
             &file
                 .strip_prefix(&root)
                 .expect("source below root")
@@ -95,16 +99,19 @@ fn multiplayer_build_identity() {
     }
     // The MIX is binary; hash its raw identity instead of normalizing CRLF
     // as the source walk does. The runtime checks these exact release bytes.
-    for (name, _, digest) in ice_build::identities(&root.join("data/Terrain")) {
-        network_build::add_source(&mut input, &format!("Terrain/{name}"), sha256::digest_hex(digest).as_bytes());
+    for (name, _, digest) in ice_build::identities(&root.join("data/Terrain"), |bytes| {
+        Sha256::digest(bytes).into()
+    }) {
+        let hex = sha256_hex::digest_hex(digest);
+        network_build::add_source(&mut add, &format!("Terrain/{name}"), hex.as_bytes());
     }
     let variables = std::env::vars().map(|(name, _)| name);
-    for feature in network_build::add_features(&mut input, variables) {
+    for feature in network_build::add_features(add, variables) {
         println!("cargo::rerun-if-env-changed={feature}");
     }
     println!(
         "cargo::rustc-env=VERA20K_NETWORK_BUILD={}",
-        sha256::sha256_hex(&input)
+        sha256_hex::digest_hex(input.finalize().into())
     );
 }
 

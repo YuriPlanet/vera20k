@@ -38,33 +38,38 @@ impl FootAirState {
 impl GameEntity {
     fn foot_air_mut(&mut self) -> &mut FootAirState {
         let stable_id = self.stable_id;
-        self.foot_air
+        self.attachments_mut()
+            .foot_air
             .get_or_insert_with(|| Box::new(FootAirState::new(stable_id)))
     }
 
     /// Native Foot+560, written by the tracker callback41C160.
     pub fn air_tracker_cell(&self) -> (i16, i16) {
-        self.foot_air
-            .as_deref()
+        self.attachments
+            .as_ref()
+            .and_then(|a| a.foot_air.as_deref())
             .map_or(NATIVE_NULL_CELL, |air| air.air_tracker_cell)
     }
 
     /// Native Foot+564, retained by the concrete Cell-slot notification4E00B0.
     pub fn air_slot_cell(&self) -> (i16, i16) {
-        self.foot_air
-            .as_deref()
+        self.attachments
+            .as_ref()
+            .and_then(|a| a.foot_air.as_deref())
             .map_or(NATIVE_NULL_CELL, |air| air.air_slot_cell)
     }
 
     pub fn air_spatial_bucket(&self) -> Option<u16> {
-        self.foot_air
-            .as_deref()
+        self.attachments
+            .as_ref()
+            .and_then(|a| a.foot_air.as_deref())
             .and_then(|air| air.air_spatial_bucket)
     }
 
     pub fn air_spatial_enter_order(&self) -> u64 {
-        self.foot_air
-            .as_deref()
+        self.attachments
+            .as_ref()
+            .and_then(|a| a.foot_air.as_deref())
             .map_or(self.stable_id, |air| air.air_spatial_enter_order)
     }
 
@@ -76,7 +81,13 @@ impl GameEntity {
         enter_order: u64,
         _: crate::sim::entity_store::AirMembershipAuthority,
     ) {
-        if self.foot_air.is_none() && bucket.is_none() && enter_order == self.stable_id {
+        if self
+            .attachments
+            .as_ref()
+            .is_none_or(|a| a.foot_air.is_none())
+            && bucket.is_none()
+            && enter_order == self.stable_id
+        {
             return;
         }
         let air = self.foot_air_mut();
@@ -87,7 +98,12 @@ impl GameEntity {
     /// Owner virtual+2F8 receiver41C160. Add, Remove and Update share this
     /// one retained+560 write; slot notification4E00B0 owns a different Cell.
     fn retain_air_tracker_cell(&mut self, cell: (i16, i16)) {
-        if self.foot_air.is_none() && cell == NATIVE_NULL_CELL {
+        if self
+            .attachments
+            .as_ref()
+            .is_none_or(|a| a.foot_air.is_none())
+            && cell == NATIVE_NULL_CELL
+        {
             return;
         }
         self.foot_air_mut().air_tracker_cell = cell;
@@ -425,12 +441,12 @@ mod tests {
         assert!(sim.substrate.set_cell_air_slot((10, 10), Some(1)));
         sim.uninit(1);
         let retired = after("unit_uninit");
-        let actor = sim.substrate.entities.get(1).unwrap();
+        let (actor, actor_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(actor.air_tracker_cell(), cell(&retired["tracker_cell"]));
         assert_eq!(actor.air_slot_cell(), cell(&retired["slot_cell"]));
-        assert_eq!(actor.lifecycle.object_alive(), retired["alive"] == 1);
-        assert_eq!(actor.lifecycle.cell_marked(), retired["marked"] == 1);
-        assert!(actor.lifecycle.in_limbo());
+        assert_eq!(actor_status.is_object_alive(), retired["alive"] == 1);
+        assert_eq!(actor_status.cell_marked(), retired["marked"] == 1);
+        assert!(actor_status.in_limbo());
         assert_eq!(sim.substrate.pending_delete.object_ids(), vec![1]);
         assert_eq!(slot(retired, [10, 10]), "0x20000000");
         assert_eq!(sim.substrate.air_slots.holder(10, 10), Some(1));

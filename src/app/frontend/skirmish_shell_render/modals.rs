@@ -242,15 +242,100 @@ pub fn push_choose_map_background_instances(
     }
 }
 
-/// VERA: the darker grounds of the wide chooser's search box and lists, over
-/// the picture drawn under this batch in place of its background.
+/// Subtle translucent dark tint inside classic 4:3 Choose Map's lists so
+/// yellow bitmap text stays crisp over bright backdrop highlights while
+/// letting the original artwork show through.
+const CHOOSE_MAP_LIST_SHADE: f32 = 0.45;
+/// Slightly deeper tint inside the search and filter wells, strictly inside
+/// their two-pixel bevels, to ground the bottom control bar.
+const CHOOSE_MAP_CONTROL_SHADE: f32 = 0.55;
+
+/// VERA: classic 4:3 Choose Map's translucent dark wells inside both lists,
+/// the search box and the filter combos, drawn only when the backdrop art is
+/// present.
+pub fn push_choose_map_control_shades(
+    out: &mut Vec<SpriteInstance>,
+    atlas: &SkirmishShellChromeAtlas,
+    layout: &ChooseMapModalLayout,
+) {
+    if choose_map_background_entry(atlas, layout).is_none() {
+        return;
+    }
+    let Some(pixel) = atlas.white_pixel else {
+        return;
+    };
+    let depth = SHELL_PARENT_BACKGROUND_DEPTH;
+    for window in [layout.mode_list, layout.map_list] {
+        let inside = RectPx::new(
+            window.x + 1,
+            window.y + 1,
+            (window.w - 1).max(0),
+            (window.h - 1).max(0),
+        );
+        out.push(shell_paint::wide_shade(
+            pixel,
+            inside,
+            CHOOSE_MAP_LIST_SHADE,
+            depth,
+        ));
+    }
+    push_beveled_control_shades(
+        out,
+        pixel,
+        &[
+            layout.map_search,
+            layout.map_filters[0],
+            layout.map_filters[1],
+        ],
+        CHOOSE_MAP_CONTROL_SHADE,
+        depth,
+    );
+}
+
+fn push_beveled_control_shades(
+    out: &mut Vec<SpriteInstance>,
+    pixel: SkirmishShellChromeEntry,
+    rects: &[RectPx],
+    alpha: f32,
+    depth: f32,
+) {
+    for &rect in rects {
+        let inside = RectPx::new(
+            rect.x + 2,
+            rect.y + 2,
+            (rect.w - 4).max(0),
+            (rect.h - 4).max(0),
+        );
+        if inside.w > 0 && inside.h > 0 {
+            out.push(shell_paint::wide_shade(pixel, inside, alpha, depth));
+        }
+    }
+}
+
+/// VERA: the darker grounds of the wide chooser's lists, search box and
+/// filter combos, over the picture drawn under this batch in place of its
+/// background.
 pub fn push_wide_choose_map_list_shades(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &ChooseMapModalLayout,
 ) {
-    let windows = [layout.mode_list, layout.map_search, layout.map_list];
+    let windows = [layout.mode_list, layout.map_list];
     push_wide_shades(out, atlas, &windows);
+    let Some(pixel) = atlas.white_pixel else {
+        return;
+    };
+    push_beveled_control_shades(
+        out,
+        pixel,
+        &[
+            layout.map_search,
+            layout.map_filters[0],
+            layout.map_filters[1],
+        ],
+        CHOOSE_MAP_CONTROL_SHADE,
+        SHELL_PARENT_BACKGROUND_DEPTH,
+    );
 }
 
 /// VERA: a wide page's darker grounds, `windows`, over its picture.

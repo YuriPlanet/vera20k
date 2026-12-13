@@ -9,7 +9,7 @@ release's own package, or with --installed an older release's, with an older
 test build of the program in place of its own, and starts it. Each scenario
 passes when the game's log shows:
 
-- update: the release starting, with config.toml, saves and replays unchanged;
+- update: the release starting, with game directory, saves and replays unchanged;
 - manifest: a latest.json changed after signing refused, the program unchanged;
 - installer: an installer changed after signing refused, the program unchanged;
 - rekey: the release published after a key change, signed by the new key its
@@ -42,7 +42,7 @@ CI build also updates without asking:
 `fixture` writes the signed manifest src/app/updater/manifest.rs tests read.
 Needs what the publisher needs (tools/release_fixture.py). The macOS and Linux
 games keep their files in the player's data folder; a run there uses the one
-that exists (or writes a config.toml for the run) and changes only what the game does.
+that exists (or writes a VERA.INI for the run) and changes only what the game does.
 """
 from __future__ import annotations
 
@@ -177,7 +177,7 @@ def serve(objects: Path, rate: float | None) -> http.server.ThreadingHTTPServer:
 @dataclass
 class Game:
     """An installed game: the file an update replaces, its data folder (with
-    config.toml and logs/ra2.log) and how to start and stop it."""
+    VERA.INI and logs/ra2.log) and how to start and stop it."""
     program: Path
     data: Path
     start: list[str]
@@ -192,8 +192,16 @@ class Game:
         return self.data / "logs/ra2.log"
 
     def files(self) -> dict[str, str]:
-        """What the player keeps: config.toml and their saves and replays."""
-        kept = {"config.toml": sha256(self.data / "config.toml")}
+        """What the player keeps: VERA.INI and their saves and replays."""
+        # Normal startup can import hotkeys and update options. The installation
+        # path must survive an update even if those other sections change.
+        from tools.vera_ini import game_dir, startup_profile
+        # The previous public Windows installer may predate the migration.
+        source, profile = startup_profile(self.data / "VERA.INI")
+        folder = game_dir(profile)
+        if not folder:
+            raise SystemExit("VERA.INI lost [Paths] GameDir")
+        kept = {"GameDir": (source.parent / folder).resolve().as_posix()}
         for folder in ("saves", "replays"):
             for path in sorted((self.data / folder).rglob("*")) if (self.data / folder).is_dir() else ():
                 if path.is_file():
@@ -214,30 +222,45 @@ def remove_installed() -> None:
 
 
 def data_folder() -> Path:
-    """Where the macOS and Linux games keep config.toml, logs, saves and replays."""
+    """Where the macOS and Linux games keep VERA.INI, logs, saves and replays."""
     return (Path.home() / "Library/Application Support/VERA20k" if platform() == "macos"
             else Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "VERA20k")
 
 
 @contextlib.contextmanager
-def first_launch_config(game_folder: Path):
-    """The config.toml the first launch writes once the player names the game
+def first_launch_config(game_folder: Path, previous_release: bool = False):
+    """The VERA.INI the first launch writes once the player names the game
     folder, unless the data folder has one; the Windows installer writes its
     own. A run removes the one it wrote: it names the run's temporary game
     folder, so a later run that found it would start a game that asks for its
     folder (0.2.4 on) instead of updating."""
-    config = data_folder() / "config.toml"
+    config = data_folder() / "VERA.INI"
     if platform() == "windows" or config.exists():
         yield
         return
     config.parent.mkdir(parents=True, exist_ok=True)
-    text = (ROOT / "config.toml.example").read_text()
-    text = text.replace('ra2_dir = "C:/Westwood/RA2"', f'ra2_dir = "{game_folder.as_posix()}"')
-    text = text.replace('# settings_dir = "."', 'settings_dir = "."')
-    config.write_text(text)
+    from tools.vera_ini import quote
+    text = f'[Paths]\nGameDir={quote(game_folder.as_posix())}\n'
+    # A previous published app may only know how to discover a game in
+    # its own ra2/ folder. Let that build discover the same test game.
+    own = config.parent / "ra2"
+    legacy = config.parent / "config.toml"
+    link = previous_release and not os.path.lexists(own) and not os.path.lexists(legacy)
+    with config.open("x", encoding="utf-8") as file:
+        file.write(text)
     try:
+        if link:
+            own.symlink_to(game_folder, target_is_directory=True)
         yield
     finally:
+        if link and own.is_symlink() and own.readlink() == game_folder:
+            # Remove only a file the old program generated for this fixture.
+            if legacy.is_file() and not legacy.is_symlink():
+                import tomllib
+                saved = tomllib.loads(legacy.read_text(encoding="utf-8-sig")).get("paths", {}).get("ra2_dir")
+                if saved and (legacy.parent / saved).resolve() == game_folder.resolve():
+                    legacy.unlink()
+            own.unlink()
         config.unlink(missing_ok=True)
 
 
@@ -386,7 +409,7 @@ def play(game: Game, scenario: str, version: str, attended: bool) -> None:
         raise SystemExit(f"{scenario}: the program changed although the update was refused")
     if game.files() != kept:
         raise SystemExit(f"{scenario}: the player's files changed: {kept} -> {game.files()}")
-    print(f"{scenario}: passed; config.toml, saves and replays unchanged", flush=True)
+    print(f"{scenario}: passed; game directory, saves and replays unchanged", flush=True)
 
 
 def tamper(objects: Path, scenario: str, version: str) -> None:
@@ -460,7 +483,7 @@ def command_run(args) -> None:
         # A run stopped early leaves its copy.
         remove_installed()
         game = None
-        with first_launch_config(game_folder):
+        with first_launch_config(game_folder, previous_release=bool(args.installed)):
             try:
                 game = install(work, args.installed or args.release, args.program, game_folder, args.quarantine)
                 if args.quarantine:

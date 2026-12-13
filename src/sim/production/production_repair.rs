@@ -52,7 +52,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 
-use super::production_sell::{SellOrder, leave_sell_back, undeploys};
+use super::production_sell::{SellOrder, leave_sell_back};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::building_art::refresh_building_damage_state;
@@ -137,7 +137,7 @@ pub(crate) fn toggle_repair(
     }) else {
         return false;
     };
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((entity, health)) = substrate.entities.get_mut_with_health(id) else {
         return false;
     };
     if entity.category() != EntityCategory::Structure {
@@ -155,7 +155,7 @@ pub(crate) fn toggle_repair(
     // out so the EVA line can name it without a second lookup.
     let type_id = entity.type_ref();
     let position = entity.position;
-    let sound = if entity.building.repairing.is_on() && entity.health.current() == strength {
+    let sound = if entity.building.repairing.is_on() && health.current() == strength {
         rules.general.scold_sound.as_deref()
     } else {
         if entity.building.repairing.is_on() {
@@ -225,10 +225,10 @@ pub(crate) fn engineer_repair(
     else {
         return false;
     };
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((entity, health)) = substrate.entities.get_mut_with_health(id) else {
         return false;
     };
-    entity.health.set(strength);
+    health.set(strength);
     let is_structure = entity.category() == EntityCategory::Structure;
     if let Some(est) = substrate.entities.estimated_health_mut(id) {
         est.reset(strength);
@@ -274,10 +274,13 @@ pub(crate) fn engineer_repair(
         rules,
     );
     if let Some(sound) = rules.general.building_repaired_sound.as_deref()
-        && let Some(entity) = substrate.entities.get(id)
+        && let Some((entity, status)) = substrate.entities.get_with_status(id)
     {
-        let coord =
-            crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain.as_ref());
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            resolved_terrain.as_ref(),
+        );
         let mut position = entity.position;
         position.put_world_xy([coord.x, coord.y]);
         position.put_z(coord.z);
@@ -289,6 +292,8 @@ pub(crate) fn engineer_repair(
 /// The wrench's type permission. `BuildingClass::Can_Repair @ 0x00452630`
 /// tests ClickRepairable (+0x157A) and the one-cell undeploy restriction
 /// (0x00465D40); its TechnoClass base (0x00701140) tests Repairable (+0xCCC).
+/// Phobos `ConsideredVehicle=` replaces the `0x00465D40` answer, so the
+/// restriction reads [`ObjectType::is_1x1_with_undeploy`].
 fn wrench_admits(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -296,10 +301,10 @@ fn wrench_admits(
     id: u64,
     require_damage: bool,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, core)) = entities.get_with_core(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure || entity.health.current() == 0 {
+    if entity.category() != EntityCategory::Structure || core.health().current() == 0 {
         return false;
     }
     let Some(object) = entity_object_type(interner, entity, rules) else {
@@ -307,8 +312,8 @@ fn wrench_admits(
     };
     object.click_repairable
         && object.repairable
-        && (!require_damage || entity.health.current() != object.strength)
-        && !(object.foundation.dimensions() == (1, 1) && undeploys(rules, object))
+        && (!require_damage || core.health().current() != object.strength)
+        && !object.is_1x1_with_undeploy()
 }
 
 /// VERA checks the wrench's static permission at the REPAIR receiver. The
@@ -371,11 +376,11 @@ pub fn buildings_wanting_repair(
         .iter()
         .copied()
         .filter(|&id| {
-            let Some(entity) = entities.get(id) else {
+            let Some((entity, hot)) = entities.get_with_hot(id) else {
                 return false;
             };
             if entity.building.repairing.is_on()
-                || entity.constructing_or_selling()
+                || hot.mission().is_constructing_or_selling()
                 || !can_repair_building(entity_store, interner, rules, id)
             {
                 return false;
@@ -448,6 +453,7 @@ pub fn repair_step_cost(rules: &RuleSet, object: &ObjectType) -> i32 {
 /// under Ares, waits) sooner. Read only; the draw shows it.
 pub fn repair_remaining(
     entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
     object: &ObjectType,
     rules: &RuleSet,
     frame: u32,
@@ -455,7 +461,7 @@ pub fn repair_remaining(
     let step = rules.general.repair_step;
     let period =
         crate::sim::combat::veterancy::self_heal_interval_frames(rules.general.repair_rate_minutes);
-    let missing = object.strength.saturating_sub(entity.health.current());
+    let missing = object.strength.saturating_sub(health.current());
     if !entity.building.repairing.is_on() || step <= 0 || period <= 0 || missing <= 0 {
         return None;
     }
@@ -506,14 +512,14 @@ pub(crate) fn update_repair_and_power(
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
     let owner = entity.owner();
     let admitted = houses
         .get(&owner)
         .is_some_and(|house| house.current_iq() >= rules.general.iq_repair_sell)
-        && !entity.constructing_or_selling()
+        && !hot.mission().is_constructing_or_selling()
         && can_repair_building(&substrate.entities, &*interner, rules, id);
     if admitted {
         if available_money(&*houses, owner) < rules.general.credit_reserve {
@@ -642,7 +648,7 @@ fn low_credit_sale(
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, core)) = entities.get_with_core(id) else {
         return false;
     };
     let Some(house) = houses.get(&entity.owner()) else {
@@ -661,8 +667,7 @@ fn low_credit_sale(
     let yard = object.factory_type() == Some(FactoryType::BuildingType);
     // 4507F7..450805 tests x87 C0: less and unordered both sell.
     let below_red = matches!(
-        entity
-            .health
+        core.health()
             .compare_ratio(object.strength, rules.general.condition_red),
         MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
     );
@@ -834,13 +839,13 @@ pub(crate) fn repair_step(
     }
     spend_money(&mut *houses, owner, cost);
     let step = rules.general.repair_step;
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some((entity, health)) = substrate.entities.get_mut_with_health(id) else {
         return;
     };
-    entity.health.heal(step);
-    let full = entity.health.current() >= strength;
+    health.heal(step);
+    let full = health.current() >= strength;
     if full {
-        entity.health.set(strength);
+        health.set(strength);
         entity.building.repairing.stop();
     }
     if let Some(est) = substrate.entities.estimated_health_mut(id) {
@@ -976,8 +981,8 @@ mod invalid_rule_tests {
     fn a_zero_repair_period_is_never_due() {
         let (mut sim, mut rules, id) = crate::sim::building_art::slot_test_fixture_with("");
         rules.general.repair_rate_minutes = 0.001;
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.health.set_for_test(50);
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(id).unwrap();
+        health.set_for_test(50);
         entity.building.repairing.set_for_test(true);
         repair_step(
             sim.object_placement_scope_depth(),
@@ -1007,8 +1012,8 @@ mod invalid_rule_tests {
             &rules,
             id,
         );
-        let entity = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(entity.health.current(), 50);
+        let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
+        assert_eq!(core.health().current(), 50);
         assert!(entity.building.repairing.is_on());
     }
 
@@ -1021,21 +1026,22 @@ mod invalid_rule_tests {
         let period = crate::sim::combat::veterancy::self_heal_interval_frames(
             rules.general.repair_rate_minutes,
         );
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(id).unwrap();
         let object = sim.interner.object_type(entity.type_ref(), &rules).unwrap();
-        entity.health.set_for_test(object.strength - 25);
-        let estimate = |entity: &crate::sim::game_entity::GameEntity, frame| {
-            repair_remaining(entity, object, &rules, frame)
-        };
-        assert_eq!(estimate(entity, 0), None, "not repairing");
+        health.set_for_test(object.strength - 25);
+        let estimate =
+            |entity: &crate::sim::game_entity::GameEntity,
+             health: crate::sim::combat::Health,
+             frame| repair_remaining(entity, health, object, &rules, frame);
+        assert_eq!(estimate(entity, *health, 0), None, "not repairing");
         entity.building.repairing.set_for_test(true);
         let cost = repair_step_cost(&rules, object);
         assert_eq!(
-            estimate(entity, period as u32 - 1),
+            estimate(entity, *health, period as u32 - 1),
             Some((1 + 2 * period, 3 * cost))
         );
-        entity.health.set_for_test(object.strength);
-        assert_eq!(estimate(entity, 0), None, "at Strength");
+        health.set_for_test(object.strength);
+        assert_eq!(estimate(entity, *health, 0), None, "at Strength");
     }
 
     /// `RepairStep=0` can never finish a repair, so the step switches it off
@@ -1046,8 +1052,8 @@ mod invalid_rule_tests {
         rules.general.repair_step = 0;
         let owner = sim.substrate.entities.get(id).unwrap().owner();
         let money = available_money(&sim.houses, owner);
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.health.set_for_test(50);
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(id).unwrap();
+        health.set_for_test(50);
         entity.building.repairing.set_for_test(true);
         repair_step(
             sim.object_placement_scope_depth(),
@@ -1077,9 +1083,68 @@ mod invalid_rule_tests {
             &rules,
             id,
         );
-        let entity = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(entity.health.current(), 50);
+        let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
+        assert_eq!(core.health().current(), 50);
         assert!(!entity.building.repairing.is_on());
         assert_eq!(available_money(&sim.houses, owner), money);
+    }
+}
+
+#[cfg(all(test, tests_sim_production))]
+mod considered_vehicle_repair_tests {
+    use super::player_repair_type_admits;
+    use crate::map::entities::EntityCategory;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::world::Simulation;
+
+    fn rules() -> RuleSet {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [BuildingTypes]\n0=YESBLD\n1=NOBLD\n\
+             [VehicleTypes]\n0=TANK\n\
+             [YESBLD]\nStrength=750\nClickRepairable=yes\nRepairable=yes\n\
+             ConsideredVehicle=yes\n\
+             [NOBLD]\nStrength=750\nClickRepairable=yes\nRepairable=yes\n\
+             UndeploysInto=TANK\nConsideredVehicle=no\n\
+             [TANK]\nStrength=100\n",
+        );
+        let art = IniFile::from_str("[YESBLD]\nFoundation=2x2\n[NOBLD]\nFoundation=1x1\n");
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("rules read")
+    }
+
+    fn insert(sim: &mut Simulation, id: u64, type_id: &str) {
+        let owner = sim.intern("me");
+        let mut entity = GameEntity::test_default_of_category(
+            id,
+            type_id,
+            "me",
+            10,
+            10,
+            EntityCategory::Structure,
+        );
+        entity.set_owner_for_test(owner);
+        entity.set_type_ref_for_test(sim.intern(type_id));
+        sim.substrate.entities.insert(entity);
+    }
+
+    /// `BuildingClass::Can_Repair @ 0x00452630` asks `0x00465D40`; Phobos'
+    /// `ConsideredVehicle=` must decide both directions through that one query.
+    #[test]
+    fn considered_vehicle_controls_the_wrench() {
+        let rules = rules();
+        let mut sim = Simulation::new();
+        insert(&mut sim, 1, "YESBLD");
+        insert(&mut sim, 2, "NOBLD");
+
+        assert!(
+            !player_repair_type_admits(&sim.substrate.entities, &sim.interner, &rules, 1),
+            "a 2x2 ConsideredVehicle=yes building is a vehicle for the wrench"
+        );
+        assert!(
+            player_repair_type_admits(&sim.substrate.entities, &sim.interner, &rules, 2),
+            "ConsideredVehicle=no restores the stock 1x1 UndeploysInto answer"
+        );
     }
 }

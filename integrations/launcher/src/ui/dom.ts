@@ -9,6 +9,17 @@ export { esc };
  */
 export const UI_SCALE_BASE_FONT_PX = 20.8;
 
+// Measure the usable webview in CSS pixels. A window can be large on
+// either axis alone, so keep enough room for both columns and the footer.
+export function launcherViewportScale(width: number, height: number): number {
+  return Math.max(1, Math.min(width / 1680, height / 1000));
+}
+
+export function syncLauncherViewport(): void {
+  const scale = launcherViewportScale(window.innerWidth, window.innerHeight);
+  document.documentElement.style.setProperty('--viewport-scale', String(scale));
+}
+
 export interface StageDelegatedHandlers {
   onClick?: (e: MouseEvent, target: HTMLElement) => void;
   onDblClick?: (e: MouseEvent, target: HTMLElement) => void;
@@ -184,6 +195,7 @@ export function normalizeBackdropMode(raw: string | undefined): BackdropMode {
 export function applyUiScale(scale: number): void {
   const clamped = normalizeUiScale(scale);
   state.engine.uiScale = clamped;
+  document.documentElement.style.setProperty('--ui-scale', String(clamped / 100));
   // Multiply before dividing so the sizes stay round (18.72px … 24.96px).
   document.documentElement.style.fontSize = `${(clamped * UI_SCALE_BASE_FONT_PX) / 100}px`;
 }

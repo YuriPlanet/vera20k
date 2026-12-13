@@ -493,6 +493,7 @@ impl FireQuery for RowQuery<'_> {
             online: flag(&f["online"]),
             tesla_chargers: int(&f["tesla_chargers"]),
             charger_bypass: 2,
+            charger_bypass_ignores_charge: false,
             emp_remaining: int(&f["emp_remaining"]),
             health: int(&f["health"]),
             powered: flag(&ft["powered"]),

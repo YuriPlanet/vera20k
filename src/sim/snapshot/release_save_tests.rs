@@ -113,6 +113,11 @@ released_saves! {
     phobos_prone_speed_and_keep_target: "phobos-prone-speed-and-keep-target", 0xA77B_E06C, Skirmish;
     phobos_deploy_direction: "phobos-deploy-direction", 0x834E_7BFD, Skirmish;
     astar_corridor: "astar-corridor", 0xCC11_C32D, Skirmish;
+    move_together: "move-together", 0xBDCF_5E7F, Skirmish;
+    adaptive_commander: "adaptive-commander", 0xA4AA_8C96, Skirmish;
+    ai_building_queue: "ai-building-queue", 0x9B31_5227, Skirmish;
+    classified_cameos: "classified-cameos", 0xDAF7_AA05, Skirmish;
+    phobos_grinder_extras: "phobos-grinder-extras", 0xDB84_1A32, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -134,6 +139,8 @@ fn every_frozen_save_has_a_load_case() {
         .iter()
         .copied()
         .chain([
+            "m2-epoch3-skirmish",
+            "m2-epoch3-corridor",
             TUNNEL_FIXTURE,
             ALPHA_FIXTURE,
             SEQUENCE_FIXTURE,
@@ -395,13 +402,7 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
                 .unwrap();
             let product = factory.object.unwrap();
             assert_eq!(sim.interner().resolve(product.type_id), "APC");
-            assert!(
-                sim.entities()
-                    .get(product.entity_id.unwrap())
-                    .unwrap()
-                    .lifecycle
-                    .in_limbo()
-            );
+            assert!(sim.entities().status(product.entity_id.unwrap()).unwrap().in_limbo());
             assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
             assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
         }
@@ -413,7 +414,8 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
                 .unwrap();
             let head = tank.temporal.chain_head().expect("the saved erase head");
             let firer = sim.entities().get(head).expect("the saved shooter");
-            assert!(!tank.is_warped_out() && !tank.ai_frozen());
+            let status = sim.entities().status(tank_id).unwrap();
+            assert!(!status.is_warped_out() && !tank.ai_frozen(status));
             assert_eq!(firer.temporal.warp_target(), Some(tank_id));
             assert_eq!(
                 firer.temporal.warp_remaining(),
@@ -778,3 +780,6 @@ fn resume_player_file(
     owner.install_saved_scenario_rules(loaded.processed_rules);
     verify(&prepare(repository, &path, assets, owner, main).simulation);
 }
+
+#[path = "release_save_tests/early_columns_tests.rs"]
+mod early_columns_tests;

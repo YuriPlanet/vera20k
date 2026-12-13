@@ -267,9 +267,12 @@ fn recalc_keeps_marked_structure_over_partial_terrain_occupation_and_bridge_deck
         crate::sim::game_entity::GameEntity::test_default(47, "YARD", "Americans", 6, 6);
     structure.set_category_for_test(EntityCategory::Structure);
     structure.set_type_ref_for_test(sim.interner.intern("YARD"));
-    structure.lifecycle.set_cell_marked_for_test(true);
-    structure.death.set_dying_for_test(true); // Dying still owns its marked footprint.
     sim.substrate.entities.insert(structure);
+    let status = sim.substrate.entities.status_mut_for_test(47).unwrap();
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
+    status.death_mut_for_test().set_dying_for_test(true); // Dying still owns its marked footprint.
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
@@ -351,9 +354,8 @@ fn assert_retained_roles(sim: &Simulation, parent_id: u64, upgrade_id: u64, held
     assert!(
         sim.substrate
             .entities
-            .get(parent_id)
+            .status(parent_id)
             .unwrap()
-            .lifecycle
             .cell_marked()
     );
     let parent = sim.substrate.entities.get(parent_id).unwrap();
@@ -364,13 +366,13 @@ fn assert_retained_roles(sim: &Simulation, parent_id: u64, upgrade_id: u64, held
     );
     // UnInit consumes the temporary immediately; the frame's deferred drain
     // then removes its physical entry. Neither phase owns a footprint.
-    if let Some(upgrade) = sim.substrate.entities.get(upgrade_id) {
-        assert!(!upgrade.lifecycle.object_alive());
-        assert!(upgrade.lifecycle.in_limbo() && !upgrade.lifecycle.cell_marked());
+    if let Some((upgrade, upgrade_status)) = sim.substrate.entities.get_with_status(upgrade_id) {
+        assert!(!upgrade_status.is_object_alive());
+        assert!(upgrade_status.in_limbo() && !upgrade_status.cell_marked());
         assert!(!upgrade.seldom.in_logic_vector.is_member());
     }
-    let held = sim.substrate.entities.get(held_id).unwrap();
-    assert!(held.lifecycle.in_limbo() && !held.lifecycle.cell_marked());
+    let (held, held_status) = sim.substrate.entities.get_with_status(held_id).unwrap();
+    assert!(held_status.in_limbo() && !held_status.cell_marked());
     assert_eq!(
         sim.production
             .factories()
@@ -427,14 +429,14 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
         .find(|entity| sim.interner.resolve(entity.type_ref()) == "YARD")
         .unwrap()
         .stable_id();
-    let upgrade = sim
+    let (upgrade, upgrade_status) = sim
         .substrate
         .entities
-        .values()
-        .find(|entity| sim.interner.resolve(entity.type_ref()) == "UPGRADE")
+        .values_with_status()
+        .find(|(entity, _)| sim.interner.resolve(entity.type_ref()) == "UPGRADE")
         .unwrap();
-    assert!(!upgrade.lifecycle.object_alive());
-    assert!(upgrade.lifecycle.in_limbo() && !upgrade.lifecycle.cell_marked());
+    assert!(!upgrade_status.is_object_alive());
+    assert!(upgrade_status.in_limbo() && !upgrade_status.cell_marked());
     let upgrade_id = upgrade.stable_id();
     assert!(
         enqueue_by_type(
@@ -457,8 +459,8 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
         .unwrap()
         .entity_id
         .unwrap();
-    let held = sim.substrate.entities.get(held_id).unwrap();
-    assert!(held.lifecycle.in_limbo() && !held.lifecycle.cell_marked());
+    let (held, held_status) = sim.substrate.entities.get_with_status(held_id).unwrap();
+    assert!(held_status.in_limbo() && !held_status.cell_marked());
     assert_eq!((held.position.rx(), held.position.ry()), (0, 0));
 
     assert!(rebuild_dynamic_navigation(
@@ -522,15 +524,7 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
     restored
         .restore_map_authority_after_snapshot_load(&rules, &overlays, None)
         .unwrap();
-    assert!(
-        restored
-            .substrate
-            .entities
-            .get(held_id)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(restored.substrate.entities.status(held_id).unwrap().in_limbo());
     assert_only_marked_foundation(&restored);
     assert_retained_roles(&restored, parent_id, upgrade_id, held_id);
 
@@ -539,9 +533,9 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
     restored
         .substrate
         .entities
-        .get_mut(parent_id)
+        .status_mut_for_test(parent_id)
         .unwrap()
-        .death
+        .death_mut_for_test()
         .set_dying_for_test(true);
     assert!(rebuild_dynamic_navigation(
         restored.playfield_bounds(),
@@ -561,9 +555,8 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
         !restored
             .substrate
             .entities
-            .get(parent_id)
+            .status(parent_id)
             .unwrap()
-            .lifecycle
             .cell_marked()
     );
     assert!(rebuild_dynamic_navigation(
@@ -632,8 +625,13 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
         crate::sim::game_entity::GameEntity::test_default(9, "YARD", "Americans", 6, 6);
     structure.set_category_for_test(EntityCategory::Structure);
     structure.set_type_ref_for_test(sim.interner.intern("YARD"));
-    structure.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(structure);
+    sim.substrate
+        .entities
+        .status_mut_for_test(9)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     assert!(
         finalize_frame_overlays_and_navigation(
             sim.playfield_bounds(),
@@ -681,9 +679,9 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
 
     sim.substrate
         .entities
-        .get_mut(9)
+        .status_mut_for_test(9)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_cell_marked_for_test(false);
     let zones_before = normal_zone_storage(&sim);
     finalize_frame_overlays_and_navigation(
@@ -816,9 +814,9 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
     let placed = path_grid_snapshot(&sim.map.path_grid).unwrap();
     sim.substrate
         .entities
-        .get_mut(10)
+        .status_mut_for_test(10)
         .unwrap()
-        .death
+        .death_mut_for_test()
         .set_dying_for_test(true);
     assert!(unmark_entity_remove(
         sim.playfield_bounds(),

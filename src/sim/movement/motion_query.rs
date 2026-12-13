@@ -14,11 +14,12 @@ use crate::sim::game_entity::GameEntity;
 /// retained base power owner, rather than the object's Deactivated byte.
 pub(crate) fn is_powered(
     entity: &GameEntity,
+    on_bridge: bool,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<bool> {
     let locomotor = entity.locomotor.as_ref()?;
     Some(if locomotor.active_kind() == LocomotorKind::Hover {
-        super::hover::hover_is_powered(entity, cells)
+        super::hover::hover_is_powered(entity, on_bridge, cells)
     } else {
         locomotor.is_powered()
     })
@@ -136,7 +137,11 @@ pub(crate) fn blocker_motion_and_slot_a4(entity: &GameEntity) -> (Option<bool>, 
 /// The caller still performs Drive/Ship's slope sample (`0x004B050B` /
 /// `0x0069FC1B`). No head, destination, queue, turn latch or owed setter may
 /// remain, and the idle speed/scold writes must already be settled.
-pub(crate) fn ground_process_rests(entity: &GameEntity, binary_frame: u32) -> bool {
+pub(crate) fn ground_process_rests(
+    entity: &GameEntity,
+    body_facing: super::FacingClass,
+    binary_frame: u32,
+) -> bool {
     let Some(locomotor) = entity.locomotor.as_ref() else {
         return false;
     };
@@ -148,7 +153,7 @@ pub(crate) fn ground_process_rests(entity: &GameEntity, binary_frame: u32) -> bo
         || entity.navigation.path_replay().first_direction().is_some()
         || entity.foot_speed.speed_fraction_is_positive()
         || entity.navigation.path_runtime().scold_latch_raw() != 0
-        || entity.body_facing.is_rotating(binary_frame)
+        || body_facing.is_rotating(binary_frame)
     {
         return false;
     }
@@ -174,7 +179,12 @@ pub(crate) fn ground_process_rests(entity: &GameEntity, binary_frame: u32) -> bo
 /// [`super::ready_producer::ready_state_for`] (Drive `0x004AFC20`, Ship,
 /// Walk, Hover `0x00514C80`, Teleport and Jumpjet `0x0054D0D0`). No locomotor
 /// answers false. `rules` gives Drive and Ship the owner's speed getter.
-pub fn is_moving_now(entity: &GameEntity, rules: super::SpeedRules<'_>, binary_frame: u32) -> bool {
+pub fn is_moving_now(
+    entity: &GameEntity,
+    body_facing: super::FacingClass,
+    rules: super::SpeedRules<'_>,
+    binary_frame: u32,
+) -> bool {
     let Some(locomotor) = entity.locomotor.as_ref() else {
         return false;
     };
@@ -185,7 +195,7 @@ pub fn is_moving_now(entity: &GameEntity, rules: super::SpeedRules<'_>, binary_f
         LocomotorKind::Rocket => locomotor
             .rocket_runtime()
             .is_some_and(super::rocket_movement::RocketRuntime::is_moving_now),
-        _ => super::ready_producer::ready_state_for(entity, rules, binary_frame)
+        _ => super::ready_producer::ready_state_for(entity, body_facing, rules, binary_frame)
             .is_some_and(super::locomotor_ready::LocomotorReadyState::is_moving_now),
     }
 }
@@ -196,6 +206,7 @@ pub fn is_moving_now(entity: &GameEntity, rules: super::SpeedRules<'_>, binary_f
 /// caller is the Infantry locomotion action tail (`0x00521161`).
 pub(crate) fn is_really_moving_now(
     entity: &GameEntity,
+    body_facing: super::FacingClass,
     rules: super::SpeedRules<'_>,
     binary_frame: u32,
 ) -> bool {
@@ -205,7 +216,7 @@ pub(crate) fn is_really_moving_now(
         .and_then(|locomotor| locomotor.walk_animation_moving())
     {
         Some(moving) => moving,
-        None => is_moving_now(entity, rules, binary_frame),
+        None => is_moving_now(entity, body_facing, rules, binary_frame),
     }
 }
 

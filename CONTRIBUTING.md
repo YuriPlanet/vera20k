@@ -52,3 +52,22 @@ requests are merged into the official repository.
 - Start a `feature/<topic>` branch from `origin/main` and target `main` in your pull request.
 - Run focused tests covering your change and include concise validation notes in the PR description.
 - Follow [AGENTS.md](AGENTS.md) for repository conventions, build commands, and review standards.
+
+### Shorter builds while developing
+
+For play-testing, follow [Build and run](README.md#build-and-run) and keep using
+`--profile fast`. The first run builds an optimized game. Later runs reuse
+incremental work after edits. Switching to `--release` builds a separate cache.
+Use it for performance measurements.
+
+For a code change, check the affected package or run its focused tests first.
+These examples use Python 3.11 or newer for a pathfinding change.
+
+```sh
+python -m tools.cargo_run -- check --locked -p vera20k-sim-pathfinding --lib
+python -m tools.cargo_run -- test --locked -p vera20k-sim-pathfinding --lib sim::pathfinding::zone_map::history_hash_tests
+```
+
+The [test runner](tools/README.md#test-groups)
+uses module paths to narrow compilation where possible. Keep checks and tests
+on their default profiles. A full workspace run still covers all packages.

@@ -298,8 +298,11 @@ impl ActionHeld {
     }
 }
 
-pub(crate) fn held_anim_hidden(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    entity.lifecycle.in_limbo() || entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
+pub(crate) fn held_anim_hidden(
+    entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
+    status.in_limbo() || entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
 }
 
 impl Simulation {
@@ -408,10 +411,10 @@ fn maintain_ext_module_anims(
     let frame = session.binary_frame();
     let mut held = std::mem::take(&mut ext_modules.held.anims);
     held.retain_mut(|kept| {
-        let entity = substrate.entities.get(kept.object);
+        let entry = substrate.entities.get_with_status(kept.object);
         let gone = kept.until.is_some_and(|until| until <= frame)
-            || entity.is_none_or(|entity| !entity.lifecycle.object_alive());
-        let hidden = entity.is_some_and(held_anim_hidden);
+            || entry.is_none_or(|(_, status)| !status.is_object_alive());
+        let hidden = entry.is_some_and(|(entity, status)| held_anim_hidden(entity, status));
         let live = kept.anim.filter(|&anim| {
             substrate
                 .anims
@@ -516,8 +519,8 @@ pub(crate) fn spawn_attached_anim(
     let type_name = rules.anim_type_runtime_key_by_index(anim_type)?;
     let placed = substrate
         .entities
-        .get(object)
-        .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo());
+        .status(object)
+        .is_some_and(|status| status.is_object_alive() && !status.in_limbo());
     let world = placed
         .then(|| {
             anim_owner_coords(
@@ -669,7 +672,7 @@ pub(crate) fn ext_module_forbids(
     let house = houses
         .index_of(owner)
         .and_then(|index| u32::try_from(index).ok());
-    match (house, rules.type_handle(&obj.id)) {
+    match (house, rules.type_handle_in_category(obj.category, &obj.id)) {
         (Some(house), Some(handle)) => forbidden.contains(&(house, handle.0)),
         _ => false,
     }
@@ -710,11 +713,11 @@ impl Simulation {
         origin: super::ModuleSource,
         frames: i64,
     ) -> bool {
-        let Some(target) = self
+        let Some((target, status)) = self
             .substrate
             .entities
-            .get(id)
-            .filter(|entity| entity.lifecycle.object_alive())
+            .get_with_status(id)
+            .filter(|(_, status)| status.is_object_alive())
         else {
             return false;
         };
@@ -722,7 +725,7 @@ impl Simulation {
         if held && !self.ext_modules.held.can_hold_anim() {
             return false;
         }
-        let anim = if held && held_anim_hidden(target) {
+        let anim = if held && held_anim_hidden(target, status) {
             None
         } else {
             let Some(anim) = self.spawn_module_anim(rules, id, index, held) else {

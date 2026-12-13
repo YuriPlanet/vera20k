@@ -438,7 +438,7 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
             sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 22);
         }
     });
-    let health = sim.entities().get(target).unwrap().health.current();
+    let health = sim.entities().health(target).unwrap().current();
     let warheads: Vec<_> = visits.iter().map(|v| v["warhead"].clone()).collect();
     if rules.ares_form() {
         assert_eq!(

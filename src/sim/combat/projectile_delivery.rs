@@ -235,7 +235,7 @@ pub(super) fn target_on_bridge(
     target: ProjectileTarget,
 ) -> bool {
     match target {
-        ProjectileTarget::Entity(id) => entities.get(id).is_some_and(|target| target.on_bridge()),
+        ProjectileTarget::Entity(id) => entities.on_bridge(id),
         _ => false,
     }
 }
@@ -275,8 +275,10 @@ impl FiredBullet {
                 &effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy),
             ),
             ProjectileTarget::Entity(id) => {
+                let (entity, status) = entities.get_with_status(id)?;
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
-                    entities.get(id)?,
+                    entity,
+                    status.on_bridge(),
                     terrain,
                 );
                 ProjectileCoord::new(coords.x, coords.y, coords.z)

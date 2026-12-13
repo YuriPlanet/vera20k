@@ -1252,8 +1252,9 @@ impl HouseState {
         self.harvester_no_ore = true;
     }
 
-    /// VERA improvement: a VERA AI computer's rescan found ore in reach again
-    /// (`miner::no_ore_rescan`). The original game never clears the latch.
+    /// VERA improvement: the rescan of a computer that takes the no-ore
+    /// fixes found ore in reach again (`miner::no_ore_rescan`). The original
+    /// game never clears the latch.
     pub(crate) fn clear_harvester_no_ore(&mut self) {
         self.harvester_no_ore = false;
     }
@@ -1442,6 +1443,19 @@ impl HouseState {
     /// The house's base plan, whose order VERA AI's commander changes.
     pub(crate) fn base_plan_mut(&mut self) -> &mut crate::sim::base_plan::BasePlanState {
         &mut self.base_plan
+    }
+
+    /// VERA: keep only queued AI buildings whose base-plan node is still open.
+    /// The tail stores type indices, so a plan edit, a filled node or a removed
+    /// node can leave a type the factory would build without a plan node.
+    pub(crate) fn prune_ai_building_queue(&mut self) {
+        let base_plan = &self.base_plan;
+        self.ai_production.retain_queued_buildings(|type_index| {
+            base_plan
+                .nodes()
+                .iter()
+                .any(|node| !node.filled && node.type_or_control == type_index)
+        });
     }
 
     pub(crate) fn base_reservation_mut(&mut self) -> &mut BaseReservationState {
@@ -1769,6 +1783,13 @@ impl HouseState {
         !self.is_human && self.vera_commander.is_some()
     }
 
+    pub(crate) fn commander_last_stand(&self) -> bool {
+        self.plays_commander()
+            && self.vera_commander().is_some_and(|commander| {
+                commander.army.strategy.approach == crate::sim::commander_state::Approach::LastStand
+            })
+    }
+
     pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
         policy.vera_commander_player_rules() && self.plays_commander()
     }
@@ -1876,7 +1897,7 @@ impl HouseState {
         rules: &'r crate::rules::ruleset::RuleSet,
     ) -> crate::rules::vera_ai::AiRules<'r> {
         // A sim-bench seat's own VERA AI values (`BenchHandicap::vera_seat`).
-        if self.ai_profile == crate::rules::vera_ai::AiProfile::Vera
+        if self.ai_profile != crate::rules::vera_ai::AiProfile::Original
             && let Some(vera) = crate::rules::vera_ai::seat_override(self.bench_handicap.vera_seat)
         {
             return crate::rules::vera_ai::AiRules::with_vera(rules, vera);

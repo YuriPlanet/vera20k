@@ -1,0 +1,271 @@
+//! Startup reads only its own keys. Other sections may contain native, non-UTF-8
+//! bytes. Do not decode or reserialize them when changing the game folder.
+use super::*;
+use crate::util::{case_insensitive_path::find, file_system as fs, ini_writer::set_ini_values};
+
+pub const FILENAME: &str = "VERA.INI";
+
+pub fn profile_path(directory: &Path) -> PathBuf {
+    find(directory, FILENAME).unwrap_or_else(|| directory.join(FILENAME))
+}
+
+pub(super) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context(ConfigFileError::read(path)),
+    }
+}
+
+/// A value is literal (including Windows backslashes). Quotes protect semicolons
+/// and leading/trailing spaces. Never let a folder or player name add another key.
+pub fn ini_value(value: &str) -> std::io::Result<String> {
+    if value.contains(['\n', '\r', '\0']) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid line break or NUL in setting",
+        ));
+    }
+    Ok(
+        if value.contains(';') || value.starts_with('"') || value.trim() != value {
+            format!("\"{value}\"")
+        } else {
+            value.to_owned()
+        },
+    )
+}
+
+pub(super) struct StartupIni<'a> {
+    entries: Vec<(&'a str, &'a str, &'a [u8])>,
+}
+
+impl<'a> StartupIni<'a> {
+    pub(super) fn new(bytes: &'a [u8]) -> Self {
+        let mut section = "";
+        let mut entries = Vec::new();
+        for line in bytes
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(bytes)
+            .split(|b| *b == b'\n')
+        {
+            let line = line.trim_ascii();
+            match line.first() {
+                Some(b'[') => {
+                    section =
+                        crate::util::ini_writer::section_header_name(line).unwrap_or_default();
+                }
+                None | Some(b';' | b'#') => (),
+                _ => {
+                    let mut fields = line.splitn(2, |b| *b == b'=');
+                    if let (Some(key), Some(value)) = (fields.next(), fields.next())
+                        && let Ok(key) = std::str::from_utf8(key)
+                    {
+                        entries.push((section, key.trim(), value.trim_ascii()));
+                    }
+                }
+            }
+        }
+        Self { entries }
+    }
+
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(super) fn ignore_paths(&mut self) {
+        self.entries
+            .retain(|(section, _, _)| !section.eq_ignore_ascii_case("Paths"));
+    }
+
+    pub(super) fn get(&self, section: &str, key: &str) -> Result<Option<&'a str>> {
+        let Some((_, _, raw)) = self
+            .entries
+            .iter()
+            .find(|(s, k, _)| s.eq_ignore_ascii_case(section) && k.eq_ignore_ascii_case(key))
+        else {
+            return Ok(None);
+        };
+        let raw = if let Some(quoted) = raw.strip_prefix(b"\"") {
+            quoted
+                .rsplitn(2, |b| *b == b'"')
+                .nth(1)
+                .with_context(|| format!("[{section}] {key}: unterminated quote"))?
+        } else {
+            raw.split(|b| *b == b';')
+                .next()
+                .unwrap_or_default()
+                .trim_ascii_end()
+        };
+        let value =
+            std::str::from_utf8(raw).with_context(|| format!("[{section}] {key} must be UTF-8"))?;
+        ensure!(!value.contains('\0'), "invalid [{section}] {key}");
+        Ok(Some(value))
+    }
+
+    pub(super) fn flag(&self, section: &str, key: &str, default: bool) -> Result<bool> {
+        match self
+            .get(section, key)?
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            None | Some("") => Ok(default),
+            Some("yes" | "true" | "on" | "1") => Ok(true),
+            Some("no" | "false" | "off" | "0") => Ok(false),
+            _ => bail!("expected yes or no for [{section}] {key}"),
+        }
+    }
+
+    pub(super) fn installation(&self, directory: &Path) -> Result<Option<PathBuf>> {
+        Ok(self
+            .get("Paths", "InstallDir")?
+            .filter(|s| !s.is_empty())
+            .map(|path| join_folder(directory, Path::new(path))))
+    }
+
+    pub(super) fn config(&self, directory: &Path, fallback: &Path) -> Result<GameConfig> {
+        let game = self.get("Paths", "GameDir")?.filter(|s| !s.is_empty());
+        let installation = self.installation(directory)?;
+        let base = installation.as_deref().unwrap_or(directory);
+        let ra2_dir = game.map_or_else(
+            || fallback.to_owned(),
+            |path| join_folder(base, Path::new(path)),
+        );
+        let root = |key| -> Result<_> {
+            Ok(self
+                .get("INI", key)?
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned))
+        };
+        let ini = crate::util::ini_roots::IniRootConfig {
+            profile: root("Profile")?
+                .unwrap_or_else(|| "yr".into())
+                .to_ascii_lowercase()
+                .parse()
+                .map_err(anyhow::Error::msg)?,
+            rules: root("Rules")?,
+            art: root("Art")?,
+            ai: root("AI")?,
+            sound: root("Sound")?,
+            eva: root("EVA")?,
+            theater_suffix: root("TheaterSuffix")?,
+            theme: root("Theme")?,
+            battle: root("Battle")?,
+            mission: root("Mission")?,
+            mapsel: root("MapSel")?,
+            modes: root("Modes")?,
+            map_catalog: root("MapCatalog")?,
+        };
+        ini.validate().map_err(anyhow::Error::msg)?;
+        Ok(GameConfig {
+            ini,
+            paths: PathsConfig {
+                legacy_settings_dir: directory.to_owned(),
+                settings_dir: directory.to_owned(),
+                ra2_dir,
+                saved_game_dir: game.is_some(),
+                mod_name: self.get("Paths", "Mod")?.map(str::to_owned),
+                migration: None,
+            },
+            graphics: GraphicsConfig {
+                extra_animations: self.flag("VERA", "ExtraAnimations", true)?,
+                translucent_fog: self.flag("VERA", "TranslucentFog", false)?,
+                high_terrain_building_lift: self.flag("VERA", "HighTerrainBuildingLift", false)?,
+            },
+            gameplay: GameplayConfig {
+                input_delay_ticks: self
+                    .get("VERA", "InputDelayTicks")?
+                    .map(str::parse)
+                    .transpose()
+                    .context("[VERA] InputDelayTicks must be a whole number")?
+                    .unwrap_or_else(default_input_delay_ticks),
+                pause_on_focus_loss: self.flag("VERA", "PauseOnFocusLoss", false)?,
+            },
+            profile: ProfileConfig {
+                name: self.get("VERA", "PlayerName")?.map(str::to_owned),
+            },
+        })
+    }
+}
+
+/// A first-run folder picker or installer may have written the path before
+/// the first import of the player's options and keyboard.
+pub fn needs_import(bytes: &[u8]) -> bool {
+    StartupIni::new(bytes)
+        .flag("Paths", "ImportSettings", false)
+        .unwrap_or(false)
+}
+
+pub(super) fn new_profile() -> Vec<u8> {
+    b"[Paths]\r\nImportSettings=yes\r\n".to_vec()
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn publish_profile(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(dir)?;
+    fs::write_staged(dir, bytes, |stage| fs::rename(stage, path))
+}
+
+impl PathsConfig {
+    /// Bytes an options editor will see after a pending upgrade, without
+    /// writing the profile during inspection or an abandoned edit.
+    pub fn preview_migration(&self, previous: Option<Vec<u8>>) -> std::io::Result<Option<Vec<u8>>> {
+        match &self.migration {
+            Some(migration) => migration
+                .merge(previous)
+                .map(Some)
+                .map_err(std::io::Error::other),
+            None => Ok(previous),
+        }
+    }
+
+    /// Probes and asset readers see migrated values without changing any files.
+    /// Only a writable game launch or an explicit installation commits them.
+    pub fn commit_migration(&self) -> std::io::Result<()> {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if let Some(migration) = &self.migration {
+            migration.commit(self.settings_dir(), &self.ra2_dir)?;
+        }
+        Ok(())
+    }
+}
+
+/// Edit the selected profile without re-encoding unrelated sections.
+pub fn profile_for_game(directory: &Path, game: &Path) -> Result<Vec<u8>> {
+    ensure!(
+        !resolved_directory(directory).starts_with(resolved_directory(game)),
+        "VERA settings must be outside the game folder"
+    );
+    let path = profile_path(directory);
+    let bytes = read_optional(&path)?.unwrap_or_else(new_profile);
+    let ini = StartupIni::new(&bytes);
+    if let Some(saved) = ini.get("Paths", "GameDir")?.filter(|s| !s.is_empty()) {
+        let root = ini.installation(directory)?;
+        let current = join_folder(root.as_deref().unwrap_or(directory), Path::new(saved));
+        if resolved_directory(&current) == resolved_directory(game) {
+            // A repair install selecting the same game must not pin a
+            // portable, relative path to today's drive letter.
+            return Ok(bytes);
+        }
+    }
+    let value = ini_value(game.to_str().context("game folder is not UTF-8")?)?;
+    Ok(set_ini_values(&bytes, "Paths", &[("GameDir", &value)]))
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn select_game_folder(directory: &Path, game: &Path) -> Result<()> {
+    ensure!(
+        !resolved_directory(directory).starts_with(resolved_directory(game)),
+        "VERA settings must be outside the game folder"
+    );
+    // Resolve a locator before checking the destination. A read-only asset
+    // fallback must never redirect an explicit write into a different profile.
+    let config =
+        GameConfig::read_explicit(directory, game, default_settings_dir().ok().as_deref())?;
+    ensure!(
+        !resolved_directory(config.paths.settings_dir()).starts_with(resolved_directory(game)),
+        "VERA settings must be outside the game folder"
+    );
+    config.paths.commit_migration()?;
+    let directory = config.paths.settings_dir();
+    let bytes = profile_for_game(directory, game)?;
+    publish_profile(&profile_path(directory), &bytes)?;
+    Ok(())
+}

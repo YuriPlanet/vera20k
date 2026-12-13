@@ -88,26 +88,26 @@ Ares=yes
 
 ## 宿主机配置
 
-没有 mod 的 `[Files]` 声明时，`config.toml` 可以选择 INI 根：
+没有 mod 的 `[Files]` 声明时，`VERA.INI` 可以选择 INI 根：
 
-```toml
-[ini]
-profile = "custom"
-rules = "example-rules.ini"
-art = "example-art.ini"
-ai = "example-ai.ini"
-sound = "example-sound.ini"
-eva = "example-eva.ini"
-theater_suffix = "example"
-theme = "example-theme.ini"
-battle = "example-battle.ini"
-mission = "example-mission.ini"
-mapsel = "example-mapselect.ini"
-modes = "example-modes.ini"
-map_catalog = "example-maps.pkt"
+```ini
+[INI]
+Profile=custom
+Rules=example-rules.ini
+Art=example-art.ini
+AI=example-ai.ini
+Sound=example-sound.ini
+EVA=example-eva.ini
+TheaterSuffix=example
+Theme=example-theme.ini
+Battle=example-battle.ini
+Mission=example-mission.ini
+MapSel=example-mapselect.ini
+Modes=example-modes.ini
+MapCatalog=example-maps.pkt
 ```
 
-`yr` 是默认配置档，使用原版三元组。`custom` 要求三个名称（规则/美术/AI）全部给出。`auto` 校验原版三元组，不会去发现 mod。可选条目沿用与 `[Files]` 相同的默认值与校验。宿主机的 `[ini]` 设置不选择归档名。
+`yr` 是默认配置档，使用原版三元组。`custom` 要求三个名称（规则/美术/AI）全部给出。`auto` 校验原版三元组，不会去发现 mod。可选条目沿用与 `[Files]` 相同的默认值与校验。宿主机的 `[INI]` 设置不选择归档名。
 
 ## 检查
 
@@ -118,7 +118,7 @@ asset ini-roots --ra2-dir <game directory> --mod-dir <mod directory>
 asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <game directory> --mod-dir <mod directory>
 ```
 
-`--mod-dir` 会读取该文件夹的 `mod.ini`，覆盖其文件并应用其扩展要求。它不使用桌面端已选中的 mod。不带它时，INI 命令使用宿主机的 `[ini]` 设置，除非用 `--ini-profile yr|auto|custom` 整体替换。命令行自定义配置档必须同时提供 `--rules-ini`、`--art-ini` 与 `--ai-ini`。
+`--mod-dir` 会读取该文件夹的 `mod.ini`，覆盖其文件并应用其扩展要求。它不使用桌面端已选中的 mod。不带它时，INI 命令使用宿主机的 `[INI]` 设置，除非用 `--ini-profile yr|auto|custom` 整体替换。命令行自定义配置档必须同时提供 `--rules-ini`、`--art-ini` 与 `--ai-ini`。
 
 `ini-roots --all-mixes` 仍是明确的、仅限工具的更大范围搜索，不是游戏的挂载策略。源名称与哈希描述被消费的输入，不构成与整个 mod 的兼容性。
 

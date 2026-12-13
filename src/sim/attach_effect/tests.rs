@@ -157,9 +157,8 @@ fn spawn(
 fn health(sim: &Simulation, id: u64) -> i32 {
     sim.substrate
         .entities
-        .get(id)
+        .health(id)
         .expect("live entity")
-        .health
         .current()
 }
 
@@ -374,9 +373,10 @@ fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
     let detonate = |sim: &mut Simulation, warhead: &str| {
         let warhead_ref = sim.interner.intern(warhead);
         let impact = {
-            let entity = sim.substrate.entities.get(target).unwrap();
+            let (entity, status) = sim.substrate.entities.get_with_status(target).unwrap();
             crate::sim::movement::ground_pose::object_get_coords(
                 entity,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         };
@@ -450,9 +450,10 @@ fn a_removed_effect_fires_its_remove_weapon() {
 
     let warhead_ref = sim.interner.intern("REMWH");
     let impact = {
-        let entity = sim.substrate.entities.get(target).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(target).unwrap();
         crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         )
     };
@@ -745,9 +746,10 @@ fn attach_effect_crit_modifiers_fold_into_the_warhead_chance() {
         let dice = probe.random_double();
         assert!(dice > 0.05, "the seed's dice must miss the base chance");
         let coords = {
-            let target = sim.entities().get(target).expect("target");
+            let (target, status) = sim.entities().get_with_status(target).expect("target");
             crate::sim::movement::ground_pose::object_get_coords(
                 target,
+                status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         };
@@ -773,7 +775,7 @@ fn attach_effect_crit_modifiers_fold_into_the_warhead_chance() {
             None,
         );
         run.finish();
-        500 - sim.entities().get(target).unwrap().health.current()
+        500 - sim.entities().health(target).unwrap().current()
     };
 
     assert_eq!(crit_damage("", ""), 0, "no effect keeps the base chance");
@@ -1164,6 +1166,45 @@ fn an_attach_effect_disable_weapons_returns_rearm() {
     );
 }
 
+#[test]
+fn only_a_boarded_rider_inherits_open_topped_range_modifiers() {
+    use crate::sim::passenger::PassengerRole;
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=RIDER\n1=TRANSPORT\n\
+         [RIDER]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [TRANSPORT]\nStrength=1000\nSpeed=6\nArmor=none\nOpenTopped=yes\n\
+         OpenTopped.UseTransportRangeModifiers=yes\n",
+        3838,
+    );
+    let rider = spawn(&mut sim, &rules, "RIDER", "Russians", 20, 20);
+    let carrier = spawn(&mut sim, &rules, "TRANSPORT", "Russians", 21, 20);
+    // Aircraft unload can clear the seat before the boarding link.
+    let mut unloaded = PassengerRole::boarded_for_test(carrier, true);
+    unloaded.clear_carrier_relation();
+    for (role, expected) in [
+        (PassengerRole::inside_for_test(carrier, false), rider),
+        (PassengerRole::boarded_for_test(carrier, true), carrier),
+        (unloaded, carrier),
+        (PassengerRole::default(), rider),
+    ] {
+        sim.substrate
+            .entities
+            .get_mut(rider)
+            .unwrap()
+            .set_passenger_role_for_test(role);
+        assert_eq!(
+            range_modifier_source(
+                sim.substrate.entities.get(rider).unwrap(),
+                Some(&sim.substrate.entities),
+                &rules,
+                &sim.interner,
+            )
+            .stable_id(),
+            expected,
+        );
+    }
+}
+
 /// Phobos `OpenTopped.CheckTransportDisableWeapons`: a passenger in an
 /// open-topped transport cannot fire while the transport's `DisableWeapons`
 /// effect is active; the refusal is OutOfRange after T32/T33 pass and before
@@ -1424,11 +1465,15 @@ fn temporal_action_pauses_the_effect_animation() {
         .instances()[0]
         .anim()
         .expect("the effect animation");
-    sim.substrate
+    let (entity, status) = sim
+        .substrate
         .entities
-        .get_mut(target)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(1));
+        .get_mut_with_status_for_test(target)
+        .unwrap();
+    entity.set_temporal_for_test(
+        status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(1),
+    );
     crate::sim::attach_effect::update_phobos_attach_effects_temporal(
         target,
         &rules,
@@ -1466,11 +1511,12 @@ fn temporal_action_pauses_the_effect_animation() {
         "Temporal alone does not set the pause byte"
     );
 
-    sim.substrate
+    let (entity, status) = sim
+        .substrate
         .entities
-        .get_mut(target)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::default());
+        .get_mut_with_status_for_test(target)
+        .unwrap();
+    entity.set_temporal_for_test(status, crate::sim::temporal::TemporalState::default());
     sim.update_phobos_attach_effects(target, &rules);
     assert!(
         !sim.substrate
@@ -1646,12 +1692,21 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
          [HIT]\nAttachEffect.AttachTypes=STICKY\n\
          [AttachEffectTypes]\n0=STICKY\n\
          [STICKY]\nDuration=100\nDiscardOn=ownerchange\n\
-         DiscardOn.OwnerChange.HumanToComputer=yes\n\
+         DiscardOn.OwnerChange.HumanToComputer=yes\nDiscardOn.OwnerChange.ComputerToHuman=no\n\
          DiscardOn.OwnerChange.IgnoreRevertOnExit=yes\n",
         48,
     );
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let other = spawn(&mut sim, &rules, "OTHER", "Russians", 24, 20);
+    // A non-transport cargo admission keeps the carrier relation alone.
+    // It must not suppress the ordinary owner-change discard.
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
+            other, false,
+        ));
     let warhead = sim.interner.intern("HIT");
     sim.apply_warhead_attach_effects(
         target,
@@ -1673,45 +1728,50 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
             .instances()[0]
             .should_be_discarded
     };
-    phobos_attach_effects_on_owner_change(
-        &mut sim.substrate.entities,
-        &sim.session,
-        &mut sim.interner,
-        &sim.houses,
-        target,
-        old_owner,
-        new_owner,
-        &rules,
+    let change = |sim: &mut Simulation, old_owner, new_owner| {
+        phobos_attach_effects_on_owner_change(
+            &mut sim.substrate.entities,
+            &sim.session,
+            &mut sim.interner,
+            &sim.houses,
+            target,
+            old_owner,
+            new_owner,
+            &rules,
+        );
+    };
+    change(&mut sim, new_owner, old_owner);
+    assert!(!discarded(&sim), "the reverse direction is disabled");
+    change(&mut sim, old_owner, new_owner);
+    assert!(discarded(&sim), "ordinary cargo cannot block a discard");
+    change(&mut sim, new_owner, old_owner);
+    assert!(
+        discarded(&sim),
+        "an unrelated transfer preserves a pending discard"
     );
-    assert!(discarded(&sim), "human to computer discards by default");
 
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .phobos_attach_effects_mut()
-        .instances[0]
-        .should_be_discarded = false;
+    let set_role = |sim: &mut Simulation, role| {
+        sim.substrate
+            .entities
+            .get_mut(target)
+            .unwrap()
+            .set_passenger_role_for_test(role);
+    };
+    use crate::sim::passenger::PassengerRole;
+    set_role(&mut sim, PassengerRole::boarded_for_test(other, false));
+    change(&mut sim, old_owner, new_owner);
+    assert!(!discarded(&sim), "boarding cancels a pending discard");
+    set_role(&mut sim, PassengerRole::default());
+    change(&mut sim, old_owner, new_owner);
+    assert!(discarded(&sim), "unboarded human to computer discards");
     sim.substrate
         .entities
         .get_mut(target)
         .unwrap()
         .seldom
         .phobos_revert_on_exit_latch = crate::sim::auto_death::RevertOnExitLatch::held_for_test();
-    phobos_attach_effects_on_owner_change(
-        &mut sim.substrate.entities,
-        &sim.session,
-        &mut sim.interner,
-        &sim.houses,
-        target,
-        old_owner,
-        new_owner,
-        &rules,
-    );
-    assert!(
-        !discarded(&sim),
-        "IgnoreRevertOnExit keeps the effect through an exit revert"
-    );
+    change(&mut sim, old_owner, new_owner);
+    assert!(!discarded(&sim), "the exit exemption also clears the flag");
 }
 
 #[test]

@@ -1,3 +1,7 @@
+import { createMapBrowser } from './mapBrowser';
+import { mapDimensions } from '../../features/mapBrowser';
+import { syncRangeFill } from '../../ui/range';
+import { playText } from '../../features/playText';
 import {
   createLobbyRoom,
   isTauriRuntime,
@@ -204,7 +208,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         `<button id="${id}" type="button" class="relative px-3 py-1.5 rounded-[2px] text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${modeTab === tab ? 'bg-[#173966]/90 text-white' : 'text-[#82aad4] hover:text-white'}">${esc(label)}${activeDot ? `<span data-rm-adv-dot class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#62c2ff] pointer-events-none"></span>` : ''}</button>`;
 
       const root = openModal(`
-        <div class="glass-modal rounded-[4px] w-[min(94vw,640px)] max-h-[88vh] flex flex-col overflow-hidden">
+        <div class="glass-modal generator-dialog rounded-[4px] flex flex-col overflow-hidden">
           <div class="shrink-0 px-5 py-3 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <h2 class="font-bold text-sm uppercase tracking-wider text-white truncate">${esc(eu.randomMapTitle)}</h2>
@@ -379,17 +383,17 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               </label>
             `
             }
-            <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-[#52a0f2]/25">
-              <label class="flex items-center gap-1.5 text-[#b4d6f8] cursor-pointer">
-                <input id="rm-bookmark" type="checkbox" ${bookmarkOnGenerate ? 'checked' : ''} class="accent-[#3698ff]" />
-                <span>${esc(L('Bookmark VR1 seed', '收藏 VR1 种子到地图库', 'VR1-Seed merken', 'บันทึกซี้ด VR1', 'Lưu mã seed VR1'))}</span>
-              </label>
-              <div class="flex gap-2">
-                <button id="rm-cancel" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(tr().modals.cancel)}</button>
-                <button id="rm-run" ${generating ? 'disabled' : ''} class="btn-amber h-8 px-5 rounded-[2px] font-bold uppercase cursor-pointer ${generating ? 'opacity-60' : ''}">
-                  ${esc(generating ? eu.generatingBtn : eu.generateActionBtn)}
-                </button>
-              </div>
+          </div>
+          <div class="generator-actions">
+            <label class="flex items-center gap-1.5 text-[#b4d6f8] cursor-pointer">
+              <input id="rm-bookmark" type="checkbox" ${bookmarkOnGenerate ? 'checked' : ''} class="accent-[#3698ff]" />
+              <span>${esc(L('Bookmark VR1 seed', '收藏 VR1 种子到地图库', 'VR1-Seed merken', 'บันทึกซี้ด VR1', 'Lưu mã seed VR1'))}</span>
+            </label>
+            <div class="flex gap-2">
+              <button id="rm-cancel" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(tr().modals.cancel)}</button>
+              <button id="rm-run" ${generating ? 'disabled' : ''} class="btn-amber h-8 px-5 rounded-[2px] font-bold uppercase cursor-pointer ${generating ? 'opacity-60' : ''}">
+                ${esc(generating ? eu.generatingBtn : eu.generateActionBtn)}
+              </button>
             </div>
           </div>
         </div>
@@ -525,7 +529,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         renderModal();
       });
       root.querySelectorAll<HTMLInputElement>('[data-rm-adv]').forEach((inp) => {
+        syncRangeFill(inp);
         inp.oninput = () => {
+          syncRangeFill(inp);
           const key = inp.dataset.rmAdv as keyof RmgAdvancedValues;
           const val = Number(inp.value);
           advanced[key] = val;
@@ -688,7 +694,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     }
     const root = openModal(`
       <div class="glass-modal rounded-[4px] w-[min(94vw,1260px)] max-h-[90vh] overflow-hidden">
-        <div class="relative bg-[#030812] flex items-center justify-center max-h-[88vh]">
+        <div class="map-lightbox">
           <div class="relative inline-flex max-w-full items-center justify-center">
             <img src="${prev.src}" alt="${esc(displayTitle)}" class="block max-w-full max-h-[82vh] w-auto h-auto ${prev.isLoading ? 'opacity-65' : ''}" />
             ${prev.spawns
@@ -715,9 +721,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               })
               .join('')}
           </div>
-          <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#040a16]/95 via-[#040a16]/50 to-transparent pointer-events-none"></div>
-          <button id="modal-close-x" class="absolute top-3.5 right-3.5 btn-steel w-8 h-8 rounded-[2px] cursor-pointer">✕</button>
-          <div class="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3">
+
+          <button id="modal-close-x" aria-label="${esc(tr().modals.close)}" class="map-close btn-steel rounded-[2px] cursor-pointer">✕</button>
+          <div class="map-lightbox-actions">
             <div>
               <div class="text-xl font-bold text-white flex items-center gap-2">
                 <span>${esc(displayTitle)}</span>
@@ -771,7 +777,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
 
     const root = openModal(`
       <div class="glass-modal rounded-[4px] w-[min(94vw,1260px)] max-h-[90vh] overflow-hidden">
-        <div class="relative bg-[#02050a] flex items-center justify-center max-h-[88vh] min-h-[320px]">
+        <div class="map-lightbox">
           <div class="relative inline-flex max-w-full items-center justify-center">
             ${
               imgSrc
@@ -789,9 +795,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               )
               .join('')}
           </div>
-          <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#040a16]/95 via-[#040a16]/50 to-transparent pointer-events-none"></div>
-          <button id="local-lb-close" class="absolute top-3.5 right-3.5 btn-steel w-8 h-8 rounded-[2px] cursor-pointer">✕</button>
-          <div class="absolute bottom-4 left-5 right-5 flex flex-wrap items-end justify-between gap-3">
+
+          <button id="local-lb-close" aria-label="${esc(tr().modals.close)}" class="map-close btn-steel rounded-[2px] cursor-pointer">✕</button>
+          <div class="map-lightbox-actions">
             <div>
               <div class="text-xl font-bold text-white flex items-center gap-2">
                 <span>${esc(title)}</span>
@@ -861,7 +867,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       const root = session.open(
         `
         <div class="glass-modal rounded-[4px] w-[min(94vw,1260px)] max-h-[90vh] overflow-hidden">
-          <div class="relative bg-[#02050a] flex items-center justify-center max-h-[88vh] min-h-[340px]">
+          <div class="map-lightbox">
             <div class="relative inline-flex max-w-full items-center justify-center">
               ${
                 vis.src
@@ -879,9 +885,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                 )
                 .join('')}
             </div>
-            <div class="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#040a16]/96 via-[#040a16]/60 to-transparent pointer-events-none"></div>
-            <button id="online-lb-close" type="button" class="absolute top-3.5 right-3.5 btn-steel w-8 h-8 rounded-[2px] cursor-pointer">✕</button>
-            <div class="absolute bottom-4 left-5 right-5 flex flex-wrap items-end justify-between gap-3">
+
+            <button id="online-lb-close" type="button" aria-label="${esc(tr().modals.close)}" class="map-close btn-steel rounded-[2px] cursor-pointer">✕</button>
+            <div class="map-lightbox-actions">
               <div class="min-w-0 max-w-[68%]">
                 <div class="text-lg sm:text-xl font-bold text-white flex flex-wrap items-center gap-2">
                   <span class="break-words">${esc(entry.name)}</span>
@@ -1011,7 +1017,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         (isTauriRuntime() ? null : theaterFallbackArt(selectedMap.theater))
       : null;
     const selectedMapBannerHtml = selectedMap
-      ? `<div id="cr-map-banner" class="recessed-panel rounded-[3px] p-2.5 flex items-center justify-between gap-2.5 border border-[#52a0f2]/40 bg-[#071932]/75">
+      ? `<div id="cr-map-banner" role="group" aria-label="${esc(tr().subNav.maps)}" class="recessed-panel rounded-[3px] p-2.5 flex items-center justify-between gap-2.5 border border-[#52a0f2]/40 bg-[#071932]/75">
            <div class="flex items-center gap-2.5 min-w-0">
              ${
                preselectedThumb
@@ -1019,7 +1025,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                  : `<div class="w-14 h-9 rounded-[2px] bg-[#040d1e] border border-[#52a0f2]/30 flex items-center justify-center font-mono text-[10px] text-[#7cc4ff] shrink-0">${selectedMap.maxPlayers ? `${selectedMap.maxPlayers}P` : 'MAP'}</div>`
              }
              <div class="min-w-0">
-               <div class="text-[10px] font-mono uppercase tracking-wider text-[#78c4ff]">${esc(L('Preselected Map', '已选房间地图', 'Vorausgewählte Karte', 'แผนที่ที่เลือกไว้', 'Bản đồ đã chọn sẵn'))}</div>
+
                <div class="font-bold text-xs text-white truncate" title="${esc(selectedMap.name)}">${esc(selectedMap.name)}</div>
                ${selectedMap.maxPlayers ? `<div class="text-[11px] font-mono text-[#8eb6e0]">${selectedMap.maxPlayers}P${selectedMap.theater ? ` · ${esc(tr().theaters[selectedMap.theater] || selectedMap.theater)}` : ''}</div>` : ''}
              </div>
@@ -1028,41 +1034,56 @@ export function createMapModals(rawDeps: MapModalsDeps) {
          </div>`
       : '';
     const root = openModal(`
-      <div class="glass-modal rounded-[4px] w-[min(94vw,500px)] max-h-[88vh] flex flex-col overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-labelledby="create-title" class="glass-modal create-room-dialog">
         <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between">
-          <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(m.createTitle)}</h2>
-          <button id="cr-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
+          <h2 id="create-title" class="font-bold text-sm uppercase tracking-wider text-white">${esc(m.createTitle)}</h2>
+          <button id="cr-close" aria-label="${esc(m.close)}" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
         </div>
-        <form id="cr-form" class="p-5 space-y-3.5 text-xs overflow-y-auto min-h-0">
+        <form id="cr-form">
           <label class="block space-y-1"><span class="text-[#94bce6]">${esc(m.lobbyName)}</span><input id="cr-name" required value="${esc(nick)}'s_game" class="sc-input w-full h-9 px-3 rounded-[2px] text-sm" /></label>
           ${selectedMapBannerHtml}
           <div class="grid grid-cols-2 gap-3">
             <label class="block space-y-1"><span class="text-[#94bce6]">${esc(m.mode)}</span><select id="cr-mode" class="sc-input w-full h-8 px-2.5 rounded-[2px]">${availableModes.map((sm) => `<option value="${sm.id}" ${sm.id === 1 ? 'selected' : ''}>${esc(tr().gameModes[sm.id] || sm.label)}</option>`).join('')}</select></label>
             <label class="block space-y-1"><span class="text-[#94bce6]">${esc(m.maxPlayers)}</span><select id="cr-max" class="sc-input w-full h-8 px-2.5 rounded-[2px] font-mono">${Array.from({ length: 29 }, (_, i) => i + 2).map((n) => `<option value="${n}" ${n === 30 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
           </div>
-          <div class="grid grid-cols-2 gap-3">
-            <label class="block space-y-1"><span class="text-[#94bce6]">${esc(m.watching)}</span><select id="cr-watch" class="sc-input w-full h-8 px-2.5 rounded-[2px]"><option value="live" selected>${esc(rTr.watchLive)}</option><option value="delayed">${esc(rTr.watchDelayed)}</option><option value="off">${esc(rTr.watchOff)}</option></select></label>
-            <label class="block space-y-1"><span class="text-[#94bce6]">${esc(m.passwordOpt)}</span><input id="cr-pass" type="password" placeholder="${esc(m.publicPlaceholder)}" class="sc-input w-full h-8 px-2.5 rounded-[2px]" /></label>
+          <div class="room-access">
+            <label for="cr-ranked"><input type="checkbox" id="cr-ranked" checked />${esc(m.rankedCheck)}</label>
+            <label for="cr-allow-spec"><input id="cr-allow-spec" type="checkbox" checked />${esc(rTr.allowSpectators)}</label>
+            <label for="cr-private"><input id="cr-private" type="checkbox" />${esc(playText('privateRoom'))}</label>
+            <input id="cr-pass" type="password" class="sc-input" autocomplete="new-password" placeholder="${esc(tr().onlineUi.passwordLabel)}" aria-label="${esc(tr().onlineUi.passwordLabel)}" disabled hidden />
           </div>
-          <div class="space-y-2">
-            <label class="flex items-center gap-2 text-[#d4ebff] cursor-pointer">
-              <input id="cr-allow-spec" type="checkbox" checked class="accent-[#3698ff]" />
-              <span>${esc(rTr.allowSpectators)}</span>
-            </label>
-            <label class="flex items-center gap-2 text-[#d4ebff] cursor-pointer">
-              <input id="cr-ranked" type="checkbox" checked class="accent-[#3698ff]" />
-              <span>${esc(m.rankedCheck)}</span>
-            </label>
-          </div>
-          <div class="flex justify-end gap-2.5 pt-3 border-t border-[#52a0f2]/25">
-            <button type="button" id="cr-cancel" class="btn-steel h-9 px-4 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(m.cancel)}</button>
-            <button type="submit" class="btn-amber h-9 px-6 rounded-[2px] font-bold uppercase cursor-pointer">${esc(m.createBtn)}</button>
-          </div>
+            <label class="room-viewers"><span class="text-[#94bce6]">${esc(tr().openLobbies.watchLive)}</span><select id="cr-watch" class="sc-input w-full h-8 px-2.5 rounded-[2px]"><option value="live" selected>${esc(rTr.watchLive)}</option><option value="delayed">${esc(rTr.watchDelayed)}</option><option value="off">${esc(rTr.watchOff)}</option></select></label>
         </form>
+        <div class="dialog-actions">
+            <button type="button" id="cr-cancel" class="btn-steel h-9 px-4 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(m.cancel)}</button>
+            <button type="submit" form="cr-form" class="btn-amber h-9 px-6 rounded-[2px] font-bold uppercase cursor-pointer">${esc(m.createBtn)}</button>
+          </div>
       </div>
     `);
-    const crMaxSel = root.querySelector('#cr-max') as HTMLSelectElement | null;
-    if (crMaxSel) crMaxSel.value = '30';
+    const privateRoom = root.querySelector<HTMLInputElement>('#cr-private')!;
+    const passwordEntry = root.querySelector<HTMLInputElement>('#cr-pass')!;
+    privateRoom.onchange = () => {
+      passwordEntry.hidden = passwordEntry.disabled = !privateRoom.checked;
+      passwordEntry.required = privateRoom.checked;
+      if (privateRoom.checked) passwordEntry.focus();
+      else passwordEntry.value = '';
+    };
+    const mode = root.querySelector<HTMLSelectElement>('#cr-mode')!;
+    const capacity = root.querySelector<HTMLSelectElement>('#cr-max')!;
+    const spectators = root.querySelector<HTMLInputElement>('#cr-allow-spec')!;
+    let preferredMax = 30;
+    const applyModeLimits = () => {
+      const rules = getStockRoomModeById(Number(mode.value));
+      const limit = rules.setup_player_limit || 30;
+      for (const option of capacity.options) option.disabled = Number(option.value) > limit;
+      capacity.value = String(Math.min(preferredMax, limit));
+      spectators.disabled = !rules.observers_allowed;
+      spectators.closest('label')!.hidden = spectators.disabled;
+    };
+    capacity.onchange = () => { preferredMax = Number(capacity.value); };
+    mode.onchange = applyModeLimits;
+    applyModeLimits();
+    root.querySelector<HTMLInputElement>('#cr-name')?.select();
     root.querySelector('#cr-clear-map')?.addEventListener('click', () => {
       selectedMap = null;
       root.querySelector('#cr-map-banner')?.remove();
@@ -1077,7 +1098,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       const rawMax = Number((document.getElementById('cr-max') as HTMLSelectElement).value) || 30;
       const maxUsers = pickedMode.setup_player_limit ? Math.min(rawMax, pickedMode.setup_player_limit) : rawMax;
       const watching = (document.getElementById('cr-watch') as HTMLSelectElement).value;
-      const password = (document.getElementById('cr-pass') as HTMLInputElement).value;
+      const password = privateRoom.checked ? passwordEntry.value : '';
       const allowSpectators =
         pickedMode.observers_allowed &&
         Boolean((document.getElementById('cr-allow-spec') as HTMLInputElement | null)?.checked ?? true);
@@ -1212,6 +1233,30 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     });
   }
 
+  function updatePickerPreview(
+    root: HTMLElement, selector: string, path: string, requestPreview: boolean,
+    confirm: (entry: LocalMapEntry) => void,
+  ) {
+    const pane = root.querySelector<HTMLElement>(selector);
+    if (!pane) return;
+    const entry = state.localMaps.find(mp => mp.path === path) ?? null;
+    pane.hidden = !entry;
+    for (const row of root.querySelectorAll<HTMLElement>('[data-sk-hover-map], [data-pick-local-map]')) {
+      const shown = (row.dataset.skHoverMap ?? row.dataset.pickLocalMap) === path;
+      row.classList.toggle('selected', shown);
+    }
+    if (entry && requestPreview) ensureHdPreview(entry.path, true);
+    setHtmlPreservingImages(pane, renderPickerHdPreviewHtml(entry));
+    const select = pane.querySelector<HTMLButtonElement>('#picker-confirm-btn');
+    if (select && entry) select.onclick = () => confirm(entry);
+    const starts = pane.querySelector<HTMLButtonElement>('[data-picker-starts]');
+    if (starts) starts.onclick = () => {
+      state.showLargeMapStarts = !state.showLargeMapStarts;
+      updatePickerPreview(root, selector, path, false, confirm);
+      pane.querySelector<HTMLButtonElement>('[data-picker-starts]')?.focus({ preventScroll: true });
+    };
+  }
+
   function renderPickerHdPreviewHtml(entry: LocalMapEntry | null): string {
     const eu = tr().engineUi;
     if (!entry) {
@@ -1225,13 +1270,13 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     if (hd) previewRuntime.lastPickerMapImgSrc = hd.dataUrl;
     else previewRuntime.lastPickerMapImgSrc = '';
     return `
-      <div class="space-y-2.5 flex flex-col h-full">
+      <div class="picker-preview">
         <div class="map-art-frame relative aspect-[16/10] w-full flex items-center justify-center [container-type:size]">
           ${
             hd
               ? `<div class="relative inline-flex items-center justify-center rounded-[4px] overflow-hidden border border-[#52a0f2]/25 shadow-[0_8px_22px_rgba(0,0,0,0.48)]">
                   <img src="${hd.dataUrl}" alt="${esc(entry.name)}" decoding="sync" class="block max-w-[100cqw] max-h-[100cqh] w-auto h-auto ${animatePickerFade ? 'map-fade' : ''}" />
-                  ${hd.markers
+                  ${(hd.markers.length <= 16 || state.showLargeMapStarts ? hd.markers : [])
                     .map((sp) =>
                       renderRa2SpawnPinHtml({
                         n: sp.n,
@@ -1241,6 +1286,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                       })
                     )
                     .join('')}
+                  ${hd.markers.length > 16 ? `<button type="button" class="large-map-toggle" data-picker-starts aria-pressed="${state.showLargeMapStarts}">${esc(state.showLargeMapStarts ? tr().openLobbies.spawnsOn : tr().openLobbies.spawnsOff)}</button>` : ''}
                 </div>`
               : fallbackArt
                 ? `<div class="relative inline-flex items-center justify-center rounded-[4px] overflow-hidden border border-[#52a0f2]/25 shadow-[0_8px_22px_rgba(0,0,0,0.48)]">
@@ -1254,12 +1300,11 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               : ''
           }
         </div>
-        <div class="space-y-1 text-xs">
-          <div class="font-bold text-sm text-white truncate" title="${esc(entry.name)}">${esc(entry.name)}</div>
-          <div class="text-[#8cb4de] font-mono">${entry.maxPlayers}P · ${esc(tr().theaters[entry.theater] || entry.theater)} · ${formatBytes(entry.sizeBytes)}</div>
-          <div class="text-[11px] font-mono text-[#6a90b8] truncate">${esc(entry.filename)}</div>
+        <div class="picker-details">
+          <div class="font-bold text-white truncate" title="${esc(pickerRowTitle(entry))}">${esc(entry.name)}</div>
+          <div class="text-[#8cb4de] font-mono">${entry.maxPlayers}P${esc(mapDimensions(entry))} · ${esc(tr().theaters[entry.theater] || entry.theater)}</div>
         </div>
-        <button type="button" id="picker-confirm-btn" class="mt-auto btn-amber h-9 w-full rounded-[3px] text-xs font-bold uppercase cursor-pointer">${esc(L('Select This Map', '使用此地图', 'Diese Karte wählen', 'เลือกแผนที่นี้', 'Chọn bản đồ này'))}</button>
+        <button type="button" id="picker-confirm-btn" class="btn-amber w-full rounded-[3px] font-bold uppercase cursor-pointer">${esc(L('Select This Map', '使用此地图', 'Diese Karte wählen', 'เลือกแผนที่นี้', 'Chọn bản đồ này'))}</button>
       </div>
     `;
   }
@@ -1278,31 +1323,32 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       </div>
       <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
         ${recentEntries
-          .map((mp) => {
+          .map(mp => {
             const active = mp.path === selectedPath;
-            const thumb =
-              state.hdPreviews[mp.path]?.dataUrl ||
-              state.mapCardPreviews[mp.path]?.dataUrl ||
-              (isTauriRuntime() ? null : theaterFallbackArt(mp.theater));
-            return `
-              <button type="button" ${dataAttr}="${esc(mp.path)}" data-recent-name="${esc(mp.name)}" class="shrink-0 max-w-[190px] inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-[3px] border text-left cursor-pointer transition-colors ${
-                active
-                  ? 'bg-[#154586]/90 border-[#72c6ff]/80 text-white shadow-[0_0_10px_rgba(68,162,255,0.28)]'
-                  : 'bg-[#08172e]/85 border-[#52a0f2]/28 text-[#cde4ff] hover:text-white hover:bg-[#102c54]/90 hover:border-[#72c6ff]/55'
-              }" title="${esc(mp.name)} (${mp.maxPlayers}P)">
-                ${
-                  thumb
-                    ? `<img src="${thumb}" alt="" class="w-7 h-5 rounded-[2px] object-cover border border-[#5cb0ff]/35 shrink-0" />`
-                    : `<span class="w-7 h-5 rounded-[2px] bg-[#040d1d] border border-[#52a0f2]/30 flex items-center justify-center font-mono text-[9px] text-[#7cc4ff] shrink-0">${mp.maxPlayers}P</span>`
-                }
-                <span class="text-[11px] font-semibold truncate">${esc(mp.name)}</span>
-                <span class="font-mono text-[10px] text-[#7ec4ff] shrink-0">${mp.maxPlayers}P</span>
-              </button>
-            `;
+            return `<button type="button" ${dataAttr}="${esc(mp.path)}" data-recent-name="${esc(mp.name)}"
+              class="picker-recent" aria-pressed="${active}" title="${esc(pickerRowTitle(mp))}">${esc(mp.name)}</button>`;
           })
           .join('')}
       </div>
     `;
+  }
+
+  function emptyPickerList(): string {
+    if (!state.localMaps.length) return `<p class="filter-empty">${esc(tr().engineUi.noLocalMapsFound)}</p>`;
+    return `<div class="filter-empty">${esc(playText('noResults'))}
+      <button type="button" class="mode-link" data-clear-map-search>${esc(playText('clearFilters'))}</button>
+    </div>`;
+  }
+
+  function pickerRowTitle(mp: LocalMapEntry) {
+    return [mp.path, mp.author, formatBytes(mp.sizeBytes), mp.source === 'generated' && tr().engineUi.sourceGenerated,
+      state.hdPreviews[mp.path] && 'HD'].filter(Boolean).join(' · ');
+  }
+
+  function browseOnlineMaps() {
+    closeModal();
+    state.mapLibView = 'online';
+    setTopSection('library', 'maps');
   }
 
   function openSkirmishMapPickerModal(): void {
@@ -1310,61 +1356,45 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     const eu = tr().engineUi;
     const sk = state.skirmish;
     const sortOptions = getMapSortOptions(state.lang);
-    let playerFilter: 'all' | '2' | '4' | '6' | '8' | '9+' = 'all';
+    const browser = createMapBrowser('skirmish');
     let previewPath = sk.mapPath || state.localMaps[0]?.path || '';
     let hoverTimer: number | null = null;
 
     const root = openModal(`
-      <div class="glass-modal rounded-[4px] w-[min(94vw,1120px)] h-[min(86vh,780px)] flex flex-col overflow-hidden">
+      <div class="glass-modal map-picker rounded-[4px] flex flex-col overflow-hidden">
         <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-3">
           <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(eu.selectMapHeading)} (${state.localMaps.length})</h2>
-          <button id="skmp-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
+          <button id="skmp-close" aria-label="${esc(m.close)}" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
         </div>
-        <div class="shrink-0 px-4 py-3 border-b border-[#52a0f2]/20 bg-[#061224]/65 flex flex-wrap items-center gap-2 text-xs">
-          <input id="sk-map-search" value="${esc(sk.mapSearch)}" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
+        ${browser.tabs()}
+        <div class="picker-tools">
+          <input type="search" id="sk-map-search" value="" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
+          ${browser.filters()}
           <select id="skmp-sort" class="sc-input h-8 px-2 rounded-[2px] text-xs shrink-0" aria-label="${esc(L('Sort maps', '地图排序', 'Karten sortieren', 'เรียงลำดับแผนที่', 'Sắp xếp bản đồ'))}">
             ${sortOptions.map((opt) => `<option value="${opt.id}" ${sk.mapSort === opt.id ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
           </select>
-          <button id="sk-fav-only" type="button" class="h-8 px-3 rounded-[2px] text-xs font-semibold cursor-pointer shrink-0 ${sk.onlyFavorites ? 'btn-cobalt text-[#fbbf24]' : 'btn-steel text-[#98bce4]'}" title="${esc(eu.favoritesOnly)}">★ ${esc(eu.favoritesOnly)}</button>
-          <div class="flex items-center gap-1" id="skmp-players-bar">
-            ${(['all', '2', '4', '6', '8', '9+'] as const)
-              .map(
-                (p) =>
-                  `<button type="button" data-skmp-players="${p}" class="h-7 px-2 rounded-[2px] font-mono font-semibold text-[11px] cursor-pointer ${playerFilter === p ? 'btn-cobalt text-white' : 'btn-steel text-[#9ec2e8]'}">${p === 'all' ? esc(L('All', '全部', 'Alle', 'ทั้งหมด', 'Tất cả')) : `${p}P`}</button>`
-              )
-              .join('')}
-          </div>
         </div>
         <div class="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
           <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
             <div id="skmp-recent-strip" class="hidden shrink-0 px-3.5 pt-2.5 pb-2 border-b border-[#52a0f2]/18 bg-[#051022]/55"></div>
             <div id="skmp-list" class="p-3.5 flex-1 min-h-0 overflow-y-auto space-y-1.5"></div>
           </div>
-          <div id="skmp-preview-pane" class="w-full md:w-[clamp(300px,38%,460px)] shrink-0 p-3.5 border-t md:border-t-0 md:border-l border-[#52a0f2]/20 bg-[#040c1a]/55 flex flex-col overflow-y-auto"></div>
+          <div id="skmp-preview-pane" class="picker-pane"></div>
         </div>
-        <div class="px-5 py-3 border-t border-[#52a0f2]/25 bg-[#061122]/85 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div class="flex items-center gap-2">
+        <div class="picker-footer">
             <button id="sk-browse-map" type="button" class="btn-steel h-8 px-3 rounded-[2px] font-semibold cursor-pointer">${esc(eu.browseMapBtn)}</button>
-            <button id="skmp-gen-btn" type="button" class="btn-cobalt h-8 px-3 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(eu.generateMapBtn)}</button>
-          </div>
-          <button id="skmp-done" type="button" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(m.close)}</button>
+            <button type="button" data-browse-online class="btn-steel h-8 px-3 rounded-[2px]">${esc(tr().onlineUi.onlineLibraryTab)}</button>
+          <button id="skmp-gen-btn" type="button" class="btn-cobalt h-8 px-3 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(eu.generateMapBtn)}</button>
         </div>
       </div>
     `);
 
-    const renderPreviewPane = (triggerRender = true) => {
-      const pane = root.querySelector<HTMLElement>('#skmp-preview-pane');
-      if (!pane) return;
-      const entry = state.localMaps.find((mp) => mp.path === previewPath) || null;
-      if (entry && triggerRender) ensureHdPreview(entry.path, true);
-      setHtmlPreservingImages(pane, renderPickerHdPreviewHtml(entry));
-      pane.querySelector('#picker-confirm-btn')?.addEventListener('click', () => {
-        if (!entry) return;
+    const renderPreviewPane = (triggerRender = true) =>
+      updatePickerPreview(root, '#skmp-preview-pane', previewPath, triggerRender, entry => {
         setSkirmishMapPath(entry.path);
         closeModal();
         renderAll();
       });
-    };
 
     const scheduleHoverPreview = (nextPath: string) => {
       if (nextPath === previewPath) return;
@@ -1399,7 +1429,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       );
       stripEl.querySelectorAll<HTMLButtonElement>('[data-skmp-recent-map]').forEach((btn) => {
         const mpPath = btn.dataset.skmpRecentMap!;
-        btn.addEventListener('mouseenter', () => scheduleHoverPreview(mpPath));
+        btn.addEventListener('pointermove', () => scheduleHoverPreview(mpPath));
         btn.onclick = () => {
           setSkirmishMapPath(mpPath);
           closeModal();
@@ -1408,73 +1438,39 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       });
     };
 
+    const browse = browser.bind(root, previewPath, () => {
+      renderList();
+      renderPreviewPane(true);
+    });
     const renderList = () => {
       const listEl = root.querySelector<HTMLElement>('#skmp-list');
       if (!listEl) return;
-      const q = sk.mapSearch.trim().toLowerCase();
-      const favSet = new Set(state.favoriteMaps);
-      const filtered = sortLocalMaps(
-        state.localMaps.filter((mp) => {
-          if (sk.onlyFavorites && !favSet.has(mp.path)) return false;
-          if (playerFilter === '2' && mp.maxPlayers !== 2) return false;
-          if (playerFilter === '4' && mp.maxPlayers !== 4) return false;
-          if (playerFilter === '6' && mp.maxPlayers !== 6) return false;
-          if (playerFilter === '8' && mp.maxPlayers !== 8) return false;
-          if (playerFilter === '9+' && mp.maxPlayers < 9) return false;
-          return (
-            !q ||
-            mp.name.toLowerCase().includes(q) ||
-            mp.filename.toLowerCase().includes(q) ||
-            mp.theater.toLowerCase().includes(q)
-          );
-        }),
-        sk.mapSort,
-        state.recentMaps
-      );
-      if (filtered.length > 0 && !filtered.some((mp) => mp.path === previewPath)) {
-        previewPath = filtered[0].path;
-      }
-
-      const favBtn = root.querySelector<HTMLButtonElement>('#sk-fav-only');
-      if (favBtn) {
-        favBtn.className = `h-8 px-3 rounded-[2px] text-xs font-semibold cursor-pointer shrink-0 ${
-          sk.onlyFavorites ? 'btn-cobalt text-[#fbbf24]' : 'btn-steel text-[#98bce4]'
-        }`;
-      }
-      root.querySelectorAll<HTMLButtonElement>('[data-skmp-players]').forEach((b) => {
-        const active = b.dataset.skmpPlayers === playerFilter;
-        b.className = `h-7 px-2 rounded-[2px] font-mono font-semibold text-[11px] cursor-pointer ${
-          active ? 'btn-cobalt text-white' : 'btn-steel text-[#9ec2e8]'
-        }`;
-      });
-
+      const { maps: filtered, more } = browse(sk.mapSort);
+      if (!filtered.length) previewPath = '';
+      else if (!filtered.some(mp => mp.path === previewPath)) previewPath = filtered[0].path;
       const prevScrollTop = listEl.scrollTop;
       listEl.innerHTML =
         filtered.length === 0
-          ? `<div class="p-6 text-center text-xs text-[#8eb4dc]">${esc(eu.noLocalMapsFound)}</div>`
+          ? emptyPickerList()
           : filtered
-              .slice(0, 150)
               .map((mp) => {
-                const sel = mp.path === sk.mapPath;
-                const isFav = favSet.has(mp.path);
-                const hasHd = Boolean(state.hdPreviews[mp.path]);
+                const sel = mp.path === previewPath;
+                const isFav = state.favoriteMaps.includes(mp.path);
                 return `
                 <div data-sk-hover-map="${esc(mp.path)}" class="lobby-row recessed-panel rounded-[2px] px-2.5 py-2 flex items-center justify-between gap-2.5 text-xs ${sel ? 'selected' : ''}">
                   <button type="button" data-sk-fav-map="${esc(mp.path)}" class="text-sm leading-none cursor-pointer shrink-0 ${isFav ? 'text-[#fbbf24]' : 'text-[#5b7da6] hover:text-[#fbbf24]'}" title="${esc(eu.favoritesOnly)}">${isFav ? '★' : '☆'}</button>
-                  <button type="button" data-sk-map="${esc(mp.path)}" class="flex-1 min-w-0 text-left cursor-pointer">
-                    <div class="font-bold text-white truncate">${esc(mp.name)}</div>
-                    <div class="text-[11px] font-mono text-[#84b2e0] mt-0.5">${mp.maxPlayers}P · ${esc(tr().theaters[mp.theater] || mp.theater)} · ${formatBytes(mp.sizeBytes)}</div>
+                  <button type="button" title="${esc(pickerRowTitle(mp))}" data-sk-map="${esc(mp.path)}" class="flex-1 min-w-0 text-left cursor-pointer">
+                    <span class="picker-name">${esc(mp.name)}</span>
+                    <span class="picker-meta">${mp.maxPlayers}P${esc(mapDimensions(mp))} · ${esc(tr().theaters[mp.theater] || mp.theater)}</span>
                   </button>
-                  ${hasHd ? `<span class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#082418]/90 border border-[#35e285]/45 text-[#5ef0a2] shrink-0">HD</span>` : ''}
-                  ${mp.source === 'generated' ? `<span class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#241b07] text-[#fbbf24] shrink-0">${esc(eu.sourceGenerated)}</span>` : ''}
                 </div>
               `;
               })
-              .join('');
+              .join('') + more;
       listEl.scrollTop = prevScrollTop;
-
       listEl.querySelectorAll<HTMLElement>('[data-sk-hover-map]').forEach((row) => {
-        row.addEventListener('mouseenter', () => scheduleHoverPreview(row.dataset.skHoverMap!));
+        row.addEventListener('focusin', () => scheduleHoverPreview(row.dataset.skHoverMap!));
+        row.addEventListener('pointermove', () => scheduleHoverPreview(row.dataset.skHoverMap!));
       });
       listEl.querySelectorAll<HTMLButtonElement>('[data-sk-fav-map]').forEach((b) => {
         b.onclick = () => {
@@ -1485,6 +1481,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           syncAchievementsNow({ notify: true });
           void persistConfig();
           renderList();
+          renderPreviewPane(true);
         };
       });
       listEl.querySelectorAll<HTMLButtonElement>('[data-sk-map]').forEach((b) => {
@@ -1509,29 +1506,12 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     renderRecentStrip();
     renderList();
     renderPreviewPane(true);
+    root.querySelector('[data-browse-online]')?.addEventListener('click', browseOnlineMaps);
     root.querySelector('#skmp-close')?.addEventListener('click', closeModal);
-    root.querySelector('#skmp-done')?.addEventListener('click', closeModal);
-    root.querySelector<HTMLInputElement>('#sk-map-search')?.addEventListener('input', (e) => {
-      sk.mapSearch = (e.target as HTMLInputElement).value;
-      renderList();
-      renderPreviewPane(false);
-    });
     root.querySelector<HTMLSelectElement>('#skmp-sort')?.addEventListener('change', (e) => {
       sk.mapSort = normalizeMapSortMode((e.target as HTMLSelectElement).value);
       renderList();
       renderPreviewPane(false);
-    });
-    root.querySelector('#sk-fav-only')?.addEventListener('click', () => {
-      sk.onlyFavorites = !sk.onlyFavorites;
-      renderList();
-      renderPreviewPane(false);
-    });
-    root.querySelectorAll<HTMLButtonElement>('[data-skmp-players]').forEach((b) => {
-      b.onclick = () => {
-        playerFilter = (b.dataset.skmpPlayers as typeof playerFilter) || 'all';
-        renderList();
-        renderPreviewPane(false);
-      };
     });
     root.querySelector('#sk-browse-map')?.addEventListener('click', async () => {
       const picked = await pickMapFileDialog();
@@ -1553,7 +1533,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     const inTauri = isTauriRuntime();
     const useLocalMaps = inTauri && state.localMaps.length > 0;
     const sortOptions = getMapSortOptions(state.lang);
-    let searchQ = '';
+    const browser = createMapBrowser('room');
     let previewPath =
       state.online.room.localMapPath ||
       findMatchingLocalMapForFeatured(state.activeRoom.mapId)?.path ||
@@ -1579,15 +1559,16 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     };
 
     const root = openModal(`
-      <div class="glass-modal rounded-[4px] ${useLocalMaps ? 'w-[min(94vw,1120px)] h-[min(86vh,780px)]' : 'w-[min(94vw,760px)] max-h-[86vh]'} flex flex-col overflow-hidden">
+      <div class="glass-modal ${useLocalMaps ? 'map-picker' : 'w-[min(94vw,760px)] max-h-[86vh]'} rounded-[4px] flex flex-col overflow-hidden">
         <div class="shrink-0 px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between gap-3">
           <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(m.chooseMapTitle)}${useLocalMaps ? ` (${state.localMaps.length})` : ''}</h2>
-          <button id="mp-close" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
+          <button id="mp-close" aria-label="${esc(m.close)}" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
         </div>
         ${
           useLocalMaps
-            ? `<div class="shrink-0 px-4 py-2.5 border-b border-[#52a0f2]/20 bg-[#061224]/65 flex flex-wrap items-center gap-2 text-xs">
-                <input id="mp-local-search" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
+            ? `${browser.tabs()}<div class="picker-tools">
+                <input type="search" id="mp-local-search" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
+                ${browser.filters()}
                 <select id="mp-sort" class="sc-input h-8 px-2 rounded-[2px] text-xs shrink-0" aria-label="${esc(L('Sort maps', '地图排序', 'Karten sortieren', 'เรียงลำดับแผนที่', 'Sắp xếp bản đồ'))}">
                   ${sortOptions.map((opt) => `<option value="${opt.id}" ${state.roomMapSort === opt.id ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
                 </select>
@@ -1597,7 +1578,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                   <div id="mp-recent-strip" class="hidden shrink-0 px-3.5 pt-2.5 pb-2 border-b border-[#52a0f2]/18 bg-[#051022]/55"></div>
                   <div id="mp-local-list" class="p-3.5 flex-1 min-h-0 overflow-y-auto space-y-1.5"></div>
                 </div>
-                <div id="mp-preview-pane" class="w-full md:w-[clamp(300px,38%,460px)] shrink-0 p-3.5 border-t md:border-t-0 md:border-l border-[#52a0f2]/20 bg-[#040c1a]/55 flex flex-col overflow-y-auto"></div>
+                <div id="mp-preview-pane" class="picker-pane"></div>
               </div>`
             : inTauri
               ? `<div id="mp-empty-local" class="p-8 text-center space-y-2 text-xs text-[#9ec4ea]">
@@ -1631,29 +1612,24 @@ export function createMapModals(rawDeps: MapModalsDeps) {
                   .join('')}
               </div>`
         }
-        <div class="px-5 py-3 border-t border-[#52a0f2]/25 bg-[#061122]/85 flex items-center justify-between gap-2 text-xs">
+        <div class="picker-footer px-5 py-3 border-t border-[#52a0f2]/25 bg-[#061122]/85 flex items-center justify-between gap-2 text-xs">
           ${
             isTauriRuntime()
               ? `<button id="mp-browse-file" class="btn-steel h-8 px-3 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(eu.browseMapBtn)}</button>`
               : `<span class="font-mono text-[#88b2dc]">${esc(m.shareCode)} <strong class="text-white">VR1-8P-SNW-4242</strong></span>`
           }
+          ${inTauri ? `<button type="button" data-browse-online class="btn-steel h-8 px-3 rounded-[2px]">${esc(tr().onlineUi.onlineLibraryTab)}</button>` : ''}
           <button id="mp-gen-random" class="btn-cobalt h-8 px-4 rounded-[2px] font-bold uppercase cursor-pointer">${esc(m.randomMapBtn)}</button>
         </div>
       </div>
     `);
 
+    root.querySelector('[data-browse-online]')?.addEventListener('click', browseOnlineMaps);
     root.querySelector('#mp-close')?.addEventListener('click', closeModal);
     if (useLocalMaps) {
-      const renderPreviewPane = (triggerRender = true) => {
-        const pane = root.querySelector<HTMLElement>('#mp-preview-pane');
-        if (!pane) return;
-        const entry = state.localMaps.find((mp) => mp.path === previewPath) || null;
-        if (entry && triggerRender) ensureHdPreview(entry.path, true);
-        setHtmlPreservingImages(pane, renderPickerHdPreviewHtml(entry));
-        pane.querySelector('#picker-confirm-btn')?.addEventListener('click', () => {
-          if (entry) selectLocalMap(entry.path, entry.name);
-        });
-      };
+      const renderPreviewPane = (triggerRender = true) =>
+        updatePickerPreview(root, '#mp-preview-pane', previewPath, triggerRender, entry =>
+          selectLocalMap(entry.path, entry.name));
 
       const scheduleHoverPreview = (nextPath: string) => {
         if (nextPath === previewPath) return;
@@ -1691,52 +1667,39 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         stripEl.querySelectorAll<HTMLButtonElement>('[data-mp-recent-map]').forEach((btn) => {
           const mpPath = btn.dataset.mpRecentMap!;
           const mpName = btn.dataset.recentName || '';
-          btn.addEventListener('mouseenter', () => scheduleHoverPreview(mpPath));
+          btn.addEventListener('pointermove', () => scheduleHoverPreview(mpPath));
           btn.onclick = () => selectLocalMap(mpPath, mpName);
         });
       };
 
+      const browse = browser.bind(root, previewPath, () => {
+        renderLocalList();
+        renderPreviewPane(true);
+      });
       const renderLocalList = () => {
         const listEl = root.querySelector<HTMLElement>('#mp-local-list');
         if (!listEl) return;
-        const q = searchQ.trim().toLowerCase();
-        const filtered = sortLocalMaps(
-          state.localMaps.filter(
-            (mp) =>
-              !q ||
-              mp.name.toLowerCase().includes(q) ||
-              mp.filename.toLowerCase().includes(q) ||
-              mp.theater.toLowerCase().includes(q)
-          ),
-          state.roomMapSort,
-          state.recentMaps
-        );
-        if (filtered.length > 0 && !filtered.some((mp) => mp.path === previewPath)) {
-          previewPath = filtered[0].path;
-        }
+        const { maps: filtered, more } = browse(state.roomMapSort);
+        if (!filtered.length) previewPath = '';
+        else if (!filtered.some(mp => mp.path === previewPath)) previewPath = filtered[0].path;
         const prevScrollTop = listEl.scrollTop;
         listEl.innerHTML =
           filtered.length === 0
-            ? `<div class="p-6 text-center text-xs text-[#8eb4dc]">${esc(eu.noLocalMapsFound)}</div>`
+            ? emptyPickerList()
             : filtered
-                .slice(0, 120)
                 .map((mp) => {
-                  const hasHd = Boolean(state.hdPreviews[mp.path]);
                   return `
-                <div data-pick-local-map="${esc(mp.path)}" data-pick-local-name="${esc(mp.name)}" class="lobby-row recessed-panel rounded-[2px] px-3 py-2 flex items-center justify-between gap-2.5 cursor-pointer ${state.online.room.localMapPath === mp.path ? 'selected' : ''}">
-                  <div class="min-w-0">
-                    <div class="font-bold text-xs text-white truncate">${esc(mp.name)}</div>
-                    <div class="text-[11px] font-mono text-[#84b2e0] mt-0.5">${mp.maxPlayers}P · ${esc(tr().theaters[mp.theater] || mp.theater)} · ${formatBytes(mp.sizeBytes)}</div>
-                  </div>
-                  ${hasHd ? `<span class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#082418]/90 border border-[#35e285]/45 text-[#5ef0a2] shrink-0">HD</span>` : ''}
-                </div>
+                <button type="button" title="${esc(pickerRowTitle(mp))}" data-pick-local-map="${esc(mp.path)}" data-pick-local-name="${esc(mp.name)}" class="lobby-row recessed-panel rounded-[2px] px-3 py-2 flex items-center justify-between gap-2.5 cursor-pointer ${previewPath === mp.path ? 'selected' : ''}">
+                    <span class="picker-name">${esc(mp.name)}</span>
+                    <span class="picker-meta">${mp.maxPlayers}P${esc(mapDimensions(mp))} · ${esc(tr().theaters[mp.theater] || mp.theater)}</span>
+                </button>
               `;
                 })
-                .join('');
+                .join('') + more;
         listEl.scrollTop = prevScrollTop;
-
         listEl.querySelectorAll<HTMLElement>('[data-pick-local-map]').forEach((el) => {
-          el.addEventListener('mouseenter', () => scheduleHoverPreview(el.dataset.pickLocalMap!));
+          el.addEventListener('pointermove', () => scheduleHoverPreview(el.dataset.pickLocalMap!));
+          el.addEventListener('focus', () => scheduleHoverPreview(el.dataset.pickLocalMap!));
           el.onclick = () => selectLocalMap(el.dataset.pickLocalMap!, el.dataset.pickLocalName || '');
         });
       };
@@ -1754,11 +1717,6 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       renderRecentStrip();
       renderLocalList();
       renderPreviewPane(true);
-      root.querySelector<HTMLInputElement>('#mp-local-search')?.addEventListener('input', (e) => {
-        searchQ = (e.target as HTMLInputElement).value;
-        renderLocalList();
-        renderPreviewPane(false);
-      });
       root.querySelector<HTMLSelectElement>('#mp-sort')?.addEventListener('change', (e) => {
         state.roomMapSort = normalizeMapSortMode((e.target as HTMLSelectElement).value);
         renderLocalList();

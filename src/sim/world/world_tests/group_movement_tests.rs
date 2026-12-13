@@ -136,8 +136,8 @@ fn stacking_motion_state(sim: &Simulation, id: u64) -> String {
         e.navigation.nav_com(),
         retained_drive(e).cloned(),
         e.foot_speed,
-        e.mission.current(),
-        e.lifecycle.cell_marked(),
+        sim.entities().mission(id).unwrap().current(),
+        sim.entities().status(id).unwrap().cell_marked(),
         sim.entities().foot_occupation_enabled(id)
     )
 }

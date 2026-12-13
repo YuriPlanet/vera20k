@@ -112,10 +112,7 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
         .map(|slot| slot.spawn().expect("constructor-owned Hornet"))
         .collect();
     assert_eq!(wing.len(), 3);
-    assert!(
-        wing.iter()
-            .all(|id| sim.entities().get(*id).unwrap().lifecycle.in_limbo())
-    );
+    assert!(wing.iter().all(|id| sim.entities().in_limbo(*id)));
     assert!(sim.apply_command(
         OWNER,
         &Command::Select {
@@ -174,8 +171,8 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
                 .all(|slot| slot.state() == SpawnSlotState::ReadyDocked)
         {
             assert!(wing.iter().all(|id| {
-                sim.entities().get(*id).is_some_and(|child| {
-                    child.lifecycle.in_limbo()
+                sim.entities().get_with_status(*id).is_some_and(|(child, status)| {
+                    status.in_limbo()
                         && child.ammo().is_some_and(|ammo| ammo.current() == 1)
                 })
             }));
@@ -287,13 +284,7 @@ fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
     assert_eq!(manager.slots().len(), 3);
     assert!(manager.slots().iter().all(|slot| {
         slot.state() == SpawnSlotState::ReadyDocked
-            && scene
-                .sim()
-                .entities()
-                .get(slot.spawn().unwrap())
-                .unwrap()
-                .lifecycle
-                .in_limbo()
+            && scene.sim().entities().in_limbo(slot.spawn().unwrap())
     }));
     assert!(
         !scene
@@ -340,13 +331,7 @@ fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
             assert!(
                 manager.slots().iter().all(|slot| {
                     slot.state() == SpawnSlotState::ReadyDocked
-                        && scene
-                            .sim()
-                            .entities()
-                            .get(slot.spawn().unwrap())
-                            .unwrap()
-                            .lifecycle
-                            .in_limbo()
+                        && scene.sim().entities().in_limbo(slot.spawn().unwrap())
                 }),
                 "parent admission must precede child-fire disclosure"
             );

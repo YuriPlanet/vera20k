@@ -96,6 +96,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::HotStatus;
 use crate::sim::ext_modules::held::ext_module_image;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
@@ -206,7 +207,12 @@ impl Reader<'_> {
     }
 
     /// The appendix 7.1 properties `object_property` leaves to this module.
-    pub(super) fn more_object_property(&self, entity: &GameEntity, name: &str) -> (i64, Status) {
+    pub(super) fn more_object_property(
+        &self,
+        entity: &GameEntity,
+        status: HotStatus,
+        name: &str,
+    ) -> (i64, Status) {
         let object = || entity_object_type(self.interner, entity, self.rules);
         let frame = self.session.binary_frame();
         let id = entity.stable_id();
@@ -229,7 +235,7 @@ impl Reader<'_> {
                     View::default(),
                 );
             }
-            "Target" => match entity.attack_target.target() {
+            "Target" => match self.entities.attack_target_of(id) {
                 None => 0,
                 Some(TargetKind::Entity(target)) => target as i64,
                 Some(TargetKind::Cell(x, y)) => cell_ref(x, y),
@@ -238,10 +244,9 @@ impl Reader<'_> {
                 let raw = f32::from_bits(entity.veterancy.raw().bits());
                 (f64::from(raw) * 100.0) as i64
             }
-            "Storage" => match self.miners.get(entity.stable_id()) {
-                Some(miner) => miner.cargo().len() as i64,
-                None => entity.seldom.slave.cargo().len() as i64,
-            },
+            "Storage" => entity
+                .storage_bales(self.miners.get(entity.stable_id()))
+                .len() as i64,
             "Transport" => entity
                 .passenger_role()
                 .inside_transport_id()
@@ -299,13 +304,21 @@ impl Reader<'_> {
             "Moving" => {
                 i64::from(crate::sim::movement::motion_query::is_moving(entity) == Some(true))
             }
-            "Facing" => i64::from(entity.body_facing_byte(frame)),
+            "Facing" => i64::from(
+                self.entities
+                    .body_facing_byte(id, frame)
+                    .unwrap_or_default(),
+            ),
             "TurretFacing" => {
                 if !object().is_some_and(|o| o.has_turret) {
                     return (0, Status::Unsupported);
                 }
                 match (&entity.barrel_facing, entity.category()) {
-                    (_, EntityCategory::Structure) => i64::from(entity.body_facing_byte(frame)),
+                    (_, EntityCategory::Structure) => i64::from(
+                        self.entities
+                            .body_facing_byte(id, frame)
+                            .unwrap_or_default(),
+                    ),
                     (Some(turret), _) => i64::from(turret.current(frame) >> 8),
                     (None, _) => return (0, Status::Unsupported),
                 }
@@ -319,19 +332,25 @@ impl Reader<'_> {
                 Some(NavTargetRef::Cell { rx, ry }) => cell_ref(rx, ry),
                 Some(NavTargetRef::Object { id }) => id as i64,
             },
-            "WeaponReady" => i64::from(entity.seldom.rearm_timer.remaining(frame as i32) == 0),
+            "WeaponReady" => i64::from(
+                self.entities
+                    .rearm_timer(id)
+                    .unwrap_or_default()
+                    .remaining(frame as i32)
+                    == 0,
+            ),
             "Deployed" => i64::from(entity.is_fully_deployed()),
             // Alive and out of limbo: not in its factory, a transport, a
             // building it garrisons, or anything else that holds it off
             // the map.
-            "OnMap" => i64::from(entity.is_object_alive() && !entity.in_limbo()),
+            "OnMap" => i64::from(status.is_object_alive() && !status.in_limbo()),
             "UnderConstruction" => i64::from(
                 entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
             ),
             "Parasite" => entity.parasite.eater().map_or(0, |eater| eater as i64),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
-            "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other| Some(other.owner())),
-            "TargetInRange" | "CanFireAtTarget" => match entity.attack_target.target() {
+            "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other, _| Some(other.owner())),
+            "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {
                 None => 0,
                 Some(target) => {
                     let (in_range, can_fire) = target_check(
@@ -397,7 +416,7 @@ impl Reader<'_> {
     pub(super) fn nearby_enemy_count(
         &self,
         entity: &GameEntity,
-        owner_of: impl Fn(&GameEntity) -> Option<InternedId>,
+        owner_of: impl Fn(&GameEntity, HotStatus) -> Option<InternedId>,
     ) -> i64 {
         use crate::sim::movement::ground_pose::position_world_xy;
         let Some(owner) = self.houses.index_of(entity.owner()) else {
@@ -410,14 +429,14 @@ impl Reader<'_> {
         let reach = i64::from(entity.sight_range().max(0)) * 256;
         let [x, y] = position_world_xy(&entity.position);
         self.entities
-            .values()
-            .filter(|other| other.lifecycle.object_alive() && !other.lifecycle.in_limbo())
-            .filter(|other| {
+            .values_with_status()
+            .filter(|(_, other_status)| other_status.is_object_alive() && !other_status.in_limbo())
+            .filter(|(other, _)| {
                 let [ox, oy] = position_world_xy(&other.position);
                 let (dx, dy) = (i64::from(ox) - i64::from(x), i64::from(oy) - i64::from(y));
                 dx * dx + dy * dy <= reach * reach
             })
-            .filter_map(owner_of)
+            .filter_map(|(other, other_status)| owner_of(other, other_status))
             .filter(|&owner| self.relation(owner, view) == (RELATION_ENEMY, Status::Ok))
             .count() as i64
     }
@@ -556,17 +575,24 @@ impl Reader<'_> {
 
     /// `Visible`: the viewpoint house sees the object now, as its screen
     /// shows it (`Simulation::object_seen_by`).
-    pub(super) fn visible(&self, entity: &GameEntity, view: View) -> (i64, Status) {
+    pub(super) fn visible(
+        &self,
+        entity: &GameEntity,
+        status: HotStatus,
+        view: View,
+    ) -> (i64, Status) {
         match self.viewpoint(view) {
             Ok(viewer) => (
                 i64::from(object_seen_by(
                     self.interner,
                     self.session,
+                    self.houses,
                     self.fog,
                     self.alliances,
                     self.resolved_terrain,
                     self.rules,
                     entity,
+                    status,
                     viewer,
                 )),
                 Status::Ok,

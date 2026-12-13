@@ -181,9 +181,8 @@ fn script44_swaps_the_truck_type_only_and_script29_starts_production() {
         .spawn_object("TANK", "Americans", 6, 4, 0, &rules)
         .unwrap();
     sim.entities_mut_for_test()
-        .get_mut(loaded)
+        .health_mut_for_test(loaded)
         .unwrap()
-        .health
         .set_for_test(77);
     let team = team(&mut sim, owner, &[loaded, tank]);
     assert!(sim.entities().get(loaded).unwrap().is_voxel());
@@ -195,10 +194,10 @@ fn script44_swaps_the_truck_type_only_and_script29_starts_production() {
         sim.take_looks().entities,
         crate::sim::Touched::Ids(vec![loaded])
     );
-    let truck = sim.entities().get(loaded).unwrap();
+    let (truck, truck_core) = sim.entities().get_with_core(loaded).unwrap();
     assert!(!truck.is_voxel());
     assert_eq!(sim.interner().resolve(truck.type_ref()), "TRUCKA");
-    assert_eq!(truck.health.current(), 77);
+    assert_eq!(truck_core.health().current(), 77);
     let tank = sim.entities().get(tank).unwrap();
     assert_eq!(sim.interner().resolve(tank.type_ref()), "TANK");
     assert!(

@@ -25,7 +25,7 @@ fn spawn_keeps_the_vehicle_when_other_classes_share_its_rules_id() {
             type_id: "DUAL".into()
         })
     );
-    assert!(sim.entities().values().any(|e| e.is_live_on_map()
+    assert!(sim.entities().iter_with_hot().any(|(_, e, hot)| hot.status().is_live_on_map(hot.is_alive())
         && sim.resolve(e.type_ref()) == "DUAL"
         && e.category() == crate::map::entities::EntityCategory::Unit));
 }
@@ -80,15 +80,15 @@ fn a_retail_skirmish_spawns_kirovs_aircraft_ships_and_infantry() {
     let sim = &scene.runtime.simulation;
     let terrain = sim.resolved_terrain().unwrap();
     for (id, count, category) in units {
-        let members = sim.entities().values().filter(|e| {
+        let members = sim.entities().iter_with_hot().filter(|&(_, e, hot)| {
             e.stable_id() > before
                 && e.owner() == owner
-                && e.is_live_on_map()
+                && hot.status().is_live_on_map(hot.is_alive())
                 && e.category() == category
                 && sim.resolve(e.type_ref()) == id
         });
         let cells: std::collections::BTreeSet<_> = members
-            .map(|e| (e.position.rx(), e.position.ry()))
+            .map(|(_, e, _)| (e.position.rx(), e.position.ry()))
             .collect();
         assert_eq!(cells.len(), usize::from(count), "{id}");
         if id == "SUB" {
@@ -172,14 +172,14 @@ fn a_retail_skirmish_grants_credits_reveals_the_map_and_places_200_rhinos() {
     );
     let cells: std::collections::BTreeSet<_> = sim
         .entities()
-        .values()
-        .filter(|e| {
+        .iter_with_hot()
+        .filter(|&(_, e, hot)| {
             e.stable_id() > before
                 && e.owner() == owner
                 && sim.resolve(e.type_ref()) == "HTNK"
-                && e.is_live_on_map()
+                && hot.status().is_live_on_map(hot.is_alive())
         })
-        .map(|e| (e.position.rx(), e.position.ry()))
+        .map(|(_, e, _)| (e.position.rx(), e.position.ry()))
         .collect();
     assert_eq!(cells.len(), 200);
     // The recorded legacy spawn above still starts at the base. Aim across
@@ -210,8 +210,8 @@ fn a_retail_skirmish_grants_credits_reveals_the_map_and_places_200_rhinos() {
             type_id: "HTNK".into()
         })
     );
-    assert!(sim.entities().values().any(|e| e.owner() == owner
-        && e.is_live_on_map()
+    assert!(sim.entities().iter_with_hot().any(|(_, e, hot)| e.owner() == owner
+        && hot.status().is_live_on_map(hot.is_alive())
         && sim.resolve(e.type_ref()) == "HTNK"
         && (e.position.rx(), e.position.ry()) == target));
     let saved = serde_json::from_slice(&serde_json::to_vec(&log).unwrap()).unwrap();

@@ -380,7 +380,36 @@ const PHOBOS_DEPLOY_DIRECTION: u32 = 0x834E_7BFD;
 // Group arrival and approach orders survive a save between ticks.
 // Earlier path batches have neither kind of order.
 const ASTAR_CORRIDOR: u32 = 0xCC11_C32D;
-const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "files"]);
+// Older orders retain their arrivals and approach files with no pacing.
+const MOVE_TOGETHER: u32 = 0xBDCF_5E7F;
+// Only explicitly selected VERA AI seats use the new profile. Older
+// commanders resume on their original plan with no adaptive strategy.
+const ADAPTIVE_COMMANDER: u32 = 0xA4AA_8C96;
+// VERA's AI base-building tail joined `HouseAiProduction`; every earlier
+// writer stored no tail, so a converted save starts with an empty queue and
+// the planner refills it on the next tick.
+const AI_BUILDING_QUEUE: u32 = 0x9B31_5227;
+pub(super) const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
+    "HouseAiProduction",
+    &["queued_buildings", "queued_buildings_len"],
+);
+// The grinder extras writer stores the Phobos grinder weapon's ROF stamp and
+// refund accumulator on every building. Every earlier writer lacks the field,
+// so a converted building starts with both at zero.
+const PHOBOS_GRINDING_EXTRAS: u32 = 0xDB84_1A32;
+pub(super) const GRINDING_WEAPON_FIELD: (&str, &[&str]) = ("BuildingPart", &["grinding_weapon"]);
+/// `GrindingWeaponState::default()` as the codec writes it: i64 0, i32 0.
+const GRINDING_WEAPON_ZERO: &[u8] = &[0; 12];
+const ARMY_STRATEGY: (&str, &[&str]) = ("ArmyState", &["strategy"]);
+const ADAPTIVE_PROFILE: (&str, &str) = ("AiProfile", "Adaptive");
+// The sidebar and scoped factory orders each append one variant. All
+// prior tags retain their original payloads and wire values.
+const CLASSIFIED_CAMEOS: u32 = 0xDAF7_AA05;
+const CAMEO_CLASS: (&str, &str) = ("SavedCameoId", "ClassifiedObject");
+const SCOPED_CAMEO: (&str, &str) = ("Command", "CameoAtFactory");
+const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[CAMEO_CLASS, SCOPED_CAMEO];
+const BEFORE_ADAPTIVE: &[(&str, &str)] = &[ADAPTIVE_PROFILE, CAMEO_CLASS, SCOPED_CAMEO];
+const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "paced", "files"]);
 const PROCESSED_TYPE_DEPLOY_DIRECTION: (&str, &[&str]) = (
     "TechnoTypeReferences",
     &[
@@ -416,7 +445,7 @@ macro_rules! with_projectile_and_missing_cameo {
           TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED,
           TEAM_CONSIDERED_AS, TIMER_BLINK_COLOR_FIELD,
           INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY, DESTROY_ANIM_RANDOM_FIELD,
-          KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION, PATH_BATCH_ORDERS]
+          KEEP_TARGET_ON_MOVE_FIELD, PROCESSED_TYPE_DEPLOY_DIRECTION, PATH_BATCH_ORDERS, ARMY_STRATEGY]
     };
 }
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
@@ -484,7 +513,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == ASTAR_CORRIDOR
+        && snapshot_layout() == PHOBOS_GRINDING_EXTRAS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2503,7 +2532,12 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_KEEP_TARGET_ON_MOVE
         | PHOBOS_PRONE_SPEED_AND_LAND_ONLY
         | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-        | PHOBOS_DEPLOY_DIRECTION => &[],
+        | PHOBOS_DEPLOY_DIRECTION
+        | ASTAR_CORRIDOR
+        | MOVE_TOGETHER
+        | ADAPTIVE_COMMANDER
+        | AI_BUILDING_QUEUE
+        | CLASSIFIED_CAMEOS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2512,22 +2546,32 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, none before the harvester-gathering writer
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_DEPLOY_DIRECTION {
-        &[PATH_BATCH_ORDERS]
+    let common_absent_fields: &[(&str, &[&str])] = if source == MOVE_TOGETHER {
+        &[ARMY_STRATEGY]
+    } else if source == ASTAR_CORRIDOR {
+        &[("PathBatch", &["paced"]), ARMY_STRATEGY]
+    } else if source == PHOBOS_DEPLOY_DIRECTION {
+        &[PATH_BATCH_ORDERS, ARMY_STRATEGY]
     } else if source == PHOBOS_PRONE_SPEED_AND_KEEP_TARGET {
-        &[PROCESSED_TYPE_DEPLOY_DIRECTION, PATH_BATCH_ORDERS]
+        &[
+            PROCESSED_TYPE_DEPLOY_DIRECTION,
+            PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
+        ]
     } else if source == PHOBOS_KEEP_TARGET_ON_MOVE {
         &[
             INFANTRY_ART_SECONDARY_FIRE_SEQUENCE_LAND_ONLY,
             DESTROY_ANIM_RANDOM_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PHOBOS_DESTROY_ANIM {
         &[
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
         &[
@@ -2535,6 +2579,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PHOBOS_TEAM_CONSIDERED_AS {
         &[
@@ -2544,6 +2589,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PHOBOS_MISSING_CAMEO {
         &[
@@ -2558,6 +2604,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PROJECTILE_PHOBOS_FIELDS {
         &[
@@ -2573,6 +2620,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
         with_projectile_and_missing_cameo![]
@@ -2647,6 +2695,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PHOBOS_TIMER_BLINK_COLOR {
         // It has every timer field; only the prone ART answer and both newer
@@ -2657,6 +2706,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PHOBOS_PRONE_SPEED_AND_LAND_ONLY {
         &[
@@ -2664,13 +2714,20 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
     } else if source == PHOBOS_DESTROY_ANIM {
         &[
             KEEP_TARGET_ON_MOVE_FIELD,
             PROCESSED_TYPE_DEPLOY_DIRECTION,
             PATH_BATCH_ORDERS,
+            ARMY_STRATEGY,
         ]
+    } else if matches!(
+        source,
+        ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS
+    ) {
+        &[]
     } else {
         with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
@@ -2684,10 +2741,18 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             CRATE_RULES_FIELDS
         ]
     };
+    let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
+        if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
+            &[GRINDING_WEAPON_FIELD]
+        } else {
+            &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
+        };
     Some(save_codec::PreviousLayout {
         absent_fields,
         common_absent_fields,
+        always_absent_fields,
         absent_fills: &[
+            ("BuildingPart", "grinding_weapon", GRINDING_WEAPON_ZERO),
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
             ("Seldom", "phobos_attach_effects", EMPTY_ATTACH_EFFECT_LIST),
@@ -2727,6 +2792,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ("AnimRuntime", "is_veins", &[0]),
             ("TerrainObjectStore", "vein_anim_attached", EMPTY_MAP),
             ("PathBatch", "arrivals", EMPTY_MAP),
+            ("PathBatch", "paced", EMPTY_MAP),
             ("PathBatch", "files", EMPTY_MAP),
             (
                 "TechnoTypeReferences",
@@ -2772,7 +2838,12 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_DESTROY_ANIM
             | PHOBOS_KEEP_TARGET_ON_MOVE
             | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-            | PHOBOS_DEPLOY_DIRECTION => &[],
+            | PHOBOS_DEPLOY_DIRECTION
+            | ASTAR_CORRIDOR
+            | MOVE_TOGETHER
+            | ADAPTIVE_COMMANDER
+            | AI_BUILDING_QUEUE
+            | CLASSIFIED_CAMEOS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2787,7 +2858,13 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         },
         // Each appended variant kept the older tags in place.
         absent_variants: match source {
-            V0_3_8_AND_0_3_9 => &[("LocomotorKind", "Mech"), ("WeaponSlot", "BunkerAir")],
+            V0_3_8_AND_0_3_9 => &[
+                ("LocomotorKind", "Mech"),
+                ("WeaponSlot", "BunkerAir"),
+                ADAPTIVE_PROFILE,
+                CAMEO_CLASS,
+                SCOPED_CAMEO,
+            ],
             BUNKER_AIR
             | VERA_AI_COMMANDER
             | RA2_BUILDING_DROP
@@ -2828,8 +2905,17 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_DESTROY_ANIM
             | PHOBOS_KEEP_TARGET_ON_MOVE
             | PHOBOS_PRONE_SPEED_AND_KEEP_TARGET
-            | PHOBOS_DEPLOY_DIRECTION => &[],
-            _ => &[("WeaponSlot", "BunkerAir")],
+            | PHOBOS_DEPLOY_DIRECTION
+            | ASTAR_CORRIDOR
+            | MOVE_TOGETHER => BEFORE_ADAPTIVE,
+            ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE => BEFORE_CLASSIFIED_CAMEOS,
+            CLASSIFIED_CAMEOS => &[],
+            _ => &[
+                ("WeaponSlot", "BunkerAir"),
+                ADAPTIVE_PROFILE,
+                CAMEO_CLASS,
+                SCOPED_CAMEO,
+            ],
         },
     })
 }
@@ -2853,7 +2939,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != ASTAR_CORRIDOR {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_GRINDING_EXTRAS {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2880,36 +2966,24 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
         }
-        if !matches!(
-            preamble.layout,
-            DERELICT_POWER_LATCH
-                | DERELICT_MANAGER_STORES
-                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
-                | PHOBOS_AIRSTRIKE_MARKER
-                | PHOBOS_ALTERNATE_FLH
-                | RADIATION_SITE_IDS
-                | AUTO_DEATH_AND_PASSENGER_DELETION
-                | PHOBOS_MOVE_TEAM_STATE
-                | UPGRADE_CRATE_LIMIT
-        ) {
+        // Manager stores came after commander orders. Only the first
+        // manager-store layout predates the derelict power latch. Keep
+        // the older branches explicit so later saves retain both flags.
+        let legacy = previous.uses_legacy_entity_manager_caches();
+        if (legacy && preamble.layout != DERELICT_POWER_LATCH)
+            || preamble.layout == NPATCH_MANAGER_STORES
+        {
             validate_old_power_latches(&decoded)?;
         }
-        if !matches!(
-            preamble.layout,
-            COMMANDER_FACTORY_ORDERS
-                | COMMANDER_ORDERS_AND_NPATCH_SIDES
-                | RA2_BASE_DEFENSE
-                | DERELICT_POWER_LATCH
-                | NPATCH_MANAGER_STORES
-                | DERELICT_MANAGER_STORES
-                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
-                | PHOBOS_AIRSTRIKE_MARKER
-                | PHOBOS_ALTERNATE_FLH
-                | RADIATION_SITE_IDS
-                | AUTO_DEATH_AND_PASSENGER_DELETION
-                | PHOBOS_MOVE_TEAM_STATE
-                | UPGRADE_CRATE_LIMIT
-        ) && decoded.sim.has_commander_ordered_factory()
+        if legacy
+            && !matches!(
+                preamble.layout,
+                COMMANDER_FACTORY_ORDERS
+                    | COMMANDER_ORDERS_AND_NPATCH_SIDES
+                    | RA2_BASE_DEFENSE
+                    | DERELICT_POWER_LATCH
+            )
+            && decoded.sim.has_commander_ordered_factory()
         {
             return Err(MigrationError::InvalidFactoryCompletion);
         }
@@ -3002,7 +3076,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != ASTAR_CORRIDOR
+            || snapshot_layout() != PHOBOS_GRINDING_EXTRAS
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3107,28 +3181,161 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), ASTAR_CORRIDOR);
+        assert_eq!(snapshot_layout(), PHOBOS_GRINDING_EXTRAS);
+    }
+
+    #[test]
+    fn the_classified_cameos_writer_converts_to_the_current_layout() {
+        let previous = previous_layout(CLASSIFIED_CAMEOS).expect("the classified-cameos writer");
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.common_absent_fields.is_empty());
+        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+
+        let source =
+            crate::test_fixture::bytes("tools/save_compatibility/fixtures/classified-cameos.sav")
+                .to_vec();
+        let converted = migrate_named(source, "converted").unwrap();
+        assert_eq!(
+            GameSnapshot::read_header(&converted).unwrap().layout,
+            PHOBOS_GRINDING_EXTRAS
+        );
+    }
+
+    #[test]
+    fn the_adaptive_commander_writer_lacks_the_ai_building_tail() {
+        let previous = previous_layout(ADAPTIVE_COMMANDER).expect("the adaptive-commander writer");
+        assert_eq!(previous.absent_fields, &[]);
+        assert_eq!(
+            previous.always_absent_fields,
+            &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
+    }
+
+    #[test]
+    fn ai_building_queue_saves_keep_the_old_tags_and_cannot_claim_new_orders() {
+        use crate::sim::command::{Command, ProductionEvent};
+        use crate::sim::production::ProductionCategory;
+        use crate::sim::snapshot::SavedCameoId;
+
+        let previous = previous_layout(AI_BUILDING_QUEUE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.common_absent_fields.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(
+            previous.always_absent_fields,
+            &[GRINDING_WEAPON_FIELD]
+        );
+        assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
+        let id = crate::sim::intern::InternedId::default();
+        for cameo in [SavedCameoId::Object(id), SavedCameoId::SuperWeapon(id)] {
+            let bytes = save_codec::serialize(&cameo).unwrap();
+            let (read, tail) =
+                save_codec::deserialize_previous::<SavedCameoId>(&bytes, previous, &mut Vec::new())
+                    .unwrap();
+            assert_eq!(read, cameo);
+            assert!(tail.is_empty());
+        }
+        let category = ProductionCategory::Vehicle;
+        let typed = SavedCameoId::ClassifiedObject(category.build_type(id));
+        let order = Command::CameoAtFactory {
+            type_id: id,
+            category,
+            event: ProductionEvent::Produce,
+            scope_buildings: vec![5],
+            repeat: false,
+        };
+        let bytes = save_codec::serialize(&typed).unwrap();
+        assert!(
+            save_codec::deserialize_previous::<SavedCameoId>(&bytes, previous, &mut Vec::new(),)
+                .is_err()
+        );
+        let bytes = save_codec::serialize(&order).unwrap();
+        assert!(
+            save_codec::deserialize_previous::<Command>(&bytes, previous, &mut Vec::new(),)
+                .is_err()
+        );
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/ai-building-queue.sav",
+            )
+            .to_vec();
+            let original = bytes.clone();
+            migrate(&mut bytes).unwrap();
+            let header = GameSnapshot::read_header(&bytes).unwrap();
+            assert_eq!(header.layout, PHOBOS_GRINDING_EXTRAS);
+            // Only the envelope layout changes on the immediately prior writer.
+            let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
+            let start = save_codec::serialize(&preamble).unwrap().len();
+            assert_eq!(bytes[start..], original[start..]);
+            GameSnapshot::load_with_resources(&bytes).unwrap();
+        });
+    }
+
+    #[test]
+    fn the_ai_queue_writer_converts_with_zero_grinder_weapon_state() {
+        // The runtime owns GrindingWeaponState; its wire shape is the two
+        // serialized fields a previous layout has to fill.
+        #[derive(
+            Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+        )]
+        struct GrindingWeaponStateProbe {
+            last_fired_frame: i64,
+            accumulated_credits: i32,
+        }
+
+        let previous = previous_layout(AI_BUILDING_QUEUE).expect("the AI-queue writer");
+        assert_eq!(previous.absent_fields, &[]);
+        assert_eq!(previous.common_absent_fields, &[]);
+        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert_eq!(
+            save_codec::serialize(&GrindingWeaponStateProbe::default()).unwrap(),
+            GRINDING_WEAPON_ZERO
+        );
+
+        let state = GrindingWeaponStateProbe {
+            last_fired_frame: 100,
+            accumulated_credits: 50,
+        };
+        assert_eq!(
+            save_codec::serialize(&state).unwrap(),
+            [100, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0]
+        );
+        assert!(previous.absent_fills.contains(&(
+            "BuildingPart",
+            "grinding_weapon",
+            GRINDING_WEAPON_ZERO
+        )));
     }
 
     #[test]
     fn old_path_batches_keep_their_turns_and_start_without_corridor_orders() {
         use crate::sim::movement::path_batch::PathBatch;
         let previous = previous_layout(PHOBOS_DEPLOY_DIRECTION).unwrap();
-        assert_eq!(previous.common_absent_fields, &[PATH_BATCH_ORDERS]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[PATH_BATCH_ORDERS, ARMY_STRATEGY]
+        );
 
         // The frozen skirmish can have no batch. Exercise a present one
         // with a following field so a misplaced fill cannot pass unnoticed.
         let batch = (Some(PathBatch::default()), 729_u64);
         let current = save_codec::serialize(&batch).unwrap();
-        let old = save_codec::serialize_previous(&batch, &previous).unwrap();
-        assert_eq!(current.len(), old.len() + 2 * EMPTY_MAP.len());
-        let mut missing = Vec::new();
-        let (resumed, rest): ((Option<PathBatch>, u64), _) =
-            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
-        assert!(rest.is_empty());
-        assert_eq!(missing.len(), 2);
-        assert!(missing.iter().all(|&(_, bytes)| bytes == EMPTY_MAP));
-        assert_eq!(save_codec::serialize(&resumed).unwrap(), current);
+        for (writer, fields) in [(PHOBOS_DEPLOY_DIRECTION, 3), (ASTAR_CORRIDOR, 1)] {
+            let previous = previous_layout(writer).unwrap();
+            let old = save_codec::serialize_previous(&batch, &previous).unwrap();
+            assert_eq!(current.len(), old.len() + fields * EMPTY_MAP.len());
+            let mut missing = Vec::new();
+            let (resumed, rest): ((Option<PathBatch>, u64), _) =
+                save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+            assert!(rest.is_empty());
+            assert_eq!(missing.len(), fields);
+            assert!(missing.iter().all(|&(_, bytes)| bytes == EMPTY_MAP));
+            assert_eq!(save_codec::serialize(&resumed).unwrap(), current);
+        }
     }
 
     #[test]
@@ -3145,10 +3352,11 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         crate::test_fixture::on_game_stack(|| {
             let mut current = super::super::storage::decode(crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
@@ -3157,7 +3365,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                ASTAR_CORRIDOR
+                PHOBOS_GRINDING_EXTRAS
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -3181,6 +3389,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
         let processed = RulesLayerStack::new(IniFile::from_str(
@@ -3216,6 +3425,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
     }
@@ -3274,6 +3484,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
         let processed = RulesLayerStack::new(IniFile::from_str(
@@ -3376,6 +3587,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
         assert_eq!(
@@ -3454,7 +3666,7 @@ mod tests {
             &[SHIELD_FIELDS, SHIELD_TIMER_FIELDS]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
     }
 
     #[test]
@@ -3487,6 +3699,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
 
@@ -3512,7 +3725,7 @@ mod tests {
     fn the_ore_spawner_writer_lacks_the_later_house_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -3539,6 +3752,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
 
@@ -3581,6 +3795,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
     }
@@ -3589,7 +3804,7 @@ mod tests {
     fn the_insignia_writer_lacks_only_the_jumpjet_crash_rotation() {
         let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -3614,6 +3829,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
     }
@@ -3624,7 +3840,7 @@ mod tests {
     fn the_jumpjet_climb_writer_lacks_only_the_per_factory_waiting_orders() {
         let previous = previous_layout(PHOBOS_JUMPJET_CLIMB).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -3648,6 +3864,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
 
@@ -3669,7 +3886,7 @@ mod tests {
     fn the_falling_damage_writer_lacks_the_ore_gathering_lists_and_phobos_ports() {
         let previous = previous_layout(PHOBOS_FALLING_DAMAGE).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -3691,6 +3908,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
 
@@ -3714,7 +3932,7 @@ mod tests {
 
         let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
@@ -3735,6 +3953,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
 
@@ -3796,6 +4015,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
 
@@ -3857,6 +4077,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
 
@@ -3907,6 +4128,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
 
@@ -3953,6 +4175,7 @@ mod tests {
                 KEEP_TARGET_ON_MOVE_FIELD,
                 PROCESSED_TYPE_DEPLOY_DIRECTION,
                 PATH_BATCH_ORDERS,
+                ARMY_STRATEGY,
             ]
         );
     }
@@ -4048,7 +4271,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
     }
 
     /// The Upgrade Crate Limit writer lacks the later upgrade options and the
@@ -4070,7 +4293,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
     }
 
     /// The Extra Upgrade Crates writer lacks the AttachEffect list and the
@@ -4090,7 +4313,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
     }
 
     /// The AlternateFLH writer already kept the managers in the envelope and
@@ -4153,7 +4376,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
     }
 
     /// v0.4.7 writes the AlternateFLH layout, and its games hold random-map
@@ -4195,7 +4418,12 @@ mod tests {
                 let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
                 edit(&mut snapshot);
                 assert!(holds(&snapshot), "{fixture}");
-                for layout in [PHOBOS_ALTERNATE_FLH, RADIATION_SITE_IDS] {
+                for layout in [
+                    PHOBOS_ALTERNATE_FLH,
+                    RADIATION_SITE_IDS,
+                    ADAPTIVE_COMMANDER,
+                    AI_BUILDING_QUEUE,
+                ] {
                     let previous = previous_layout(layout).unwrap();
                     let mut old = save_codec::serialize_previous(&snapshot, &previous).unwrap();
                     let preamble = save_codec::serialize(&GameSnapshotPreamble {
@@ -4467,7 +4695,7 @@ mod tests {
             ]
         );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_ADAPTIVE);
         crate::test_fixture::on_game_stack(move || {
             let mut current = super::super::storage::decode(crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
@@ -4503,7 +4731,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, ASTAR_CORRIDOR);
+            assert_eq!(migrated.layout, PHOBOS_GRINDING_EXTRAS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4595,7 +4823,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != ASTAR_CORRIDOR
+            || snapshot_layout() != PHOBOS_GRINDING_EXTRAS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -4647,10 +4875,10 @@ mod tests {
         use crate::sim::temporal::TemporalState;
 
         let mut objects = crate::sim::entity_store::EntityStore::default();
-        let mut target = GameEntity::test_default(1, "MTNK", "Americans", 5, 6);
+        objects.insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 6));
         let head = 2;
-        target.set_temporal_for_test(TemporalState::warped_by_for_test(head));
-        objects.insert(target);
+        let (target, status) = objects.get_mut_with_status_for_test(1).unwrap();
+        target.set_temporal_for_test(status, TemporalState::warped_by_for_test(head));
         objects.insert(GameEntity::test_default(head, "CLEG", "Russians", 5, 7));
 
         // The frame-60000 ALL06 save uses this layout. Its target holds +278
@@ -4664,8 +4892,64 @@ mod tests {
         assert!(rest.is_empty());
         let target = restored.get(1).unwrap();
         assert_eq!(target.temporal.chain_head(), Some(head));
-        assert!(target.is_warped_out());
-        assert!(!restored.get(head).unwrap().is_warped_out());
+        assert!(restored.is_warped_out(1));
+        assert!(!restored.is_warped_out(head));
+    }
+
+    #[test]
+    fn vera_seat_saves_empty_and_active_searches_and_resumes_brutal_without_strategy() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, vera_ai::AiProfile};
+        use crate::sim::commander_state::{Approach, PerimeterSearch, Strategy};
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+
+        let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nVeraAI=yes\n")).unwrap();
+        let mut house = HouseState::new(Default::default(), 0, None, false, 500, 10);
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        let previous = previous_layout(MOVE_TOGETHER).unwrap();
+        let old = save_codec::serialize_previous(&house, &previous).unwrap();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<HouseState>(&old, previous, &mut Vec::new())
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(restored.ai_profile(), AiProfile::Vera);
+        assert_eq!(
+            restored.vera_commander().unwrap().army.strategy,
+            Strategy::default()
+        );
+        assert_eq!(
+            save_codec::serialize(&restored).unwrap(),
+            save_codec::serialize(&house).unwrap()
+        );
+
+        house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+        let tag = save_codec::serialize(&AiProfile::Adaptive).unwrap();
+        assert!(
+            save_codec::deserialize_previous::<AiProfile>(&tag, previous, &mut Vec::new()).is_err()
+        );
+        for perimeter in [
+            None,
+            Some(PerimeterSearch {
+                center: (17, 26),
+                checked: 5,
+                since: Some(81),
+            }),
+        ] {
+            let strategy = Strategy {
+                approach: Approach::LastStand,
+                perimeter,
+                idle_since: Some(3087),
+                output: 4300,
+                ..Strategy::default()
+            };
+            house.vera_commander_mut().unwrap().army.strategy = strategy;
+            let bytes = save_codec::serialize(&house).unwrap();
+            let current: HouseState = save_codec::deserialize(&bytes).unwrap();
+            assert_eq!(current.ai_profile(), AiProfile::Adaptive);
+            assert!(current.plays_commander());
+            assert_eq!(current.vera_commander().unwrap().army.strategy, strategy);
+            assert_eq!(save_codec::serialize(&current).unwrap(), bytes);
+        }
     }
 
     #[test]
@@ -4709,8 +4993,9 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy; the House's two 32-byte stores, its limbo counters
-        // and the two Phobos force fields sit after it.
+        // before the policy; the House's two 32-byte stores follow, then VERA's
+        // 16-byte AI building tail and its length byte, its limbo counters and
+        // the two Phobos force fields.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -4722,12 +5007,14 @@ mod tests {
             (policy_offset, 4),
             (_, 32),
             (_, 32),
+            (_, 16),
+            (_, 1),
             (_, 1),
             (_, 1),
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, limbo counters and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, the AI building tail, limbo counters and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

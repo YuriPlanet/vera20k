@@ -139,7 +139,7 @@ pub(crate) fn ares_techno_destroy(
     killer: Option<u64>,
     rules: &RuleSet,
 ) {
-    let Some(health) = entities.get(id).map(|entity| entity.health.current()) else {
+    let Some(health) = entities.health(id).map(|health| health.current()) else {
         return;
     };
     let killer_house = killer
@@ -234,9 +234,12 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let frame = self.session.binary_frame() as i32;
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
+        let Some((entity, hot)) = self.substrate.entities.hot_slot_mut(id) else {
             return true;
         };
+        let status = hot.status();
+        let health = hot.health();
+        let mission = hot.mission();
         let state = entity
             .seldom
             .ares
@@ -246,8 +249,7 @@ impl Simulation {
             return true;
         }
         // IsAlive+90, Health+6C and InLimbo+81 skip the scan entirely.
-        if !entity.is_object_alive() || entity.health.current() == 0 || entity.lifecycle.in_limbo()
-        {
+        if !status.is_object_alive() || health.current() == 0 || status.in_limbo() {
             return true;
         }
         entity
@@ -264,7 +266,7 @@ impl Simulation {
                 Some(MissionType::Construction | MissionType::Selling)
             )
         };
-        let busy = busy(entity.mission.current().known()) || busy(entity.mission.queued().known());
+        let busy = busy(mission.current().known()) || busy(mission.queued().known());
         let has_power = busy
             || powered_by_source_online(
                 &self.substrate.entities,
@@ -283,8 +285,12 @@ impl Simulation {
             .as_mut()
             .expect("installed above")
             .powered = has_power;
-        let entity = self.substrate.entities.get(id).expect("same object");
-        let offline = entity.deactivated.is_offline();
+        let (entity, hot) = self
+            .substrate
+            .entities
+            .get_with_hot(id)
+            .expect("same object");
+        let offline = hot.status().is_offline();
         if has_power {
             // PowerUp: restore an offline object that EMP and its operator
             // do not hold down.
@@ -341,14 +347,14 @@ impl Simulation {
         {
             return true;
         }
-        if !entity.ares_deactivation_advisable() {
+        if !entity.ares_deactivation_advisable(hot.mission()) {
             return true;
         }
         if self.ares_enable_emp_effect2(id, rules, effects) {
             return false;
         }
         // An EMP.Threshold type is destroyed while it is in the air.
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return true;
         };
         let threshold = entity_object_type(&self.interner, entity, rules)
@@ -357,6 +363,7 @@ impl Simulation {
         !(threshold != 0
             && crate::sim::movement::air_movement::is_high_flying(
                 entity,
+                status,
                 self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ))
@@ -388,23 +395,25 @@ fn powered_by_source_online(
         return false;
     };
     house.base_projection().buildings().iter().any(|&building| {
-        entities.get(building).is_some_and(|source| {
-            let name = interner.resolve(source.type_ref());
-            powered_by
-                .iter()
-                .any(|listed| listed.eq_ignore_ascii_case(name))
-                && !source.is_warped_out()
-                && source.emp_remaining() <= 0
-                && ares_is_operated(entities, interner, building, rules)
-                && building_operational_state(
-                    entities,
-                    interner,
-                    power_states,
-                    binary_frame,
-                    building,
-                    rules,
-                ) == Some(true)
-        })
+        entities
+            .get_with_status(building)
+            .is_some_and(|(source, source_status)| {
+                let name = interner.resolve(source.type_ref());
+                powered_by
+                    .iter()
+                    .any(|listed| listed.eq_ignore_ascii_case(name))
+                    && !source_status.is_warped_out()
+                    && source.emp_remaining() <= 0
+                    && ares_is_operated(entities, interner, building, rules)
+                    && building_operational_state(
+                        entities,
+                        interner,
+                        power_states,
+                        binary_frame,
+                        building,
+                        rules,
+                    ) == Some(true)
+            })
     })
 }
 
@@ -460,7 +469,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
         let category = entity.category();
@@ -500,6 +509,7 @@ impl Simulation {
                 // A flying aircraft crashes unless a Magnetron holds it.
                 if crate::sim::movement::air_movement::current_fly_height(
                     entity,
+                    status.on_bridge(),
                     self.map.resolved_terrain.as_ref(),
                 ) > 0
                     && !entity.lift.may_end()
@@ -510,13 +520,13 @@ impl Simulation {
             }
             _ => {}
         }
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
+        let Some((entity, hot)) = self.substrate.entities.hot_slot_mut(id) else {
             return false;
         };
-        if entity.deactivated.is_offline() || !entity.ares_deactivation_advisable() {
+        if hot.status().is_offline() || !entity.ares_deactivation_advisable(hot.mission()) {
             return false;
         }
-        let raw = entity.mission.current().raw();
+        let raw = hot.mission().current().raw();
         entity.remember_emp_last_mission(raw);
         Self::temporal_release_if_warping(
             &mut self.substrate,
@@ -660,12 +670,7 @@ fn ares_disable_emp_effect2(
             power_states.house_mut(owner).recheck_radar();
         }
     }
-    if !has_power
-        || !substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.deactivated.is_offline())
-    {
+    if !has_power || !substrate.entities.is_offline(id) {
         return;
     }
     let focus = (category == EntityCategory::Structure).then(|| {

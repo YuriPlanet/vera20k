@@ -172,23 +172,10 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
         GameEntity::test_default_of_category(id, building, "A", 6, 9, EntityCategory::Structure);
     entity.set_type_ref_for_test(sim.interner.intern(building));
     entity.set_owner_for_test(sim.interner.intern("A"));
-    entity
-        .health
-        .set_for_test(case["health"].as_i64().unwrap_or(1200) as i32);
     entity.mission_leaf = MissionLeafState::constructed(EntityCategory::Structure, 200);
     entity
         .mission_leaf
         .set_building_ready_latch(case["ready"].as_u64().unwrap_or(0) as u8);
-    entity.mission.apply_test_fixture(MissionTestFixture {
-        current: MissionId::from_raw(case["mission"].as_i64().unwrap_or(20) as i32),
-        queued: MissionId::from_raw(case["queued"].as_i64().unwrap_or(-1) as i32),
-        suspended: MissionId::NONE,
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::from_raw(200, 0),
-    });
     let contacts = &row["before"]["contacts"];
     let count = case["contact_count"]
         .as_u64()
@@ -208,6 +195,21 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
             .add_for_test(contact);
     }
     sim.substrate.entities.insert(entity);
+    {
+        let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+        hot.health_mut()
+            .set_for_test(case["health"].as_i64().unwrap_or(1200) as i32);
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
+            current: MissionId::from_raw(case["mission"].as_i64().unwrap_or(20) as i32),
+            queued: MissionId::from_raw(case["queued"].as_i64().unwrap_or(-1) as i32),
+            suspended: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::from_raw(200, 0),
+        });
+    }
     sim.substrate
         .entities
         .install_native_stage_fixture(id, StageClass::constructed(200));
@@ -253,12 +255,12 @@ fn scene(golden: &Value, row: &Value) -> (Simulation, RuleSet, u64, u64) {
             case["slot_marker"].as_i64().unwrap_or(1) != 0,
             case["completion"].as_i64().unwrap_or(0) != 0,
         );
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
-    entity
-        .lifecycle
+    let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+    hot.status_mut()
+        .lifecycle_mut_for_test()
         .set_object_alive_for_test(case["alive"].as_i64().unwrap_or(1) != 0);
     if let Some(health) = case["callback_health"].as_i64() {
-        entity.health.set_for_test(health as i32);
+        hot.health_mut().set_for_test(health as i32);
     }
     if case["unmatched"] == true {
         entity.building_art.anim_slots[usize::from(slot)] = None;
@@ -518,9 +520,11 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             &mut sim.alpha_shapes,
             id,
         );
-        let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
+        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+        let mission = hot.mission();
         entity.begin_building_body(
-            stage,
+            hot.stage_mut(),
+            mission,
             crate::sim::building_construction::BuildingBodyMode::Idle,
             200,
         );
@@ -528,9 +532,10 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             .mission_leaf
             .set_building_ready_latch(integer(&row["before"]["building"]["done"]) as u8);
         entity.advance_building_body(
-            stage,
+            hot.stage_mut(),
+            mission,
             200,
-            false,
+            None,
             rules
                 .object(row["building"].as_str().unwrap())
                 .unwrap()
@@ -541,7 +546,7 @@ fn original_stock_idle_body_publishes_ready_without_waiting_for_slot_completion(
             entity.building_ready_latch(),
             integer(&row["after"]["building"]["done"]) as u8
         );
-        assert_eq!(*stage, StageClass::constructed(200));
+        assert_eq!(hot.stage(), StageClass::constructed(200));
     }
 }
 

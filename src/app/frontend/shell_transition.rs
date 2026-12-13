@@ -847,10 +847,12 @@ mod tests {
             let column = kind.column(9, None);
             (column.top_buttons, column.bottom_button, column.map_button)
         };
+        assert_eq!(top_and_bottom(ShellSlideKind::MainMenu), (5, true, false));
+        // Replays shares the Load Saved Game page with Load, Convert and Delete.
         assert_eq!(
-            top_and_bottom(ShellSlideKind::MainMenu),
+            top_and_bottom(ShellSlideKind::LoadSavedGame),
             (
-                5 + u32::from(crate::app::recent_replays::AVAILABLE),
+                3 + u32::from(crate::app::recent_replays::AVAILABLE),
                 true,
                 false
             )

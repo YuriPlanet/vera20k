@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-用 `--features phobos` 构建，并设置 `[General] SkirmishUnlimitedColors=yes`，就能让开局生成器把任意 `[Colors]` 条目当作玩家颜色。该功能来自 Phobos `Phobos.INI.cpp`，在 `0x0052D21F`（6 字节）处钩住 `InitRules_ThingsThatShouldntBeSerailized`，用 `CCINIClass::ReadBool` 读取该键，然后为进程余下时间修补 `Game_GetLinkedColor`（`0x0069A310`）。
+在 Phobos 中，设置 `[General] SkirmishUnlimitedColors=yes` 后，开局生成器可以使用 `[Colors]` 中的更多条目作为玩家颜色。VERA20K 暂未支持此设置。
 
 ```ini
 [General]
@@ -27,11 +27,15 @@ shl eax, 1
 inc eax
 ```
 
-补丁自身没有返回，执行会继续进入 `0x0069A317` 处的原生主体。它的 `jne` 总是成立（`2 * index + 1` 是奇数，永不为零），而 `0x0069A328` 的尾部在值小于 9 时仍会读取优先级表。从索引 4 起，函数返回 `2 * index + 1`，`[Colors]` 条目就是生成器发来的索引；在原版 rulesmd.ini 下，索引 6 是第七个条目 `Orange=25,230,255`——正是 Phobos 文档里的例子。索引 0–3 则读取表条目 1、3、5、7（方案 11、29、25、15），解析为 `[Colors]` 条目 5、14、12、7；VERA20K 复现了这两段。该补丁的源码注释是“在此地址禁用 Ares 钩子，好让我们的逻辑运行”：Ares 为它的可定制下拉颜色钩了同样七个字节，这也是 Phobos 把两者列为互斥的原因。VERA20K 没有 Ares 下拉颜色功能，所以这里不需要禁用任何东西。
+在 Phobos 中，优先级 0–3 对应表项 1、3、5、7，使用配色方案 11、29、25、15，分别指向 `[Colors]` 中的第 5、14、12、7 号条目。从索引 4 开始，配色方案编号为 `2 * 索引 + 1`。例如，使用原版规则时，索引 6 会选中第七种颜色 `Orange=25,230,255`。
 
-转换的所有消费方都跟着这个模式走，因为钩子是全局的：开局 `HouseColorMap`、加载画面的参与者行及其地图标记、地图传输文本、触发消息颜色与联机聊天行。因此，不是 `[Colors]` 索引的 YR 大厅优先级在该模式下会显示成另一种颜色——这就是 Phobos 对原版启动器警告的“不良影响”。请通过发送 `[Colors]` 索引的 spawner 客户端启动游戏；正因如此，`phobos` 构建的 spawn.ini 读取器接受整个颜色字节。
+Phobos 将这一映射用于玩家颜色、加载界面、地图标记、地图传输文字、触发消息和聊天。Phobos 要求开局生成器传入颜色索引，使用大厅优先级时颜色可能不同。这一选项与 Ares 的下拉列表颜色功能互斥。
 
-## VERA20K 的归属
+VERA20K 提供了额外的[遭遇战颜色](skirmish-colors.md)。在规则或地图中设置 `SkirmishUnlimitedColors` 不会生效。
+
+## 尚未启用的实现
+
+以下代码在当前版本中尚未启用，启动选项和地图设置都无法开启这些功能。
 
 - `rules/skirmish_colors.rs` —— `SkirmishColorMode`、键读取与优先级转换；原版答案仍在 `rules/color_scheme.rs`。
 - `rules/ruleset.rs` —— 不可变模式及其配置哈希；没有该特性的构建中，`RuleSet::skirmish_colors()` 永不返回此模式，因此调用方不必带 `cfg`。
@@ -46,5 +50,3 @@ inc eax
 - 存档记录的是玩家优先级，不是模式。用另一设置加载启用该功能时做的存档，会重新解析这些优先级——与两次会话之间改键的行为相同。
 - `-2` 是大厅的随机/观战者标记，不是条目：钩子对它返回 `-3`，不指向任何 `[Colors]` 条目。VERA 把它钳制到条目 0，而未改动的启动器路径会让观战者停在默认方案。
 - 超出 `[Colors]` 末尾的索引会回退到默认方案渐变，而不是像原生数组那样读过列表末尾。
-- 原版（非 `phobos`）构建采用 YR 的八个优先级，以及 VERA 从 spawn.ini 读到的额外大厅颜色 9 到 30（[遭遇战颜色](skirmish-colors.md)），并拒绝 8、观战者标记以及 30 之后的任何值。
-- VERA 从每个场景的分层规则中读取该键；Phobos 在启动时从 RULESMD.INI 一次性读取（`0x0052D21F`），所以只有在 VERA 中，模式或地图 INI 才能改动它。

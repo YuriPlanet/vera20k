@@ -1291,7 +1291,7 @@ pub fn verify_layout(
         shell_layout::shell_scale_for_screen((width as u32, height as u32))
     } else {
         let dialog = super::dialog(wol, shell_layout, session, session_mode);
-        crate::app::input::multiplayer_setup::page_layout(gpu, dialog)
+        crate::app::input::multiplayer_setup::page_layout(gpu, dialog, false)
             .page
             .scale
     };

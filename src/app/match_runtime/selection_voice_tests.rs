@@ -48,7 +48,7 @@ fn pack_voice_requests_match_native_slots_suppression_and_pending_owner() {
             entity.seldom.suppress_deploy_voice.suppress();
         }
         let archive_before = entity.archive_target();
-        let mission_before = save_codec::serialize(&entity.mission).unwrap();
+        let mission_before = save_codec::serialize(&sim.entities().mission(1).unwrap()).unwrap();
         let main_before = sim.rng_views().main.native_state_hex();
         let scenario_before = sim.scenario_rng().native_state_hex();
         let mapgen_before = sim.mapgen_rng().native_state_hex();
@@ -71,7 +71,7 @@ fn pack_voice_requests_match_native_slots_suppression_and_pending_owner() {
             None,
             "{context}: request does not play"
         );
-        let entity = sim.entities().get(1).unwrap();
+        let (entity, entity_hot) = sim.entities().get_with_hot(1).unwrap();
         assert_eq!(
             entity.deploy_voice_suppressed(),
             row["output"]["suppression"].as_bool().unwrap(),
@@ -83,7 +83,7 @@ fn pack_voice_requests_match_native_slots_suppression_and_pending_owner() {
             "{context}: Archive retained"
         );
         assert_eq!(
-            save_codec::serialize(&entity.mission).unwrap(),
+            save_codec::serialize(&entity_hot.mission()).unwrap(),
             mission_before,
             "{context}: timers"
         );
@@ -259,7 +259,7 @@ fn simulation(
     sim.session_mut_for_test()
         .set_current_house_for_test(Some(local));
     sim.entities_mut_for_test()
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             1,
             10,
             10,

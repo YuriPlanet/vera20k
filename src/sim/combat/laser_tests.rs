@@ -100,12 +100,13 @@ fn fixture_rules(input: &Value) -> RuleSet {
          [INF]\nStrength=125\nPrimary=LaserProbe\n\
          [TARGET]\nStrength=1000\n{selected}{current}"
     ));
-    let art_ini = IniFile::from_str(
+    let [forward, lateral, height] = values_or(&input["unit_flh"], [0; 3]);
+    let art_ini = IniFile::from_str(&format!(
         "[GAPRIS]\nFoundation=1x1\nPrimaryFirePixelOffset=0,-4\n\
          PrimaryFireDualOffset=yes\nPrimaryFireFLH=0,0,378\n\
          [OTHERART]\nFoundation=1x1\nPrimaryFirePixelOffset=0,-4\n\
-         [GAPOWR]\nFoundation=2x2\n[UNITART]\nPrimaryFireFLH=0,0,0\n",
-    );
+         [GAPOWR]\nFoundation=2x2\n[UNITART]\nPrimaryFireFLH={forward},{lateral},{height}\n",
+    ));
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
     rules.install_art_data(ArtRegistry::from_ini(&art_ini));
     rules
@@ -612,6 +613,101 @@ fn phobos_laser_position_update_tracks_firer_and_target() {
     assert!(!update.clear_shooter);
 }
 
+fn tracked_unit_beam(sim: &mut Simulation, rules: &RuleSet) -> LaserBirth {
+    *laser::create(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        rules,
+        1,
+        crate::sim::projectile::ProjectileTarget::Entity(2),
+        0,
+        rules.weapon("LaserProbe").unwrap(),
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn phobos_tracking_preserves_the_birth_point_when_the_local_sum_wraps() {
+    // The local height is exactly representable. Doubling it for tracking
+    // and adding the unit's elevation crosses the signed coordinate limit.
+    let height = 1_073_741_760;
+    let rules = fixture_rules(&json!({
+        "phobos": true,
+        "laser_position_update": "all",
+        "unit_flh": [0, 0, height],
+    }));
+    let mut sim = Simulation::new();
+    place(&mut sim, 1, "UNIT", EntityCategory::Unit, [3200, 3200, 256]);
+    place(&mut sim, 2, "TARGET", EntityCategory::Unit, [640, 640, 0]);
+    let birth = tracked_unit_beam(&mut sim, &rules);
+    let follow = birth.follow.unwrap();
+    assert_eq!(follow.local_flh.height, height);
+    assert_eq!(birth.from.z, height + 256);
+    assert_eq!(
+        sim.laser_tracking_update(&rules, &follow).from,
+        Some(birth.from)
+    );
+}
+
+#[test]
+fn phobos_tracking_rotates_the_frozen_local_offset_after_a_shot() {
+    use crate::rules::flh::Flh;
+    use crate::sim::movement::FacingClass;
+
+    let rules = fixture_rules(&json!({
+        "phobos": true,
+        "laser_position_update": "all",
+        "unit_flh": [0, 32, 0],
+    }));
+    for burst in [0, 1] {
+        let mut sim = Simulation::new();
+        place(&mut sim, 1, "UNIT", EntityCategory::Unit, [3200, 3200, 0]);
+        place(&mut sim, 2, "TARGET", EntityCategory::Unit, [640, 640, 0]);
+        if burst == 1 {
+            sim.substrate
+                .entities
+                .get_mut(1)
+                .unwrap()
+                .seldom
+                .weapon_burst
+                .complete_shot(2);
+        }
+        let birth = tracked_unit_beam(&mut sim, &rules);
+        let follow = birth.follow.unwrap();
+        assert_eq!(follow.local_flh, Flh::from([0, 32, 0]));
+        assert_eq!(follow.frozen_burst_index, burst);
+        assert_eq!(
+            sim.laser_tracking_update(&rules, &follow).from,
+            Some(birth.from)
+        );
+
+        // The next shot changes parity. This beam retains its own index.
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .weapon_burst
+            .complete_shot(2);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(0x4000, 5);
+        let after = sim.laser_tracking_update(&rules, &follow).from.unwrap();
+        if burst == 1 {
+            // The mirrored weapon and the unmirrored base cancel.
+            assert_eq!(after, birth.from);
+        } else {
+            // Both offsets rotate together on the first shot.
+            assert_eq!(after.x.abs_diff(birth.from.x), 64);
+            assert_eq!(after.y.abs_diff(birth.from.y), 64);
+        }
+    }
+}
+
 #[test]
 fn phobos_shrapnel_and_split_lasers_track_only_the_target() {
     let rules = fixture_rules(&json!({
@@ -685,7 +781,7 @@ fn production_frame_orders_laser_update_before_delayed_support_birth() {
     sim.resolve_type_handles(&rules);
     sim.session.set_binary_frame_for_test(200);
     let to = ProjectileCoord::new(3600, 2700, 0);
-    let source = sim.substrate.entities.get_mut(tower).unwrap();
+    let (source, mission) = sim.substrate.entities.get_mut_with_mission(tower).unwrap();
     source
         .building
         .pending_building_fire
@@ -695,7 +791,7 @@ fn production_frame_orders_laser_update_before_delayed_support_birth() {
         )));
     source.building.prism_support_count.set_for_test(2);
     source.mission_leaf.set_building_ready_latch(1);
-    source.mission.apply_test_fixture(MissionTestFixture {
+    mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Guard),
         suspended: MissionId::NONE,
         queued: MissionId::NONE,
@@ -747,7 +843,7 @@ fn production_frame_orders_laser_update_before_delayed_support_birth() {
     assert!(source.building.pending_building_fire.pending().is_none());
     assert_eq!(source.building.prism_support_count.count(), 0);
     assert_eq!(
-        source.seldom.rearm_timer.timer(),
+        sim.substrate.entities.rearm_timer(tower).unwrap().timer(),
         CdTimer::from_raw(
             expected["actor_after"]["rearm"][0].as_i64().unwrap() as i32,
             expected["actor_after"]["rearm"][1].as_i64().unwrap() as i32,

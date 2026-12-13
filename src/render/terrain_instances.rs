@@ -11,11 +11,13 @@ use crate::map::terrain::{
 use crate::render::batch::SpriteInstance;
 use crate::render::draw_state::DrawState;
 use crate::render::native_z;
+use crate::render::palette_light::PaletteLight;
 
 /// Cull margin in screen pixels beyond the viewport on every side.
 const CULL_MARGIN: f32 = 120.0;
 
 /// Visible ordinary terrain instances drawn in the base terrain pass.
+#[derive(Default)]
 pub struct TerrainInstances {
     /// Normal terrain — drawn in the base terrain pass, in walk order.
     pub normal: Vec<SpriteInstance>,
@@ -33,14 +35,79 @@ pub fn walk_key(rx: u16, ry: u16) -> u32 {
     ((u32::from(rx) + u32::from(ry)) << 16) | u32::from(rx)
 }
 
-fn visible_cell_slice(grid: &TerrainGrid, view_top: f32, view_bottom: f32) -> &[TerrainCell] {
-    let start = grid
-        .cells
-        .partition_point(|cell| cell.screen_y + TILE_HEIGHT < view_top);
-    let end = grid
-        .cells
-        .partition_point(|cell| cell.screen_y <= view_bottom);
-    &grid.cells[start..end]
+/// The projected map and its tile traversal. Other users, including radar,
+/// still see the grid in its original screen-height order. Installing a new
+/// grid replaces the index with it.
+pub struct TerrainDrawGrid {
+    grid: TerrainGrid,
+    order: Vec<usize>,
+    rows: Vec<WalkRow>,
+}
+
+/// A diagonal of constant X+Y. Elevation changes its vertical extent, so
+/// screen height alone cannot determine which row draws first.
+struct WalkRow {
+    range: std::ops::Range<usize>,
+    top: f32,
+    bottom: f32,
+}
+
+impl TerrainDrawGrid {
+    pub fn new(grid: TerrainGrid) -> Self {
+        let cells = &grid.cells;
+        let key = |slot: usize| walk_key(cells[slot].rx, cells[slot].ry);
+        let mut order: Vec<_> = (0..cells.len()).collect();
+        order.sort_unstable_by_key(|&slot| key(slot));
+
+        let mut rows = Vec::new();
+        let mut start = 0;
+        for row in order.chunk_by(|&a, &b| {
+            key(a) >> 16 == key(b) >> 16 && cells[a].screen_x <= cells[b].screen_x
+        }) {
+            let mut top = f32::INFINITY;
+            let mut bottom = f32::NEG_INFINITY;
+            for &slot in row {
+                top = top.min(cells[slot].screen_y);
+                bottom = bottom.max(cells[slot].screen_y + TILE_HEIGHT);
+            }
+            let end = start + row.len();
+            rows.push(WalkRow {
+                range: start..end,
+                top,
+                bottom,
+            });
+            start = end;
+        }
+        Self { grid, order, rows }
+    }
+
+    pub fn grid(&self) -> &TerrainGrid {
+        &self.grid
+    }
+
+    fn visible_cells(
+        &self,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+    ) -> impl Iterator<Item = &TerrainCell> {
+        let cells = &self.grid.cells;
+        self.rows
+            .iter()
+            .filter(move |row| row.bottom >= top && row.top <= bottom)
+            .flat_map(move |row| {
+                // In one diagonal, increasing X also increases screen X.
+                // Keep tiles touching either edge, just as on the vertical axis.
+                let slots = &self.order[row.range.clone()];
+                let start = slots.partition_point(|&i| cells[i].screen_x + TILE_WIDTH < left);
+                let rest = &slots[start..];
+                let count = rest.partition_point(|&i| cells[i].screen_x <= right);
+                &rest[..count]
+            })
+            .map(move |&i| &cells[i])
+            .filter(move |cell| cell.screen_y + TILE_HEIGHT >= top && cell.screen_y <= bottom)
+    }
 }
 
 /// Generate SpriteInstance data for all tiles visible in the current viewport.
@@ -50,10 +117,10 @@ fn visible_cell_slice(grid: &TerrainGrid, view_top: f32, view_bottom: f32) -> &[
 /// so no base clear-ground layer is needed. Missing tiles are skipped —
 /// the caller's UV lookup should provide fallbacks if desired.
 ///
-/// The instances go into `buffer`, emptied first: a draw hands back the list
-/// of the draw before, so its allocation is reused.
+/// Reuse the previous frame's sprite and walk buffers. Only static geometry
+/// determines traversal. Tile choice, elevation and light stay live.
 pub fn build_visible_instances(
-    grid: &TerrainGrid,
+    terrain: &TerrainDrawGrid,
     lighting_grid: Option<&CellLightGrid>,
     camera_x: f32,
     camera_y: f32,
@@ -61,31 +128,17 @@ pub fn build_visible_instances(
     screen_height: f32,
     uv_fn: UvLookupFn<'_>,
     live_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    mut buffer: Vec<SpriteInstance>,
+    mut instances: TerrainInstances,
 ) -> TerrainInstances {
     let view_left: f32 = camera_x - CULL_MARGIN;
     let view_right: f32 = camera_x + screen_width + CULL_MARGIN;
     let view_top: f32 = camera_y - CULL_MARGIN;
     let view_bottom: f32 = camera_y + screen_height + CULL_MARGIN;
 
-    buffer.clear();
-    let mut instances = TerrainInstances {
-        normal: buffer,
-        walk: Vec::new(),
-    };
-
-    for cell in visible_cell_slice(grid, view_top, view_bottom) {
-        // AABB visibility test against viewport.
-        let right: f32 = cell.screen_x + TILE_WIDTH;
-        let bottom: f32 = cell.screen_y + TILE_HEIGHT;
-
-        if right < view_left || cell.screen_x > view_right {
-            continue;
-        }
-        if bottom < view_top || cell.screen_y > view_bottom {
-            continue;
-        }
-
+    instances.normal.clear();
+    instances.walk.clear();
+    let grid = terrain.grid();
+    for cell in terrain.visible_cells(view_left, view_top, view_right, view_bottom) {
         // No shroud gate: the native tile walk draws every in-bounds cell
         // regardless of explored state (`CellOverlay_TileDraw @ 0x00480350`
         // has no shroud test), and the flat ABuffer curtain blacks out
@@ -93,16 +146,9 @@ pub fn build_visible_instances(
         // feather could not darken — hard south-facing shroud edges wherever
         // the feather extended past the last drawn tile.
 
-        // Native480350 draws the cell's current tile at its current level.
-        // Bridge publication (56EB80 floods and the ramp helpers under
-        // 576BA0/571490) and cliff collapse rewrite tiles and levels after
-        // load, so the live terrain wins over the load-time grid. The file
-        // choice checks the current TMP family (resident file count before
-        // the pristine damaged-data gate), then the process-owned coordinate
-        // selector. LAT may have replaced the source family after its cached
-        // Recalc variant was chosen. A
-        // live tile missing from the atlas keeps the grid tile and level.
-        // Culling still uses the grid position; CULL_MARGIN covers 8 levels.
+        // Bridges and collapsing cliffs can change both tile and elevation.
+        // If live art is missing, keep the original pair. Culling still uses
+        // the grid position, with a margin of eight levels.
         let place = |tile_id: u16, sub_tile: u8, variant: u8| match &uv_fn {
             Some(f) => f(tile_id, sub_tile, variant),
             None => Some(TilePlacement {
@@ -113,12 +159,8 @@ pub fn build_visible_instances(
             }),
         };
         let live = live_terrain.and_then(|terrain| {
-            let live = terrain.cell(cell.rx, cell.ry)?;
-            let (tile_id, sub_tile) = terrain.presentation_tile(live);
-            let variant = terrain
-                .tactical_draw_variant(cell.rx, cell.ry)
-                .unwrap_or(live.variant);
-            Some((place(tile_id, sub_tile, variant)?, live.level))
+            let (key, level) = terrain.tactical_draw_tile(cell.rx, cell.ry)?;
+            Some((place(key.tile_id, key.sub_tile, key.variant)?, level))
         });
         let Some((p, level)) =
             live.or_else(|| Some((place(cell.tile_id, cell.sub_tile, cell.variant)?, cell.z)))
@@ -141,9 +183,11 @@ pub fn build_visible_instances(
             - (native_z::TILE_HEIGHT_ROWS as f32)
             - ((native_z::TILE_HEIGHT_ROWS * level) / 2) as f32;
 
-        let tint = lighting_grid
-            .map(|lights| lights.terrain_tile_tint_at((cell.rx, cell.ry)))
-            .unwrap_or(cell.tint);
+        let (tint, palette_light) = if let Some(lights) = lighting_grid {
+            PaletteLight::cell_with_tint(lights, (cell.rx, cell.ry), |light| light.common_scalar)
+        } else {
+            (cell.tint, PaletteLight::default())
+        };
         let draw_state = DrawState::default();
         let inst = SpriteInstance {
             position: [
@@ -155,15 +199,7 @@ pub fn build_visible_instances(
             uv_size: p.uv_size,
             depth,
             tint,
-            palette_light: lighting_grid
-                .map(|lights| {
-                    crate::render::palette_light::PaletteLight::cell(
-                        lights,
-                        (cell.rx, cell.ry),
-                        false,
-                    )
-                })
-                .unwrap_or_default(),
+            palette_light,
             alpha: 1.0,
             draw_state,
             z_adjust,
@@ -172,21 +208,6 @@ pub fn build_visible_instances(
         instances.normal.push(inst);
         instances.walk.push(walk_key(cell.rx, cell.ry));
     }
-    // The grid is sorted by lifted screen row for the cull above; the walk
-    // orders by cell.
-    if !instances.walk.is_sorted() {
-        let mut walked: Vec<(u32, SpriteInstance)> = instances
-            .walk
-            .drain(..)
-            .zip(instances.normal.drain(..))
-            .collect();
-        walked.sort_unstable_by_key(|&(key, _)| key);
-        for (key, instance) in walked {
-            instances.walk.push(key);
-            instances.normal.push(instance);
-        }
-    }
-
     instances
 }
 
@@ -198,69 +219,26 @@ mod pavement_caller_tests;
 mod tests {
     use super::*;
 
-    /// A draw hands back the list of the draw before; none of it may reach
-    /// this draw's tiles.
-    #[test]
-    fn a_handed_back_buffer_holds_only_this_draws_tiles() {
-        let grid = TerrainGrid {
-            cells: vec![TerrainCell {
-                screen_x: 0.0,
-                screen_y: 0.0,
-                tile_id: 0,
-                sub_tile: 0,
-                z: 0,
-                rx: 1,
-                ry: 1,
-                variant: 0,
-                tint: [1.0; 3],
-                radar_left: [0; 3],
-                radar_right: [0; 3],
-            }],
-            world_width: TILE_WIDTH,
-            world_height: TILE_HEIGHT,
-            origin_x: 0.0,
-            origin_y: 0.0,
-            bridge_middle_tiles: None,
-            deformation_tiles: Vec::new(),
-            ice_tiles: Vec::new(),
-        };
-        let draw = |buffer| {
-            build_visible_instances(&grid, None, 0.0, 0.0, 800.0, 600.0, None, None, buffer).normal
-        };
-        let fresh = draw(Vec::new());
-        assert_eq!(fresh.len(), 1);
-        let stale = vec![SpriteInstance::default(); 3];
-        assert_eq!(
-            bytemuck::cast_slice::<_, u8>(&draw(stale)),
-            bytemuck::cast_slice::<_, u8>(&fresh)
-        );
+    fn cell(rx: u16, ry: u16, z: u8) -> TerrainCell {
+        let (screen_x, screen_y) = crate::map::terrain::iso_to_screen(rx, ry, z);
+        TerrainCell {
+            screen_x,
+            screen_y,
+            tile_id: rx,
+            sub_tile: 0,
+            z,
+            rx,
+            ry,
+            variant: 0,
+            tint: [1.0; 3],
+            radar_left: [0; 3],
+            radar_right: [0; 3],
+        }
     }
 
-    /// The grid is sorted by lifted screen row for culling; the tiles draw
-    /// in the walk's order (0x006D7560), so a raised cell lifted above a
-    /// lower one walked before it still draws after it.
-    #[test]
-    fn tiles_draw_in_the_tile_walk_order() {
-        let cell = |rx: u16, ry: u16, z: u8| {
-            let (screen_x, screen_y) = crate::map::terrain::iso_to_screen(rx, ry, z);
-            TerrainCell {
-                screen_x,
-                screen_y,
-                tile_id: 0,
-                sub_tile: 0,
-                z,
-                rx,
-                ry,
-                variant: 0,
-                tint: [1.0; 3],
-                radar_left: [0; 3],
-                radar_right: [0; 3],
-            }
-        };
-        // Lifted rows 30, 60 and 90: the raised (5,4) sorts before (3,2).
-        let cells = vec![cell(1, 0, 0), cell(5, 4, 6), cell(3, 2, 0)];
-        assert!(cells.is_sorted_by(|a, b| a.screen_y <= b.screen_y));
-        let grid = TerrainGrid {
+    fn grid(mut cells: Vec<TerrainCell>) -> TerrainDrawGrid {
+        cells.sort_by(|a, b| a.screen_y.total_cmp(&b.screen_y));
+        TerrainDrawGrid::new(TerrainGrid {
             cells,
             world_width: 600.0,
             world_height: 600.0,
@@ -269,7 +247,69 @@ mod tests {
             bridge_middle_tiles: None,
             deformation_tiles: Vec::new(),
             ice_tiles: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_handed_back_buffer_holds_only_this_draws_tiles() {
+        let grid = grid(vec![cell(1, 1, 0)]);
+        let draw = |buffer, x| {
+            build_visible_instances(&grid, None, x, 0.0, 800.0, 600.0, None, None, buffer)
         };
+        let fresh = draw(TerrainInstances::default(), 0.0);
+        let pointers = (fresh.normal.as_ptr(), fresh.walk.as_ptr());
+        let empty = draw(fresh, 1000.0);
+        assert!(empty.normal.is_empty() && empty.walk.is_empty());
+        let again = draw(empty, 0.0);
+        assert_eq!(again.walk, [walk_key(1, 1)]);
+        assert_eq!(again.normal.len(), 1);
+        assert_eq!(pointers, (again.normal.as_ptr(), again.walk.as_ptr()));
+        let fresh = draw(TerrainInstances::default(), 0.0);
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&again.normal),
+            bytemuck::cast_slice::<_, u8>(&fresh.normal)
+        );
+    }
+
+    #[test]
+    fn reused_tiles_read_the_current_light_and_distinguish_a_missing_grid_from_a_missing_cell() {
+        let mut tile = cell(1, 1, 0);
+        tile.tint = [0.25; 3];
+        let terrain = grid(vec![tile]);
+        let draw = |lights: Option<&CellLightGrid>, buffer| {
+            build_visible_instances(&terrain, lights, 0., 0., 600., 600., None, None, buffer)
+        };
+        let tiles = draw(None, Default::default());
+        assert_eq!(tiles.normal[0].tint, [0.25; 3]);
+        assert_eq!(tiles.normal[0].palette_light, PaletteLight::default());
+
+        let mut lights = CellLightGrid::new();
+        let tiles = draw(Some(&lights), tiles);
+        assert_eq!(tiles.normal[0].tint, [1.; 3]);
+        assert_eq!(
+            tiles.normal[0].palette_light,
+            PaletteLight::new([1000; 3], 53, 1000, false)
+        );
+
+        lights.insert_profiled_light((1, 1), [0.5, 0.25, 0.75], 0.5);
+        let tiles = draw(Some(&lights), tiles);
+        assert_eq!(tiles.normal[0].tint, [0.25, 0.125, 0.375]);
+        assert_eq!(
+            tiles.normal[0].palette_light,
+            PaletteLight::new([500, 250, 750], 27, 500, false)
+        );
+        lights.retint_normal_rgb([1000; 3]);
+        let tiles = draw(Some(&lights), tiles);
+        assert_eq!(tiles.normal[0].tint, [0.5; 3]);
+        assert_eq!(
+            tiles.normal[0].palette_light,
+            PaletteLight::new([1000; 3], 27, 500, false)
+        );
+    }
+
+    #[test]
+    fn tiles_draw_in_the_tile_walk_order() {
+        let grid = grid(vec![cell(1, 0, 0), cell(5, 4, 6), cell(3, 2, 0)]);
         let tiles = build_visible_instances(
             &grid,
             None,
@@ -279,10 +319,109 @@ mod tests {
             600.0,
             None,
             None,
-            Vec::new(),
+            Default::default(),
         );
         assert_eq!(tiles.walk, [walk_key(1, 0), walk_key(3, 2), walk_key(5, 4)]);
         let rows: Vec<f32> = tiles.normal.iter().map(|tile| tile.position[1]).collect();
         assert_eq!(rows, [30.0, 90.0, 60.0]);
+        assert_eq!(
+            grid.grid().cells[1].rx,
+            5,
+            "radar keeps screen-height order"
+        );
+    }
+
+    #[test]
+    fn indexed_cull_matches_a_full_walk_on_sparse_uneven_ground() {
+        let mut cells = Vec::new();
+        for y in 0..31 {
+            for x in 0..45 {
+                if (x + 3 * y) % 7 != 0 {
+                    cells.push(cell(x, y, ((x * 5 + y) % 13) as u8));
+                }
+            }
+        }
+        cells.push(cell(46, 20, (-4_i8) as u8));
+        let terrain = grid(cells);
+        for [left, top, right, bottom] in [
+            [-90., 30., 90., 120.],
+            [-90.25, 30.25, 89.5, 119.5],
+            [-400., -150., -30., 0.],
+            [750., 1065., 1000., 1200.],
+            [-2000., -2000., 2000., 2000.],
+            [5000., 5000., 5100., 5100.],
+        ] {
+            let coords = |c: &TerrainCell| (c.rx, c.ry);
+            let mut expected: Vec<_> = terrain
+                .grid()
+                .cells
+                .iter()
+                .filter(|c| {
+                    c.screen_x + TILE_WIDTH >= left
+                        && c.screen_x <= right
+                        && c.screen_y + TILE_HEIGHT >= top
+                        && c.screen_y <= bottom
+                })
+                .map(coords)
+                .collect();
+            expected.sort_unstable_by_key(|&(x, y)| (x + y, x));
+            let actual: Vec<_> = terrain
+                .visible_cells(left, top, right, bottom)
+                .map(coords)
+                .collect();
+            assert_eq!(actual, expected);
+        }
+        assert_eq!(
+            grid(Vec::new()).visible_cells(0., 0., 100., 100.).count(),
+            0
+        );
+    }
+
+    #[test]
+    fn missing_sprites_and_live_replacements_keep_smudge_cuts_aligned() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let grid = grid(vec![cell(3, 1, 2), cell(1, 3, 1), cell(2, 2, 3)]);
+        let live = test_grid(5, 5, |x, y| {
+            let mut tile = test_flat_cell(x, y);
+            tile.final_tile_index = if x == 3 { 7 } else { 9 };
+            tile.level = 4;
+            tile
+        });
+        let lookup = |id, _, _| match id {
+            1 | 7 => Some(TilePlacement {
+                uv_origin: [f32::from(id), 0.0],
+                uv_size: [1.0; 2],
+                pixel_size: [TILE_WIDTH, TILE_HEIGHT],
+                draw_offset: [0.0; 2],
+            }),
+            _ => None,
+        };
+        let draw = |live, buffer| {
+            build_visible_instances(
+                &grid,
+                None,
+                -300.,
+                0.,
+                600.,
+                600.,
+                Some(&lookup),
+                live,
+                buffer,
+            )
+        };
+        let before = draw(None, Default::default());
+        assert_eq!(before.walk, [walk_key(1, 3)]);
+        let tiles = draw(Some(&live), before);
+        assert_eq!(tiles.walk, [walk_key(1, 3), walk_key(3, 1)]);
+        assert_eq!(tiles.normal.len(), 2);
+        // Missing live art falls back to the original tile and elevation.
+        assert_eq!(tiles.normal[0].position, [-90., 60.]);
+        assert_eq!(tiles.normal[1].position, [30., 15.]);
+        assert_eq!(tiles.normal[1].uv_origin[0], 7.);
+        let smudges = crate::render::smudge::VisibleSmudges {
+            walk: vec![walk_key(1, 3), walk_key(2, 2), walk_key(3, 1)],
+            ..Default::default()
+        };
+        assert_eq!(smudges.cuts(&tiles.walk), [1, 1, 2]);
     }
 }

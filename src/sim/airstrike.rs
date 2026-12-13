@@ -686,8 +686,10 @@ pub(crate) fn airstrike_pointer_expired(
         }))
         && substrate
             .entities
-            .get(expired)
-            .map_or(true, |e| !e.is_object_alive() || e.health.current() < 1);
+            .core_of(expired)
+            .map_or(true, |core| {
+                !core.status().is_object_alive() || core.health().current() < 1
+            });
     // A target pointer becoming invalid calls the strike off and plays the
     // abort voice (`AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound`,
     // hook `0x41D5AE`) just as the owner's own expiry does. Copy the few
@@ -788,8 +790,8 @@ pub(crate) fn airstrike_detach_preserves_target(
         .is_some_and(|m| m.target == Some(target))
         && substrate
             .entities
-            .get(target)
-            .is_some_and(|e| e.is_object_alive() && e.health.current() > 0)
+            .core_of(target)
+            .is_some_and(|core| core.status().is_object_alive() && core.is_alive())
 }
 
 impl Simulation {
@@ -846,10 +848,12 @@ pub fn airstrike_designation_coordinates(
     use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
     use crate::sim::movement::ground_pose::object_get_coords;
     let source = entities.get(owner)?;
+    let source_body_facing = entities.body_facing(owner)?;
+    let source_attack_target = entities.attack_target_of(owner);
     if !source.seldom.airstrike.links_to(owner) {
         return None;
     }
-    let target = entities.get(source.seldom.airstrike.manager.as_ref()?.target?)?;
+    let (target, target_status) = entities.get_with_status(source.seldom.airstrike.manager.as_ref()?.target?)?;
     if !rules.phobos() && target.category() != EntityCategory::Structure {
         return None;
     }
@@ -862,7 +866,7 @@ pub fn airstrike_designation_coordinates(
             terrain,
             binary_frame,
             rules,
-            &FireSource::of_entity(source),
+            &FireSource::of_entity(source, source_body_facing, source_attack_target),
             obj,
             0,
             source.seldom.weapon_burst.index(),
@@ -875,7 +879,7 @@ pub fn airstrike_designation_coordinates(
                 y: from.y,
                 z: from.z,
             },
-            object_get_coords(target, terrain),
+            object_get_coords(target, target_status.on_bridge(), terrain),
         ])
     })
 }

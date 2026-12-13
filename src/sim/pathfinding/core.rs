@@ -31,6 +31,8 @@ use std::cell::{Cell, RefCell};
 
 #[path = "bridge_route.rs"]
 mod bridge_route;
+#[path = "corner.rs"]
+mod corner;
 #[path = "corridor.rs"]
 mod corridor;
 #[path = "passage.rs"]
@@ -844,6 +846,11 @@ pub trait SearchFootEntry {
         false
     }
 
+    /// A paced group can agree on a small side step while leaving.
+    fn coordinated_departure(&self) -> bool {
+        false
+    }
+
     /// Destination of a friendly driver on this layer. A stationary
     /// driver without an order reports its own cell.
     fn corridor_peer(&self, _pos: (u16, u16), _layer: MovementLayer) -> Option<(u16, u16)> {
@@ -937,6 +944,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn corridor_driver(&self) -> bool {
         (**self).corridor_driver()
+    }
+    #[inline]
+    fn coordinated_departure(&self) -> bool {
+        (**self).coordinated_departure()
     }
     #[inline]
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -1216,14 +1227,38 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     let h = grid.height() as usize;
     let total_cells = w * h;
     let sqrt_table = sqrt_approx_table_ref();
-    // A group can use several gaps where the zone route picked only one.
-    // Open those alternatives together, retaining the route for refinement.
-    let passage = if WIDEN {
+    // The start stamp compares just the two levels (0x00429C3B). A fixed
+    // deck can sit at the ground's level, so there the layer decides.
+    let start_on_bridge = if start_deck.is_some() {
+        start_layer == MovementLayer::Bridge || train_on_rail
+    } else {
+        start_height > start_cell.signed_level()
+    };
+    let bend = if WIDEN && !start_on_bridge && foot_entry.corridor_driver() {
+        corner::Bend::find(grid, resolved_terrain, foot_entry, start, goal)
+    } else {
+        None
+    };
+    // A gap scan can see an alley on the far side of the very wall
+    // we need to round. Prefer a continuous lane along the visible face
+    // until the corner. Keep real openings and bridges in charge elsewhere.
+    let passage = if WIDEN && !bend.is_some_and(|bend| bend.open_turn()) {
         foot_entry.passage(grid, start, goal)
     } else {
         None
     };
-    let mut gate = hierarchy_gate.filter(|_| passage.is_none());
+    let bend = bend.filter(|_| passage.is_none());
+    let shift = if WIDEN
+        && foot_entry.coordinated_departure()
+        && passage.is_none()
+        && bend.is_none()
+        && !start_on_bridge
+    {
+        corner::Shift::find(foot_entry, grid, resolved_terrain, start, goal)
+    } else {
+        None
+    };
+    let mut gate = hierarchy_gate.filter(|_| passage.is_none() && bend.is_none());
     let favor_straight = WIDEN && corridor::distance(start, goal) > corridor::POSITIONING_RADIUS;
     // Only inspect neighbouring orders if we encounter a moving
     // blocker or a straight step outside the marked zones.
@@ -1249,13 +1284,6 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
         } = *ws;
 
         let start_idx = start.1 as usize * w + start.0 as usize;
-        // The start stamp compares just the two levels (0x00429C3B). A fixed
-        // deck can sit at the ground's level, so there the layer decides.
-        let start_on_bridge = if start_deck.is_some() {
-            start_layer == MovementLayer::Bridge || train_on_rail
-        } else {
-            start_height > start_cell.signed_level()
-        };
         // Close-on-generation: gamemd stamps a (cell, layer) closed at the
         // moment a node is created for it and freezes its g there. The start
         // node is created before the loop, so it is stamped here, with g 0.
@@ -1322,6 +1350,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
             .and_then(ResolvedTerrainGrid::interior_cells);
         let has_tubes = resolved_terrain.is_some_and(ResolvedTerrainGrid::has_tubes);
         let has_bridges = grid.has_structural_bridges();
+        let mut approaching_bridge = None;
         let mut bridge_guide = resolved_terrain
             .filter(|_| {
                 has_bridges && foot_entry.corridor_driver() && !goal_cell.has_structural_bridge()
@@ -1635,28 +1664,38 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                         && !on_bridge
                         && !neighbor_use_bridge
                         && corridor::distance((nx, ny), goal) < corridor::distance((cx, cy), goal);
-                    let in_step = advancing && local_traffic() == corridor::Traffic::Formation;
-                    // On an urgent retry the next track can consume two
-                    // steps before another route choice. Only discount
-                    // traffic beyond it, and only for distinct slots. A
-                    // driver heading for our own cell may stop there.
-                    let converging = advancing
-                        && !in_step
-                        && urgency == 2
-                        && corridor::distance(start, (nx, ny)) > 2
-                        && foot_entry
+                    let in_step = advancing
+                        && (shift.is_some() || local_traffic() == corridor::Traffic::Formation);
+                    // A driver parking here or heading for our own slot
+                    // might never clear the way for us.
+                    let nearby_slot = || {
+                        foot_entry
                             .corridor_peer((nx, ny), MovementLayer::Ground)
                             .is_some_and(|p| {
                                 p != (nx, ny)
                                     && p != goal
                                     && corridor::distance(p, goal) <= corridor::POSITIONING_RADIUS
-                            });
+                            })
+                    };
+                    // The next track can consume two steps before another
+                    // route choice. Only expect free space beyond them.
+                    let converging = advancing
+                        && !in_step
+                        && urgency == 2
+                        && corridor::distance(start, (nx, ny)) > 2
+                        && nearby_slot();
                     let deck = (on_bridge || neighbor_use_bridge) && bridge_guide.is_some();
                     let queued = cost_class == 2
                         && (deck
                             || in_step
                             || converging
-                            || (approach.is_some()
+                            || (bend.is_some()
+                                && foot_entry
+                                    .corridor_peer((nx, ny), MovementLayer::Ground)
+                                    .is_some_and(|dest| {
+                                        dest != (nx, ny) && corridor::distance(dest, goal) <= 12
+                                    }))
+                            || ((approach.is_some() || bend.is_some())
                                 && passage::wait_for_traffic(urgency, c_idx == start_idx))
                             || (WIDEN
                                 && urgency != 0
@@ -1668,7 +1707,11 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     // Elsewhere, charge one step for a moving blocker. Adding
                     // its predicted path too can send a follower back out.
                     if queued {
-                        if !in_step && !deck && !approach.is_some_and(|p| p.files().is_some()) {
+                        if !in_step
+                            && !deck
+                            && bend.is_none()
+                            && !approach.is_some_and(|p| p.files().is_some())
+                        {
                             cost += 1;
                         }
                     } else if cost_class == 2 {
@@ -1685,6 +1728,25 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
 
                     if !queued {
                         cost = apply_search_marker_cost(cost, marker_overlay, (nx, ny));
+                        // The original files disperse as they enter a bridge.
+                        // A retry can then mistake a short queue for a closed
+                        // road and send the tail all the way to another span.
+                        // Charge up to a marked traffic jam for a moving peer.
+                        if WIDEN
+                            && has_bridges
+                            && cost_class == 2
+                            && urgency == 2
+                            && !start_on_bridge
+                            && !on_bridge
+                            && !neighbor_use_bridge
+                            && *approaching_bridge.get_or_insert_with(|| {
+                                foot_entry.corridor_driver()
+                                    && Passage::bridge_ahead(grid, start, goal, passage::RADIUS)
+                            })
+                            && nearby_slot()
+                        {
+                            cost = cost.min(CODE2_MULT_JAM * SEARCH_MARKER_COST_MULTIPLIER);
+                        }
                     }
                     let mut edge = compass_edge_cost(cost, dir_index);
                     // Continuing straight has the same signed grid offset
@@ -1697,6 +1759,16 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                         && let Some(guide) = &mut bridge_guide
                     {
                         edge += guide.cost((cx, cy), (nx, ny), on_bridge, neighbor_use_bridge);
+                    }
+                    if let Some(shift) = &shift {
+                        edge += shift.cost((nx, ny));
+                    }
+                    if let Some(bend) = &bend
+                        && !neighbor_use_bridge
+                    {
+                        let (turn_cost, estimate) = bend.cost((nx, ny), goal);
+                        via = estimate;
+                        edge += turn_cost as f32;
                     }
                     if let Some(passage) = approach {
                         let (lane_cost, estimate) = passage.approach((nx, ny));

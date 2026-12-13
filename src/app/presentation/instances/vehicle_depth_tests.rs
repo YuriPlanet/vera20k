@@ -53,13 +53,26 @@ fn a_smoothed_tank_takes_its_cliff_depth_from_the_cell_it_is_drawn_in() {
     let rules = RuleSet::empty_for_test();
     let band = EntityDrawBand::Ground;
     let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 2, 2);
-    tank.lifecycle.set_object_alive_for_test(true);
-    tank.lifecycle.set_in_limbo_for_test(false);
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     tank.position.put_location(centre_of(2, 2));
-    let behind = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+    let behind = ObjectRecord::of_test_in_with_hot(
+        &tank,
+        crate::sim::movement::FacingClass::default(),
+        status,
+        Some(&terrain),
+        rules,
+    );
     tank.position.put_location(centre_of(1, 2));
-    let clear = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+    let clear = ObjectRecord::of_test_in_with_hot(
+        &tank,
+        crate::sim::movement::FacingClass::default(),
+        status,
+        Some(&terrain),
+        rules,
+    );
 
     // Unsmoothed draws: gamemd's depth for a unit standing in each cell.
     let read = |record: &ObjectRecord, motion: Option<&UnitMotion>| {
@@ -131,8 +144,9 @@ fn a_smoothed_tank_tilts_and_lays_its_shadow_where_it_is_drawn() {
     let rules = RuleSet::empty_for_test();
     let band = EntityDrawBand::Ground;
     let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 1, 2);
-    tank.lifecycle.set_object_alive_for_test(true);
-    tank.lifecycle.set_in_limbo_for_test(false);
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     let id = tank.stable_id();
     let blend = |phase_num, phase_den| Transition {
@@ -153,7 +167,13 @@ fn a_smoothed_tank_tilts_and_lays_its_shadow_where_it_is_drawn() {
     ]
     .map(|(x, slope)| {
         tank.position.put_location(DriveCoord { x, y: 640, z: 0 });
-        let mut record = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+        let mut record = ObjectRecord::of_test_in_with_hot(
+            &tank,
+            crate::sim::movement::FacingClass::default(),
+            status,
+            Some(&terrain),
+            rules,
+        );
         record.pose.slope = Some(slope);
         record
     });
@@ -212,13 +232,26 @@ fn a_smoothed_tank_is_lit_by_the_cell_it_is_drawn_in() {
     let rules = RuleSet::empty_for_test();
     let band = EntityDrawBand::Ground;
     let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 2, 2);
-    tank.lifecycle.set_object_alive_for_test(true);
-    tank.lifecycle.set_in_limbo_for_test(false);
+    let mut status = crate::sim::entity_store::HotStatus::default();
+    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     tank.position.put_location(centre_of(2, 2));
-    let from = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+    let from = ObjectRecord::of_test_in_with_hot(
+        &tank,
+        crate::sim::movement::FacingClass::default(),
+        status,
+        Some(&terrain),
+        rules,
+    );
     tank.position.put_location(centre_of(1, 2));
-    let to = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+    let to = ObjectRecord::of_test_in_with_hot(
+        &tank,
+        crate::sim::movement::FacingClass::default(),
+        status,
+        Some(&terrain),
+        rules,
+    );
     let mut grid = lighting::CellLightGrid::new();
     grid.insert_profiled_light((2, 2), [1.0; 3], 0.6);
     grid.insert_profiled_light((1, 2), [1.0; 3], 0.9);

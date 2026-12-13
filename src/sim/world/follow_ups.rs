@@ -76,8 +76,8 @@ impl DiscoveryFollowUp {
         match self {
             Self::TagEvent { id, .. } => entities.contains(id),
             Self::GrandOpening { id, .. } => entities
-                .get(id)
-                .is_some_and(|entity| entity.is_object_alive() && !entity.in_limbo()),
+                .status(id)
+                .is_some_and(|status| status.is_object_alive() && !status.in_limbo()),
         }
     }
 }
@@ -1112,11 +1112,9 @@ impl LeftAlive {
     }
 }
 
-/// IsAlive as the per-object AI reads it ([`crate::sim::game_entity::GameEntity::is_ai_alive`]).
+/// IsAlive as the per-object AI reads it ([`EntityStore::is_ai_alive`]).
 fn lives(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .is_some_and(crate::sim::game_entity::GameEntity::is_ai_alive)
+    entities.is_ai_alive(id)
 }
 
 impl CallFollowUp {
@@ -1641,8 +1639,8 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::MissionState { id, state } => {
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.mission.set_handler_state(state);
+                    if let Some(mission) = self.substrate.entities.mission_mut(id) {
+                        mission.set_handler_state(state);
                     }
                 }
                 CallFollowUp::NullDestination { id } => self.assign_null_destination(id, rules),
@@ -1781,8 +1779,8 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::MissionTimer { id, start, delay } => {
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.mission.write_dispatch_epilogue(start, delay);
+                    if let Some(mission) = self.substrate.entities.mission_mut(id) {
+                        mission.write_dispatch_epilogue(start, delay);
                     }
                 }
                 CallFollowUp::Commence { id } => {
@@ -2394,12 +2392,7 @@ impl Simulation {
                     target,
                     registry,
                 } => {
-                    let target = target.or_else(|| {
-                        self.substrate
-                            .entities
-                            .get(id)
-                            .and_then(|entity| entity.attack_target.target())
-                    });
+                    let target = target.or_else(|| self.substrate.entities.attack_target_of(id));
                     if let Some(target) = target {
                         let registry = registry.then(|| rules.overlay_registry());
                         let _ = self.commit_fire_visit(

@@ -78,13 +78,15 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
             let id = world
                 .spawn_object("FV", "Americans", 10, 20, 0, &rules)
                 .unwrap();
-            let target = world.substrate.entities.get_mut(id).unwrap();
+            let (target, target_health) = world
+                .substrate
+                .entities
+                .get_mut_with_health(id)
+                .unwrap();
             target.position.set_sub_x_for_test(SimFixed::from_num(128));
             target.position.set_sub_y_for_test(SimFixed::from_num(128));
             target.position.set_exact_z_leptons_for_test(Some(624));
-            target
-                .health
-                .set_for_test(input["receiver_health"].as_i64().unwrap() as i32);
+            target_health.set_for_test(input["receiver_health"].as_i64().unwrap() as i32);
             target.invulnerability = Some(InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(
                     input["ic_start"].as_u64().unwrap() as i32,
@@ -341,23 +343,27 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             let id = world
                 .spawn_object("FV", "Americans", 10, 20, 0, &rules)
                 .unwrap();
-            let entity = world.substrate.entities.get_mut(id).unwrap();
+            let (entity, mut hot) = world
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(id)
+                .unwrap();
             entity.position.set_sub_x_for_test(SimFixed::from_num(
                 128 + input["distance"].as_i64().unwrap() as i32,
             ));
             entity.position.set_sub_y_for_test(SimFixed::from_num(128));
             entity.position.set_exact_z_leptons_for_test(Some(624));
-            entity
-                .health
+            hot.health_mut()
                 .set_for_test(input["health"].as_i64().unwrap() as i32);
-            entity
-                .lifecycle
+            let status = hot.status_mut();
+            status
+                .lifecycle_mut_for_test()
                 .set_object_alive_for_test(input["alive"].as_bool().unwrap());
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
-            entity
-                .lifecycle
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
             entity.invulnerability = (input["ic"] == true).then(|| {
                 InvulnerabilityState::new(
@@ -387,9 +393,8 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             let health = world
                 .substrate
                 .entities
-                .get(target.unwrap())
+                .health(target.unwrap())
                 .unwrap()
-                .health
                 .current();
             let rng = world.scenario_rng.logical_state();
             let payload = super::combat_tests::payload_from_weapon(
@@ -419,9 +424,8 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
                 world
                     .substrate
                     .entities
-                    .get(target.unwrap())
+                    .health(target.unwrap())
                     .unwrap()
-                    .health
                     .current(),
                 health
             );
@@ -520,13 +524,17 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             let id = world
                 .spawn_object("MTNK", "Americans", (x / 256) as u16, 20, 0, &rules)
                 .unwrap();
-            let target = world.substrate.entities.get_mut(id).unwrap();
+            let (target, target_health) = world
+                .substrate
+                .entities
+                .get_mut_with_health(id)
+                .unwrap();
             target
                 .position
                 .set_sub_x_for_test(SimFixed::from_num(x % 256));
             target.position.set_sub_y_for_test(SimFixed::from_num(128));
             target.position.set_exact_z_leptons_for_test(Some(624));
-            target.health.set_for_test(100);
+            target_health.set_for_test(100);
             if primary == protected_primary {
                 target.invulnerability = Some(InvulnerabilityState::new(
                     crate::sim::timer::CdTimer::started(100, 10),
@@ -569,7 +577,7 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             None,
         );
         for (id, primary) in ids {
-            let health = world.substrate.entities.get(id).unwrap().health.current();
+            let health = world.substrate.entities.health(id).unwrap().current();
             // Rust's actual receiver supplies these health effects; the native
             // controls establish dispatch, not ReceiveDamage health parity.
             assert_eq!(health < 100, primary && !protected_primary);

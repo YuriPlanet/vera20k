@@ -41,7 +41,7 @@ fn retail_root() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             crate::test_fixture::game_config()
-                .expect("set RA2_DIR or provide config.toml for this ignored test")
+                .expect("set RA2_DIR or provide VERA.INI for this ignored test")
                 .paths
                 .ra2_dir
         })
@@ -331,7 +331,7 @@ fn retail_atlas_refresh_costs() {
         let started = growth.running();
         while growth.running() {
             let publishing = Instant::now();
-            if growth.publish(&device, &queue, &batch, sprites, false) {
+            if growth.publish(&device, || &queue, &batch, sprites, false) {
                 this_thread += publishing.elapsed();
             } else {
                 std::thread::sleep(Duration::from_millis(1));
@@ -420,7 +420,13 @@ fn retail_atlas_refresh_costs() {
     assert!(growth.running(), "a new building type starts a growth");
     growth.cancel();
     assert!(
-        !growth.publish(&device, &queue, &batch, &mut sprites, true),
+        !growth.publish(
+            &device,
+            || panic!("a cancelled growth must not wait for the queue"),
+            &batch,
+            &mut sprites,
+            true,
+        ),
         "a cancelled growth never publishes"
     );
     assert!(!covers(sim, sprites.as_ref().unwrap(), units.as_ref().unwrap()).0);

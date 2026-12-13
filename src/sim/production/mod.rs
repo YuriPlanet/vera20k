@@ -73,8 +73,9 @@ pub use self::per_factory::{
     player_factory_slots_for_owner, queue_demand,
 };
 pub(crate) use self::per_factory::{
-    deliver_completed_per_factory_mobiles, publish_completed_per_factory_buildings,
-    pull_waiting_demands, suspend_at_factory,
+    cancel_object_demand, deliver_completed_per_factory_mobiles,
+    publish_completed_per_factory_buildings, pull_waiting_demands, queue_object_demand,
+    suspend_at_factory,
 };
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub use self::production_placement::place_production_with_overlays;
@@ -110,7 +111,7 @@ pub use self::production_sell::{
     techno_refund,
 };
 pub(crate) use self::production_sell::{
-    archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,
+    archive_less_sale_length, sell_after_owner_change, sell_complete, sell_stage_one,
     sells_useless_repair_contact, type_refund, undeploy_target,
 };
 pub use self::production_sell::sell_back;
@@ -149,6 +150,7 @@ pub(in crate::sim) use self::factory_lifecycle::construct_active_factory_fixture
 pub(in crate::sim) use self::factory_lifecycle::release_delivered_mobile;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
+pub use self::factory_lifecycle::abandon_uncommanded_house_queues;
 pub use self::factory_lifecycle::step_factories;
 pub(in crate::sim) use self::factory_lifecycle::{
     abandon_house_factories, cancel_production_notes, delete_building_factory,

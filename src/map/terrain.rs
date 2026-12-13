@@ -254,11 +254,11 @@ pub struct TerrainCell {
 
 /// Pre-computed terrain grid ready for rendering.
 ///
-/// Cells are sorted by screen_y for correct back-to-front draw order.
+/// Cells retain screen-height order. The terrain renderer indexes them in tile order.
 /// World bounds are computed from all cell positions.
 #[derive(Debug)]
 pub struct TerrainGrid {
-    /// All terrain cells, sorted by screen_y (draw order).
+    /// All terrain cells, sorted by screen_y.
     pub cells: Vec<TerrainCell>,
     /// Total world width in pixels.
     pub world_width: f32,

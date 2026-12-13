@@ -625,8 +625,8 @@ fn find_building_of_type(
         .iter()
         .copied()
         .find(|&id| {
-            entities.get(id).is_some_and(|building| {
-                !building.lifecycle.in_limbo() && building.type_ref() == type_id
+            entities.get_with_status(id).is_some_and(|(building, status)| {
+                !status.in_limbo() && building.type_ref() == type_id
             })
         })
 }
@@ -648,10 +648,10 @@ pub(super) fn find_charged_silo(
 ) -> Option<u64> {
     let instance = super_weapons.get(&owner)?.get(&sw_type)?;
     let idle = |id: u64| {
-        entities.get(id).is_some_and(|building| {
-            !building.lifecycle.in_limbo()
+        entities.get_with_hot(id).is_some_and(|(building, hot)| {
+            !hot.status().in_limbo()
                 && building.type_ref() == type_id
-                && building.mission.current().known() != Some(MissionType::Missile)
+                && hot.mission().current().known() != Some(MissionType::Missile)
         })
     };
     if let Some(holder) = instance.charge_owner()
@@ -692,10 +692,10 @@ pub(super) fn find_idle_silo(
         .iter()
         .copied()
         .find(|&id| {
-            entities.get(id).is_some_and(|building| {
-                !building.lifecycle.in_limbo()
+            entities.get_with_hot(id).is_some_and(|(building, hot)| {
+                !hot.status().in_limbo()
                     && building.type_ref() == type_id
-                    && building.mission.current().known() != Some(MissionType::Missile)
+                    && hot.mission().current().known() != Some(MissionType::Missile)
             })
         })
 }

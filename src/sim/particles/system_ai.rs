@@ -16,8 +16,7 @@ use crate::sim::world::Simulation;
 use thiserror::Error;
 
 use super::spark::{
-    SparkCollisionFacts, SparkKernelError, SparkMotionStep, begin_particle_tick,
-    finish_particle_tick, gravity_as_stored_f32,
+    SparkKernelError, begin_particle_tick, finish_particle_tick, gravity_as_stored_f32,
 };
 use super::spark_world::{SparkCollisionWorld, SparkWorldError};
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -105,115 +104,97 @@ pub(super) fn tick_particle(
     source_house: Option<InternedId>,
     owner: Option<u64>,
 ) {
-    if let Err(error) =
-        tick_particle_with_query(p, sim, rules, source_house, owner, |sim, rules, motion| {
-            SparkCollisionWorld::new(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.interner,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
+    let result = (|| -> Result<(), SparkSystemTickError> {
+        let pt = rules.particle_type(p.type_id);
+        match pt.behaves_like {
+            // ParticleClass::AI_Dispatch62CE40: unsigned >4 skips subtype AI
+            // but still reaches the shared RemainingEC decrement at62CE86.
+            ParticleBehavesLike::Unknown => {}
+            ParticleBehavesLike::Smoke => {
+                // Scenario's stream, or a presentation particle's own.
+                let frame = sim.session.binary_frame();
+                tick_smoke_particle(
+                    p,
+                    pt,
+                    frame,
+                    particle_stream(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+                );
+                return Ok(()); // The Smoke arm's owner runs the lifetime tail.
+            }
+            // gamemd.exe ParticleClass::AI_Gas (0x0062BD50), 62C2C2..62C2DC:
+            // read the parent system's +FC source House regardless of its own
+            // BehavesLike. Smoke, Fire and Spark retain that same reference.
+            // RESIDUAL: a Gas, Fire or Web child of a host of another behaviour
+            // (mod data only) damages with the rules-only context below, not the
+            // frame's: its kills' sounds wait for the next flush, and the overlay
+            // table and extension callbacks (bounty text) are absent.
+            ParticleBehavesLike::Gas => super::gas::tick_particle(
+                p,
+                sim,
                 rules,
-            )?
-            .query(motion)
-        })
-    {
+                source_house,
+                owner,
+                crate::sim::world::UninitContext::new(rules),
+                None,
+            )?,
+            ParticleBehavesLike::Fire => super::fire::tick_particle(
+                p,
+                sim,
+                rules,
+                owner,
+                &mut super::fire::LiveFire(crate::sim::world::UninitContext::new(rules)),
+            ),
+            ParticleBehavesLike::Spark => {
+                let motion = begin_particle_tick(p, gravity_as_stored_f32(rules.general.gravity)?)?;
+                let collision = SparkCollisionWorld::new(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    rules,
+                )?
+                .query(motion)?;
+                finish_particle_tick(
+                    p,
+                    motion,
+                    collision,
+                    pt.color_speed,
+                    pt.color_list.len(),
+                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+                )?;
+                return Ok(()); // Spark finish calls the same lifetime owner.
+            }
+            ParticleBehavesLike::Railgun => {
+                // Dispatch62CE81 -> AI_Railgun62C3A0, then the shared tail.
+                super::railgun::tick_particle(
+                    p,
+                    pt,
+                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+                )?;
+            }
+            // Firestorm 2.0 0x005A4400 (case 5) -> AI_Web 0x005A4310, then the
+            // same tail (0x005A444C). A Gas or Web system runs its own Web
+            // particles with its frame's context ([`super::gas::tick_system`]).
+            ParticleBehavesLike::Web => {
+                super::web::tick_particle(
+                    p,
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &mut sim.interner,
+                    &sim.terrain_objects,
+                    rules,
+                );
+                sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
+            }
+        }
+        finish_lifetime(p);
+        Ok(())
+    })();
+    if let Err(error) = result {
         retire_refused(p, &error);
     }
-}
-
-fn tick_particle_with_query<F>(
-    p: &mut super::Particle,
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    source_house: Option<InternedId>,
-    owner: Option<u64>,
-    mut query: F,
-) -> Result<(), SparkSystemTickError>
-where
-    F: FnMut(
-        &Simulation,
-        &RuleSet,
-        SparkMotionStep,
-    ) -> Result<SparkCollisionFacts, SparkWorldError>,
-{
-    let pt = rules.particle_type(p.type_id);
-    match pt.behaves_like {
-        // ParticleClass::AI_Dispatch62CE40: unsigned >4 skips subtype AI
-        // but still reaches the shared RemainingEC decrement at62CE86.
-        ParticleBehavesLike::Unknown => {}
-        ParticleBehavesLike::Smoke => {
-            // Scenario's stream, or a presentation particle's own.
-            let frame = sim.session.binary_frame();
-            tick_smoke_particle(
-                p,
-                pt,
-                frame,
-                particle_stream(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
-            );
-            return Ok(()); // The Smoke arm's owner runs the lifetime tail.
-        }
-        // gamemd.exe ParticleClass::AI_Gas (0x0062BD50), 62C2C2..62C2DC:
-        // read the parent system's +FC source House regardless of its own
-        // BehavesLike. Smoke, Fire and Spark retain that same reference.
-        // RESIDUAL: a Gas, Fire or Web child of a host of another behaviour
-        // (mod data only) damages with the rules-only context below, not the
-        // frame's: its kills' sounds wait for the next flush, and the overlay
-        // table and extension callbacks (bounty text) are absent.
-        ParticleBehavesLike::Gas => super::gas::tick_particle(
-            p,
-            sim,
-            rules,
-            source_house,
-            owner,
-            crate::sim::world::UninitContext::new(rules),
-        )?,
-        ParticleBehavesLike::Fire => super::fire::tick_particle(
-            p,
-            sim,
-            rules,
-            owner,
-            &mut super::fire::LiveFire(crate::sim::world::UninitContext::new(rules)),
-        ),
-        ParticleBehavesLike::Spark => {
-            let motion = begin_particle_tick(p, gravity_as_stored_f32(rules.general.gravity)?)?;
-            let collision = query(sim, rules, motion)?;
-            finish_particle_tick(
-                p,
-                motion,
-                collision,
-                pt.color_speed,
-                pt.color_list.len(),
-                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
-            )?;
-            return Ok(()); // Spark finish calls the same lifetime owner.
-        }
-        ParticleBehavesLike::Railgun => {
-            // Dispatch62CE81 -> AI_Railgun62C3A0, then the shared tail.
-            super::railgun::tick_particle(
-                p,
-                pt,
-                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
-            )?;
-        }
-        // Firestorm 2.0 0x005A4400 (case 5) -> AI_Web 0x005A4310, then the
-        // same tail (0x005A444C). A Gas or Web system runs its own Web
-        // particles with its frame's context ([`super::gas::tick_system`]).
-        ParticleBehavesLike::Web => {
-            super::web::tick_particle(
-                p,
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &mut sim.interner,
-                &sim.terrain_objects,
-                rules,
-            );
-            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
-        }
-    }
-    finish_lifetime(p);
-    Ok(())
 }
 
 /// The Smoke arm of `ParticleClass::AI_Dispatch @ 0x0062CE40` with the shared
@@ -389,7 +370,7 @@ pub(crate) fn tick_particle_system(
     ) {
         // Gas damage may synchronously kill another animal and append to this
         // same system. Retain its body in storage through those callbacks.
-        super::gas::tick_system(sim, rules, id, context.reborrow());
+        super::gas::tick_system(sim, rules, id, context.reborrow(), true);
     } else if behavior == ParticleSystemBehavesLike::Smoke {
         super::smoke::tick_system(sim, rules, id);
     } else if behavior == ParticleSystemBehavesLike::Fire {
@@ -414,23 +395,8 @@ pub(crate) fn tick_particle_system(
             &sim.map,
             &mut sim.alpha_shapes,
             rules,
-        ) && let Err(error) =
-            tick_spark_system_with_query(&mut sys, sim, rules, |sim, rules, motion| {
-                SparkCollisionWorld::new(
-                    &sim.substrate.occupancy,
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    sim.map.resolved_terrain.as_ref(),
-                    sim.map.overlay_grid.as_ref(),
-                    rules,
-                )?
-                .query(motion)
-            })
-        {
-            log::warn!(
-                "particles: {behavior:?} system {} particle pass failed: {error}",
-                sys.stable_id
-            );
+        ) {
+            tick_spark_children(&mut sys, sim, rules);
         }
         sim.substrate.particle_systems.reinsert_after_tick(sys);
     }
@@ -462,10 +428,7 @@ pub(super) fn finish_system_visit(object_substrate: &mut ObjectSubstrate, id: u6
     // (`0x006301E0`) whose whole body is `*(byte*)(this+0xF8) = 1`. A negative
     // lifetime (`Lifetime=` absent, which is every stock Spark system) walks
     // past zero and never triggers it, exactly as here.
-    sys.lifetime = sys.lifetime.wrapping_sub(1);
-    if sys.lifetime == 0 {
-        sys.mark_done_spawning();
-    }
+    sys.advance_lifetime();
 
     // `alive && this[+0xF8] && particle_count == 0`, from the same function
     // (with Ares' records empty too, 10026C70).
@@ -491,7 +454,7 @@ pub fn tick_particle_systems(sim: &mut Simulation, rules: &RuleSet) {
 }
 
 /// The subtype AI of a system whose body leaves the store for it. Answers
-/// whether its per-particle half ([`tick_spark_system_with_query`]), which
+/// whether its per-particle half ([`tick_spark_children`]), which
 /// AI_Spark and AI_Railgun end with, is due: the caller runs it next.
 fn tick_one_system(
     sys: &mut ParticleSystem,
@@ -582,46 +545,12 @@ fn tick_spark(
     }
 }
 
-/// The per-particle half of `AI_Spark`: `ParticleClass::AI_Dispatch` forward
-/// over every particle, then the backward destroy walk at `0x0062ED0E`.
-///
-/// Production dispatch reaches this through [`tick_particle_system`] after
-/// [`tick_spark`] or AI_Railgun's spawn half, with the live world as `query`
-/// ([`SparkCollisionWorld`]); parity tests pass their own, so both use the
-/// same begin/query/finish ownership boundary.
-fn tick_spark_system_with_query<F>(
-    sys: &mut ParticleSystem,
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    mut query: F,
-) -> Result<(), SparkSystemTickError>
-where
-    F: FnMut(
-        &Simulation,
-        &RuleSet,
-        SparkMotionStep,
-    ) -> Result<SparkCollisionFacts, SparkWorldError>,
-{
+/// Visit children in their original order, then drain expired entries in
+/// reverse. A failed collision query retires just that child, as it does
+/// for the same particle when attached to a different kind of system.
+fn tick_spark_children(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
     for particle in &mut sys.particles {
-        // Native `AI_Spark` has no failure exit: every particle ages and the
-        // destroy walk below always runs. A VERA-only refusal (a collision
-        // input it does not model, e.g. a `LaserFence=` building in the cell)
-        // used to leave the loop here, so nothing in the system aged and it
-        // never emptied. The refused particle is retired instead.
-        if let Err(error) = tick_particle_with_query(
-            particle,
-            sim,
-            rules,
-            sys.owner_house,
-            sys.owner_entity,
-            &mut query,
-        ) {
-            log::warn!(
-                "particles: Spark particle {} retired, its tick was refused: {error}",
-                particle.stable_id()
-            );
-            particle.marked_for_deletion = true;
-        }
+        tick_particle(particle, sim, rules, sys.owner_house, sys.owner_entity);
     }
 
     // Native container cleanup walks backward so removals cannot perturb the
@@ -639,7 +568,6 @@ where
             sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
-    Ok(())
 }
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -924,10 +852,8 @@ mod tests {
         let mut sys = fake_system(ParticleSystemTypeId(0), 100);
         sys.particles.push(spark_particle(11, 9));
 
-        tick_spark_system_with_query(&mut sys, &mut sim, &rules, |_, _, _| {
-            Err(SparkWorldError::MissingTerrain)
-        })
-        .unwrap();
+        assert!(sim.map.resolved_terrain.is_none());
+        tick_spark_children(&mut sys, &mut sim, &rules);
 
         assert!(sys.particles.is_empty());
         assert_eq!(

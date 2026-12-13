@@ -109,7 +109,7 @@ mod tests {
         let type_id = sim.interner.intern("E1");
         for id in 1..=3 {
             assert_eq!(sim.substrate.allocate_stable_id(), id);
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 10,
                 10,
@@ -125,7 +125,7 @@ mod tests {
             );
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
             entity.position.set_sub_y_for_test(SimFixed::from_num(128));
-            sim.substrate.entities.insert(entity);
+            sim.substrate.entities.insert_pair((entity, hot));
             if id != 3 {
                 sim.try_reveal_entity(
                     id,
@@ -442,7 +442,7 @@ mod tests {
                         _ => EntityCategory::Infantry,
                     }
                 };
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
                     id,
                     10,
                     10,
@@ -479,7 +479,7 @@ mod tests {
                         .unwrap(),
                 );
                 assert!(entity.foot_speed.accept_speed_crate(factor));
-                sim.substrate.entities.insert(entity);
+                sim.substrate.entities.insert_pair((entity, hot));
                 // The effect corpus supplies membership independently of
                 // GetLayer/Unlimbo. Display registration has its own corpus.
                 sim.substrate.display.submit(

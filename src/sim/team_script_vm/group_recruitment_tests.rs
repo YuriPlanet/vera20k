@@ -169,7 +169,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     assert!(sim.team_script_vm().vm().team(team_id).is_none());
     for member in members {
         assert_eq!(sim.team_script_vm().vm().team_for_member(member), None);
-        assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
+        assert!(sim.entities().is_object_alive(member));
         assert_eq!(sim.entities().get(member).unwrap().object_group(), 7);
     }
 }

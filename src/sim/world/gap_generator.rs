@@ -222,6 +222,7 @@ pub(crate) fn hostile_gap_for_viewer(
     }
     Some(building_gap_source(
         entity,
+        entities.on_bridge(entity.stable_id()),
         ty.gap_radius_in_cells,
         resolved_terrain,
     ))
@@ -279,11 +280,15 @@ fn building_operational_state_for_mission(
     rules: &RuleSet,
     mission: Option<i32>,
 ) -> Option<bool> {
+    let (entity, hot) = entities.get_with_hot(id)?;
     operational_state_of(
+        entities,
         interner,
         power_states,
         binary_frame,
-        entities.get(id)?,
+        entity,
+        hot.health(),
+        hot.mission(),
         rules,
         mission,
     )
@@ -291,10 +296,13 @@ fn building_operational_state_for_mission(
 
 /// [`building_operational_state_for_mission`] of an object already read.
 fn operational_state_of(
+    entities: &EntityStore,
     interner: &StringInterner,
     power_states: &PowerStates,
     binary_frame: u32,
     entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
+    entity_mission: crate::sim::mission::MissionCom,
     rules: &RuleSet,
     mission: Option<i32>,
 ) -> Option<bool> {
@@ -302,27 +310,35 @@ fn operational_state_of(
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
+    let keeps_online = rules.ares()
+        && power_states
+            .get(&entity.owner())
+            .is_some_and(|state| state.keeps_online(&object.id));
     let facts = power_system::OperationalFacts {
         // `0x004555DA`: an offline building (independent latch) is not
-        // operational unless two retained Tesla chargers bypass it.
+        // operational unless enough retained Tesla charge bypasses it.
         online: entity.building_online(),
-        tesla_chargers: entity.building.tesla_charge.chargers().len() as i32,
-        charger_bypass: {
-            let keep = rules.ares()
-                && power_states
-                    .get(&entity.owner())
-                    .is_some_and(|state| state.keeps_online(&object.id));
-            if keep { 0 } else { 2 }
+        tesla_chargers: entity
+            .building
+            .tesla_charge
+            .operational_charge_levels(entities, interner, rules),
+        charger_bypass: if keeps_online {
+            0
+        } else if rules.phobos() {
+            object.overpower_keep_online
+        } else {
+            2
         },
+        charger_bypass_ignores_charge: keeps_online,
         emp_remaining: entity.emp_remaining(),
-        health: entity.health.current(),
+        health: health.current(),
         powered: object.powered,
         power_drain: object.power_drain(),
         powered_special: object.powered_special,
         owner_outage: power_outage_of(power_states, binary_frame, entity),
         needs_engineer: object.needs_engineer,
         has_engineer: entity.building.building_has_engineer.is_set(),
-        effective_mission: mission.unwrap_or_else(|| entity.mission.effective().raw()),
+        effective_mission: mission.unwrap_or_else(|| entity_mission.effective().raw()),
     };
     Some(power_system::is_operational_for_output(&facts, || {
         power_states
@@ -363,8 +379,8 @@ pub(super) fn gap_operational_state(
     id: u64,
     rules: &RuleSet,
 ) -> Option<(bool, i32)> {
-    let entity = entities.get(id)?;
-    if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+    let (entity, status) = entities.get_with_status(id)?;
+    if !status.is_object_alive() || status.in_limbo() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -418,14 +434,17 @@ pub(crate) fn visit_building_operational(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> Option<bool> {
-    let entity = entities
-        .get(id)
-        .filter(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())?;
+    let (entity, hot) = entities
+        .get_with_hot(id)
+        .filter(|(_, hot)| hot.status().is_object_alive() && !hot.status().in_limbo())?;
     let operational = operational_state_of(
+        entities,
         interner,
         power_states,
         session.binary_frame(),
         entity,
+        hot.health(),
+        hot.mission(),
         rules,
         None,
     )?;
@@ -927,7 +946,7 @@ impl Simulation {
         active: bool,
         radius: i32,
     ) {
-        let Some(entity) = substrate.entities.get_mut(id) else {
+        let Some((entity, status)) = substrate.entities.get_mut_with_status(id) else {
             return;
         };
         // CreateGap/DestroyGap (0x006FB170/0x006FB470) branch on PlayerPtr+0x1F5;
@@ -953,7 +972,12 @@ impl Simulation {
         }
         deposit.active = active;
         let radius = deposit.radius;
-        let source = building_gap_source(entity, radius, resolved_terrain.as_ref());
+        let source = building_gap_source(
+            entity,
+            status.on_bridge(),
+            radius,
+            resolved_terrain.as_ref(),
+        );
         fog.ensure_viewer(viewer);
         let spy_sat_active = houses
             .iter()
@@ -1158,10 +1182,11 @@ fn map_callback_gap_radius(
 /// ([`vision::conceal_area_centre`]).
 pub(super) fn building_gap_source(
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     radius: i32,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> vision::GapGeneratorSource {
-    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let location = crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain);
     let (rx, ry) = vision::conceal_area_centre([location.x, location.y, location.z]);
     vision::GapGeneratorSource {
         stable_id: entity.stable_id(),

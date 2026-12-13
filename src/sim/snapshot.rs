@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+mod early_columns;
 pub mod migration;
 pub mod player_restore;
 pub mod repository;
@@ -731,7 +732,7 @@ impl GameSnapshot {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
-        let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
+        let mut snapshot = Self::decode_world(bytes)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
     }
@@ -788,8 +789,7 @@ impl GameSnapshot {
     /// Put the saved manager tables into the stores and rebuild every entity
     /// cache from them. Repeated calls are idempotent.
     fn install_manager_stores(&mut self) {
-        self.manager_stores.install(&mut self.sim);
-        ManagerStores::mirror_caches(&mut self.sim);
+        self.manager_stores.install_decoded(&mut self.sim);
     }
 
     /// Compatibility alias for existing unit fixtures that intentionally use
@@ -864,11 +864,20 @@ impl GameSnapshot {
         Ok(resources)
     }
 
+    fn decode_world(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
+        let header = Self::read_preamble(bytes)?;
+        if early_columns::accepts(header.envelope_version, header.layout) {
+            early_columns::decode(bytes, header.layout)
+        } else {
+            Ok(save_codec::deserialize(bytes)?)
+        }
+    }
+
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
-        let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
+        let mut snapshot = Self::decode_world(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
@@ -915,6 +924,9 @@ impl GameSnapshot {
     /// fields; browser metadata has a separate compatibility policy.
     pub fn read_header(bytes: &[u8]) -> Result<GameSnapshotHeader, SnapshotError> {
         let preamble = Self::read_preamble(bytes)?;
+        if early_columns::accepts(preamble.envelope_version, preamble.layout) {
+            return Self::read_compatible_header(bytes);
+        }
         Self::validate_version(preamble.envelope_version)?;
         if preamble.layout != snapshot_layout() {
             return Err(SnapshotError::LayoutMismatch {
@@ -943,7 +955,7 @@ impl GameSnapshot {
         let preamble = Self::read_preamble(bytes)?;
         // Version 1's metadata prefix stays readable for listing and deleting
         // incompatible saves. Its world body is never admitted.
-        if preamble.envelope_version != 1 {
+        if preamble.envelope_version != 1 && !early_columns::accepts(preamble.envelope_version, preamble.layout) {
             Self::validate_version(preamble.envelope_version)?;
         }
         // Counter saves before 459 carry no capability marker. A layout id
@@ -996,8 +1008,8 @@ impl GameSnapshotHeader {
     }
 
     pub fn is_compatible(&self) -> bool {
-        self.envelope_version == SNAPSHOT_ENVELOPE_VERSION
-            && self.layout == snapshot_layout()
+        ((self.envelope_version == SNAPSHOT_ENVELOPE_VERSION && self.layout == snapshot_layout())
+            || early_columns::accepts(self.envelope_version, self.layout))
             && self.compatibility.matches_build()
     }
 }

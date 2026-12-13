@@ -229,10 +229,10 @@ fn admit_attacker_fire<'r>(
         TargetKind::Entity(target_id) => world
             .substrate
             .entities
-            .get(target_id)
-            .map(|t| {
+            .get_with_core(target_id)
+            .map(|(t, core)| {
                 let (trx, try_, tsx, tsy) = target_coords(t);
-                (trx, try_, tsx, tsy, t.health.current(), t.type_ref())
+                (trx, try_, tsx, tsy, core.health().current(), t.type_ref())
             })
             .or_else(|| {
                 // FireAt6FDDAE..6FDDC0 retains the actual Object pointer;
@@ -306,12 +306,13 @@ fn admit_attacker_fire<'r>(
             locomotor.aim_jumpjet_facing(facing, binary_frame);
         }
         if let Some(facing) = answer.body_facing
-            && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
+            && let Some(body_facing) = world.substrate.entities.body_facing_mut(snap.stable_id)
         {
-            entity.body_facing.set(facing, binary_frame);
+            body_facing.set(facing, binary_frame);
         }
     }
-    let firer = world.substrate.entities.get(snap.stable_id)?;
+    let (firer_slot, firer) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
+    let firer_mission = world.substrate.entities.mission_at(firer_slot);
     let is_garrison = snap.garrison.is_some();
     let infantry_fire = snap.category == EntityCategory::Infantry;
     // Only the infantry arms read the sequences.
@@ -358,7 +359,7 @@ fn admit_attacker_fire<'r>(
                     rules,
                     firer,
                     obj,
-                    &combat_weapon::attacker_facts(firer, obj),
+                    &combat_weapon::attacker_facts(firer, firer_mission, obj),
                     Some(&snap.target),
                     &world.substrate.entities,
                     &world.terrain_objects,
@@ -407,7 +408,7 @@ fn admit_attacker_fire<'r>(
                 rules,
                 firer,
                 obj,
-                &combat_weapon::attacker_facts(firer, obj),
+                &combat_weapon::attacker_facts(firer, firer_mission, obj),
                 Some(&snap.target),
                 &world.substrate.entities,
                 &world.terrain_objects,
@@ -637,10 +638,12 @@ fn admit_attacker_fire<'r>(
         let turn = world
             .substrate
             .entities
-            .get(snap.stable_id)
-            .and_then(|firer| {
+            .get_in_hot_slot(snap.stable_id)
+            .and_then(|(slot, firer)| {
                 omni_fire_turn(
                     firer,
+                    world.substrate.entities.body_facing_at(slot),
+                    world.substrate.entities.mission_at(slot),
                     obj,
                     selected.as_ref(),
                     rules,
@@ -663,8 +666,10 @@ fn admit_attacker_fire<'r>(
                 {
                     locomotor.aim_jumpjet_facing(facing, binary_frame);
                 }
-            } else if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
-                entity.body_facing.set(facing, binary_frame);
+            } else if let Some(body_facing) =
+                world.substrate.entities.body_facing_mut(snap.stable_id)
+            {
+                body_facing.set(facing, binary_frame);
             }
         }
     }
@@ -929,9 +934,12 @@ fn admit_attacker_fire<'r>(
                 log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
             }
         }
-        let actor = world.substrate.entities.get_mut(snap.stable_id)?;
+        let (actor, body_facing) = world
+            .substrate
+            .entities
+            .get_mut_with_body_facing(snap.stable_id)?;
         actor.mission_leaf.set_foot_firing_sequence(1);
-        actor.body_facing.snap(direction(), binary_frame);
+        body_facing.snap(direction(), binary_frame);
         let target_is_navcom = actor.navigation.nav_com() == Some(snap.target.into());
         if target_is_navcom {
             //52093C/520946: shared FootStop4DF0D0 then the concrete+500
@@ -983,12 +991,12 @@ fn admit_attacker_fire<'r>(
         // even when a frame-zero action can shoot in this same call.
         // Both actor and target are live reads after the synchronous callbacks.
         // Native5209BB/5209D2 reloads Target for SelectWeapon/GetFireError.
-        let target = actor.attack_target.target();
+        let target = world.substrate.entities.attack_target_at(slot).target();
         (weapon_index, selected) = combat_weapon::select_weapon_against(
             rules,
             actor,
             obj,
-            &combat_weapon::attacker_facts(actor, obj),
+            &combat_weapon::attacker_facts(actor, world.substrate.entities.mission_at(slot), obj),
             target.as_ref(),
             &world.substrate.entities,
             &world.terrain_objects,
@@ -1062,9 +1070,15 @@ fn admit_attacker_fire<'r>(
     // window. Other classes retain their existing caller-owned snapshot.
     let firing_snapshot;
     let snap = if infantry_fire {
-        let actor = world.substrate.entities.get(snap.stable_id)?;
-        firing_snapshot =
-            build_attacker_snapshot(actor, actor.attack_target.target()?, snap.garrison);
+        let (slot, actor) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
+        let hot = world.substrate.entities.hot_at(slot);
+        firing_snapshot = build_attacker_snapshot(
+            actor,
+            hot.body_facing(),
+            hot.mission(),
+            hot.attack_target().target()?,
+            snap.garrison,
+        );
         &firing_snapshot
     } else {
         snap
@@ -1126,19 +1140,31 @@ fn admit_attacker_fire<'r>(
 /// warp-out both set, and gates the update on IsAlive (`+0x90`,
 /// `0x007365BB`), so a crashing Unit's wreck still reaches it at Health 0.
 #[inline]
-pub(crate) fn unit_reaches_fire_update_entity(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Unit && entity.is_ai_alive() && !entity.is_warped_out()
+pub(crate) fn unit_reaches_fire_update_entity(
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    health: super::Health,
+) -> bool {
+    entity.category() == EntityCategory::Unit
+        && entity.is_ai_alive_with(status, health)
+        && !status.is_warped_out()
 }
 
 pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
     entities
-        .get(id)
-        .is_some_and(unit_reaches_fire_update_entity)
+        .get_with_core(id)
+        .is_some_and(|(entity, core)| {
+            unit_reaches_fire_update_entity(entity, core.status(), core.health())
+        })
 }
 
 #[inline]
-pub(crate) fn unit_fire_visit_admitted_entity(entity: &GameEntity) -> bool {
-    unit_reaches_fire_update_entity(entity)
+pub(crate) fn unit_fire_visit_admitted_entity(
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    health: super::Health,
+) -> bool {
+    unit_reaches_fire_update_entity(entity, status, health)
         && !(entity.passenger_role().is_inside_transport()
             && !entity.passenger_role().in_open_transport())
 }
@@ -1148,8 +1174,10 @@ pub(crate) fn unit_fire_visit_admitted_entity(entity: &GameEntity) -> bool {
 /// open-topped transport's rider fires.
 pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
     entities
-        .get(id)
-        .is_some_and(unit_fire_visit_admitted_entity)
+        .get_with_core(id)
+        .is_some_and(|(entity, core)| {
+            unit_fire_visit_admitted_entity(entity, core.status(), core.health())
+        })
 }
 
 /// The rest of an admitted Unit's fire visit after `Fire_At_Target`: the
@@ -1196,11 +1224,12 @@ fn unit_fire_tail(
             effects,
         );
     }
-    if let Some(entity) = entities.get(id) {
+    if let Some((slot, entity)) = entities.get_in_hot_slot(id) {
         let binary_frame = session.binary_frame();
         let mut facing = UnitFacingUpdate::from_facing_update(
             id,
-            crate::sim::movement::turret::facing_update(
+            crate::sim::movement::turret::facing_update_at_slot(
+                slot,
                 entity,
                 &*entities,
                 terrain_objects,
@@ -1256,8 +1285,8 @@ pub(crate) fn visit_without_target(
 ) -> bool {
     let holds_target = |entities: &EntityStore, id: u64| {
         entities
-            .get(id)
-            .is_some_and(|actor| shot_target(actor, None).is_some())
+            .attack_target(id)
+            .is_some_and(|attack_target| shot_target(attack_target, None).is_some())
     };
     match *visit {
         FireVisit::UnitTarget(id) => {
@@ -1322,9 +1351,9 @@ pub(crate) fn heal_weapon_drops_target(
     // Ares 3.0 InfantryClass_UpdateFiringState_Heal (1004E420, hook
     // 0x520731) and UnitClass_UpdateFiringState_Heal (1004E6E0, hook
     // 0x736E8E) keep any damaged Techno, of either class.
-    let Some(target) = entities
-        .get(id)
-        .filter(|target| rules.ares() || target.category() == class)
+    let Some((target, core)) = entities
+        .get_with_core(id)
+        .filter(|(target, _)| rules.ares() || target.category() == class)
     else {
         return true;
     };
@@ -1334,10 +1363,10 @@ pub(crate) fn heal_weapon_drops_target(
     // The infantry hook's IsDamagedTechno asks `ratio < 1.0`, so 0/0 drops
     // there; the unit hook's `ratio >= 1.0` keeps it, as the stock test does.
     if rules.ares() && class == EntityCategory::Infantry {
-        return target.health.compare_ratio(strength, 1.0)
+        return core.health().compare_ratio(strength, 1.0)
             != crate::util::native_x87::MaskedX87Ordering::Less;
     }
-    target.health.is_full(strength)
+    core.health().is_full(strength)
 }
 
 /// StartUncloaking (vt+0x45C) from a building's Mission_Attack CLOAKED arm
@@ -1674,6 +1703,7 @@ fn fire_damage_stages(
     obj: &ObjectType,
     is_garrison: bool,
     occupant_crates: bool,
+    bunker: Option<&ObjectType>,
 ) -> damage::attacker::FireDamageStages {
     let firer = entities.get(snap.stable_id);
     let mut stages = firepower_stages(
@@ -1683,6 +1713,7 @@ fn fire_damage_stages(
         Some(obj),
         self::veterancy::rank_from_u16(snap.veterancy),
         is_garrison,
+        bunker,
     );
     if occupant_crates
         && is_garrison
@@ -1715,6 +1746,7 @@ fn firepower_stages(
     obj: Option<&ObjectType>,
     rank: self::veterancy::VeterancyRank,
     is_garrison: bool,
+    bunker: Option<&ObjectType>,
 ) -> damage::attacker::FireDamageStages {
     use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
     let f32_bits = |value: f32| NativeF32Bits::from_bits(value.to_bits());
@@ -1738,13 +1770,29 @@ fn firepower_stages(
         // helper applies the same type flags without requiring an occupant.
         // Original RA2 has no OccupyDamageMultiplier: the garrison gun deals
         // its plain WeaponType damage. YR applies the global multiplier.
-        occupied: (!rules.ra2() && is_garrison)
-            .then(|| f32_bits(multipliers.occupy_damage_multiplier)),
+        occupied: (!rules.ra2() && is_garrison).then(|| {
+            let multiplier = if rules.phobos() {
+                obj.and_then(ObjectType::occupy_damage_multiplier)
+                    .unwrap_or(multipliers.occupy_damage_multiplier)
+            } else {
+                multipliers.occupy_damage_multiplier
+            };
+            f32_bits(multiplier)
+        }),
         // `+0x2E4` on a non-building: a unit installed in a Tank Bunker.
         bunkered: firer
             .filter(|firer| firer.category() != EntityCategory::Structure)
             .and_then(|firer| firer.bunker.link().installed_in())
-            .map(|_| f32_bits(multipliers.bunker_damage_multiplier)),
+            .map(|_| {
+                let multiplier = if rules.phobos() {
+                    bunker
+                        .and_then(ObjectType::bunker_damage_multiplier)
+                        .unwrap_or(multipliers.bunker_damage_multiplier)
+                } else {
+                    multipliers.bunker_damage_multiplier
+                };
+                f32_bits(multiplier)
+            }),
         open_topped: firer
             .filter(|firer| firer.passenger_role().in_open_transport())
             .map(|_| f32_bits(multipliers.open_topped_damage_multiplier)),
@@ -1763,7 +1811,30 @@ fn fireat_damage(
     weapon: &crate::rules::weapon_type::WeaponType,
     is_garrison: bool,
 ) -> i32 {
-    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison, false);
+    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison, false, None);
+    damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &stages)
+}
+
+#[cfg(test)]
+fn fireat_damage_with_bunker(
+    entities: &EntityStore,
+    houses: &Houses,
+    rules: &RuleSet,
+    snap: &AttackerSnapshot,
+    obj: &ObjectType,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    bunker: &ObjectType,
+) -> i32 {
+    let stages = fire_damage_stages(
+        entities,
+        houses,
+        rules,
+        snap,
+        obj,
+        false,
+        false,
+        Some(bunker),
+    );
     damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &stages)
 }
 
@@ -1813,6 +1884,16 @@ pub(crate) fn bullet_init_firepower_multiplier(
         && object.is_some_and(|object| {
             object.can_be_occupied && object.can_occupy_fire && object.max_number_occupants > 0
         });
+    let bunker = (firer.category() != EntityCategory::Structure)
+        .then(|| {
+            firer
+                .bunker
+                .link()
+                .installed_in()
+                .and_then(|id| substrate.entities.get(id))
+                .and_then(|building| interner.object_type(building.type_ref(), rules))
+        })
+        .flatten();
     let stages = firepower_stages(
         Some(firer),
         houses,
@@ -1820,6 +1901,7 @@ pub(crate) fn bullet_init_firepower_multiplier(
         object,
         firer.veterancy.rank_kind(),
         occupied,
+        bunker,
     );
     Some(phobos_firepower_multiplier(&stages))
 }
@@ -1911,13 +1993,16 @@ fn reveal_on_fire(
     for &house in viewers {
         let _seat =
             crate::sim::world::seat_map_walk(session, &*houses, resolved_terrain.as_ref(), house);
-        let Some(firer) = entities.get(firer_id) else {
+        let Some((firer, firer_status)) = entities.get_with_status(firer_id) else {
             return;
         };
         // Both fire tails and their admission query dispatch virtual+48:
         // Object5F65A0 / Building447AC0, through the existing coordinate owner.
-        let coord =
-            crate::sim::movement::ground_pose::object_get_coords(firer, resolved_terrain.as_ref());
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            firer,
+            firer_status.on_bridge(),
+            resolved_terrain.as_ref(),
+        );
         let owned = firer.owner() == house;
         let discovered = !uses_local_discovery
             || (session.current_house() == Some(house)
@@ -1985,7 +2070,7 @@ fn reveal_on_fire(
                     resolved_terrain,
                     house,
                     local_origin,
-                    6,
+                    config.area_border_radius(3),
                     context.reborrow(),
                 );
             }
@@ -2008,9 +2093,11 @@ fn reveal_on_fire(
 /// created the Fire, Spark and Railgun systems just before
 /// (`0x006FF15F..0x006FF26E`); GetROF reads the actual +304, +308 and +314
 /// links, including a retained earlier system.
+#[cfg(test)]
 fn fireat_get_rof(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -2021,6 +2108,7 @@ fn fireat_get_rof(
     fireat_get_rof_for_occupant(
         scenario_rng,
         substrate,
+        interner,
         houses,
         rules,
         snap,
@@ -2034,6 +2122,7 @@ fn fireat_get_rof(
 fn fireat_get_rof_for_occupant(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -2050,6 +2139,7 @@ fn fireat_get_rof_for_occupant(
     snapshot_get_rof_for_occupant(
         scenario_rng,
         substrate,
+        interner,
         houses,
         rules,
         snap,
@@ -2063,12 +2153,13 @@ fn fireat_get_rof_for_occupant(
 
 /// `TechnoClass::GetROF` (vt+0x318) of the object `snap` describes, for
 /// `rof_weapon` at `burst_index` with the `live` particle systems it holds:
-/// FireAt's shot ([`fireat_get_rof`]) and the C4 plant's `GetROF(1)`
+/// FireAt's shot ([`fireat_get_rof_for_occupant`]) and the C4 plant's `GetROF(1)`
 /// (`sim::c4_plant`), also the receiving gunner's GetROF7/0
 /// (`sim::passenger`).
 pub(crate) fn snapshot_get_rof(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -2080,6 +2171,7 @@ pub(crate) fn snapshot_get_rof(
     snapshot_get_rof_for_occupant(
         scenario_rng,
         substrate,
+        interner,
         houses,
         rules,
         snap,
@@ -2094,6 +2186,7 @@ pub(crate) fn snapshot_get_rof(
 fn snapshot_get_rof_for_occupant(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -2104,6 +2197,11 @@ fn snapshot_get_rof_for_occupant(
     rof_occupant: Option<i32>,
 ) -> i32 {
     let firer = substrate.entities.get(snap.stable_id);
+    let bunker = firer
+        .filter(|entity| entity.category() != EntityCategory::Structure)
+        .and_then(|entity| entity.bunker.link().installed_in())
+        .and_then(|id| substrate.entities.get(id))
+        .and_then(|building| interner.object_type(building.type_ref(), rules));
     super::rof::get_rof(
         &super::rof::RofQuery {
             npatch: rules.npatch_fixes(),
@@ -2169,8 +2267,22 @@ fn snapshot_get_rof_for_occupant(
                         crate::sim::docking::bunker_link::BunkerLink::Installed(_)
                     )
                 }),
-            occupy_rof_multiplier: rules.garrison_rules.occupy_rof_multiplier,
-            bunker_rof_multiplier: rules.garrison_rules.bunker_rof_multiplier,
+            occupy_rof_multiplier: if rules.phobos() {
+                obj.occupy_rof_multiplier()
+                    .unwrap_or(rules.garrison_rules.occupy_rof_multiplier)
+            } else {
+                rules.garrison_rules.occupy_rof_multiplier
+            },
+            bunker_rof_multiplier: if rules.phobos() {
+                // Phobos divides only by a positive value. The stock
+                // bunker calculation accepts any nonzero divisor.
+                bunker
+                    .and_then(ObjectType::bunker_rof_multiplier)
+                    .unwrap_or(rules.garrison_rules.bunker_rof_multiplier)
+                    .max(0.0)
+            } else {
+                rules.garrison_rules.bunker_rof_multiplier
+            },
         },
         scenario_rng,
     )
@@ -2266,8 +2378,8 @@ pub(super) fn emit_admitted_fire(
         let in_limbo = world
             .substrate
             .entities
-            .get(id)
-            .map(|target| target.lifecycle.in_limbo())
+            .status(id)
+            .map(crate::sim::entity_store::HotStatus::in_limbo)
             .or_else(|| {
                 world
                     .terrain_objects
@@ -2575,6 +2687,17 @@ pub(super) fn emit_admitted_fire(
         .get(snap.stable_id)
         .map_or(0, |entity| entity.building.prism_support_count.count());
     let warhead = selected.warhead;
+    let bunker = (snap.category != EntityCategory::Structure)
+        .then(|| {
+            world
+                .substrate
+                .entities
+                .get(snap.stable_id)
+                .and_then(|firer| firer.bunker.link().installed_in())
+                .and_then(|id| world.substrate.entities.get(id))
+                .and_then(|building| world.interner.object_type(building.type_ref(), rules))
+        })
+        .flatten();
     let damage_stages = fire_damage_stages(
         &world.substrate.entities,
         &world.houses,
@@ -2583,6 +2706,7 @@ pub(super) fn emit_admitted_fire(
         obj,
         is_garrison,
         world.session.extra_upgrade_crates(),
+        bunker,
     );
     let base_damage =
         damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &damage_stages);
@@ -2638,6 +2762,7 @@ pub(super) fn emit_admitted_fire(
         let rof = fireat_get_rof_for_occupant(
             &mut world.scenario_rng,
             &world.substrate,
+            &world.interner,
             &world.houses,
             rules,
             snap,
@@ -2646,8 +2771,12 @@ pub(super) fn emit_admitted_fire(
             burst.next_index(),
             rof_occupant,
         );
-        if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
-            entity.rearm_after_fire(binary_frame as i32, rof);
+        if let Some((entity, rearm_timer)) = world
+            .substrate
+            .entities
+            .get_mut_with_rearm_timer(snap.stable_id)
+        {
+            entity.rearm_after_fire(rearm_timer, binary_frame as i32, rof);
             entity
                 .seldom
                 .weapon_burst
@@ -2873,10 +3002,8 @@ pub(super) fn emit_admitted_fire(
         let body_heading = world
             .substrate
             .entities
-            .get(snap.stable_id)
-            .map_or(snap.hull_facing.current(binary_frame), |source| {
-                source.body_facing_current(binary_frame)
-            });
+            .body_facing_current(snap.stable_id, binary_frame)
+            .unwrap_or_else(|| snap.hull_facing.current(binary_frame));
         let directed_heading = projectile_type
             .filter(|projectile| projectile.dropping || projectile.rot != 0)
             .map(|_| {
@@ -3346,6 +3473,7 @@ pub(super) fn emit_admitted_fire(
     let rof = fireat_get_rof_for_occupant(
         &mut world.scenario_rng,
         &world.substrate,
+        &world.interner,
         &world.houses,
         rules,
         snap,
@@ -3364,7 +3492,11 @@ pub(super) fn emit_admitted_fire(
     // other writer).
     // The remainder (`0x006FF2C5`) divides by the Burst of the weapon fired,
     // where GetROF's mid-burst test read the (next) weapon GetWeapon answers.
-    if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
+    if let Some((entity, rearm_timer)) = world
+        .substrate
+        .entities
+        .get_mut_with_rearm_timer(snap.stable_id)
+    {
         let rearm = if rules.ares() {
             ares_berserk_rearm_frames(
                 rof,
@@ -3377,7 +3509,7 @@ pub(super) fn emit_admitted_fire(
         } else {
             fireat_rearm_frames(rof, entity.berserk.is_active())
         };
-        entity.rearm_after_fire(binary_frame as i32, rearm);
+        entity.rearm_after_fire(rearm_timer, binary_frame as i32, rearm);
         entity
             .seldom
             .weapon_burst
@@ -3632,8 +3764,8 @@ pub(super) fn emit_admitted_fire(
     if rules.ares()
         && snap.category == EntityCategory::Infantry
         && weapon.ammo_cost() > 0
-        && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
-        && !entity.lifecycle.in_limbo()
+        && let Some((entity, status)) = world.substrate.entities.get_mut_with_status(snap.stable_id)
+        && !status.in_limbo()
         && let Some(live_type) = world.interner.object_type(entity.type_ref(), rules)
         && live_type.ammo > 0
         && entity
@@ -3647,11 +3779,11 @@ pub(super) fn emit_admitted_fire(
     }
     // Installed Ares 51DF8C returns 0, so this panic follows its reload.
     if snap.category == EntityCategory::Infantry
-        && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
+        && let Some((entity, mut hot)) = world.substrate.entities.hot_slot_mut(snap.stable_id)
         && let Some(live_type) = world.interner.object_type(entity.type_ref(), rules)
-        && crate::sim::infantry::apply_empty_magazine_panic(live_type, entity)
+        && crate::sim::infantry::apply_empty_magazine_panic(live_type, entity, hot.status())
         && matches!(
-            entity.mission.effective().known(),
+            hot.mission().effective().known(),
             Some(crate::sim::mission::MissionType::Attack | crate::sim::mission::MissionType::Hunt)
         )
     {
@@ -3660,6 +3792,7 @@ pub(super) fn emit_admitted_fire(
         // Commence, target clear, RNG draw, timer write or detach belongs here.
         crate::sim::mission::authority::queue_entity_mission_deferred(
             entity,
+            hot.mission_mut(),
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
         );
     }
@@ -3850,14 +3983,14 @@ fn fireat_tail(
     let distributed = world
         .substrate
         .entities
-        .get(snap.stable_id)
-        .is_some_and(|entity| {
+        .get_with_hot(snap.stable_id)
+        .is_some_and(|(entity, hot)| {
             world
                 .interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|kind| kind.distributed_fire)
                 && (entity.category() == EntityCategory::Structure
-                    || entity.mission.current().known()
+                    || hot.mission().current().known()
                         != Some(crate::sim::mission::MissionType::Attack))
         });
     if distributed {
@@ -3920,12 +4053,12 @@ impl Simulation {
 /// any other firer fires at its live target, the Target (`+0x2B4`) that
 /// `UnitClass::Fire_At_Target` (`0x00736DF0`) and an aircraft's Mission_Attack read.
 pub(crate) fn shot_target(
-    entity: &crate::sim::game_entity::GameEntity,
+    attack_target: super::TarCom,
     building_shot: Option<super::BuildingShot>,
 ) -> Option<TargetKind> {
     match building_shot {
         Some(shot) => Some(shot.target()),
-        None => entity.attack_target.target(),
+        None => attack_target.target(),
     }
 }
 
@@ -3934,9 +4067,7 @@ pub(crate) fn shot_target(
 ///6FE245). Building calls are synchronous, so no deferred target override is
 /// needed. Executed retained/cleared controls: electric_bolt.json.
 fn fireat_tarcom(entities: &EntityStore, snap: &AttackerSnapshot) -> Option<TargetKind> {
-    entities
-        .get(snap.stable_id)
-        .and_then(|firer| firer.attack_target.target())
+    entities.attack_target_of(snap.stable_id)
 }
 
 /// `TechnoClass::FireAt 0x006FE582..0x006FE622`, right after the bullet is
@@ -4099,15 +4230,20 @@ fn commit_fire_bookkeeping(
         let target_changed = world
             .substrate
             .entities
-            .get(drainer_id)
-            .is_some_and(|drainer| drainer.attack_target.target() != None);
-        if let Some((drainer, passive_scan)) = world
-            .substrate
-            .entities
-            .get_mut_with_passive_scan(drainer_id)
-        {
+            .attack_target_of(drainer_id)
+            .is_some();
+        let drainer_mission = world.substrate.entities.mission(drainer_id);
+        if let (Some(mission), Some((drainer, attack_target, passive_scan))) = (
+            drainer_mission,
+            world
+                .substrate
+                .entities
+                .get_mut_with_target_and_passive_scan(drainer_id),
+        ) {
             represented_assign_target(
                 drainer,
+                mission,
+                attack_target,
                 passive_scan,
                 None,
                 rules.ares_form(),
@@ -4279,11 +4415,11 @@ fn infantry_fire_tail(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return;
     };
-    let Some(target) = actor
-        .attack_target
+    let Some(target) = entities
+        .attack_target_at(slot)
         .target()
         .filter(|&target| target_present(Some(target), entities, terrain_objects))
     else {
@@ -4337,20 +4473,30 @@ pub(crate) fn visit_fire(
     let fog_enabled = fog_enabled_in(&world.receiver_fixture);
     match visit {
         FireVisit::Building { id, shot } => {
-            let snapshot = world.substrate.entities.get(id).map(|actor| {
-                let garrison = world
-                    .interner
-                    .object_type(actor.type_ref(), rules)
-                    .filter(|obj| combat_weapon::is_occupied(actor, obj))
-                    .map(|_| GarrisonSnapshot {
-                        fire_index: actor.passenger_role().occupants().fire_index(),
-                        occupant_count: actor.passenger_role().occupants().count(),
-                    });
-                AttackerSnapshot {
-                    building_shot: Some(shot),
-                    ..build_attacker_snapshot(actor, shot.target(), garrison)
-                }
-            });
+            let snapshot = world
+                .substrate
+                .entities
+                .get_in_hot_slot(id)
+                .map(|(slot, actor)| {
+                    let garrison = world
+                        .interner
+                        .object_type(actor.type_ref(), rules)
+                        .filter(|obj| combat_weapon::is_occupied(actor, obj))
+                        .map(|_| GarrisonSnapshot {
+                            fire_index: actor.passenger_role().occupants().fire_index(),
+                            occupant_count: actor.passenger_role().occupants().count(),
+                        });
+                    AttackerSnapshot {
+                        building_shot: Some(shot),
+                        ..build_attacker_snapshot(
+                            actor,
+                            world.substrate.entities.body_facing_at(slot),
+                            world.substrate.entities.mission_at(slot),
+                            shot.target(),
+                            garrison,
+                        )
+                    }
+                });
             if let Some(snapshot) = snapshot {
                 resolve_attacker_fire(
                     world,
@@ -4368,10 +4514,17 @@ pub(crate) fn visit_fire(
         // An admitted Unit that holds a target: `visit_without_target` took
         // every other Unit visit.
         FireVisit::UnitTarget(id) => {
-            if let Some(actor) = world.substrate.entities.get(id)
-                && let Some(target) = shot_target(actor, None)
+            if let Some((slot, actor)) = world.substrate.entities.get_in_hot_slot(id)
+                && let Some(target) =
+                    shot_target(world.substrate.entities.attack_target_at(slot), None)
             {
-                let snap = build_attacker_snapshot(actor, target, None);
+                let snap = build_attacker_snapshot(
+                    actor,
+                    world.substrate.entities.body_facing_at(slot),
+                    world.substrate.entities.mission_at(slot),
+                    target,
+                    None,
+                );
                 let reach = resolve_attacker_fire(
                     world,
                     rules,
@@ -4388,10 +4541,17 @@ pub(crate) fn visit_fire(
         }
         // An Infantryman that holds a target, likewise.
         FireVisit::InfantryTarget(id) => {
-            if let Some(actor) = world.substrate.entities.get(id)
-                && let Some(target) = shot_target(actor, None)
+            if let Some((slot, actor)) = world.substrate.entities.get_in_hot_slot(id)
+                && let Some(target) =
+                    shot_target(world.substrate.entities.attack_target_at(slot), None)
             {
-                let snap = build_attacker_snapshot(actor, target, None);
+                let snap = build_attacker_snapshot(
+                    actor,
+                    world.substrate.entities.body_facing_at(slot),
+                    world.substrate.entities.mission_at(slot),
+                    target,
+                    None,
+                );
                 let reach = resolve_attacker_fire(
                     world,
                     rules,
@@ -4413,46 +4573,56 @@ pub(crate) fn visit_fire(
         } => {
             // These are the actual FireAt arguments, independently of TarCom.
             // Legality and dispatch cadence belong to the calling mission.
-            let shot = world.substrate.entities.get(id).and_then(|actor| {
-                let obj = world.interner.object_type(actor.type_ref(), rules)?;
-                let selected = combat_weapon::resolve_weapon_index(
-                    rules,
-                    actor,
-                    obj,
-                    weapon_index,
-                    &world.substrate.entities,
-                    &world.interner,
-                )?;
-                let coords = resolve_target_coords(
-                    &target,
-                    &world.substrate.entities,
-                    &world.terrain_objects,
-                    world.map.resolved_terrain.as_ref(),
-                )?;
-                let type_ref = match target {
-                    TargetKind::Entity(target) => world
-                        .substrate
-                        .entities
-                        .get(target)
-                        .map(|target| target.type_ref())
-                        .or_else(|| {
-                            world
-                                .terrain_objects
-                                .objects()
-                                .get(&target)
-                                .map(|target| target.type_ref())
-                        })?,
-                    TargetKind::Cell(..) => actor.type_ref(),
-                };
-                Some(AdmittedFire {
-                    snap: build_attacker_snapshot(actor, target, None),
-                    obj,
-                    selected,
-                    target_coords: coords,
-                    target_type_ref: type_ref,
-                    is_garrison: false,
-                })
-            });
+            let shot = world
+                .substrate
+                .entities
+                .get_in_hot_slot(id)
+                .and_then(|(slot, actor)| {
+                    let obj = world.interner.object_type(actor.type_ref(), rules)?;
+                    let selected = combat_weapon::resolve_weapon_index(
+                        rules,
+                        actor,
+                        obj,
+                        weapon_index,
+                        &world.substrate.entities,
+                        &world.interner,
+                    )?;
+                    let coords = resolve_target_coords(
+                        &target,
+                        &world.substrate.entities,
+                        &world.terrain_objects,
+                        world.map.resolved_terrain.as_ref(),
+                    )?;
+                    let type_ref = match target {
+                        TargetKind::Entity(target) => world
+                            .substrate
+                            .entities
+                            .get(target)
+                            .map(|target| target.type_ref())
+                            .or_else(|| {
+                                world
+                                    .terrain_objects
+                                    .objects()
+                                    .get(&target)
+                                    .map(|target| target.type_ref())
+                            })?,
+                        TargetKind::Cell(..) => actor.type_ref(),
+                    };
+                    Some(AdmittedFire {
+                        snap: build_attacker_snapshot(
+                            actor,
+                            world.substrate.entities.body_facing_at(slot),
+                            world.substrate.entities.mission_at(slot),
+                            target,
+                            None,
+                        ),
+                        obj,
+                        selected,
+                        target_coords: coords,
+                        target_type_ref: type_ref,
+                        is_garrison: false,
+                    })
+                });
             if let Some(shot) = shot {
                 emit_admitted_fire(
                     world,
@@ -4567,17 +4737,18 @@ pub(crate) fn tick_combat(
             world
                 .substrate
                 .entities
-                .iter_sorted()
-                .filter(|&(id, actor)| {
+                .iter_with_core()
+                .filter(|&(id, actor, core)| {
+                    let status = core.status();
                     !fire_suppressed.contains(&id)
                         && matches!(
                             actor.category(),
                             EntityCategory::Unit | EntityCategory::Infantry
                         )
-                        && actor.is_ai_alive()
-                        && !actor.lifecycle.in_limbo()
+                        && actor.is_ai_alive_with(status, core.health())
+                        && !status.in_limbo()
                 })
-                .map(|(id, _)| id),
+                .map(|(id, _, _)| id),
         );
     }
     visits.sort_by_key(|&id| (live_index.get(&id).copied().unwrap_or(usize::MAX), id));
@@ -4878,52 +5049,4 @@ mod welding_native_tests;
 /// a healing infantryman keeps a damaged vehicle as its target, where the
 /// stock ILLEGAL arm keeps infantry only.
 #[cfg(all(test, tests_sim_combat_d_z))]
-mod ares_heal_drop_tests {
-    use super::*;
-    use crate::rules::ini_parser::IniFile;
-
-    #[test]
-    fn ares_healer_keeps_any_damaged_techno_target() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=MEDIC\n[AircraftTypes]\n[BuildingTypes]\n\
-             [VehicleTypes]\n0=MTNK\n\n\
-             [MEDIC]\nStrength=125\nPrimary=Mend\n\n\
-             [MTNK]\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-             Strength=300\nArmor=heavy\nSpeed=6\nSight=10\n\n\
-             [Mend]\nDamage=-50\nROF=50\nRange=6\nWarhead=AP\n\n\
-             [AP]\nVerses=100%,100%,90%,75%,75%,75%,60%,30%,20%,0%,0%\n",
-        ))
-        .expect("healer rules parse");
-        let mut world = Simulation::new();
-        crate::sim::world::intern_rule_type_ids(&mut world.interner, &rules);
-        world.resolve_type_handles(&rules);
-        let tank = world
-            .spawn_object("MTNK", "Americans", 5, 5, 0, &rules)
-            .expect("a vehicle target");
-        let mend = rules.weapon("Mend");
-        let drops = |world: &Simulation| {
-            heal_weapon_drops_target(
-                &world.substrate.entities,
-                &world.interner,
-                &rules,
-                mend,
-                TargetKind::Entity(tank),
-                EntityCategory::Infantry,
-            )
-        };
-        let health = |world: &mut Simulation, value| {
-            world
-                .substrate
-                .entities
-                .get_mut(tank)
-                .unwrap()
-                .health
-                .set_for_test(value)
-        };
-        health(&mut world, 100);
-        assert!(!drops(&world), "a damaged vehicle stays the target");
-        health(&mut world, 300);
-        assert!(drops(&world), "a healthy one goes");
-    }
-}
+mod ares_heal_drop_tests;

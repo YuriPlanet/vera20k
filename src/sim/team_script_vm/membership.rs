@@ -207,15 +207,16 @@ pub(crate) fn team_type_can_recruit(
     if current_type.is_some_and(|current| current.id == team_type_id) {
         return false;
     }
-    let Some(entity) = entities.get(entity_id) else {
+    let Some((entity, hot)) = entities.get_with_hot(entity_id) else {
         return false;
     };
-    if entity.health.current() <= 0
-        || !entity.lifecycle.object_alive()
-        || entity.lifecycle.in_limbo()
+    let status = hot.status();
+    if hot.health().current() <= 0
+        || !status.is_object_alive()
+        || status.in_limbo()
         || !entity.seldom.radio_contacts.is_empty()
         || entity.owner() != owner
-        || !crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective())
+        || !crate::sim::mission::control::mission_recruitable(rules, hot.mission().effective())
     {
         return false;
     }
@@ -289,11 +290,11 @@ pub(crate) fn team_can_add(
     if current_team == Some(team_id) {
         return None;
     }
-    let entity = entities.get(entity_id)?;
-    if !entity.lifecycle.object_alive()
-        || entity.health.current() == 0
-        || (entity.lifecycle.in_limbo()
-            && !object_placement_scope_active(object_placement_scope_depth))
+    let (entity, hot) = entities.get_with_hot(entity_id)?;
+    let status = hot.status();
+    if !status.is_object_alive()
+        || hot.health().current() == 0
+        || (status.in_limbo() && !object_placement_scope_active(object_placement_scope_depth))
         || entity.owner() != team.owner
     {
         return None;
@@ -312,7 +313,7 @@ pub(crate) fn team_can_add(
     if slot == entries.len() && !constrained {
         return None;
     }
-    if !crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective()) {
+    if !crate::sim::mission::control::mission_recruitable(rules, hot.mission().effective()) {
         return None;
     }
     let metadata = team
@@ -817,13 +818,9 @@ pub(crate) fn team_has_entered_map(
     teams: &TeamScriptVm,
     team_id: u64,
 ) -> bool {
-    teams.team(team_id).is_none_or(|team| {
-        team.members().all(|member| {
-            entities
-                .get(member)
-                .is_some_and(|entity| entity.in_playfield())
-        })
-    })
+    teams
+        .team(team_id)
+        .is_none_or(|team| team.members().all(|member| entities.in_playfield(member)))
 }
 
 /// `TeamClass::~TeamClass @ 0x006E8DE0`, reached through the scalar

@@ -222,7 +222,7 @@ This fixture animates artificial entities. Its timing is not a gameplay benchmar
 
 | Variable | Value | Effect |
 | --- | --- | --- |
-| `RA2_DIR` | retail install path | Used by the tool binaries, headless benchmarks and tests. The game itself reads `config.toml` `[paths] ra2_dir` from its working directory (or beside the executable), not this variable. |
+| `RA2_DIR` | retail install path | Used by the tool binaries, headless benchmarks and tests. The game itself reads `VERA.INI` `[Paths] GameDir` from its working directory (or beside the executable), not this variable. |
 | `RA2_QUICKPLAY` | map name or path (`.map`/`.mpr`/`.mmx`), or a `.sed` seed | Load straight into that map through the authored-map sandbox: one local house, no generated opponents and no starting forces. |
 | `RA2_DEBUG_SPAWN_UNITS` | `TYPE[:COUNT],...`, or `1` | Spawn units at load on the nearest free cells. A bare type is one unit; `=1` keeps the default list `HTNK,MTNK,E1`. |
 | `RA2_DEBUG_SPAWN_MARCH` | `1` or `rx,ry` | Order every spawned object to attack-move across the map (`1`) or to one cell. |

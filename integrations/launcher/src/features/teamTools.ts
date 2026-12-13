@@ -6,13 +6,16 @@
 // colors, distance-based team starts, and bulk seat actions.
 // =========================================================================
 
-/** Matches YR spawn.ini `[HouseHandicaps]` (`0` = Brutal/Hard, `1` = Normal/Medium, `2` = Easy). */
-export type AiDifficultyCode = 0 | 1 | 2;
+import type { StockRoomMode } from '../state/catalog';
+
+/** Matches YR spawn.ini `[HouseHandicaps]` (`0` = Brutal/Hard, `1` = Normal/Medium, `2` = Easy, `3` = VERA AI). */
+export type AiDifficultyCode = 0 | 1 | 2 | 3;
 
 export type SeatActionId =
   | 'fill-easy'
   | 'fill-normal'
   | 'fill-hard'
+  | 'fill-vera'
   | 'fill-random'
   | 'add-4-ai'
   | 'add-8-ai'
@@ -101,24 +104,37 @@ export function drawRandomDifficulty(rand: () => number = Math.random): AiDiffic
   return 0;
 }
 
-/** Maps launcher AI difficulty code (`0/1/2`) to VERA20k v4 protocol `AiDifficulty` enum string. */
-export function aiDifficultyToWireName(diff: number | undefined): 'Easy' | 'Normal' | 'Hard' {
+/** Shared by room and offline bulk actions. Random keeps the original difficulty mix. */
+export function fillDifficulty(action: SeatActionId): AiDifficultyCode {
+  switch (action) {
+    case 'fill-easy': return 2;
+    case 'fill-hard': return 0;
+    case 'fill-vera': return 3;
+    case 'fill-random': return drawRandomDifficulty();
+    default: return 1;
+  }
+}
+
+/** Maps launcher AI difficulty code (`0/1/2/3`) to VERA20k v4 protocol `AiDifficulty` enum string. */
+export function aiDifficultyToWireName(diff: number | undefined): 'Easy' | 'Normal' | 'Hard' | 'Vera' {
+  if (diff === 3) return 'Vera';
   if (diff === 0) return 'Hard';
   if (diff === 2) return 'Easy';
   return 'Normal';
 }
 
-/** Parses VERA20k v4 protocol `AiDifficulty` wire string back to launcher code (`0/1/2`). */
+/** Parses VERA20k v4 protocol `AiDifficulty` wire string back to launcher code (`0/1/2/3`). */
 export function wireNameToAiDifficulty(raw: unknown): AiDifficultyCode {
   const s = String(raw ?? '').trim().toLowerCase();
   if (s === 'hard' || s === 'brutal' || s === '0') return 0;
   if (s === 'easy' || s === '2') return 2;
+  if (s === 'vera' || s === '3') return 3;
   return 1;
 }
 
 /** Synthetic OpenSkill rating for AI seats based on difficulty (for room OS balance). */
 export function aiDifficultyToOs(diff: AiDifficultyCode): number {
-  if (diff === 0) return 26;
+  if (diff === 0 || diff === 3) return 26;
   if (diff === 2) return 14;
   return 20;
 }
@@ -140,6 +156,7 @@ export function getSeatActions(counts: SeatCounts): SeatActionItem[] {
       { id: 'fill-easy', enabled: counts.aiAllowed },
       { id: 'fill-normal', enabled: counts.aiAllowed },
       { id: 'fill-hard', enabled: counts.aiAllowed },
+      { id: 'fill-vera', enabled: counts.aiAllowed },
       { id: 'fill-random', enabled: counts.aiAllowed }
     );
     if (counts.closable) {
@@ -799,6 +816,19 @@ export function computeStartsByTeam(
     assigned[seatedIndices[i]] = spawns[seating[i]].n;
   }
   return assigned;
+}
+
+/** Keep the first human on each numbered start, every AI and both Cooperative partners. */
+export function roomStartOwners<T extends { isAi: boolean; start: number }>(
+  seats: readonly T[], mode: StockRoomMode
+): T[] {
+  const claimed = new Set<number>();
+  return seats.filter((seat) => {
+    if (!mode.shared_start_positions || mode.class === 'Cooperative' || seat.isAi || seat.start <= 0) return true;
+    if (claimed.has(seat.start)) return false;
+    claimed.add(seat.start);
+    return true;
+  });
 }
 
 /** Counts minimum map start waypoints needed (`occupied_teams + unteamed`), matching VERA20k `teams.rs:284-314`. */

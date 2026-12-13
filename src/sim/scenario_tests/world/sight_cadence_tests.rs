@@ -75,6 +75,7 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
         let timer = entity.seldom.sight_refresh_timers_for_test().timer(owner);
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
+            sim.entities().on_bridge(plane),
             sim.test_parts().map.resolved_terrain.as_ref(),
         );
         let before_ground = {
@@ -401,9 +402,10 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
         .collect();
     assert_eq!(sources.len(), 1, "one ordinary local starting MCV");
     let (id, source) = sources[0];
-    assert!(source.lifecycle.object_alive());
-    assert!(!source.lifecycle.in_limbo());
-    assert!(source.in_playfield());
+    let source_status = sim.entities().status(id).unwrap();
+    assert!(source_status.is_object_alive());
+    assert!(!source_status.in_limbo());
+    assert!(source_status.in_playfield());
     assert_eq!(
         json!([
             u8::from(source.seldom.discovery.owned_by_current_house()),
@@ -415,6 +417,7 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
     );
     let location = crate::sim::movement::ground_pose::object_location(
         source,
+        source_status.on_bridge(),
         sim.test_parts().map.resolved_terrain.as_ref(),
     );
     let expected = &history["source_states"]["cache_and_rng"]["after_unlimbo"];
@@ -553,10 +556,13 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
         owner: InternedId,
         selected: &[(u16, u16)],
     ) -> Observation {
-        let source = sim.entities().get(id).expect("starting AMCV survives");
-        assert!(source.lifecycle.object_alive());
-        assert!(!source.lifecycle.in_limbo());
-        assert!(source.in_playfield());
+        let (source, source_status) = sim
+            .entities()
+            .get_with_status(id)
+            .expect("starting AMCV survives");
+        assert!(source_status.is_object_alive());
+        assert!(!source_status.in_limbo());
+        assert!(source_status.in_playfield());
         assert_eq!(source.owner(), owner);
         let admission = sim.test_parts().fog.sight_admissions_for_test()[&(id, owner)].clone();
         assert!(admission.latched);
@@ -619,7 +625,11 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
         let loco = source.locomotor.as_ref().expect("retail AMCV Drive");
         Observation {
             tick: sim.test_parts().session.tick(),
-            xyz: object_location(source, sim.test_parts().map.resolved_terrain.as_ref()),
+            xyz: object_location(
+                source,
+                sim.entities().on_bridge(source.stable_id()),
+                sim.test_parts().map.resolved_terrain.as_ref(),
+            ),
             physical_cell: (source.position.rx(), source.position.ry()),
             admission,
             head: loco.track_head(TrackFamily::Drive),
@@ -1559,20 +1569,15 @@ fn an_infantry_corpse_keeps_its_sight_until_its_uninit() {
         .spawn_object("E1", "Americans", 16, 16, 0, &rules)
         .unwrap();
     assert!(sim.test_parts().fog.sight_is_latched(id, owner));
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
+        .health_mut_for_test(id)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.begin_infantry_death_sequence(id, crate::sim::world::InfantryDeathSequence::Die1, &rules);
     let mut visits = 0;
-    while sim
-        .test_parts().substrate
-        .entities
-        .get(id)
-        .is_some_and(|corpse| corpse.lifecycle.object_alive())
-    {
+    while sim.test_parts().substrate.entities.is_object_alive(id) {
         assert!(
             sim.test_parts().fog.sight_is_latched(id, owner),
             "visit {visits}: the corpse holds its sight"
@@ -1621,7 +1626,7 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
     }
     *sim.test_parts_mut().map.path_grid = None;
     sim.reveal_entity_with_context(id, UninitContext::new(&rules));
-    assert!(!sim.test_parts_mut().substrate.entities.get(id).unwrap().lifecycle.in_limbo());
+    assert!(!sim.test_parts().substrate.entities.in_limbo(id));
     let early = sim.test_parts_mut().fog.sight_admission(id, owner).unwrap().cells.clone();
     assert_ne!(early, flat, "the cliff hides cells before publication");
     let grid = PathGrid::from_resolved_terrain(sim.test_parts_mut().map.resolved_terrain.as_ref().unwrap());
@@ -2109,11 +2114,12 @@ fn a_tank_promoted_into_the_playfield_reveals_at_its_next_arrival() {
         UninitContext::new(&rules),
     ) };
     sim.test_parts_mut().fog.forget_sight_source(id);
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
+        .status_mut_for_test(id)
         .unwrap()
-        .set_in_playfield(false);
+        .set_in_playfield_for_test(false);
     let order = CommandEnvelope::new(
         owner,
         sim.test_parts().session.tick() + 1,
@@ -2127,8 +2133,8 @@ fn a_tank_promoted_into_the_playfield_reveals_at_its_next_arrival() {
     let (mut promoted_at, mut sight_at) = (None, None);
     for _ in 0..400 {
         let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
-        if entity.in_playfield() && promoted_at.is_none() {
+        let (entity, status) = sim.test_parts().substrate.entities.get_with_status(id).unwrap();
+        if status.in_playfield() && promoted_at.is_none() {
             promoted_at = Some((entity.position.rx(), entity.position.ry()));
         }
         if sim.test_parts().fog.sight_is_latched(id, owner) {

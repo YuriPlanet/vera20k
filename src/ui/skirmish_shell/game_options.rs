@@ -29,6 +29,8 @@ pub const TERRAIN_DEFORMATION_HELP: &str = "VERA:TerrainDeformationHelp";
 /// `docs/en/original-bug-fixes.md`.
 pub const FIX_ORIGINAL_BUGS_LABEL: &str = "VERA:FixOriginalBugs";
 pub const FIX_ORIGINAL_BUGS_HELP: &str = "VERA:FixOriginalBugsHelp";
+pub const PATHFINDING_LABEL: &str = "VERA:Pathfinding";
+pub const PATHFINDING_HELP: &str = "VERA:PathfindingHelp";
 pub const SKIRMISH_CHEATS_LABEL: &str = "VERA:SkirmishCheats";
 pub const SKIRMISH_CHEATS_HELP: &str = "VERA:SkirmishCheatsHelp";
 /// `docs/en/superweapon-limit.md`.
@@ -129,6 +131,7 @@ pub struct MatchRules {
     pub superweapon_limit: u8,
     pub terrain_deformation: bool,
     pub fix_original_bugs: bool,
+    pub retail_pathfinding: bool,
     pub skirmish_cheats: bool,
     /// `SkirmishShellState::session`.
     pub session: SessionOptions,
@@ -137,7 +140,7 @@ pub struct MatchRules {
 }
 
 impl MatchRules {
-    /// The value checkbox `control` holds; `None` for the sliders and OK.
+    /// Directly stored checkbox values. Pathfinding displays the inverse of the Retail override.
     fn check_mut(&mut self, control: GameOptionsControl) -> Option<&mut bool> {
         match control {
             GameOptionsControl::Bases => Some(&mut self.session.bases),
@@ -151,14 +154,18 @@ impl MatchRules {
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
-            GameOptionsControl::Superweapons | GameOptionsControl::Slider(_) | GameOptionsControl::Ok => {
-                None
-            }
+            GameOptionsControl::Superweapons
+            | GameOptionsControl::Pathfinding
+            | GameOptionsControl::Slider(_)
+            | GameOptionsControl::Ok => None,
         }
     }
 
     /// Whether checkbox `control` is ticked.
     pub fn checked(mut self, control: GameOptionsControl) -> bool {
+        if control == GameOptionsControl::Pathfinding {
+            return !self.retail_pathfinding;
+        }
         self.check_mut(control).is_some_and(|checked| *checked)
     }
 }
@@ -202,11 +209,12 @@ pub enum GameOptionsControl {
     /// The button that opens VERA's Superweapons page.
     Superweapons,
     FixOriginalBugs,
+    Pathfinding,
     Ok,
 }
 
 /// Every control in paint order: the sliders, the checkboxes, then OK.
-const CONTROLS: [GameOptionsControl; 14] = [
+const CONTROLS: [GameOptionsControl; 15] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -219,6 +227,7 @@ const CONTROLS: [GameOptionsControl; 14] = [
     GameOptionsControl::SkirmishCheats,
     GameOptionsControl::ExtraUpgradeCrates,
     GameOptionsControl::FixOriginalBugs,
+    GameOptionsControl::Pathfinding,
     GameOptionsControl::Superweapons,
     GameOptionsControl::Ok,
 ];
@@ -250,6 +259,7 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => 15,
             Self::FixOriginalBugs => 16,
             Self::Superweapons => 17,
+            Self::Pathfinding => 18,
         }
     }
 
@@ -263,7 +273,7 @@ impl GameOptionsControl {
     }
 
     /// The checkboxes, in the order the box lays them out.
-    pub const CHECKBOXES: [Self; 9] = [
+    pub const CHECKBOXES: [Self; 10] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -273,6 +283,7 @@ impl GameOptionsControl {
         Self::SkirmishCheats,
         Self::ExtraUpgradeCrates,
         Self::FixOriginalBugs,
+        Self::Pathfinding,
     ];
 
     /// The text beside it; OK draws its own.
@@ -291,6 +302,7 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
             Self::Superweapons => crate::ui::skirmish_shell::superweapons::TITLE_LABEL,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
+            Self::Pathfinding => PATHFINDING_LABEL,
             Self::Ok => return None,
         })
     }
@@ -312,6 +324,7 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
             Self::Superweapons => crate::ui::skirmish_shell::superweapons::HELP,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
+            Self::Pathfinding => PATHFINDING_HELP,
             Self::Ok => return None,
         })
     }
@@ -394,10 +407,17 @@ impl GameOptionsBox {
                     &mut self.rules.short_game,
                 );
             }
+        } else if control == GameOptionsControl::Pathfinding {
+            self.rules.retail_pathfinding = !on;
         } else if let Some(checked) = self.rules.check_mut(control) {
             *checked = on;
         }
     }
+}
+
+/// The whole pathfinding label accepts a tap. Stay within its 22-pixel row.
+pub(crate) fn pathfinding_hit_rect(rect: RectPx, scale: ShellScale) -> RectPx {
+    scale.derive_rect(rect, |base| RectPx::new(base.x, base.y - 2, base.w, 22))
 }
 
 /// The box's widgets, pushed over the page when they are not on top, on
@@ -494,9 +514,24 @@ pub fn sync(
             Value::Text(open.slider_text(slider)),
         );
     }
-    for control in GameOptionsControl::CHECKBOXES {
-        let checked = Value::Bool(open.rules.checked(control));
-        page::set(gui, root, control.id() as u16, Prop::Checked, checked);
+    for (control, rect) in layout.checkboxes() {
+        let id = control.id() as u16;
+        page::set(
+            gui,
+            root,
+            id,
+            Prop::Checked,
+            Value::Bool(open.rules.checked(control)),
+        );
+        if control == GameOptionsControl::Pathfinding {
+            page::set(
+                gui,
+                root,
+                id,
+                Prop::HitRect,
+                Value::Rect(pathfinding_hit_rect(rect, layout.scale)),
+            );
+        }
     }
     Some(root)
 }
@@ -601,7 +636,7 @@ impl GameOptionsLayout {
     /// Game Options (`MultiplayerSetupLayout::move_options_into_popup`): the
     /// shell's 451x326 menu box on the page's content, the sliders' labels
     /// and sliders in the room's two columns, gamemd's session checkboxes
-    /// under them on the left, VERA's own on the right (No Harvester
+    /// on the left with Pathfinding below, and the rest on the right (No Harvester
     /// Auto-Attack first, in the wider column its label needs, and Fix
     /// Original Gameplay Bugs last), the Upgrade Crate Limit slider below
     /// both columns, and OK in the room's place.
@@ -638,6 +673,7 @@ impl GameOptionsLayout {
                 right(2),
                 right(3),
                 right(4),
+                left(4),
             ],
             ok: popup(276, 292, 124, 24),
             superweapons: popup(24, 292, 160, 24),
@@ -703,6 +739,40 @@ mod tests {
         }
         fn rules(&self) -> MatchRules {
             self.1.game_options().unwrap().rules
+        }
+    }
+
+    #[test]
+    fn pathfinder_checkbox_starts_checked_and_toggles_from_its_lamp_or_label() {
+        let mut open = Open::new(MatchRules::default());
+        let control = GameOptionsControl::Pathfinding;
+        let (_, rect) = layout()
+            .checkboxes()
+            .find(|&(key, _)| key == control)
+            .unwrap();
+        assert!(open.rules().checked(control));
+        for (dx, dy, enabled) in [
+            (5, 8, false),
+            (50, 8, true),
+            (50, -1, false),
+            (50, 18, true),
+        ] {
+            let (x, y) = (rect.x + dx, rect.y + dy);
+            assert_eq!(open.mouse_down(x, y), [PageCue::Checkbox]);
+            assert!(!open.mouse_up(x, y));
+            assert_eq!(open.rules().retail_pathfinding, !enabled);
+            assert_eq!(open.rules().checked(control), enabled);
+            assert_eq!(
+                hovered(open.0.gui()).and_then(GameOptionsControl::status_help_key),
+                Some(PATHFINDING_HELP)
+            );
+            let root = open.0.root_in(DIALOG).unwrap();
+            let gui = open.0.gui();
+            let node = gui.find_id(root, control.id()).unwrap();
+            assert_eq!(
+                gui.get(node, Prop::Checked).unwrap(),
+                Some(&Value::Bool(enabled))
+            );
         }
     }
 

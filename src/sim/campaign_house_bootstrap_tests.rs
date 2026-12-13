@@ -531,6 +531,21 @@ fn fresh_campaign_constructs_registered_supers_without_supported_dispatch_bodies
 
 #[test]
 fn fresh_campaign_rejects_an_absent_stock_roster_instead_of_fabricating_offline_houses() {
+    assert!(matches!(
+        campaign_roster_error(""),
+        FreshScenarioPrefixError::MissingCampaignHouseRoster
+    ));
+}
+
+#[test]
+fn fresh_campaign_cannot_borrow_a_country_from_a_later_house() {
+    assert!(matches!(
+        campaign_roster_error("[Houses]\n0=First\n1=Later\n[Later]\nCountry=New\n"),
+        FreshScenarioPrefixError::MissingCampaignCountryRegistry
+    ));
+}
+
+fn campaign_roster_error(rows: &str) -> FreshScenarioPrefixError {
     let ini =
         IniFile::from_str("[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n");
     let mut process = NativeRulesProcessOwner::from_cold_start_sources(
@@ -541,56 +556,8 @@ fn fresh_campaign_rejects_an_absent_stock_roster_instead_of_fabricating_offline_
         Default::default(),
     )
     .unwrap();
-    let map =
-        MapFile::from_bytes(b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n").unwrap();
-    let (rules, _, _, receipt) = process
-        .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
-        .unwrap()
-        .into_parts();
-    let roster = HouseRoster::default();
-    let result = ScenarioBootstrapRng::new(31).into_fresh_staged_simulation(
-        &ScenarioDescriptor::default(),
-        FreshScenarioPrefix::Campaign {
-            network: None,
-            native_rules_receipt: receipt,
-            rules: &rules,
-            map_data: &map,
-            house_roster: &roster,
-            difficulty: 1,
-            mission_counter: 1,
-            game_options: None,
-            campaign_index: 0,
-            restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-        },
-    );
-    assert!(matches!(
-        result,
-        Err(FreshScenarioPrefixError::MissingCampaignHouseRoster)
-    ));
-}
-
-#[test]
-fn fresh_campaign_rejects_unknown_country_factory_before_house_construction() {
-    let root = IniFile::from_str(
-        "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
-         [Countries]\n0=Americans\n[Americans]\nColor=Gold\n\
-         [General]\nTeamDelays=1,1,1\n",
-    );
-    let mut process = NativeRulesProcessOwner::from_cold_start_sources(
-        root,
-        None,
-        IniFile::empty(),
-        std::sync::Arc::default(),
-        Default::default(),
-    )
-    .unwrap();
-    let map = MapFile::from_bytes(
-        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
-          [Houses]\n0=KnownHouse\n1=UnknownHouse\n\
-          [KnownHouse]\nCountry=Americans\n\
-          [UnknownHouse]\nCountry=UnregisteredCountry\n",
-    )
-    .unwrap();
+    let source = format!("[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n{rows}");
+    let map = MapFile::from_bytes(source.as_bytes()).unwrap();
     let (rules, _, _, receipt) = process
         .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
         .unwrap()
@@ -611,11 +578,133 @@ fn fresh_campaign_rejects_unknown_country_factory_before_house_construction() {
             restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
         },
     );
-    assert!(matches!(
-        result,
-        Err(FreshScenarioPrefixError::UnsupportedCampaignCountryConstructor { house, country })
-            if house == "UnknownHouse" && country == "UnregisteredCountry"
-    ));
+    result.err().expect("invalid campaign roster was accepted")
+}
+
+#[test]
+fn fresh_campaign_constructs_missing_countries_before_their_first_house() {
+    for retail in [true, false] {
+        assert_campaign_country_registration(retail);
+    }
+}
+
+fn assert_campaign_country_registration(retail: bool) {
+    let root = IniFile::from_str(
+        "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
+         [Countries]\n0=Americans\n1=ABCDEFGHIJKLMNOPQRSTUVWX\n\
+         [Americans]\nName=America\nColor=Gold\n\
+         [ABCDEFGHIJKLMNOPQRSTUVWX]\nMultiplayPassive=yes\nWallOwner=no\n\
+         [SuperWeaponTypes]\n0=KnownDispatch\n[KnownDispatch]\nType=PsychicReveal\n\
+         [General]\nTeamDelays=1,1,1\n",
+    );
+    let mut process = NativeRulesProcessOwner::from_cold_start_sources(
+        root,
+        None,
+        IniFile::empty(),
+        std::sync::Arc::default(),
+        Default::default(),
+    )
+    .unwrap();
+    process.set_retail_pathfinding(retail);
+    let map = MapFile::from_bytes(
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Basic]\nPlayer=KnownHouse\n\
+          [Houses]\n0=KnownHouse\n1=Americans2 House\n2=Repeat\n3=Absent\n4=Long\n5=Twin\n6=Original\n\
+          [KnownHouse]\nCountry=America\n\
+          [Americans2 House]\nCountry=Americans2\n\
+          [Americans2]\nColor=Gold\nMultiplayPassive=yes\nWallOwner=no\n\
+          [Repeat]\nCountry=AMERICANS2\n\
+          [Long]\nCountry=AnUnregisteredCountryLongerThanTheStoredName\n\
+          [Twin]\nCountry=ABCDEFGHIJKLMNOPQRSTUVWX2\n\
+          [Original]\nCountry=ABCDEFGHIJKLMNOPQRSTUVWX\n",
+    )
+    .unwrap();
+    let (rules, _, _, receipt) = process
+        .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
+        .unwrap()
+        .into_parts();
+    let restored = process
+        .project_saved_scenario_rules(process.saved_scenario_rules().unwrap())
+        .unwrap();
+    for projection in [&rules, &restored] {
+        assert_eq!(projection.general.astar_corridor, !retail);
+        assert_eq!(projection.country_index("Americans2").unwrap().0, 2);
+        assert_eq!(projection.country_color_scheme("Americans2"), 0);
+        assert!(!projection.country_multiplay_passive("Americans2"));
+        assert!(projection.country_wall_owner("Americans2"));
+        assert_eq!(
+            projection
+                .country_index("AnUnregisteredCountryLon")
+                .unwrap()
+                .0,
+            3
+        );
+    }
+    let roster = parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
+    let (sim, _) = ScenarioBootstrapRng::new(31)
+        .into_fresh_staged_simulation(
+            &ScenarioDescriptor {
+                seed: 31,
+                ..Default::default()
+            },
+            FreshScenarioPrefix::Campaign {
+                network: None,
+                native_rules_receipt: receipt,
+                rules: &rules,
+                map_data: &map,
+                house_roster: &roster,
+                difficulty: 1,
+                mission_counter: 1,
+                game_options: None,
+                campaign_index: 0,
+                restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+            },
+        )
+        .unwrap();
+    let houses: Vec<_> = sim
+        .houses
+        .order()
+        .iter()
+        .map(|id| &sim.houses[id])
+        .collect();
+    let countries: Vec<_> = houses
+        .iter()
+        .map(|house| sim.interner.resolve(house.country().unwrap()))
+        .collect();
+    assert_eq!(
+        &countries[..5],
+        [
+            "Americans",
+            "Americans2",
+            "Americans2",
+            "Americans",
+            "AnUnregisteredCountryLon"
+        ]
+    );
+    let twin = countries[5];
+    let original = countries[6];
+    assert_eq!(original, "ABCDEFGHIJKLMNOPQRSTUVWX");
+    assert!(!houses[5].multiplay_passive());
+    assert!(houses[6].multiplay_passive());
+    for projection in [&rules, &restored] {
+        let slot = projection.country_index(twin).unwrap();
+        assert_eq!(slot.0, 4);
+        assert_eq!(
+            crate::sim::world::house_by_country_index(&sim.interner, &sim.houses, slot, projection),
+            Some(sim.houses.order()[5])
+        );
+        assert_eq!(projection.country_name(slot), Some(original));
+        assert_eq!(projection.country_index(original).unwrap().0, 1);
+        assert!(projection.country_wall_owner(twin));
+        assert!(!projection.country_wall_owner(original));
+    }
+    // One house and one super per row, plus a country on rows 1, 4 and 5.
+    let first = houses[0].native_unique_id().unwrap();
+    let offsets: Vec<_> = houses
+        .iter()
+        .map(|house| house.native_unique_id().unwrap() - first)
+        .collect();
+    assert_eq!(offsets, [0, 3, 5, 7, 10, 13, 15]);
 }
 
 fn authored_start(difficulty: i32) -> AuthoredCampaignStart {
@@ -702,6 +791,119 @@ fn authored_roles_receive_player_difficulty_and_credits_on_easy_and_hard() {
         );
         assert_eq!(opponent.economy().credits(), 1000);
     }
+}
+
+#[test]
+fn shared_campaign_players_control_one_house_with_one_budget_and_the_same_state() {
+    use crate::sim::control_authority::ControlScope;
+
+    let manifest = CampaignManifest::read(
+        "campaign.ini",
+        b"[Stage Start]\nMap=first.map\nMaxPlayers=4\n".as_slice(),
+    )
+    .unwrap();
+    let stage = &manifest.stages[0];
+    let start = AuthoredCampaignStart::for_players(stage, 0, 0, Default::default(), 3).unwrap();
+    let first = construct_authored_campaign(&start, Some(0));
+    let player = first.interner.get("One").unwrap();
+    let computer = first.interner.get("Computer").unwrap();
+    assert_eq!(
+        first
+            .houses
+            .in_order()
+            .filter(|house| house.is_human())
+            .count(),
+        1
+    );
+    assert_eq!(first.houses[&player].economy().credits(), 1250);
+    assert_eq!(
+        first
+            .session
+            .network_sources(first.houses.len())
+            .collect::<Vec<_>>(),
+        [(0, 0), (1, 0), (2, 0)]
+    );
+    for source in 0..3 {
+        assert_eq!(
+            first.control_scope_for_source(source, player),
+            ControlScope::OwnFull
+        );
+        assert_eq!(
+            first.control_scope_for_source(source, computer),
+            ControlScope::None
+        );
+    }
+    assert_eq!(
+        first.control_scope_for_source(3, player),
+        ControlScope::None
+    );
+    let hash = first.state_hash();
+    for source in [Some(1), Some(2), None] {
+        let client = construct_authored_campaign(&start, source);
+        assert_eq!(client.session.watcher(), source.is_none());
+        assert_eq!(client.session.local_shared_house_source(), source);
+        assert_eq!(client.session.current_house(), Some(player));
+        assert_eq!(client.state_hash(), hash);
+    }
+}
+
+#[test]
+fn shared_campaign_role_grants_follow_each_controller_but_not_another_role_on_the_house() {
+    use crate::sim::control_authority::ControlScope;
+
+    let mut start = authored_start(1);
+    start.roles[0].house = "Two".into();
+    start.roles.push(start.roles[1].clone());
+    let sim = construct_authored_campaign(&start, Some(2));
+    let player = sim.interner.get("Two").unwrap();
+    let other = sim.interner.get("Computer").unwrap();
+    assert_eq!(sim.session.current_house(), Some(player));
+    for source in 0..3 {
+        assert_eq!(
+            sim.control_scope_for_source(source, player),
+            ControlScope::OwnFull
+        );
+        assert_eq!(
+            sim.control_scope_for_source(source, other),
+            if source == 0 {
+                ControlScope::None
+            } else {
+                ControlScope::UnitsOnly
+            }
+        );
+    }
+    let json = serde_json::to_string(&start).unwrap();
+    let rebuilt: AuthoredCampaignStart = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        sim.state_hash(),
+        construct_authored_campaign(&rebuilt, Some(0)).state_hash()
+    );
+    start.roles[2].house = "One".into();
+    assert!(start.validate().is_err());
+}
+
+#[test]
+fn shared_campaign_replay_count_is_bounded_and_exclusive_to_implicit_players() {
+    let manifest = CampaignManifest::read(
+        "campaign.ini",
+        b"[Stage Start]\nMap=first.map\nMaxPlayers=4\n".as_slice(),
+    )
+    .unwrap();
+    let solo =
+        AuthoredCampaignStart::from_stage(&manifest.stages[0], 0, 1, Default::default()).unwrap();
+    let mut encoded = serde_json::to_value(&solo).unwrap();
+    assert!(encoded.get("shared_players").is_none());
+    let legacy: AuthoredCampaignStart = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(legacy.player_count(), 1);
+    for count in [0, 1, 129] {
+        encoded["shared_players"] = count.into();
+        let bad: AuthoredCampaignStart = serde_json::from_value(encoded.clone()).unwrap();
+        assert!(bad.validate().is_err());
+    }
+    let mut named = serde_json::to_value(authored_start(1)).unwrap();
+    named["shared_players"] = 2.into();
+    let bad: AuthoredCampaignStart = serde_json::from_value(named).unwrap();
+    assert!(bad.validate().is_err());
 }
 
 #[test]

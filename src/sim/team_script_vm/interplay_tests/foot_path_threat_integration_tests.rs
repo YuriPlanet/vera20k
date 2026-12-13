@@ -60,9 +60,9 @@ fn request_move(
         rng,
         "ordinary search and finishing draw no RNG"
     );
-    let actor = sim.entities().get(mover).unwrap();
+    let (actor, actor_status) = sim.entities().get_with_status(mover).unwrap();
     assert!(
-        actor.lifecycle.cell_marked(),
+        actor_status.cell_marked(),
         "Mark1 restores the live Foot"
     );
     assert!(sim.occupancy().contains_entity(13, 15, mover));

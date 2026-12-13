@@ -303,6 +303,13 @@ fn build_skirmish_shell_instances(
                     choose_map_layout,
                     modals::CHOOSE_MAP_BACKGROUND_BRIGHTNESS,
                 );
+                if !leaving {
+                    modals::push_choose_map_control_shades(
+                        &mut instances,
+                        atlas,
+                        choose_map_layout,
+                    );
+                }
             } else if !leaving {
                 push_wide_choose_map_list_shades(&mut instances, atlas, choose_map_layout);
             }
@@ -550,13 +557,13 @@ pub fn render_skirmish_shell_to_target(
     let prompt_box = message_box
         .as_ref()
         .map(|prompt| shell_box::choose_map_prompt_shell_box(maps, strings, prompt));
-    let size = shell_box::render_size(renderer, chrome.screen());
+    let size = renderer.window_chrome_size(chrome.screen());
     let validation_parts = validation
         .as_ref()
-        .map(|b| shell_box::skirmish_parts(b, size));
+        .map(|b| crate::app::frontend::shell_layout::shell_box_parts_at(size, b));
     let prompt_parts = prompt_box
         .as_ref()
-        .map(|b| shell_box::skirmish_parts(b, size));
+        .map(|b| crate::app::frontend::shell_layout::shell_box_parts_at(size, b));
     {
         let controller = &mut *dialogs;
         if let Some(prompt_box) = prompt_box.as_ref() {
@@ -677,14 +684,17 @@ pub fn render_skirmish_shell_to_target(
         .zip(fitted_preview_rect)
         .map(|(bounds, rect)| project_preview_start_positions(bounds, rect))
         .unwrap_or_default();
+    let choosing_map =
+        choose_map_layout.is_some() && setup_layout.is_none() && seed_layout.is_none();
     let zoom = zoom_layout.as_ref().map(|zoom_layout| {
-        zoom_draws(
+        zoom_draws_for_page(
             renderer,
             chrome.screen(),
             atlas,
             zoom_layout,
             selected_preview_bounds,
             layout.scale,
+            choosing_map,
         )
     });
     // The map preview static and its markers sit in the top panel.
@@ -722,14 +732,16 @@ pub fn render_skirmish_shell_to_target(
         ));
     }
     let mut marker_label_instances = Vec::new();
-    if draw_start_marker_overlays {
-        let (positions, scale) = (&projected_start_positions, layout.scale);
-        push_start_marker_sprites(&mut marker_instances, atlas, positions, scale, 0.00056);
-        push_start_marker_labels(
+    if draw_start_marker_overlays && let Some(fitted) = fitted_preview_rect {
+        push_preview_start_markers(
+            &mut marker_instances,
             &mut marker_label_instances,
+            atlas,
             &renderer.bit_font,
-            positions,
-            scale,
+            choosing_map.then_some(fitted),
+            &projected_start_positions,
+            layout.scale,
+            0.00056,
             0.00040,
         );
     }

@@ -160,12 +160,12 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64) {
         sim.substrate.entities.insert(occupant);
         occupants.push(occupant_id);
     }
-    let building = sim.substrate.entities.get_mut(id).unwrap();
+    let (building, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
     building
         .passenger_role_mut_for_test()
         .occupants_mut()
         .set_ids_for_test(occupants);
-    building.health.set_for_test(integer(&input["current_hp"]));
+    hot.health_mut().set_for_test(integer(&input["current_hp"]));
     building.building_art.damage_state_active = input["retained_damage_state"].as_bool().unwrap();
     (sim, rules, id)
 }

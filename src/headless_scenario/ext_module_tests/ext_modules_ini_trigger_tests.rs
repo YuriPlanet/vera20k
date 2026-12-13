@@ -73,7 +73,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
     let (bx, by, owner) = sim
         .entities()
         .iter_sorted()
-        .find(|(_, e)| !e.lifecycle.in_limbo())
+        .find(|&(id, _)| !sim.entities().in_limbo(id))
         .map(|(_, e)| {
             let owner = sim.interner().resolve(e.owner()).to_string();
             (e.position.rx(), e.position.ry(), owner)
@@ -130,7 +130,7 @@ fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
 
 /// A hit that leaves the E1 at 20% health.
 fn hit_to_20_percent(scene: &mut HeadlessScenario, e1: u64) {
-    let health = scene.sim().entities().get(e1).expect("E1").health.current();
+    let health = scene.sim().entities().health(e1).expect("E1").current();
     let strength = scene
         .runtime
         .resources

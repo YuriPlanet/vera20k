@@ -3,28 +3,28 @@
 use std::io;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::rules::ini_parser::IniFile;
 use crate::util::case_insensitive_path::find;
 use crate::util::config::PathsConfig;
 use crate::util::ini_writer::replace_ini_section;
 
-pub const FILENAME: &str = "VERA.INI";
-
-pub fn path(directory: &Path) -> PathBuf {
-    find(directory, FILENAME).unwrap_or_else(|| directory.join(FILENAME))
-}
+pub use crate::util::config::{FILENAME, profile_path as path};
 
 /// Import once, before any of the profile's owners load their sections. Keep
 /// the old files byte-for-byte, including profiles outside the retail folder.
 pub fn import_legacy(paths: &PathsConfig) -> io::Result<()> {
+    paths.commit_migration()?;
     let destination = path(paths.settings_dir());
-    if crate::util::file_system::try_exists(&destination)? {
-        return Ok(());
-    }
+    let setup = match crate::util::file_system::read(&destination) {
+        Ok(bytes) if crate::util::config::needs_import(&bytes) => Some(bytes),
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     let sources = [paths.legacy_settings_dir(), paths.ra2_dir.as_path()];
-    let profile = legacy_snapshot(paths)?;
+    let profile = first_profile(paths, setup.as_deref())?;
     crate::util::file_system::create_dir_all(paths.settings_dir())?;
     // These retain their own schemas and owners, but move out of the retail
     // folder with the options they accompany.
@@ -37,7 +37,45 @@ pub fn import_legacy(paths: &PathsConfig) -> io::Result<()> {
     }
     // Even an empty profile records that import has happened. Deleting/resetting
     // a section later must not bring an old retail preference back.
-    create_new(&destination, &profile)
+    if setup.is_none() {
+        return create_new(&destination, &profile);
+    }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    return crate::util::config::publish_profile(&destination, &profile);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    crate::util::file_system::write(&destination, profile)
+}
+
+fn first_profile(paths: &PathsConfig, setup: Option<&[u8]>) -> io::Result<Vec<u8>> {
+    let legacy = legacy_snapshot(paths)?;
+    let Some(setup) = setup else {
+        return Ok(legacy);
+    };
+    let setup = crate::util::ini_writer::remove_ini_keys(setup, "Paths", &["ImportSettings"]);
+    Ok(crate::util::ini_writer::fill_missing_settings(
+        &setup, &legacy,
+    ))
+}
+
+/// The desktop editor compares this preview with the committed profile on
+/// Apply. Import and preview must produce exactly the same bytes.
+pub fn options_snapshot(paths: &PathsConfig, installed: bool) -> io::Result<(Vec<u8>, bool)> {
+    let existing = match crate::util::file_system::read(path(paths.settings_dir())) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let bytes = paths.preview_migration(existing)?;
+    if installed
+        && bytes
+            .as_deref()
+            .is_none_or(crate::util::config::needs_import)
+    {
+        Ok((first_profile(paths, bytes.as_deref())?, false))
+    } else {
+        let saved = bytes.is_some();
+        Ok((bytes.unwrap_or_default(), saved))
+    }
 }
 
 /// Preview exactly what initial import would read, without creating a profile.
@@ -55,7 +93,12 @@ pub fn legacy_snapshot(paths: &PathsConfig) -> io::Result<Vec<u8>> {
             );
         }
     }
-    Ok(profile)
+    // A retail INI may supply options, but cannot select another game,
+    // a writable folder or different resource roots.
+    Ok(crate::util::ini_writer::remove_ini_sections(
+        &profile,
+        |name| name.eq_ignore_ascii_case("Paths") || name.eq_ignore_ascii_case("INI"),
+    ))
 }
 
 fn read_legacy(directories: &[&Path], name: &str) -> io::Result<Option<Vec<u8>>> {
@@ -145,12 +188,15 @@ mod tests {
         std::fs::write(settings.join("RA2MD.INI"), previous).unwrap();
         std::fs::write(retail.join("coopsave.ini"), b"[Progress]\nCurrentMap=2\n").unwrap();
         std::fs::write(
-            root.join("config.toml"),
-            "[paths]\nra2_dir='retail'\nsettings_dir='profile'\n",
+            settings.join(FILENAME),
+            b"[Paths] ; Jos\xe9\nGameDir=../retail\nImportSettings=yes\n",
         )
         .unwrap();
-        let config = GameConfig::load_from(&root, &root.join("vera20k")).unwrap();
+        let config = GameConfig::load_from(&settings, &root.join("vera20k")).unwrap();
         import_legacy(&config.paths).unwrap();
+        let data = std::fs::read(path(&settings)).unwrap();
+        assert!(!crate::util::config::needs_import(&data));
+        assert!(data.starts_with(b"[Paths] ; Jos\xe9\nGameDir=../retail\n"));
         let profile = RetailOptionsLoad::from_settings(&settings, &RetailStartupOptions::default())
             .retained_profile;
         assert_eq!(profile.sound_volume(), 0.6);
@@ -161,7 +207,8 @@ mod tests {
         assert!(
             std::fs::read(path(&settings))
                 .unwrap()
-                .starts_with(previous)
+                .windows(previous.len())
+                .any(|bytes| bytes == previous)
         );
         assert_eq!(
             std::fs::read(settings.join("coopsave.ini")).unwrap(),

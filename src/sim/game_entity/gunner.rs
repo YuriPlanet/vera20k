@@ -74,11 +74,16 @@ impl GameEntity {
             object.gunner_turrets.turret_for_weapon(mode);
     }
 
-    /// FireAt6FE4A4/6FF29E retains GetROF's final duration in +2F8 as well
-    /// as starting +2EC. Other rearm writers do not change this saved word.
-    pub(crate) fn rearm_after_fire(&mut self, frame: i32, duration: i32) {
+    /// Retain GetROF's final duration in +2F8 as well as starting the dense
+    /// rearm timer. Other rearm writers do not change this saved word.
+    pub(crate) fn rearm_after_fire(
+        &mut self,
+        rearm_timer: &mut crate::sim::combat::rof::RearmTimer,
+        frame: i32,
+        duration: i32,
+    ) {
         self.seldom.turret_selection.charge_turret_delay = duration;
-        self.seldom.rearm_timer.start(frame, duration);
+        rearm_timer.start(frame, duration);
     }
 
     /// Whether [`Self::update_charge_turret`] runs for `object`'s type: a
@@ -90,11 +95,16 @@ impl GameEntity {
     /// TechnoAI6FA4FB..6FA5BE, after target validity and before missions.
     /// The signed wrapping product precedes IDIV, then the result is clamped.
     /// Only drawing reads this index; no weapon, timer or RNG is changed.
-    pub(crate) fn update_charge_turret(&mut self, frame: i32, object: &ObjectType) {
+    pub(crate) fn update_charge_turret(
+        &mut self,
+        frame: i32,
+        object: &ObjectType,
+        rearm_timer: crate::sim::combat::rof::RearmTimer,
+    ) {
         if !Self::charges_turret(object) {
             return;
         }
-        let index = self.charge_turret_index(frame, object);
+        let index = self.charge_turret_index(frame, object, rearm_timer);
         // An unchanged index writes nothing.
         if self.seldom.turret_selection.current_turret_index != index {
             self.seldom.turret_selection.current_turret_index = index;
@@ -102,8 +112,13 @@ impl GameEntity {
     }
 
     /// The index [`Self::update_charge_turret`] computes at `frame`.
-    fn charge_turret_index(&self, frame: i32, object: &ObjectType) -> i32 {
-        let rearm_remaining = self.seldom.rearm_timer.remaining(frame);
+    fn charge_turret_index(
+        &self,
+        frame: i32,
+        object: &ObjectType,
+        rearm_timer: crate::sim::combat::rof::RearmTimer,
+    ) -> i32 {
+        let rearm_remaining = rearm_timer.remaining(frame);
         let delay = self.seldom.turret_selection.charge_turret_delay;
         if delay <= 0 {
             0
@@ -118,14 +133,19 @@ impl GameEntity {
     /// turret, or its index already the one the step computes from a rearm
     /// countdown that no longer runs (paused or out; a running one moves the
     /// index as it falls).
-    pub(crate) fn charge_turret_rests(&self, frame: i32, object: &ObjectType) -> bool {
+    pub(crate) fn charge_turret_rests(
+        &self,
+        frame: i32,
+        object: &ObjectType,
+        rearm_timer: crate::sim::combat::rof::RearmTimer,
+    ) -> bool {
         if !Self::charges_turret(object) {
             return true;
         }
-        let timer = self.seldom.rearm_timer.timer();
+        let timer = rearm_timer.timer();
         (timer.is_paused() || timer.expired(frame))
             && self.seldom.turret_selection.current_turret_index
-                == self.charge_turret_index(frame, object)
+                == self.charge_turret_index(frame, object, rearm_timer)
     }
 
     /// Raw native state for component oracle inputs; production uses the
