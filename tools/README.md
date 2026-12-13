@@ -308,7 +308,9 @@ hosts two unlabelled native builds can overlap in different worktrees.
 - The joining profile must already have Cargo fingerprints. Both jobs must
   use the same cache root and policy. Admission requires free space above
   the reserve equal to the retention headroom, capped at 2 GiB when both
-  profiles are warm. The runner reports the worker limit when it shares.
+  profiles are warm. The architecture tests below have a narrow exception
+  for cache roots and fingerprints. The runner reports the worker limit
+  when it shares.
 - When either job finishes, a waiting warm job can take the open slot
   under the same checks and worker limits. A surviving second job must
   hold a live ownership lock for this handoff. Older runners without it
@@ -658,6 +660,29 @@ successful builds, and discovery verifies executable bytes. Cross-target and
 other custom-profile builds (such as `shipping`) still support explicit
 paths/labels; they are not auto-run by host tooling. Conventional target paths
 are not a fallback.
+
+### Architecture checks
+
+`python -m tools.cargo_run -- test --locked -p vera20k-arch-guards --lib -- architecture_guards::`
+scans the current checkout. On POSIX, the first build uses the usual build
+lock. This package has no external dependencies. It can take the spare slot
+with one Cargo worker even in a fresh checkout. If the primary build uses
+another drive, the scanner can join on its own drive under the same retention
+policy, with 256 MiB of headroom above the normal free-space reserve by default.
+The pair must finish before the primary slot can be reused.
+
+Repeat runs can use the same verified scanner without waiting for a
+compiler slot. Only the executable is reused. Each run reads the current
+source, checks for edits during the scan and registers with the benchmark
+lock. A change to the scanner, build scripts, Cargo manifests, lockfile,
+toolchain or executable sends the job back through Cargo. Custom Cargo
+configuration and `VERA20K_SERIAL_CARGO=1` also use the ordinary route.
+
+The scanner warns about files over 5,000 lines, changes in the total number
+of functions accessing the whole simulation, and unused allowances for
+whole-world access or raw INI reads. Unnecessary world access in a specific
+function, new unreviewed raw INI reads, dependency violations and the
+determinism, input safety and component ownership checks still fail tests.
 
 ## Measuring concurrent Cargo builds
 
