@@ -45,6 +45,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Global default values](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` and `MindControlRingOffset`)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`[General]` and per-type `SubterraneanHeight` / `SubterraneanSpeed`)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
+- [Building damage sound gate](phobos-disable-damage-sound.md) (`DisableDamageSound` on a BuildingType mutes its own and the global struck cue)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike target eligibility](phobos-airstrike-targets.md)
 - [Alternate fire FLH](phobos-alternate-flh.md)
@@ -123,6 +124,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Timer blink colour](phobos-timer-blink-color.md) (`[AudioVisual] TimerBlinkColorScheme=` names a `[Colors]` entry)
 - [Missing cameo](phobos-missing-cameo.md) (`[AudioVisual] MissingCameo=` for types with no cameo art)
 - [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` output boosts, `PowerPlant.DamageFactor` and placement range rings)
+- [Building damage sound gate](phobos-disable-damage-sound.md) (a BuildingType's `DisableDamageSound` mutes its own and the global struck cue)
 - [Customize overpower logic](phobos-custom-overpower.md) (`Overpower.KeepOnline`, `Overpower.ChargeWeapon` and `ElectricAssaultLevel` set Tesla-coil charge thresholds)
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` per warhead and globally, and the airborne `DamageSelf` fix)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in a `[Projectiles]` entry)
@@ -201,6 +203,7 @@ The features ported here originate with:
 - Power plant enhancers - **secsome**, **NetsuNegi** (range), **Ollerus**
   (`MaxCount`), **Trsdy** (EMP).
 - Power plant damage factor - **Otamaa**, **Ollerus**.
+- Disable damage sound for buildings - **Otamaa**.
 - Building production queue - **CrimRecya**.
 - INI `$Include` / `$Inherits` - **Morton**.
 - Skirmish AI dehardcoding (last-legs sale/hunt, MCV deploy regroup) -

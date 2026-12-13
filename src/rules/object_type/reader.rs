@@ -791,6 +791,10 @@ impl ObjectType {
             create_sound: None,
             secret_lab: Default::default(),
             damage_sound: None,
+            // Phobos `BuildingTypeExt::DisableDamageSound`
+            // (`Ext/BuildingType/Body.cpp:245`), a BuildingType-only key.
+            disable_damage_sound: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("DisableDamageSound", false)),
             promotion_sounds: [None, None],
             vehicle_thief_sounds: [None, None],
             move_sound: Vec::new(),
@@ -1900,9 +1904,13 @@ impl ObjectType {
             power_plant_enhancer_max_count: phobos_read(|| {
                 section.read_phobos_int("PowerPlantEnhancer.MaxCount", -1)
             }),
-            power_plant_damage_factor: phobos_read(|| {
-                section.read_phobos_double("PowerPlant.DamageFactor", 1.0)
-            }),
+            power_plant_damage_factor: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_double("PowerPlant.DamageFactor", 1.0))
+            } else {
+                // `BuildingTypeExt` owns this key; a same-named key on another
+                // TechnoType is ignored and does not turn Phobos on.
+                1.0
+            },
         }
     }
 }

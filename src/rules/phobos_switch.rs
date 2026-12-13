@@ -106,7 +106,7 @@
 //! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
 //! `WeaponGroupAsN`), custom landing directions (a BuildingType's
 //! `AircraftDockingDir`/`AircraftDockingDirN` and an AircraftType's
-//! `LandingDir`), and the power plant
+//! `LandingDir`), a BuildingType's `DisableDamageSound`, and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and

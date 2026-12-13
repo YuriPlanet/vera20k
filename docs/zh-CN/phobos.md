@@ -43,6 +43,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter`、`[AudioVisual] LeptonMindControlOffset` 与 `MindControlRingOffset`）
 - [钻地移动高度与速度](phobos-subterranean.md)（`[General]` 与每类型 `SubterraneanHeight` / `SubterraneanSpeed`）
 - [电厂增强器](phobos-power-plant-enhancer.md)
+- [建筑受损音效开关](phobos-disable-damage-sound.md)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike 目标资格](phobos-airstrike-targets.md)
 - [AlternateFLH 空间选择](phobos-alternate-flh.md)
@@ -122,6 +123,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Timer blink colour](phobos-timer-blink-color.md)（`[AudioVisual] TimerBlinkColorScheme=` 命名 `[Colors]` 条目）
 - [Missing cameo](phobos-missing-cameo.md)（`[AudioVisual] MissingCameo=` 适用于没有图标艺术的类型）
 - [Power plant enhancers](phobos-power-plant-enhancer.md)（`PowerPlantEnhancer.*`输出增强、`PowerPlant.DamageFactor`和放置范围环）
+- [建筑受损音效开关](phobos-disable-damage-sound.md)（`BuildingType` 的 `DisableDamageSound` 关闭自身与全局受损提示音）
 - [自定义建筑过载充能逻辑](phobos-custom-overpower.md)（`Overpower.KeepOnline`、`Overpower.ChargeWeapon` 与 `ElectricAssaultLevel` 设置磁暴线圈充能阈值）
 - [Warhead self-damage](phobos-allow-damage-on-self.md)（`AllowDamageOnSelf`每个弹头和全球，以及机载`DamageSelf`修复）
 - [Projectile gravity](phobos-projectile-gravity.md)（`[Projectiles]` 条目中的 `Gravity=`）
@@ -186,6 +188,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 缺少图标 - **天王星**。
 - 发电厂增强剂 - **secsome**、**NetsuNegi**（范围）、**Ollerus** (`MaxCount`)、**Trsdy** (EMP)。
 - 发电厂损坏系数 - **Otamaa**、**Ollerus**。
+- 关闭建筑受损音效 - **Otamaa**。
 - 构建生产队列 - **CrimRecya**。
 - INI `$Include` / `$Inherits` - **莫顿**。
 - 遭遇战 AI 解硬编码（最后一站销售/狩猎、MCV 部署重组）- **TaranDahl**。

@@ -54,6 +54,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Erntefahrzeug-Steuerung](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` und `HarvesterScanAfterUnload`)
 - [Globale Standardwerte](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` und `MindControlRingOffset`)
 - [Kraftwerksverstärker](phobos-power-plant-enhancer.md)
+- [Schadensound von Gebäuden abschalten](phobos-disable-damage-sound.md)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Eignung für Luftangriffsziele](phobos-airstrike-targets.md)
 - [AlternateFLH-Raumwahl](phobos-alternate-flh.md)
@@ -129,6 +130,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Timer blink colour](phobos-timer-blink-color.md) (`[AudioVisual] TimerBlinkColorScheme=` benennt einen `[Colors]` Eintrag)
 - [Missing cameo](phobos-missing-cameo.md) (`[AudioVisual] MissingCameo=` für Typen ohne Cameo-Grafik)
 - [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` Ausgangsverstärkungen, `PowerPlant.DamageFactor` und Platzierungsbereichsringe)
+- [Schadensound von Gebäuden abschalten](phobos-disable-damage-sound.md) (`DisableDamageSound` eines BuildingType unterdrückt den eigenen und den globalen Treffersound)
 - [Überlastungslogik anpassen](phobos-custom-overpower.md) (`Overpower.KeepOnline`, `Overpower.ChargeWeapon` und `ElectricAssaultLevel` setzen die Ladeschwellen der Tesla-Spule)
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` pro Gefechtskopf und global, und die luftgestützte `DamageSelf` Lösung)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in einem `[Projectiles]`-Eintrag)
@@ -194,6 +196,7 @@ Die hier portierten Funktionen stammen aus:
 - Fehlender Cameo – **Uranusian**.
 - Kraftwerksverstärker – **secsome**, **NetsuNegi** (Reihe), **Ollerus** (`MaxCount`), **Trsdy** (EMP).
 - Kraftwerksschadensfaktor – **Otamaa**, **Ollerus**.
+- Schadensound von Gebäuden abschalten – **Otamaa**.
 - Produktionswarteschlange erstellen – **CrimRecya**.
 - INI `$Include` / `$Inherits` - **Morton**.
 - Scharmützel-KI-Dehardcodierung (Verkauf/Jagd der letzten Beine, Neugruppierung des MCV-Einsatzes) – **TaranDahl**.

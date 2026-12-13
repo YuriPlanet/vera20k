@@ -39,6 +39,8 @@ ShowPowerPlantEnhancerRange=false
 
 同一份 `AffectTypes` 列表也会在 `[General] UnitPowerDrain=yes` 时增强在场的步兵、载具和飞机：每个存活实例的正向产出由 `BuildingTypeExt::GetUnitPower` 替换，消耗保持不变。见[单位耗电](phobos-unit-power.md#单位上的电厂增强器)。
 
+`PowerPlant.DamageFactor` 只从 `[BuildingType]` 读取；写在单位或飞机类型上的同名键会被忽略，也不会开启 Phobos。输出 300 的电厂在生命值为 50% 时，若系数为 0.5，输出为 225：损失的 150 电力先按 0.5 缩放再扣减。系数 0.0 时仍输出完整的 300。
+
 放置建筑时，当前玩家的每个活动增强器，只要点名了正在放置的类型且设有范围，就会画出自己的范围环——前提是两个开关都开着，且增强器位于地基中心 1.5 个范围以内（`TacticalClass_DrawRadialIndicator_Building_Extras`、`0x6DBEA3`）。
 
 ## VERA20K 的归属

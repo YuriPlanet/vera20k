@@ -2386,6 +2386,50 @@ Powered=no
         states[&owner].total_output
     }
 
+    /// `PowerPlant.DamageFactor`: the half-health example from the request
+    /// (300 output, factor 0.5, 50% health) gives 225, and 0.0 ignores health.
+    #[test]
+    fn phobos_power_plant_damage_factor_scales_the_health_loss() {
+        let stock = rules_from_ini("[BuildingTypes]\n0=PLANT\n[PLANT]\nPower=300\nStrength=100\n");
+        assert_eq!(
+            output_for(&stock, vec![building_at(1, "PLANT", "A", 10, 10, 50)]),
+            150
+        );
+
+        let scaled = rules_from_ini(
+            "[BuildingTypes]\n0=PLANT\n\
+             [PLANT]\nPower=300\nStrength=100\nPowerPlant.DamageFactor=0.5\n",
+        );
+        assert_eq!(
+            output_for(&scaled, vec![building_at(1, "PLANT", "A", 10, 10, 50)]),
+            225
+        );
+
+        let no_loss = rules_from_ini(
+            "[BuildingTypes]\n0=PLANT\n\
+             [PLANT]\nPower=300\nStrength=100\nPowerPlant.DamageFactor=0\n",
+        );
+        assert_eq!(
+            output_for(&no_loss, vec![building_at(1, "PLANT", "A", 10, 10, 50)]),
+            300
+        );
+    }
+
+    /// `PowerPlant.DamageFactor` belongs to `BuildingTypeExt`; a unit type's
+    /// same-named key is ignored and must not decide the Phobos switch.
+    #[test]
+    fn a_non_building_damage_factor_key_is_ignored() {
+        let rules = rules_from_ini(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nPower=300\nStrength=100\n\
+             PowerPlant.DamageFactor=0.5\n",
+        );
+        assert!(!rules.phobos());
+        assert_eq!(
+            rules.object("MTNK").unwrap().power_plant_damage_factor(),
+            1.0
+        );
+    }
+
     /// Ares 10014440 (hook 0x44E855): a plant under EMP keeps its online
     /// latch but outputs nothing.
     #[test]
