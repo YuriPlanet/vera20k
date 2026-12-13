@@ -743,6 +743,16 @@ pub struct GeneralRules {
     /// Phobos `[General] Wake.Sinking=`: the sinking wake used when a type
     /// sets no `Wake.Sinking`; unset means that type's `Wake`.
     pub wake_sinking: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim=`: the Fly landing animation
+    /// when neither `IsDropship` nor `Carryall` selects a specific one.
+    /// Unset means no animation.
+    pub default_landing_anim: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim.Dropship=`; unset keeps the
+    /// retail `DROPLAND` fallback.
+    pub default_landing_anim_dropship: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim.Carryall=`; unset keeps the
+    /// retail `CARYLAND` fallback.
+    pub default_landing_anim_carryall: Option<String>,
     /// Phobos `[AudioVisual] WalkLocomotorMakesWake=`.
     pub walk_locomotor_makes_wake: bool,
     /// Phobos `[AudioVisual] HoverLocomotorMakesWake=`.
@@ -2544,6 +2554,9 @@ impl Default for GeneralRules {
             },
             wake_grapple: None,
             wake_sinking: None,
+            default_landing_anim: None,
+            default_landing_anim_dropship: None,
+            default_landing_anim_carryall: None,
             walk_locomotor_makes_wake: false,
             hover_locomotor_makes_wake: true,
             drive_locomotor_makes_wake: true,
@@ -2961,6 +2974,22 @@ pub fn read_cliff_back_impassability(general: Option<&IniSection>) -> u8 {
     general.map_or(0, |general| general.read_int("CliffBackImpassability", 0)) as u8
 }
 
+/// Phobos `Valueable<AnimTypeClass*>` read for `DefaultLandingAnim`: an
+/// absent or empty key keeps the previous value, `<default>` keeps it too,
+/// and `none`/`<none>` clear it. The name stays unresolved here; the landing
+/// resolver rejects one the anim catalog does not hold.
+fn read_anim_name(section: &IniSection, key: &str, default: &Option<String>) -> Option<String> {
+    section.read_string_with(key, 2048, default.clone(), |current, raw| {
+        if raw.eq_ignore_ascii_case("<default>") {
+            current
+        } else if crate::rules::ini_parser::is_native_none_type_name(raw) {
+            None
+        } else {
+            Some(raw.to_owned())
+        }
+    })
+}
+
 impl GeneralRules {
     pub fn allow_shrouded_subterannean_moves(&self) -> bool {
         self.allow_shrouded_subterannean_moves
@@ -3244,6 +3273,31 @@ impl GeneralRules {
         // into Rules+14C8; Process668F56 reaches it independently of General.
         let savour_delay_minutes =
             audio_visual.read_double("SavourDelay", defaults.savour_delay_minutes);
+        // Phobos Fly landing animations (`Ext/Rules/Body.cpp:602-604`). The
+        // generic arm is `Valueable<AnimTypeClass*>`: `<default>` keeps the
+        // previous value and `none` clears it. The two variants are
+        // `Nullable<AnimTypeClass*>` and also clear on `<default>`/`none`.
+        let default_landing_anim = phobos_read(|| {
+            read_anim_name(
+                &audio_visual,
+                "DefaultLandingAnim",
+                &defaults.default_landing_anim,
+            )
+        });
+        let default_landing_anim_dropship = phobos_read(|| {
+            audio_visual.read_phobos_nullable_with(
+                "DefaultLandingAnim.Dropship",
+                defaults.default_landing_anim_dropship.clone(),
+                |raw| Some(raw.to_owned()),
+            )
+        });
+        let default_landing_anim_carryall = phobos_read(|| {
+            audio_visual.read_phobos_nullable_with(
+                "DefaultLandingAnim.Carryall",
+                defaults.default_landing_anim_carryall.clone(),
+                |raw| Some(raw.to_owned()),
+            )
+        });
         let pose_dir = audio_visual.read_int("PoseDir", defaults.pose_dir);
         // Phobos' `PoseDir_Production`/`PoseDir_Field` are nullable RulesExt
         // integers read after stock PoseDir; an absent key leaves the stock
@@ -3465,6 +3519,9 @@ impl GeneralRules {
                 pip_tiberiums_display_order,
                 pip_tiberiums_weed_frame,
                 pip_tiberiums_weed_empty_frame,
+                default_landing_anim,
+                default_landing_anim_dropship,
+                default_landing_anim_carryall,
                 ..defaults
             };
         };
@@ -4126,6 +4183,9 @@ impl GeneralRules {
                     |raw| Some(raw.to_owned()),
                 )
             }),
+            default_landing_anim,
+            default_landing_anim_dropship,
+            default_landing_anim_carryall,
             walk_locomotor_makes_wake: phobos_read(|| {
                 audio_visual.read_bool("WalkLocomotorMakesWake", defaults.walk_locomotor_makes_wake)
             }),

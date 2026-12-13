@@ -776,6 +776,53 @@ impl RuleSet {
             .unwrap_or(self.general.paradrop_end_delay)
     }
 
+    /// Phobos `GetLandingAnim` (`Ext/Techno/Hooks.cpp:2187-2237`, hooks at
+    /// original `0x4CEB59`, `0x4CEB7E` and `0x4CEC31`): an AircraftType's own
+    /// `LandingAnim` wins; otherwise `IsDropship` and `Carryall` select their
+    /// global arms, and the generic arm covers the rest. A name absent from
+    /// the `[Animations]` catalog counts as unset, so a typo falls through to
+    /// `DROPLAND`/`CARYLAND` instead of suppressing the fallback. Phobos off
+    /// plays exactly the retail mapping.
+    pub fn landing_anim_for<'a>(&'a self, ty: &'a ObjectType) -> Option<&'a str> {
+        if !self.phobos() {
+            return if ty.is_dropship() {
+                Some("DROPLAND")
+            } else if ty.category == ObjectCategory::Aircraft && ty.carryall {
+                Some("CARYLAND")
+            } else {
+                None
+            };
+        }
+        let known = |name: Option<&'a str>| name.filter(|name| self.has_anim_type(name));
+        if ty.category == ObjectCategory::Aircraft
+            && let Some(animation) = known(ty.landing_anim())
+        {
+            return Some(animation);
+        }
+        if ty.is_dropship() {
+            return Some(
+                known(self.general.default_landing_anim_dropship.as_deref()).unwrap_or("DROPLAND"),
+            );
+        }
+        if ty.category == ObjectCategory::Aircraft && ty.carryall {
+            return Some(
+                known(self.general.default_landing_anim_carryall.as_deref()).unwrap_or("CARYLAND"),
+            );
+        }
+        known(self.general.default_landing_anim.as_deref())
+    }
+
+    /// Phobos `CrashSpin.Multiplier` (hook `0x4DECBB`, `Ext/Techno/Hooks.Misc.cpp:978-999`):
+    /// 1.0 unless the type's key is active. The caller owns the Fly-only
+    /// consumer and the `<=0` skip-the-whole-spin-block semantics.
+    pub fn crash_spin_multiplier_for(&self, ty: &ObjectType) -> f32 {
+        if self.phobos() {
+            ty.crash_spin_multiplier()
+        } else {
+            1.0
+        }
+    }
+
     /// Phobos `[General] FixRepairStepCost`: share the type's cost over the
     /// fractional `Strength / RepairStep` step count instead of the truncated
     /// integer one retail `0x007120D0` uses. Only while Phobos plays and the
@@ -1154,5 +1201,160 @@ impl RuleSet {
     pub(super) fn country_rules(&self, id: &str) -> Option<&CountryRules> {
         let index = self.country_index(id)?;
         self.countries.get(self.country_name(index)?)
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod tests {
+    use crate::rules::ini_parser::IniFile;
+
+    use super::*;
+
+    fn landing_rules(audio_visual: &str, typed_extra: &str) -> RuleSet {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[AudioVisual]\n{audio_visual}\
+             [AircraftTypes]\n0=PLAIN\n1=DROP\n2=CARRY\n3=TYPED\n\
+             [VehicleTypes]\n0=GROUND\n\
+             [Animations]\n0=GENLAND\n1=DROPGEN\n2=CARRYGEN\n3=TYPELAND\n4=VEHLAND\n\
+             [PLAIN]\nStrength=100\n\
+             [DROP]\nStrength=100\nIsDropship=yes\n\
+             [CARRY]\nStrength=100\nCarryall=yes\n\
+             [TYPED]\nStrength=100\nIsDropship=yes\n{typed_extra}\
+             [GROUND]\nStrength=100\nLandingAnim=VEHLAND\n"
+        )))
+        .expect("landing rules")
+    }
+
+    fn animation<'a>(rules: &'a RuleSet, id: &str) -> Option<&'a str> {
+        rules.landing_anim_for(rules.object(id).expect(id))
+    }
+
+    /// ReadAudioVisual runs independently of `[General]`; a file with only
+    /// `[AudioVisual]` must still carry its landing keys.
+    #[test]
+    fn audio_visual_landing_keys_read_without_general_section() {
+        let ini = IniFile::from_str(
+            "[AudioVisual]\nDefaultLandingAnim=GENLAND\nDefaultLandingAnim.Dropship=DROPGEN\n",
+        );
+        let audio = ini.section_or_empty("AudioVisual");
+        assert!(audio.is_present("DefaultLandingAnim"));
+        assert!(audio.is_present("DefaultLandingAnim.Dropship"));
+        assert_eq!(audio.raw_value("DefaultLandingAnim"), Some("GENLAND"));
+        let general = crate::rules::ruleset::general::GeneralRules::from_ini(&ini);
+        assert_eq!(general.default_landing_anim.as_deref(), Some("GENLAND"));
+        assert_eq!(
+            general.default_landing_anim_dropship.as_deref(),
+            Some("DROPGEN")
+        );
+    }
+
+    /// With no Phobos key, the retail DROPLAND/CARYLAND mapping is unchanged.
+    #[test]
+    fn retail_landing_animations_stay_when_phobos_is_off() {
+        let rules = landing_rules("", "");
+        assert!(!rules.phobos());
+        assert_eq!(animation(&rules, "PLAIN"), None);
+        assert_eq!(animation(&rules, "DROP"), Some("DROPLAND"));
+        assert_eq!(animation(&rules, "CARRY"), Some("CARYLAND"));
+        assert_eq!(animation(&rules, "TYPED"), Some("DROPLAND"));
+    }
+
+    /// A type key wins over every global arm; otherwise dropship and carryall
+    /// select their own global defaults and the generic key covers the rest.
+    #[test]
+    fn custom_landing_animations_follow_type_then_specific_global() {
+        let rules = landing_rules(
+            "DefaultLandingAnim=GENLAND\n\
+             DefaultLandingAnim.Dropship=DROPGEN\n\
+             DefaultLandingAnim.Carryall=CARRYGEN\n",
+            "LandingAnim=TYPELAND\n",
+        );
+        assert!(rules.phobos());
+        assert_eq!(
+            rules.general.default_landing_anim.as_deref(),
+            Some("GENLAND")
+        );
+        assert_eq!(
+            rules.general.default_landing_anim_dropship.as_deref(),
+            Some("DROPGEN")
+        );
+        assert_eq!(animation(&rules, "TYPED"), Some("TYPELAND"));
+        assert_eq!(animation(&rules, "DROP"), Some("DROPGEN"));
+        assert_eq!(animation(&rules, "CARRY"), Some("CARRYGEN"));
+        assert_eq!(animation(&rules, "PLAIN"), Some("GENLAND"));
+        assert_eq!(
+            animation(&rules, "GROUND"),
+            Some("GENLAND"),
+            "a VehicleType LandingAnim is ignored, as Phobos reads AircraftType only"
+        );
+    }
+
+    /// A name absent from the `[Animations]` catalog counts as unset: it must
+    /// not suppress the stock `DROPLAND`/`CARYLAND` fallback.
+    #[test]
+    fn unknown_landing_names_fall_through_to_the_stock_arms() {
+        let rules = landing_rules(
+            "DefaultLandingAnim=TYPO\n\
+             DefaultLandingAnim.Dropship=TYPO\n\
+             DefaultLandingAnim.Carryall=TYPO\n",
+            "LandingAnim=TYPO\n",
+        );
+        assert!(rules.phobos());
+        assert_eq!(animation(&rules, "PLAIN"), None);
+        assert_eq!(animation(&rules, "DROP"), Some("DROPLAND"));
+        assert_eq!(animation(&rules, "CARRY"), Some("CARYLAND"));
+        assert_eq!(
+            animation(&rules, "TYPED"),
+            Some("DROPLAND"),
+            "an unknown type key leaves the dropship arm"
+        );
+    }
+
+    /// `<default>`/`none` clear the nullable keys; the generic key's
+    /// `<default>` keeps the constructor's unset value.
+    #[test]
+    fn landing_names_clear_on_default_and_none() {
+        let rules = landing_rules(
+            "DefaultLandingAnim=<default>\n\
+             DefaultLandingAnim.Dropship=none\n\
+             DefaultLandingAnim.Carryall=<none>\n",
+            "LandingAnim=<default>\n",
+        );
+        assert_eq!(animation(&rules, "PLAIN"), None);
+        assert_eq!(animation(&rules, "DROP"), Some("DROPLAND"));
+        assert_eq!(animation(&rules, "CARRY"), Some("CARYLAND"));
+        assert_eq!(animation(&rules, "TYPED"), Some("DROPLAND"));
+    }
+
+    /// `[General] Phobos=no` keeps the keys dormant: the type key and the
+    /// global arms all fall back to the retail mapping.
+    #[test]
+    fn master_switch_off_keeps_retail_with_custom_landing_keys() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=no\n\
+             [AudioVisual]\nDefaultLandingAnim=GENLAND\n\
+             DefaultLandingAnim.Dropship=DROPGEN\n\
+             [AircraftTypes]\n0=PLAIN\n1=TYPED\n\
+             [PLAIN]\nStrength=100\n\
+             [TYPED]\nStrength=100\nIsDropship=yes\nLandingAnim=TYPELAND\n",
+        ))
+        .expect("switch-off rules");
+        assert!(!rules.phobos());
+        assert_eq!(animation(&rules, "PLAIN"), None);
+        assert_eq!(animation(&rules, "TYPED"), Some("DROPLAND"));
+    }
+
+    /// Westwood INI stores no empty value, so an empty key is absent: the
+    /// generic arm stays off and the untouched specific arms keep retail.
+    #[test]
+    fn empty_global_landing_animation_keys_are_absent() {
+        let rules = landing_rules("DefaultLandingAnim=\nDefaultLandingAnim.Dropship=\n", "");
+        assert_eq!(animation(&rules, "PLAIN"), None);
+        assert_eq!(animation(&rules, "DROP"), Some("DROPLAND"));
+        assert_eq!(
+            animation(&rules, "CARRY"),
+            Some("CARYLAND"),
+            "an untouched carryall arm keeps its retail default"
+        );
     }
 }
