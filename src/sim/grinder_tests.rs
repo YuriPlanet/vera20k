@@ -745,23 +745,24 @@ fn grinder_ares_hijacker_refund_counts_toward_the_weapon_threshold() {
         .unwrap()
         .building
         .grinding_weapon
-        .last_fired_frame = -1;
+        .set_last_fired_frame_for_test(-1);
     sim.session.set_binary_frame_for_test(100);
 
     grind(&mut sim, &rules, victim, grinder);
-    let grinder = &sim
+    let grinder = sim
         .substrate
         .entities
         .get(grinder)
         .unwrap()
         .building
-        .grinding_weapon;
+        .grinding_weapon
+        .state_for_test();
     assert_eq!(
-        grinder.accumulated_credits, 0,
+        grinder.1, 0,
         "the weapon must consume the direct refund plus the Ares hijacker refund"
     );
     assert_eq!(
-        grinder.last_fired_frame, 100,
+        grinder.0, 100,
         "300 Soylent + 75 hijacker clears RequiredCredits=350"
     );
 }
@@ -927,15 +928,16 @@ fn grinding_weapon_fires_after_the_required_refund() {
         .current();
     sim.session.set_binary_frame_for_test(100);
     grind(&mut sim, &rules, civ, grinder);
-    let state = &sim
+    let state = sim
         .substrate
         .entities
         .get(grinder)
         .unwrap()
         .building
-        .grinding_weapon;
-    assert_eq!(state.last_fired_frame, 100, "the weapon fired at frame 100");
-    assert_eq!(state.accumulated_credits, 0, "firing consumed the refund");
+        .grinding_weapon
+        .state_for_test();
+    assert_eq!(state.0, 100, "the weapon fired at frame 100");
+    assert_eq!(state.1, 0, "firing consumed the refund");
     assert!(
         sim.substrate
             .entities
@@ -959,14 +961,13 @@ fn grinding_weapon_respects_required_credits_and_rof() {
         spawn(&mut sim, &rules, "CIV", "Russians", 12, 10),
     ];
     let state = |sim: &Simulation| {
-        let state = &sim
-            .substrate
+        sim.substrate
             .entities
             .get(grinder)
             .unwrap()
             .building
-            .grinding_weapon;
-        (state.last_fired_frame, state.accumulated_credits)
+            .grinding_weapon
+            .state_for_test()
     };
 
     sim.session.set_binary_frame_for_test(100);

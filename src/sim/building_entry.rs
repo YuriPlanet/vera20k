@@ -225,8 +225,39 @@ fn garrison_seek_reissues(pick: u64, nav_com: Option<NavTargetRef>, mission: Mis
 /// (`BuildingExt::GrindingWeapon_LastFiredFrame`/`_AccumulatedCredits`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GrindingWeaponState {
-    pub(crate) last_fired_frame: i64,
-    pub(crate) accumulated_credits: i32,
+    last_fired_frame: i64,
+    accumulated_credits: i32,
+}
+
+impl GrindingWeaponState {
+    /// Phobos `GrindingWeapon_AccumulatedCredits += refund`, with saturation
+    /// where an authored refund could overflow the native `int`.
+    pub(crate) fn accumulate_refund(&mut self, refund: i32) {
+        self.accumulated_credits = self.accumulated_credits.saturating_add(refund);
+    }
+
+    /// `Unsorted::CurrentFrame >= LastFiredFrame + Grinding.Weapon.ROF` and
+    /// `AccumulatedCredits >= Grinding.Weapon.RequiredCredits`.
+    pub(crate) fn ready_to_fire(&self, frame: i64, rof: i32, required_credits: i32) -> bool {
+        frame >= self.last_fired_frame.saturating_add(i64::from(rof))
+            && self.accumulated_credits >= required_credits
+    }
+
+    /// `DoGrindingExtras` records the shot frame and clears the accumulator.
+    pub(crate) fn record_fire(&mut self, frame: i64) {
+        self.last_fired_frame = frame;
+        self.accumulated_credits = 0;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_last_fired_frame_for_test(&mut self, frame: i64) {
+        self.last_fired_frame = frame;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn state_for_test(&self) -> (i64, i32) {
+        (self.last_fired_frame, self.accumulated_credits)
+    }
 }
 
 /// Phobos `BuildingExt::CanGrindTechno` (`Ext/Building/Body.cpp:228..262`):
@@ -694,14 +725,12 @@ impl Simulation {
         let mut fire = None;
         if let Some(building) = self.substrate.entities.get_mut(building_id) {
             let state = &mut building.building.grinding_weapon;
-            state.accumulated_credits = state.accumulated_credits.saturating_add(refund);
+            state.accumulate_refund(refund);
             if let Some(name) = weapon_name.as_deref()
                 && let Some(weapon) = rules.weapon(name)
-                && i64::from(frame) >= state.last_fired_frame.saturating_add(i64::from(weapon.rof))
-                && state.accumulated_credits >= required_credits
+                && state.ready_to_fire(i64::from(frame), weapon.rof, required_credits)
             {
-                state.last_fired_frame = i64::from(frame);
-                state.accumulated_credits = 0;
+                state.record_fire(i64::from(frame));
                 fire = Some(name.to_owned());
             }
         }
