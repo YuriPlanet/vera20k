@@ -511,6 +511,8 @@ impl Simulation {
         let first_opening = !entity.building_art.actually_placed;
         let owner = entity.owner();
         let cell = (entity.position.rx(), entity.position.ry());
+        let hover_pad = object.hover_pad;
+        let pad_aircraft_type = rules.general.pad_aircraft_types.first().cloned();
         // Phobos `Refinery.UseNormalActiveAnim=`: its `Place` hook 0x445FE4
         // jumps to 0x446183, the ordinary opening fill, so a refinery with the
         // key takes no storage-tier slot here.
@@ -868,6 +870,70 @@ impl Simulation {
         // the building's InitialPayload, once, when Ares plays.
         if rules.ares() {
             self.create_ares_initial_payload(id, rules, effects);
+        }
+        // 446EE2..446FAA: a HoverPad building's bundled PadAircraft, spawned
+        // at the dock when SeparateAircraft is off and this is not a capture.
+        // Phobos replaces only the 446F67 PoseDir call with PoseDir.Production;
+        // a stock game uses stock PoseDir.
+        if !captured
+            && !rules.general.separate_aircraft
+            && hover_pad
+            && let Some(type_id) = pad_aircraft_type.as_deref()
+            && let Some(dock) = crate::sim::movement::building_dock_coordinate(
+                &self.substrate.entities,
+                id,
+                None,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                &self.interner,
+            )
+            && let (Ok(rx), Ok(ry)) = (
+                u16::try_from(crate::util::lepton::lepton_to_cell(dock.x)),
+                u16::try_from(crate::util::lepton::lepton_to_cell(dock.y)),
+            )
+        {
+            let z = u8::try_from(dock.z / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+                .unwrap_or(0);
+            let facing = rules.pose_dir_production();
+            if let Some(spawned) = self.construct_object_limbo_at_height(
+                type_id, owner, rx, ry, facing, z, rules, effects,
+            ) && self
+                .reveal_constructed_object_at_coord_with_overlay_context(
+                    spawned,
+                    dock,
+                    facing,
+                    crate::sim::world::PlacementEvidence::EvaluateMark,
+                    rules,
+                    registry,
+                    effects,
+                )
+                .is_some()
+            {
+                let frame = self.session.binary_frame();
+                let _ = self.mission_queue_exact(
+                    spawned,
+                    crate::sim::mission::MissionId::from_known(
+                        crate::sim::mission::MissionType::Guard,
+                    ),
+                    0,
+                    frame,
+                    &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+                );
+                for message in [
+                    crate::sim::radio::RadioMessage::Hello,
+                    crate::sim::radio::RadioMessage::Tether,
+                ] {
+                    crate::sim::radio::transmit(
+                        self,
+                        id,
+                        spawned,
+                        message,
+                        crate::sim::radio::RadioPayload::default(),
+                        rules,
+                        effects,
+                    );
+                }
+            }
         }
     }
 }

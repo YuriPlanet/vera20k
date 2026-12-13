@@ -1027,6 +1027,18 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Phobos `[AudioVisual] PoseDir.Production` and `PoseDir.Field` decide
+        // the default direction of produced aircraft and field landings. Stock
+        // data sets neither, so it adds no tag; a key that only repeats the
+        // fallback still names the rule the match plays under.
+        if self.phobos
+            && (self.general.pose_dir_production_override.is_some()
+                || self.general.pose_dir_field_override.is_some())
+        {
+            b"phobos-pose-dir-split-v1".hash(&mut hasher);
+            self.general.pose_dir_production_override.hash(&mut hasher);
+            self.general.pose_dir_field_override.hash(&mut hasher);
+        }
         if self.object_list.iter().any(|object| {
             object.health_bar_permanent()
                 || object.health_bar_hide()

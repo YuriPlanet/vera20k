@@ -917,6 +917,61 @@ fn phobos_building_start_facing_defaults_and_reads() {
 }
 
 #[test]
+fn phobos_pose_dir_split_reads_and_falls_back() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AudioVisual]\nPoseDir=2\nPoseDir.Production=64\nPoseDir.Field=128\n",
+    ))
+    .expect("pose direction rules");
+    assert!(rules.phobos(), "the pose direction keys turn Phobos on");
+    assert_eq!(rules.general.pose_dir, 2);
+    assert_eq!(rules.general.pose_dir_production_override, Some(64));
+    assert_eq!(rules.general.pose_dir_field_override, Some(128));
+    assert_eq!(rules.pose_dir_production(), 64);
+    assert_eq!(rules.pose_dir_field(), 128);
+
+    let stock = RuleSet::from_ini(&IniFile::from_str("[AudioVisual]\nPoseDir=2\n"))
+        .expect("stock pose direction rules");
+    assert_eq!(stock.general.pose_dir_production_override, None);
+    assert_eq!(stock.general.pose_dir_field_override, None);
+    assert_eq!(stock.pose_dir_production(), 2);
+    assert_eq!(
+        stock.pose_dir_field(),
+        64,
+        "the stock field direction is 32*2"
+    );
+}
+
+#[test]
+fn phobos_pose_dir_split_stays_inert_with_the_master_switch_off() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=no\n\
+         [AudioVisual]\nPoseDir=2\nPoseDir.Production=64\nPoseDir.Field=128\n",
+    ))
+    .expect("pose direction rules");
+    assert!(!rules.phobos());
+    // The Phobos readers still retain the keys; the switch keeps them out of
+    // the resolved behaviour, as `phobos_read` does for other global keys.
+    assert_eq!(rules.general.pose_dir_production_override, Some(64));
+    assert_eq!(rules.general.pose_dir_field_override, Some(128));
+    assert_eq!(rules.pose_dir_production(), 2);
+    assert_eq!(rules.pose_dir_field(), 64);
+}
+
+#[test]
+fn phobos_pose_dir_split_enters_the_config_hash() {
+    let mut rules =
+        RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("Phobos rules");
+    let original = rules.simulation_config_hash();
+    rules.general.pose_dir_production_override = Some(64);
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.pose_dir_production_override = None;
+    rules.general.pose_dir_field_override = Some(128);
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.pose_dir_field_override = None;
+    assert_eq!(original, rules.simulation_config_hash());
+}
+
+#[test]
 fn phobos_building_start_facing_enters_the_config_hash() {
     let mut rules =
         RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("Phobos rules");

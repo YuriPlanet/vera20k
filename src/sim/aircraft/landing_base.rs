@@ -165,11 +165,12 @@ pub(crate) fn landing_direction(
     }
 
     // Phobos `GetLandingDir` has two defaults. A field landing (no dock or
-    // link) reads `PoseDir.Field`, whose default is 32 * `[AudioVisual]
-    // PoseDir` so the stock eight-way field heading is preserved. A dock or
-    // link landing reaches the shared `poseDir` byte instead.
+    // link) reads `PoseDir.Field` (`rules.pose_dir_field()`), whose default is
+    // 32 * `[AudioVisual] PoseDir` so the stock eight-way field heading is
+    // preserved. A dock or link landing reaches the shared `poseDir` byte
+    // instead.
     if contact.is_none() {
-        return u16::from(pose_dir.wrapping_mul(32) as u8) << 8;
+        return u16::from(rules.pose_dir_field()) << 8;
     }
     u16::from(pose_dir as u8) << 8
 }

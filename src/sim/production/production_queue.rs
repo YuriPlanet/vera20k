@@ -1561,8 +1561,12 @@ fn generic_exit_tail(
 /// (`0x00443CB4..`), after the production-mode step and the unit-choice
 /// clear: with a contact slot free or already its own (`0x0065ADF0`,
 /// `0x00443CD4`) the aircraft is unlimboed at the factory's dock coordinate
-/// for it (vt+0xA8, `0x00447B20`) facing Rules PoseDir (`0x00417FD0`), its
-/// Z first zeroed (`ObjectClass::SetZ @ 0x005F6060`). The factory then sends
+/// for it (vt+0xA8, `0x00447B20`) facing stock Rules PoseDir (`0x00417FD0`), its
+/// Z first zeroed (`ObjectClass::SetZ @ 0x005F6060`). Phobos `0x443FC7` keeps
+/// that stock direction while `AircraftDockingDir.DefaultToPoseDir` is its
+/// `true` default and the dock has no `AircraftDockingDir*`; its `0x44402E`
+/// hook then writes `PoseDir.Production` to SecondaryFacing, the facing a Fly
+/// locomotor draws with. The factory then sends
 /// it HELLO and TETHER (vt+0x278, answers ignored): HELLO links the slot,
 /// TETHER tethers only an aircraft that is not `AirportBound=`
 /// (`0x006F4B4B`). The aircraft moves to the dock coordinate of that slot
@@ -1637,10 +1641,21 @@ fn exit_aircraft(
             sim.map.resolved_terrain.as_ref(),
             &sim.interner,
         );
+        // Phobos `BuildingClass_ExitObject` asks `GetLandingDir` twice. At
+        // `0x443FC7` (`isProduction` false) its default
+        // `AircraftDockingDir.DefaultToPoseDir=true` and a factory dock without
+        // `AircraftDockingDir` reach the stock `PoseDir`, which Unlimbo snaps
+        // into PrimaryFacing. At `0x44402E` (`isProduction` true) it returns
+        // `PoseDir.Production`: Phobos writes it to SecondaryFacing, the facing
+        // a Fly locomotor draws with, and also to PrimaryFacing when the
+        // aircraft's effective `ExtendedAircraftMissions` is on. A stock game
+        // writes stock `PoseDir` to both.
+        let production_dir = rules.pose_dir_production();
+        let unlimbo_dir = rules.general.pose_dir as u8;
         let Some(spawned) = sim.reveal_constructed_object_at_coord_with_overlay_context(
             stable_id,
             dock,
-            rules.general.pose_dir as u8,
+            unlimbo_dir,
             crate::sim::world::PlacementEvidence::EvaluateMark,
             rules,
             overlay_registry,
@@ -1648,6 +1663,23 @@ fn exit_aircraft(
         ) else {
             break 'placement None;
         };
+        if let Some(plane) = sim.substrate.entities.get_mut(spawned) {
+            let production_facing = u16::from(production_dir) << 8;
+            let extended_aircraft_missions = sim
+                .interner
+                .object_type(plane.type_ref(), rules)
+                .is_some_and(|object| {
+                    object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
+                });
+            if extended_aircraft_missions {
+                plane
+                    .body_facing
+                    .snap(production_facing, sim.session.binary_frame());
+            }
+            if let Some(barrel) = plane.barrel_facing.as_mut() {
+                barrel.snap(production_facing, sim.session.binary_frame());
+            }
+        }
         for message in [RadioMessage::Hello, RadioMessage::Tether] {
             radio::transmit(
                 sim,
