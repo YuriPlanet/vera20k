@@ -129,9 +129,11 @@ jobs:
             artifact: launcher-windows
           # One universal app for Apple Silicon and Intel Macs, so one image
           # to sign and notarize, built on the game's Apple Silicon image.
+          # Tauri builds only the .app; launcher_dmg.sh wraps it in a headless
+          # Retina-backed disk image (Tauri's DMG bundler skips styling under --ci).
           - os: macos-15
             target: macos-universal
-            bundles: app,dmg
+            bundles: app
             tauri-target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             artifact: launcher-macos-unsigned
@@ -210,11 +212,26 @@ jobs:
             args+=(--target "$TAURI_TARGET")
           fi
           # Stamp CFBundleVersion on macOS just like the game (release.yml) so
-          # About VERA 20000 LAUNCHER and crash logs tell two dev builds apart.
+          # About VERA20K Launcher and crash logs tell two dev builds apart.
           bundle_ver="${STAMP/-/.}"
           npx --no-install tauri build "${args[@]}" \
             --config "{\"bundle\":{\"resources\":{\"notices/THIRD_PARTY_LICENSES.html\":\"THIRD_PARTY_LICENSES.html\"},\"macOS\":{\"bundleVersion\":\"$bundle_ver\"}}}" \
             -- --locked
+      # Build the macOS disk image headlessly with a Retina backdrop, custom
+      # volume icon and Finder layout matching the game (release.yml / app.sh).
+      - name: Package the macOS disk image
+        if: matrix.target == 'macos-universal'
+        shell: bash
+        env:
+          TAURI_TARGET: ${{ matrix.tauri-target }}
+        run: |
+          set -euo pipefail
+          bundle="integrations/launcher/src-tauri/target/${TAURI_TARGET:+$TAURI_TARGET/}release/bundle"
+          app="$bundle/macos/VERA20K Launcher.app"
+          test -d "$app" || { echo "::error::Expected $app from tauri build."; exit 1; }
+          rm -rf "$bundle/dmg"
+          mkdir -p "$bundle/dmg"
+          bash .github/release/macos/launcher_dmg.sh "$app" "$bundle/dmg/VERA20K Launcher.dmg"
       # Tauri's .deb builder adds a GStreamer plugin for audio and video over
       # asset:// (libgsttauriasset.so, downloaded against a pinned hash). Its
       # runtime loads it only in apps built with the protocol-asset feature,
@@ -289,10 +306,16 @@ jobs:
               mount="$(mktemp -d)"
               hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image" > /dev/null
               trap 'hdiutil detach "$mount" > /dev/null || true' EXIT
-              app="$mount/VERA 20000 LAUNCHER.app"
+              app="$mount/VERA20K Launcher.app"
               plist="$app/Contents/Info.plist"
-              test -f "$plist" || { echo '::error::The image lacks VERA 20000 LAUNCHER.app.'; exit 1; }
+              test -f "$plist" || { echo '::error::The image lacks VERA20K Launcher.app.'; exit 1; }
               test -L "$mount/Applications"
+              # The window's Retina background, volume icon and layout (dmg_settings.py).
+              test -f "$mount/.background.tiff"
+              test -f "$mount/.VolumeIcon.icns"
+              # dmgbuild ignores SetFile's exit status; verify kHasCustomIcon (bit 0x04 in FinderInfo byte 8).
+              xattr -px com.apple.FinderInfo "$mount" | python3 -c 'import sys; info = bytes.fromhex(sys.stdin.read()); assert len(info) >= 16 and (info[8] & 0x04), "volume lacks custom icon flag"'
+              test -f "$mount/.DS_Store"
               program="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
               shown="$(plutil -extract CFBundleShortVersionString raw "$plist")"
               test "$shown" = "$VERSION" || { echo "::error::The app's version is $shown."; exit 1; }
@@ -328,10 +351,19 @@ jobs:
               glibc="$(objdump -T "$root/usr/bin/vera20k-desktop-launcher" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -uV | tail -n 1)"
               test "$(printf '%s\n' "$glibc" GLIBC_2.35 | sort -V | tail -n 1)" = GLIBC_2.35 \
                 || { echo "::error::The launcher needs $glibc, newer than Ubuntu 22.04's 2.35."; exit 1; }
-              # Tauri names the package after productName. Under another name it
-              # would clash with the launcher already installed, not upgrade it.
+              # Tauri names the package after productName; Conflicts/Replaces
+              # let apt/dpkg cleanly upgrade earlier launcher package names
+              # instead of clashing on /usr/bin/vera20k-desktop-launcher.
               name="$(dpkg-deb --field "$image" Package)"
-              test "$name" = vera-20000-launcher || { echo "::error::The package is named $name."; exit 1; }
+              test "$name" = vera20k-launcher || { echo "::error::The package is named $name."; exit 1; }
+              conflicts="$(dpkg-deb --field "$image" Conflicts)"
+              replaces="$(dpkg-deb --field "$image" Replaces)"
+              for legacy in vera-20000-launcher vera-20-000-launcher; do
+                grep -qE "(^|, )$legacy(,|$)" <<< "$conflicts" \
+                  || { echo "::error::The package does not conflict with $legacy: $conflicts"; exit 1; }
+                grep -qE "(^|, )$legacy(,|$)" <<< "$replaces" \
+                  || { echo "::error::The package does not replace $legacy: $replaces"; exit 1; }
+              done
               shown="$(dpkg-deb --field "$image" Version)"
               test "$shown" = "$VERSION" || { echo "::error::The package's version is $shown."; exit 1; }
               arch="$(dpkg-deb --field "$image" Architecture)"

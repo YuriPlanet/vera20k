@@ -2201,29 +2201,32 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('uses VERA 20000 LAUNCHER across window config, HTML title, document.title, and Updates Center while preserving bundle identifier', () => {
+  it('uses VERA20K Launcher across window config, HTML title, document.title, and Updates Center while preserving bundle identifier and Debian upgrade path', () => {
     const tauriConf = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8')
     ) as {
       productName: string;
       identifier: string;
       app: { windows: Array<{ title: string }> };
+      bundle?: { linux?: { deb?: { conflicts?: string[]; replaces?: string[] } } };
       plugins?: { 'deep-link'?: { desktop?: { schemes?: string[] } } };
     };
-    expect(tauriConf.productName).toBe('VERA 20000 LAUNCHER');
-    expect(tauriConf.app.windows[0]?.title).toBe('VERA 20000 LAUNCHER');
+    expect(tauriConf.productName).toBe('VERA20K Launcher');
+    expect(tauriConf.app.windows[0]?.title).toBe('VERA20K Launcher');
     expect(tauriConf.identifier).toBe('org.yuriplanet.vera20k.desktop-launcher');
+    expect(tauriConf.bundle?.linux?.deb?.conflicts).toContain('vera-20000-launcher');
+    expect(tauriConf.bundle?.linux?.deb?.replaces).toContain('vera-20000-launcher');
     expect(tauriConf.plugins?.['deep-link']?.desktop?.schemes).toEqual(['vera20k']);
 
     const parsedDoc = new DOMParser().parseFromString(indexHtml, 'text/html');
-    expect(parsedDoc.title).toBe('VERA 20000 LAUNCHER');
+    expect(parsedDoc.title).toBe('VERA20K Launcher');
 
     for (const lang of ['en', 'de'] as const) {
       app.setUiLang(lang);
-      expect(document.title).toBe('VERA 20000 LAUNCHER');
+      expect(document.title).toBe('VERA20K Launcher');
       app.openUpdatesCenter();
       const modalText = document.getElementById('modal-root')?.textContent ?? '';
-      expect(modalText).toContain('VERA 20000 LAUNCHER');
+      expect(modalText).toContain('VERA20K Launcher');
       app.closeModal();
     }
     app.setUiLang('en');
