@@ -23,11 +23,21 @@ CANDIDATE = re.compile(
 )
 DROPPED = "The job was not acquired by Runner of type hosted even after multiple attempts"
 TRANSFER = re.compile(r"Run actions/(?:upload-artifact|download-artifact|checkout)@[0-9a-f]{40}")
-NETWORK = re.compile(
-    r"\b(?:EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNABORTED|ENETUNREACH)\b"
-    r"|\b(?:HTTP(?: error)?|status(?: code)?|server returned)[: =]+(?:502|503|504)\b",
-    re.IGNORECASE,
+HTTP_STATUS = re.compile(
+    r"\b(?:HTTP(?:/[0-9.]+| error)?|status(?: code)?|server returned)[: =]+([45][0-9]{2})\b", re.I
 )
+HARD_FAILURE = re.compile(
+    r"\b(?:forbidden|unauthorized|denied|permission|conflict|already exists|not found|"
+    r"quota|invalid credentials|signature|authentication|rate limit)\b", re.I
+)
+NETWORK = re.compile(r"\b(?:EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNABORTED|ENETUNREACH)\b", re.I)
+
+
+def transient_transfer(message: str) -> bool:
+    statuses = set(HTTP_STATUS.findall(message))
+    if HARD_FAILURE.search(message) or statuses - {"502", "503", "504"}:
+        return False
+    return bool(statuses or NETWORK.search(message))
 
 
 class Hold(Exception):
@@ -76,7 +86,7 @@ def infrastructure(job: dict, errors: list[str]) -> bool:
     return (
         len(bad_steps) == 1 and bad_steps[0]["conclusion"] == "failure"
         and TRANSFER.fullmatch(bad_steps[0]["name"]) is not None
-        and all(NETWORK.search(error) for error in errors)
+        and all(transient_transfer(error) for error in errors)
     )
 
 

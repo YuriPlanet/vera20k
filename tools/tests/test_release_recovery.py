@@ -80,6 +80,9 @@ class RecoveryTests(unittest.TestCase):
             ([job(1, "Cargo", ARTIFACT)], {1: ["HTTP 503"]}),
             ([job(1, "Cargo")], {1: [recovery.DROPPED]}),
             ([job(1, ARTIFACT)], {1: ["HTTP 403"]}),
+            ([job(1, ARTIFACT)], {1: ["HTTP 403 Forbidden after ECONNRESET"]}),
+            ([job(1, ARTIFACT)], {1: ["HTTP/2 401 after HTTP 503"]}),
+            ([job(1, ARTIFACT)], {1: ["artifact already exists after HTTP 502"]}),
             ([job(1, ARTIFACT)], {1: ["HTTP 502", "artifact already exists"]}),
             ([job(1)], {1: []}),
         ]:
