@@ -8,7 +8,8 @@
 //! nothing. [`Simulation::entity_expiry_holds`] and the other stores'
 //! `expiry_names` describe the fields each callback compares.
 //!
-//! The index re-reads objects from each store's touch log. Of the entities it
+//! Particle systems provide their own external links. The index reads the
+//! other stores' touch logs. Of the entities it
 //! names, only those noted since ([`EntityStore::take_unread_names`]): an
 //! entity field takes an id only through a writer that notes its entity
 //! (`GameEntity::note_names`), so an entity left out holds at most what the
@@ -24,7 +25,7 @@ use super::Simulation;
 use super::substrate::ObjectKind;
 use crate::sim::anim_class::{AnimStore, AnimTouchReader, is_local_anim_id};
 use crate::sim::entity_store::EntityStore;
-use crate::sim::particles::{ParticleSystemStore, ParticleTouchReader};
+use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::spawn_manager::SpawnManagerStore;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -80,7 +81,6 @@ fn named(names: &mut Vec<u64>, held: impl IntoIterator<Item = Option<u64>>) -> b
 pub struct ExpiryListeners {
     entities: StoreIndex,
     anims: StoreIndex,
-    particle_systems: StoreIndex,
     projectiles: StoreIndex,
     waves: StoreIndex,
     terrain: StoreIndex,
@@ -170,19 +170,6 @@ impl ExpiryListeners {
         self.anims.reread(&ids, |id, names| {
             anims.get(id).map(|anim| named(names, anim.expiry_names()))
         });
-        // The other listeners hold only a few ids: reading them costs
-        // less than handing them to the worker pool.
-        let ids = self.particle_systems.rereads(
-            particle_systems.take_touched(ParticleTouchReader::ExpiryListeners),
-            particle_systems.len(),
-            usize::MAX,
-            || particle_systems.iter().map(|(&id, _)| id).collect(),
-        );
-        self.particle_systems.reread(&ids, |id, names| {
-            particle_systems
-                .get(id)
-                .map(|system| named(names, system.expiry_names()))
-        });
         self.refresh_projectiles(projectiles);
         let ids = self
             .waves
@@ -241,13 +228,20 @@ impl ExpiryListeners {
         }
         for (index, kind) in [
             (&self.anims, ObjectKind::Anim),
-            (&self.particle_systems, ObjectKind::ParticleSystem),
             (&self.projectiles, ObjectKind::Projectile),
             (&self.waves, ObjectKind::Wave),
             (&self.terrain, ObjectKind::Terrain),
         ] {
             index.extend_reaching(expired, kind, &mut reached);
         }
+        // The global broadcast has resolved a separately stored body.
+        // Attached particles only participate in their system's local
+        // removal callback. Their IDs cannot alias a live external object.
+        reached.extend(
+            particle_systems
+                .external_listeners(expired)
+                .map(|id| (id, ObjectKind::ParticleSystem)),
+        );
         // Object ids are unique across stores; an entity can be reached more
         // than one way.
         reached.sort_unstable_by_key(|&(id, _)| id);

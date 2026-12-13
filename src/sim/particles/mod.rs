@@ -26,7 +26,6 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::spawn::next_particle_identity;
 use crate::sim::particles::spawn::presentation_order_of;
 use crate::sim::rng::SimRng;
-use crate::sim::touch_log::{TouchLogs, Touched};
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -40,6 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod ares_system;
 pub mod fire;
 pub mod gas;
+mod links;
 pub mod railgun;
 pub mod smoke;
 pub mod spark;
@@ -771,10 +771,8 @@ impl ParticleSystem {
         ]
     }
 
-    /// The ids [`ParticleSystemStore::pointer_expired`] compares: the target
-    /// (`+0xE4`), owner (`+0xE0`) and child vector (`+0xBC`). Feeds the pointer-expiry
-    /// listener index (`ExpiryListeners`); a field that callback compares
-    /// must be named here too.
+    /// Independent check for a broadcast. Include the child bodies so a
+    /// detached particle accidentally left in the system is detected.
     pub(crate) fn expiry_names(&self) -> impl Iterator<Item = Option<u64>> + '_ {
         self.named_objects().into_iter().chain(
             self.particles
@@ -927,8 +925,8 @@ mod ivec3_serde {
 /// BTreeMap-backed so storage iteration is deterministic.
 /// A shared system's identity is assigned by `ObjectSubstrate`; only the
 /// presentation systems ([`PresentedSystems`]) take ids from a counter here.
-/// Every `&mut ParticleSystem` goes through the store, which notes a shared
-/// one in a touch log.
+/// Shared systems publish their external links before expiry callbacks.
+/// Particle bodies stay private to their system until detached.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ParticleSystemStore {
     systems: BTreeMap<u64, ParticleSystem>,
@@ -940,10 +938,8 @@ pub struct ParticleSystemStore {
     /// ordinary UnInit then conceals it, clears Alive and queues destruction.
     /// The shared DeferredDeleteQueue owns ordering until the725C70 drain.
     detached_particles: BTreeMap<u64, DetachedParticle>,
-    /// Which systems may have changed since a reader last took its log
-    /// ([`Self::take_touched`]). Transient: never saved, compared or hashed.
     #[serde(skip)]
-    touched: TouchLogs<{ ParticleTouchReader::COUNT }>,
+    links: links::SystemLinks,
     /// The (index, id) list a system's tick walks, lent by
     /// [`Self::take_reverse_walk`] and given back by [`Self::return_walk`]
     /// so each tick reuses one buffer. Transient: empty between walks, never
@@ -1012,18 +1008,6 @@ impl Default for PresentedSystems {
             walk: Vec::new(),
         }
     }
-}
-
-/// A product derived from the particle systems that re-derives from the touch
-/// log. Each reads its own log, so one reader's take leaves the others' intact.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum ParticleTouchReader {
-    /// The pointer-expiry broadcast's listener index.
-    ExpiryListeners = 0,
-}
-
-impl ParticleTouchReader {
-    const COUNT: usize = 1;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1141,7 +1125,7 @@ impl ParticleSystemStore {
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&u64, &mut ParticleSystem)> + '_ {
-        self.touched.note_all();
+        self.links = Default::default();
         self.systems.iter_mut()
     }
 
@@ -1293,7 +1277,7 @@ impl ParticleSystemStore {
     ) -> Option<(&'a mut ParticleSystem, &'a mut SimRng)> {
         let Self {
             systems,
-            touched,
+            links,
             presented,
             ..
         } = self;
@@ -1305,9 +1289,8 @@ impl ParticleSystemStore {
         let system = if is_presented_particle_id(id) {
             presented.systems.get_mut(&id)?
         } else {
-            let stored = systems.len();
             let system = systems.get_mut(&id)?;
-            touched.note(id, stored);
+            links.changing(id, Some(system));
             system
         };
         Some((system, rng))
@@ -1369,15 +1352,13 @@ impl ParticleSystemStore {
         }
     }
 
-    /// System `id`, shared or presentation. Only a shared one is noted in the
-    /// touch log: no listener index lists a presentation system.
+    /// The presentation store handles its own owner and target links.
     pub fn get_mut(&mut self, id: u64) -> Option<&mut ParticleSystem> {
         if is_presented_particle_id(id) {
             return self.presented.systems.get_mut(&id);
         }
-        let stored = self.systems.len();
         let sys = self.systems.get_mut(&id)?;
-        self.touched.note(id, stored);
+        self.links.changing(id, Some(sys));
         Some(sys)
     }
 
@@ -1485,7 +1466,7 @@ impl ParticleSystemStore {
         self.put(sys)
     }
 
-    /// Store `sys` under its id, a shared one noted in the touch log.
+    /// Replace the links together with the shared system.
     fn put(&mut self, sys: ParticleSystem) -> u64 {
         let id = sys.stable_id;
         debug_assert_ne!(id, 0, "particle system requires an assigned stable id");
@@ -1493,8 +1474,8 @@ impl ParticleSystemStore {
             self.presented.systems.insert(id, sys);
             return id;
         }
-        self.touched.note(id, self.systems.len());
-        self.systems.insert(id, sys);
+        let old = self.systems.insert(id, sys);
+        self.links.changing(id, old.as_ref());
         id
     }
 
@@ -1592,15 +1573,10 @@ impl ParticleSystemStore {
             return self.presented.systems.remove(&id);
         }
         let removed = self.systems.remove(&id);
-        if removed.is_some() {
-            self.touched.note(id, self.systems.len());
+        if let Some(old) = &removed {
+            self.links.removed(id, old);
         }
         removed
-    }
-
-    /// Take `reader`'s touch log, leaving it empty.
-    pub(crate) fn take_touched(&mut self, reader: ParticleTouchReader) -> Touched {
-        self.touched.take(reader as usize)
     }
 
     pub(crate) fn contains_key(&self, id: u64) -> bool {
@@ -1629,6 +1605,62 @@ mod tests {
 
     fn fake_system(stable_id: u64) -> ParticleSystem {
         ParticleSystem::test_fixture(stable_id, ParticleSystemTypeId(0), IVec3::ZERO)
+    }
+
+    #[test]
+    fn external_links_follow_system_edits_removal_and_restore_without_indexing_children() {
+        use crate::sim::combat::TargetKind;
+        let mut store = ParticleSystemStore::default();
+        for id in [63, 7, 42] {
+            let mut sys = fake_system(id);
+            sys.owner_entity = Some(2);
+            sys.target_ref = Some(TargetKind::Entity(2));
+            sys.particles = (0..256)
+                .map(|i| {
+                    let mut p = Particle::test_fixture(ParticleTypeId(0), IVec3::ZERO);
+                    p.stable_id = id * 1000 + i;
+                    p
+                })
+                .collect();
+            store.insert(sys);
+        }
+        let listeners = |store: &mut ParticleSystemStore, id| {
+            store.external_listeners(id).collect::<Vec<_>>()
+        };
+        assert_eq!(listeners(&mut store, 2), [7, 42, 63]);
+        assert!(listeners(&mut store, 7003).is_empty());
+        store.get_mut(42).unwrap().owner_entity = Some(3);
+        store.get_mut(42).unwrap().target_ref = Some(TargetKind::Entity(4));
+        let body = store.take_for_tick(63).unwrap();
+        assert_eq!(listeners(&mut store, 2), [7]);
+        store.reinsert_after_tick(body);
+        assert_eq!(listeners(&mut store, 2), [7, 63]);
+        assert_eq!(listeners(&mut store, 3), [42]);
+        assert_eq!(listeners(&mut store, 4), [42]);
+        assert!(store.pointer_expired(42, 4));
+        assert!(listeners(&mut store, 4).is_empty());
+        assert_eq!(listeners(&mut store, 3), [42]);
+        assert!(store.pointer_expired(7, 7003));
+        assert!(store.detached_particle(7003).is_some());
+        assert!(listeners(&mut store, 7003).is_empty());
+        assert_eq!(listeners(&mut store, 2), [7, 63]);
+        store.insert(fake_system(7));
+        assert_eq!(listeners(&mut store, 2), [63]);
+        for (_, system) in store.iter_mut() {
+            system.owner_entity = Some(5);
+        }
+        assert_eq!(listeners(&mut store, 5), [7, 42, 63]);
+        let mut copy = store.clone();
+        assert_eq!(listeners(&mut copy, 5), [7, 42, 63]);
+        let bytes = crate::util::save_codec::serialize(&store).unwrap();
+        let mut restored: ParticleSystemStore =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(listeners(&mut restored, 5), [7, 42, 63]);
+        assert_eq!(crate::util::save_codec::serialize(&restored).unwrap(), bytes);
+        let _ = restored.get_mut(63).unwrap();
+        restored.finalize_remove(63).unwrap();
+        assert_eq!(listeners(&mut restored, 5), [7, 42]);
+        assert_eq!(listeners(&mut store, 5), [7, 42, 63]);
     }
 
     #[test]
