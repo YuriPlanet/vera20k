@@ -1166,6 +1166,45 @@ fn an_attach_effect_disable_weapons_returns_rearm() {
     );
 }
 
+#[test]
+fn only_a_boarded_rider_inherits_open_topped_range_modifiers() {
+    use crate::sim::passenger::PassengerRole;
+    let (mut sim, rules) = arena_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=RIDER\n1=TRANSPORT\n\
+         [RIDER]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [TRANSPORT]\nStrength=1000\nSpeed=6\nArmor=none\nOpenTopped=yes\n\
+         OpenTopped.UseTransportRangeModifiers=yes\n",
+        3838,
+    );
+    let rider = spawn(&mut sim, &rules, "RIDER", "Russians", 20, 20);
+    let carrier = spawn(&mut sim, &rules, "TRANSPORT", "Russians", 21, 20);
+    // Aircraft unload can clear the seat before the boarding link.
+    let mut unloaded = PassengerRole::boarded_for_test(carrier, true);
+    unloaded.clear_carrier_relation();
+    for (role, expected) in [
+        (PassengerRole::inside_for_test(carrier, false), rider),
+        (PassengerRole::boarded_for_test(carrier, true), carrier),
+        (unloaded, carrier),
+        (PassengerRole::default(), rider),
+    ] {
+        sim.substrate
+            .entities
+            .get_mut(rider)
+            .unwrap()
+            .set_passenger_role_for_test(role);
+        assert_eq!(
+            range_modifier_source(
+                sim.substrate.entities.get(rider).unwrap(),
+                Some(&sim.substrate.entities),
+                &rules,
+                &sim.interner,
+            )
+            .stable_id(),
+            expected,
+        );
+    }
+}
+
 /// Phobos `OpenTopped.CheckTransportDisableWeapons`: a passenger in an
 /// open-topped transport cannot fire while the transport's `DisableWeapons`
 /// effect is active; the refusal is OutOfRange after T32/T33 pass and before
@@ -1659,6 +1698,15 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
     );
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let other = spawn(&mut sim, &rules, "OTHER", "Russians", 24, 20);
+    // A non-transport cargo admission keeps the carrier relation alone.
+    // It must not suppress the ordinary owner-change discard.
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
+            other, false,
+        ));
     let warhead = sim.interner.intern("HIT");
     sim.apply_warhead_attach_effects(
         target,
@@ -1680,45 +1728,43 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
             .instances()[0]
             .should_be_discarded
     };
-    phobos_attach_effects_on_owner_change(
-        &mut sim.substrate.entities,
-        &sim.session,
-        &mut sim.interner,
-        &sim.houses,
-        target,
-        old_owner,
-        new_owner,
-        &rules,
-    );
-    assert!(discarded(&sim), "human to computer discards by default");
+    let change = |sim: &mut Simulation| {
+        phobos_attach_effects_on_owner_change(
+            &mut sim.substrate.entities,
+            &sim.session,
+            &mut sim.interner,
+            &sim.houses,
+            target,
+            old_owner,
+            new_owner,
+            &rules,
+        );
+    };
+    change(&mut sim);
+    assert!(discarded(&sim), "ordinary cargo cannot block a discard");
 
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .phobos_attach_effects_mut()
-        .instances[0]
-        .should_be_discarded = false;
+    let set_role = |sim: &mut Simulation, role| {
+        sim.substrate
+            .entities
+            .get_mut(target)
+            .unwrap()
+            .set_passenger_role_for_test(role);
+    };
+    use crate::sim::passenger::PassengerRole;
+    set_role(&mut sim, PassengerRole::boarded_for_test(other, false));
+    change(&mut sim);
+    assert!(!discarded(&sim), "boarding cancels a pending discard");
+    set_role(&mut sim, PassengerRole::default());
+    change(&mut sim);
+    assert!(discarded(&sim), "unboarded human to computer discards");
     sim.substrate
         .entities
         .get_mut(target)
         .unwrap()
         .seldom
         .phobos_revert_on_exit_latch = crate::sim::auto_death::RevertOnExitLatch::held_for_test();
-    phobos_attach_effects_on_owner_change(
-        &mut sim.substrate.entities,
-        &sim.session,
-        &mut sim.interner,
-        &sim.houses,
-        target,
-        old_owner,
-        new_owner,
-        &rules,
-    );
-    assert!(
-        !discarded(&sim),
-        "IgnoreRevertOnExit keeps the effect through an exit revert"
-    );
+    change(&mut sim);
+    assert!(!discarded(&sim), "the exit exemption also clears the flag");
 }
 
 #[test]

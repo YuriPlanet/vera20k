@@ -1006,12 +1006,10 @@ fn safe_multiply(value: i32, multiplier: f64) -> i32 {
     }
 }
 
-/// `WeaponTypeExt::GetRangeWithModifiers` (`WeaponType/Body.cpp:398..443`):
-/// the entity whose AttachEffect range fold applies. A passenger inside an
-/// `OpenTopped` transport whose type enables
-/// `OpenTopped.UseTransportRangeModifiers` (defaulting to `[General]`) folds
-/// the transport's active effects instead of its own. `None` entities
-/// (mapless probes) keep the firer.
+/// Choose whose range effects apply to a shot. An open-topped transport
+/// can lend its modifiers while the boarding link survives, including
+/// after aircraft unload. Cargo and garrison membership alone never
+/// qualify. The type setting overrides the global default.
 pub(crate) fn range_modifier_source<'a>(
     entity: &'a crate::sim::game_entity::GameEntity,
     entities: Option<&'a crate::sim::entity_store::EntityStore>,
@@ -1024,7 +1022,7 @@ pub(crate) fn range_modifier_source<'a>(
     let Some(entities) = entities else {
         return entity;
     };
-    let Some(transport_id) = entity.passenger_role().inside_transport_id() else {
+    let Some(transport_id) = entity.passenger_role().transporter() else {
         return entity;
     };
     let Some(transport) = entities.get(transport_id) else {
