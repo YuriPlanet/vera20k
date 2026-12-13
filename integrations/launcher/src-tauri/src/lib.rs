@@ -87,7 +87,7 @@ fn dispatch_deep_link(app: &AppHandle, action: DeepLinkAction) {
     vera_cli::restore_main_window(app);
 }
 
-/// Apply the bundled 20K launcher icon to the macOS Dock and Cmd+Tab switcher
+/// Apply the bundled launcher icon to the macOS Dock and Cmd+Tab switcher
 /// at startup so unbundled `tauri dev` runs also display the launcher logo.
 #[cfg(target_os = "macos")]
 fn set_macos_dock_icon() {
