@@ -25,7 +25,12 @@ palabra sobre su rumbo.
 
 1. Instala Red Alert 2: Yuri's Revenge desde Steam o la app de EA.
 2. Descarga VERA20K para tu sistema desde la [página de versiones](https://github.com/YuriPlanet/vera20k/releases).
-3. Abre el archivo que descargaste. Encuentra tu juego e instala VERA20K en su propia carpeta.
+3. Abre el archivo descargado y sigue las instrucciones de instalación.
+
+**En un Mac**, copia la carpeta completa de Yuri’s Revenge desde tu instalación de Windows.
+Elige el archivo que termina en `macos-arm64.dmg` si tu Mac tiene un chip de Apple o
+`macos-x64.dmg` si tiene un procesador Intel. Arrastra VERA20K a Aplicaciones y ábrelo.
+Si te pide la carpeta del juego, elige la que contiene tanto `ra2md.mix` como `ra2.mix`.
 
 ¿Algo no funciona? Consulta la [página de ayuda](https://vera20k.org/es/help).
 
