@@ -107,7 +107,9 @@
 //! `WeaponGroupAsN`), custom landing directions (a BuildingType's
 //! `AircraftDockingDir`/`AircraftDockingDirN` and an AircraftType's
 //! `LandingDir`), a BuildingType's `DisableDamageSound`, custom barracks exit
-//! cells (a BuildingType's `BarracksExitCell`), and the power plant
+//! cells (a BuildingType's `BarracksExitCell`), building radio-link owner
+//! sync (`[General] BuildingRadioLink.SyncOwner` and a BuildingType's same
+//! key), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and

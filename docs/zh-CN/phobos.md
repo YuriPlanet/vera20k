@@ -111,6 +111,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [部署方向与动画](phobos-deploy-direction.md)（`DeployDir`、`DeployingAnims`、`DeployingAnim.*` 与 `IsSimpleDeployer.*` 控制载具部署）
 - [自定义着陆朝向](phobos-landing-direction.md)（每架飞机的 `LandingDir` 与每个停靠位的 `AircraftDockingDirN`，默认使用 `PoseDir` / `PoseDir.Field`）
 - [自定义兵营出兵格](phobos-barracks-exit-cell.md)（建筑的 `BarracksExitCell` 替换原版首选格偏移，并把 `ExitCoord` 应用到实际选中的停靠格）
+- [建筑变更所属时同步相链接单位](phobos-building-radio-link-sync-owner.md)（`BuildingRadioLink.SyncOwner` 的全局与按建筑开关，控制建筑换主时是否带走停靠或链接的单位）
 - [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）
 - [部分原版与 Ares 语句的全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter=` 与 `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` 作为每类型键的默认值）

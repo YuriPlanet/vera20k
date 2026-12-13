@@ -1772,6 +1772,13 @@ pub struct GeneralRules {
     /// heads for a nearer ore cell instead of the cell it recorded when full
     /// (`UnitClass_MissionHarvest_HarvesterScanAfterUnload`, `0x73E730`).
     pub phobos_harvester_scan_after_unload: bool,
+    /// Phobos `[General] BuildingRadioLink.SyncOwner=` (`Valueable<bool>`
+    /// default true): whether a building changing owner takes its
+    /// radio-linked units along. The BuildingType key overrides this. With
+    /// false, the hook at `0x4485DB` returns to `0x4486C8` after the first
+    /// linked unit answers NEED_TO_MOVE with ROGER, before that contact is
+    /// transferred or sent away.
+    pub phobos_building_radio_link_sync_owner: bool,
 
     // -- Chrono warp delay constants --
     /// Post-warp lock duration in game frames (ChronoDelay= in [General]).
@@ -2782,6 +2789,7 @@ impl Default for GeneralRules {
             harvester_dump_frames: 15,
             phobos_harvester_dump_amount: 0.0,
             phobos_harvester_scan_after_unload: false,
+            phobos_building_radio_link_sync_owner: true,
             chrono_delay: 60,
             chrono_reinf_delay: 180,
             chrono_distance_factor: 48,
@@ -4285,6 +4293,9 @@ impl GeneralRules {
                 general
                     .read_phobos_nullable_bool("HarvesterScanAfterUnload", Some(false))
                     .unwrap_or(false)
+            }),
+            phobos_building_radio_link_sync_owner: phobos_read(|| {
+                general.read_bool("BuildingRadioLink.SyncOwner", true)
             }),
             chrono_delay: general.read_int("ChronoDelay", 60),
             chrono_reinf_delay: general.read_int("ChronoReinfDelay", 180),

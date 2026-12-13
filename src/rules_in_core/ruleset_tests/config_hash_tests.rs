@@ -1620,6 +1620,35 @@ fn simulation_config_hash_covers_phobos_barracks_exit_cells() {
 }
 
 #[test]
+fn simulation_config_hash_covers_building_radio_link_sync_owner() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\n",
+        ))
+        .expect("building radio-link rules")
+    };
+    let base = make();
+    let mut global_off = make();
+    global_off.general.phobos_building_radio_link_sync_owner = false;
+    assert_eq!(base.source_ini_hash(), global_off.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        global_off.simulation_config_hash(),
+        "the global owner-sync switch enters the Phobos identity"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let off_hash = off.simulation_config_hash();
+    off.general.phobos_building_radio_link_sync_owner = false;
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the stock owner sync ignores the key"
+    );
+}
+
+#[test]
 fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
     let make = |art: &str| {
         let ini = IniFile::from_str(

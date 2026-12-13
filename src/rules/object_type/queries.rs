@@ -894,6 +894,20 @@ impl ObjectType {
             .or(rules.general.parasite_allow_water_exit)
     }
 
+    /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
+    /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
+    /// switched on reads the key; the stock answer is true.
+    pub fn building_radio_link_sync_owner(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        if !rules.phobos() {
+            return true;
+        }
+        self.phobos_building_radio_link_sync_owner
+            .unwrap_or(rules.general.phobos_building_radio_link_sync_owner)
+    }
+
     /// Phobos `TiltsWhenCrushes.Vehicles`: the type's value, else the stock
     /// `TiltsWhenCrushes=` byte. Only a game with Phobos switched on reads the
     /// Phobos key; without it the stock byte answers as before.

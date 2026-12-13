@@ -561,6 +561,99 @@ fn capturing_the_refinery_mid_unload_sends_the_miner_off() {
     assert_eq!(after.ore, 40, "nothing was dumped");
 }
 
+#[test]
+fn disabling_building_radio_link_sync_owner_keeps_the_miner_at_the_refinery() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    let before = sample(&s, s.miner);
+    assert!(before.unloading);
+    assert!(before.tethered);
+    s.rules.general.phobos_building_radio_link_sync_owner = false;
+    s.rules.set_phobos_for_test(true);
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.refinery).unwrap().owner(),
+        russians
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.miner).unwrap().owner(),
+        owner,
+        "the linked miner is not taken along"
+    );
+    let after = sample(&s, s.miner);
+    assert!(after.unloading, "the ROGER contact is not sent away");
+    assert!(after.tethered);
+    assert_eq!(after.contact, Some(s.refinery));
+    assert!(
+        !s.sim
+            .substrate
+            .entities
+            .get(s.refinery)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .is_empty(),
+        "the refinery keeps its dock contact"
+    );
+}
+
+#[test]
+fn building_radio_link_sync_owner_type_key_overrides_the_global_off() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    s.rules.general.phobos_building_radio_link_sync_owner = false;
+    s.rules.set_phobos_for_test(true);
+    let type_id = s
+        .sim
+        .interner
+        .resolve(s.sim.substrate.entities.get(s.refinery).unwrap().type_ref())
+        .to_string();
+    s.rules
+        .object_mut_for_test(&type_id)
+        .expect("refinery type")
+        .phobos_building_radio_link_sync_owner = Some(true);
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.refinery).unwrap().owner(),
+        russians
+    );
+    let after = sample(&s, s.miner);
+    assert_eq!(
+        s.sim.substrate.entities.get(s.miner).unwrap().owner(),
+        owner,
+        "the type override keeps the stock send-away path"
+    );
+    assert!(!after.unloading);
+    assert!(!after.tethered);
+    assert_eq!(after.contact, None);
+}
+
 /// A refinery destroyed under an unloading miner: the NowDead contact loop
 /// (`0x00442511`) sends it RUN_AWAY, so it leaves Unload for Harvest with its
 /// cargo instead of waiting on the rubble. The original Building wrapper

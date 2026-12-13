@@ -3211,6 +3211,24 @@ impl RuleSet {
                     object.phobos_barracks_exit_cell.hash(hasher);
                 }
             }
+            // Phobos `BuildingRadioLink.SyncOwner=` changes whether a building
+            // takes its radio-linked units along. Hash only a non-stock
+            // combination: a global true with no `false` type override keeps
+            // the stock take-along and therefore the older digest.
+            let radio_link_sync = self.general.phobos_building_radio_link_sync_owner;
+            let type_disables = self.object_list.iter().any(|object| {
+                object.phobos_building_radio_link_sync_owner == Some(false)
+            });
+            if !radio_link_sync || type_disables {
+                b"phobos-building-radio-link-sync-owner-v1".hash(hasher);
+                radio_link_sync.hash(hasher);
+                for object in &self.object_list {
+                    if let Some(value) = object.phobos_building_radio_link_sync_owner {
+                        object.id.to_ascii_uppercase().hash(hasher);
+                        value.hash(hasher);
+                    }
+                }
+            }
         }
     }
 
