@@ -18,13 +18,14 @@ const AIR_GUARD_STAND: i32 = 5;
 const AIR_GUARD_REACH: i32 = 20;
 
 /// The enemy aircraft it remembers last seeing within `AIR_GUARD_REACH`
-/// of its buildings: their worth, their profiles and those cells. A jet
+/// of `base_buildings`: their worth, their profiles and those cells. A jet
 /// that struck and flew off counts too (its sighting is `lost` once its
 /// own objects see the cell empty), until `MemoryFrames=` pass.
 fn remembered_fliers<'a>(
     view: &View,
     memory: &Memory,
     profiles: &'a Profiles,
+    base_buildings: &[(u64, (u16, u16))],
 ) -> (Force, Vec<&'a Profile>, Vec<(u16, u16)>) {
     let mut force = Force::default();
     let mut kinds: Vec<&Profile> = Vec::new();
@@ -33,9 +34,8 @@ fn remembered_fliers<'a>(
         if object.building || !view.enemies.contains(&object.owner) {
             continue;
         }
-        if !view.own.iter().any(|own| {
-            own.kind.building()
-                && distance_sq(own.cell, object.cell) <= AIR_GUARD_REACH * AIR_GUARD_REACH
+        if !base_buildings.iter().any(|&(_, cell)| {
+            distance_sq(cell, object.cell) <= AIR_GUARD_REACH * AIR_GUARD_REACH
         }) {
             continue;
         }
@@ -52,6 +52,22 @@ fn remembered_fliers<'a>(
         cells.push(object.cell);
     }
     (force, kinds, cells)
+}
+
+/// Whether `id` is already committed to a flank wing, a raid behind enemy
+/// lines, or a transport/air-drop trip.
+fn busy_with_task(state: &ArmyState, id: u64) -> bool {
+    out_with_attack(state, id)
+        || state.hunt.as_ref().is_some_and(|hunt| hunt.units.contains(&id))
+        || state.raiders.contains_key(&id)
+        || state
+            .trips
+            .iter()
+            .any(|trip| trip.passengers.contains(&id))
+        || state
+            .drops
+            .iter()
+            .any(|drop| drop.passengers.contains(&id))
 }
 
 /// With `AirGuardPercent=`, while it remembers enemy aircraft that came at
@@ -80,35 +96,47 @@ pub(super) fn post_air_guard(
     if tuning.air_guard_percent <= 0 || tuning.turtle {
         return Vec::new();
     }
-    let (fliers, kinds, cells) = remembered_fliers(view, memory, profiles);
+    let home = tuning.rally_distance + tuning.base_radius;
+    let base_buildings: Vec<(u64, (u16, u16))> = view
+        .own
+        .iter()
+        .filter(|object| {
+            object.kind.building()
+                && profiles.get(object.type_id).is_some_and(|p| !p.naval)
+                && distance_sq(object.cell, view.base_center) <= home * home
+        })
+        .map(|object| (object.id, object.cell))
+        .collect();
+    if base_buildings.is_empty() {
+        return Vec::new();
+    }
+    let (fliers, kinds, cells) = remembered_fliers(view, memory, profiles, &base_buildings);
     if fliers.is_empty() {
         return Vec::new();
     }
-    let Some(post) = view
-        .own
+    let Some(post) = base_buildings
         .iter()
-        .filter(|object| object.kind.building())
-        .min_by_key(|object| {
+        .min_by_key(|&&(id, bcell)| {
             let near = cells
                 .iter()
-                .map(|&cell| distance_sq(cell, object.cell))
+                .map(|&cell| distance_sq(cell, bcell))
                 .min()
                 .unwrap_or(i32::MAX);
-            (near, object.id)
+            (near, id)
         })
-        .map(|object| object.cell)
+        .map(|&(_, cell)| cell)
     else {
         return Vec::new();
     };
     let most = force_of(land, profiles).value * GUARD_MOST_PERCENT / 100;
-    let want = (fliers.value * i64::from(tuning.air_guard_percent) / 100).min(most);
+    let want = (fliers.value.saturating_mul(i64::from(tuning.air_guard_percent)) / 100).min(most);
     let mut candidates: Vec<&Own> = land
         .iter()
         .copied()
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
         .filter(|unit| Some(unit.id) != state.scout)
-        // An attack under way keeps its anti-aircraft.
-        .filter(|unit| !out_with_attack(state, unit.id))
+        // Attacks, flank wings, raiders and boarding passengers keep their AA.
+        .filter(|unit| !busy_with_task(state, unit.id))
         .filter(|unit| {
             fighting_profile(profiles, unit)
                 .is_some_and(|p| kinds.iter().any(|kind| p.rate_vs(kind) > 0))

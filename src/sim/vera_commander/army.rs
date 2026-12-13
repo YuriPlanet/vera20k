@@ -3983,8 +3983,12 @@ fn keep_guard(
         .copied()
         .filter(|unit| unit.kind != Kind::Air)
         .collect();
-    let least = if tuning.home_guard_percent > 0 {
-        force_of(&ground, profiles).value * i64::from(tuning.home_guard_percent) / 100
+    let capped = tuning.home_guard_percent > 0;
+    let least = if capped {
+        force_of(&ground, profiles)
+            .value
+            .saturating_mul(i64::from(tuning.home_guard_percent))
+            / 100
     } else {
         0
     };
@@ -3992,7 +3996,7 @@ fn keep_guard(
         || state.raid <= 0
         || view.frame.saturating_sub(state.raid_frame) > GUARD_FRAMES
     {
-        return guard_worth(view, profiles, &ground, least.min(most), most, least > 0);
+        return guard_worth(view, profiles, &ground, least.min(most), most, capped);
     }
     let effective_raid = if tuning.group_forces {
         let defense_radius = tuning.base_radius * 3;
@@ -4012,7 +4016,7 @@ fn keep_guard(
     let want = (effective_raid * i64::from(tuning.guard_percent) / 100)
         .max(least)
         .min(most);
-    guard_worth(view, profiles, &ground, want, most, least > 0)
+    guard_worth(view, profiles, &ground, want, most, capped)
 }
 
 /// The units of `ground` nearest the base worth `want`. With `capped`
