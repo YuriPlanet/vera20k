@@ -645,6 +645,10 @@ fn toggle(
             let rules = &mut options.host_rules;
             rules.fix_original_bugs = !rules.fix_original_bugs;
         }
+        VERA_PATHFINDING => {
+            let rules = &mut options.host_rules;
+            rules.retail_pathfinding = !rules.retail_pathfinding;
+        }
         _ => anyhow::bail!("unknown setup checkbox"),
     }
     session.set_network_options(options)?;

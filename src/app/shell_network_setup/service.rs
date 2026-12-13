@@ -1620,6 +1620,7 @@ fn settings_materially_changed(old: &SkirmishLaunchSession, new: &SkirmishLaunch
         || a.no_harvester_auto_attack != b.no_harvester_auto_attack
         || a.upgrade_crate_limit != b.upgrade_crate_limit
         || a.extra_upgrade_crates != b.extra_upgrade_crates
+        || a.host_rules != b.host_rules
         || old.humans.len() != new.humans.len()
         || old
             .humans
@@ -1928,4 +1929,22 @@ pub fn accept_network_random_map_preview(
 ) -> anyhow::Result<()> {
     session.accept_network_random_map_preview(seed_digest, source)?;
     install_received_preview_image(protocol, image)
+}
+
+#[cfg(all(test, tests_app_online))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_the_pathfinder_retires_guest_acceptance_in_either_direction() {
+        let rooms = crate::test_fixture::json("tests/fixtures/lobby/options.json");
+        let before: SkirmishLaunchSession =
+            serde_json::from_value(rooms["rooms"]["generated_map_for_thirty"]["launch"].clone())
+                .unwrap();
+        let mut after = before.clone();
+        after.options.host_rules.retail_pathfinding = true;
+        assert!(!settings_materially_changed(&before, &before));
+        assert!(settings_materially_changed(&before, &after));
+        assert!(settings_materially_changed(&after, &before));
+    }
 }

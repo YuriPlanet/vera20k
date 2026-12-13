@@ -10,7 +10,7 @@ lang: zh-CN
 
 仅接受 HTTPS JSON。认证使用 `Authorization: Bearer <token>`；令牌、中继票据和数据包密钥绝不能写入日志。名称由 ASCII 字母、数字、`_` 或 `-` 组成，长度 1–24 字节，在活动会话中唯一，且不区分大小写。请求体最大 64 KiB、最多嵌套 64 层，并须在 5 秒内到达；单个玩家最多同时有 4 个、单个网络最多 8 个请求体正在传输，超出的 POST 返回 429 `rate_limited`。没有请求体的请求从不等待正在传输的请求体。每个 JSON 字符串和属性名都必须是合法 Unicode；在创建事件或持久状态之前发现的孤立代理项会被拒绝，而不是替换掉。
 
-`POST /v1/sessions` 精确接受 `{nickname,protocol:4,password?,remember?,sign_in_token?}`，返回 `{player_id,nickname,token,expires_at,features?}`；若运营方设置了欢迎语，还会返回 `motd`：这是游戏在大厅聊天中逐行打印的文本，每个 `\n` 一行。没有它，游戏不打印任何欢迎语。`features` 列出协议 4 之外的大厅能力；游戏只提供其中列出的项：`visit_lobby`（[访问大厅](#visiting-the-lobby)）和 `campaign_rooms`（下文的 HostOptions `campaign`），而 VERA 的大厅不提供这些。游戏通过[登录请求头](#sign-in-headers)说明自己是什么、能做什么。
+`POST /v1/sessions` 精确接受 `{nickname,protocol:4,password?,remember?,sign_in_token?}`，返回 `{player_id,nickname,token,expires_at,features?}`；若运营方设置了欢迎语，还会返回 `motd`：这是游戏在大厅聊天中逐行打印的文本，每个 `\n` 一行。没有它，游戏不打印任何欢迎语。`features` 列出协议 4 之外的大厅能力；游戏只提供其中列出的项：`visit_lobby`（[访问大厅](#visiting-the-lobby)）和 `campaign_rooms`（下文的 HostOptions `campaign`）。游戏通过[登录请求头](#sign-in-headers)说明自己是什么、能做什么。
 
 每个条目都会获得新的随机玩家 UUID 和 Bearer 令牌。`expires_at` 是大厅时钟的 Unix 秒级时间戳，过期只由它决定；0.3.6 之前的游戏需要该字段，并会拒绝其本地时钟判定为过期的会话。仍活动的名称会返回 409 `name_unavailable`；输入同名永远不会顶替该会话。账号名称只能用密码或记住的登录信息登录；没有账号的名称则以访客身份进入（[账户](#accounts)）。访客的区域设置、好友和中继准入计数属于该玩家身份，并在注销或过期时随会话一起删除。空闲的大厅访问在 120 秒内没有请求或流确认后过期；已准入的玩家在网络中断期间，只要其所在对局还有另一名未完成的玩家在线，就能保留会话；否则可静默 10 分钟，直到明确完成/离开或对局/会话生命周期结束。之后进入的玩家会获得新身份和空的偏好设置。旧的 `POST /v1/accounts` 返回 426 `upgrade_required`。
 
@@ -79,7 +79,7 @@ HostOptions 是 `{launch,map_metadata,vacancies,observer_row,cooperative_difficu
 
 `map_metadata` 是 `{display_name,player_capacity,official,byte_length,digest,source_sha256,effective_digest}`。旧版 INI 的 `digest` 仍不同于对物理地图字节取小写 SHA-256；在线 `map_digest` 协议比较的是 `source_sha256`。`effective_digest` 和 `effective_map_digest` 比较完成适用包含扩展后解析出的对局地图，因此相同的根字节无法掩盖不同的本地依赖。游戏在持有已验证地图副本之前，其协议携带地图状态 0、空的 `map_digest` 和 64 个零作为 `effective_map_digest`（0.3.5 及更早版本发送的是未验证副本的摘要）；大厅只检查其形状，因为 `start` 只比较状态为 1 的成员的地图摘要。`vacancies` 是 `open`、`closed`、`observer` 或 `waiting` 的数组。网络地图的显示名称保留旧版 Windows 标点，并须符合大厅的 256 个 UTF-8 字节且不含控制字符。接收方从已认证玩家解析自己的 `launch.local_player_index`，绝不使用房主的。`slot` 使用 `SkirmishLocalSlot` serde。
 
-选项只由房主创作；服务会递增 `revision`，并在实质变更时清除访客的就绪状态。开局至少需要两名参与游戏的参与者，按实际 `launch.opponents` 的 AI 行计算。房主可以选择 AI 对手并单独开局；只有 `ai_player_count` 而没有 AI 行是不够的。AI 玩家可以在观战者观看时进行游戏；有两个或更多 AI 时，房间中的每个人都可以观看。地图的 `player_capacity` 必须覆盖每个参与游戏的人类和 AI 行；若设置了 Teams（`launch.options.teams`），队伍中的玩家共享基地，则每个有玩家或 AI 的队伍需要一个起点，每个不属于任何队伍的参与游戏者也需要一个起点。房主的游戏会在发布前检查此限制；超出时，它会告诉房主地图太小，并且不发布任何内容。早于此限制的大厅会以 `invalid_options` 拒绝超出地图容量的选项，并以 409 `not_ready` 拒绝同时有观战者和 AI 的开局；早于纯 AI 对局的大厅会以 409 `not_ready` 拒绝所有人都在观看的开局。`start.users` 恰好包含规范的人类名称（包括观战者），绝不包含 AI 行。
+选项只由房主创作；服务会递增 `revision`，并在实质变更时清除访客的就绪状态。开局至少需要两名参与游戏的参与者，按实际 `launch.opponents` 的 AI 行计算。房主可以选择 AI 对手并单独开局；只有 `ai_player_count` 而没有 AI 行是不够的。AI 玩家可以在观战者观看时进行游戏；有两个或更多 AI 时，房间中的每个人都可以观看。地图的 `player_capacity` 必须容纳每支玩家部队及每个 AI。选择同一编号出生点的玩家只算一次，随机出生点分别计算。合作模式仍保留两个任务位置。启用 Teams（`launch.options.teams`）时，每个有人或 AI 的队伍以及每支没有队伍的部队各需一个出生点。房主的游戏会在发布前检查此限制；超出时，它会告诉房主地图太小，并且不发布任何内容。早于此限制的大厅会以 `invalid_options` 拒绝超出地图容量的选项，并以 409 `not_ready` 拒绝同时有观战者和 AI 的开局；早于纯 AI 对局的大厅会以 409 `not_ready` 拒绝所有人都在观看的开局。`start.users` 恰好包含规范的人类名称（包括观战者），绝不包含 AI 行。
 
 事件类型和负载：
 

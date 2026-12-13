@@ -333,7 +333,7 @@ pub(super) fn options(
         .network_setup()
         .ok_or_else(|| anyhow!("no online setup"))?
         .clone();
-    let campaign = campaign_room::publication(game_config, &match_state.session)?;
+    let campaign = campaign_room::publication(game_config, process_assets, &match_state.session)?;
     let map_metadata = if let Some(room) = &campaign {
         let (file, metadata) =
             campaign_room::online_map_metadata(game_config, process_assets, room)?;
@@ -508,16 +508,37 @@ pub(super) fn request_setup(
 ) -> Result<()> {
     match request {
         // Cooperative's C0 also travels in the host's options.
-        NetworkSetupRequest::PublishOptions
+        NetworkSetupRequest::Advertise
+        | NetworkSetupRequest::PublishOptions
         | NetworkSetupRequest::PublishRoster
         | NetworkSetupRequest::PublishCooperativeCampaign(_) => {
-            service.publish_room_options(options(
-                &state.frontend,
-                state.config.game_config(),
-                &state.match_state,
-                &state.process_assets,
-                &state.random,
-            )?);
+            let advertise_only = matches!(request, NetworkSetupRequest::Advertise);
+            let publication = if advertise_only {
+                None
+            } else {
+                Some(options(
+                    &state.frontend,
+                    state.config.game_config(),
+                    &state.match_state,
+                    &state.process_assets,
+                    &state.random,
+                )?)
+            };
+            let session = &state.match_state.session;
+            if (advertise_only || lobby::people_limit_changed(state.frontend.wol.as_ref(), session))
+                && let Some(channel) = lobby::republish_channel(
+                    state.frontend.wol.as_mut(),
+                    &state.frontend.multiplayer_shell_runtime,
+                    &state.maps,
+                    session,
+                    &state.process_assets,
+                )
+            {
+                service.command("advertise", json!({"channel":wire::Channel::from(channel)}));
+            }
+            if let Some(publication) = publication {
+                service.publish_room_options(publication);
+            }
         }
         NetworkSetupRequest::PlayerChoices {
             row,
@@ -689,17 +710,6 @@ pub(super) fn request_setup(
             service.command("kick", json!({"name":name,"keep_out":true}))
         }
         NetworkSetupRequest::Kick { name, .. } => service.command("kick", json!({"name":name})),
-        NetworkSetupRequest::Advertise => {
-            if let Some(channel) = lobby::republish_channel(
-                state.frontend.wol.as_mut(),
-                &state.frontend.multiplayer_shell_runtime,
-                &state.maps,
-                &state.match_state.session,
-                &state.process_assets,
-            ) {
-                service.command("advertise", json!({"channel":wire::Channel::from(channel)}));
-            }
-        }
         // VERA's room: the host's Balance is `/balance` as typed.
         NetworkSetupRequest::Balance => {
             service.command("chat", json!({"text":"/balance","to":[],"action":false}))

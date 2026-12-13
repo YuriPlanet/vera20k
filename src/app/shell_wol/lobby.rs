@@ -729,6 +729,19 @@ pub fn current_channel(wol: Option<&WolVisit>) -> Option<WolChannel> {
     lobby(wol)?.current.clone()
 }
 
+/// A start pick can change the number of people the room admits without
+/// changing its roster. The lobby enforces the last advertised limit.
+pub fn people_limit_changed(wol: Option<&WolVisit>, session: &MatchSession) -> bool {
+    session.host()
+        && lobby(wol)
+            .and_then(|lobby| lobby.current.as_ref())
+            .is_some_and(|channel| {
+                session
+                    .network_people_capacity()
+                    .is_some_and(|limit| limit != channel.max_users)
+            })
+}
+
 /// A leave is out (`WOL:LeavingChannel`): VERA keeps its channel current
 /// until the leave lands, where native's wait (`0x00792BE0`) runs nothing
 /// else first.

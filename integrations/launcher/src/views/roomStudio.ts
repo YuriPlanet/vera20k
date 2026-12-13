@@ -24,6 +24,7 @@ import {
   aiDifficultyToOs,
   wireNameToAiDifficulty,
   countStartsNeeded,
+  roomStartOwners,
   type SeatActionId,
   type SeatCounts,
   type TeamSeatView,
@@ -349,24 +350,10 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   const roomTeamDisabled = !isHost || roomMode.class === 'FreeForAll' || roomMode.class === 'Cooperative';
   const roomMaxCap = roomMode.setup_player_limit ?? 30;
   const roomTeamOptions = [2, 3, 4, 5, 6, 8, 10, 12, 15, ...(roomMode.must_ally ? [] : [0])];
-  const startsNeeded = (() => {
-    if (r.teamsCount >= 2 && roomMode.shared_start_positions) {
-      return countStartsNeeded(roomSeatViews.map((s) => s.team));
-    }
-    const seenSharedStarts = new Set<number>();
-    let total = 0;
-    for (const s of r.seats) {
-      if (!s.isAi && s.start > 0 && roomMode.shared_start_positions) {
-        if (!seenSharedStarts.has(s.start)) {
-          seenSharedStarts.add(s.start);
-          total += 1;
-        }
-      } else {
-        total += 1;
-      }
-    }
-    return total;
-  })();
+  const owners = roomStartOwners(r.seats, roomMode);
+  const startsNeeded = r.teamsCount >= 2 && roomMode.shared_start_positions && roomMode.allies_allowed
+    ? countStartsNeeded(owners.map((s) => s.team))
+    : owners.length;
   const roomSharesBases =
     r.teamsCount >= 2 && roomMode.shared_start_positions && r.seats.length > roomMapCap && startsNeeded <= roomMapCap;
   const roomOverStartCap = r.seats.length > roomMapCap && startsNeeded > roomMapCap;

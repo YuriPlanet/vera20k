@@ -399,6 +399,7 @@ pub fn view(
         session.campaign_room(),
         host,
         &stock_mode_label,
+        |key, fallback| strings.label(key, fallback),
     );
     let mut row_icons = std::array::from_fn(|_| None);
     let mut headers = std::array::from_fn(|_| None);
@@ -1059,6 +1060,7 @@ pub fn view(
             options.harvester_truce,
             options.no_harvester_auto_attack,
         ],
+        vera_pathfinding: !options.host_rules.retail_pathfinding,
         room_checks: [
             options.bridges_destroyable,
             options.ally_change_allowed,

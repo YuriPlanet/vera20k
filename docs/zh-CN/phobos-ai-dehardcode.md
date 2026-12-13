@@ -34,7 +34,10 @@ GatherWhenMCVDeploy=true  ; 布尔值
 - `sim/house_state.rs` — 逐阵营持久化的出售延迟计时器。
 - `sim/world/world_spawn.rs` — 跳过部署时的地面部队集结调用。
 
-## 残留
+## 适用范围
 
-- Ares/Phobos 的键只作用于无工厂块；紧急第四态的出售与 `Manage_Build_Queue` 的搜猎仍无条件执行，与 Phobos 一致。
-- 某个 Wasm 扩展模块为阵营认领 `Forces` 时，这次集结会被跳过，与该键的取值无关（[认领接管的内容](wasm-modules/status.md)）；Phobos 没有这种认领，没有模块认领时这条路径与它的钩子一致。
+Ares/Phobos 的键只作用于无工厂块；紧急第四态的出售与 `Manage_Build_Queue` 的搜猎仍无条件执行，与 Phobos 一致。
+
+## 与 Phobos 的差异
+
+某个 Wasm 扩展模块为阵营认领 `Forces` 时，这次集结会被跳过，与该键的取值无关（[认领接管的内容](wasm-modules/status.md)）；Phobos 没有这种认领，没有模块认领时这条路径与它的钩子一致。

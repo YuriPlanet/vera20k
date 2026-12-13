@@ -299,6 +299,18 @@ impl ObjectType {
         self.ai_paradrop_mission
     }
 
+    /// Phobos `AircraftTypeExt::ParadropDelay`: `None` inherits
+    /// `[General] ParadropDelay=`.
+    pub fn paradrop_delay(&self) -> Option<i32> {
+        self.paradrop_delay
+    }
+
+    /// Phobos `AircraftTypeExt::ParadropEndDelay`: `None` inherits
+    /// `[General] ParadropEndDelay=`.
+    pub fn paradrop_end_delay(&self) -> Option<i32> {
+        self.paradrop_end_delay
+    }
+
     #[inline]
     pub fn emp_rules(&self) -> Option<&crate::rules::ares_emp::EmpTypeRules> {
         self.emp.as_ref()
@@ -1216,6 +1228,11 @@ impl ObjectType {
     /// absent.
     pub(crate) const fn firing_force_scatter(&self) -> Option<bool> {
         self.firing_force_scatter
+    }
+
+    /// Phobos `AircraftTypeExt::IsALoaner`, unset when the key is absent.
+    pub const fn phobos_is_a_loaner(&self) -> Option<bool> {
+        self.phobos_is_a_loaner
     }
 
     /// Phobos `TechnoTypeExt::LaserTargetColor`, unset when the key is absent.
@@ -2213,6 +2230,25 @@ impl ObjectType {
     /// VERA clamps it to [`DOCK_CONTACT_LIMIT`].
     pub fn dock_contact_capacity(&self) -> u32 {
         self.number_of_docks.clamp(1, DOCK_CONTACT_LIMIT) as u32
+    }
+
+    /// Phobos `BuildingTypeExt::AircraftDockingDirs`: the landing heading for
+    /// an aircraft in dock contact slot `slot`. A slot without its own
+    /// `AircraftDockingDirN` falls back to `AircraftDockingDir`/slot 0, as the
+    /// documentation defines those keys; an unknown or absent contact also
+    /// reads slot 0. `None` means the building has no override and the
+    /// aircraft's own `LandingDir` applies.
+    pub fn phobos_aircraft_docking_dir(&self, slot: Option<usize>) -> Option<u8> {
+        let slot_zero = self.phobos_aircraft_docking_dirs.first().copied().flatten();
+        match slot {
+            Some(index) => self
+                .phobos_aircraft_docking_dirs
+                .get(index)
+                .copied()
+                .flatten()
+                .or(slot_zero),
+            None => slot_zero,
+        }
     }
 
     /// BuildingType virtual used by the Building receive-damage prelude and

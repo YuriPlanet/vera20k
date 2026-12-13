@@ -25,7 +25,8 @@
 //! wobble switch
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
 //! aircraft attack scatter switch (`[General] AircraftFiringForceScatter` and
-//! an AircraftType's `FiringForceScatter`), the
+//! an AircraftType's `FiringForceScatter`), an AircraftType's
+//! `CurleyShuffle` or `IsALoaner`, the
 //! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
 //! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
 //! airstrike flare colours
@@ -54,8 +55,9 @@
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
-//! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
-//! switch (`[General] DisableOveroptimizationInTargeting`), the repair step
+//! `StartFacing`/`StartFacing.Random`), the aircraft pose direction split
+//! (`[AudioVisual] PoseDir.Production`/`PoseDir.Field`), the target-selection
+//! over-optimisation switch (`[General] DisableOveroptimizationInTargeting`), the repair step
 //! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
 //! moving check (`[General] ReadyToNextMission.MovingCheck`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
@@ -75,7 +77,9 @@
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
-//! overrides), the ApproachTarget pursuit and in-range stop (`[General]
+//! overrides), the paradrop drop delays (`[General] ParadropDelay`/
+//! `ParadropEndDelay` and an AircraftType's same nullable overrides), the
+//! ApproachTarget pursuit and in-range stop (`[General]
 //! ApproachTarget.StopWhenInRange` and a TechnoType's
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
 //! keep-target-on-move latch (a VehicleType's `KeepTargetOnMove`,
@@ -94,7 +98,9 @@
 //! `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`,
 //! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), the per-mode IFV type
 //! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
-//! `WeaponGroupAsN`), and the power plant
+//! `WeaponGroupAsN`), custom landing directions (a BuildingType's
+//! `AircraftDockingDir`/`AircraftDockingDirN` and an AircraftType's
+//! `LandingDir`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and

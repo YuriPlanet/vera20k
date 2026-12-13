@@ -1223,6 +1223,7 @@ mod tests {
             "ExperimentalMaster=yes\nPerFactoryQueues=yes\n",
             "BuildingProductionQueue=yes\n",
             "OriginalAI=yes\n",
+            "RetailPathfinding=yes\n",
             "SuperweaponLimits=Test=2\n",
         ] {
             let rows = read(settings);

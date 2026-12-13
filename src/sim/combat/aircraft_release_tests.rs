@@ -18,15 +18,20 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         .as_bool()
         .map(|value| format!("FiringForceScatter={}\n", if value { "yes" } else { "no" }))
         .unwrap_or_default();
+    let curley_shuffle = input["curley_shuffle"]
+        .as_bool()
+        .map(|value| format!("CurleyShuffle={}\n", if value { "yes" } else { "no" }))
+        .unwrap_or_default();
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=150\nSpeed=8\nAmmo=2\nROT=5\n\
-         Primary=Gun\n{}Fighter={}\n{}Locomotor={{4A582746-9839-11d1-B709-00A024DDAFD1}}\n{}\
+         Primary=Gun\n{}Fighter={}\n{}{}Locomotor={{4A582746-9839-11d1-B709-00A024DDAFD1}}\n{}\
          [Gun]\nDamage=10\nROF=20\nRange=20\nBurst={}\nOmniFire={}\nProjectile=Shell\nWarhead=WH\n{}{}\
          [EliteGun]\nDamage=10\nROF=37\nRange=20\nBurst={}\nProjectile=Shell\nWarhead=WH\n\
          [Shell]\nROT={}\nInviso={}\nAG=yes\nAA=yes\n\
          [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}{}",
         if elite { "ElitePrimary=EliteGun\n" } else { "" },
         input["fighter"].as_bool().unwrap_or(false),
+        curley_shuffle,
         firing_force_scatter,
         if input["missile_spawn"].as_bool().unwrap_or(false) {
             "MissileSpawn=yes\n"
@@ -581,4 +586,68 @@ fn fix_original_bugs_charges_a_fighters_follow_up_shot() {
             "fix={fix}"
         );
     }
+}
+
+/// State 5 (`0x004186B6`) fires and branches on
+/// `AircraftTypeExt::CurleyShuffle.Get(RulesClass::Instance->CurleyShuffle)`.
+/// The type's nullable key wins, an absent key inherits the global, and
+/// `Phobos=no` keeps the global answer.
+#[test]
+fn per_aircraft_curley_shuffle_decides_the_state_five_branch() {
+    for (type_value, global, shuffle) in [
+        (None, true, true),
+        (None, false, false),
+        (Some(false), true, false),
+        (Some(true), false, true),
+    ] {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "fighter": true,
+            "ammo": 1,
+            "curley_shuffle": type_value,
+            "extra_ini": format!(
+                "[General]\nCurleyShuffle={}\n",
+                if global { "yes" } else { "no" }
+            ),
+        }));
+        assert_eq!(
+            rules.curley_shuffle_for(rules.object("ORCA").unwrap()),
+            shuffle,
+            "type={type_value:?}, global={global}"
+        );
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .mission
+            .set_handler_state(5);
+        assert_eq!(dispatch(&mut sim, &rules).len(), 1);
+        assert_eq!(
+            crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap()),
+            Some(if shuffle { 1 } else { 4 }),
+            "type={type_value:?}, global={global}"
+        );
+    }
+
+    let (mut sim, rules) = fixture(&serde_json::json!({
+        "fighter": true,
+        "ammo": 1,
+        "curley_shuffle": false,
+        "extra_ini": "[General]\nPhobos=no\nCurleyShuffle=yes\n",
+    }));
+    assert!(!rules.phobos());
+    assert!(
+        rules.curley_shuffle_for(rules.object("ORCA").unwrap()),
+        "Phobos=no makes the type key inert"
+    );
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .mission
+        .set_handler_state(5);
+    assert_eq!(dispatch(&mut sim, &rules).len(), 1);
+    assert_eq!(
+        crate::sim::aircraft::attack_state(sim.substrate.entities.get(1).unwrap()),
+        Some(1)
+    );
 }

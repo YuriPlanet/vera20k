@@ -1190,7 +1190,7 @@ fn option_ids(view: &SetupView, layout: &MultiplayerSetupLayout) -> Vec<u16> {
     // (`multiplayer_setup::sync`).
     if layout.game_options.is_some() {
         ids.extend(SESSION_CHECKBOXES);
-        ids.extend([TECH_LEVEL_CAPTION, TECH_LEVEL]);
+        ids.extend([TECH_LEVEL_CAPTION, TECH_LEVEL, VERA_PATHFINDING]);
         ids.extend(ROOM_CHECKBOXES);
         ids.extend([
             SUPERWEAPON_LIMIT_CAPTION,

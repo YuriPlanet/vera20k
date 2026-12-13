@@ -339,6 +339,32 @@ mod tests {
     use crate::skirmish_launch::{AiDifficulty, LaunchCountry, battle_session};
 
     #[test]
+    fn replay_restores_the_pathfinder_selected_for_the_match() {
+        let session = battle_session("test.map", &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        let mut admitted = Simulation::with_seed(5).session().clone();
+        let class = Some(session.mode.class);
+        let mode = ScenarioGameMode::Skirmish;
+        admitted.install_admission(mode, class, mode.stock_rule_policy(class));
+        for retail in [true, false] {
+            let mut options = ReplayStartOptions::default();
+            options.personal_rules = PersonalRules::for_room(retail);
+            let blueprint = MatchStartBlueprint::capture(
+                ReplayLaunchInput::Slots(&session),
+                &admitted,
+                options,
+            )
+            .unwrap();
+            let wire = serde_json::to_vec(&blueprint).unwrap();
+            let recorded: MatchStartBlueprint = serde_json::from_slice(&wire).unwrap();
+            let launch = recorded.launch_descriptor("test.map", &[]).unwrap();
+            assert_eq!(
+                launch.personal_rules().unwrap(),
+                &PersonalRules::for_room(retail)
+            );
+        }
+    }
+
+    #[test]
     fn westwood_brutal_replays_distinguish_all_three_historical_hard_controllers() {
         let session = battle_session(
             "test.map",

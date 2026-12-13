@@ -6,6 +6,8 @@ support:
   - extension: Phobos
     state: implemented
     optional: true
+differences:
+  - VERA20K reads `ArtImageSwap` from every reached rules layer, so a later layer can change the visual where Phobos keeps its earlier answer.
 ---
 
 # Optional Phobos art image swap
@@ -114,18 +116,23 @@ must be removed or rewritten before it starts naming a file.
   visual-only rename; `render/unit_atlas_tests.rs` covers the vehicle VXL name;
   `rules/extension_switch_tests.rs` covers the Phobos switch and the off case.
 
-## Residuals
+## Difference from Phobos
 
-- Phobos reads `ArtImageSwap` once from `RULESMD.INI`. VERA20K reads every
-  reached rules layer, then the mode and map layers, so a key that only a later
-  layer sets can change the visual where Phobos would keep the earlier answer.
-  This follows VERA20K's layered rules model.
-- VERA20K keeps the rules `Image=` and the visual swap in separate fields
-  instead of temporarily overwriting `ImageFile` around `LoadVoxel`. The
-  resulting picture, flags and save identity match; code that reads the
-  retained rules image still sees the type's own image.
-- A non-voxel Aircraft keeps its rules image, matching
-  `ReplaceImageAircraft`. This is intentional even though an Infantry or Unit
-  may use an SHP swap.
-- Values longer than 24 characters are truncated, as the native `char[25]`
-  read is.
+Phobos reads `ArtImageSwap` once from `RULESMD.INI`. VERA20K reads every
+reached rules layer, then the mode and map layers, so a key that only a later
+layer sets can change the visual where Phobos would keep the earlier answer.
+This is a deliberate consequence of VERA20K's layered rules model.
+
+## Implementation and scope
+
+VERA20K keeps the rules `Image=` and the visual swap in separate fields
+instead of temporarily overwriting `ImageFile` around `LoadVoxel`. The
+resulting picture, flags and save identity match; code that reads the retained
+rules image still sees the type's own image.
+
+A non-voxel Aircraft keeps its rules image, matching
+`ReplaceImageAircraft`. This is intentional even though an Infantry or Unit
+may use an SHP swap.
+
+Values longer than 24 characters are truncated, as the native `char[25]`
+read is.

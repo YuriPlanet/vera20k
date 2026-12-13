@@ -822,3 +822,134 @@ fn a_huge_passenger_count_boards_only_the_bound() {
     let plane = plane_at(&mut sim, &rules, TARGET, limit + 1);
     assert_eq!(cargo(&sim, plane).len(), limit as usize);
 }
+
+/// Rules with the Phobos delay keys: `global` goes into `[General]`, `plane`
+/// into `[PDPLANE]`; the paradrop lists stay retail's.
+fn delay_rules(global: &str, plane: &str) -> RuleSet {
+    let text = format!(
+        "[General]\n{}FlightLevel=1500\nParadropRadius=1024\n{global}\
+         [InfantryTypes]\n0=E1\n[VehicleTypes]\n[AircraftTypes]\n0=PDPLANE\n\
+         [BuildingTypes]\n[SuperWeaponTypes]\n\
+         [E1]\nStrength=125\n\
+         [PDPLANE]\nStrength=400\nSpeed=15\nROT=2\nAmmo=100\nLandable=no\nSelectable=no\n\
+         Spawned=yes\nSight=0\nLocomotor={FLY}\n{plane}",
+        list_keys(&retail_lists()),
+    );
+    let processed = crate::rules::native_processing::RulesLayerStack::new(IniFile::from_str(&text))
+        .process()
+        .expect("delay rules process");
+    RuleSet::from_processed_rules(&processed).expect("delay rules projection")
+}
+
+/// The plane over `at` with `passengers`, aimed at `at` and standing on the
+/// Overfly visit its timer has already reached. `at` must sit inside the
+/// fixture's isometric playfield; `(25, 25)` is its centre, local `(14, 14)`.
+fn overfly_plane(sim: &mut Simulation, rules: &RuleSet, at: (u16, u16), passengers: u32) -> u64 {
+    let plane = plane_at(sim, rules, at, passengers);
+    sim.assign_target_represented(
+        plane,
+        Some(TargetKind::Cell(at.0, at.1)),
+        rules,
+        &mut Default::default(),
+    )
+    .unwrap();
+    plane
+}
+
+/// The Overfly visit's return, as the mission timer it restarts holds it.
+fn dispatch_overfly(sim: &mut Simulation, plane: u64, rules: &RuleSet) -> i32 {
+    sim.substrate_mut_for_test()
+        .mission_assign_exact(
+            plane,
+            MissionId::from_known(MissionType::ParadropOverfly),
+            0,
+        )
+        .unwrap();
+    crate::sim::test_hooks::dispatch_mission_for_test(
+        sim,
+        plane,
+        rules,
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
+    sim.substrate
+        .entities
+        .get(plane)
+        .unwrap()
+        .mission
+        .dispatch_timer()
+        .delay()
+}
+
+/// A drop visit answers the type's `ParadropDelay=` while a passenger
+/// remains, then the global `ParadropEndDelay=` after the one that empties
+/// the cargo, and `INT32_MAX` when that end delay is negative.
+#[test]
+fn a_drop_visit_answers_the_configured_delays() {
+    let (rules, mut sim, _) = paradrop_world(delay_rules(
+        "ParadropDelay=9\nParadropEndDelay=13\n",
+        "ParadropDelay=7\n",
+    ));
+    let plane = overfly_plane(&mut sim, &rules, (25, 25), 3);
+    assert!(rules.phobos(), "the delay keys turn Phobos on");
+    for (index, expected) in [7, 7, 13].into_iter().enumerate() {
+        assert_eq!(dispatch_overfly(&mut sim, plane, &rules), expected);
+        assert_eq!(cargo(&sim, plane).len(), 2 - index, "one unit per drop");
+    }
+
+    let (rules, mut sim, _) = paradrop_world(delay_rules("ParadropEndDelay=-1\n", ""));
+    let plane = overfly_plane(&mut sim, &rules, (25, 25), 1);
+    assert_eq!(dispatch_overfly(&mut sim, plane, &rules), i32::MAX);
+    let plane_state = sim.substrate.entities.get(plane).unwrap();
+    assert!(cargo(&sim, plane).is_empty());
+    assert_eq!(
+        plane_state.mission.current(),
+        MissionId::from_known(MissionType::ParadropOverfly),
+        "no give-up visit runs behind the standing timer"
+    );
+    assert!(
+        plane_state.attack_target.target().is_some(),
+        "the Target the plane flew at is kept"
+    );
+}
+
+/// A negative end delay flies the plane straight off the map: past the
+/// playfield it is removed although `0x0041B890` still refuses its
+/// paradrop mission. A non-negative one, or Phobos off, keeps it.
+#[test]
+fn a_negative_end_delay_flies_the_empty_plane_off_the_map() {
+    for (global, plane, removed, expected) in [
+        ("ParadropEndDelay=-1\n", "", true, i32::MAX),
+        ("", "ParadropEndDelay=-1\n", true, i32::MAX),
+        ("ParadropEndDelay=0\n", "", false, 0),
+        ("", "", false, 5),
+        // The AircraftType's own value wins over a negative global.
+        ("ParadropEndDelay=-1\n", "ParadropEndDelay=3\n", false, 3),
+    ] {
+        let (rules, mut sim, _) = paradrop_world(delay_rules(global, plane));
+        let plane = overfly_plane(&mut sim, &rules, (25, 25), 1);
+        assert_eq!(dispatch_overfly(&mut sim, plane, &rules), expected);
+        // One cell outside the playfield, still inside the map's Size diamond.
+        let plane_state = sim.substrate.entities.get_mut(plane).unwrap();
+        plane_state.position.set_rx_for_test(0);
+        plane_state.position.set_ry_for_test(0);
+        assert_eq!(
+            sim.remove_aircraft_off_map_for_test(plane, &rules),
+            removed,
+            "{global:?} {plane:?}"
+        );
+    }
+
+    // A plane that still carries a passenger stays even with a negative end
+    // delay: Phobos' condition asks for an empty cargo.
+    let (rules, mut sim, _) = paradrop_world(delay_rules("ParadropEndDelay=-1\n", ""));
+    let plane = overfly_plane(&mut sim, &rules, (25, 25), 2);
+    assert_eq!(
+        dispatch_overfly(&mut sim, plane, &rules),
+        rules.general.paradrop_delay,
+        "a remaining passenger still answers the drop delay"
+    );
+    let plane_state = sim.substrate.entities.get_mut(plane).unwrap();
+    plane_state.position.set_rx_for_test(0);
+    plane_state.position.set_ry_for_test(0);
+    assert!(!sim.remove_aircraft_off_map_for_test(plane, &rules));
+}

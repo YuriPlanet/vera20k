@@ -59,10 +59,12 @@ pub fn checked_staging(
 /// and a [`GeneratedMapManifest`]. LAN and online decide it by the loader's
 /// rule; gamemd's own `RandMap.Sed` name checks keep their name.
 pub fn generated_selection(session: &MatchSession) -> bool {
-    session
-        .network_setup()
-        .and_then(|launch| launch.selected_map_file.as_deref())
-        .is_some_and(crate::map::rmg::is_seed_selection)
+    // The host keeps its previous selection to restore after leaving a campaign.
+    session.campaign_room().is_none()
+        && session
+            .network_setup()
+            .and_then(|launch| launch.selected_map_file.as_deref())
+            .is_some_and(crate::map::rmg::is_seed_selection)
 }
 
 /// A host's map name a room takes: a valid logical name, and no seed but

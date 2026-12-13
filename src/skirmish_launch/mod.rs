@@ -642,6 +642,9 @@ pub struct HostRules {
     /// options that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fix_original_bugs: bool,
+    /// The room host can opt into original movement for this match.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retail_pathfinding: bool,
     /// The host's `[VERA] WasmBudget=`, 0 while unset. Left out while unset.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub wasm_budget: u32,
@@ -663,6 +666,7 @@ impl HostRules {
             && self.superweapon_limit == 0
             && !self.building_production_queue
             && !self.fix_original_bugs
+            && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
     }
@@ -678,6 +682,9 @@ impl HostRules {
             superweapon_limit: own.superweapon_limit(),
             building_production_queue: own.building_production_queue(),
             fix_original_bugs: own.fix_original_bugs(),
+            // Every room starts on VERA20K, independent of the host's
+            // last skirmish. Retail makes an online game unranked.
+            retail_pathfinding: false,
             wasm_budget: own.wasm_budget(),
             automation_allowed: own.automation_allowed(),
             retired_personal_rules: None,
@@ -690,7 +697,7 @@ impl HostRules {
         if self.retired_personal_rules.is_some() {
             return Err("the host shares VERARULES.INI, which this version no longer plays".into());
         }
-        let mut rules = PersonalRules::default();
+        let mut rules = PersonalRules::for_room(self.retail_pathfinding);
         rules.set_terrain_deformation(self.terrain_deformation);
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
         rules.set_building_production_queue(self.building_production_queue);
@@ -1745,6 +1752,17 @@ impl SkirmishLaunchSession {
         self.shared_start(human).is_some()
     }
 
+    /// One playing human per occupied start, except in Cooperative where
+    /// the mission still reserves both partners' scripted positions.
+    pub fn human_start_owners(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
+        let cooperative = self.mode.class.uses_cooperative_setup();
+        self.humans_with_house_leaders()
+            .filter(move |(index, human, leader)| {
+                !human.is_observer() && (cooperative || index == leader)
+            })
+            .map(|(_, human, _)| human)
+    }
+
     /// VERA: whether players share bases, as a network room with Teams set
     /// seats more players than its map has starts and Team Starts puts a
     /// team's players on its starts together. Its people on one start share
@@ -2039,6 +2057,23 @@ mod tests {
             played.superweapon_limit(),
             crate::rules::personal_rules::SUPERWEAPON_LIMIT_MAX
         );
+    }
+
+    #[test]
+    fn pathfinding_is_a_room_choice_independent_of_previous_skirmishes() {
+        let mut own = PersonalRules::default();
+        own.set_retail_pathfinding(true);
+        let mut room = HostRules::from_own(&own);
+        assert!(room.is_empty());
+        assert!(!room.personal_rules().unwrap().retail_pathfinding());
+        assert_eq!(room.personal_rules().unwrap(), PersonalRules::for_room(false));
+        assert_eq!(serde_json::to_value(&room).unwrap(), serde_json::json!({}));
+        room.retail_pathfinding = true;
+        assert!(!room.is_empty());
+        let wire = serde_json::to_value(&room).unwrap();
+        assert_eq!(wire, serde_json::json!({"retail_pathfinding": true}));
+        let received: HostRules = serde_json::from_value(wire).unwrap();
+        assert!(received.personal_rules().unwrap().retail_pathfinding());
     }
 
     /// A room carries its host's Fix Original Gameplay Bugs and every player

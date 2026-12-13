@@ -1,6 +1,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HdMapPreview, LocalMapEntry, ProbeResult } from '../backend/tauriBridge';
 import { installCustomSelects } from '../features/customSelect';
+import { STOCK_ROOM_MODES } from '../state/catalog';
+import { roomStartOwners } from '../features/teamTools';
 import { detectRoomEdition, getAvailableOnlineModesForEdition, isSafeBareLogicalMapName, normalizeUpgradeCrateLimit, resolveOnlineGameModeForEdition } from '../features/onlineCompat';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
@@ -516,6 +518,35 @@ describe('Room chat notices', () => {
 });
 
 describe('Online Room Studio & protocol parity', () => {
+  it('keeps both controllers but builds one House per explicit start across modes', () => {
+    app.openActiveRoom();
+    const room = app.state.activeRoom;
+    const host = room.seats.find((seat) => seat.isMe)!;
+    const guest = { ...host, name: 'Guest', id: 'guest', isMe: false, isHost: false, colorIdx: 1 };
+    room.spectators = [];
+    room.maxUsers = 30;
+    for (const mode of STOCK_ROOM_MODES) {
+      room.modeId = mode.id;
+      room.seats = [{ ...host, start: 1, colorIdx: 4 }, { ...guest, start: 1 }];
+      const payload = () => app.buildHostOptionsPayload().launch as {
+        humans: { slot: { start_position: unknown } }[];
+        pre_fill_house_roster: { human_nodes: { source_order: number; priority: number }[]; ai_slots: unknown[] };
+      };
+      const shared = payload();
+      expect(roomStartOwners(room.seats, mode)).toHaveLength(mode.class === 'Cooperative' ? 2 : 1);
+      expect(roomStartOwners([...room.seats, { ...guest, isAi: true, start: 1 }], mode))
+        .toHaveLength(mode.class === 'Cooperative' ? 3 : 2);
+      expect(shared.pre_fill_house_roster.ai_slots).toHaveLength(8);
+      expect(shared.humans.map((seat) => seat.slot.start_position)).toEqual([{ Position: 0 }, { Position: 0 }]);
+      expect(shared.pre_fill_house_roster.human_nodes, mode.name).toEqual([
+        { source_order: 0, priority: 4, observer: false },
+      ]);
+      room.seats.forEach((seat) => { seat.start = 0; });
+      expect(roomStartOwners(room.seats, mode)).toHaveLength(2);
+      expect(payload().pre_fill_house_roster.human_nodes.map((node) => node.source_order)).toEqual([1, 0]);
+    }
+  });
+
   it('supports Online Room Bulk Seat Actions (Fill AI, Close/Open seats, Remove AI) and Quick Team Presets', () => {
     app.openActiveRoom();
     assertNoDuplicateIds('room-studio-team-tools');

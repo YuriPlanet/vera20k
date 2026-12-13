@@ -430,7 +430,17 @@ fn spawn_child(
     };
     let mut origin = context.parent_position;
     if context.parent_airburst && context.ext.airburst_target_as_source {
-        origin = target_coords;
+        // Phobos uses `pTarget->GetCoords()` (virtual +0x48), not the target
+        // virtual +0x58 that supplies the child's flight target.
+        origin = target_get_coords(
+            &world.substrate.entities,
+            &world.substrate.voxel_anims,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            target,
+        )
+        .unwrap_or(target_coords);
         if context.ext.skip_height(context.globals) {
             origin.z = context.parent_position.z;
         }
@@ -481,7 +491,15 @@ fn spawn_child(
         context.weapon.bright,
     )
     .with_installed_weapon(Some(context.weapon_id))
-    .with_firepower_multiplier(context.parent_firepower);
+    .with_firepower_multiplier(context.parent_firepower)
+    // `SimulatedFiringUnlimbo` also copies `ProjectileRange` into Bullet
+    // Range; keep it for a `Ranged` child instead of leaving INT_MAX.
+    .with_ares_range(
+        context
+            .child_type
+            .ranged
+            .then_some(context.weapon.ares_projectile_range),
+    );
     // Phobos hands the vector to `BulletClass::MoveTo`, the virtual at
     // `0x00468670` (vtable `0x007E48D4`) that VERA ports as Fire: its
     // ROT renormalisation and Inviso placement apply as for any shot.

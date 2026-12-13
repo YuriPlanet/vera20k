@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import tomllib
 
 REPO = "YuriPlanet/vera20k"
@@ -45,7 +46,10 @@ class Hold(Exception):
 
 
 def api(path: str, *, pages: bool = False, data: dict | None = None):
-    command = ["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10", f"repos/{REPO}/{path}"]
+    # The 2026 API omits merge_commit_sha from pull requests. Keep its
+    # workflow dispatch response, which includes the new run ID.
+    version = "2022-11-28" if re.fullmatch(r"pulls/[0-9]+", path) else "2026-03-10"
+    command = ["gh", "api", "-H", f"X-GitHub-Api-Version: {version}", f"repos/{REPO}/{path}"]
     if pages:
         command += ["--paginate", "--slurp"]
     if data is not None:
@@ -178,8 +182,8 @@ def repair_sha(run: dict, pr_number: int) -> str:
             and pr["head"]["ref"] == f"feature/release-fix-{run['id']}"
             and pr["user"]["login"] == run["actor"]["login"]):
         raise Hold("Expected a merged repair PR for this run from the initiating maintainer")
-    sha = pr["merge_commit_sha"]
-    if not re.fullmatch(r"[a-f0-9]{40}", sha) or sha == run["head_sha"]:
+    sha = pr.get("merge_commit_sha")
+    if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha) or sha == run["head_sha"]:
         raise Hold("A new repair commit is required")
     if api(f"compare/{run['head_sha']}...{sha}")["status"] != "ahead":
         raise Hold("The repair does not include the failed revision")
@@ -226,10 +230,20 @@ def restart(run_id: int, attempt: int, pr_number: int) -> dict:
     new_id = response.get("workflow_run_id")
     if not new_id:
         raise Hold("Dispatch response had no ID. Reconcile the reserved dispatch in Actions")
-    new = api(f"actions/runs/{new_id}")
-    if (new["head_sha"] != sha or candidate(new) != plan
-            or not new["display_title"].endswith(f" after {run_id}@{sha}")):
-        raise Hold("Dispatch returned an unexpected candidate. Inspect Actions")
+    # The first read can precede GitHub filling in the run title. Only
+    # reread this dispatch's ID, never submit another workflow request.
+    for delay in (0, 2, 5, 10):
+        if delay:
+            time.sleep(delay)
+        new = api(f"actions/runs/{new_id}")
+        if new["id"] != new_id or new["head_sha"] != sha:
+            raise Hold(f"Dispatch {new_id} returned an unexpected revision. Inspect Actions")
+        if candidate(new) == plan and new["display_title"].endswith(f" after {run_id}@{sha}"):
+            break
+        if new["status"] not in ("queued", "requested", "pending", "in_progress"):
+            raise Hold(f"Dispatch {new_id} returned an unexpected candidate. Inspect Actions")
+    else:
+        raise Hold(f"Could not verify dispatch {new_id}. Inspect Actions")
     return dict(action="dispatched", previous=run_id, sha=sha, publish=mode,
                 run=new_id, shell_sha=shell)
 
