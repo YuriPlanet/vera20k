@@ -897,6 +897,11 @@ pub struct ObjectType {
     /// `[General] AircraftFiringForceScatter`; `rules::phobos_firing_force_scatter`
     /// owns the resolution. Phobos reads the key only for AircraftTypes.
     pub(crate) firing_force_scatter: Option<bool>,
+    /// Phobos `AircraftTypeExt::IsALoaner`: the exact Techno `+0x3D4`
+    /// (`MissionOnly`) value Aircraft UnLimbo writes. `None` keeps the stock
+    /// Selectable/Landable/camera determination at `0x4143A8`; Phobos reads
+    /// this key only for AircraftTypes.
+    pub(crate) phobos_is_a_loaner: Option<bool>,
     /// Phobos `TechnoTypeExt::LaserTargetColor` (`Nullable<int>`): the
     /// `[ColorAdd]` index whose word tints a Techno this type's airstrike
     /// targets. Unset takes `[AudioVisual] LaserTargetColor`

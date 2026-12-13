@@ -843,6 +843,25 @@ impl RuleSet {
                 self.aircraft_firing_force_scatter.hash(&mut hasher);
                 scatter_values.hash(&mut hasher);
             }
+            // IsALoaner replaces the stock Selectable/Landable/camera
+            // determination for an AircraftType, so authored values change
+            // multiplayer compatibility. Absent values keep the earlier digest.
+            let loaner_values: BTreeMap<String, bool> = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                })
+                .filter_map(|object| {
+                    object
+                        .phobos_is_a_loaner()
+                        .map(|value| (object.id.to_ascii_uppercase(), value))
+                })
+                .collect();
+            if !loaner_values.is_empty() {
+                b"phobos-aircraft-is-a-loaner-v1".hash(&mut hasher);
+                loaner_values.hash(&mut hasher);
+            }
             // CurleyShuffle changes whether an aircraft moves between attack
             // passes. The global alone already changes this, so hash only the
             // AircraftTypes that author the per-type override.
