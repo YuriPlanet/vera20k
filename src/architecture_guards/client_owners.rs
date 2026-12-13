@@ -595,6 +595,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/presentation/health_templates.rs", "LazyLock", 1, BUILT_ONCE),
     ("app/presentation/instances/overlays.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/presentation/render/build_instances.rs", "Once", 1, LOG_ONCE),
+    ("app/presentation/upgrade_icons.rs", "LazyLock", 1, BUILT_ONCE),
     ("app/process_stats.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/system_dialog.rs", "Atomic*", 2, PANIC_HOOK),
     ("app/system_dialog.rs", "Mutex", 1, PANIC_HOOK),
