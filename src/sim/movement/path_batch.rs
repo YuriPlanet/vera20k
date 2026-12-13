@@ -463,6 +463,25 @@ impl PassWindow {
 
 #[path = "formation_arrival.rs"]
 pub(super) mod formation_arrival;
+/// Order-local hints for one path search. Read them at the same time for a
+/// batched search and its serial fallback. Neither hint creates a reservation.
+#[derive(Default)]
+pub(super) struct GroupRoute {
+    pub(super) departing: bool,
+    pub(super) file: Option<crate::sim::pathfinding::FileApproach>,
+}
+
+impl GroupRoute {
+    pub(super) fn for_unit(batch: Option<&PathBatch>, id: u64) -> Self {
+        Self {
+            departing: group_pace::departing(batch, id),
+            file: batch
+                .and_then(|batch| batch.files.get(&id))
+                .map(|entry| entry.files),
+        }
+    }
+}
+
 #[path = "group_pace.rs"]
 pub(crate) mod group_pace;
 #[path = "vehicle_files.rs"]
@@ -1464,7 +1483,40 @@ pub fn path_batch_stats(
     Some(path_batch?.stats.stats())
 }
 
+/// A read-only view of movement decisions for the replay inspector.
+/// No events are stored or collected during a normal match.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MovementWait {
+    Merge,
+    EmptyPath,
+    Traffic { urgency: u8 },
+    RefusedStep,
+    Reentry,
+}
+
 impl Simulation {
+    /// The last request of each waiting unit wins at the next search pass.
+    /// Report a scheduled merge hold only while the original order is live.
+    pub fn movement_waits(&self) -> impl Iterator<Item = (u64, MovementWait)> + '_ {
+        self.path_batch.iter().flat_map(|batch| {
+            let merging = batch.files.keys().copied().filter_map(|id| {
+                let actor = self.substrate.entities.get(id)?;
+                batch
+                    .file_waiting(actor, self.session.binary_frame())
+                    .then_some((id, MovementWait::Merge))
+            });
+            merging.chain(batch.pending.iter().map(|&(id, request)| {
+                let reason = match request {
+                    WaitingRequest::NoQueue => MovementWait::EmptyPath,
+                    WaitingRequest::Code2Ladder { urgency } => MovementWait::Traffic { urgency },
+                    WaitingRequest::RetryRecursion => MovementWait::RefusedStep,
+                    WaitingRequest::StraightReentry { .. } => MovementWait::Reentry,
+                };
+                (id, reason)
+            }))
+        })
+    }
+
     /// Actor ids whose requests are waiting for the next live object pass.
     /// A Foot can register more than once in a pass; callers needing a set
     /// deduplicate this read-only projection of the existing pending queue.
@@ -1687,7 +1739,7 @@ impl Simulation {
                         grid,
                         counts,
                         Some(facts),
-                        group_pace::departing(sim.path_batch.as_ref(), id),
+                        GroupRoute::for_unit(sim.path_batch.as_ref(), id),
                         threat_memos,
                         keep_searching,
                         &mut redirected_at,
@@ -1821,7 +1873,7 @@ fn batched_search(
     grid: &PathGrid,
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
-    coordinated_departure: bool,
+    group: GroupRoute,
     threat_memos: &super::ApproachThreatMemoCache,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
     redirected_at: &mut Option<u64>,
@@ -1930,7 +1982,7 @@ fn batched_search(
         grid,
         counts,
         MoverLift::Emulated,
-        coordinated_departure,
+        group,
         facts,
         threat_memo,
         keep_searching,

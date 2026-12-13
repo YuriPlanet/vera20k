@@ -312,6 +312,29 @@ fn separated_columns_keep_the_nearer_opening_in_both_directions() {
 }
 
 #[test]
+fn a_ground_file_clears_the_merging_area_before_recovering_its_width() {
+    let mut grid = PathGrid::new(64, 32);
+    for y in 0..32 {
+        grid.set_blocked(16, y, !(13..=14).contains(&y));
+    }
+    let goal = (60, 11);
+    let approach = Passage::for_group(&grid, (6, 10), goal, 24, 10, |(x, y)| {
+        (x == 6 && (10..16).contains(&y))
+            .then_some((u64::from(y), (60, y + 1)))
+            .into_iter()
+    })
+    .unwrap();
+    let file = approach.files().unwrap();
+    let lane = file.crossing.1;
+    assert!(Passage::leaving(&grid, (19, lane), goal, file).is_none());
+    assert!(Passage::leaving(&grid, (26, lane + 1), goal, file).is_none());
+    assert!(Passage::leaving(&grid, (26, lane), (40, 11), file).is_none());
+    let exit = Passage::leaving(&grid, (26, lane), goal, file).unwrap();
+    assert!(exit.approach((29, 11)).0 < exit.approach((29, lane)).0);
+    assert!(Passage::leaving(&grid, (34, lane), goal, file).is_none());
+}
+
+#[test]
 fn two_cells_pair_the_inner_files_then_fold_the_extra_rows_in_order() {
     let mut grid = PathGrid::new(32, 32);
     for y in 0..32 {
@@ -742,14 +765,24 @@ mod bridge {
     }
 
     fn crossing(vertical: bool) -> (PathGrid, ResolvedTerrainGrid) {
+        crossing_on(vertical, 18, false)
+    }
+
+    fn crossing_on(
+        vertical: bool,
+        size: u16,
+        another_span: bool,
+    ) -> (PathGrid, ResolvedTerrainGrid) {
         let mut cells = Vec::new();
         let mut terrain = Vec::new();
-        for y in 0..18 {
-            for x in 0..18 {
+        for y in 0..size {
+            for x in 0..size {
                 let mut tile = test_flat_cell(x, y);
                 let mut cell = DEFAULT_WALKABLE_CELL;
                 let (along, side) = if vertical { (y, x) } else { (x, y) };
-                if (5..=12).contains(&along) && (8..=10).contains(&side) {
+                if ((5..=12).contains(&along) || (another_span && (29..=34).contains(&along)))
+                    && (8..=10).contains(&side)
+                {
                     cell.bridge_walkable = true;
                     cell.bridge_structural = true;
                     cell.bridge_marker_0x80 = side == 9;
@@ -780,9 +813,69 @@ mod bridge {
             }
         }
         (
-            PathGrid::from_cells(cells, 18, 18),
-            ResolvedTerrainGrid::from_cells(18, 18, terrain),
+            PathGrid::from_cells(cells, size, size),
+            ResolvedTerrainGrid::from_cells(size, size, terrain),
         )
+    }
+
+    #[test]
+    fn renewed_path_fans_out_on_open_ground_and_respects_the_next_crossing() {
+        for vertical in [false, true] {
+            let p = |x, y| if vertical { (y, x) } else { (x, y) };
+            let (mut grid, terrain) = crossing_on(vertical, 48, false);
+            let mut traffic = Traffic(Vec::new());
+            let mut offset = Traffic(Vec::new());
+            for x in 1..=2 {
+                for y in 6..=12 {
+                    if (x, y) != (2, 8) {
+                        let row = if (x, y) == (2, 6) { 8 } else { y };
+                        traffic
+                            .0
+                            .push((p(x, y), MovementLayer::Ground, p(x + 41, row)));
+                        offset
+                            .0
+                            .push((p(x, y), MovementLayer::Ground, p(x + 41, y - 2)));
+                    }
+                }
+            }
+            let goal = p(43, 6);
+            let approach =
+                Passage::for_bridge(&grid, &terrain, p(2, 8), goal, 24, &traffic, None).unwrap();
+            let file = approach.files().unwrap();
+            let (_, lane) = p(file.crossing.0, file.crossing.1);
+            let deck = file.deck_length().unwrap();
+            assert_eq!(lane, 8);
+            assert!(file.on_landing(&grid, goal, deck + 7));
+            assert!(!file.on_landing(&grid, goal, deck + 11));
+            for x in [9, 12, 16, 20] {
+                let renewed = Passage::leaving(&grid, p(x, lane), goal, file).unwrap();
+                // Stay straight at the ramp, then take the diagonal to
+                // the assigned column before the final parking area.
+                for path in [approach, renewed] {
+                    assert_eq!(path.approach(p(14, lane)).0, 0);
+                    assert_eq!(path.approach(p(22, 6)).0, 0);
+                    assert!(path.approach(p(22, lane)).0 > 0);
+                }
+            }
+            let start = p(12, lane);
+            // The same vehicle and slot in a group shifted two files
+            // sideways must hold the original lane instead of cutting in.
+            let shifted = Passage::for_bridge(&grid, &terrain, p(2, 8), goal, 24, &offset, None)
+                .unwrap()
+                .files()
+                .unwrap();
+            assert!(shifted.full_deck());
+            assert!(shifted.merges_in_parallel());
+            assert!(Passage::leaving(&grid, start, goal, shifted).is_none());
+            assert!(Passage::leaving(&grid, start, p(21, 6), file).is_none());
+            assert!(Passage::leaving(&grid, start, p(43, 12), file).is_none());
+            let (paired, _) = crossing_on(vertical, 48, true);
+            assert!(Passage::leaving(&paired, start, goal, file).is_none());
+            let (x, y) = p(22, 6);
+            grid.set_blocked(x, y, true);
+            assert!(Passage::leaving(&grid, start, goal, file).is_none());
+            assert!(!file.on_landing(&grid, goal, deck + 7));
+        }
     }
 
     #[test]
