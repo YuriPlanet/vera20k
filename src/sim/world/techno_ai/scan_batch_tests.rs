@@ -458,6 +458,18 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         sim.answer_team_patrol_scans(&[scanner], &rules, None);
     };
     run_direct(&mut sim);
+    let planned = sim
+        .scan_batch
+        .as_ref()
+        .unwrap()
+        .answer_for(scanner)
+        .unwrap();
+    assert_eq!(planned.checked, Some(true));
+    // Access for an AI visit marks the scanner. Its unchanged selection
+    // and range inputs can still be checked against the worker's key.
+    let _ = sim.substrate.entities.get_mut(scanner).unwrap();
+    assert!(!sim.substrate.entities.unchanged_in_pass(scanner));
+    assert!(sim.substrate.entities.unchanged_in_pass(enemy));
     let taken = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,

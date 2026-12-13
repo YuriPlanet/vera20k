@@ -758,99 +758,116 @@ pub(crate) fn apply_pure_post_turn_batch(
     (deferred, sound_updates, gattling_tails)
 }
 
-/// Whether the decision `answer` read nothing but the shooter, its target
-/// and rules, all of which the pass stamps cover. Other state an earlier
-/// visit of the walk can change keeps a decision from being offered:
-/// - Ares and Kratos rules: Ares asks the building cells in the line of
-///   fire, Kratos the house's money;
-/// - a shooter with a spawn manager, whose alive spawns and launched
-///   missiles change as other objects' visits lose or land them;
-/// - a shooter and target on different bridge levels: T58
-///   (`0x006FCBE6`) asks the bridge cells between them, which a repair or a
-///   broken deck changes;
-/// - a target that is Hidden with or without the sensors of the shooter's
-///   house: T17 (`0x006FC24D`) then asks those sensors, which change as
-///   objects that carry them die, leave the map or change hands;
-/// - an IvanBomb or BombDisarm shot, which asks the bomb list (T56, I9),
-///   which a defuse or a bomb's hand-over changes without writing the
-///   carrier.
-///
-/// A decision still reads the walls and cliffs on its line of fire
-/// (`0x006F7642`) and the cells under both objects. A wall or deck an
-/// earlier visit of the walk breaks is then seen by a later shooter as the
-/// pass found it: a shift within the frame, which changes no rule.
 fn answer_reads_only_stamped(
     view: &PostTurnView<'_>,
     shooter: &GameEntity,
     shooter_on_bridge: bool,
     answer: &FireAnswer,
 ) -> bool {
-    if shooter.spawn_manager().is_some() {
-        return false;
+    PairReads {
+        entities: view.entities,
+        interner: view.interner,
+        session: view.session,
+        rules: view.rules,
     }
-    if view.rules.ares()
-        && (shooter.passenger_role().inside_transport_id().is_some()
-            || shooter.seldom.ares.ares_prism.support_target().is_some())
-    {
-        return false;
-    }
-    let Some(weapon) = view
-        .interner
-        .object_type(shooter.type_ref(), view.rules)
-        .and_then(|obj| {
-            combat_weapon::get_weapon(
-                shooter,
-                obj,
-                answer.weapon_index,
-                view.entities,
-                view.rules,
-                view.interner,
-            )
-        })
-    else {
-        return false;
-    };
-    if view.rules.kratos() && !weapon.dont_need_money && weapon.no_money_no_talk != 0 {
-        return false;
-    }
-    if view.rules.ares()
-        && view
+    .covers(
+        shooter,
+        shooter_on_bridge,
+        answer.target,
+        answer.weapon_index,
+    )
+}
+
+/// Read dependencies shared by the target scan and the combat phase.
+pub(crate) struct PairReads<'a> {
+    pub(crate) entities: &'a EntityStore,
+    pub(crate) interner: &'a StringInterner,
+    pub(crate) session: &'a ScenarioSession,
+    pub(crate) rules: &'a RuleSet,
+}
+
+impl PairReads<'_> {
+    /// Reuse a pair only when changes to other actors cannot affect
+    /// the answer. Transports, sensors, launched spawns, different bridge
+    /// levels and bomb handoffs need live queries. Mods can also read a
+    /// supporting building, a solid obstacle or the house balance.
+    ///
+    /// The combat phase samples walls and cliffs at phase start. Target
+    /// scans additionally recheck terrain and overlay revisions.
+    pub(crate) fn covers(
+        &self,
+        shooter: &GameEntity,
+        shooter_on_bridge: bool,
+        target: TargetKind,
+        weapon_index: i32,
+    ) -> bool {
+        if shooter.spawn_manager().is_some() {
+            return false;
+        }
+        if self.rules.ares()
+            && (shooter.passenger_role().inside_transport_id().is_some()
+                || shooter.seldom.ares.ares_prism.support_target().is_some())
+        {
+            return false;
+        }
+        let Some(weapon) = self
+            .interner
+            .object_type(shooter.type_ref(), self.rules)
+            .and_then(|obj| {
+                combat_weapon::get_weapon(
+                    shooter,
+                    obj,
+                    weapon_index,
+                    self.entities,
+                    self.rules,
+                    self.interner,
+                )
+            })
+        else {
+            return false;
+        };
+        if self.rules.kratos() && !weapon.dont_need_money && weapon.no_money_no_talk != 0 {
+            return false;
+        }
+        if self.rules.ares()
+            && self
+                .rules
+                .weapon_projectile(weapon)
+                .is_some_and(|projectile| projectile.bullet_type_ext.subject_to_solid)
+        {
+            return false;
+        }
+        let bomb_shot = self
             .rules
-            .weapon_projectile(weapon)
-            .is_some_and(|projectile| projectile.bullet_type_ext.subject_to_solid)
-    {
-        return false;
+            .weapon_warhead(weapon)
+            .is_none_or(|warhead| warhead.ivan_bomb || warhead.bomb_disarm);
+        if bomb_shot {
+            return false;
+        }
+        let TargetKind::Entity(id) = target else {
+            return false;
+        };
+        let Some((target, target_status)) = self.entities.get_with_status(id) else {
+            return false;
+        };
+        if target_status.on_bridge() != shooter_on_bridge {
+            return false;
+        }
+        let Some(obj) = self.interner.object_type(target.type_ref(), self.rules) else {
+            return false;
+        };
+        let invisible = obj.invisible
+            || target.category() == EntityCategory::Structure && obj.invisible_in_game;
+        let owned = crate::sim::world::shared_owned_by_current_house(self.session, target);
+        ![false, true].into_iter().any(|sensed| {
+            target.visual_character(
+                obj.cloaking_stages(self.rules.general.cloaking_stages),
+                invisible,
+                owned,
+                crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, sensed, false),
+            ) == 5
+        })
     }
-    let bomb_shot = view
-        .rules
-        .weapon_warhead(weapon)
-        .is_none_or(|warhead| warhead.ivan_bomb || warhead.bomb_disarm);
-    if bomb_shot {
-        return false;
-    }
-    let TargetKind::Entity(id) = answer.target else {
-        return false;
-    };
-    let Some((target, target_status)) = view.entities.get_with_status(id) else {
-        return false;
-    };
-    if target_status.on_bridge() != shooter_on_bridge {
-        return false;
-    }
-    let Some(obj) = view.interner.object_type(target.type_ref(), view.rules) else {
-        return false;
-    };
-    let invisible =
-        obj.invisible || target.category() == EntityCategory::Structure && obj.invisible_in_game;
-    let owned = crate::sim::world::shared_owned_by_current_house(view.session, target);
-    ![false, true].into_iter().any(|sensed| {
-        target.visual_character(
-            obj.cloaking_stages(view.rules.general.cloaking_stages),
-            invisible,
-            owned,
-            crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, sensed, false),
-        ) == 5
-    })
 }
 
 fn compute_post_turn_one_resolved(

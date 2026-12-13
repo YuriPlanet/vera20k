@@ -110,6 +110,9 @@
 //! (`0x00521320`), and a computer house's deployed infantryman undeploys in
 //! Hunt, so none of those is foreseen.
 
+mod target_gate;
+use target_gate::TargetGate;
+
 use std::collections::BTreeSet;
 
 use super::target_scan::{TargetingSlot, passive_acquire_gate};
@@ -155,9 +158,7 @@ use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::planning::PlanningState;
-use crate::sim::world::techno_ai::target_scan::{
-    can_fire_at, direct_scan_coord, fire_error_at, select_weapon, threat_scan,
-};
+use crate::sim::world::techno_ai::target_scan::{direct_scan_coord, select_weapon, threat_scan};
 use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::fixed_math::SimFixed;
 
@@ -180,6 +181,9 @@ pub struct ScanBatch {
     houses_writes: u64,
     #[serde(skip)]
     binary_frame: u32,
+    /// Geometry checked by the selected target's range query.
+    #[serde(skip)]
+    surface: ScanSurface,
     /// The picks a release reached during the pass or step.
     #[serde(skip)]
     released: BTreeSet<u64>,
@@ -191,6 +195,21 @@ pub struct ScanBatch {
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     used: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ScanSurface {
+    terrain: Option<(u64, u64)>,
+    overlays: Option<u64>,
+}
+
+impl ScanSurface {
+    fn read(terrain: Option<&ResolvedTerrainGrid>, overlays: Option<&OverlayGrid>) -> Self {
+        Self {
+            terrain: terrain.map(|map| (map.mutation_epoch(), map.cells_writes())),
+            overlays: overlays.map(OverlayGrid::cell_writes),
+        }
+    }
 }
 
 const TAKEN_PAYLOAD: u32 = u32::MAX;
@@ -231,6 +250,9 @@ pub(in crate::sim::world) struct BatchedScan {
     /// active wave link, or Ares prism/temporal turret weapon), so an
     /// unwritten scanner in the same pass skips rebuilding `ScannerKey::of`.
     fast_key_ok: bool,
+    /// The worker's answer to the final target and range check, reusable
+    /// while the scanner key, target and surrounding conditions still hold.
+    checked: Option<bool>,
 }
 
 /// What Greatest_Threat reads of its own object that can change between the
@@ -702,21 +724,32 @@ impl PassScans<'_> {
                     )
                 })
                 .unwrap_or((None, None));
-            let fast_key_ok = entity.passenger_role().transporter().is_none()
-                && entity.passenger_role().inside_transport().is_none()
-                && entity.passenger_role().passenger_count() == 0
-                && entity.passenger_role().occupants().count() == 0
-                && entity.spawn_manager().is_none()
-                && entity.seldom.tether.partner().is_none()
+            let fast_key_ok = TargetGate::independent(entity)
                 && active_wave_links.is_empty()
                 && (!rules.ares()
                     || (entity.building.pending_building_fire.remaining_ticks() == 0
                         && !(obj.turret_count > 0 && !obj.is_gattling)));
-            Some(BatchedScan {
-                call,
-                mask,
-                scan_coord,
-                key: ScannerKey::of(
+            let key = ScannerKey::of(
+                occupancy,
+                entities,
+                bombs,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                entity,
+                obj,
+                rules,
+            );
+            let checked = if fast_key_ok && let Some(pick) = outcome.object() {
+                let gate = TargetGate {
                     occupancy,
                     entities,
                     bombs,
@@ -724,20 +757,33 @@ impl PassScans<'_> {
                     interner,
                     terrain_objects,
                     session,
+                    fog,
                     alliances,
                     active_wave_links,
-                    teams,
                     houses,
                     terrain,
                     overlays,
                     power_states,
-                    entity,
-                    obj,
                     rules,
-                ),
+                };
+                let check_range = mask == ScanMission::Guard
+                    && !obj.guard_range.is_some_and(|range| range.to_bits() > 0);
+                let (answer, _, touched) = self.dummy.detached_touches(|| {
+                    gate.accepts(entity, pick, check_range, Some((obj, &key.fire)))
+                });
+                answer.filter(|_| !touched)
+            } else {
+                None
+            };
+            Some(BatchedScan {
+                call,
+                mask,
+                scan_coord,
+                key,
                 outcome,
                 pick_house,
                 pick_coord,
+                checked,
                 fast_key_ok,
             })
         });
@@ -814,6 +860,8 @@ pub(in crate::sim::world) fn install_scan_answers(
     entity_pass: u16,
     houses_writes: u64,
     binary_frame: u32,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
 ) {
     if let Some(batch) = scan_batch_slot.as_mut() {
         batch.index.clear();
@@ -827,6 +875,7 @@ pub(in crate::sim::world) fn install_scan_answers(
         batch.entity_pass = entity_pass;
         batch.houses_writes = houses_writes;
         batch.binary_frame = binary_frame;
+        batch.surface = ScanSurface::read(terrain, overlays);
     }
 }
 
@@ -935,6 +984,8 @@ impl Simulation {
             self.substrate.entities.current_pass(),
             self.houses.writes(),
             self.session.binary_frame(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
         );
         prepared
     }
@@ -1281,75 +1332,45 @@ pub(super) fn take_batched_scan(
             let has_guard_range = obj.guard_range.is_some_and(|range| range.to_bits() > 0);
             let pick_moved = Some(pick_coord) != answer.pick_coord;
             let check_range = mask == ScanMission::Guard && (!has_guard_range || pick_moved);
-            let target = TargetKind::Entity(pick);
-            let weapon = select_weapon(
-                entities,
-                interner,
-                terrain_objects,
-                alliances,
-                terrain,
-                overlays,
-                session.binary_frame(),
-                rules,
-                id,
-                Some(target),
-            );
-            let err = fire_error_at(
-                occupancy,
-                entities,
-                bombs,
-                voxel_anims,
-                interner,
-                terrain_objects,
-                session,
-                fog,
-                alliances,
-                active_wave_links,
-                houses,
-                terrain,
-                overlays,
-                power_states,
-                rules,
-                id,
-                Some(target),
-                weapon,
-                check_range,
-            );
-            let refused = match err {
-                FireError::Illegal | FireError::Cant => true,
-                FireError::Range => check_range,
-                // Pre-T61 transient errors (`Rearm`, `Ammo`, `Cloaked`, `Busy`)
-                // return before `TechnoClass::GetFireError` reaches `T61`
-                // (`InRange`). Ask `CanFireAt` directly so a rearming or busy
-                // scanner does not accept a batched pick that moved out of
-                // weapon range.
-                FireError::Rearm | FireError::Ammo | FireError::Cloaked | FireError::Busy
-                    if check_range =>
-                {
-                    !can_fire_at(
-                        occupancy,
-                        entities,
-                        bombs,
-                        voxel_anims,
-                        interner,
-                        terrain_objects,
-                        session,
-                        fog,
-                        alliances,
-                        active_wave_links,
-                        houses,
-                        terrain,
-                        overlays,
-                        power_states,
-                        rules,
-                        id,
-                        target,
-                        weapon,
-                    )
-                }
-                _ => false,
+            let live = || {
+                let gate = TargetGate {
+                    occupancy,
+                    entities,
+                    bombs,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    fog,
+                    alliances,
+                    active_wave_links,
+                    houses,
+                    terrain,
+                    overlays,
+                    power_states,
+                    rules,
+                };
+                gate.accepts(scanner, pick, check_range, None)
+                    .unwrap_or(false)
             };
-            if refused {
+            let checked = answer.checked.filter(|_| {
+                // A turn has often counted its own AI visit by this point.
+                // A changed scanner got a complete ScannerKey check above,
+                // including its firing facts, ranges and weapon selection.
+                batch.entity_pass != 0
+                    && batch.binary_frame == session.binary_frame()
+                    && entities.current_pass() == batch.entity_pass
+                    && houses.writes() == batch.houses_writes
+                    && batch.surface == ScanSurface::read(terrain, overlays)
+                    && !pick_moved
+                    && entities.unchanged_in_pass(pick)
+                    && (fast_unchanged
+                        || (active_wave_links.is_empty() && TargetGate::independent(scanner)))
+            });
+            if let Some(valid) = checked {
+                debug_assert_eq!(valid, live(), "scan validity changed for {id} and {pick}");
+            }
+            if !checked.unwrap_or_else(live) {
                 break 'holds false;
             }
         }

@@ -158,6 +158,8 @@ impl Simulation {
                 self.substrate.entities.current_pass(),
                 self.houses.writes(),
                 self.session.binary_frame(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
             );
         }
         if !restart.is_empty()

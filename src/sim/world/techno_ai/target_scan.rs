@@ -918,7 +918,7 @@ pub(super) fn can_acquire_target(
     combat_weapon::is_armed(entity, obj, entities, rules, interner)
 }
 
-fn fire_subject<'a>(
+pub(super) fn fire_subject<'a>(
     occupancy: &'a OccupancyGrid,
     entities: &'a EntityStore,
     bombs: &'a crate::sim::bomb::BombList,
