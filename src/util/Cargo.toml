@@ -60,6 +60,10 @@ js-sys = { version = "0.3", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# Identify a moved directory by its volume and file index even after a drive-letter change.
+winapi-util = "=0.1.11"
+
 [dev-dependencies]
 # Native binary64 test values must survive their JSON decimal transport exactly.
 serde_json = { workspace = true, features = ["float_roundtrip"] }

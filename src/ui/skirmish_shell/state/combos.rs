@@ -78,6 +78,7 @@ pub fn combo_items(
             SkirmishAiRowType::Easy,
             SkirmishAiRowType::Normal,
             SkirmishAiRowType::Hard,
+            SkirmishAiRowType::Vera,
         ]
         .into_iter()
         .chain(state.bots.row_types())

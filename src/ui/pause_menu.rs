@@ -13,20 +13,13 @@
 //! | 0 | none | every other state falls back here | the mission runs |
 //! | 1 | the in-game menu | the sidebar menu control | its buttons |
 //! | 3 | abort-mission confirm | the menu's Abort Mission button | see below |
-//! | 5 | Game Controls / Options | the menu's Options button | back to 1 |
-//! | 8 | Diplomacy (dialog 0x73) | the sidebar Diplomacy button, Tab | Return: 0 |
-//! | 9 | mission restate briefing (dialog 0x10C) | the sidebar Diplomacy button in campaign and Cooperative | Return: 0 |
+//! | 5 | Game Controls | the menu's Game Controls button | back to 1 |
+//! | 8 | Diplomacy | the sidebar Diplomacy button, Tab | Return to the game |
+//! | 9 | mission briefing | the sidebar Diplomacy button in campaign and Cooperative | Return to the game |
 //!
-//! VERA has no state 5: gamemd's Game Controls (dialog BBB) is the first page
-//! of the in-game menu here, with its Sound (state 6) and Keyboard (state 4)
-//! dialogs opened from the menu and returning to it.
-//!
-//! Two re-entry rules matter to the player and are reproduced here:
-//!
-//! * **Options is a child of the menu.** When the Options dialog returns, the
-//!   state machine re-enters state 1 — closing Options puts you back on the
-//!   menu, it does not resume the mission. VERA's Sound and Keyboard keep
-//!   that rule.
+//! * **Game Controls is a child of the menu.** Keyboard and Themes return
+//!   to the settings page that opened them. Back from Game Controls returns
+//!   to the pause menu without resuming play.
 //! * **Cancelling the abort confirmation resumes the mission**, it does not
 //!   return to the menu: the confirm dialog's cancel result matches no case in
 //!   the state machine's switch, so it falls through to state 0.
@@ -76,9 +69,9 @@ pub enum InGameMenuState {
     Surrender,
     /// The abort-mission confirmation. (gamemd: 3)
     AbortConfirm,
-    /// Sound options, active B8 (native state6). gamemd reaches it and
-    /// Keyboard from Game Controls (BBB, its state 5), which VERA shows as
-    /// the first page of [`InGameMenuState::Menu`] rather than as a state.
+    /// The settings pages reached through Game Controls.
+    GameControls,
+    /// Themes and the three volume sliders.
     Sound,
     /// Shared Keyboard A3 (native state4).
     Keyboard,
@@ -127,7 +120,8 @@ impl InGameMenuState {
             // neither Return 0x423 nor in its box tables. Escape is ignored.
             // The 0x10C proc keys Return the same way (0x0065F710).
             Self::SavedGame(_) | Self::Sound | Self::Diplomacy | Self::MissionBriefing => self,
-            Self::Keyboard => Self::Menu,
+            Self::Keyboard => Self::GameControls,
+            Self::GameControls => Self::Menu,
             // ShellMessageBox's callback 0x005D36A0 answers IDCANCEL with
             // result 1: no surrender, state 0.
             Self::Surrender => Self::Closed,
@@ -205,6 +199,8 @@ mod tests {
     fn only_the_closed_state_lets_the_mission_run() {
         assert!(!InGameMenuState::Closed.is_open());
         assert!(InGameMenuState::Menu.is_open());
+        assert!(InGameMenuState::GameControls.is_open());
+        assert!(InGameMenuState::Sound.is_open());
         assert!(InGameMenuState::AbortConfirm.is_open());
         assert!(InGameMenuState::Keyboard.is_open());
         assert!(InGameMenuState::Diplomacy.is_open());
@@ -229,11 +225,12 @@ mod tests {
         );
     }
 
-    /// Keyboard is a child of the menu: Escape returns to the menu rather
-    /// than resuming the mission.
     #[test]
-    fn keyboard_returns_to_the_menu_not_to_the_mission() {
-        assert_eq!(InGameMenuState::Keyboard.on_escape(), InGameMenuState::Menu);
+    fn escape_steps_out_of_keyboard_and_controls_without_resuming() {
+        use InGameMenuState::*;
+        assert_eq!(Keyboard.on_escape(), GameControls);
+        assert_eq!(GameControls.on_escape(), Menu);
+        assert_eq!(Sound.on_escape(), Sound);
     }
 
     /// Explicit Resume ends at state 0, while native IDCANCEL is ignored.

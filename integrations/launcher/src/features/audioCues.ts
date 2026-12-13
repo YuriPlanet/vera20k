@@ -256,27 +256,6 @@ export function isWhisperOrMention(
   return re.test(text);
 }
 
-/**
- * Checks whether all seated human players are ready (requiring >= 2 human seats so solo rooms stay quiet).
- */
-export function areAllRoomHumansReady(
-  seats: ReadonlyArray<{ isAi: boolean; isHost: boolean; ready: boolean }>
-): boolean {
-  const humans = seats.filter((s) => !s.isAi);
-  if (humans.length < 2) return false;
-  return humans.every((s) => s.isHost || s.ready);
-}
-
-/**
- * Returns true only on the edge transition from not-all-ready -> all-ready.
- */
-export function shouldTriggerAllReadyCue(
-  wasAllReady: boolean,
-  seats: ReadonlyArray<{ isAi: boolean; isHost: boolean; ready: boolean }>
-): boolean {
-  return !wasAllReady && areAllRoomHumansReady(seats);
-}
-
 export function getAudioCueLabel(kind: AudioCueKind, lang: UiLang): { label: string; desc: string } {
   const spec = AUDIO_CUE_SPECS[kind];
   return {

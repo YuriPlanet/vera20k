@@ -274,9 +274,9 @@ pub struct App {
     spawn_rules_mismatch: Option<crate::app::rules_parts::RulesParts>,
     replay_request: Option<crate::app::frontend::launch::ReplayLaunchRequest>,
     startup_failure: Option<String>,
-    /// `--mod <folder>` or `--no-mod`, in place of config.toml's choice.
+    /// `--mod <folder>` or `--no-mod`, in place of VERA.INI's choice.
     mod_switch: Option<mods::ModSwitch>,
-    /// Make sure config.toml names a game folder before the window opens
+    /// Make sure VERA.INI names a game folder before the window opens
     /// ([`app_bundle`]).
     ask_for_game_folder: bool,
     /// Set while `window_event` re-dispatches the mouse events a touch meant
@@ -458,7 +458,7 @@ impl App {
     }
 
     /// Before the window opens, ask for the Yuri's Revenge folder until
-    /// config.toml names one: a launch from the macOS app bundle or the Linux
+    /// VERA.INI names one: a launch from the macOS app bundle or the Linux
     /// AppImage.
     pub fn ask_for_game_folder_first(&mut self) {
         self.ask_for_game_folder = true;

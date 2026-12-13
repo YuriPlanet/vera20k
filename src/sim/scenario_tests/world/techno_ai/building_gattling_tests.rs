@@ -991,7 +991,7 @@ fn per_shot_report_matches_the_original() {
 ///   Guard dispatch releases the loop, and each call decays 50 a frame and at
 ///   most one stage: stage 0 and value 0 within three Guard dispatches.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
     use super::building_missions_tests::{retail_distance, retail_dustbowl_defence, retail_frame};
     let (mut scenario, cannon, truck, (x, y)) =

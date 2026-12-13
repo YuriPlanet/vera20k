@@ -366,7 +366,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
 
       <div class="space-y-2.5">
-        <div class="settings-note font-bold uppercase tracking-wider text-[#84c0f8]" title="[graphics]">${esc(gameText(ctx.lang, 'Display'))}</div>
+        <div class="settings-note font-bold uppercase tracking-wider text-[#84c0f8]">${esc(gameText(ctx.lang, 'Display'))}</div>
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-extra-anim" type="checkbox" ${es.extraAnimations ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>
@@ -415,7 +415,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
 
       <div class="space-y-2.5">
-        <div class="settings-note font-bold uppercase tracking-wider text-[#84c0f8]" title="[gameplay]">${esc(gameText(ctx.lang, 'Gameplay'))}</div>
+        <div class="settings-note font-bold uppercase tracking-wider text-[#84c0f8]">${esc(gameText(ctx.lang, 'Gameplay'))}</div>
         <label class="recessed-panel rounded-[2px] p-2.5 flex items-start gap-2.5 cursor-pointer">
           <input id="es-pause-focus" type="checkbox" ${es.pauseOnFocusLoss ? 'checked' : ''} class="mt-0.5 accent-[#3698ff]" />
           <div>

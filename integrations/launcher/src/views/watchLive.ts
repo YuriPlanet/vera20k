@@ -177,7 +177,6 @@ export function renderWatchLive(stage: HTMLElement, ctx: WatchLiveViewContext): 
                               ${wb ? renderRankBadgeSvg(wb, 16, { lang: state.lang }) : ''}
                               <span class="truncate">${esc(p.name)}</span>
                             </span>
-                            ${p.os ? `<span class="font-mono text-[#82b2e4] shrink-0">${p.os.toFixed(1)}</span>` : ''}
                           </div>
                         `;
                           })

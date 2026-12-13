@@ -150,9 +150,8 @@ impl FamilyPage {
         }
     }
 
-    /// Controls the dialog proc runtime-disables: Single Player disables Load
-    /// Saved Game on `0x497` when no loadable save exists; Ares's campaign
-    /// list disables Load until it has a selection.
+    /// Single Player keeps Load Saved Game available for replay history even
+    /// without saves. The campaign list enables Load once it has a selection.
     pub fn enabled(
         self,
         single_player_shell_state: &SinglePlayerShellState,

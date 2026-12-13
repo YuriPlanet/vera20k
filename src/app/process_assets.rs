@@ -972,7 +972,7 @@ impl ProcessAssets {
         }
         // VERA: RA2 mode (docs/en/ra2-mode.md) also plays RA2's rules in the
         // simulation (`util::ra2_launch`), which its INI roots alone do not
-        // show: config.toml can name the same roots without it. Off adds
+        // show: VERA.INI can name the same roots without it. Off adds
         // nothing, so a game without it keeps its digest.
         if crate::util::ra2_launch::enabled() {
             bytes.extend_from_slice(b"ra2 mode\0");

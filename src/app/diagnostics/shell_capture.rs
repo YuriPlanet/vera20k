@@ -119,6 +119,7 @@ const CHECKPOINT_CAMPAIGN_ALL1_DEFEAT_REPLAY_NO: &str = "campaign-all1-defeat-re
 const CHECKPOINT_CAMPAIGN_ALL1_SAVED_VICTORY: &str = "campaign-all1-saved-victory";
 const CHECKPOINT_CAMPAIGN_ALL1_SAVED_RESTART: &str = "campaign-all1-saved-restart";
 const CHECKPOINT_CAMPAIGN_ALL1_MENU_REPLAY: &str = "campaign-all1-menu-replay";
+const CHECKPOINT_CAMPAIGN_ALL1_CONTROLS: &str = "campaign-all1-controls";
 const CHECKPOINT_CAMPAIGN_ALL1_RESTATE: &str = "campaign-all1-restate";
 const CHECKPOINT_CAMPAIGN_SOV1_OPENING_LOCKED: &str = "campaign-sov1-opening-locked";
 const CHECKPOINT_CAMPAIGN_SOV1_OPENING_PAN: &str = "campaign-sov1-opening-pan";
@@ -227,17 +228,31 @@ const CHECKPOINT_SKIRMISH_DEFEAT_SCORE: &str = "skirmish-defeat-score";
 const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
 const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
-/// A skirmish's in-game menu dialogs, each opened through the ordinary key
-/// and pointer path from the offline menu B5 and captured settled with the
-/// pointer at rest: B5 itself (Escape), its Options column, the Game
-/// Controls page's Sound (B8), B5's Keyboard (A3) and Abort's confirmation
-/// (B6, without the campaign's Restart).
-const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 5] = [
+/// Skirmish dialogs reached through the running game's keys and buttons.
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 10] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
     (
-        "skirmish-pause-options",
-        skirmish::InGameMenuTarget::Options,
+        "skirmish-pause-controls",
+        skirmish::InGameMenuTarget::Controls,
     ),
+    // Keep the existing capture name for the Display page.
+    (
+        "skirmish-pause-options",
+        skirmish::InGameMenuTarget::Display,
+    ),
+    (
+        "skirmish-pause-gameplay",
+        skirmish::InGameMenuTarget::Gameplay,
+    ),
+    (
+        "skirmish-pause-general",
+        skirmish::InGameMenuTarget::General,
+    ),
+    (
+        "skirmish-pause-interface",
+        skirmish::InGameMenuTarget::Interface,
+    ),
+    ("skirmish-pause-mouse", skirmish::InGameMenuTarget::Mouse),
     ("skirmish-pause-sound", skirmish::InGameMenuTarget::Sound),
     (
         "skirmish-pause-keyboard",
@@ -834,6 +849,9 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_CAMPAIGN_ALL1_MENU_REPLAY => Ok(Self::CampaignRestart(
                 movies::RestartTarget::MenuDefeatReplayed,
             )),
+            CHECKPOINT_CAMPAIGN_ALL1_CONTROLS => {
+                Ok(Self::CampaignRestart(movies::RestartTarget::GameControls))
+            }
             CHECKPOINT_CAMPAIGN_ALL1_RESTATE => {
                 Ok(Self::CampaignRestart(movies::RestartTarget::Restate))
             }
@@ -1039,6 +1057,9 @@ impl ShellCaptureCheckpoint {
             }
             Self::CampaignRestart(movies::RestartTarget::MenuDefeatReplayed) => {
                 CHECKPOINT_CAMPAIGN_ALL1_MENU_REPLAY
+            }
+            Self::CampaignRestart(movies::RestartTarget::GameControls) => {
+                CHECKPOINT_CAMPAIGN_ALL1_CONTROLS
             }
             Self::CampaignRestart(movies::RestartTarget::Restate) => {
                 CHECKPOINT_CAMPAIGN_ALL1_RESTATE
@@ -1712,7 +1733,8 @@ where
                     "easy" => AiDifficulty::Easy,
                     "normal" => AiDifficulty::Normal,
                     "hard" => AiDifficulty::Hard,
-                    _ => bail!("--online-ai requires easy, normal or hard"),
+                    "vera" => AiDifficulty::Vera,
+                    _ => bail!("--online-ai requires easy, normal, hard or vera"),
                 };
                 set_once(&mut online_ai, difficulty, "--online-ai")?;
             }

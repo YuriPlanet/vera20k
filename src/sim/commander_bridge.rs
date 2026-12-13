@@ -353,6 +353,14 @@ impl Simulation {
     }
 }
 
+/// Whether one of the commander's own structures counts for Short Game.
+pub fn sustains_base(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    sim.entities().get(id).is_some_and(|entity| {
+        entity.category() == crate::map::entities::EntityCategory::Structure
+            && entity.tracking_facts().sustains_base(rules.ares_form())
+    })
+}
+
 /// Whether `entity` deploys where it stands, as a simple deployer.
 pub fn deploys_in_place(sim: &Simulation, entity: &GameEntity, rules: &RuleSet) -> bool {
     crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, entity, rules)

@@ -8,7 +8,7 @@
 /// stopped some 550 leptons short, at weapon range. A production witness,
 /// not a native comparison.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_kirov_flies_over_a_reactor_and_bombs_it() {
     use super::jumpjet_infantry_tests::{retail_dustbowl_rocketeer, retail_frame};
     use crate::sim::command::{Command, CommandEnvelope};
@@ -104,7 +104,7 @@ fn retail_dustbowl_kirov_flies_over_a_reactor_and_bombs_it() {
 /// ground target and drops real bombs, without another combatant changing
 /// its target or mission. A production witness, not a native comparison.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
     use super::jumpjet_infantry_tests::{retail_dustbowl_rocketeer, retail_frame};
     use crate::sim::mission::{MissionId, MissionType};
@@ -231,7 +231,7 @@ fn retail_dustbowl_hunting_kirov_flies_at_its_target_and_stays_on_hunt() {
 /// on Attack and burns the tank from there. A production witness, not a
 /// native comparison.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_floating_disc_lasers_a_tank_from_range() {
     use super::jumpjet_infantry_tests::{retail_dustbowl_rocketeer, retail_frame};
     use crate::sim::command::{Command, CommandEnvelope};

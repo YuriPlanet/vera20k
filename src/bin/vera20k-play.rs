@@ -20,7 +20,7 @@ const COUNTRIES: [LaunchCountry; 7] = [
 ];
 const USAGE: &str = "\
 Usage: vera20k-play [--ra2-dir DIR] [--map NAME_OR_PATH] [--script FILE]
-                    [--opponents 0..7] [--difficulty easy|normal|hard]
+                    [--opponents 0..7] [--difficulty easy|normal|hard|vera]
                     [--seed NUMBER] [--max-ticks NUMBER] [--spectate]
                     [--bot N=FILE]...
 
@@ -29,7 +29,7 @@ Defaults: Dustbowl.mmx, one normal opponent, seed 0, standard input.
 --spectate watches two or more opponents play each other.
 --bot N=FILE has bot module FILE (a .wasm file) play opponent N (1..7);
 every bot file must be in one folder.
-Retail files: --ra2-dir, RA2_DIR, or [paths] ra2_dir in config.toml.
+Retail files: --ra2-dir, RA2_DIR, or [Paths] GameDir in VERA.INI.
 ";
 
 struct Args {
@@ -105,7 +105,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                     "easy" => AiDifficulty::Easy,
                     "normal" => AiDifficulty::Normal,
                     "hard" => AiDifficulty::Hard,
-                    _ => return Err("--difficulty must be easy, normal or hard".into()),
+                    "vera" => AiDifficulty::Vera,
+                    _ => return Err("--difficulty must be easy, normal, hard or vera".into()),
                 }
             }
             "--seed" => {

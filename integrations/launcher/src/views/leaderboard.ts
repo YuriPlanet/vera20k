@@ -1,5 +1,5 @@
+import type { LobbyLeaderboardResponse } from '../backend/tauriBridge';
 import { playText } from '../features/playText';
-import { fetchLobbyLeaderboard } from '../backend/tauriBridge';
 import { rankBadgeLabel, renderRankBadgeSvg } from '../features/rankBadges';
 import { currentAvatarUrl } from '../state/persistence';
 import { L, esc, isLiveOnline, state, tr } from '../state/store';
@@ -9,9 +9,31 @@ import type { OnlineAuthTab } from './modals/authAndPlayerModals';
 
 export interface LeaderboardViewContext {
   renderAll: () => void;
+  loadLeaderboard: (season: number | null) => Promise<boolean | undefined>;
   setSubTab: (id: string) => void;
   openOnlineAuthModal: (tab?: OnlineAuthTab, prefill?: string) => void;
   openPlayerCard: (name: string) => void;
+}
+
+function emptyLeaderboard(board: LobbyLeaderboardResponse | null | undefined, reset: string): string {
+  const { leaderboard: t, onlineUi } = tr();
+  let title: string;
+  let hint = '';
+  if (board === undefined) title = t.loading;
+  else if (!board || !Array.isArray(board.players)) title = t.unavailable;
+  else if (board.season === null) title = onlineUi.noActiveSeason;
+  else if (board.players.length) {
+    title = L('No matching commanders', '未找到匹配的指挥官', 'Keine passenden Kommandanten', 'ไม่พบผู้บัญชาการที่ตรงกัน', 'Không tìm thấy chỉ huy phù hợp');
+  } else if (board.season === board.running) {
+    title = t.seasonLive(board.season);
+    hint = t.firstMatch;
+  } else title = t.emptyArchive;
+
+  return `<div role="status" class="h-full flex flex-col items-center justify-center text-center gap-3 p-8 text-xs text-[#92b8e2]">
+    <div class="text-sm font-semibold text-white">${esc(title)}</div>
+    ${hint ? `<p class="max-w-md">${esc(hint)}</p>` : ''}
+    ${reset}
+  </div>`;
 }
 
 export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContext): void {
@@ -22,7 +44,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
 
   if (isLiveOnline()) {
     const lb = state.online.leaderboard;
-    const rawPlayers = lb?.players || [];
+    const rawPlayers = Array.isArray(lb?.players) ? lb.players : [];
     const players = rawPlayers
       .filter((p) => !q || p.name.toLowerCase().includes(q))
       .sort((a, b) => a.rank - b.rank);
@@ -45,13 +67,13 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
             `ซีซัน ${lb.season} · ผู้บัญชาการจัดอันดับ ${lb.total} คน`,
             `Mùa ${lb.season} · ${lb.total} chỉ huy xếp hạng`
           )
-        : ou.noActiveSeason;
+        : '';
 
     stage.innerHTML = `
       <div class="shrink-0 mb-3 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(headingTitle)}</h1>
-          <p class="text-xs text-[#9ec4ea] mt-1">${esc(seasonLabel)} · ${esc(lobbyHostLabel())}</p>
+          <p class="text-xs text-[#9ec4ea] mt-1">${esc([seasonLabel, lobbyHostLabel()].filter(Boolean).join(' · '))}</p>
         </div>
         <div class="flex items-center gap-2">
           ${
@@ -126,18 +148,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
         <div class="flex-1 min-h-0 overflow-y-auto">
           ${
             players.length === 0
-              ? `<div class="h-full flex flex-col items-center justify-center text-center gap-3 p-8 text-xs text-[#92b8e2]">
-                  <div class="text-sm font-semibold text-white">${esc(q ? L('No matching commanders', '未找到匹配的指挥官', 'Keine passenden Kommandanten', 'ไม่พบผู้บัญชาการที่ตรงกัน', 'Không tìm thấy chỉ huy phù hợp') : ou.noActiveSeason)}</div>
-                  ${q ? reset : `<p class="max-w-md">${esc(
-                    L(
-                      'The live leaderboard from lobby.vera20k.org currently has no active ranked season entries. Select an archived season above if available, or refresh later.',
-                      '当前从 lobby.vera20k.org 获取的排位榜单为空（暂无进行中的排位赛季）。可切换历史赛季或稍后刷新。',
-                      'Die Live-Rangliste von lobby.vera20k.org enthält derzeit keine Einträge der laufenden Saison. Wähle oben ggf. eine frühere Saison oder aktualisiere später.',
-                      'ตารางอันดับสดจาก lobby.vera20k.org ยังไม่มีข้อมูลซีซันปัจจุบัน คุณสามารถเลือกดูซีซันก่อนหน้าด้านบนหรือรีเฟรชอีกครั้งภายหลัง',
-                      'Bảng xếp hạng trực tiếp từ lobby.vera20k.org hiện chưa có dữ liệu mùa giải đang chạy. Hãy chọn mùa giải cũ phía trên hoặc làm mới sau.'
-                    )
-                  )}</p>`}
-                </div>`
+              ? emptyLeaderboard(lb, q ? reset : '')
               : players
                   .map((p) => {
                     const total = p.wins + p.losses;
@@ -217,6 +228,19 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
     `;
   }
 
+  async function reload(season: number | null, notify: boolean): Promise<void> {
+    const loaded = await ctx.loadLeaderboard(season);
+    if (loaded === undefined) return;
+    ctx.renderAll();
+    if (!loaded) showToast(tr().leaderboard.unavailable, 'warning');
+    else if (notify) {
+      showToast(
+        L('Leaderboard refreshed', '天梯排行榜已刷新', 'Rangliste aktualisiert', 'รีเฟรชอันดับผู้นำแล้ว', 'Đã làm mới bảng xếp hạng'),
+        'success'
+      );
+    }
+  }
+
   setStageDelegation(stage, {
     onClick: (_e, target) => {
       if (target.closest('#lb-clear-search')) {
@@ -225,14 +249,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
         return;
       }
       if (target.closest('#lb-refresh-btn')) {
-        void fetchLobbyLeaderboard(state.online.lobbyUrl, state.online.selectedSeason).then((res) => {
-          if (res) state.online.leaderboard = res;
-          ctx.renderAll();
-          showToast(
-            L('Leaderboard refreshed', '天梯排行榜已刷新', 'Rangliste aktualisiert', 'รีเฟรชอันดับผู้นำแล้ว', 'Đã làm mới bảng xếp hạng'),
-            'success'
-          );
-        });
+        void reload(state.online.selectedSeason, true);
         return;
       }
       if (target.closest('#lb-signin-btn')) {
@@ -256,11 +273,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
     onChange: (_e, target) => {
       if (target.id === 'lb-season-select') {
         const val = (target as HTMLSelectElement).value;
-        state.online.selectedSeason = val ? Number(val) : null;
-        void fetchLobbyLeaderboard(state.online.lobbyUrl, state.online.selectedSeason).then((res) => {
-          if (res) state.online.leaderboard = res;
-          ctx.renderAll();
-        });
+        void reload(val ? Number(val) : null, false);
       }
     },
     onInput: (_e, target) => {

@@ -363,6 +363,13 @@ fn campaign_start_checkpoints_select_only_the_normal_route_targets() {
             },
         ),
         (
+            CHECKPOINT_CAMPAIGN_ALL1_CONTROLS,
+            movies::MoviesTarget::CampaignStart {
+                side: Allied,
+                target: movies::CampaignStartTarget::Restart(movies::RestartTarget::GameControls),
+            },
+        ),
+        (
             CHECKPOINT_CAMPAIGN_ALL1_RESTATE,
             movies::MoviesTarget::CampaignStart {
                 side: Allied,

@@ -220,7 +220,7 @@ pub enum SeatAction {
 }
 
 impl SeatAction {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::FillAi(Some(AiDifficulty::Easy)),
         Self::FillAi(Some(AiDifficulty::Normal)),
         Self::FillAi(Some(AiDifficulty::Hard)),
@@ -228,6 +228,7 @@ impl SeatAction {
         Self::CloseAll,
         Self::OpenClosed,
         Self::RemoveAi,
+        Self::FillAi(Some(AiDifficulty::Vera)),
     ];
     /// Its value in the room's Bulk Seat Actions list, whose caption is 0.
     pub fn code(self) -> i32 {
@@ -261,6 +262,7 @@ pub fn seat_actions(counts: SeatCounts) -> Vec<(SeatAction, bool)> {
             Some(AiDifficulty::Easy),
             Some(AiDifficulty::Normal),
             Some(AiDifficulty::Hard),
+            Some(AiDifficulty::Vera),
             None,
         ];
         items.extend(fill.map(|difficulty| (SeatAction::FillAi(difficulty), counts.ai_allowed)));
@@ -329,6 +331,7 @@ pub fn seat_action_text(action: SeatAction) -> String {
         SeatAction::FillAi(Some(AiDifficulty::Easy)) => fill("VERA:DifficultyEasy"),
         SeatAction::FillAi(Some(AiDifficulty::Normal)) => fill("VERA:DifficultyNormal"),
         SeatAction::FillAi(Some(AiDifficulty::Hard)) => fill("VERA:DifficultyHard"),
+        SeatAction::FillAi(Some(AiDifficulty::Vera)) => fill("VERA:DifficultyVera"),
         SeatAction::FillAi(None) => fill("VERA:RandomDifficulty"),
         SeatAction::CloseAll => crate::i18n::tr("VERA:CloseAll"),
         SeatAction::OpenClosed => crate::i18n::tr("VERA:OpenClosedSeats"),

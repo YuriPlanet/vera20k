@@ -97,10 +97,17 @@ export function getQuickMatchShowcasePool(): {
   });
 }
 
+// The lobby reports the running season even when the standings are being
+// refreshed or the player has selected a past season on the leaderboard.
+function quickMatchSeason(): number | null {
+  const { leaderboard, selectedSeason, ladderSeason } = state.online;
+  if (!leaderboard) return ladderSeason;
+  return selectedSeason === null ? leaderboard.season : leaderboard.running;
+}
+
 function formatQmSearchingHeading(pool: number | null): string {
   const t = tr().quickMatch;
-  const activeSeason =
-    isLiveOnline() && state.online.selectedSeason == null ? state.online.leaderboard?.season : null;
+  const activeSeason = isLiveOnline() ? quickMatchSeason() : null;
   if (activeSeason != null) {
     return pool != null
       ? L(
@@ -408,8 +415,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
   const timerStr = formatElapsedMmSs(qm.elapsed);
   const phaseStr = formatQmSearchWindowLabel(qm.elapsed, state.lang);
   const pct = Math.min(100, 26 + qm.elapsed * 1.2);
-  const activeSeason =
-    state.online.selectedSeason == null ? state.online.leaderboard?.season : null;
+  const activeSeason = quickMatchSeason();
   const seasonBadgeText = isLiveOnline()
     ? activeSeason != null
       ? L(
@@ -629,7 +635,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
             'พบคู่ต่อสู้จับคู่ด่วน — จัดอันดับ 1v1',
             'ĐÃ TÌM THẤY TRẬN — XẾP HẠNG 1v1'
           ),
-          subtitle: `vs Kironix (OS 38.2) · ${mapText('tourneyb').name}`,
+          subtitle: `vs Kironix · ${mapText('tourneyb').name}`,
         });
       }
     },

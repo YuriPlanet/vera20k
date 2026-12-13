@@ -301,6 +301,15 @@ impl TrackingFacts {
         !self.insignificant && !self.dont_score
     }
 
+    /// Does this structure keep a Short Game player in the match?
+    pub(crate) const fn sustains_base(self, ares: bool) -> bool {
+        if ares {
+            self.keep_alive
+        } else {
+            self.counts_toward_limbo_tracking() && !self.unit_like_building
+        }
+    }
+
     /// The retained type admission used by both tracking writers and hashing.
     pub(crate) const fn naval_combatant(self) -> bool {
         self.naval_combatant

@@ -161,7 +161,7 @@ fn apply_skirmish_setups_outcome(
     outcome: SetupOutcome,
 ) {
     match outcome {
-        SavedSeedOutcome::BeginConvert(_) => {}
+        SavedSeedOutcome::BeginConvert(_) | SavedSeedOutcome::OpenReplays => {}
         SetupOutcome::Close => close_skirmish_setups(skirmish_shell),
         SetupOutcome::Save { description, .. } => {
             let name = String::from_utf16_lossy(description.units());

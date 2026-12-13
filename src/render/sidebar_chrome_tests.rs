@@ -20,7 +20,7 @@ fn retail_ra2_dir() -> PathBuf {
                 .ok()
                 .map(|config| config.paths.ra2_dir)
         })
-        .expect("set RA2_DIR or provide config.toml for the ignored retail test")
+        .expect("set RA2_DIR or provide VERA.INI for the ignored retail test")
 }
 
 fn test_mix(name: &str, body: &[u8]) -> MixArchive {

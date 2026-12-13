@@ -46,6 +46,13 @@ Turning off Require password clears the entry before creating the room.
 * **Multiplayer** remembers locally edited custom room rules. Joining a room
   respects the host and reopening keeps room settings. Quick Match remembers
   preferred country and color independently of the host's fixed rules.
+  The Ready count includes players and spectators. The roster shows who
+  needs a map, is downloading one or is still syncing. Clients that do
+  not report transfers may show Needs map or Syncing until verification.
+  The lobby supplies the base Rules, Art, AI and game mode INIs. If the
+  lobby still finds a gameplay difference, hover over **Game data differs**
+  in the roster. Version conflicts appear in room chat with details.
+  Use Retry sync if your local game check failed.
 
 The launcher imports unset offline preferences from the game once. Changes to
 the game's own menu defaults do not replace saved setups. Engines supporting

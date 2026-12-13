@@ -22,7 +22,7 @@ Where the code disagrees with this page, the code is right; fix this page in the
 Launch
 ├─ EA logo / intro movie (only Esc skips them; the intro plays on the first launch only)
 ├─ Startup splash (at least 6 s, no controls)
-├─ Startup failure card (game files not found / menu failed to load / config.toml unreadable / settings folder unusable)
+├─ Startup failure card (game files not found / menu failed to load / VERA.INI unreadable / settings folder unusable)
 │   ├─ Quit
 │   └─ Import Game Files (Android only) → Choose Folder / Choose ZIP / Cancel / Close
 ├─ Update offer (desktop only, appears before the main menu at startup, or once it is idle): Update or Download / Skip Version【[VERA] SkipUpdate】/ Later
@@ -100,7 +100,7 @@ Launch
     │
     ├─ Options (6 pages, see the table below)
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
-    │   ├─ Mods (not in the web build): mod list, Use This Mod【config.toml [paths] mod; restarts】,
+    │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
@@ -132,16 +132,20 @@ The Audio page's Output Device list picks where the music and sound play. Its fi
 
 ## 2. In a match
 
+In campaign and skirmish, open **Game Controls** to see all seven tabs on the right. You can switch directly between settings. **Sound** opens Themes and the volume sliders. Choose the output device beside Language in **General** on supported platforms. Network matches keep the five shortcuts and the full Options pages.
+
 ```
 In a match
 ├─ In-game menu (Esc or the sidebar Options tab; pauses the local game while open)
-│   ├─ Game Controls page (always shown first)
-│   │   Game Speed【[Options] GameSpeed】, Scroll Rate, the three volumes, Target Lines, See Hidden Objects, Tooltips
-│   │   Buttons: Set Window Size (desktop only), Keyboard, Sound
-│   ├─ Options column: Keyboard + the 6 Options pages above (no Mods) + Back
-│   │   Online matches add "Internet Game Controls": Connection, Game Speed (this run only, sent on Resume)
-│   ├─ Sound page: the three volumes, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】, track list, Play, Stop, Back
-│   ├─ Keyboard page (same as the front end)
+│   ├─ Game Controls → Game Speed【[Options] GameSpeed】, Scroll Rate, Target Lines, See Hidden Objects, Tooltips
+│   │   ├─ Sound → Themes, music, sound and voice volume, track list, Play / Stop【[Audio] InGameMusic】, Shuffle / Repeat【[Audio] IsScoreShuffle / IsScoreRepeat】
+│   │   ├─ Keyboard → key bindings
+│   │   ├─ Display → Display Options, including Set Window Size beside Zoom (desktop)
+│   │   ├─ Gameplay → Game Options, including Connection and Game Speed in non-relay Internet matches (sent on Resume)
+│   │   ├─ General → language, menus, startup, Experimental and the audio output device in single player
+│   │   ├─ Interface (single player) → radar, health bars, timers and Edit Layout
+│   │   ├─ Mouse (single player, Controls on Android) → scrolling, orders, beacons, wheel zoom and queues
+│   │   └─ Back → Game Controls from a settings tab, then the pause menu
 │   ├─ Load / Save / Delete Game (single player only): save list, save name, confirmation
 │   ├─ Abort Mission → Leave / Restart (campaign) or Observe (network) / Resume Mission
 │   │      In a WOL tournament this is Surrender instead: OK / Cancel
@@ -180,9 +184,9 @@ Remove an item here once it is fixed.
 
 **One setting, several entry points**
 
-- The three volumes appear in 4 places: the Audio Options page, the in-match Game Controls page, the Sound page, and Sound Options under WOL Options.
+- Audio Options, Themes and WOL Sound Options share the three volume sliders.
 - Scroll Rate, Target Lines, See Hidden Objects and Tooltips appear on both Game Controls and an Options page.
-- In a match, the Keyboard page has 3 entry points.
+- In network matches, the Controls and Audio Options pages also open Keyboard and Themes.
 - Full Screen, Performance Stats and Language are in both the front-end Esc menu and Options.
 - Online matches have two Game Speed sliders that apply differently and have different ranges.
 
@@ -194,7 +198,7 @@ Remove an item here once it is fixed.
 
 **Changes not saved, or shown state out of date**
 
-- Changes on the in-match Sound page are not written to VERA.INI right away; they wait for a later full save.
+- Changes on the Themes page take effect immediately. The next full settings save writes them to VERA.INI.
 - After Ctrl+Alt+L locks the cursor, the Options checkbox does not follow.
 - The online lobby's Observe checkbox is saved only by WOL Options OK.
 - Going from Options to Keyboard and back does not write earlier Options changes to the file.

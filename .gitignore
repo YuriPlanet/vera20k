@@ -6,8 +6,19 @@
 **/*.py[co]
 **/graphify-out/
 
+# Keep the former machine-local file ignored after migration.
 config.toml
+config.toml.launcher-bak
 /VERA.INI
+/Account.json
+/.game-options.lock
+/Maps/
+/Mods/
+/Bots/
+/MapPreviews/
+/wasm-storage/
+/wolinfoMD.ini
+/coopsave.ini
 /VERARULES.INI
 
 .vscode/

@@ -93,8 +93,8 @@ Du brauchst:
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# Bearbeite config.toml und setze ra2_dir auf deinen Spielordner, bevor du das Spiel startest:
+cp VERA.INI.example VERA.INI
+# Bearbeite VERA.INI und setze GameDir auf deinen Spielordner, bevor du das Spiel startest:
 cargo run --release --bin vera20k
 ```
 

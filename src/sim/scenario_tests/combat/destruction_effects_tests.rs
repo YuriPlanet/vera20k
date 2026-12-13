@@ -819,9 +819,9 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
 /// anim as native does. An independently placed MCV then
 /// plays one of its own `Explosion=` anims and throws `MetallicDebris=`
 /// chunks, all with `0x600`/0. Ignored: needs the retail install (`RA2_DIR`
-/// or `config.toml`).
+/// or `VERA.INI`).
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn retail_dustbowl_death_anims_use_the_types_lists() {
     let dir = std::env::var("RA2_DIR")
         .ok()
@@ -829,7 +829,7 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             crate::test_fixture::game_config()
-                .expect("set RA2_DIR or provide config.toml for this ignored test")
+                .expect("set RA2_DIR or provide VERA.INI for this ignored test")
                 .paths
                 .ra2_dir
         });

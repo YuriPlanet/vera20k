@@ -527,7 +527,7 @@ pub fn is_macos_app_bundle_exe(exe: &Path) -> bool {
 }
 
 /// Returns the VERA20k engine's own data directory (where `Maps/`, `Mods/`, `replays/`,
-/// and `config.toml` live).
+/// and `VERA.INI` live).
 pub fn vera_data_dir(vera_bin: Option<&str>) -> PathBuf {
     if cfg!(target_os = "macos") {
         if let Some(home) = dirs::home_dir() {
@@ -648,46 +648,57 @@ pub fn is_valid_ra2_dir(dir: &Path) -> bool {
     })
 }
 
-/// Parses `ra2_dir = "..."` from a VERA20k `config.toml` file.
-pub fn read_ra2_dir_from_toml(path: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(path).ok()?;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        let Some((key, rest)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if key.trim() != "ra2_dir" {
-            continue;
-        }
-        let val = rest.trim();
-        let unquoted = if let Some(s) = val.strip_prefix('"') {
-            let mut out = String::new();
-            let mut chars = s.chars();
-            while let Some(c) = chars.next() {
-                match c {
-                    '\\' => {
-                        if let Some(next) = chars.next() {
-                            out.push(next);
-                        }
-                    }
-                    '"' => break,
-                    other => out.push(other),
-                }
-            }
-            out
-        } else if let Some(s) = val.strip_prefix('\'') {
-            s.split('\'').next().unwrap_or("").to_string()
-        } else {
-            continue;
-        };
-        if !unquoted.trim().is_empty() {
-            return Some(PathBuf::from(unquoted));
-        }
+/// The engine owns both profile selection and the read-only migration
+/// preview. Send the original source to a child that still needs to import,
+/// but use the destination for user content, even before the first save.
+fn installation(directory: &Path, platform: &Path) -> (PathBuf, Option<PathBuf>) {
+    match vera20k_util::util::config::GameConfig::for_installation(directory, platform) {
+        Ok(config) => (
+            config.paths.settings_dir().to_owned(),
+            config.paths.has_saved_game_dir().then_some(config.paths.ra2_dir),
+        ),
+        Err(_) => (directory.to_owned(), None),
     }
-    None
+}
+
+fn platform_profile() -> PathBuf {
+    vera20k_util::util::config::default_settings_dir().unwrap_or_else(|_| vera_data_dir(None))
+}
+
+fn program_folder(vera_bin: Option<&str>) -> Option<&Path> {
+    vera_bin
+        .map(Path::new)
+        .filter(|p| p.is_absolute() && !is_macos_app_bundle_exe(p))
+        .and_then(Path::parent)
+}
+
+pub fn vera_config_root(vera_bin: Option<&str>) -> PathBuf {
+    let platform = platform_profile();
+    program_folder(vera_bin)
+        .map(|bin| portable_config_root(bin, &platform).to_owned())
+        .unwrap_or(platform)
+}
+
+fn portable_config_root<'a>(bin: &'a Path, platform: &'a Path) -> &'a Path {
+    use vera20k_util::util::config::{profile_path, GameConfig};
+    if bin == platform || profile_path(bin).exists() {
+        return bin;
+    }
+    match GameConfig::for_installation(bin, platform) {
+        Ok(cfg) if cfg.paths.settings_dir() == platform && cfg.paths.migration_source().is_none() => platform,
+        _ => bin,
+    }
+}
+
+fn installed_profile(vera_bin: Option<&str>) -> (PathBuf, Option<PathBuf>) {
+    let platform = platform_profile();
+    installation(program_folder(vera_bin).unwrap_or(&platform), &platform)
+}
+
+/// A custom profile moves Mods, Maps and previews. Staged launch files,
+/// logs and replays still belong to the normal working directory.
+pub fn vera_profile_dir(vera_bin: Option<&str>) -> PathBuf {
+    installed_profile(vera_bin).0
 }
 
 fn find_in_path(exe_name: &str) -> Option<PathBuf> {
@@ -901,8 +912,8 @@ pub fn detect_install(
     {
         let mut ra2_candidates: Vec<PathBuf> = Vec::new();
 
-        // Check existing VERA20k config.toml first
-        if let Some(p) = read_ra2_dir_from_toml(&data_dir.join("config.toml")) {
+        // Check existing VERA20k VERA.INI first
+        if let Some(p) = installed_profile(vera_bin.as_deref()).1 {
             ra2_candidates.push(p);
         }
 
@@ -1014,21 +1025,93 @@ mod tests {
     }
 
     #[test]
-    fn parses_ra2_dir_from_toml_with_escapes() {
-        let dir = std::env::temp_dir().join(format!(
-            "vera_launcher_cfg_test_{}",
-            std::process::id()
-        ));
-        let _ = fs::create_dir_all(&dir);
-        let toml = dir.join("config.toml");
-        fs::write(
-            &toml,
-            "[paths]\n# comment\nra2_dir = \"C:\\\\Games\\\\Red Alert II\"\n",
-        )
-        .unwrap();
-        let parsed = read_ra2_dir_from_toml(&toml).unwrap();
-        assert_eq!(parsed, PathBuf::from(r"C:\Games\Red Alert II"));
-        let _ = fs::remove_dir_all(&dir);
+    fn reads_relative_game_folder_from_mixed_encoding_profile() {
+        let dir = std::env::temp_dir().join(format!("vera_launcher_cfg_test_{}",std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let profile = dir.join("VERA.INI");
+        fs::write(&profile,b"[Other]\nGameDir=wrong\nHandle=Jos\xe9\n[PATHS]\ngamedir=Red Alert II ; old game\n").unwrap();
+        assert_eq!(installation(&dir, &dir).1, Some(dir.join("Red Alert II")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn launcher_follows_the_profile_before_and_after_migration() {
+        let dir = std::env::temp_dir().join(format!("vera_launcher_redirect_{}", std::process::id()));
+        let custom = dir.join("custom");
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(dir.join("config.toml"), "[paths]\nra2_dir='temporary'\n").unwrap();
+        fs::write(dir.join("config.toml.launcher-bak"),
+            "[paths]\nra2_dir=\"original\" # old installation\nsettings_dir='custom'\n").unwrap();
+        assert_eq!(installation(&dir, &dir), (custom.clone(), Some(dir.join("original"))));
+        fs::write(dir.join("VERA.INI"), "[Paths]\nSettingsDir=custom\n").unwrap();
+        fs::write(custom.join("vera.ini"), "[Paths]\nGameDir=\"game; edition\"\n").unwrap();
+        assert_eq!(installation(&dir, &dir), (custom.clone(), Some(custom.join("game; edition"))));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn launcher_ignores_portable_files_after_migration() {
+        let root = std::env::temp_dir().join(format!("launcher-portable-{}", uuid::Uuid::new_v4()));
+        let bin = root.join("app");
+        let platform = root.join("profile");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&platform).unwrap();
+        let profile = platform.join("vera.ini");
+        fs::write(&profile, "[Audio]\nScoreVolume=0.25\n").unwrap();
+        let old = bin.join("config.toml");
+        let backup = bin.join("config.toml.launcher-bak");
+        fs::write(&old, "[paths]\nra2_dir='original'\n").unwrap();
+        let selected = || installation(portable_config_root(&bin, &platform), &platform);
+        assert_eq!(portable_config_root(&bin, &platform), bin);
+        assert_eq!(selected(), (platform.clone(), Some(bin.join("original"))));
+
+        fs::write(&profile, "[Paths]\nGameDir=game\n").unwrap();
+        let expected = (platform.clone(), Some(platform.join("game")));
+        assert_eq!(selected(), expected);
+        fs::write(&old, "[paths]\nra2_dir='other'\nsettings_dir='elsewhere'\n").unwrap();
+        for header in ["[Paths]", "[ Paths ]", "[pAtHs] # comment"] {
+            fs::write(&profile, format!("{header}\nGameDir=game\n")).unwrap();
+            assert_eq!(portable_config_root(&bin, &platform), platform);
+            assert_eq!(selected(), expected);
+        }
+        fs::write(&profile, "[Paths]\nGameDir=\n").unwrap();
+        assert_eq!(selected(), (platform.clone(), None));
+        fs::write(&profile, b"[ Paths ] ; Jos\xe9\nGameDir=game\n").unwrap();
+        fs::write(&backup, "broken").unwrap();
+        fs::remove_file(&old).unwrap();
+        assert_eq!(selected(), expected);
+        fs::remove_file(backup).unwrap();
+        assert_eq!(selected(), expected);
+
+        fs::write(&old, "[paths]\nra2_dir='other'\nsettings_dir='elsewhere'\n").unwrap();
+        fs::write(bin.join("Vera.Ini"), "[ Paths ] # local\nGameDir=local\n").unwrap();
+        assert_eq!(selected(), (bin.clone(), Some(bin.join("local"))));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn upgrading_another_install_keeps_the_custom_profile_in_the_launcher() {
+        let root = std::env::temp_dir().join(format!("launcher-pair-{}", uuid::Uuid::new_v4()));
+        let first = root.join("first");
+        let second = root.join("second");
+        let platform = root.join("profile");
+        let custom = second.join("player");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(first.join("config.toml"), "[paths]\nra2_dir='one'\n").unwrap();
+        fs::write(second.join("config.toml"), "[paths]\nra2_dir='two'\nsettings_dir='player'\n").unwrap();
+        for bin in [&first, &second] {
+            let config = vera20k_util::util::config::GameConfig::for_installation(bin, &platform).unwrap();
+            config.paths.commit_migration().unwrap();
+            fs::write(bin.join("config.toml"), "broken").unwrap();
+        }
+        assert_eq!(installation(&first, &platform), (platform.clone(), Some(first.join("one"))));
+        assert_eq!(installation(&second, &platform), (custom, Some(second.join("two"))));
+        let moved = root.join("renamed");
+        fs::rename(&first, &moved).unwrap();
+        assert_eq!(portable_config_root(&moved, &platform), moved);
+        assert_eq!(installation(&moved, &platform), (platform.clone(), Some(moved.join("one"))));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -23,7 +23,7 @@ pub struct WindowFocus {
     /// Recheck X11 input focus while a keyboard grab masks real focus events.
     #[cfg(target_os = "linux")]
     x11_focus_recheck: Option<crate::util::time::Instant>,
-    /// `[gameplay] pause_on_focus_loss`: whether a deactivated window freezes
+    /// `[VERA] PauseOnFocusLoss`: whether a deactivated window freezes
     /// the match the way native does. Off, the match runs on in the background.
     pause_on_focus_loss: bool,
     /// Whether the window has no visible surface — minimised, or occluded on
@@ -62,7 +62,7 @@ impl WindowFocus {
         self.window_hidden
     }
 
-    /// `[gameplay] pause_on_focus_loss`.
+    /// `[VERA] PauseOnFocusLoss`.
     pub fn pauses_on_focus_loss(&self) -> bool {
         self.pause_on_focus_loss
     }

@@ -14,7 +14,7 @@ lang: ar
 
 ```sh
 sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config
-cp config.toml.example config.toml    # عيّن ra2_dir قبل التشغيل
+cp VERA.INI.example VERA.INI    # عيّن GameDir قبل التشغيل
 cargo build --release --bin vera20k
 ```
 

@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HdMapPreview, LocalMapEntry } from '../backend/tauriBridge';
-import { AUDIO_CUE_ORDER, AUDIO_CUE_SPECS, LOOKAHEAD_SEC, LobbyAudioCueManager, MASTER_GAIN_SCALE, areAllRoomHumansReady, clampAudioVolume, computeToneEnvelope, isWhisperOrMention, shouldTriggerAllReadyCue, type AudioContextLike } from '../features/audioCues';
+import { AUDIO_CUE_ORDER, AUDIO_CUE_SPECS, LOOKAHEAD_SEC, LobbyAudioCueManager, MASTER_GAIN_SCALE, clampAudioVolume, computeToneEnvelope, isWhisperOrMention, type AudioContextLike } from '../features/audioCues';
 import { installCustomSelects } from '../features/customSelect';
 import {
   assertNoDuplicateIds, flushAsync, indexHtml, mockEarthCtrl, mocks, mountFreshDom, repoRoot, resetLauncherState,
@@ -134,32 +134,6 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     expect(isWhisperOrMention('@Halvor准备了吗', 'Halvor', false)).toBe(true);
     expect(isWhisperOrMention('Halvor在吗', 'Halvor', false)).toBe(true);
     expect(isWhisperOrMention('你好Halvor在吗', 'Halvor', false)).toBe(true);
-
-    expect(areAllRoomHumansReady([{ isAi: false, isHost: true, ready: false }])).toBe(false);
-    expect(
-      areAllRoomHumansReady([
-        { isAi: false, isHost: true, ready: false },
-        { isAi: true, isHost: false, ready: true },
-      ])
-    ).toBe(false);
-    expect(
-      areAllRoomHumansReady([
-        { isAi: false, isHost: true, ready: false },
-        { isAi: false, isHost: false, ready: true },
-      ])
-    ).toBe(true);
-    expect(
-      shouldTriggerAllReadyCue(false, [
-        { isAi: false, isHost: true, ready: false },
-        { isAi: false, isHost: false, ready: true },
-      ])
-    ).toBe(true);
-    expect(
-      shouldTriggerAllReadyCue(true, [
-        { isAi: false, isHost: true, ready: false },
-        { isAi: false, isHost: false, ready: true },
-      ])
-    ).toBe(false);
 
     // 2. Manager synthesis, gating, cooldowns, AudioContext states & attention routing
     let nowMs = 10_000;
@@ -783,61 +757,40 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     });
     expect(triggerSpy).not.toHaveBeenCalled();
 
-    // Opponent marks ready -> transitions room to all-ready -> allReady cue
-    app.applyLobbyEvents({
-      cursor: 5002,
-      events: [
-        {
-          sequence: 5002,
-          kind: 'ready',
-          payload: { from: 'Tanya', ready: true },
-        },
-      ],
-    });
-    expect(triggerSpy).toHaveBeenCalledWith(
-      'allReady',
-      expect.any(Object),
-      expect.objectContaining({ isUnfocused: true })
-    );
+    // A spectator must finish their map check before the sound or chat announces readiness.
+    vi.useFakeTimers();
+    try {
+      const room = app.state.online.room;
+      room.hostName = 'Halvor';
+      room.hostOptions = { map_metadata: { source_sha256: 'a'.repeat(64) } };
+      room.members.push({ name: 'Observer', flags: 0, player_id: 'p4' });
+      app.state.activeRoom.spectators = [{ name: 'Observer', id: 'spec', isMe: false, os: 12 }];
+      const report = (from: string, status: number) => ({ kind: 'map_status', payload: { from, status } });
+      const ready = (from: string, ready = true) => ({ kind: 'ready', payload: { from, ready } });
+      const cues = () => triggerSpy.mock.calls.filter(([kind]) => kind === 'allReady');
+      app.applyLobbyEvents({ cursor: 5002, events: [
+        report('Halvor', 1), report('Tanya', 1), ready('Tanya'), report('Observer', 2), ready('Observer'),
+      ] });
+      vi.advanceTimersByTime(1000);
+      expect(cues()).toHaveLength(0);
+      app.applyLobbyEvents({ cursor: 5003, events: [report('Observer', 1)] });
+      vi.advanceTimersByTime(1000);
+      expect(cues()).toHaveLength(1);
+      expect(triggerSpy).toHaveBeenCalledWith(
+        'allReady', expect.any(Object), expect.objectContaining({ isUnfocused: true })
+      );
 
-    // Cosmetic room options revision (same roster & map) followed by guest re-ready must NOT spam allReady
-    triggerSpy.mockClear();
-    app.audioCueManager.resetCooldowns();
-    app.applyLobbyEvents({
-      cursor: 50021,
-      events: [
-        {
-          sequence: 50021,
-          kind: 'options',
-          payload: {
-            revision: 2,
-            options: {
-              launch: { selected_map_file: 'heck.map' },
-              slots: [
-                { name: 'Halvor', ai: false, country: 0, color_index: 0 },
-                { name: 'Tanya', ai: false, country: 1, color_index: 1 },
-              ],
-            },
-          },
-        },
-        {
-          sequence: 50022,
-          kind: 'ready',
-          payload: { from: 'Tanya', ready: true },
-        },
-      ],
-    });
-    expect(triggerSpy).not.toHaveBeenCalledWith('allReady', expect.any(Object), expect.any(Object));
-
-    // Explicit unready -> ready DOES trigger allReady again
-    app.applyLobbyEvents({
-      cursor: 50023,
-      events: [
-        { sequence: 50023, kind: 'ready', payload: { from: 'Tanya', ready: false } },
-        { sequence: 50024, kind: 'ready', payload: { from: 'Tanya', ready: true } },
-      ],
-    });
-    expect(triggerSpy).toHaveBeenCalledWith('allReady', expect.any(Object), expect.any(Object));
+      // Reconfirming unchanged settings stays quiet. An explicit unready/ready counts again.
+      app.audioCueManager.resetCooldowns();
+      app.applyLobbyEvents({ cursor: 5004, events: [ready('Tanya'), report('Tanya', 1)] });
+      vi.advanceTimersByTime(1000);
+      expect(cues()).toHaveLength(1);
+      app.applyLobbyEvents({ cursor: 5005, events: [ready('Tanya', false), ready('Tanya')] });
+      vi.advanceTimersByTime(1000);
+      expect(cues()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // host_changed to another player does not fire & resets seat.ready; host_changed back to ME fires playerJoined
     triggerSpy.mockClear();

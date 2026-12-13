@@ -89,7 +89,7 @@ sccache --show-stats                  # hits, misses, cache location
 - **选择文件夹** 打开 `ACTION_OPEN_DOCUMENT_TREE`（`VeraActivity.startFolderPicker`）。顶层没有 `ra2md.mix` 与 `ra2.mix` 的树会在复制任何内容前被拒绝。
 - **选择 ZIP** 针对该文件夹的一个 ZIP 打开 `ACTION_OPEN_DOCUMENT`（`startZipPicker`）。文件可来自任何提供方，包括无法挑选文件夹树的 Google Drive，玩家因此不必先用文件管理器解压。`AssetImportJob.unzip` 把条目流式写入导入文件夹。绝对路径条目或带 `..` 步骤的条目会拒绝整个 ZIP；没有 ZIP UTF-8 标志的名称按 Latin-1 读取，以 Windows 代码页命名的文件夹因此不会卡住导入。游戏文件夹是离 ZIP 顶层最近、且含有档案的那个：可能是根，通常就是被压缩的文件夹本身。配置记录该文件夹，旁边的东西（macOS 的 `__MACOSX`）留在副本中不用。同一深度出现两个这样的文件夹会拒绝该 ZIP。流只有在结束时才到达 ZIP 自己的条目列表，因此档案要等所有条目取出后才校验，但仍早于任何发布。损坏或被截断的 ZIP 会带着读取器发现的问题被拒绝。未压缩且大小跟在其数据之后的条目也一样——某些流式压缩器会这样写，而 Java 的 `ZipInputStream` 读不了；玩家需重新压缩该文件夹。Google Drive 这类云提供方可能在第一个字节到达前先抓取整个 ZIP：卡片在此之前显示 0 MB，取消会把 `CancellationSignal` 传给提供方以停止抓取。
 
-两条路径需要同样的可用空间，并复制进新的 `files/ra2-staging-*` 文件夹，同时旧安装保持选中（`AssetImportJob.run`）。卡片按 16 MB 步进统计已复制的兆字节；取消会等到部分副本被删除。只有完整副本才重命名为 `files/ra2-import-*`，随后写入 `config.toml`。导入中途被杀死的进程永不删除自己的暂存文件夹，因此每次导入先删掉任何 `ra2-staging-*` 文件夹（`removeAbandoned`），再检查可用空间；安装目录永远不会叫这个名字。旧版本下被杀死留下的文件夹命名得像安装目录，会保留下来，更早的安装也保留。所选文件夹或 ZIP 永不改动。活动通过 URI 区分两种答案（`DocumentsContract.isTreeUri`），两者都经同一个 `nativeOnFolderPicked` 调用返回。
+两条路径需要同样的可用空间，并复制进新的 `files/ra2-staging-*` 文件夹，同时旧安装保持选中（`AssetImportJob.run`）。卡片按 16 MB 步进统计已复制的兆字节；取消会等到部分副本被删除。只有完整副本才重命名为 `files/ra2-import-*`，随后写入 `VERA.INI`。导入中途被杀死的进程永不删除自己的暂存文件夹，因此每次导入先删掉任何 `ra2-staging-*` 文件夹（`removeAbandoned`），再检查可用空间；安装目录永远不会叫这个名字。旧版本下被杀死留下的文件夹命名得像安装目录，会保留下来，更早的安装也保留。所选文件夹或 ZIP 永不改动。活动通过 URI 区分两种答案（`DocumentsContract.isTreeUri`），两者都经同一个 `nativeOnFolderPicked` 调用返回。
 
 <a id="hd-map-previews"></a>
 
@@ -122,7 +122,7 @@ New Mod 与 Rename Mod 在页面自己的对话框里询问名称（`ui::mods_sh
 
 ## 从快捷方式启动 mod
 
-启动器快捷方式可让游戏以某个 mod 启动，而不改变玩家自己的选择。其 intent 携带 `org.vera20k.ENTRY` extra，活动只交接一次（`VeraActivity.takeLaunchEntry`）：`mod:<folder>` 给出选择，`--mod <folder>` 给出桌面式启动（`app::mods::launch_entry_switch`），该文件夹只在本次启动加载，`config.toml` 保留玩家的 `[paths] mod`。
+启动器快捷方式可让游戏以某个 mod 启动，而不改变玩家自己的选择。其 intent 携带 `org.vera20k.ENTRY` extra，活动只交接一次（`VeraActivity.takeLaunchEntry`）：`mod:<folder>` 给出选择，`--mod <folder>` 给出桌面式启动（`app::mods::launch_entry_switch`），该文件夹只在本次启动加载，`VERA.INI` 保留玩家的 `[Paths] Mod`。
 
 Add Desktop Entry 固定的则是 `modid:<id>`。id 是文件夹 `.vera20k-mod-id` 中的十六进制字符串，在创建、导入或固定 mod 时写入；Android crate 把它转换成当前持有它的文件夹，重命名后的 mod 因此仍保有快捷方式。启动器拥有快捷方式的标签，标签保持固定时的名称。启动时活动会禁用 id 已无文件夹持有的固定快捷方式。
 
@@ -208,7 +208,7 @@ python android/tools/make_launcher_icons.py
 - **片头动画能播放，触摸可跳过。** 动画期间点按会记录 `Touch skipped the movie` 并落到外壳（`Loaded ra2ts_l.bik for main menu`，音乐 `Drok`），后者正常绘制。
 - **窗口在整个进程生命周期持有 `KEEP_SCREEN_ON`**，动画无需合成输入即可保持屏幕。
 - **离开与返回两个方向都可行**：熄屏再唤醒、HOME 再进入，都会记录 `Application resumed — surface rebuilt` 并重新绘制菜单；从菜单退出再点图标是冷启动。
-- **成功导入已演练。** 没有安装时卡片提供导入游戏文件；选择文件夹打开系统选择器，所选树复制进 `files/ra2`，写入 `files/config.toml`，卡片显示该副本（`Game files: /data/user/0/org.vera20k/files/ra2`），下次启动即可游玩。没有 `ra2md.mix`/`ra2.mix` 的文件夹在复制前被拒绝。失败与取消的副本需要用更新后的导入流程做设备测试。
+- **成功导入已演练。** 没有安装时卡片提供导入游戏文件；选择文件夹打开系统选择器，所选树复制进 `files/ra2`，写入 `files/VERA.INI`，卡片显示该副本（`Game files: /data/user/0/org.vera20k/files/ra2`），下次启动即可游玩。没有 `ra2md.mix`/`ra2.mix` 的文件夹在复制前被拒绝。失败与取消的副本需要用更新后的导入流程做设备测试。
 - 在设备上运行的一切都用 `--profile fast`（或 `shipping`）构建原生侧：`dev` 配置慢到片头动画会饿死主线程，Android 因 ANR 杀掉应用。
 - 使用的工具链：cmdline-tools 23.0、platforms/android-36、build-tools 36.1.0、NDK 28.2.13676358、AGP 8.11.1、Gradle 8.13、JDK 19。
 

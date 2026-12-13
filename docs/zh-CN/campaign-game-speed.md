@@ -10,7 +10,7 @@ lang: zh-CN
 
 原版游戏中，每个战役任务都以“快”开始；如果游戏不是用 `-SPEEDCONTROL` 启动的，对局内菜单在战役中会隐藏“游戏速度”。即便如此，重新开始和下一关仍会回到“快”。
 
-在 VERA 中，对局中按 Escape 打开的“游戏控制”页面在战役任务里始终显示“游戏速度”。在那里选择的速度会在关闭菜单时生效，和遭遇战一样。
+在 VERA 的战役任务中，按 **Esc** 打开菜单，选择**游戏控制**，就能调整**游戏速度**。和遭遇战一样，离开游戏控制页时，新速度就会生效。
 
 ## 作用
 
@@ -23,4 +23,4 @@ lang: zh-CN
 
 ## 代码
 
-`src/app/match_bootstrap.rs` 中的 `PreparedCampaignStartup::launch_options_at` 会把速度带入重新开始和下一关；`src/app/input/in_game_options.rs` 中的 `input::in_game_options::init` 决定“游戏控制”何时显示“游戏速度”。
+`src/app/match_bootstrap.rs` 中的 `PreparedCampaignStartup::launch_options_at` 会把速度带入重新开始和下一关；`src/app/input/in_game_options.rs` 中的 `input::in_game_options::on_open` 决定“游戏控制”何时显示“游戏速度”。

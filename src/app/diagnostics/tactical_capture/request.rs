@@ -231,7 +231,8 @@ impl TacticalCaptureRequest {
     }
 
     pub fn validate_runtime_environment(&self) -> Result<()> {
-        self.contract.value.validate_environment()
+        self.contract.value.validate_environment()?;
+        crate::util::config::GameConfig::validate_capture_profile()
     }
 }
 
