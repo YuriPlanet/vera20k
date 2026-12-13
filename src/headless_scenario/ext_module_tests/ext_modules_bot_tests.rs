@@ -306,10 +306,10 @@ fn structures(scene: &HeadlessScenario, index: usize) -> usize {
     let owner = sim.houses().order()[index];
     sim.entities()
         .iter_sorted()
-        .filter(|(_, entity)| {
+        .filter(|&(id, entity)| {
             entity.owner() == owner
                 && entity.category() == crate::map::entities::EntityCategory::Structure
-                && entity.lifecycle.object_alive()
+                && sim.entities().is_object_alive(id)
         })
         .count()
 }
