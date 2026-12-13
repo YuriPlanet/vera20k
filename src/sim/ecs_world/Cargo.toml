@@ -39,8 +39,6 @@ wasm-threads = [
     "vera20k-sim-bridge/wasm-threads",
 ]
 dev-overlays = []
-phobos = []
-verax = []
 telemetry = [
     "vera20k-util/telemetry",
     "vera20k-sim-base/telemetry",
