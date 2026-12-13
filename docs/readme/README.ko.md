@@ -93,7 +93,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # 실행 전에 VERA.INI을 편집하여 GameDir을 게임 폴더로 설정하세요:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 이제 게임이 시작됩니다. 개발과 테스트를 즐겨보세요!

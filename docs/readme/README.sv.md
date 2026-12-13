@@ -98,7 +98,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Redigera VERA.INI och ange din spelmapp i GameDir innan du kör:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 Nu borde spelet starta. Ha så kul med att utveckla och testa det!

@@ -100,7 +100,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Edita VERA.INI y asigna a GameDir la carpeta de tu juego antes de ejecutar:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 El juego ya debería iniciarse. ¡Diviértete desarrollándolo y probándolo!
