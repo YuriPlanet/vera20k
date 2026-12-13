@@ -1773,6 +1773,159 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
     );
 }
 
+/// An inland base on a water map wants a coastal MCV (`ExpandBases=`), but
+/// its MCV needs a service depot as the retail MCVs do (`Prerequisite=` war
+/// factory and depot), and the base plan leaves the depot out
+/// (`AIBuildThis=no`).
+fn depot_arena() -> (RuleSet, Simulation, InternedId) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=12\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Water]\nFloat=100%\n\
+         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n4=NADEPT\n\
+         [VehicleTypes]\n0=SMCV\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
+         [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [NADEPT]\nStrength=800\nCost=800\nOwner=Americans,Russians\nPrerequisite=NACNST\nUnitRepair=yes\nAIBuildThis=no\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=NAWEAP,NADEPT\nDeploysInto=NACNST\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    flood(
+        &mut sim,
+        &rules,
+        64,
+        (0..64).flat_map(|y| (44..64).map(move |x| (x, y))),
+    );
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 20)));
+        house.economy_mut_for_test().set_credits_for_test(20_000);
+        crate::sim::commander_bridge::fixtures::forbid_naval(house);
+    }
+    for (name, x, y) in [
+        ("NACNST", 10, 20),
+        ("NAWEAP", 14, 26),
+        ("NAREFN", 4, 14),
+        ("NAREFN", 4, 26),
+    ] {
+        sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+    }
+    (rules, sim, owner)
+}
+
+/// One think of the depot arena's commander.
+fn depot_think(
+    rules: &RuleSet,
+    sim: &Simulation,
+    owner: InternedId,
+    tuning: &BrainTuning,
+) -> CommanderState {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(false);
+    think(
+        sim,
+        rules,
+        &profiles,
+        tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    state
+}
+
+/// A commander that wants an MCV its player may not build builds the
+/// missing service depot first (`McvPrerequisites=`), then the MCV. Without
+/// the key it waits for an MCV that never comes.
+#[test]
+fn mcv_prerequisites_builds_the_missing_depot_first_then_the_mcv() {
+    let (rules, mut sim, owner) = depot_arena();
+    let depot = rules.building_type_index("NADEPT").unwrap();
+    let mcv = rules
+        .type_array_ids(crate::rules::object_type::ObjectCategory::Vehicle)
+        .iter()
+        .position(|id| id == "SMCV")
+        .unwrap() as i32;
+    let tuning = BrainTuning {
+        expand_bases: true,
+        mcv_prerequisites: true,
+        ..BrainTuning::default()
+    };
+    let state = depot_think(&rules, &sim, owner, &tuning);
+    assert_eq!(
+        state.wanted_building,
+        Some(depot),
+        "it wants the depot its MCV lacks"
+    );
+    assert!(!state.plan.unit.contains(&mcv), "no MCV before its depot");
+
+    // Without the key: neither the depot nor the MCV.
+    let off = BrainTuning {
+        expand_bases: true,
+        ..BrainTuning::default()
+    };
+    let state = depot_think(&rules, &sim, owner, &off);
+    assert_ne!(state.wanted_building, Some(depot));
+    assert!(!state.plan.unit.contains(&mcv));
+
+    // With its depot standing, its war factory builds the MCV.
+    sim.spawn_object("NADEPT", "Russians", 16, 16, 0, &rules)
+        .unwrap();
+    let state = depot_think(&rules, &sim, owner, &tuning);
+    assert_ne!(state.wanted_building, Some(depot));
+    assert!(
+        state.plan.unit.contains(&mcv),
+        "with its depot standing it builds the MCV: {:?}",
+        state.plan.unit
+    );
+}
+
+/// `mcv_prerequisite` names the first entry of the MCV's `Prerequisite=` not
+/// on the map, and nothing once the MCV may be built; the depot's site is
+/// forgiven with the other wanted buildings'.
+#[test]
+fn mcv_prerequisite_is_the_first_missing_entry() {
+    let (rules, mut sim, owner) = depot_arena();
+    let depot = rules.building_type_index("NADEPT").unwrap();
+    let view = view::View {
+        sight: Default::default(),
+        frame: 600,
+        owner,
+        enemies: Vec::new(),
+        own: Vec::new(),
+        allies: Vec::new(),
+        seen: Vec::new(),
+        base_center: (10, 20),
+        starts: Vec::new(),
+        map_size: (64, 64),
+        tech: Vec::new(),
+        neutral_garrisons: Vec::new(),
+        huts: Vec::new(),
+    };
+    assert_eq!(mcv_prerequisite(&sim, &rules, &view), Some(depot));
+    assert!(mcv_prerequisite_buildings(&rules).contains(&depot));
+    sim.spawn_object("NADEPT", "Russians", 16, 16, 0, &rules)
+        .unwrap();
+    assert_eq!(mcv_prerequisite(&sim, &rules, &view), None);
+}
+
 #[test]
 fn expand_bases_packs_up_single_inland_conyard_unless_raided_or_disabled() {
     use crate::rules::vera_ai::AiProfile;

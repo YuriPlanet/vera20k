@@ -264,7 +264,10 @@ fall between two of those think together on the next one.
   Construction Yard) to the nearest deployable shoreline and re-opens naval
   production; on land maps when home ore runs low and its army and credits are
   healthy, it builds a second MCV, deploys beside a safe remote ore field, and
-  places subsequent Refineries near the ore-rich yard. Where the original AI's search
+  places subsequent Refineries near the ore-rich yard. VERA AI first builds
+  the building its MCV's `Prerequisite=` lacks, such as the service depot the
+  retail MCVs need and the original AI's base plan leaves out
+  (`McvPrerequisites=`). Where the original AI's search
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and

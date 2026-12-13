@@ -221,7 +221,14 @@ pub fn run_vera_commanders(
         };
         if reopen_naval {
             sim.allow_naval_production(owner);
-            forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
+            forgive_failed_sites(
+                sim,
+                rules,
+                owner,
+                tuning.smart_macro,
+                tuning.multi_tactics,
+                tuning.mcv_prerequisites,
+            );
         }
         profiles.table.focus_fire = tuning.focus_fire;
         (profiles.table.own_fire, profiles.table.enemy_fire) = if tuning.house_fire {
@@ -255,7 +262,14 @@ pub fn run_vera_commanders(
             *saved = state;
         }
         if production && forgive {
-            forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
+            forgive_failed_sites(
+                sim,
+                rules,
+                owner,
+                tuning.smart_macro,
+                tuning.multi_tactics,
+                tuning.mcv_prerequisites,
+            );
         }
         if production && let Some(wanted) = wanted {
             move_building_ahead(sim, rules, owner, wanted);
@@ -319,6 +333,7 @@ fn forgive_failed_sites(
     owner: InternedId,
     smart_macro: bool,
     multi_tactics: bool,
+    mcv_prerequisites: bool,
 ) {
     let mut wanted: Vec<i32> = [
         &rules.build_refinery_types,
@@ -365,6 +380,9 @@ fn forgive_failed_sites(
             }
         }
     }
+    if mcv_prerequisites {
+        wanted.extend(mcv_prerequisite_buildings(rules));
+    }
     sim.forgive_failed_base_sites(owner, FAILED_SITES, |index| wanted.contains(&index));
 }
 
@@ -391,6 +409,108 @@ fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId,
         return;
     }
     sim.bring_base_building_forward(owner, wanted);
+}
+
+/// The MCV of the house's country: the first `[General] BaseUnit=` type it
+/// may own.
+fn house_mcv<'r>(
+    sim: &Simulation,
+    rules: &'r RuleSet,
+    owner: InternedId,
+) -> Option<&'r crate::rules::object_type::ObjectType> {
+    let house = sim.houses().get(&owner)?;
+    let country_bit = rules.country_owner_mask(sim.interner().resolve(house.house_type_id()));
+    crate::sim::ai_buildable::first_owner_compatible(
+        rules,
+        &rules.general.base_unit_types,
+        crate::rules::object_type::ObjectCategory::Vehicle,
+        country_bit,
+    )
+}
+
+/// The building, as a BuildingType index, that the house's MCV lacks of its
+/// `Prerequisite=` while its player may not build the MCV, if its player
+/// could build that building now (`McvPrerequisites=`): of the list (Ares:
+/// of the lists) it lacks least of, the first entry not on the map, a group
+/// by its first member it could build. A building that twice found no place
+/// to stand, or a naval one the house may not build, is passed over.
+fn mcv_prerequisite(sim: &Simulation, rules: &RuleSet, view: &view::View) -> Option<i32> {
+    use crate::rules::prerequisite::Prerequisite;
+    let owner = view.owner;
+    let house = sim.houses().get(&owner)?;
+    let mcv = house_mcv(sim, rules, owner)?;
+    if production::buildable(sim, rules, owner, mcv) {
+        return None;
+    }
+    let on_map = |entry: Prerequisite| {
+        crate::sim::production::prerequisite_on_map(
+            sim.entities(),
+            sim.interner(),
+            rules,
+            house,
+            entry,
+        )
+    };
+    let lists: Vec<&[Prerequisite]> = if rules.ares_form() {
+        mcv.ares_prerequisite_lists().collect()
+    } else {
+        vec![mcv.prerequisite.as_slice()]
+    };
+    let missing = lists
+        .into_iter()
+        .map(|list| {
+            list.iter()
+                .copied()
+                .filter(|&entry| !on_map(entry))
+                .collect::<Vec<_>>()
+        })
+        .min_by_key(Vec::len)?;
+    let nodes = house.base_plan().nodes();
+    missing.into_iter().find_map(|entry| {
+        let members: Vec<i32> = match entry {
+            Prerequisite::Building(index) => vec![index],
+            Prerequisite::Group(group) => building_members(rules.prerequisite_list(group)),
+            Prerequisite::GenericGroup(_) => rules
+                .ares_prerequisite_group(entry)
+                .map_or_else(Vec::new, |group| building_members(group.members())),
+        };
+        members.into_iter().find(|&index| {
+            rules.building_type_at(index).is_some_and(|building| {
+                !nodes
+                    .iter()
+                    .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES)
+                    && !(building.naval && !house.ai_production().naval_allowed())
+                    && production::buildable(sim, rules, owner, building)
+            })
+        })
+    })
+}
+
+/// The BuildingTypes a prerequisite list names directly.
+fn building_members(list: &[crate::rules::prerequisite::Prerequisite]) -> Vec<i32> {
+    list.iter()
+        .filter_map(|entry| match *entry {
+            crate::rules::prerequisite::Prerequisite::Building(index) => Some(index),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every BuildingType an MCV of `[General] BaseUnit=` names in its
+/// prerequisites, for [`forgive_failed_sites`].
+fn mcv_prerequisite_buildings(rules: &RuleSet) -> Vec<i32> {
+    let mut buildings = Vec::new();
+    for name in &rules.general.base_unit_types {
+        let Some(mcv) =
+            rules.object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, name)
+        else {
+            continue;
+        };
+        for list in mcv.ares_prerequisite_lists() {
+            buildings.extend(building_members(list));
+        }
+    }
+    buildings
 }
 
 /// One think of `owner`'s commander: reads, remembers, plans and orders.
@@ -749,6 +869,14 @@ fn think(
                 money,
                 own_army_value,
             ));
+    // An MCV its player may not build yet: the building it lacks, such as
+    // the service depot the retail MCVs need and the original AI's base plan
+    // leaves out (`AIBuildThis=no`, `McvPrerequisites=`).
+    let mcv_prerequisite = if tuning.mcv_prerequisites && wants_mcv && has_yard {
+        mcv_prerequisite(sim, rules, &view)
+    } else {
+        None
+    };
     let (_, enemy_defenses_seen) = view.known_enemy(&state.memory, profiles);
     let siege_pressure = tuning.multi_tactics
         && (state.army.strategy.approach == Approach::Siege
@@ -1000,13 +1128,26 @@ fn think(
     } else {
         REFINERIES_FIRST
     };
+    // The building its MCV lacks comes after the first war factory and the
+    // first refineries, ahead of tech.
+    let wanted_before = state.wanted_building;
     state.wanted_building = first_war_factory().or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
-            tech().or_else(refinery)
+            mcv_prerequisite.or_else(tech).or_else(refinery)
         } else {
-            refinery().or_else(tech)
+            refinery().or(mcv_prerequisite).or_else(tech)
         }
     });
+    if let Some(index) = mcv_prerequisite
+        && state.wanted_building == Some(index)
+        && (frame % 900 < tuning.think_frames.max(1) as u32 || wanted_before != Some(index))
+        && let Some(building) = rules.building_type_at(index)
+    {
+        log.push(format!(
+            "wants an MCV it may not build yet: builds its {} first",
+            building.id
+        ));
+    }
     let (mut plan, notes) =
         production::plan(sim, rules, &view, profiles, &factories, &situation, tuning);
     // The factories leave the credits the base's next building needs, unless
