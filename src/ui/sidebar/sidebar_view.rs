@@ -4,7 +4,7 @@
 
 use crate::sim::intern::InternedId;
 use crate::sim::production_types::{
-    BuildOption, CameoDrawState, PRODUCTION_STEPS, ProductionCategory, QueueItemView,
+    BuildOption, BuildTypeId, CameoDrawState, PRODUCTION_STEPS, ProductionCategory, QueueItemView,
     ReadyBuildingView,
 };
 use crate::sim::superweapon_view::SuperWeaponView;
@@ -18,7 +18,7 @@ use super::gadget_flash::SidebarGadgetState;
 /// queue badges still use the separate House/type count.
 #[derive(Debug, Clone, Copy)]
 pub struct CameoFactoryStatus {
-    pub type_id: InternedId,
+    pub type_id: BuildTypeId,
     pub progress: u16,
     pub is_ready: bool,
     pub is_building: bool,
@@ -395,13 +395,12 @@ pub fn build_sidebar_view_with_spec(
 
 /// Count how many retained Strip-3 cameos fall into `[Vehicle, Aircraft, Naval]`
 /// when experimental 6-tab mode splits Strip 3 by `ProductionCategory`.
-pub fn six_tab_unit_counts(
-    cameo_order: &CameoStrips,
-    build_options: &[BuildOption],
-) -> [usize; 3] {
-    let mut categories: LookupMap<InternedId, ProductionCategory> = LookupMap::default();
+pub fn six_tab_unit_counts(cameo_order: &CameoStrips, build_options: &[BuildOption]) -> [usize; 3] {
+    let mut categories: LookupMap<BuildTypeId, ProductionCategory> = LookupMap::default();
     for opt in build_options {
-        categories.entry(opt.type_id).or_insert(opt.queue_category);
+        categories
+            .entry(opt.build_type())
+            .or_insert(opt.queue_category);
     }
     let mut counts = [0usize; 3];
     for cameo in cameo_order.items(SidebarTab::Vehicle) {
@@ -762,7 +761,7 @@ fn collect_build_entries(
                 })
                 .count();
             BuildEntry {
-                identity: CameoId::Object(opt.type_id),
+                identity: CameoId::Object(opt.build_type()),
                 type_id: resolve(opt.type_id),
                 cost: Some(opt.cost),
                 queue_category: opt.queue_category,
@@ -790,10 +789,10 @@ fn collect_build_entries(
         let r_type_str = resolve(r.type_id);
         let already_listed = entries
             .iter()
-            .any(|e| e.type_id.eq_ignore_ascii_case(&r_type_str));
+            .any(|e| e.identity == CameoId::Object(r.queue_category.build_type(r.type_id)));
         if !already_listed {
             entries.push(BuildEntry {
-                identity: CameoId::Object(r.type_id),
+                identity: CameoId::Object(r.queue_category.build_type(r.type_id)),
                 type_id: r_type_str,
                 cost: None,
                 queue_category: r.queue_category,
@@ -824,7 +823,6 @@ fn collect_build_entries(
 #[cfg(all(test, tests_ui))]
 mod tests {
 
-    use crate::rules::object_type::ObjectCategory;
     use crate::sim::intern::StringInterner;
     use crate::sim::production_types::{
         BuildOption, BuildQueueState, ProductionCategory, QueueItemView,
@@ -877,7 +875,7 @@ mod tests {
         BuildOption {
             type_id: interner.intern(id),
             cost: 900,
-            object_category: ObjectCategory::Vehicle,
+            object_category: category.object_category(),
             queue_category: category,
             enabled: true,
             at_build_limit: false,
@@ -951,7 +949,6 @@ mod tests {
             for decision in decisions {
                 let name = decision["name"].as_str().unwrap();
                 let mut option = unit_option(&mut interner, name, ProductionCategory::Infantry);
-                option.object_category = ObjectCategory::Infantry;
                 option.cost = native["type_inputs"][name]["cost"].as_i64().unwrap() as i32;
                 options.push(option);
             }
@@ -997,7 +994,7 @@ mod tests {
                         },
                         strip_blocks: false,
                         status: linked.then_some(CameoFactoryStatus {
-                            type_id: option.type_id,
+                            type_id: option.build_type(),
                             progress: stage,
                             is_ready: complete,
                             is_building: running,

@@ -1439,7 +1439,10 @@ fn local_strip_raw_place_preserves_remote_change_and_shared_hash() {
             .with_production_strip(&visits)
             .with_production_request_cleared(&mut clear),
     );
-    assert_eq!(*cleared.borrow(), [local.type_id]);
+    assert_eq!(
+        *cleared.borrow(),
+        [local.category.build_type(local.type_id)]
+    );
     let raw = sim.network_command_queues().local_records().unwrap()[0].clone();
     let place = PlaceRecord::decode(&raw).unwrap();
     assert_eq!(

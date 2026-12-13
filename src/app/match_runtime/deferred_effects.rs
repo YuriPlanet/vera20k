@@ -45,7 +45,7 @@ pub enum DeferredEffect {
     /// `Planning__EndMode`: the tick left Planning Mode.
     PlanningLeft,
     /// `Strip6A8F42`: the production strip's request for this type cleared.
-    ProductionRequestCleared(InternedId),
+    ProductionRequestCleared(crate::sim::production::BuildTypeId),
     /// Ares bounty text reached its native call.
     Bounty(crate::sim::bounty::BountyText),
     /// `Queue_AI_Multiplayer` stored this frame's checksum (history
@@ -165,7 +165,7 @@ impl FrameClient for DeferredClientEffects {
         if self.queue_handoff { Some(self) } else { None }
     }
 
-    fn production_request_cleared(&mut self, type_id: InternedId) {
+    fn production_request_cleared(&mut self, type_id: crate::sim::production::BuildTypeId) {
         self.record(DeferredEffect::ProductionRequestCleared(type_id));
     }
 

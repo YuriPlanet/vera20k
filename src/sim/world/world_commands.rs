@@ -279,6 +279,43 @@ impl Simulation {
                 .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
     }
 
+    fn cameo_at_factory<'k>(
+        &mut self,
+        rules: &RuleSet,
+        owner: impl Into<crate::sim::intern::InternKey<'k>>,
+        object: &crate::rules::object_type::ObjectType,
+        event: ProductionEvent,
+        scope: &[u64],
+        repeat: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<(), CommandRefusal> {
+        match event {
+            ProductionEvent::Produce => {
+                production::queue_object_demand(self, rules, owner, object, scope, repeat, effects)
+            }
+            ProductionEvent::Suspend => {
+                CommandRefusal::Other.unless(production::suspend_at_factory(
+                    self,
+                    owner,
+                    production::category_for_object(object),
+                    scope,
+                    None,
+                ))
+            }
+            ProductionEvent::Abandon | ProductionEvent::AbandonAll => {
+                CommandRefusal::Other.unless(production::cancel_object_demand(
+                    self,
+                    rules,
+                    owner,
+                    object,
+                    scope,
+                    event == ProductionEvent::AbandonAll,
+                    effects,
+                ))
+            }
+        }
+    }
+
     /// Execute4C70E1..4C718A hands the packet selector to the existing House
     /// production owners. Keep it intact until this call; neither the issuing
     /// client's type interner nor its then-current Factory head is authority.
@@ -322,31 +359,15 @@ impl Simulation {
             if self.plays_per_factory(rules, owner)
                 && let Some(object) = selection.object_type(rules)
             {
-                let type_id = object.id.as_str();
-                return match event.event {
-                    ProductionEvent::Produce => {
-                        production::queue_demand(self, rules, owner, type_id, &[], false, effects)
-                    }
-                    ProductionEvent::Suspend => {
-                        CommandRefusal::Other.unless(production::suspend_at_factory(
-                            self,
-                            owner,
-                            production::category_for_object(object),
-                            &[],
-                            None,
-                        ))
-                    }
-                    ProductionEvent::Abandon | ProductionEvent::AbandonAll => CommandRefusal::Other
-                        .unless(production::cancel_demand(
-                            self,
-                            rules,
-                            owner,
-                            type_id,
-                            &[],
-                            event.event == ProductionEvent::AbandonAll,
-                            effects,
-                        )),
-                };
+                return self.cameo_at_factory(
+                    rules,
+                    owner,
+                    object,
+                    event.event,
+                    &[],
+                    false,
+                    effects,
+                );
             }
             return match event.event {
                 ProductionEvent::Produce => {
@@ -1320,6 +1341,31 @@ impl Simulation {
             )),
             // Production events act on the event's own house (the
             // EventClass header's house id); the payload names no owner.
+            Command::CameoAtFactory {
+                type_id,
+                category,
+                scope_buildings,
+                event,
+                repeat,
+            } => {
+                let object = self
+                    .interner
+                    .object_type_in_category(*type_id, category.object_category(), rules)
+                    .filter(|object| production::category_for_object(object) == *category)
+                    .ok_or(CommandRefusal::Other)?;
+                if !self.plays_per_factory(rules, command_owner) {
+                    return Err(CommandRefusal::Other);
+                }
+                self.cameo_at_factory(
+                    rules,
+                    command_owner,
+                    object,
+                    *event,
+                    scope_buildings,
+                    *repeat,
+                    frame_effects,
+                )
+            }
             Command::QueueProduction { type_id }
             | Command::QueueProductionAtFactory { type_id, .. } => {
                 // VERA: a Wasm module's house order passes the checks its

@@ -157,6 +157,7 @@ impl DemandQueue {
     pub fn cancel_matching(
         &mut self,
         owner: InternedId,
+        category: ProductionCategory,
         type_id: InternedId,
         normalized_scope: &[u64],
         all: bool,
@@ -164,6 +165,7 @@ impl DemandQueue {
         let shown = |demand: &Demand| {
             demand.owner == owner
                 && demand.type_id == type_id
+                && demand.category == category
                 && demand.visible_in(normalized_scope)
         };
         if all {

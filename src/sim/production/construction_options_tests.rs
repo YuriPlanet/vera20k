@@ -236,8 +236,8 @@ fn house_pass_carries_stored_building_order_before_recalculation() {
     }
     sim.change_owner_with_rules(earlier, other, &rules, None, &mut Default::default());
     sim.change_owner_with_rules(earlier, owner, &rules, None, &mut Default::default());
-    let inf = sim.interner.get("Inf").unwrap();
-    let build = sim.interner.get("Build").unwrap();
+    let inf = BuildTypeId::new(sim.interner.get("Inf").unwrap(), ObjectCategory::Infantry);
+    let build = BuildTypeId::new(sim.interner.get("Build").unwrap(), ObjectCategory::Building);
     assert_eq!(initial_construction_options(&sim, &rules), [inf, build]);
     assert_eq!(
         construction_options_for_owner(&sim, &rules, owner),
@@ -444,7 +444,7 @@ fn construction_options_match_original_gates_type_order_limit_and_warp_grant() {
                 });
                 let actual: Vec<_> = attempts
                     .iter()
-                    .map(|id| sim.interner.resolve(*id))
+                    .map(|id| sim.interner.resolve(id.id))
                     .collect();
                 let expected: Vec<_> = phase["attempted_additions"]
                     .as_array()
@@ -459,6 +459,48 @@ fn construction_options_match_original_gates_type_order_limit_and_warp_grant() {
                     serde_json::json!({"main":true,"mapgen":true,"scenario":true})
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn the_adding_factory_and_the_live_strip_keep_the_same_named_classes_apart() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=C0\n[C0]\nSide=GDI\n\
+         [BuildingTypes]\n0=Yard\n1=Works\n2=Shared\n[VehicleTypes]\n0=Shared\n\
+         [Yard]\nStrength=1000\nTechLevel=-1\nFactory=BuildingType\nOwner=C0\n\
+         [Works]\nStrength=1000\nTechLevel=-1\nFactory=UnitType\nOwner=C0\n\
+         [Shared]\nStrength=100\nTechLevel=1\nOwner=C0\nCost=100\nSpeed=5\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::new();
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let country = sim.interner.intern("C0");
+    let owner = sim.interner.intern("H");
+    sim.houses
+        .register(HouseState::new(owner, 0, Some(country), true, 1000, 10));
+    sim.session.set_current_house_for_test(Some(owner));
+    let name = sim.interner.get("Shared").unwrap();
+    let vehicle = BuildTypeId::new(name, ObjectCategory::Vehicle);
+    let building = BuildTypeId::new(name, ObjectCategory::Building);
+    for (factory, x, expected) in [
+        ("Works", 8, &[vehicle][..]),
+        ("Yard", 12, &[vehicle, building][..]),
+    ] {
+        let id = sim.spawn_object(factory, "H", x, 8, 0, &rules).unwrap();
+        sim.discover_techno_for_test(id, owner, crate::sim::world::UninitContext::new(&rules));
+        let additions = initial_construction_options(&sim, &rules);
+        assert_eq!(additions, expected);
+        let held = build_options_for_types(&sim, &rules, "H", additions.iter().copied());
+        assert_eq!(held.len(), expected.len());
+        let all = all_build_options_for_owner(&sim, &rules, "H");
+        for key in expected {
+            let item = held.iter().find(|opt| opt.build_type() == *key).unwrap();
+            assert!(item.visible_in_sidebar());
+            assert!(all.contains(item));
+            assert_eq!(key.category, item.queue_category.object_category());
         }
     }
 }

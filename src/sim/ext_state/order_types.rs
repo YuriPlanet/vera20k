@@ -175,6 +175,22 @@ pub fn command_request(
             cell: Some((rx, ry)),
             id: -1,
         }),
+        Command::CameoAtFactory {
+            type_id,
+            category,
+            event,
+            ..
+        } => {
+            use crate::sim::command::ProductionEvent;
+            let number = match event {
+                ProductionEvent::Produce => 9,
+                ProductionEvent::Suspend => return house(10, None, -1),
+                ProductionEvent::Abandon | ProductionEvent::AbandonAll => 11,
+            };
+            let handle =
+                interner.type_handle_in_category(type_id, category.object_category(), rules)?;
+            house(number, None, i32::try_from(handle.0).ok()?)
+        }
         Command::QueueProduction { type_id }
         | Command::QueueProductionAtFactory { type_id, .. } => house(9, None, techno(type_id)),
         Command::SuspendProduction { .. } | Command::SuspendProductionAtFactory { .. } => {

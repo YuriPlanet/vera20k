@@ -1937,7 +1937,7 @@ impl BattleOpening {
                         .sidebar()
                         .projection()
                         .model
-                        .cameo_factory(sim, owner, e1)
+                        .cameo_factory(sim, owner, ProductionCategory::Infantry.build_type(e1))
                         .is_some();
                     let cameo_present = match_state
                         .match_presentation
@@ -1949,7 +1949,9 @@ impl BattleOpening {
                             ProductionCategory::Infantry,
                         ))
                         .iter()
-                        .any(|cameo| cameo.id == CameoId::Object(e1));
+                        .any(|cameo| {
+                            cameo.id == CameoId::Object(ProductionCategory::Infantry.build_type(e1))
+                        });
                     ensure!(
                         !projected_selection(match_state, Some(rules)).contains(&producer)
                             && !input.selection_order().contains(&producer)
@@ -4249,32 +4251,42 @@ fn live_type(match_state: &ShellMatchView<'_>, type_id: &str) -> Result<Option<(
 }
 
 fn cameo(capture: &mut dyn ShellCaptureHost, type_id: &str, right: bool) -> Result<()> {
-    {
+    let category = {
         let owners = capture.owners();
-        let id = simulation(owners.match_state.sim_runtime)?
-            .interner()
-            .get(type_id)
-            .context("retail cameo type")?;
-        ensure!(
-            crate::ui::sidebar::SidebarTab::all()
-                .iter()
-                .any(|tab| owners
-                    .match_state
-                    .match_presentation
-                    .sidebar()
-                    .projection()
-                    .model
-                    .cameo_strips()
-                    .items(*tab)
-                    .iter()
-                    .any(|cameo| cameo.id == CameoId::Object(id))),
-            "{type_id} is absent from the actual retained local sidebar"
-        );
-    }
+        let runtime = owners
+            .match_state
+            .sim_runtime
+            .runtime()
+            .context("live match")?;
+        let sim = &runtime.simulation;
+        let id = sim.interner().get(type_id).context("retail cameo type")?;
+        let rules = &runtime.resources.rules;
+        let strips = owners
+            .match_state
+            .match_presentation
+            .sidebar()
+            .projection()
+            .model
+            .cameo_strips();
+        crate::ui::sidebar::SidebarTab::all()
+            .into_iter()
+            .flat_map(|tab| strips.items(tab))
+            .find_map(|cameo| match cameo.id {
+                CameoId::Object(key) if key.id == id => sim
+                    .interner()
+                    .object_type_in_category(id, key.category, rules)
+                    .map(crate::sim::production::category_for_object),
+                _ => None,
+            })
+            .with_context(|| {
+                format!("{type_id} is absent from the actual retained local sidebar")
+            })?
+    };
     entry::apply_sidebar_action(
         capture,
         SidebarAction::CameoPress {
             type_id: type_id.into(),
+            category,
             right,
             shift: false,
             endless: false,

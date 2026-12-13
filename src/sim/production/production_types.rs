@@ -312,6 +312,26 @@ impl ProductionCategory {
     }
 }
 
+/// The same section name can be registered independently in several
+/// object arrays. Retain the array across the whole sidebar transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct BuildTypeId {
+    pub id: InternedId,
+    pub category: ObjectCategory,
+}
+
+impl BuildTypeId {
+    pub const fn new(id: InternedId, category: ObjectCategory) -> Self {
+        Self { id, category }
+    }
+}
+
+impl ProductionCategory {
+    pub fn build_type(self, id: InternedId) -> BuildTypeId {
+        BuildTypeId::new(id, self.object_category())
+    }
+}
+
 /// One build option exposed to UI.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuildOption {
@@ -328,6 +348,10 @@ pub struct BuildOption {
 }
 
 impl BuildOption {
+    pub fn build_type(&self) -> BuildTypeId {
+        BuildTypeId::new(self.type_id, self.object_category)
+    }
+
     /// Whether a membership pass keeps this option through
     /// `production_tech::strip_keeps`. The app's retained strip owns actual
     /// membership between House rechecks. Building4456D0 supplies separate

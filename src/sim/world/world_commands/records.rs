@@ -831,6 +831,21 @@ pub(in crate::sim::world) fn encode_archive_record(
 impl Simulation {
     /// Select6AAD00's production events use the clicked type's native array
     /// index, RTTI and Naval flag, captured now rather than when dispatched.
+    /// Keep a clicked cameo's class when encoding the production event.
+    pub fn encode_cameo_record(
+        &self,
+        owner: InternedId,
+        event: ProductionEvent,
+        key: production::BuildTypeId,
+        rules: &RuleSet,
+    ) -> Option<CommandRecord> {
+        let object = self
+            .interner
+            .object_type_in_category(key.id, key.category, rules)?;
+        let selection = production::ProductionSelection::for_type(rules, object)?;
+        encode_selected_production_record(&self.session, &self.houses, owner, event, selection)
+    }
+
     pub fn encode_production_record(
         &self,
         command_owner: InternedId,
@@ -921,10 +936,11 @@ pub fn encode_place_building_record(
     cell: (u16, u16),
     rules: &RuleSet,
 ) -> Option<CommandRecord> {
-    let object = interner.object_type(type_id, rules)?;
-    if object.category != crate::rules::object_type::ObjectCategory::Building {
-        return None;
-    }
+    let object = interner.object_type_in_category(
+        type_id,
+        crate::rules::object_type::ObjectCategory::Building,
+        rules,
+    )?;
     let selection = production::ProductionSelection::for_type(rules, object)?;
     encode_place_record(
         session,

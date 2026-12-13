@@ -505,7 +505,12 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
                 if right || batch == endless || !ctx.settings.shift_queue() {
                     return None;
                 }
-                let stopping = endless && ctx.match_state.input.build_repeat().is_repeating(&id);
+                let stopping = endless
+                    && ctx
+                        .match_state
+                        .input
+                        .build_repeat()
+                        .is_repeating(&id, item.queue_category);
                 if !crate::app::input::build_repeat::accepts_hud_quantity(
                     category,
                     item.enabled,
@@ -524,6 +529,7 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
             return Some(HudStep::Action(HudDispatch::Sidebar(
                 SidebarAction::CameoPress {
                     type_id: id,
+                    category: item.queue_category,
                     right,
                     shift: batch,
                     endless,
@@ -1882,7 +1888,10 @@ fn strip_items(
         };
         let category = crate::sim::production::category_for_object(object);
         let tab = SidebarTab::for_category_in_mode(category, six_tabs).tab_index();
-        let repeating = match_state.input.build_repeat().is_repeating(&item.type_id);
+        let repeating = match_state
+            .input
+            .build_repeat()
+            .is_repeating(&item.type_id, item.queue_category);
         items.push(json!({
             "tab": tab,
             "id": item.type_id,

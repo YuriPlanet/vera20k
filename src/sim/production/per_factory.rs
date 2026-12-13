@@ -315,6 +315,18 @@ pub fn queue_demand<'k>(
     let Some(obj) = sim.interner.key_object_type(type_id.into(), rules) else {
         return Err(CommandRefusal::Other);
     };
+    queue_object_demand(sim, rules, owner, obj, scope, repeat, effects)
+}
+
+pub(crate) fn queue_object_demand<'k>(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: impl Into<InternKey<'k>>,
+    obj: &ObjectType,
+    scope: &[u64],
+    repeat: bool,
+    effects: &mut FrameEffects<'_>,
+) -> Result<(), CommandRefusal> {
     let category = production_category_for_object(obj);
     let owner_id = sim.interner.intern_key(owner.into());
     let type_interned = sim.interner.intern(&obj.id);
@@ -547,9 +559,13 @@ pub fn factories_able_to_take(
     sim: &Simulation,
     rules: &RuleSet,
     owner: &str,
-    type_id: &str,
+    type_id: super::BuildTypeId,
 ) -> Vec<u64> {
-    let (Some(owner), Some(obj)) = (sim.interner.get(owner), rules.object(type_id)) else {
+    let (Some(owner), Some(obj)) = (
+        sim.interner.get(owner),
+        sim.interner
+            .object_type_in_category(type_id.id, type_id.category, rules),
+    ) else {
         return Vec::new();
     };
     let mut ids = available_for(sim, rules, owner, obj);
@@ -626,16 +642,28 @@ pub fn cancel_demand<'k>(
     let Some(obj) = sim.interner.key_object_type(type_id.into(), rules) else {
         return false;
     };
+    cancel_object_demand(sim, rules, owner, obj, scope, all, effects)
+}
+
+pub(crate) fn cancel_object_demand<'k>(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: impl Into<InternKey<'k>>,
+    obj: &ObjectType,
+    scope: &[u64],
+    all: bool,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
     let category = production_category_for_object(obj);
     let Some(owner_id) = sim.interner.key_id(owner.into()) else {
         return false;
     };
     let type_interned = sim.interner.intern(&obj.id);
     let scope = normalize_scope(scope);
-    let removed = sim
-        .production
-        .demand_mut()
-        .cancel_matching(owner_id, type_interned, &scope, all);
+    let removed =
+        sim.production
+            .demand_mut()
+            .cancel_matching(owner_id, category, type_interned, &scope, all);
     if !all && removed > 0 {
         return true;
     }
@@ -1115,7 +1143,12 @@ mod tests {
             .set_building_online_for_test(false);
         assert_eq!(next_taker(&sim, &rules, "Americans", "MTNK", &[]), None);
         assert_eq!(
-            factories_able_to_take(&sim, &rules, "Americans", "MTNK"),
+            factories_able_to_take(
+                &sim,
+                &rules,
+                "Americans",
+                ProductionCategory::Vehicle.build_type(sim.interner.get("MTNK").unwrap())
+            ),
             vec![wf1]
         );
     }

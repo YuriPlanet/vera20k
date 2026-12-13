@@ -422,6 +422,7 @@ fn press_cameo(
     let action = hit_test_item(&view.items[fired_slot], right_marker, shift);
     let SidebarAction::CameoPress {
         type_id,
+        category,
         right,
         shift,
         endless: false,
@@ -437,7 +438,10 @@ fn press_cameo(
         CameoPress::Left
     };
     assert_eq!(dispatched_press, press);
-    let category = production::category_for_object(fixture.rules.object(&type_id).unwrap());
+    assert_eq!(
+        category,
+        production::category_for_object(fixture.rules.object(&type_id).unwrap())
+    );
     let click = sidebar_eva::cameo_click(
         &queue,
         category,
@@ -448,13 +452,13 @@ fn press_cameo(
             .cameo_factory(
                 &fixture.sim,
                 fixture.owner,
-                fixture.sim.interner().get(&type_id).unwrap(),
+                category.build_type(fixture.sim.interner().get(&type_id).unwrap()),
             )
             .map(|factory| factory.cameo_state()),
         fixture
             .projection
             .model
-            .cameo_request(fixture.sim.interner().get(&type_id).unwrap()),
+            .cameo_request(category.build_type(fixture.sim.interner().get(&type_id).unwrap())),
         dispatched_press,
         at_build_limit,
     );
@@ -465,7 +469,7 @@ fn press_cameo(
         &fixture.sim,
         &fixture.rules,
         fixture.owner,
-        fixture.sim.interner().get(&type_id).unwrap(),
+        category.build_type(fixture.sim.interner().get(&type_id).unwrap()),
         click,
     );
     // Cameos fire on DOWN; the real UP edge dispatches no other entry
@@ -488,7 +492,7 @@ fn press_ready_cameo(fixture: &mut Fixture, name: &str, tab: SidebarTab) -> bool
         .cameo_factory(
             &fixture.sim,
             fixture.owner,
-            fixture.sim.interner().get(name).unwrap(),
+            ProductionCategory::Building.build_type(fixture.sim.interner().get(name).unwrap()),
         )
         .unwrap()
         .complete_object()
@@ -873,7 +877,7 @@ fn pending_produce_right_click_suspends_on_arrival_without_duplicate_orders() {
             fixture
                 .projection
                 .model
-                .cameo_factory(&fixture.sim, fixture.owner, type_id)
+                .cameo_factory(&fixture.sim, fixture.owner, category.build_type(type_id))
                 .is_none()
         );
 
@@ -900,7 +904,10 @@ fn pending_produce_right_click_suspends_on_arrival_without_duplicate_orders() {
         )
         .unwrap();
         assert_eq!(
-            fixture.projection.model.cameo_request(type_id),
+            fixture
+                .projection
+                .model
+                .cameo_request(category.build_type(type_id)),
             Some(CameoRequestState::Held)
         );
         assert_eq!(running["after"], 2);
@@ -955,14 +962,23 @@ fn pending_produce_right_click_suspends_on_arrival_without_duplicate_orders() {
         );
         // Scheduling alone cannot mutate the retained request. The local
         // click owner and Factory lifecycle keep their separate authorities.
-        let request = fixture.projection.model.cameo_request(type_id);
+        let request = fixture
+            .projection
+            .model
+            .cameo_request(category.build_type(type_id));
         crate::app::input::commands::schedule_command_in_sim(
             &mut fixture.sim,
             "Americans",
             Command::QueueProduction { type_id },
         )
         .unwrap();
-        assert_eq!(fixture.projection.model.cameo_request(type_id), request);
+        assert_eq!(
+            fixture
+                .projection
+                .model
+                .cameo_request(category.build_type(type_id)),
+            request
+        );
     }
 }
 
@@ -1064,7 +1080,7 @@ fn pending_alternating_clicks_retain_native_hold_request_and_resume_on_arrival()
                         .projection
                         .model
                         .cameo_request(id)
-                        .map(|state| (id, state)),
+                        .map(|state| (id.id, state)),
                     CameoId::SuperWeapon(_) => None,
                 })
                 .collect();
@@ -1179,7 +1195,11 @@ fn assert_old_infantry_cameo_released(fixture: &mut Fixture, order: u64) {
     let factory = fixture
         .projection
         .model
-        .cameo_factory(&fixture.sim, fixture.owner, successor)
+        .cameo_factory(
+            &fixture.sim,
+            fixture.owner,
+            ProductionCategory::Infantry.build_type(successor),
+        )
         .expect("Begin links the promoted ENGINEER to the retained Factory");
     assert_eq!(factory.construction_order(), order);
     assert_eq!(factory.object.unwrap().type_id, successor);
@@ -1188,7 +1208,11 @@ fn assert_old_infantry_cameo_released(fixture: &mut Fixture, order: u64) {
         fixture
             .projection
             .model
-            .cameo_factory(&fixture.sim, fixture.owner, old_type)
+            .cameo_factory(
+                &fixture.sim,
+                fixture.owner,
+                ProductionCategory::Infantry.build_type(old_type)
+            )
             .is_none(),
         "HouseAbandon4FAB74→Strip6ABBDF clears E1 before successor promotion"
     );
@@ -1198,7 +1222,7 @@ fn assert_old_infantry_cameo_released(fixture: &mut Fixture, order: u64) {
             .model
             .factory_statuses(&fixture.sim, &fixture.rules, fixture.owner)
             .iter()
-            .all(|status| status.type_id != old_type),
+            .all(|status| status.type_id != ProductionCategory::Infantry.build_type(old_type)),
         "the old cameo must not draw the successor's clock or Hold"
     );
     let preview = arm_gapowr_with_preview(fixture);
@@ -1236,7 +1260,7 @@ fn mixed_infantry_cancel_clears_old_cameo_before_same_factory_promotion() {
             .cameo_factory(
                 &fixture.sim,
                 owner,
-                fixture.sim.interner().get("E1").unwrap()
+                ProductionCategory::Infantry.build_type(fixture.sim.interner().get("E1").unwrap())
             )
             .unwrap()
             .construction_order(),
@@ -2065,7 +2089,11 @@ fn unlinked_abandon_clears_current_before_product_expiry() {
             fixture
                 .projection
                 .model
-                .cameo_factory(&fixture.sim, owner, power_type)
+                .cameo_factory(
+                    &fixture.sim,
+                    owner,
+                    ProductionCategory::Building.build_type(power_type)
+                )
                 .is_none()
         );
         let history = "local_unlinked_strip_clear_active_abandon_order";
@@ -2134,7 +2162,11 @@ fn unlinked_abandon_clears_current_before_product_expiry() {
             fixture
                 .projection
                 .model
-                .cameo_factory(&fixture.sim, owner, pill_type)
+                .cameo_factory(
+                    &fixture.sim,
+                    owner,
+                    ProductionCategory::Defense.build_type(pill_type)
+                )
                 .unwrap()
                 .construction_order(),
             pill_order

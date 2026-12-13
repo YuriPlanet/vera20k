@@ -871,7 +871,7 @@ pub enum LifecycleOutput {
     /// House building/type order at the simulation phase that made the query.
     SidebarConstructionOption {
         owner: InternedId,
-        type_id: InternedId,
+        type_id: crate::sim::production::BuildTypeId,
     },
     /// Local House4F927C consumes +1FC before4F92E2 recalculates the retained
     /// sidebar. Sale begin and ordinary StripAI/Draw do not request this pass.
