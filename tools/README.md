@@ -345,7 +345,8 @@ session either leaves the variable unset or points it at that same directory; th
 runner notes on stderr when the registry holds another cache for the checkout.
 The first build of a profile (`debug`, `fast` or `release`) in a checkout's cache,
 also the first after retention cleared that profile (below), starts from the registry and git dependency units of another live checkout's cache,
-preferring one built from the same `Cargo.lock`, then the most recently used. The
+preferring one built from the same `Cargo.lock`, then the most recently used
+profile (falling back to checkout recency for old records). The
 runner copies them under both locks, as copy-on-write clones where the filesystem
 supports them (APFS, Btrfs, XFS) and plain copies elsewhere, keeping timestamps, and
 prints one `Seeded ...` line. Cargo then reuses every unit whose name and fingerprint
@@ -516,17 +517,24 @@ then rustc's session lock files, sessions a stopped build left and the emptied
 directories, so the profile's next build seeds it like a new one. A clear keeps the
 files an executable it keeps names (one outside the profile, or with a link the
 caches do not account for), PE images, PDBs and dSYM bundles, and all of a checkout
-whose `cargo_run` holds its lock; a profile it keeps any file of compiles its
-dependencies again. The budgets never clear a profile.
+whose `cargo_run` holds its lock. When a clear leaves only recognized entries
+in `deps/` or `build/`, the next build seeds around those units. It skips each
+retained hash including its fingerprint, leaving Cargo to rebuild that unit.
+An existing fingerprint tree, links or unknown entries prevent this seeding.
+The budgets never clear a profile.
 
 Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output
-omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images without a debug
-directory are checked directly; embedded PE DWARF uses GNU `objdump`. Both DWARF
-readers disable link following and debuginfod servers. PE debug directories
-(including CodeView/PDB and legacy DBG),
-external/split/compressed DWARF and thin archives remain unsupported and stop
-trimming. PE executables and PDBs remain protected, with no new deletion candidacy.
+omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images are checked
+directly. The only supported PE debug directory is the x64 MinGW linker’s
+standalone 53-byte `.buildid` with a single identifier, empty filename and
+embedded DWARF. A named PDB, legacy DBG, other debug directories,
+external/split/compressed DWARF and thin archives stop trimming. PE executables
+and PDBs remain protected. PE DWARF uses GNU `objdump` or, with Apple’s
+system objdump, the Command Line Tools’ `llvm-dwarfdump`. The latter checks
+abbreviations and accounts for every byte of the compilation units in ordinary
+DWARF32 versions 2–4. Unsupported output or a missing inspector blocks cleanup.
+The readers do not request external files and disable debuginfod servers.
 Malformed inputs, links, unknown formats and inspector failures still block deletion.
 
 Inspection results and preserved SHA checks are reused only while executable
@@ -773,3 +781,151 @@ instead of silently passing or skipping. For just one, set `VERA20K_TEST_RETAIL=
 and run its fully qualified unittest name. Platform-unavailable symlink creation
 may also skip its rejection test with an explicit OS reason. The generated matrix
 check now creates its own artifact, so it runs without a session-local target file.
+
+### Shared worktree assets on macOS
+
+From a trusted checkout, preview the static data an idle linked checkout could
+share with the primary checkout on APFS. Add `--apply` only for a newly created
+or confirmed idle, clean checkout.
+
+```sh
+python -m tools.share_worktree_assets /path/to/linked-checkout
+```
+
+The optional local `post-checkout` hook runs this once on worktree creation.
+It checks both copies against the linked checkout's Git blob and keeps the
+checkout's timestamps and permissions. Clones have separate inodes and edits
+stay private. Linked, modified and already shared files are skipped. The sum
+is logical bytes, measure real savings with free space on the volume.
+
+### Optional macOS storage maintenance
+
+On a busy development Mac, run from a trusted checkout using a persistent
+Python 3.11+ installation. Supply the physical primary checkout, even when
+installing from a linked worktree. The dry run is a single visit.
+
+```sh
+python -m tools.storage_maintenance /path/to/primary --dry-run
+python -m tools.storage_hooks /path/to/primary
+python -m tools.storage_hooks /path/to/primary --remove
+```
+
+Installation starts one low-priority worker. Local `post-checkout`,
+`post-commit` and `post-merge` hooks restart it after logout or a crash.
+Only the initial checkout shares static assets. Hooks run a fixed copy of the
+tools under the common Git directory. Installation refuses existing hooks
+and custom hooks paths. Removal checks the original hooks against their
+recorded hashes even if the configured hooks directory has changed. It leaves
+the new directory alone. A visit already underway can finish.
+
+The worker checks the primary volume once per minute when idle. At 30 GB
+free or more, it skips the eviction inventory. Below 30 GB it seeks another 6 GiB of
+headroom from idle caches. It uses the build queue, existing ownership checks,
+binary dependency inspection, fresh free-space readings and a ten-minute
+cooldown between passes. It skips busy builds and tests. After three minutes
+of continuous contention below 28 GB with a cold cache available, it can wait
+its turn behind existing requests for up to 30 minutes. It reports when it is
+queued and checks free space and the cooldown again on admission. The ordinary Cargo
+admission threshold stays at 12 GiB.
+
+Only registered caches in the primary target directory without a build
+owner enter this sweep. Clearing a live profile requires at least an hour
+of checkout inactivity and no profile files written in the past hour.
+A verified removed checkout uses the runner's
+ten-minute grace period when the parent directory is on the same volume. Open files in the
+cache or checkout, including a running development server, protect the cache.
+Live checkouts additionally require a recorded host profile use. The sweep
+cannot select recent incremental sessions to reach its target. If nothing
+qualifies, free space may remain below 30 GB. No user files, worktrees,
+saved labels or external archives are managed by the worker.
+
+Below 28 GB free, a closed checkout idle for ten minutes can also give
+up old incremental variants. Focused test settings can give the same
+crate several different hashes. Keep at least the two newest hashes
+per crate and profile, ties included, and every session written in the
+past hour. This pass needs at least 768 MiB of old compiler metadata to
+justify a scan. It preserves current binaries, Cargo fingerprints,
+compiled libraries and any session a saved executable references.
+Revisiting an old feature combination can cost a fresh incremental
+build of that crate after its source changes. The worker checks for
+reopened files and new builds again after the scan.
+
+Inspect `.git/vera20k-storage/status.json` for the latest check and
+`.git/owned-builds/idle-sweep.json` for the most recent pass. A preview
+writes `idle-preview.json` if it reaches inventory. These summaries replace
+their predecessors and do not postpone normal Cargo retention.
+
+When Homebrew's `/opt/homebrew/bin/afsctool` is available, a short reserve
+also enables transparent APFS compression from 1 MiB, largest files first.
+Finalized rustc dependency graphs and query caches qualify after ten
+minutes. Below 20 GiB free, the normal admission floor plus one build
+of headroom, graphs and query caches of at least 8 MiB qualify after two
+minutes. Staging requires the admission floor plus 64 MiB and twice the
+file's size. Debug workspace libraries and metadata with matching Cargo units
+qualify after twenty minutes. So do private Mach-O object files listed in
+a finalized session's work-products index when both are old enough. The
+worker ignores unknown index formats and verifies the object type before
+publishing. Other libraries require an hour, a matching Cargo library
+fingerprint and, for `shipping`, a Cargo profile lock file. Cross builds
+for `x86_64-pc-windows-gnu`, `aarch64-linux-android` and `wasm32-wasip1`
+also qualify for compression of libraries and rustc metadata. They need a
+valid Cargo cache tag, fingerprint directory and profile lock file at both
+checks. Cross-target objects and executables are excluded. This does not
+expand eviction eligibility. Only private, single-link files in registered,
+unlocked caches qualify. Executables, linked files and shared clones are
+skipped. The compressor receives a private
+clone. The worker checks the memory-mapped contents against SHA-256, preserves
+the exact modification time and rechecks the file and registration before
+atomic replacement. A racing build wins. Compression and verification run
+outside the build lock. Snapshot and publication require nonblocking checkout,
+shared build and admission locks. An exclusive benchmark prevents new batches.
+This does not change the compiler flags, require USB for building, or discard
+an incremental graph. With at least two build tickets waiting, the worker can
+start compression ahead of the next burst. It seeks the same 6 GiB of extra
+space while making progress. Tickets never authorize eviction, and eviction
+still requires less than 30 GB free. During long waits in the build queue, compaction
+continues on unlocked checkouts using the same nonblocking locks. An
+exclusive job still takes precedence. Worker counters show allocation
+savings since startup.
+
+For a one-time migration of older, dormant worktrees, preview a linked
+checkout with `python -m tools.share_idle_sources /path/to/checkout` from
+a trusted checkout. Add `--apply` to share matching tracked source and
+documentation files. This command checks the Git blob and keeps each
+file's content, mode and modification time. Its inode and change time
+will change. It skips recently written files and refuses recent, dirty,
+open, locked or built checkouts. Run only on a known inactive worktree.
+The automatic hooks never run this command.
+
+Use `--launcher-dependencies` on the same command for a separate, explicit
+pass over installed launcher packages. It requires the same dormant checkout
+checks, matching npm v3 lockfile integrity entries and equal file hashes.
+It skips links, executable modes, nested installations, local generated caches
+and files below 16 KiB. No npm command runs. The private APFS copies can
+be edited or replaced independently.
+
+### Verify a completed experiment archive
+
+Keep a trusted index on the internal disk outside the checkout. The index
+contains a README and one JSON manifest per archived directory. Compare that
+index with the one on the mounted drive using physical absolute paths.
+
+```sh
+python -m tools.verify_storage_archive /path/to/local-index /Volumes/Archive/path/to/index
+```
+
+This optional read-only check streams every archived file. It checks the drive
+UUID, both indexes, original shortcuts, directory contents, SHA-256 digests,
+file modification times and modes. Internal links are compared as text, so a
+matching link may still point to a missing file. The background worker never
+runs a full archive read or moves new experiments. Only archive completed work
+after reviewing the exact directories and their consumers.
+
+To verify a restore, first copy one archived directory to a fresh local path
+with `ditto`. Give the matching trusted JSON manifest and the restored directory
+to the same tool. This second form works offline. Keep the archive and the
+original shortcut until verification succeeds.
+
+```sh
+python -m tools.verify_storage_archive /path/to/local-index/study.json /path/to/restored-study
+```
