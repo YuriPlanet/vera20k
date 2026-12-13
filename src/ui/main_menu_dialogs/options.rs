@@ -1169,6 +1169,10 @@ pub enum LauncherCheckboxId {
     /// the command bar, from the next battle (`[VERA] TouchControls=`).
     #[cfg(target_os = "android")]
     TouchControls,
+    #[cfg(target_os = "android")]
+    TouchCameraStick,
+    #[cfg(target_os = "android")]
+    PinchZoom,
     /// Alternative controls: left selects, right commands.
     RightClickOrders,
     /// In Place Beacon mode a left click on the radar places the beacon there.
@@ -1487,6 +1491,10 @@ pub const ROWS: &[Row] = {
         row!(Controls, Checkbox(ScrollWheelQueue), "ScrollWheelQueue"),
         #[cfg(target_os = "android")]
         row!(Controls, Checkbox(TouchControls), "TouchControls"),
+        #[cfg(target_os = "android")]
+        row!(Controls, Checkbox(TouchCameraStick), "TouchCameraStick"),
+        #[cfg(target_os = "android")]
+        row!(Controls, Checkbox(PinchZoom), "PinchZoom"),
         row!(Controls, Checkbox(LockCursor), "LockCursor"),
         row!(General, List(Language), "Language"),
         row!(General, List(Font), "Font"),
@@ -1750,6 +1758,10 @@ impl Default for LauncherOptionsValues {
             C::BuildPerimeter,
             #[cfg(target_os = "android")]
             C::TouchControls,
+            #[cfg(target_os = "android")]
+            C::TouchCameraStick,
+            #[cfg(target_os = "android")]
+            C::PinchZoom,
             #[cfg(target_os = "android")]
             C::TouchHudCompactDrawers,
         ] {
