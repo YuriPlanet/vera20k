@@ -1,7 +1,8 @@
 //! DisplayClass lifecycle queries. The vectors belong to ObjectSubstrate;
-//! queries borrow the object stores without copying coordinates. Ground is an
-//! unordered set in the simulation (`DisplayLayers::submit`); the picture and
-//! entity picking order it by GetYSort through [`Simulation::ground_draw_order`].
+//! queries borrow the object stores without copying coordinates. Every layer is
+//! an unordered set in the simulation (`DisplayLayers::submit`); the picture
+//! and entity picking order Ground by GetYSort through
+//! [`Simulation::ground_draw_order`] and every other layer by submission order.
 //! Upper-layer GPU interleaving and remaining locomotor resubmission writers
 //! are still open.
 //! Native query/membership comparisons: tools/spatial_oracle/display_non_entity.json.
@@ -244,9 +245,9 @@ pub fn ground_draw_order(
 
 impl Simulation {
     /// Every Display member in draw order: the five layers in index order,
-    /// Ground as [`Self::ground_draw_order`] sorts it, the other layers as
-    /// they hold their members. What the native walks of the retained
-    /// vectors (Tactical6D8F19, TacticalPick6DA380) read.
+    /// Ground as [`Self::ground_draw_order`] sorts it, the other layers by
+    /// [`DisplayLayers::submission_order`]. What the native walks of the
+    /// retained vectors (Tactical6D8F19, TacticalPick6DA380) read.
     pub fn display_draw_order(&self, rules: Option<&RuleSet>) -> Vec<(DisplayLayer, u64)> {
         display_draw_order(
             &self.substrate.display,
@@ -261,8 +262,8 @@ impl Simulation {
 }
 
 /// Every Display member in draw order: the five layers in index order,
-/// Ground as [`Self::ground_draw_order`] sorts it, the other layers as
-/// they hold their members. What the native walks of the retained
+/// Ground as [`Self::ground_draw_order`] sorts it, the other layers by
+/// [`DisplayLayers::submission_order`]. What the native walks of the retained
 /// vectors (Tactical6D8F19, TacticalPick6DA380) read.
 pub fn display_draw_order(
     display: &DisplayLayers,
@@ -454,14 +455,32 @@ fn visit_layer_draws(
 ) {
     let display = display_layers;
     let members = display.members(layer);
-    let local: &[u64] = if layer == DisplayLayer::GROUND {
-        display.local_ground()
-    } else {
-        &[]
-    };
-    // The other layers already hold their members in submission order.
-    if layer != DisplayLayer::GROUND && unshared.is_empty() {
-        for &id in members {
+    let local = display.local_members(layer);
+    if layer != DisplayLayer::GROUND {
+        let total = members.len() + local.len() + unshared.len();
+        if total == 0 {
+            return;
+        }
+        if total == 1 {
+            let id = members
+                .first()
+                .or_else(|| local.first())
+                .copied()
+                .unwrap_or_else(|| unshared[0].1);
+            visit(id, 0);
+            return;
+        }
+        let mut keyed: Vec<(u64, u64)> = Vec::with_capacity(total);
+        keyed.extend(
+            members
+                .iter()
+                .chain(local)
+                .map(|&id| (display.submission_order(id).unwrap_or(0), id)),
+        );
+        keyed.extend(unshared.iter().copied());
+        // Each id appears once, so the order is total.
+        keyed.sort_unstable();
+        for (_, id) in keyed {
             visit(id, 0);
         }
         return;
@@ -474,20 +493,20 @@ fn visit_layer_draws(
         interner,
         rules,
     };
-    let key = |id: u64| {
-        if layer == DisplayLayer::GROUND {
-            view.key(id).unwrap_or(i32::MIN)
-        } else {
-            0
-        }
-    };
-    let mut keyed: Vec<(i32, u64, u64)> = members
-        .iter()
-        .chain(local)
-        .map(|&id| (id, display.submission_order(id).unwrap_or(0)))
-        .chain(unshared.iter().map(|&(place, id)| (id, place)))
-        .map(|(id, place)| (key(id), place, id))
-        .collect();
+    let mut keyed: Vec<(i32, u64, u64)> =
+        Vec::with_capacity(members.len() + local.len() + unshared.len());
+    keyed.extend(members.iter().chain(local).map(|&id| {
+        (
+            view.key(id).unwrap_or(i32::MIN),
+            display.submission_order(id).unwrap_or(0),
+            id,
+        )
+    }));
+    keyed.extend(
+        unshared
+            .iter()
+            .map(|&(place, id)| (view.key(id).unwrap_or(i32::MIN), place, id)),
+    );
     // Each id appears once, so the order is total.
     keyed.sort_unstable();
     for (key, _, id) in keyed {
@@ -680,6 +699,43 @@ mod tests {
             ),
             [2, 3]
         );
+    }
+
+    /// Non-Ground layers swap-remove in simulation too; presentation still
+    /// draws them in submission order.
+    #[test]
+    fn non_ground_layers_keep_submission_order_after_a_swap_removal() {
+        let mut sim = Simulation::new();
+        for layer in [
+            DisplayLayer::UNDERGROUND,
+            DisplayLayer::SURFACE,
+            DisplayLayer::AIR,
+            DisplayLayer::TOP,
+        ] {
+            let base = u64::from(layer.index()) * 10 + 1;
+            for offset in 0..4 {
+                Simulation::submit_object_display(&mut sim.substrate, base + offset, layer);
+            }
+            sim.substrate.display.remove(base);
+            assert_eq!(
+                sim.substrate.display.members(layer),
+                [base + 3, base + 1, base + 2]
+            );
+        }
+        let ordered = sim.display_draw_order(None);
+        for layer in [
+            DisplayLayer::UNDERGROUND,
+            DisplayLayer::SURFACE,
+            DisplayLayer::AIR,
+            DisplayLayer::TOP,
+        ] {
+            let base = u64::from(layer.index()) * 10 + 1;
+            let layer_ids: Vec<u64> = ordered
+                .iter()
+                .filter_map(|&(l, id)| (l == layer).then_some(id))
+                .collect();
+            assert_eq!(layer_ids, [base + 1, base + 2, base + 3]);
+        }
     }
 
     #[test]
