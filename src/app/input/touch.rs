@@ -268,6 +268,12 @@ impl TouchMouseMapper {
         matches!(self.gesture, Gesture::Drag)
     }
 
+    /// Android's classic radar and floating HUD both reserve a finger
+    /// drag for camera movement. Mouse presses and quick taps keep orders.
+    pub fn minimap_drag(&self, from_touch: bool, android: bool) -> bool {
+        from_touch && (android || self.hud) && self.drag_active()
+    }
+
     /// Whether a two-finger pan owns the camera right now. The app inhibits
     /// edge auto-scroll while it does, standing in for the tactical capture
     /// native's right-drag pan holds.
@@ -1009,6 +1015,28 @@ mod tests {
             1.0,
         ));
         assert_eq!(upgrade, vec!["move".to_owned(), "Pressed Left".to_owned()]);
+    }
+
+    #[test]
+    fn minimap_drag_keeps_taps_and_does_not_depend_on_the_android_hud() {
+        for hud in [false, true] {
+            let mut mapper = TouchMouseMapper::new();
+            mapper.set_touch_hud(hud);
+            let now = Instant::now();
+            let mut send = |phase, x| {
+                mapper.translate(&touch(1, phase, x, 20.0), now, true, 1.0);
+                (
+                    mapper.minimap_drag(true, true),
+                    mapper.minimap_drag(true, false),
+                    mapper.minimap_drag(false, true),
+                )
+            };
+            assert_eq!(send(TouchPhase::Started, 20.0), (false, false, false));
+            assert_eq!(send(TouchPhase::Ended, 20.0), (false, false, false));
+            send(TouchPhase::Started, 20.0);
+            assert_eq!(send(TouchPhase::Moved, 65.0), (true, hud, false));
+            assert_eq!(send(TouchPhase::Ended, 65.0), (false, false, false));
+        }
     }
 
     #[test]
