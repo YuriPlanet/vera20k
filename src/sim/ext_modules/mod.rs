@@ -611,6 +611,12 @@ impl Host<'_, '_> {
         }
     }
 
+    /// Compare the full reference so a high house index cannot alias the
+    /// bot's seat when a 32-bit host decodes it into a `usize`.
+    fn is_seat_house(&self, reference: i64) -> bool {
+        self.seat_house().map(house_ref) == Some(reference)
+    }
+
     /// Whether object `id` belongs to the calling bot's house.
     fn owns_object(&self, id: u64) -> bool {
         let house = self
@@ -1026,14 +1032,14 @@ impl SimHost for Host<'_, '_> {
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
         let name = property_name(prop).unwrap_or_default();
         // A bot writes its own house's `ControlDomains`, `InstantProduction`
-        // and `IgnorePrerequisites` and its own objects' `Mission`, and
-        // nothing else (RFC 0001 6j).
+        // and `IgnorePrerequisites`, its objects' `Mission` and its triggers'
+        // `Enabled` (RFC 0001 6j).
         if self.source.is_bot() {
             let own = match (decode_ref(reference)?, name) {
                 (
-                    Some(Ref::House(index)),
+                    Some(Ref::House(_)),
                     "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
-                ) => self.seat_house() == Some(index),
+                ) => self.is_seat_house(reference),
                 (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
                 (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
                 _ => false,
@@ -1213,12 +1219,8 @@ impl SimHost for Host<'_, '_> {
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
         // A bot runs one action: `AddMoney` on its own house (RFC 0001 6j).
-        if self.source.is_bot() {
-            let own_money = kind == ACTION_ADD_MONEY
-                && matches!(decode_ref(target), Ok(Some(Ref::House(index))) if self.seat_house() == Some(index));
-            if !own_money {
-                return Ok((0, Status::Refused));
-            }
+        if self.source.is_bot() && (kind != ACTION_ADD_MONEY || !self.is_seat_house(target)) {
+            return Ok((0, Status::Refused));
         }
         let context = ActionContext {
             rules: self.rules,

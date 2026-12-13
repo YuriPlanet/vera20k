@@ -36,7 +36,8 @@ const ADD_SCORE: i32 = 1032;
 /// (statuses at 320 + 4i, its own house's `Money` before at 400 and after
 /// at 408, the action's parameters at 128..200) and writes
 /// `IgnorePrerequisites` (statuses at 352 + 4i) and `InstantProduction` = 1
-/// (statuses at 416 + 4i) on each.
+/// (statuses at 416 + 4i) on each. A house reference with the same low
+/// 32 bits as the seat must refuse both calls (statuses at 100 and 104).
 /// `on_frame` counts its calls at 52 and traps on call `trap_at` (never
 /// for -1).
 fn bot(trap_at: i32) -> Vec<u8> {
@@ -78,7 +79,7 @@ fn bot(trap_at: i32) -> Vec<u8> {
   (import "vera:sim@1.0" "order" (func $order (param i64 i32 i32) (result i32)))
   (import "vera:sim@1.0" "action" (func $action (param i32 i64 i32 i32 i32) (result i32)))
   (memory (export "memory") 1)
-  (func (export "on_scenario_start")
+  (func (export "on_scenario_start") (local $other_house i64)
     (i32.store (i32.const 8) (call $get (i64.const {GLOBAL}) (i32.const {seat}) (i32.const 0)))
     {claims}
     (i32.store (i32.const 48) (call $var_set (i64.const 0) (i32.const 0) (i64.const 1)))
@@ -88,6 +89,9 @@ fn bot(trap_at: i32) -> Vec<u8> {
     (i64.store (i32.const 144) (i64.const {BONUS}))
     (i32.store (i32.const 96) (call $action (i32.const {ADD_SCORE}) (i64.load (i32.const 0)) (i32.const 128) (i32.const 72) (i32.const 256)))
     {cheats}
+    (local.set $other_house (i64.add (i64.load (i32.const 0)) (i64.const 4294967296)))
+    (i32.store (i32.const 100) (call $set (local.get $other_house) (i32.const {instant}) (i64.const 0)))
+    (i32.store (i32.const 104) (call $action (i32.const {ACTION_ADD_MONEY}) (local.get $other_house) (i32.const 128) (i32.const 72) (i32.const 256)))
     (drop (call $get (i64.load (i32.const 0)) (i32.const {money}) (i32.const 408))))
   (func (export "on_frame")
     (i32.store (i32.const 52) (i32.add (i32.load (i32.const 52)) (i32.const 1)))
@@ -182,6 +186,13 @@ fn two_bots_each_play_their_own_seat() {
         assert_eq!(mem_i32(&scene, slot, 56), Status::Ok as i32);
         assert_eq!(mem_i32(&scene, slot, 92), Status::Ok as i32);
         assert_eq!(mem_i32(&scene, slot, 96), Status::Refused as i32, "bot {slot} AddScore");
+        for (at, call) in [(100, "InstantProduction"), (104, "AddMoney")] {
+            assert_eq!(
+                mem_i32(&scene, slot, at),
+                Status::Refused as i32,
+                "bot {slot} {call} with a truncated seat match"
+            );
+        }
         for house in 0..HOUSES {
             for (what, at) in [("AddMoney", 320), ("IgnorePrerequisites", 352), ("InstantProduction", 416)] {
                 let status = mem_i32(&scene, slot, at + 4 * house);
