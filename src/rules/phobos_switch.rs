@@ -26,7 +26,7 @@
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
 //! aircraft attack scatter switch (`[General] AircraftFiringForceScatter` and
 //! an AircraftType's `FiringForceScatter`), an AircraftType's
-//! `CurleyShuffle`, the
+//! `CurleyShuffle` or `IsALoaner`, the
 //! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
 //! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
 //! airstrike flare colours

@@ -1218,6 +1218,11 @@ impl ObjectType {
         self.firing_force_scatter
     }
 
+    /// Phobos `AircraftTypeExt::IsALoaner`, unset when the key is absent.
+    pub const fn phobos_is_a_loaner(&self) -> Option<bool> {
+        self.phobos_is_a_loaner
+    }
+
     /// Phobos `TechnoTypeExt::LaserTargetColor`, unset when the key is absent.
     pub const fn laser_target_color(&self) -> Option<i32> {
         self.laser_target_color

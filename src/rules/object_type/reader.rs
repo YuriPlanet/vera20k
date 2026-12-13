@@ -501,6 +501,16 @@ impl ObjectType {
                     None
                 }
             }),
+            // Phobos AircraftTypeExt::IsALoaner, read only for a true
+            // AircraftType. `None` keeps Aircraft UnLimbo's stock
+            // Selectable/Landable/camera decision.
+            phobos_is_a_loaner: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_bool("IsALoaner", None)
+                } else {
+                    None
+                }
+            }),
             // Phobos `AircraftExt::PlaceReinforcementAircraft` reads both
             // through AircraftTypeExt; neither key exists on another class.
             spawn_distance_from_target: phobos_read(|| {
