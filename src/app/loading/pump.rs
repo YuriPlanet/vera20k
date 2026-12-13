@@ -1184,6 +1184,11 @@ fn play_startup_personal_rules(
                 Default::default()
             }),
         LoadingStartup::AuthoredCampaignReplay { .. } => Default::default(),
+        LoadingStartup::Campaign(_) => {
+            let mut rules = process_assets.personal_rules().clone();
+            rules.set_retail_pathfinding(false);
+            rules
+        }
         LoadingStartup::Replay { launch, .. } => {
             launch.personal_rules().cloned().unwrap_or_default()
         }

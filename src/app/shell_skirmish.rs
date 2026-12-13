@@ -528,6 +528,7 @@ fn open_skirmish_game_options(
         superweapon_limit: options_profile.superweapon_limit(),
         terrain_deformation: options_profile.terrain_deformation(),
         fix_original_bugs: options_profile.fix_original_bugs(),
+        retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
@@ -558,22 +559,26 @@ pub fn close_skirmish_game_options(
         settings.superweapon_limit(),
         settings.terrain_deformation(),
         settings.fix_original_bugs(),
+        settings.retail_pathfinding(),
     ) != (
         rules.superweapon_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
+        rules.retail_pathfinding,
     );
     let changed = shared_rules_changed || settings.skirmish_cheats() != rules.skirmish_cheats;
     settings.keep_skirmish_rules(
         rules.superweapon_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
+        rules.retail_pathfinding,
         rules.skirmish_cheats,
     );
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
         process_assets.set_fix_original_bugs(rules.fix_original_bugs);
+        process_assets.set_retail_pathfinding(rules.retail_pathfinding);
     }
     if changed {
         crate::app::persistence::options::persist_options_profile(config, settings);

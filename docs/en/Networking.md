@@ -1132,7 +1132,9 @@ Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
 [Building Production Queue](phobos-building-queue.md) and
 [Fix Original Gameplay Bugs](original-bug-fixes.md). They open as the
 host's skirmish Game Options and Options page have them, and the host can change them in
-the room's Game Options. They travel with the host's options, online as
+the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
+Each room starts on VERA20K, independent of the last skirmish.
+These choices travel with the host's options, online as
 `launch.options.host_rules` ([lobby protocol](lobby-protocol.md)) and on LAN as
 `body.room.options.host_rules`. Every player's game, the host's too, plays
 them in place of its own from the next scenario (`ProcessAssets::use_personal_rules`).
@@ -1206,8 +1208,15 @@ game handles the same way.
 `host_rules.fix_original_bugs` (`true`, left out while off). Its rules data fixes and its
 `[General] FixOriginalBugs=yes` land in the scenario root, so the network rules digest
 covers it. An older guest cannot read options that carry it, and an older LAN guest is
-refused at the build check. The host's game turns it off first whenever the lobby refuses
-options that carry it, says so and sends its options again with its other rules.
+refused at the build check. The host's game drops this switch first on refusal,
+so a lobby that supports Retail can keep the selected pathfinder.
+
+Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
+`[General] AStarCorridor=no` to the scenario root and includes the override in the
+rules digest. The room choice takes precedence over map and mode settings. Changing it
+clears guest readiness. Replays record the match choice. A lobby that refuses the
+option triggers a notice and a retry with VERA20K. Retail games do not count toward
+the ladder or survival scores. Quick Match uses VERA20K.
 
 [No Harvester Auto-Attack](no-harvester-auto-attack.md) is a match option beside
 Harvester Truce, not one of these rules: the host ticks it on the first page of the

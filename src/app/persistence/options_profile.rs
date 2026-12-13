@@ -320,6 +320,8 @@ pub struct RetailOptionsProfile {
     /// ([`crate::rules::personal_rules::PersonalRules::set_fix_original_bugs`]).
     /// Off by default.
     fix_original_bugs: bool,
+    /// [VERA] RetailPathfinding remembers the skirmish choice only.
+    retail_pathfinding: bool,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
     wasm_budget: u32,
@@ -623,6 +625,7 @@ impl Default for RetailOptionsProfile {
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
             fix_original_bugs: false,
+            retail_pathfinding: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
         superweapon_limits: std::collections::BTreeMap::new(),
@@ -683,7 +686,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 75 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 76 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -987,6 +990,7 @@ impl RetailOptionsProfile {
                 &vera.read_string("SuperweaponLimits", "", 512),
             );
             self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
+            self.retail_pathfinding = vera.read_bool("RetailPathfinding", self.retail_pathfinding);
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
@@ -1371,6 +1375,10 @@ impl RetailOptionsProfile {
                     "FixOriginalBugs",
                     format_bool(self.fix_original_bugs).to_string(),
                 ),
+                (
+                    "RetailPathfinding",
+                    format_bool(self.retail_pathfinding).to_string(),
+                ),
                 ("WasmBudget", self.wasm_budget.to_string()),
                 (
                     "SkirmishCheats",
@@ -1734,6 +1742,7 @@ impl RetailOptionsProfile {
             rules.set_superweapon_limit_for(name, i32::from(*limit));
         }
         rules.set_fix_original_bugs(self.fix_original_bugs());
+        rules.set_retail_pathfinding(self.retail_pathfinding());
         rules.set_building_production_queue(self.building_production_queue());
         rules.set_original_ai(self.original_ai());
         rules.set_per_factory_queues(self.effective_per_factory_queues());
@@ -1764,6 +1773,10 @@ impl RetailOptionsProfile {
     }
     pub fn fix_original_bugs(&self) -> bool {
         self.fix_original_bugs
+    }
+
+    pub fn retail_pathfinding(&self) -> bool {
+        self.retail_pathfinding
     }
     pub fn wasm_budget(&self) -> u32 {
         self.wasm_budget
@@ -2283,11 +2296,13 @@ impl RetailOptionsProfile {
         superweapon_limit: u8,
         terrain_deformation: bool,
         fix_original_bugs: bool,
+        retail_pathfinding: bool,
         skirmish_cheats: bool,
     ) {
         self.superweapon_limit = superweapon_limit;
         self.terrain_deformation = terrain_deformation;
         self.fix_original_bugs = fix_original_bugs;
+        self.retail_pathfinding = retail_pathfinding;
         self.skirmish_cheats = skirmish_cheats;
     }
 
@@ -3618,7 +3633,10 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let defaults = read(b"");
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
         assert!(!defaults.fix_original_bugs);
-        let mut profile = read(b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\n");
+        assert!(!defaults.retail_pathfinding);
+        let mut profile =
+            read(b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nRetailPathfinding=yes\n");
+        assert!(profile.personal_rules().retail_pathfinding());
         assert!(profile.terrain_deformation && profile.fix_original_bugs);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
@@ -3626,12 +3644,15 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let enabled = read(&written);
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
         assert!(enabled.fix_original_bugs);
+        assert!(enabled.retail_pathfinding);
         profile.terrain_deformation = false;
         profile.fix_original_bugs = false;
+        profile.retail_pathfinding = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
         assert!(!disabled.fix_original_bugs);
+        assert!(!disabled.retail_pathfinding);
     }
 
     #[test]
