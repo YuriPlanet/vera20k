@@ -1284,6 +1284,18 @@ pub(crate) struct PathAnswers {
     largest_search: u64,
 }
 
+impl PathAnswers {
+    /// Capping a search restarts its mover's blockage timer. This is the
+    /// only result that writes an actor before the first AI visit.
+    pub(crate) fn restarting(&self, turn: &PathTurn) -> impl Iterator<Item = u64> {
+        turn.selection
+            .requests
+            .iter()
+            .zip(&self.turns)
+            .filter_map(|(&(id, _), result)| matches!(result, Turn::Capped).then_some(id))
+    }
+}
+
 impl Simulation {
     /// Finish corridor changes, then pair independent request scheduling
     /// with incremental maintenance of the map read by the workers.

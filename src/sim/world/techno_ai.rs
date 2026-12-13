@@ -62,6 +62,7 @@ pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
 pub(crate) use scan_batch::ScanBatch;
+pub(in crate::sim::world) use scan_batch::{AdmissionScan, ScanAnswer};
 pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;

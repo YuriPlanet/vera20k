@@ -11,6 +11,7 @@ use super::{
     BTreeSet, BombList, EntitySlot, EntityStore, IdleSleep, MoveCandidate, Phase1WorldInvalidation,
     PreMovePlan, SharedCellDummy, SteadyHandler,
 };
+use crate::sim::world::techno_ai::{AdmissionScan, ScanAnswer};
 
 const WIDTH: usize = 128;
 
@@ -110,7 +111,88 @@ impl Page {
     }
 }
 
+/// Each job produces its own AI decisions and only the scans it
+/// actually answered. Scan results are still consumed exactly once by
+/// the authority responsible for mission and RNG commits.
+pub(in crate::sim::world) struct WorkPage {
+    page: Page,
+    answers: Vec<ScanAnswer>,
+}
+impl WorkPage {
+    pub(in crate::sim::world) fn count(len: usize) -> usize {
+        len.div_ceil(WIDTH)
+    }
+    pub(in crate::sim::world) fn compute(
+        chunk: usize,
+        ids: &[u64],
+        slots: &[Option<EntitySlot>],
+        dummy: &SharedCellDummy,
+        scan: impl Fn(usize) -> Option<ScanAnswer>,
+        plan: impl Fn(u64, Option<EntitySlot>, AdmissionScan<'_>) -> PreMovePlan,
+    ) -> Self {
+        let first = chunk * WIDTH;
+        let end = (first + WIDTH).min(ids.len());
+        let mut page = Page::new(end - first);
+        let mut answers = Vec::new();
+        let mut detached = dummy.detach();
+        for index in first..end {
+            // The scan runs in its own detached scope. A stamp there
+            // discards the scan, independently of the AI decision.
+            let answer = scan(index);
+            let (decision, stamped) = detached.scope_stamps(|| {
+                plan(
+                    ids[index],
+                    slots[index],
+                    AdmissionScan::Fresh(answer.as_ref()),
+                )
+            });
+            page.push(if stamped {
+                PreMovePlan::Deferred
+            } else {
+                decision
+            });
+            if let Some(answer) = answer {
+                answers.push(answer);
+            }
+        }
+        Self { page, answers }
+    }
+}
 impl Batch {
+    pub(in crate::sim::world) fn collect(work: Vec<WorkPage>) -> (Self, Vec<ScanAnswer>) {
+        let mut answers = Vec::with_capacity(work.iter().map(|w| w.answers.len()).sum());
+        let mut pages = Vec::with_capacity(work.len());
+        for actor in work {
+            pages.push(actor.page);
+            answers.extend(actor.answers);
+        }
+        (Self(pages), answers)
+    }
+
+    /// The route scheduler can wake a handful of actors at the cutoff.
+    /// Replace only those entries. Keep the exception stream ordered so a
+    /// newly deferred actor still submits its approach in registration order.
+    pub(in crate::sim::world) fn replace(&mut self, index: usize, plan: PreMovePlan) {
+        let page = &mut self.0[index / WIDTH];
+        let offset = index % WIDTH;
+        match page.order[offset] {
+            Entry::Exception(i) => page.exceptions[usize::from(i)].1 = plan,
+            Entry::Clock(_) => {
+                let at = page
+                    .exceptions
+                    .partition_point(|(pos, _)| usize::from(*pos) < offset);
+                page.exceptions.insert(at, (offset as u8, plan));
+                page.order[offset] = Entry::Exception(at as u8);
+                for entry in &mut page.order[offset + 1..] {
+                    if let Entry::Exception(i) = entry {
+                        *i += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn plan(
         len: usize,
         dummy: &SharedCellDummy,
@@ -280,5 +362,21 @@ mod tests {
         batch.publish(&vec![1; plans.len()], &mut store, &mut other, &mut deferred);
         assert_eq!(deferred, [WIDTH - 1, 2 * WIDTH]);
         assert_eq!(other, (WIDTH..2 * WIDTH).collect::<Vec<_>>());
+        let mut changed = batch;
+        for i in [3 * WIDTH, 6, 1, WIDTH + 1, 6] {
+            changed.replace(i, PreMovePlan::Deferred);
+        }
+        other.clear();
+        deferred.clear();
+        changed.publish(&vec![1; plans.len()], &mut store, &mut other, &mut deferred);
+        assert_eq!(deferred, [1, 6, WIDTH - 1, WIDTH + 1, 2 * WIDTH, 3 * WIDTH]);
+        assert!(!other.contains(&(WIDTH + 1)));
+        for (i, visit) in changed.ordered().enumerate() {
+            if [1, 6, WIDTH + 1, 3 * WIDTH].contains(&i) {
+                assert_eq!(visit.expand(), PreMovePlan::Deferred);
+            } else {
+                assert_eq!(visit.expand(), plans[i]);
+            }
+        }
     }
 }

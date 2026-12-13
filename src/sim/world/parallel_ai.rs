@@ -52,7 +52,7 @@ use crate::sim::world::planning::PlanningState;
 use crate::sim::world::quiet_units::check_quiet;
 use crate::sim::world::steady_ai::{passive_block_due, steady_candidate, steady_visit_acts};
 use crate::sim::world::techno_ai::{
-    PassiveScanWorld, ScanBatch, SteadyHandler, commit_empty_passive_scan,
+    AdmissionScan, PassiveScanWorld, ScanBatch, SteadyHandler, commit_empty_passive_scan,
     passive_scan_finds_nothing, steady_due_handler,
 };
 use crate::sim::world::turn_streams::{enter_turn_stream, leave_turn_stream};
@@ -218,7 +218,7 @@ pub(super) enum PreMovePlan {
 }
 
 mod admission;
-pub(super) use admission::Visit;
+pub(super) use admission::{Batch, Visit, WorkPage};
 
 /// Full plans for the field-by-field comparison tests.
 #[cfg(test)]
@@ -226,19 +226,24 @@ pub(super) fn compute_pre_move_batch(
     view: &PreMoveView<'_>,
     logic_ids: &[u64],
 ) -> Vec<PreMovePlan> {
-    compute_pre_move_batch_with_slots(view, logic_ids, &[])
-        .ordered()
-        .map(Visit::expand)
-        .collect()
+    let decide = planner(view);
+    Batch::plan(logic_ids.len(), view.dummy, |index| {
+        decide(
+            logic_ids[index],
+            None,
+            AdmissionScan::Installed(view.scan_batch),
+        )
+    })
+    .ordered()
+    .map(Visit::expand)
+    .collect()
 }
 
-/// Workers own consecutive ranges. Within each, separate just the local
-/// counter writes from plans that need access to other systems.
-pub(super) fn compute_pre_move_batch_with_slots(
+/// Capture the owner thread's switches once, before distributing pages.
+/// A page's scans are independent of all other pages and of route searches.
+pub(super) fn planner(
     view: &PreMoveView<'_>,
-    logic_ids: &[u64],
-    logic_slots: &[Option<EntitySlot>],
-) -> admission::Batch {
+) -> impl Fn(u64, Option<EntitySlot>, AdmissionScan<'_>) -> PreMovePlan + Sync {
     let serial_handler = serial_move_handler();
     let serial_scan = serial_passive_scan();
     let counted_recover = super::steady_ai::counted_recover();
@@ -260,13 +265,12 @@ pub(super) fn compute_pre_move_batch_with_slots(
         view.rules,
     );
     let house_heal_due_frame = super::techno_ai::house_heal_frame(frame, view.rules);
-    admission::Batch::plan(logic_ids.len(), view.dummy, |index| {
-        let stable_id = logic_ids[index];
-        let cached_slot = logic_slots.get(index).copied().flatten();
+    move |stable_id, cached_slot, scan| {
         compute_pre_move_one(
             view,
             stable_id,
             cached_slot,
+            scan,
             serial_handler,
             serial_scan,
             counted_recover,
@@ -277,7 +281,7 @@ pub(super) fn compute_pre_move_batch_with_slots(
             radiation_possible,
             house_heal_due_frame,
         )
-    })
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -285,6 +289,7 @@ fn compute_pre_move_one(
     view: &PreMoveView<'_>,
     stable_id: u64,
     cached_slot: Option<EntitySlot>,
+    scan: AdmissionScan<'_>,
     serial_handler: bool,
     serial_scan: bool,
     counted_recover: bool,
@@ -636,7 +641,7 @@ fn compute_pre_move_one(
             || !passive_scan_finds_nothing(
                 entity,
                 view.entities.attack_target_at(slot),
-                view.scan_batch,
+                scan,
                 view.rules,
             ))
     {

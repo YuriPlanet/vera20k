@@ -1327,31 +1327,35 @@ pub(super) fn take_batched_scan(
     outcome
 }
 
+/// A worker has just scanned this actor, or the published answers are
+/// being checked again after a path timer change. A missing fresh answer
+/// must never fall back to an older batch.
+#[derive(Clone, Copy)]
+pub(in crate::sim::world) enum AdmissionScan<'a> {
+    Fresh(Option<&'a ScanAnswer>),
+    Installed(Option<&'a ScanBatch>),
+}
+
 /// Whether this pass answered `id`'s turn scan by `mask` around `scan_coord`
 /// (`None`: its own coordinate) and the answer picked nothing. The answer
 /// stays for the scan to take ([`take_batched_scan`]), which checks that the
 /// scanner still stands as it did.
 pub(super) fn turn_scan_finds_nothing(
-    scan_batch: Option<&ScanBatch>,
+    scan: AdmissionScan<'_>,
     id: u64,
     mask: ScanMission,
     scan_coord: Option<[i32; 3]>,
 ) -> bool {
-    let Some(batch) = scan_batch else {
-        return false;
+    let answer = match scan {
+        AdmissionScan::Fresh(answer) => answer
+            .filter(|(scanner, _)| *scanner == id)
+            .map(|(_, answer)| answer),
+        AdmissionScan::Installed(batch) => batch.and_then(|batch| batch.answer_for(id)),
     };
-    batch
-        .index
-        .binary_search_by_key(&id, |&(scanner, _)| scanner)
-        .ok()
-        .and_then(|index| {
-            let slot = batch.index[index].1;
-            (slot != TAKEN_PAYLOAD).then(|| &batch.payloads[slot as usize].1)
-        })
-        .is_some_and(|answer| {
-            (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
-                && answer.outcome.target().is_none()
-        })
+    answer.is_some_and(|answer| {
+        (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
+            && answer.outcome.target().is_none()
+    })
 }
 
 /// Answers scans took.
@@ -1360,8 +1364,8 @@ pub fn batched_scans_used(scan_batch: Option<&crate::sim::world::techno_ai::Scan
     scan_batch.map_or(0, |batch| batch.used)
 }
 
-#[cfg(test)]
 impl ScanBatch {
+    #[cfg(test)]
     pub(super) fn has_answers(&self) -> bool {
         !self.index.is_empty()
     }

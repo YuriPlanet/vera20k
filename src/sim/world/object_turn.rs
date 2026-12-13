@@ -4,6 +4,8 @@
 //! before the live Logic cursor advances; no lifecycle work is deferred to a
 //! batch tail. Native order and coordinate evidence remain beside each seam.
 
+#[path = "actor_pass.rs"]
+mod actor_pass;
 #[path = "movement_phase.rs"]
 mod movement_phase;
 
@@ -67,10 +69,7 @@ use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_object_admission::{WARM_AHEAD, next_live_object};
 use crate::sim::world::steady_ai::mark_resting_after_pass;
-use crate::sim::world::techno_ai::batched_scan_objects;
-use crate::sim::world::techno_ai::batched_scans;
 use crate::sim::world::techno_ai::finish_batched_scans;
-use crate::sim::world::techno_ai::install_scan_answers;
 use crate::sim::world::techno_ai::object_ai_post_movement_promote_one;
 use crate::sim::world::turn_streams::begin_turn_streams;
 use crate::sim::world::turn_streams::end_turn_streams;
@@ -1653,73 +1652,6 @@ impl Simulation {
         sim.parasite_ai_for_victim(stable_id, rules, overlay_registry, effects);
     }
 
-    /// The start of the live object pass: answer its batched path searches
-    /// (`movement::path_batch`) and target scans (`techno_ai::scan_batch`) as
-    /// one body of work. Both read only the world as the pass finds it, and
-    /// each answer depends on that world alone, so answering them side by
-    /// side changes none. Every thread starts on the searches, the costliest
-    /// first, and goes on to the scans, so the scans do not wait for the
-    /// slowest search.
-    pub(crate) fn answer_batched_work(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) {
-        self.substrate
-            .logic
-            .sync_entity_slots(&self.substrate.entities);
-        let scans = batched_scans(
-            self.scan_batch.as_ref(),
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            rules,
-            overlay_registry,
-        );
-        let objects = if scans.is_some() {
-            batched_scan_objects(&self.substrate.logic)
-        } else {
-            0
-        };
-        let path_area =
-            crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
-        let work = self.prepare_path_turn(rules);
-        if scans.is_some() {
-            self.substrate.occupancy.prepare_target_grid(
-                &self.substrate.entities,
-                self.map.resolved_terrain.as_ref(),
-            );
-        }
-        let reads = self.turn_scan_inputs();
-        let answer_scan = |index| scans.as_ref()?.answer(&reads, index);
-        let scanned = if let Some(work) = work {
-            let (answers, scanned) = self.run_path_turn(
-                &work,
-                rules,
-                crate::sim::movement::path_batch::RepathBounds::PASS,
-                (objects, answer_scan),
-            );
-            self.commit_path_turn(rules, work, answers);
-            drop(path_area);
-            scanned
-        } else {
-            drop(path_area);
-            let _area =
-                crate::sim::frame_profile::area(crate::sim::frame_profile::phase::TARGETING);
-            crate::sim::parallel::filter_map_indices(objects, answer_scan)
-        };
-        if scans.is_some() {
-            self.substrate.occupancy.finish_target_grid();
-            self.substrate.entities.begin_pass();
-            install_scan_answers(
-                &mut self.scan_batch,
-                scanned,
-                self.substrate.entities.current_pass(),
-                self.houses.writes(),
-                self.session.binary_frame(),
-            );
-        }
-    }
-
     pub(super) fn advance_live_object_pass(
         &mut self,
         rules: &RuleSet,
@@ -1737,7 +1669,26 @@ impl Simulation {
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
-        self.answer_batched_work(rules, overlay_registry);
+        // Bind types and refresh the map before any worker takes a
+        // read-only view. No new names or cell changes land during planning.
+        self.interner.cover_types(rules);
+        if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+            terrain.refresh_hot_cells();
+        }
+        let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+        );
+        let pre_plans = if self.turn_streams && !self.idle_sleep.check {
+            self.prepare_actor_pass(
+                rules,
+                overlay_registry,
+                Some((&dummy, effects.has_sound_boundary())),
+            )
+        } else {
+            self.answer_batched_work(rules, overlay_registry);
+            None
+        };
         let mut object_ctx = techno_ai::ObjectAiCtx {
             effects: effects.reborrow(),
             overlay_registry,
@@ -1761,11 +1712,6 @@ impl Simulation {
                 .collect();
             self.fog.defer_plane_writes(kept);
         }
-        // Ensure the dense 8-byte hot terrain column reflects any direct
-        // mutations made before the object pass.
-        if let Some(terrain) = self.map.resolved_terrain.as_mut() {
-            terrain.refresh_hot_cells();
-        }
         // The pass's sight walks ask the client maps once, and each owner's
         // viewers once until the ally graph changes (`vision::RevealViewers`).
         let clients = fog_viewers(&self.session, &self.houses, &self.reveal_viewers);
@@ -1783,12 +1729,6 @@ impl Simulation {
         // Its deaths count for the VERA commanders that saw them at its end
         // (`vera_commander::KillWitnesses`).
         self.kill_witnesses.begin();
-        // A projectile's or warhead's name is first interned when something
-        // fires it, and an anim's when it spawns; bind the names interned
-        // since last frame, so a bullet's visits and hits and an anim's
-        // visits find their types through handles (VERA-only, answers
-        // unchanged).
-        self.interner.cover_types(rules);
         // A failed visit stops the pass before the next object; the writes
         // of the visits before it remain (this is not a rollback).
         let mut walked = Ok(());
@@ -1844,13 +1784,6 @@ impl Simulation {
             //            + serial deferred shooters/Aircraft/effects
             //   Phase 4: non-Entity LogicVector objects (Bullets, Waves, Effects,
             //            Terrain) plus objects appended during Phases 1-4.
-            let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
-                self.map.resolved_terrain.as_ref(),
-                &self.map.shared_cell_dummy,
-            );
-            self.substrate
-                .logic
-                .sync_entity_slots(&self.substrate.entities);
             let mut scratch = std::mem::take(&mut self.pass_scratch);
             scratch.clear();
             scratch
@@ -1869,52 +1802,7 @@ impl Simulation {
                 .zone_grid
                 .as_ref()
                 .map(|z| z.hierarchy_generation());
-            let pre_plans = {
-                let pre_view = super::parallel_ai::PreMoveView {
-                    playfield_bounds: self.playfield_bounds(),
-                    playfield_size_height: self.playfield_size_height(),
-                    occupancy: &self.substrate.occupancy,
-                    hidden_occupation: &self.substrate.hidden_occupation,
-                    entities: &self.substrate.entities,
-                    slave_managers: &self.substrate.slave_managers,
-                    miners: &self.substrate.miners,
-                    bombs: &self.bombs,
-                    voxel_anims: &self.substrate.voxel_anims,
-                    interner: &self.interner,
-                    type_tech_levels: &self.type_tech_levels,
-                    terrain_objects: &self.terrain_objects,
-                    session: &self.session,
-                    fog: &self.fog,
-                    alliances: &self.house_alliances,
-                    object_custom_sounds: &self.object_custom_sounds,
-                    active_wave_links: &self.active_wave_links,
-                    teams: &*self.team_script_vm,
-                    houses: &self.houses,
-                    zone_grid: self.map.zone_grid.as_ref(),
-                    resolved_terrain: self.map.resolved_terrain.as_ref(),
-                    overlay_grid: self.map.overlay_grid.as_ref(),
-                    power_states: &self.power_states,
-                    planning: &self.planning,
-                    receiver_fixture: &self.receiver_fixture,
-                    radiation: &self.radiation,
-                    ares_firestorm: &self.ares_firestorm,
-                    ext_modules: &self.ext_modules,
-                    module_mission_step_active: self
-                        .trigger_runtime
-                        .module_decides(vera20k_wasm_ext_abi::decide::EVENT_MISSION_STEP),
-                    overlay_registry,
-                    idle_sleep: &self.idle_sleep,
-                    scan_batch: self.scan_batch.as_ref(),
-                    check_gattling_sound: object_ctx.effects.has_sound_boundary(),
-                    rules,
-                    dummy: &dummy,
-                };
-                super::parallel_ai::compute_pre_move_batch_with_slots(
-                    &pre_view,
-                    initial_logic,
-                    self.substrate.logic.entity_slots(),
-                )
-            };
+            let pre_plans = pre_plans.expect("parallel actor admission");
             let non_entities = &mut scratch.non_entities;
             let deferred_phase1 = &mut scratch.deferred_phase1;
             pre_plans.publish(

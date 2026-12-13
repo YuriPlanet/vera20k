@@ -581,7 +581,7 @@ const PASSIVE_SCAN: (ScanMission, Option<[i32; 3]>) = (ScanMission::Guard, None)
 pub(in crate::sim::world) fn passive_scan_finds_nothing(
     entity: &crate::sim::game_entity::GameEntity,
     attack_target: crate::sim::combat::TarCom,
-    scan_batch: Option<&ScanBatch>,
+    scan_batch: super::scan_batch::AdmissionScan<'_>,
     rules: &RuleSet,
 ) -> bool {
     !rules.kratos()

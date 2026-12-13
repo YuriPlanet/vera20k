@@ -426,6 +426,23 @@ impl LogicVector {
         self.slots.first.get(&id).map(|first| first.number)
     }
 
+    /// Map a sparse list of path timer changes back to the dense
+    /// pre-movement pages before the first removal in this pass.
+    pub(super) fn collect_positions(&self, id: u64, out: &mut Vec<usize>) {
+        debug_assert_eq!(self.slots.tombstones, 0);
+        let Some(number) = self.first_append_number(id) else {
+            return;
+        };
+        let Ok(first) = self.slots.appended.binary_search(&number) else {
+            return;
+        };
+        debug_assert_eq!(self.order[first], id);
+        out.push(first);
+        if self.slots.repeats != 0 {
+            out.extend((first + 1..self.order.len()).filter(|&i| self.order[i] == id));
+        }
+    }
+
     /// Revalidate a snapshot position without hashing every object after the
     /// first deletion. Tombstones preserve positions during the pass. On a
     /// compacted or repeated entry use the first registration still present.
@@ -646,6 +663,17 @@ mod tests {
         loaded.try_push(7, ObjectKind::Entity).unwrap();
         assert!(loaded.remove_first(7));
         assert_eq!(loaded.snapshot(), [2, 7]);
+    }
+
+    #[test]
+    fn path_receipts_find_live_and_repeated_positions_across_a_removal() {
+        let mut live: LogicVector = serde_json::from_str("[7, 2, 7, 3, 7]").unwrap();
+        assert!(live.remove_first(2));
+        let mut slots = Vec::new();
+        live.collect_positions(7, &mut slots);
+        live.collect_positions(2, &mut slots);
+        live.collect_positions(3, &mut slots);
+        assert_eq!(slots, [0, 1, 3, 2]);
     }
 
     #[test]
