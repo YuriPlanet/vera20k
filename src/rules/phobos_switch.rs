@@ -111,10 +111,13 @@
 //! `WeaponGroupAsN`), custom landing directions (a BuildingType's
 //! `AircraftDockingDir`/`AircraftDockingDirN`, an AircraftType's `LandingDir`,
 //! and `[AudioVisual] AircraftDockingDir.DefaultToPoseDir`, with a BuildingType
-//! ART override of that default), a BuildingType's `DisableDamageSound`,
-//! custom barracks exit cells (a BuildingType's `BarracksExitCell`), building
-//! radio-link owner sync (`[General] BuildingRadioLink.SyncOwner` and a
-//! BuildingType's same key), and the power plant
+//! ART override of that default), a BuildingType's `DisableDamageSound`, the
+//! SHP building turret animation frame blocks (a BuildingType's
+//! `TurretAnim.IdleFrames`, `LowPowerIdleFrames`, `FiringFrames`,
+//! `LowPowerFiringFrames`, `IdleRate` and `FiringRate`), custom barracks exit
+//! cells (a BuildingType's `BarracksExitCell`), building radio-link owner sync
+//! (`[General] BuildingRadioLink.SyncOwner` and a BuildingType's same key), and
+//! the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and the grinder
