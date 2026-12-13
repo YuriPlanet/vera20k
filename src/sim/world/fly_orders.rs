@@ -513,7 +513,7 @@ impl Simulation {
             // `0x0041ABC4`.
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 let note = entity.note_names();
-                entity.pending_entry.install(building, note);
+                entity.install_pending_entry(building, note);
             }
             destination = None;
         }

@@ -1262,7 +1262,7 @@ impl Simulation {
             };
             if matches!(category, EntityCategory::Unit | EntityCategory::Structure) {
                 let note = actor.note_names();
-                actor.pending_entry.install(target, note);
+                actor.install_pending_entry(target, note);
                 actor.set_archive_target(None);
                 return EnterRadioArm::Queued;
             }

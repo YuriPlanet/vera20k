@@ -923,7 +923,7 @@ impl Simulation {
         }
         if clear_dock {
             // `0x00707AF5`.
-            listener.pending_entry.expire(expired_id);
+            listener.expire_pending_entry(expired_id);
         }
         if clear_airfield {
             let note = listener.note_names();

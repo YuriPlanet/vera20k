@@ -1561,7 +1561,7 @@ impl Simulation {
         {
             if let Some(unit) = self.substrate.entities.get_mut(id) {
                 let note = unit.note_names();
-                unit.pending_entry.install(target, note);
+                unit.install_pending_entry(target, note);
                 unit.set_archive_target(None);
             }
             destination = None;
@@ -1617,7 +1617,7 @@ impl Simulation {
                             // `0x00741D9F`.
                             if let Some(unit) = self.substrate.entities.get_mut(id) {
                                 let note = unit.note_names();
-                                unit.pending_entry.install(building, note);
+                                unit.install_pending_entry(building, note);
                             }
                         } else {
                             crate::sim::radio::transmit_to_contact(

@@ -374,7 +374,7 @@ impl Simulation {
                 );
                 if let Some(unit) = self.substrate.entities.get_mut(contact) {
                     // `0x004425AA`, after RUN_AWAY returns.
-                    unit.pending_entry.clear();
+                    unit.clear_pending_entry();
                 }
             } else {
                 // Phobos `BuildingClass_ReceiveDamage_NoDestroyLink` (`0x4425B6`):
@@ -409,7 +409,7 @@ impl Simulation {
                         run.effects(),
                     );
                     if let Some(aircraft) = self.substrate.entities.get_mut(contact) {
-                        aircraft.pending_entry.clear();
+                        aircraft.clear_pending_entry();
                     }
                     continue;
                 }

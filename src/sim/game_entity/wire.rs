@@ -19,7 +19,9 @@ use crate::sim::superweapon::invulnerability::InvulnerabilityState;
 use crate::sim::world::ObjectLifecycle;
 use crate::util::sparse::Sparse;
 
-use super::{BuildingPart, GameEntity, NamesUnread, RareEntityLinks, Seldom, emp, foot_air, voxel_recoil};
+use super::{
+    BuildingPart, GameEntity, NamesUnread, RareEntityLinks, Seldom, emp, foot_air, voxel_recoil,
+};
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
 /// `"GameEntity"` save layout without cloning the entity.
@@ -108,9 +110,10 @@ impl<'a> GameEntityWireRef<'a> {
             mission.add_owed_ai_visits(owed_visits);
         }
         let status = hot.status();
+        let attachments = entity.attachments();
         Self {
             stable_id: entity.stable_id,
-            emp: &entity.emp,
+            emp: &attachments.emp,
             stage: hot.stage(),
             position: &entity.position,
             body_facing: hot.body_facing(),
@@ -128,7 +131,7 @@ impl<'a> GameEntityWireRef<'a> {
             deactivated: status.deactivated(),
             lifecycle: status.lifecycle(),
             in_playfield: status.playfield_membership(),
-            foot_air: entity
+            foot_air: attachments
                 .foot_air
                 .as_deref()
                 .copied()
@@ -148,12 +151,12 @@ impl<'a> GameEntityWireRef<'a> {
             rearm_timer: hot.rearm_timer(),
             turret_rotate_latch: hot.turret_rotate_latch(),
             gattling: &entity.gattling,
-            voxel_recoil: entity.voxel_recoil.as_deref(),
+            voxel_recoil: attachments.voxel_recoil.as_deref(),
             building: &entity.building,
             building_art: &entity.building_art,
             unit_delivery_no_base: entity.unit_delivery_no_base,
-            ares_super_weapon: entity.rare_links.ares_super_weapon,
-            ares_super_target: entity.rare_links.ares_super_target,
+            ares_super_weapon: attachments.rare_links.ares_super_weapon,
+            ares_super_target: attachments.rare_links.ares_super_target,
             damage_fires: &entity.damage_fires,
             on_bridge: status.on_bridge_state(),
             animation: &entity.animation,
@@ -165,16 +168,16 @@ impl<'a> GameEntityWireRef<'a> {
             temporal: &entity.temporal,
             being_warped_out: status.is_warped_out(),
             berserk: &entity.berserk,
-            pending_entry: &entity.pending_entry,
+            pending_entry: &attachments.pending_entry,
             mover_facts: hot.mover_facts(),
             death: status.death(),
             move_sound: hot.move_sound(),
             crash: &entity.crash,
             sinking: &entity.sinking,
-            passenger_role: &entity.passenger_role,
+            passenger_role: &attachments.passenger_role,
             bunker: &entity.bunker,
             door: &entity.seldom.door,
-            behind_anim: entity.rare_links.behind_anim,
+            behind_anim: attachments.rare_links.behind_anim,
             infantry: &entity.infantry,
             rocking: entity.rocking.as_deref(),
             mission,
@@ -368,16 +371,32 @@ impl GameEntityWire {
             .then(|| Box::new(self.foot_air));
         let mut seldom = self.seldom;
         seldom.door = self.door;
+        let linked = self.emp.is_stored()
+            || foot_air.is_some()
+            || self.voxel_recoil.is_some()
+            || rare_links.is_stored()
+            || self.passenger_role.is_stored()
+            || self.pending_entry.get().is_some();
+        let attachments = linked.then(|| {
+            Box::new(super::Attachments {
+                emp: self.emp,
+                foot_air,
+                voxel_recoil: self.voxel_recoil,
+                rare_links,
+                passenger_role: self.passenger_role,
+                pending_entry: self.pending_entry,
+                ..Default::default()
+            })
+        });
         let entity = GameEntity {
             stable_id: self.stable_id,
-            emp: self.emp,
+            attachments,
             position: self.position,
             owner: self.owner,
             type_ref: self.type_ref,
             category: self.category,
             veterancy: self.veterancy,
             is_voxel: self.is_voxel,
-            foot_air,
             locomotor: self.locomotor,
             navigation: self.navigation,
             foot_speed: self.foot_speed,
@@ -386,26 +405,19 @@ impl GameEntityWire {
             keep_target_on_move: self.keep_target_on_move,
             barrel_facing: self.barrel_facing,
             gattling: self.gattling,
-            voxel_recoil: self.voxel_recoil,
             building: self.building,
             building_art: self.building_art,
             unit_delivery_no_base: self.unit_delivery_no_base,
-            rare_links,
             damage_fires: self.damage_fires,
             animation: self.animation,
-            cloak: None,
             stealth_ability: self.stealth_ability,
             low_bridge_tube_state: self.low_bridge_tube_state,
-            capture_manager: None,
-            spawn_manager: None,
             fall: self.fall,
             invulnerability: self.invulnerability,
             temporal: self.temporal,
             berserk: self.berserk,
-            pending_entry: self.pending_entry,
             crash: self.crash,
             sinking: self.sinking,
-            passenger_role: self.passenger_role,
             bunker: self.bunker,
             infantry: self.infantry,
             rocking: self.rocking,
@@ -416,5 +428,75 @@ impl GameEntityWire {
             seldom,
         };
         (entity, hot)
+    }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod tests {
+    use super::*;
+    use crate::util::save_codec;
+
+    #[test]
+    fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
+        let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
+        let hot = HotRow::constructed(0, 100);
+        let encode = |e: &GameEntity| {
+            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, 0)).unwrap()
+        };
+        let round_trip = |e: &GameEntity| {
+            let bytes = encode(e);
+            let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
+            let (loaded, _) = restored.into_parts();
+            assert_eq!(encode(&loaded), bytes);
+            loaded
+        };
+
+        // Empty updates and reads are common on ordinary ground units.
+        entity.clear_capture_manager();
+        entity.clear_spawn_manager();
+        entity.install_cloak(None);
+        entity.set_emp_remaining_for_test(0);
+        entity.clear_pending_entry();
+        entity.update_voxel_recoil();
+        assert!(entity.behind_anim().is_none());
+        assert!(entity.attachments.is_none());
+        assert!(round_trip(&entity).attachments.is_none());
+
+        entity.set_pending_entry(Some(u64::MAX));
+        entity.set_emp_remaining_for_test(23);
+        entity.parasite.arm_paralysis(8, 9);
+        entity.parasite.arm_launch_lock(22);
+        entity.parasite.mark_limbo_reselect();
+        entity.parasite.attach_eater(0);
+        entity.parasite.allocate_class(36);
+        let mut loaded = round_trip(&entity);
+        assert!(loaded.parasite.class().is_some());
+        assert_eq!(loaded.parasite.eater(), Some(0));
+        assert!(loaded.parasite.is_paralyzed(9));
+        assert_eq!(loaded.parasite.launch_lock(), entity.parasite.launch_lock());
+        assert!(loaded.parasite.limbo_reselect());
+        assert_eq!(loaded.emp_remaining(), 23);
+        loaded.expire_pending_entry(1);
+        assert_eq!(loaded.pending_entry(), Some(u64::MAX));
+        loaded.expire_pending_entry(u64::MAX);
+        assert_eq!(loaded.pending_entry(), None);
+        assert_eq!(entity.pending_entry(), Some(u64::MAX));
+    }
+
+    #[cfg(all(
+        target_pointer_width = "64",
+        not(any(feature = "phobos", feature = "debug-tools"))
+    ))]
+    #[test]
+    fn mobile_slots_keep_their_movement_fields_together() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<Option<GameEntity>>(), 512);
+        assert_eq!(offset_of!(GameEntity, position), 0);
+        assert!(offset_of!(GameEntity, locomotor) + size_of::<Option<LocomotorState>>() <= 128);
+        assert!(
+            offset_of!(GameEntity, foot_speed)
+                + size_of::<crate::sim::components::FootSpeedState>()
+                <= 256
+        );
     }
 }

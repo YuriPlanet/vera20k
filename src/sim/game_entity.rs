@@ -155,27 +155,14 @@ impl crate::util::sparse::SparseDefault for RareEntityLinks {
 /// (for example `building_art`, `veterancy`); other code reads it through
 /// getters and changes it through that module's functions.
 ///
-/// Every object's turn walks this record, so it holds only what a turn reads
-/// each step. State read less often is the [`Seldom`] part, stored apart and
-/// reached as `entity.seldom.field`. State that few objects hold sits behind
-/// a pointer: a [`Sparse`] for a Building's own state ([`BuildingPart`]), its
-/// art and its damage fires, a `Box` for a manager only some types
-/// construct. A new field goes in this record only if an object's own turn
-/// reads or writes it each step; otherwise in `Seldom`. A `BuildingClass` field goes in `BuildingPart`.
+/// Movement reads the position and locomotor together, then navigation
+/// and speed. Keep each group contiguous in the slot array. [`Seldom`]
+/// holds data used on events, and optional controllers share one pointer.
+/// The snapshot uses [`GameEntityWireRef`] independently of field placement.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[repr(C, align(16))]
 pub struct GameEntity {
-    // --- Always present (every entity has these) ---
-    // The object's identity (stable id, native UniqueID, the constructor's
-    // Scenario word, owner, type and class) is private to this module:
-    // readers use the getters, construction and decoding establish it, and
-    // only the owner-change path below moves the owner.
-    /// Deterministic stable ID — primary key, used for cross-entity references,
-    /// replay logs, state hashing, and networking. Never reused.
-    stable_id: u64,
-    /// Techno+504 and Ares held sparkle. One private counter owner; stock
-    /// constructor remains zero and only the Ares EMP producer writes it.
-    #[serde(default)]
-    emp: Sparse<emp::EmpState>,
+    // Position and type for spatial queries and movement.
     /// World position in isometric cell coordinates + cached screen position.
     pub position: Position,
     /// The owning house (`TechnoClass+0x21C`), interned.
@@ -184,28 +171,12 @@ pub struct GameEntity {
     owner: InternedId,
     /// rules.ini section name (e.g., "HTNK", "E1", "GAPOWR") — interned for zero-cost clones.
     type_ref: InternedId,
-    /// The concrete class (`AbstractClass::What_Am_I`): Unit, Infantry,
-    /// Aircraft or Structure. Fixed at construction.
-    category: EntityCategory,
-    /// The object's veterancy: the running accumulator every rank is sampled
-    /// from, and the rank last announced. `combat::veterancy` owns it.
-    #[serde(default)]
-    pub veterancy: crate::sim::combat::veterancy::Veterancy,
-
-    // --- Render model (mutually exclusive) ---
-    /// Whether this actor uses a VXL/HVA model. Construction and live type
-    /// changes resolve it from the type's effective art ([`Self::is_voxel`]).
-    is_voxel: bool,
-    /// Foot's independent tracker Cell, slot-notification Cell and retained
-    /// airborne-vector membership. Only the shared Foot air owner writes them.
-    /// `None` represents `FootAirState::new(self.stable_id)`.
-    #[serde(default)]
-    foot_air: Option<Box<foot_air::FootAirState>>,
-    // --- Optional subsystem components ---
     /// Locomotor state — present on every Foot whose type the rules resolve
     /// (Infantry, Unit and Aircraft, whatever its `Speed=`), never on a
     /// Structure.
     pub locomotor: Option<LocomotorState>,
+
+    // Path and applied movement speed.
     /// FootClass-style owner navigation destination state.
     ///
     /// Native `NavCom` is distinct from the active execution path, so this can
@@ -215,22 +186,17 @@ pub struct GameEntity {
     /// Live Foot-owned applied speed; survives active locomotor replacement.
     #[serde(default)]
     pub foot_speed: crate::sim::components::FootSpeedState,
-    /// Techno+2E8, ctor6F2E00 zero, saved70C354. Fly approach writes it;
-    /// landing and Aircraft unload consume it. Independent of body rocking
-    /// and of the active/suspended locomotor. Deterministic fixed radians.
+    /// Deterministic stable ID — primary key, used for cross-entity references,
+    /// replay logs, state hashing, and networking. Never reused.
+    stable_id: u64,
+
+    // Firing, action selection and movement gates.
+    /// The state this object's turn does not read each step, stored apart.
+    pub seldom: Box<Seldom>,
+    /// The object's veterancy: the running accumulator every rank is sampled
+    /// from, and the rank last announced. `combat::veterancy` owns it.
     #[serde(default)]
-    pub(crate) flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
-    /// The Magnetron lift's latches and links (Foot `+0x6AD`/`+0x6AE`,
-    /// Techno `+0x2AC`/`+0x2B0`), a [`LocomotorLift`] that `locomotor_lift`
-    /// owns.
-    ///
-    /// [`LocomotorLift`]: crate::sim::locomotor_lift::LocomotorLift
-    #[serde(default)]
-    pub lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
-    /// A moving unit can retain its current target and check its range
-    /// on each turn when Phobos enables KeepTargetOnMove.
-    #[serde(default)]
-    pub(crate) keep_target_on_move: bool,
+    pub veterancy: crate::sim::combat::veterancy::Veterancy,
     /// The turret heading, `TechnoClass+0x3A0` (SecondaryFacing), a
     /// [`FacingClass`] that moves only through its own methods. VERA keeps
     /// one for a `Turret=yes` unit and every aircraft: construction installs
@@ -240,12 +206,58 @@ pub struct GameEntity {
     ///
     /// [`FacingClass`]: crate::sim::movement::FacingClass
     pub barrel_facing: Option<crate::sim::movement::FacingClass>,
+    /// Infantry fear/prone runtime. `None` for non-infantry entities.
+    #[serde(default)]
+    pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
+    /// The parasite fields: the ParasiteClass a dog or drone owns, the eater
+    /// attached to a victim, paralysis ([`parasite`](crate::sim::combat::parasite)).
+    #[serde(default)]
+    pub parasite: crate::sim::combat::parasite::FootParasite,
     /// Gattling stage, value and report latch (`TechnoClass+0x140`,
     /// `+0x144`, `+0x4B8`), owned by `combat::gattling`.
     #[serde(default)]
     pub gattling: Sparse<crate::sim::combat::gattling::GattlingState>,
-    /// Optional presentation-only native recoil, owned by voxel_recoil.
-    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
+    /// Object-level fall state, shared by Paradrop and DropAsBomb.
+    #[serde(default)]
+    fall: Sparse<ObjectFallState>,
+    /// The Magnetron lift's latches and links (Foot `+0x6AD`/`+0x6AE`,
+    /// Techno `+0x2AC`/`+0x2B0`), a [`LocomotorLift`] that `locomotor_lift`
+    /// owns.
+    ///
+    /// [`LocomotorLift`]: crate::sim::locomotor_lift::LocomotorLift
+    #[serde(default)]
+    pub lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
+    /// Category-specific bytes read by Mission readiness and Aircraft policy.
+    pub mission_leaf: MissionLeafState,
+    /// The concrete class (`AbstractClass::What_Am_I`): Unit, Infantry,
+    /// Aircraft or Structure. Fixed at construction.
+    category: EntityCategory,
+    /// Whether this actor uses a VXL/HVA model. Construction and live type
+    /// changes resolve it from the type's effective art ([`Self::is_voxel`]).
+    is_voxel: bool,
+    /// The crash latch (`FootClass+0x425`/`+0x426`), a [`CrashLatch`] that
+    /// `world::crash` owns.
+    #[serde(default)]
+    pub crash: crate::sim::world::CrashLatch,
+
+    // Capabilities, state transitions and infrequent writes.
+    #[serde(default)]
+    attachments: Option<Box<Attachments>>,
+    /// Foot's retained map tunnel byte, cursor and target. DrawIt and radio
+    /// test presence. [`Self::active_tube`] applies the signed movement gate.
+    /// `movement::tube_movement` owns the payload.
+    #[serde(default)]
+    pub low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
+    /// TemporalClass state (`TechnoClass+0x274` TemporalImUsing and `+0x278`
+    /// TemporalTargetingMe), written only by `temporal`.
+    #[serde(default)]
+    pub temporal: Sparse<crate::sim::temporal::TemporalState>,
+    /// Both ends of the tank-bunker reciprocal link, a [`BunkerLinks`] that
+    /// `docking::bunker_link` owns.
+    ///
+    /// [`BunkerLinks`]: crate::sim::docking::bunker_link::BunkerLinks
+    #[serde(default)]
+    pub bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
     /// The state only a Building has, a [`BuildingPart`] kept out of line
     /// and only once written: by a Building, or by an Ares spotlight carrier.
     #[serde(default)]
@@ -256,12 +268,6 @@ pub struct GameEntity {
     /// and kept only once written, which only a Building does.
     #[serde(default)]
     pub building_art: Sparse<crate::sim::building_art::BuildingArt>,
-    /// Per-instance Deliver.BaseNormal override, not a mutation of its type.
-    #[serde(default)]
-    unit_delivery_no_base: bool,
-    /// Rare Ares attached superweapon / target and Behind indicator Anim links.
-    #[serde(default)]
-    rare_links: Sparse<RareEntityLinks>,
     /// The damage-fire transition cache and its eight AnimClass slots
     /// (`BuildingClass+0x5E8`, `+0x5C8..+0x5E4`), a [`DamageFires`] that
     /// `sim::anim_class` owns. Out of line, and kept only once written,
@@ -270,31 +276,14 @@ pub struct GameEntity {
     /// [`DamageFires`]: crate::sim::anim_class::DamageFires
     #[serde(default)]
     pub(crate) damage_fires: Sparse<crate::sim::anim_class::DamageFires>,
-    /// Infantry sprite animation state (sequence + frame + timing).
-    pub animation: Option<Animation>,
-    /// Derived read cache for the cloak runtime owned by `sim::cloak_disguise`.
-    /// Persisted in the snapshot envelope's manager tables, never on the entity wire.
-    #[serde(skip)]
-    cloak: Option<Box<CloakRuntime>>,
-    /// Instance stealth grant; sim::cloak_disguise owns its mutations.
+    /// Optional body-rocking state only. Drive/Ship slope transitions belong
+    /// to their typed locomotor payloads. This defaults to `None` and becomes
+    /// present only when an explicit body-rocking producer activates it.
     #[serde(default)]
-    pub(crate) stealth_ability: StealthAbility,
-    /// Foot's retained map tunnel byte, cursor and target. DrawIt and radio
-    /// test presence. [`Self::active_tube`] applies the signed movement gate.
-    /// `movement::tube_movement` owns the payload.
+    pub rocking: Option<Box<crate::sim::rocking::RockingState>>,
+    /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
     #[serde(default)]
-    pub low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
-    /// Derived read cache for the reversible mind-control manager.
-    /// `ObjectSubstrate::capture_managers` owns the authoritative record.
-    #[serde(skip)]
-    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
-    /// Derived read cache for the spawn-manager pool carried by a `Spawns=` parent.
-    /// `ObjectSubstrate::spawn_managers` owns the authoritative record.
-    #[serde(skip)]
-    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
-    /// Object-level fall state, shared by Paradrop and DropAsBomb.
-    #[serde(default)]
-    fall: Sparse<ObjectFallState>,
+    pub drain: Sparse<crate::sim::credit_income::Drain>,
     /// The IronCurtain or ForceShield state: the curtain's timer and its tint
     /// stage. `None` until the first curtain; `Some` after it, nullifying all
     /// damage (except healing) while the timer runs ([`is_invulnerable`]).
@@ -304,58 +293,33 @@ pub struct GameEntity {
     /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
     #[serde(default)]
     pub invulnerability: Option<InvulnerabilityState>,
-    /// TemporalClass state (`TechnoClass+0x274` TemporalImUsing and `+0x278`
-    /// TemporalTargetingMe), written only by `temporal`.
+    /// Techno+2E8, ctor6F2E00 zero, saved70C354. Fly approach writes it;
+    /// landing and Aircraft unload consume it. Independent of body rocking
+    /// and of the active/suspended locomotor. Deterministic fixed radians.
     #[serde(default)]
-    pub temporal: Sparse<crate::sim::temporal::TemporalState>,
+    pub(crate) flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
     ///
     /// [`BerserkState`]: crate::sim::combat::BerserkState
     #[serde(default)]
     pub berserk: crate::sim::combat::BerserkState,
-    /// The pending entry (`Unit+0x500`), a [`PendingEntry`] that
-    /// `docking::building_dock` owns.
-    ///
-    /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
-    pub(crate) pending_entry: crate::sim::docking::building_dock::PendingEntry,
-    /// The crash latch (`FootClass+0x425`/`+0x426`), a [`CrashLatch`] that
-    /// `world::crash` owns.
-    #[serde(default)]
-    pub crash: crate::sim::world::CrashLatch,
+    /// Infantry sprite animation state (sequence + frame + timing).
+    pub animation: Option<Animation>,
     /// Techno+3CD/+3CE retained sinking lifetime and prior Foot AI sound edge.
     /// `world::sinking` owns mutations; this is independent of crash +425/+426.
     #[serde(default)]
     pub sinking: crate::sim::world::SinkingState,
-
-    // --- Passenger/transport system ---
-    /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
-    /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
-    /// [`PassengerRole`] that `sim::passenger` owns.
-    passenger_role: Sparse<PassengerRole>,
-    /// Both ends of the tank-bunker reciprocal link, a [`BunkerLinks`] that
-    /// `docking::bunker_link` owns.
-    ///
-    /// [`BunkerLinks`]: crate::sim::docking::bunker_link::BunkerLinks
+    /// A moving unit can retain its current target and check its range
+    /// on each turn when Phobos enables KeepTargetOnMove.
     #[serde(default)]
-    pub bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
-    /// Infantry fear/prone runtime. `None` for non-infantry entities.
+    pub(crate) keep_target_on_move: bool,
+    /// Per-instance Deliver.BaseNormal override, not a mutation of its type.
     #[serde(default)]
-    pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
-    /// Optional body-rocking state only. Drive/Ship slope transitions belong
-    /// to their typed locomotor payloads. This defaults to `None` and becomes
-    /// present only when an explicit body-rocking producer activates it.
+    unit_delivery_no_base: bool,
+    /// Instance stealth grant; sim::cloak_disguise owns its mutations.
     #[serde(default)]
-    pub rocking: Option<Box<crate::sim::rocking::RockingState>>,
-    /// Category-specific bytes read by Mission readiness and Aircraft policy.
-    pub mission_leaf: MissionLeafState,
-    /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
-    #[serde(default)]
-    pub drain: Sparse<crate::sim::credit_income::Drain>,
-    /// The parasite fields: the ParasiteClass a dog or drone owns, the eater
-    /// attached to a victim, paralysis ([`parasite`](crate::sim::combat::parasite)).
-    #[serde(default)]
-    pub parasite: crate::sim::combat::parasite::FootParasite,
+    pub(crate) stealth_ability: StealthAbility,
     /// VERA-only: the entity may name other objects in the fields
     /// `Simulation::entity_expiry_holds` reads than when the pointer-expiry
     /// index last read it ([`NameNote`]). Here, not in `Seldom`: the index
@@ -363,8 +327,62 @@ pub struct GameEntity {
     /// never saved, compared or hashed.
     #[serde(skip)]
     names_unread: NamesUnread,
-    /// The state this object's turn does not read each step, stored apart.
-    pub seldom: Box<Seldom>,
+}
+
+/// Optional controllers and links. Unlinked actors need only a null
+/// pointer, including after a save is loaded. Each field retains its
+/// own writer. The snapshot adapter emits the historical field order.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+struct Attachments {
+    /// Techno+504 and Ares held sparkle. One private counter owner; stock
+    /// constructor remains zero and only the Ares EMP producer writes it.
+    #[serde(default)]
+    emp: Sparse<emp::EmpState>,
+    /// Foot's independent tracker Cell, slot-notification Cell and retained
+    /// airborne-vector membership. Only the shared Foot air owner writes them.
+    /// `None` represents `FootAirState::new(self.stable_id)`.
+    #[serde(default)]
+    foot_air: Option<Box<foot_air::FootAirState>>,
+    /// Optional presentation-only native recoil, owned by voxel_recoil.
+    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
+    /// Rare Ares attached superweapon / target and Behind indicator Anim links.
+    #[serde(default)]
+    rare_links: Sparse<RareEntityLinks>,
+    /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
+    /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
+    /// [`PassengerRole`] that `sim::passenger` owns.
+    passenger_role: Sparse<PassengerRole>,
+    /// The pending entry (`Unit+0x500`), a [`PendingEntry`] that
+    /// `docking::building_dock` owns.
+    ///
+    /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
+    pending_entry: crate::sim::docking::building_dock::PendingEntry,
+    /// Derived read cache for the cloak runtime owned by `sim::cloak_disguise`.
+    /// Persisted in the snapshot envelope's manager tables, never on the entity wire.
+    #[serde(skip)]
+    cloak: Option<Box<CloakRuntime>>,
+    /// Derived read cache for the reversible mind-control manager.
+    /// `ObjectSubstrate::capture_managers` owns the authoritative record.
+    #[serde(skip)]
+    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    /// Derived read cache for the spawn-manager pool carried by a `Spawns=` parent.
+    /// `ObjectSubstrate::spawn_managers` owns the authoritative record.
+    #[serde(skip)]
+    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
+}
+
+impl GameEntity {
+    #[inline]
+    fn attachments(&self) -> &Attachments {
+        static EMPTY: std::sync::LazyLock<Attachments> =
+            std::sync::LazyLock::new(Attachments::default);
+        self.attachments.as_deref().unwrap_or_else(|| &EMPTY)
+    }
+
+    #[inline]
+    fn attachments_mut(&mut self) -> &mut Attachments {
+        self.attachments.get_or_insert_default()
+    }
 }
 
 /// The `BuildingClass` state. A [`Sparse`] in [`GameEntity::building`] holds
@@ -1231,18 +1249,18 @@ impl GameEntity {
     }
 
     pub(crate) fn ares_super_weapon(&self) -> Option<crate::sim::hunter_seeker::AttachedSuper> {
-        self.rare_links.ares_super_weapon
+        self.attachments().rare_links.ares_super_weapon
     }
 
     pub(crate) fn set_ares_super_weapon(
         &mut self,
         origin: crate::sim::hunter_seeker::AttachedSuper,
     ) {
-        self.rare_links.ares_super_weapon = Some(origin);
+        self.attachments_mut().rare_links.ares_super_weapon = Some(origin);
     }
 
     pub(crate) fn ares_super_target(&self) -> Option<(u16, u16)> {
-        self.rare_links.ares_super_target
+        self.attachments().rare_links.ares_super_target
     }
 
     /// SW_EMPulse::Activate's two stores (10071245..1007126C).
@@ -1251,8 +1269,8 @@ impl GameEntity {
         origin: crate::sim::hunter_seeker::AttachedSuper,
         target: Option<(u16, u16)>,
     ) {
-        self.rare_links.ares_super_weapon = Some(origin);
-        self.rare_links.ares_super_target = target;
+        self.attachments_mut().rare_links.ares_super_weapon = Some(origin);
+        self.attachments_mut().rare_links.ares_super_target = target;
     }
 
     /// Saved extension effects must be admitted by the game that resumes
@@ -1265,8 +1283,8 @@ impl GameEntity {
             return Err("delivery base overrides require a game Ares plays in");
         }
         if !ares
-            && (self.rare_links.ares_super_weapon.is_some()
-                || self.rare_links.ares_super_target.is_some())
+            && (self.attachments().rare_links.ares_super_weapon.is_some()
+                || self.attachments().rare_links.ares_super_target.is_some())
         {
             return Err("attached superweapons require a game Ares plays in");
         }
@@ -1546,9 +1564,7 @@ impl GameEntity {
                 query,
             );
         }
-        let (state, progress) = self
-            .cloak
-            .as_ref()
+        let (state, progress) = self.cloak()
             .map_or((0, 0), |c| (c.state(), c.depth() as i32));
         crate::sim::cloak_disguise::visual_character(
             state,
@@ -1565,8 +1581,7 @@ impl GameEntity {
     /// A Building's fade stage, `BuildingClass+0x6ED` (0 opaque, 15 faded
     /// out); 0 for every other object.
     pub fn building_cloak_stage(&self) -> u8 {
-        self.cloak
-            .as_deref()
+        self.cloak()
             .map_or(0, crate::sim::cloak_disguise::CloakRuntime::building_stage)
     }
 
@@ -1626,11 +1641,25 @@ impl GameEntity {
         mission.is_open() && self.door_phase() == crate::sim::door::DoorPhase::OpenStable
     }
 
-    /// The pending entry (`Unit+0x500`); see [`PendingEntry`].
-    ///
-    /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
-    pub const fn pending_entry(&self) -> Option<u64> {
-        self.pending_entry.get()
+    /// The building this actor is waiting to enter.
+    pub fn pending_entry(&self) -> Option<u64> {
+        self.attachments.as_ref()?.pending_entry.get()
+    }
+
+    pub(crate) fn install_pending_entry(&mut self, building: u64, note: NameNote) {
+        self.attachments_mut().pending_entry.install(building, note);
+    }
+
+    pub(crate) fn clear_pending_entry(&mut self) {
+        if let Some(fields) = self.attachments.as_mut() {
+            fields.pending_entry.clear();
+        }
+    }
+
+    pub(crate) fn expire_pending_entry(&mut self, expired: u64) {
+        if let Some(fields) = self.attachments.as_mut() {
+            fields.pending_entry.expire(expired);
+        }
     }
 
     /// A fixture's pending entry.
@@ -1639,9 +1668,9 @@ impl GameEntity {
         match target {
             Some(building) => {
                 let note = self.note_names();
-                self.pending_entry.install(building, note);
+                self.install_pending_entry(building, note);
             }
-            None => self.pending_entry.clear(),
+            None => self.clear_pending_entry(),
         }
     }
 
@@ -1939,20 +1968,20 @@ impl GameEntity {
 
     /// This object's carrier, cargo hold and the building's separate garrison.
     pub fn passenger_role(&self) -> &PassengerRole {
-        &self.passenger_role
+        &self.attachments().passenger_role
     }
 
     /// Install a complete constructor or saved role supplied by a fixture.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_passenger_role_for_test(&mut self, role: PassengerRole) {
         let _ = self.note_names();
-        *self.passenger_role = role;
+        *self.attachments_mut().passenger_role = role;
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn passenger_role_mut_for_test(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
-        &mut self.passenger_role
+        &mut self.attachments_mut().passenger_role
     }
 
     /// The role's own operations (`sim::passenger`) keep its invariants; the
@@ -1961,19 +1990,19 @@ impl GameEntity {
     /// the pointer-expiry index ([`Self::note_names`]).
     pub(crate) fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
-        &mut self.passenger_role
+        &mut self.attachments_mut().passenger_role
     }
 
     /// The reversible mind-control manager owned by this controller, if any.
     pub fn capture_manager(&self) -> Option<&crate::sim::capture_manager::CaptureManagerState> {
-        self.capture_manager.as_deref()
+        self.attachments.as_ref()?.capture_manager.as_deref()
     }
 
     pub(crate) fn capture_manager_mut(
         &mut self,
     ) -> Option<&mut crate::sim::capture_manager::CaptureManagerState> {
         let _ = self.note_names();
-        self.capture_manager.as_deref_mut()
+        self.attachments.as_mut()?.capture_manager.as_deref_mut()
     }
 
     pub(crate) fn install_capture_manager(
@@ -1981,7 +2010,7 @@ impl GameEntity {
         manager: Box<crate::sim::capture_manager::CaptureManagerState>,
     ) {
         let _ = self.note_names();
-        self.capture_manager = Some(manager);
+        self.attachments_mut().capture_manager = Some(manager);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1994,19 +2023,21 @@ impl GameEntity {
 
     pub(crate) fn clear_capture_manager(&mut self) {
         let _ = self.note_names();
-        self.capture_manager = None;
+        if let Some(fields) = self.attachments.as_mut() {
+            fields.capture_manager = None;
+        }
     }
 
     /// The spawn manager owned by this parent, if any.
     pub fn spawn_manager(&self) -> Option<&crate::sim::spawn_manager::SpawnManagerState> {
-        self.spawn_manager.as_deref()
+        self.attachments.as_ref()?.spawn_manager.as_deref()
     }
 
     pub(crate) fn spawn_manager_mut(
         &mut self,
     ) -> Option<&mut crate::sim::spawn_manager::SpawnManagerState> {
         let _ = self.note_names();
-        self.spawn_manager.as_deref_mut()
+        self.attachments.as_mut()?.spawn_manager.as_deref_mut()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2021,7 +2052,7 @@ impl GameEntity {
         manager: Box<crate::sim::spawn_manager::SpawnManagerState>,
     ) {
         let _ = self.note_names();
-        self.spawn_manager = Some(manager);
+        self.attachments_mut().spawn_manager = Some(manager);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2034,47 +2065,50 @@ impl GameEntity {
 
     pub(crate) fn clear_spawn_manager(&mut self) {
         let _ = self.note_names();
-        self.spawn_manager = None;
+        if let Some(fields) = self.attachments.as_mut() {
+            fields.spawn_manager = None;
+        }
     }
 
     /// The cloak runtime owned by this entity, if any.
     pub fn cloak(&self) -> Option<&CloakRuntime> {
-        self.cloak.as_deref()
+        self.attachments.as_ref()?.cloak.as_deref()
     }
 
     /// The cache the owning `CloakStore` mirrors into; cloak state names no
     /// object, so this does not touch the pointer-expiry note.
     pub(crate) fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
-        self.cloak.as_deref_mut()
+        self.attachments.as_mut()?.cloak.as_deref_mut()
     }
 
     pub fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
         let _ = self.note_names();
-        self.cloak = cloak;
+        if cloak.is_some() || self.attachments.is_some() {
+            self.attachments_mut().cloak = cloak;
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
         let _ = self.note_names();
-        self.cloak.take()
+        self.attachments.as_mut()?.cloak.take()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_cloak_for_test(&mut self, cloak: Option<Box<CloakRuntime>>) {
-        let _ = self.note_names();
-        self.cloak = cloak;
+        self.install_cloak(cloak);
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn cloak_mut_for_test(&mut self) -> Option<&mut CloakRuntime> {
         let _ = self.note_names();
-        self.cloak.as_deref_mut()
+        self.attachments.as_mut()?.cloak.as_deref_mut()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn cloak_or_insert_for_test(&mut self, current_frame: i32) -> &mut CloakRuntime {
         let _ = self.note_names();
-        self.cloak
+        self.attachments_mut().cloak
             .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
     }
 
@@ -2389,14 +2423,12 @@ impl GameEntity {
         );
         let entity = Self {
             stable_id,
-            emp: Default::default(),
             position: Position::new(rx, ry, z, None, init_sub_x, init_sub_y),
             owner,
             type_ref,
             category,
             veterancy: crate::sim::combat::veterancy::Veterancy::new(veterancy),
             is_voxel,
-            foot_air: None,
             locomotor: None,
             navigation: NavigationState::at_frame(construction_frame),
             foot_speed: crate::sim::components::FootSpeedState::default(),
@@ -2405,7 +2437,6 @@ impl GameEntity {
             keep_target_on_move: false,
             barrel_facing: None,
             gattling: Default::default(),
-            voxel_recoil: None,
             building: {
                 let mut building = Sparse::<BuildingPart>::default();
                 if category == EntityCategory::Structure {
@@ -2415,22 +2446,16 @@ impl GameEntity {
             },
             building_art: Default::default(),
             unit_delivery_no_base: false,
-            rare_links: Sparse::default(),
             damage_fires: Default::default(),
             animation: None,
-            cloak: None,
             stealth_ability: StealthAbility::default(),
             low_bridge_tube_state: None,
-            capture_manager: None,
-            spawn_manager: None,
             fall: Sparse::default(),
             invulnerability: None,
             temporal: Default::default(),
             berserk: Default::default(),
-            pending_entry: Default::default(),
             crash: crate::sim::world::CrashLatch::default(),
             sinking: crate::sim::world::SinkingState::default(),
-            passenger_role: Sparse::default(),
             bunker: Default::default(),
             infantry: if category == EntityCategory::Infantry {
                 Some(crate::sim::infantry::InfantryRuntime::new())
@@ -2442,6 +2467,7 @@ impl GameEntity {
             drain: Sparse::default(),
             parasite: crate::sim::combat::parasite::FootParasite::new(construction_frame),
             names_unread: NamesUnread::default(),
+            attachments: None,
             seldom: Box::new(Seldom {
                 tracking_facts: Default::default(),
                 house_tracking_latches: Default::default(),

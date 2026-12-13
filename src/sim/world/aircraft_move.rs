@@ -746,7 +746,7 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
             .substrate
             .entities
             .get(self.id)
-            .is_some_and(|entity| entity.pending_entry.get().is_some())
+            .is_some_and(|entity| entity.pending_entry().is_some())
     }
 
     fn mark(&mut self, down: bool) {

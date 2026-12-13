@@ -118,7 +118,7 @@ pub(crate) fn begin_megamission_retask(
             entity.seldom.tether.release();
         }
         // `0x004C7353`.
-        entity.pending_entry.clear();
+        entity.clear_pending_entry();
     }
     // Native4C735D..4C7380: Foot membership removal without an idle
     // order, except Unload. The existing Team owner checks membership.
