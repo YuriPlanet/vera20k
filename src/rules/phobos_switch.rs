@@ -64,7 +64,10 @@
 //! (`[AudioVisual] PoseDir.Production`/`PoseDir.Field`), the target-selection
 //! over-optimisation switch (`[General] DisableOveroptimizationInTargeting`), the repair step
 //! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
-//! moving check (`[General] ReadyToNextMission.MovingCheck`), the unit
+//! moving check (`[General] ReadyToNextMission.MovingCheck`), building
+//! waypoints (`[General] BuildingWaypoints`), cloning power
+//! (a BuildingType's `Cloning.Powered`) and the building burst charge
+//! (a BuildingType ART's `IsAnimDelayedBurst`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
 //! `DestroyAnim.Random`), the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
@@ -259,6 +262,22 @@ impl PhobosInputs {
         Self { keys, setting }
     }
 
+    /// [`Self::from_passes`] plus the Phobos key in the fixed ART file.
+    /// `ArtRegistry` is bound after the Rules projection, so its `phobos_read`
+    /// calls are not in the projection's [`KeyReads`]. Scan the ART file here
+    /// so a BuildingType's `IsAnimDelayedBurst` alone still selects Phobos.
+    pub fn from_passes_with_art(
+        reads: &KeyReads,
+        setting: PhobosSetting,
+        art: &crate::rules::ini_parser::IniFile,
+    ) -> Self {
+        let mut inputs = Self::from_passes(reads, setting);
+        if let Some(key) = art_burst_input(art) {
+            inputs.keys.insert(key);
+        }
+        inputs
+    }
+
     /// Whether these layers were processed after the master switches existed.
     /// A save from before them has no marker and keeps its old answer.
     pub(crate) fn saved_with_switches(&self) -> bool {
@@ -321,4 +340,18 @@ impl PhobosInputs {
             },
         }
     }
+}
+
+/// The first ART section that declares a BuildingType's
+/// `IsAnimDelayedBurst`, as the `(section, key)` pair the switch records.
+fn art_burst_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, String)> {
+    art.section_names().into_iter().find_map(|name| {
+        art.section(name)
+            .and_then(|section| {
+                section
+                    .keys()
+                    .find(|key| key.eq_ignore_ascii_case("IsAnimDelayedBurst"))
+            })
+            .map(|key| (name.to_owned(), key.to_owned()))
+    })
 }

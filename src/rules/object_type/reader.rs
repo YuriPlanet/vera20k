@@ -1052,6 +1052,10 @@ phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
             saboteur: section.read_ares_bool("Saboteur", false),
             infiltration: Default::default(),
             building_type_ext: Default::default(),
+            // Phobos `BuildingTypeExt::Cloning_Powered` (`Cloning.Powered=`):
+            // only a BuildingType reads it; every other category keeps true.
+            cloning_powered: category != ObjectCategory::Building
+                || phobos_read(|| section.read_bool("Cloning.Powered", true)),
             veterancy: Default::default(),
             promotion_eva: [None, None],
             lost_eva: None,

@@ -1618,6 +1618,11 @@ pub struct ObjectType {
     /// BuildingTypeExt's rubble and repair keys, projected from the retained
     /// rules reader (`rules::ares_building_type`).
     building_type_ext: crate::rules::ares_building_type::BuildingTypeExtRules,
+    /// Phobos `BuildingTypeExt::Cloning_Powered` (`Cloning.Powered=`, Building
+    /// only, default true): a `Cloning=yes` building needs power and to be
+    /// operational before `BuildingExt::KickOutClone` produces a copy. False
+    /// keeps only the source's alive/limbo/warped-out checks.
+    pub cloning_powered: bool,
     /// TechnoTypeExt Experience.* and Promote.* (TypeExt+17B..+1B0,
     /// +503..+540), projected from the retained rules reader
     /// (`rules::ares_veterancy`).

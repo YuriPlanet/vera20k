@@ -2402,11 +2402,31 @@ fn fire_arm(
         );
         return;
     }
+    let burst_index = substrate
+        .entities
+        .get(id)
+        .map_or(0, |entity| entity.seldom.weapon_burst.index());
     match rules
         .art()
         .resolve_metadata_entry(&obj.id, &obj.image)
         .filter(|art| art.is_anim_delayed_fire)
     {
+        Some(art) if rules.phobos() && burst_index != 0 && !art.is_anim_delayed_burst => {
+            // Phobos `IsAnimDelayedBurst=false`: `CurrentBurstIndex != 0`
+            // jumps straight to `FireAt` (`0x0044B6C4`), skipping the charge
+            // for later shots of a burst. The first shot (`burst_index == 0`)
+            // still takes the stock delayed arm; a Prism tower returned above
+            // and never reaches this branch. With Phobos off the ART value is
+            // retained but stock behaviour charges every shot.
+            substrate
+                .call_follow_ups
+                .push(CallFollowUp::BuildingFireAt {
+                    id,
+                    weapon,
+                    target: Some(target),
+                    registry: ctx.overlay_registry.is_some(),
+                });
+        }
         Some(art) => {
             let slot = WeaponSlot::from_index(weapon);
             arm_delayed_fire(

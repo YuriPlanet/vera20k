@@ -3456,7 +3456,49 @@ fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() 
     );
 }
 
-#[test]
+fn building_waypoints_refuse_non_attack_planning_orders() {
+    let enabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nPhobos=yes\nBuildingWaypoints=yes\n",
+    ))
+    .unwrap();
+    let (mut sim, _rules, owner) = fixture();
+    assert_eq!(sim.substrate.allocate_stable_id(), 4);
+    crate::sim::world::lifecycle_tests::insert_entity(
+        &mut sim,
+        4,
+        crate::map::entities::EntityCategory::Structure,
+    );
+    let record = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Move {
+            entity_id: 4,
+            target_rx: 12,
+            target_ry: 15,
+        },
+        None,
+    )
+    .unwrap();
+    let envelope = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .unwrap();
+    assert!(
+        !sim.apply_command("Americans", &envelope.payload, Some(&enabled)),
+        "a building planning record with a Move order is refused"
+    );
+    assert!(
+        sim.planning.paths.get(&4).is_none(),
+        "the refused order added no path"
+    );
+}
+
 fn idle_unit_with_completed_path_can_connect_to_another_path() {
     use crate::sim::command::{Command, CommandEnvelope, MegaMissionTarget};
 
@@ -3483,10 +3525,6 @@ fn idle_unit_with_completed_path_can_connect_to_another_path() {
         append(&mut sim, &rules, owner, 2, cell);
     }
     let connect_record = super::encode_house_planning_record(
-        &sim.substrate.entities,
-        &sim.session,
-        &sim.houses,
-        owner,
         &super::HousePlanningEdit::Connect {
             actor: 1,
             target: MegaMissionTarget::Cell { x: 14, y: 15 },
@@ -3503,5 +3541,78 @@ fn idle_unit_with_completed_path_can_connect_to_another_path() {
     assert!(
         sim.house_connect_group(&order).expect("connect").is_ok(),
         "an idle unit whose earlier path finished (nodes empty) must be allowed to join another path"
+    );
+}
+
+#[test]
+fn building_waypoints_accept_an_attack_planning_order() {
+    let enabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nPhobos=yes\nBuildingWaypoints=yes\n",
+    ))
+    .unwrap();
+    let (mut sim, _rules, owner) = fixture();
+    assert_eq!(sim.substrate.allocate_stable_id(), 4);
+    crate::sim::world::lifecycle_tests::insert_entity(
+        &mut sim,
+        4,
+        crate::map::entities::EntityCategory::Structure,
+    );
+    let record = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Attack {
+            attacker_id: 4,
+            target_id: 3,
+        },
+        None,
+    )
+    .unwrap();
+    let envelope = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .unwrap();
+    assert!(
+        sim.apply_command("Americans", &envelope.payload, Some(&enabled)),
+        "a building planning record with an Attack order is accepted"
+    );
+    assert!(
+        sim.planning.paths.get(&4).is_some(),
+        "the Attack order added the building's path"
+    );
+}
+
+#[test]
+fn building_waypoints_gate_a_structure_selection() {
+    let enabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nBuildingWaypoints=yes\n",
+    ))
+    .unwrap();
+    let disabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
+    let mut sim = Simulation::new();
+    crate::sim::world::lifecycle_tests::insert_entity(
+        &mut sim,
+        1,
+        crate::map::entities::EntityCategory::Structure,
+    );
+
+    assert_eq!(
+        sim.planning_selection_refusal(&[1], Some(&disabled)),
+        Some(crate::sim::world::planning::PlanningPressRefusal::NoBuildings)
+    );
+    assert_eq!(
+        sim.planning_selection_refusal(&[1], Some(&enabled)),
+        None,
+        "BuildingWaypoints opens buildings to planning mode"
+    );
+    assert_eq!(
+        sim.planning_selection_refusal(&[1], None),
+        Some(crate::sim::world::planning::PlanningPressRefusal::NoBuildings),
+        "without rules the stock refusal stays"
     );
 }
