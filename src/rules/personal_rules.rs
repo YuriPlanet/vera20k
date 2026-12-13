@@ -78,10 +78,10 @@ pub struct PersonalRules {
     /// recorded without it reads in a build from before the switch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     fix_original_bugs: bool,
-    /// Skirmish preference or the room's choice. Old recordings and a
-    /// standard game carry no override for the default VERA20K pathfinder.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    retail_pathfinding: bool,
+    /// A room records both choices, including an explicit VERA20K default.
+    /// Old recordings and ordinary offline play retain authored map rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retail_pathfinding: Option<bool>,
 }
 
 impl PersonalRules {
@@ -163,10 +163,22 @@ impl PersonalRules {
     }
 
     pub fn set_retail_pathfinding(&mut self, on: bool) {
-        self.retail_pathfinding = on;
+        self.retail_pathfinding = on.then_some(true);
     }
 
     pub fn retail_pathfinding(&self) -> bool {
+        self.retail_pathfinding == Some(true)
+    }
+
+    /// The lobby evaluates ranked eligibility using this same choice.
+    pub fn for_room(retail_pathfinding: bool) -> Self {
+        Self {
+            retail_pathfinding: Some(retail_pathfinding),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn pathfinder_override(&self) -> Option<bool> {
         self.retail_pathfinding
     }
 
@@ -192,7 +204,7 @@ impl PersonalRules {
             || self.building_production_queue
             || self.original_ai
             || self.fix_original_bugs
-            || self.retail_pathfinding
+            || self.retail_pathfinding()
             || self.per_factory_queues
     }
 
@@ -245,7 +257,7 @@ impl PersonalRules {
         if self.fix_original_bugs {
             general.push_str("FixOriginalBugs=yes\n");
         }
-        if self.retail_pathfinding {
+        if self.retail_pathfinding() {
             general.push_str("AStarCorridor=no\n");
         }
         if self.per_factory_queues {
@@ -297,7 +309,7 @@ impl PersonalRules {
         if self.fix_original_bugs {
             header.push_str("FixOriginalBugs=yes\n");
         }
-        if self.retail_pathfinding {
+        if self.retail_pathfinding() {
             header.push_str("RetailPathfinding=yes\n");
         }
         Some(IniFile::from_str(&header).native_crc())
@@ -649,6 +661,34 @@ mod tests {
                 .into_parts();
             assert_eq!(rules.general.astar_corridor, !retail);
             assert_eq!(owner.personal_rules_compatibility_crc().is_some(), retail);
+        }
+    }
+
+    #[test]
+    fn room_pathfinder_beats_conflicting_map_rules_and_survives_replay() {
+        let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        let retail_map = IniFile::from_str("[General]\nAStarCorridor=no\n");
+        let vera_map = IniFile::from_str("[General]\nAStarCorridor=yes\n");
+        for (choice, map, corridor) in [
+            (PersonalRules::for_room(false), &retail_map, true),
+            (PersonalRules::for_room(true), &vera_map, false),
+            (PersonalRules::default(), &retail_map, false),
+        ] {
+            let wire = serde_json::to_vec(&choice).unwrap();
+            owner.use_personal_rules(serde_json::from_slice(&wire).unwrap());
+            let (rules, saved, _, _) = owner
+                .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), map)
+                .unwrap()
+                .into_parts();
+            assert_eq!(rules.general.astar_corridor, corridor);
+            assert_eq!(
+                saved
+                    .section_or_empty("General")
+                    .read_bool("AStarCorridor", !corridor),
+                corridor
+            );
         }
     }
 

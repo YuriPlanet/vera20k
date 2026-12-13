@@ -54,7 +54,8 @@ pub fn lobby_refused_option(
 }
 
 /// Older lobbies may refuse the latest host rules even when they list
-/// matches. Retry without the newest active override first.
+/// matches. A lobby can support Retail before Fix Original Gameplay Bugs,
+/// so try keeping the room's pathfinder and ranked eligibility intact first.
 /// `None` when the refused options carried none, so the refusal stands.
 pub fn lobby_refused_newest_option(
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -70,12 +71,12 @@ fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    let line = if options.host_rules.retail_pathfinding {
-        options.host_rules.retail_pathfinding = false;
-        "VERA:RetailPathfindingNotTaken"
-    } else if options.host_rules.fix_original_bugs {
+    let line = if options.host_rules.fix_original_bugs {
         options.host_rules.fix_original_bugs = false;
         "VERA:FixOriginalBugsNotTaken"
+    } else if options.host_rules.retail_pathfinding {
+        options.host_rules.retail_pathfinding = false;
+        "VERA:RetailPathfindingNotTaken"
     } else if options.no_harvester_auto_attack {
         options.no_harvester_auto_attack = false;
         "VERA:NoHarvesterAutoAttackNotTaken"
@@ -520,11 +521,8 @@ pub(super) fn team_colors(
 mod tests {
     use super::*;
 
-    /// Any lobby that refuses options carrying the room's newest options may
-    /// be from before them. The host drops the newest one first and keeps
-    /// the other rules. A refusal of options without them stands.
     #[test]
-    fn refused_newest_options_are_dropped_newest_first_and_the_other_rules_kept() {
+    fn refused_options_keep_retail_pathfinding_when_the_lobby_lacks_gameplay_fixes() {
         use crate::app::match_runtime::session::NetworkReturnContext;
         let rooms = crate::test_fixture::json("tests/fixtures/lobby/options.json");
         let mut launch: SkirmishLaunchSession =
@@ -540,17 +538,18 @@ mod tests {
         room.accept_network_setup(launch, true, None, true).unwrap();
         assert_eq!(
             refused_newest_option(&mut room),
-            Some("VERA:RetailPathfindingNotTaken")
-        );
-        let options = &room.network_setup().unwrap().options;
-        assert!(!options.host_rules.retail_pathfinding);
-        assert!(options.host_rules.fix_original_bugs);
-        assert_eq!(
-            refused_newest_option(&mut room),
             Some("VERA:FixOriginalBugsNotTaken")
         );
         let options = &room.network_setup().unwrap().options;
         assert!(!options.host_rules.fix_original_bugs);
+        assert!(options.host_rules.retail_pathfinding);
+        // Only a second refusal warrants trying the default pathfinder.
+        assert_eq!(
+            refused_newest_option(&mut room),
+            Some("VERA:RetailPathfindingNotTaken")
+        );
+        let options = &room.network_setup().unwrap().options;
+        assert!(!options.host_rules.retail_pathfinding);
         assert!(options.no_harvester_auto_attack);
         assert_eq!(
             refused_newest_option(&mut room),

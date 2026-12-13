@@ -1435,6 +1435,9 @@ impl NativeRulesProcessOwner {
             }
         };
 
+        if let Some(retail) = self.sources.personal_rules.pathfinder_override() {
+            processed.apply_match_pathfinder(retail);
+        }
         let mut rules = match RuleSet::from_processed_rules(&processed) {
             Ok(rules) => rules,
             Err(error) => {

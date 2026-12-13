@@ -138,7 +138,8 @@ Turn it off for original RA2/YR routing. Skirmish stores this choice as
 `[VERA] RetailPathfinding=yes` in VERA.INI. In a LAN or online room the host
 chooses for all players. The replay stores the match's choice.
 
-Retail sets the following scenario rule. A map or mode can still override it.
+Retail sets the following scenario rule. A map or mode can also select
+Retail in offline play. In network rooms the agreed choice always wins.
 
 ```ini
 [General]

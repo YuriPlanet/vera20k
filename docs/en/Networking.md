@@ -1208,12 +1208,12 @@ game handles the same way.
 `host_rules.fix_original_bugs` (`true`, left out while off). Its rules data fixes and its
 `[General] FixOriginalBugs=yes` land in the scenario root, so the network rules digest
 covers it. An older guest cannot read options that carry it, and an older LAN guest is
-refused at the build check. The host's game drops this switch on refusal after trying
-the default pathfinder.
+refused at the build check. The host's game drops this switch first on refusal,
+so a lobby that supports Retail can keep the selected pathfinder.
 
 Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the
-rules digest. Map and mode rules retain their usual precedence. Changing the choice
+rules digest. The room choice takes precedence over map and mode settings. Changing it
 clears guest readiness. Replays record the match choice. A lobby that refuses the
 option triggers a notice and a retry with VERA20K. Retail games do not count toward
 the ladder or survival scores. Quick Match uses VERA20K.

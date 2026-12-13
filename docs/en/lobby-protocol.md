@@ -220,8 +220,8 @@ game then turns it off, says so and sends its options again, keeping the other r
 lobby from before the Building Production Queue refuses options that carry
 `building_production_queue`; since such a lobby may list matches, the host's game turns
 the queue off on any refusal of options that carry it, says so and sends its options
-again. On refusal the host retries without `retail_pathfinding` first, then without
-`fix_original_bugs`, then without No Harvester Auto-Attack, and finally without the queue.
+again. On refusal the host retries without `fix_original_bugs` first, then without
+`retail_pathfinding`, then without No Harvester Auto-Attack, and finally without the queue.
 Omitting `retail_pathfinding` selects VERA20K. Retail games are unranked and ineligible
 for survival scores. The host may switch back to VERA20K before starting to restore
 normal eligibility.

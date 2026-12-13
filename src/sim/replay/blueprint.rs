@@ -347,7 +347,7 @@ mod tests {
         admitted.install_admission(mode, class, mode.stock_rule_policy(class));
         for retail in [true, false] {
             let mut options = ReplayStartOptions::default();
-            options.personal_rules.set_retail_pathfinding(retail);
+            options.personal_rules = PersonalRules::for_room(retail);
             let blueprint = MatchStartBlueprint::capture(
                 ReplayLaunchInput::Slots(&session),
                 &admitted,
@@ -358,8 +358,8 @@ mod tests {
             let recorded: MatchStartBlueprint = serde_json::from_slice(&wire).unwrap();
             let launch = recorded.launch_descriptor("test.map", &[]).unwrap();
             assert_eq!(
-                launch.personal_rules().unwrap().retail_pathfinding(),
-                retail
+                launch.personal_rules().unwrap(),
+                &PersonalRules::for_room(retail)
             );
         }
     }

@@ -697,12 +697,11 @@ impl HostRules {
         if self.retired_personal_rules.is_some() {
             return Err("the host shares VERARULES.INI, which this version no longer plays".into());
         }
-        let mut rules = PersonalRules::default();
+        let mut rules = PersonalRules::for_room(self.retail_pathfinding);
         rules.set_terrain_deformation(self.terrain_deformation);
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
         rules.set_building_production_queue(self.building_production_queue);
         rules.set_fix_original_bugs(self.fix_original_bugs);
-        rules.set_retail_pathfinding(self.retail_pathfinding);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
         Ok(rules)
@@ -2056,6 +2055,7 @@ mod tests {
         let mut room = HostRules::from_own(&own);
         assert!(room.is_empty());
         assert!(!room.personal_rules().unwrap().retail_pathfinding());
+        assert_eq!(room.personal_rules().unwrap(), PersonalRules::for_room(false));
         assert_eq!(serde_json::to_value(&room).unwrap(), serde_json::json!({}));
         room.retail_pathfinding = true;
         assert!(!room.is_empty());
