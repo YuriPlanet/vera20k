@@ -868,3 +868,30 @@ fn test_terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
         ..crate::map::resolved_terrain::test_flat_cell(rx, ry)
     }
 }
+
+/// Fix Original Gameplay Bugs sweeps the walls a spread cell's wall damage
+/// destroyed beyond the cell AreaDamage's own sweep detached
+/// (`0x004896B2..0x004896BA`): that cell is never swept a second time, and a
+/// cell whose own wall stands (nothing detached) passes every destroyed wall.
+#[test]
+fn destroyed_walls_beyond_leave_out_the_cell_area_damage_detached() {
+    let spread_cell = AoESpreadCell {
+        identity: None,
+        real_coord: Some((16, 16)),
+        requested: (16, 16),
+        target: WallPointerTarget::Real(16, 16),
+        initial_overlay_present: true,
+        center: true,
+        wall_destroyed_cells: vec![(16, 16), (17, 16), (16, 17)],
+    };
+    assert_eq!(
+        spread_cell
+            .destroyed_walls_beyond(Some((16, 16)))
+            .collect::<Vec<_>>(),
+        vec![(17, 16), (16, 17)]
+    );
+    assert_eq!(
+        spread_cell.destroyed_walls_beyond(None).collect::<Vec<_>>(),
+        vec![(16, 16), (17, 16), (16, 17)]
+    );
+}

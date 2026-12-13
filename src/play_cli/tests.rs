@@ -229,3 +229,59 @@ fn attack_rejects_limbo_and_shrouded_targets() {
         }
     }
 }
+
+/// The CLI reports the hash its observation computes; a session leaves the
+/// launch's per-frame hash off, which only replay logs and sync checks read.
+#[test]
+fn a_session_does_not_hash_every_frame() {
+    let mut sim = Simulation::new();
+    let house = sim.interner_mut_for_test().intern("Player");
+    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    assert!(sim.next_frame_hashes_state(), "a launch hashes every frame");
+    let session = Session::from_runtime(SimRuntime::from_simulation(sim), house, None);
+    assert!(!session.sim().next_frame_hashes_state());
+}
+
+/// A retail spectated skirmish reports the same observations, state hash
+/// included, as one that also hashes every frame, and its frames still do
+/// not hash after the match has run.
+#[test]
+fn skipping_frame_hashes_leaves_the_observations_unchanged() {
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+
+    let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let start = || {
+        Session::start(super::session::SessionOptions {
+            retail_dir: retail_dir.clone(),
+            map: "XMP03T4.MAP".into(),
+            seed: 0x5eed,
+            opponents: vec![
+                (LaunchCountry::Russia, AiDifficulty::Hard),
+                (LaunchCountry::America, AiDifficulty::Hard),
+            ],
+            max_ticks: None,
+            spectate: true,
+            bots: Vec::new(),
+        })
+        .expect("the retail skirmish starts")
+        .0
+    };
+    let mut quiet = start();
+    let mut hashing = start();
+    hashing
+        .sim_mut_for_test()
+        .hash_state_every(std::num::NonZeroU64::MIN);
+    for _ in 0..3 {
+        let request = || Request::Tick { ticks: 100 };
+        let (left, right) = (quiet.handle(request()), hashing.handle(request()));
+        assert!(matches!(left, Event::State { .. }), "{left:?}");
+        assert_eq!(
+            serde_json::to_value(&left).unwrap(),
+            serde_json::to_value(&right).unwrap()
+        );
+    }
+    assert!(hashing.sim().next_frame_hashes_state());
+    assert!(!quiet.sim().next_frame_hashes_state());
+}

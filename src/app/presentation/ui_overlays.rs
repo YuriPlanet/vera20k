@@ -680,6 +680,41 @@ pub(crate) fn foot_select_bracket(sx: f32, sy: f32, infantry: bool) -> [f32; 4] 
     ]
 }
 
+/// Whether `entity`'s upgrade symbols draw: a drawn object (the rank
+/// insignia's admission) that is not sinking, in a transport or tube,
+/// cloaked from or disguised to the local player, and is that player's own
+/// or in its sight (`FogState::shows_objects_to`, as [`module_status_anchor`]
+/// asks), so the symbols never show more than the screen does.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn upgrade_symbols_admitted(
+    sim: &crate::sim::world::Simulation,
+    entity: &ObjectRecord,
+    local_owner: Option<&str>,
+    ignore_visibility: bool,
+) -> bool {
+    let local_owner_id = local_owner.and_then(|name| sim.interner().get(name));
+    if entity.sinking.is_active()
+        || entity.passenger_role.is_inside_transport()
+        || entity.in_tube
+        || entity.seen.visual_character == 5
+        || (local_owner_id.is_some() && entity.seen.disguised_to_observer)
+        || admitted_techno_observer(sim, entity, local_owner_id).is_none()
+    {
+        return false;
+    }
+    local_owner_id
+        .filter(|viewer| !ignore_visibility && *viewer != entity.owner())
+        .is_none_or(|viewer| {
+            sim.fog().shows_objects_to(
+                viewer,
+                entity.position.rx(),
+                entity.position.ry(),
+                sim.requires_local_sight(viewer),
+                sim.resolved_terrain(),
+            )
+        })
+}
+
 /// Retained Display membership and the shared tactical draw admission.
 /// Return the already derived observer facts for native Extras queries.
 /// `local_owner_id` is the frame's local player.

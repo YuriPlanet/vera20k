@@ -263,6 +263,13 @@ pub struct BrainTuning {
     /// deposits (each adds `PurifierBonus=`), stacking with real Ore
     /// Purifiers; `0` means no virtual purifiers.
     pub virtual_purifiers: i32,
+    /// It drops its paratroopers the moment a drop is ready, by a clear
+    /// chance in the enemy's base (the target of an attack under way, or a
+    /// refinery without anti-aircraft or guards it knows of), else at
+    /// home: by a raid on its base, else where its army gathers. Off: the
+    /// House AI drops them on the enemy's base. Off in the stable profile;
+    /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub para_drops: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -337,6 +344,7 @@ impl Default for BrainTuning {
             refinery_at_ore: false,
             multi_tactics: false,
             virtual_purifiers: 0,
+            para_drops: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -413,6 +421,7 @@ impl BrainTuning {
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
+            para_drops: section.read_bool("ParaDrops", default.para_drops),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -751,6 +760,19 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .refinery_at_ore
+        );
+    }
+
+    /// Paradrops are VERA AI's: the historical commanders keep playing
+    /// without them, so their replays and saves stay as they were.
+    #[test]
+    fn para_drops_are_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().para_drops);
+        assert!(!VeraAiRules::built_in().brain_tuning().para_drops);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .para_drops
         );
     }
 
