@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::command::CommandEnvelope;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::world::{FrameEffects, TickLane};
 
@@ -52,6 +53,221 @@ fn retail_occupant_runtime(seed: u64) -> Option<SimRuntime> {
         }
         .into(),
     })
+}
+
+fn issue(runtime: &mut SimRuntime, payload: Command) {
+    let sim = &mut runtime.simulation;
+    let owner = sim.session().current_house().unwrap();
+    let envelope = super::super::commands::encode_ordinary_local_command(
+        sim,
+        CommandEnvelope::new(owner, sim.session().tick() + 1, payload),
+    )
+    .expect("the ordinary command has a native record");
+    assert!(
+        sim.issue_local_command(envelope),
+        "the actual native queue admits the order"
+    );
+}
+fn step(runtime: &mut SimRuntime) -> crate::sim::world::TickResult {
+    let due = runtime.simulation.take_due_commands();
+    let output = runtime
+        .advance_frame(&due, 33, TickLane::Ordinary, &mut FrameEffects::default())
+        .expect("ordinary retail garrison frame");
+    assert!(output.tick.frame_committed);
+    output.tick
+}
+
+#[test]
+fn a_second_player_controlled_campaign_house_can_empty_its_garrison() {
+    use crate::app::input::context_order::{OrderModifier, self_click_command};
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::{CursorFeedbackKind, HoverTargetKind};
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let Some(mut runtime) = retail_occupant_runtime(5606) else {
+        return;
+    };
+    let sim = &mut runtime.simulation;
+    let rules = &runtime.resources.rules;
+    let player = sim.session().current_house().unwrap();
+    let second = sim.interner().get("Russians").unwrap();
+    let neutral = sim.intern("Neutral");
+    let mut civilian = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    civilian.make_multiplay_passive();
+    sim.register_house(civilian);
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    let house = sim
+        .spawn_object("CAHSE01", "Neutral", 16, 14, 0, rules)
+        .unwrap();
+    let gi = sim
+        .spawn_object("E1", "Russians", 12, 14, 0, rules)
+        .unwrap();
+    assert!(
+        crate::sim::passenger::add_garrison_occupant(
+            sim,
+            rules,
+            gi,
+            house,
+            None,
+            &mut FrameEffects::default()
+        )
+        .unwrap()
+    );
+    for _ in 0..30 {
+        step(&mut runtime);
+        if runtime.simulation.entities().get(house).unwrap().owner() == second {
+            break;
+        }
+    }
+    let sim = &mut runtime.simulation;
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    assert_eq!(sim.entities().get(house).unwrap().owner(), second);
+    let check = |sim: &crate::sim::world::Simulation, allowed: bool| {
+        let hover = hover_object_by_id(sim, house, sim.interner().resolve(player))
+            .and_then(|object| object.techno())
+            .unwrap();
+        let clicked = self_click_command(sim, rules, None, player, &[house], Some(&hover), false);
+        let cursor = capability_cursor_for_hover(
+            sim,
+            &[house],
+            Some(house),
+            &hover,
+            Some(rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        );
+        assert_eq!(cursor == CursorFeedbackKind::Deploy, allowed);
+        assert_eq!(
+            clicked,
+            allowed.then_some(Command::UnloadPassengers {
+                transport_id: house
+            })
+        );
+        let key = deploy_key_commands(sim, Some(rules), &[house], Some(player));
+        if allowed {
+            assert_eq!(key, [Command::DeployMcv { entity_id: house }]);
+        } else {
+            assert!(key.is_empty());
+        }
+        hover.kind
+    };
+    check(sim, false);
+    sim.house_alliances_mut_for_test()
+        .entry("AMERICANS".into())
+        .or_default()
+        .insert("RUSSIANS".into());
+    check(sim, false);
+    sim.houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.session_mut_for_test().set_game_mode(Skirmish);
+    check(sim, false);
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    assert_eq!(check(sim, true), HoverTargetKind::FriendlyStructure);
+    let record = sim.encode_deploy_record(player, house).unwrap();
+    let occupied = sim.clone();
+    let verify_exit = |runtime: &mut SimRuntime| {
+        for _ in 0..240 {
+            step(runtime);
+            if !runtime
+                .simulation
+                .entities()
+                .get(gi)
+                .unwrap()
+                .lifecycle
+                .in_limbo()
+            {
+                break;
+            }
+        }
+        let infantry = runtime.simulation.entities().get(gi).unwrap();
+        assert!(!infantry.lifecycle.in_limbo());
+        assert!(!infantry.passenger_role().is_inside_transport());
+        assert_eq!(infantry.owner(), second);
+    };
+    issue(&mut runtime, Command::SynchronizedRecord { record });
+    verify_exit(&mut runtime);
+
+    for outgoing_ally in [true, false] {
+        runtime.replace_simulation(occupied.clone());
+        let sim = &mut runtime.simulation;
+        if !outgoing_ally {
+            let alliances = sim.house_alliances_mut_for_test();
+            alliances.get_mut("AMERICANS").unwrap().remove("RUSSIANS");
+            alliances
+                .entry("RUSSIANS".into())
+                .or_default()
+                .insert("AMERICANS".into());
+            assert_eq!(check(sim, true), HoverTargetKind::EnemyStructure);
+        }
+        runtime = queue_garrison_click(runtime, house);
+        verify_exit(&mut runtime);
+    }
+}
+
+/// Enter the shared tactical dispatch with a radar hit so the simulation
+/// supplies the hover identity and alliance classification, without a GPU.
+fn queue_garrison_click(runtime: SimRuntime, house: u64) -> SimRuntime {
+    use crate::app::input::commands::CommandBus;
+    use crate::app::input::context_order::{
+        ContextClick, ContextOrderTarget, try_queue_context_order,
+    };
+    use crate::app::input::messages::MessageEnv;
+    use crate::app::input::state::MatchInputState;
+    use crate::app::match_runtime::sim_host::SimHost;
+    use crate::app::presentation::sidebar_surface::MessageLaneView;
+    use crate::app::shell_rules::{RulesSource, ShellRules};
+    use crate::render::radar::NativeRadarInputTarget;
+
+    let mut host = SimHost::without_drivers_for_test();
+    host.install(Some(runtime));
+    let mut input = MatchInputState::new(Default::default());
+    input.replace_selection_order(vec![house], true);
+    let mut bus = CommandBus {
+        sim_runtime: &mut host,
+        match_diagnostics: &Default::default(),
+        live_network: None,
+        messages: &mut Default::default(),
+        message_env: MessageEnv {
+            bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+            rules_source: RulesSource::MatchThenShell,
+            shell_rules: &ShellRules::new(None),
+            house_colors: &Default::default(),
+            now_ms: 0,
+            lane: MessageLaneView {
+                x: 0,
+                y: 0,
+                width: 640,
+                typing: false,
+            },
+            detailed_eva_text: false,
+        },
+    };
+    let click = try_queue_context_order(
+        &crate::app::config::Config::new(None),
+        &mut input,
+        &Default::default(),
+        false,
+        &mut bus,
+        &mut Default::default(),
+        &mut Default::default(),
+        &crate::app::strings::Strings::new(None),
+        &mut Default::default(),
+        ContextOrderTarget::Radar(NativeRadarInputTarget {
+            cell: (16, 14),
+            tracker_hit: Some(house),
+        }),
+        false,
+    );
+    assert_eq!(click, ContextClick::Consumed);
+    host.take_runtime().unwrap()
 }
 
 #[test]
@@ -266,30 +482,7 @@ fn deploy_key_on_a_selected_loaded_bio_reactor_does_not_unload_absorber_cargo() 
 #[test]
 #[ignore = "slow; CI runs it"]
 fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
-    use crate::sim::command::CommandEnvelope;
     use crate::sim::house_state::{HouseState, resolve_multiplay_passive};
-
-    fn issue(runtime: &mut SimRuntime, payload: Command) {
-        let sim = &mut runtime.simulation;
-        let owner = sim.interner().get("Americans").unwrap();
-        let envelope = super::super::commands::encode_ordinary_local_command(
-            sim,
-            CommandEnvelope::new(owner, sim.session().tick() + 1, payload),
-        )
-        .expect("the ordinary command has a native record");
-        assert!(
-            sim.issue_local_command(envelope),
-            "the actual native queue admits the order"
-        );
-    }
-    fn step(runtime: &mut SimRuntime) -> crate::sim::world::TickResult {
-        let due = runtime.simulation.take_due_commands();
-        let output = runtime
-            .advance_frame(&due, 33, TickLane::Ordinary, &mut FrameEffects::default())
-            .expect("ordinary retail garrison frame");
-        assert!(output.tick.frame_committed);
-        output.tick
-    }
 
     // Original components observe Event9 itself, not the whole app frame.
     // Component clock values are not app-frame expectations.

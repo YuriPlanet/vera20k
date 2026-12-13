@@ -6,6 +6,7 @@ use super::{
     move_click_command, object_guard_command,
 };
 use crate::app::input::entity_pick::HoverTargetKindWithId;
+use crate::app::input::transport_orders;
 use crate::app::types::OrderMode;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
@@ -460,10 +461,11 @@ fn self_action(
     if selected_ids != [target.stable_id] {
         return None;
     }
-    let entity = sim
-        .entities()
-        .get(target.stable_id)
-        .filter(|entity| context_owns_actor(sim, entity, local_owner))?;
+    let entity = sim.entities().get(target.stable_id)?;
+    let control = sim.control_projection();
+    if !transport_orders::can_order_self(&control, entity, local_owner) {
+        return None;
+    }
     let obj = sim.interner().object_type(entity.type_ref(), rules);
     if obj.is_some_and(|object| self_deploy_is_blocked(entity, object)) {
         return None;
@@ -494,7 +496,10 @@ fn self_action(
     // click queues Unload443514, which toggles the super-charge. Residual:
     // a type both GapGenerator= and a factory would also take the primary
     // tail4472EC and Event17 (44345F); no retail type is both.
-    if let Some(offered) = sim.gap_generator_self_action(target.stable_id, rules) {
+    // Supercharging still requires the player's own house or a control grant.
+    if control.can_order_from(entity.owner(), local_owner)
+        && let Some(offered) = sim.gap_generator_self_action(target.stable_id, rules)
+    {
         return offered.then_some(Command::UnloadPassengers {
             transport_id: target.stable_id,
         });
@@ -510,7 +515,7 @@ fn self_action(
         });
     }
     if let Some(command) =
-        super::super::transport_orders::unload_command(sim, entity, obj, Some(local_owner))
+        transport_orders::unload_command_with(sim, &control, entity, obj, Some(local_owner))
     {
         return Some(command);
     }
