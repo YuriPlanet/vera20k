@@ -593,7 +593,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
         .get(&new_owner)
         .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
     let human_and_computer = old_human != new_human;
-    let has_transporter = entity.passenger_role().inside_transport_id().is_some();
+    let has_transporter = entity.passenger_role().transporter().is_some();
     let ignore_revert = entity.seldom.phobos_revert_on_exit_latch.is_held();
     let effects = rules.attach_effect_types().types();
     let object = interner.object_type(type_ref, rules);
@@ -627,22 +627,24 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
         }
         let human_to_computer = effect.discard_owner_change_human_to_computer;
         let computer_to_human = effect.discard_owner_change_computer_to_human;
-        let mut discard = false;
-        if effect.discard_owner_change_ignore_revert_on_exit && ignore_revert {
-            discard = false;
-        } else if human_to_computer && computer_to_human {
-            discard = true;
-        } else if human_to_computer || computer_to_human {
-            if human_and_computer
-                && ((old_human && human_to_computer) || (!old_human && computer_to_human))
-            {
-                discard = true;
-            }
-        }
-        if discard && has_transporter && !ignore_revert {
-            discard = false;
-        }
-        if discard {
+        // A boarded passenger keeps its effects on capture. An exit
+        // revert asks each effect whether to keep it. Either exemption
+        // also cancels a discard still pending from an earlier event.
+        let keep = if ignore_revert {
+            effect.discard_owner_change_ignore_revert_on_exit
+        } else {
+            has_transporter
+        };
+        let matches_direction = if old_human {
+            human_to_computer
+        } else {
+            computer_to_human
+        };
+        if keep {
+            instance.clear_discarded();
+        } else if (human_to_computer && computer_to_human)
+            || (human_and_computer && matches_direction)
+        {
             instance.should_be_discarded = true;
         }
     }

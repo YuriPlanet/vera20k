@@ -187,6 +187,17 @@ struct FrozenDrawInputs<'a> {
     high_terrain: HighTerrainLift,
 }
 
+/// The original fog mask can cut across a tall building. With fixes
+/// enabled, use the same mask placement and width limit as a visible
+/// building, while drawing only the remembered frame.
+fn frozen_mask_anchor(width: u16, fixes: bool) -> Option<(i32, i32)> {
+    if fixes {
+        (width <= native_z::ZSHAPE_MAX_FOUNDATION_WIDTH).then_some(native_z::ZSHAPE_ANCHOR)
+    } else {
+        Some(native_z::FOGGED_ZSHAPE_ANCHOR)
+    }
+}
+
 /// FoggedObjectClass::DrawAll4D1890: body, shadow, bib, then saved anims.
 /// Its fixed selectors carry no live tint, buildup, turret, health or pips.
 fn frozen_building_pieces(
@@ -265,7 +276,14 @@ fn frozen_building_pieces(
     };
     if let Some(entry) = input.atlas.get(&body_key) {
         let mut instance = sprite(entry, [x, y], depth, palette);
-        let zshape = input.building_zshape.is_some() && !body.no_zshape;
+        let foundation = object.foundation.dimensions();
+        let mask = input
+            .building_zshape
+            .filter(|_| !body.no_zshape)
+            .zip(frozen_mask_anchor(
+                foundation.0,
+                input.rules.fixes_original_bugs(),
+            ));
         let normal_z = if body.no_zshape {
             0
         } else {
@@ -275,16 +293,16 @@ fn frozen_building_pieces(
         instance.z_gradient = if body.no_zshape {
             pack_z_gradient(ZGradient::Flat, false)
         } else {
-            native_z::pack_building_z_gradient(zshape, entry.extended)
+            native_z::pack_building_z_gradient(mask.is_some(), entry.extended)
                 | native_z::shp_frame_flag(entry.extended)
         };
-        if zshape {
+        if let Some((frame, anchor)) = mask {
             let origin = native_z::zshape_origin(
-                native_z::FOGGED_ZSHAPE_ANCHOR,
+                anchor,
                 (x as i32, y as i32),
-                object.foundation.dimensions(),
+                foundation,
                 art.map_or((0, 0), |art| art.z_shape_point_move),
-                input.building_zshape.unwrap_or_default(),
+                frame,
             );
             instance.zshape_origin = [origin.0 as f32, origin.1 as f32];
         }
@@ -434,6 +452,16 @@ mod tests {
     use crate::rules::ini_parser::IniFile;
     use crate::sim::components::DriveCoord;
     use crate::sim::vision::FoggedDrawRecord;
+
+    #[test]
+    fn only_the_opt_in_fix_leaves_wide_foundations_unmasked() {
+        assert_eq!(frozen_mask_anchor(7, true), Some(native_z::ZSHAPE_ANCHOR));
+        assert_eq!(frozen_mask_anchor(8, true), None);
+        assert_eq!(
+            frozen_mask_anchor(8, false),
+            Some(native_z::FOGGED_ZSHAPE_ANCHOR)
+        );
+    }
 
     #[test]
     fn saved_draw_records_keep_body_shadow_bib_and_anim_without_a_live_building() {
@@ -586,6 +614,26 @@ mod tests {
             pieces[3].instance.z_adjust,
             11.0 - crate::util::native_x87::adjust_for_z_standard(104) as f32
         );
+
+        let mut fixed_rules = rules.clone();
+        fixed_rules.general.fix_original_bugs = true;
+        let corrected = frozen_building_pieces(
+            &FrozenDrawInputs {
+                rules: &fixed_rules,
+                ..input
+            },
+            selected[0].1,
+        );
+        assert_eq!(corrected[0].instance.zshape_origin, [x - 198.0, y - 446.0]);
+        assert_eq!(corrected.len(), pieces.len());
+        for (fixed, original) in corrected.iter().zip(&pieces) {
+            assert_eq!(fixed.target, original.target);
+            assert_eq!(fixed.instance.position, original.instance.position);
+            assert_eq!(fixed.instance.depth, original.instance.depth);
+            if fixed.target != ObjectTexture::ShpPage(0) {
+                assert_eq!(fixed.instance.zshape_origin, original.instance.zshape_origin);
+            }
+        }
 
         let mut raised = selected[0].1.clone();
         raised.level = 36;
