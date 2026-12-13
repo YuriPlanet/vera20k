@@ -2107,6 +2107,20 @@ pub(crate) fn greatest_threat(
     } else {
         None
     };
+    // Only occupancy and ownership feed the strips. With high bridges
+    // a zone test can follow a broken span off the map and stamp the
+    // shared dummy. Keep those tests even for friendly occupants.
+    let target_edges = if dense_filled.is_some()
+        && ctx.offers_first_non_ally()
+        && (scanner_zone.is_none()
+            || ctx
+                .zone_grid
+                .is_none_or(|zones| zones.bridge_records().is_empty()))
+    {
+        ctx.cells.target_edges(ctx.attacker.owner)
+    } else {
+        None
+    };
     let visit_cell = |coord: (i16, i16),
                           state: &mut ScanState,
                           best: &mut Option<u64>,
@@ -2208,37 +2222,56 @@ pub(crate) fn greatest_threat(
             if interior.row_all_allocated(y_n, x_w, x_e)
                 && interior.row_all_allocated(y_s, x_w, x_e)
             {
-                let y_n_usize = usize::from(y_n);
-                let y_s_usize = usize::from(y_s);
-                for rx in usize::from(x_w)..=usize::from(x_e) {
-                    let col_base = rx << shift;
-                    let sn = col_base | y_n_usize;
-                    if filled[sn >> 6] & (1u64 << (sn & 63)) != 0
-                        && let Some(occ) = ctx.cells.get_dense_slot(sn)
-                    {
-                        visit_occupied(
-                            rx as u16,
-                            y_n,
-                            occ,
-                            &mut state,
-                            &mut best,
-                            &mut best_score,
-                            &mut collected,
-                        );
-                    }
-                    let ss = col_base | y_s_usize;
-                    if filled[ss >> 6] & (1u64 << (ss & 63)) != 0
-                        && let Some(occ) = ctx.cells.get_dense_slot(ss)
-                    {
-                        visit_occupied(
-                            rx as u16,
-                            y_s,
-                            occ,
-                            &mut state,
-                            &mut best,
-                            &mut best_score,
-                            &mut collected,
-                        );
+                if let Some(edges) = target_edges {
+                    edges.paired::<true>(shift, [y_n, y_s], [x_w, x_e], |x, y| {
+                        if let Some(occ) = ctx
+                            .cells
+                            .get_dense_slot((usize::from(x) << shift) | usize::from(y))
+                        {
+                            visit_occupied(
+                                x,
+                                y,
+                                occ,
+                                &mut state,
+                                &mut best,
+                                &mut best_score,
+                                &mut collected,
+                            );
+                        }
+                    });
+                } else {
+                    let y_n_usize = usize::from(y_n);
+                    let y_s_usize = usize::from(y_s);
+                    for rx in usize::from(x_w)..=usize::from(x_e) {
+                        let col_base = rx << shift;
+                        let sn = col_base | y_n_usize;
+                        if filled[sn >> 6] & (1u64 << (sn & 63)) != 0
+                            && let Some(occ) = ctx.cells.get_dense_slot(sn)
+                        {
+                            visit_occupied(
+                                rx as u16,
+                                y_n,
+                                occ,
+                                &mut state,
+                                &mut best,
+                                &mut best_score,
+                                &mut collected,
+                            );
+                        }
+                        let ss = col_base | y_s_usize;
+                        if filled[ss >> 6] & (1u64 << (ss & 63)) != 0
+                            && let Some(occ) = ctx.cells.get_dense_slot(ss)
+                        {
+                            visit_occupied(
+                                rx as u16,
+                                y_s,
+                                occ,
+                                &mut state,
+                                &mut best,
+                                &mut best_score,
+                                &mut collected,
+                            );
+                        }
                     }
                 }
             } else {
@@ -2269,27 +2302,15 @@ pub(crate) fn greatest_threat(
                     && interior.col_all_allocated(x_w, y_lo, y_hi)
                     && interior.col_all_allocated(x_e, y_lo, y_hi)
                 {
-                    let w_base = usize::from(x_w) << shift;
-                    let e_base = usize::from(x_e) << shift;
-                    let w_word_base = w_base >> 6;
-                    let e_word_base = e_base >> 6;
-                    for (rel_word, mask) in
-                        crate::util::bit_span::span_words(usize::from(y_lo), usize::from(y_hi))
-                    {
-                        let ww = filled[w_word_base + rel_word] & mask;
-                        let we = filled[e_word_base + rel_word] & mask;
-                        let mut both = ww | we;
-                        while both != 0 {
-                            let bit = both.trailing_zeros() as usize;
-                            both &= both - 1;
-                            let y = (rel_word << 6) | bit;
-                            let bit_mask = 1u64 << bit;
-                            if ww & bit_mask != 0
-                                && let Some(occ) = ctx.cells.get_dense_slot(w_base | y)
+                    if let Some(edges) = target_edges {
+                        edges.paired::<false>(shift, [x_w, x_e], [y_lo, y_hi], |y, x| {
+                            if let Some(occ) = ctx
+                                .cells
+                                .get_dense_slot((usize::from(x) << shift) | usize::from(y))
                             {
                                 visit_occupied(
-                                    x_w,
-                                    y as u16,
+                                    x,
+                                    y,
                                     occ,
                                     &mut state,
                                     &mut best,
@@ -2297,18 +2318,49 @@ pub(crate) fn greatest_threat(
                                     &mut collected,
                                 );
                             }
-                            if we & bit_mask != 0
-                                && let Some(occ) = ctx.cells.get_dense_slot(e_base | y)
-                            {
-                                visit_occupied(
-                                    x_e,
-                                    y as u16,
-                                    occ,
-                                    &mut state,
-                                    &mut best,
-                                    &mut best_score,
-                                    &mut collected,
-                                );
+                        });
+                    } else {
+                        let w_base = usize::from(x_w) << shift;
+                        let e_base = usize::from(x_e) << shift;
+                        let w_word_base = w_base >> 6;
+                        let e_word_base = e_base >> 6;
+                        for (rel_word, mask) in
+                            crate::util::bit_span::span_words(usize::from(y_lo), usize::from(y_hi))
+                        {
+                            let ww = filled[w_word_base + rel_word] & mask;
+                            let we = filled[e_word_base + rel_word] & mask;
+                            let mut both = ww | we;
+                            while both != 0 {
+                                let bit = both.trailing_zeros() as usize;
+                                both &= both - 1;
+                                let y = (rel_word << 6) | bit;
+                                let bit_mask = 1u64 << bit;
+                                if ww & bit_mask != 0
+                                    && let Some(occ) = ctx.cells.get_dense_slot(w_base | y)
+                                {
+                                    visit_occupied(
+                                        x_w,
+                                        y as u16,
+                                        occ,
+                                        &mut state,
+                                        &mut best,
+                                        &mut best_score,
+                                        &mut collected,
+                                    );
+                                }
+                                if we & bit_mask != 0
+                                    && let Some(occ) = ctx.cells.get_dense_slot(e_base | y)
+                                {
+                                    visit_occupied(
+                                        x_e,
+                                        y as u16,
+                                        occ,
+                                        &mut state,
+                                        &mut best,
+                                        &mut best_score,
+                                        &mut collected,
+                                    );
+                                }
                             }
                         }
                     }

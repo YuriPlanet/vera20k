@@ -11,6 +11,9 @@
 //! - Part of sim/ — depends on sim/movement/locomotor (MovementLayer).
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+#[path = "occupancy_scan.rs"]
+mod scan;
+
 use std::collections::BTreeSet;
 
 use crate::map::entities::EntityCategory;
@@ -1222,6 +1225,8 @@ impl CellOccupancy {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct OccupancyGrid {
     cells: CellMap<CellOccupancy>,
+    #[serde(skip)]
+    targets: scan::TargetGrid,
     /// VERA-only: the emptied list of a cell an object last left, kept for
     /// the next vacant cell an object enters, so a cell crossing and a
     /// blocked mover's lift and put-back free and allocate nothing. Always
@@ -1355,6 +1360,7 @@ impl OccupancyGrid {
             }
         }
         self.entry_dirty.mark_all();
+        self.targets = scan::TargetGrid::default();
         self.synced_layout = Some(entities.slot_layout_version());
         self.has_unresolved_slots = false;
         Ok(())
@@ -1472,6 +1478,7 @@ impl OccupancyGrid {
     pub fn new() -> Self {
         Self {
             cells: CellMap::new(),
+            targets: scan::TargetGrid::default(),
             spare_list: Vec::new(),
             building_entries: 0,
             building_changes: 0,
@@ -1578,6 +1585,7 @@ impl OccupancyGrid {
     ) {
         self.bump_generation();
         self.entry_dirty.note(rx, ry);
+        self.targets.note(rx, ry);
         let is_building = insertion == CellListInsertion::AppendBuilding;
         if is_building {
             self.building_entries = self.building_entries.wrapping_add(1);
@@ -1606,6 +1614,7 @@ impl OccupancyGrid {
     pub fn remove(&mut self, rx: u16, ry: u16, entity_id: u64) {
         self.bump_generation();
         self.entry_dirty.note(rx, ry);
+        self.targets.note(rx, ry);
         let spare = &mut self.spare_list;
         let mut removed_building = false;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
@@ -1643,6 +1652,7 @@ impl OccupancyGrid {
     pub fn remove_on_layer(&mut self, rx: u16, ry: u16, entity_id: u64, layer: MovementLayer) {
         self.bump_generation();
         self.entry_dirty.note(rx, ry);
+        self.targets.note(rx, ry);
         let spare = &mut self.spare_list;
         let mut removed_building = false;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
@@ -1848,12 +1858,14 @@ impl OccupancyGrid {
             building_entries: _,
             building_changes: _,
             generation,
+            targets: _,
             entry_dirty: _,
             synced_layout: _,
             has_unresolved_slots: _,
         } = self;
         cells.sync_into(&mut mirror.cells);
         mirror.generation = *generation;
+        mirror.targets = scan::TargetGrid::default();
         mirror.entry_dirty.mark_all();
         mirror.synced_layout = None;
         mirror.has_unresolved_slots = true;

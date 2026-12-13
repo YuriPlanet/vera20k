@@ -1683,6 +1683,12 @@ impl Simulation {
         let path_area =
             crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
         let work = self.prepare_path_turn(rules);
+        if scans.is_some() {
+            self.substrate.occupancy.prepare_target_grid(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+            );
+        }
         let reads = self.turn_scan_inputs();
         let answer_scan = |index| scans.as_ref()?.answer(&reads, index);
         let scanned = if let Some(work) = work {
@@ -1702,6 +1708,7 @@ impl Simulation {
             crate::sim::parallel::filter_map_indices(objects, answer_scan)
         };
         if scans.is_some() {
+            self.substrate.occupancy.finish_target_grid();
             self.substrate.entities.begin_pass();
             install_scan_answers(
                 &mut self.scan_batch,
