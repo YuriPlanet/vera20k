@@ -20,13 +20,42 @@ use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccup
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
 use super::{DEFAULT_MAX_GUARD_RANGE_LEPTONS, InfantryPips, ObjectCategory, ObjectType};
 use super::{
-    PipScale, SLAVES_NUMBER_LIMIT, SPAWNS_NUMBER_LIMIT, TargetZoneScanType, VhpScan,
-    WEAPON_SLOT_COUNT,
+    DOCK_CONTACT_LIMIT, PipScale, SLAVES_NUMBER_LIMIT, SPAWNS_NUMBER_LIMIT, TargetZoneScanType,
+    VhpScan, WEAPON_SLOT_COUNT,
 };
 
 /// The pi/180 double multiplied by `TechnoTypeClass::ReadINI @ 0x00712170`
 /// when storing RollAngle at `+0x3A0` (`FMUL [0x007F4FB8] @ 0x007123BC`).
 const TECHNOTYPE_DEGREES_TO_RADIANS: f64 = f64::from_bits(0x3f91_df46_a252_9d39);
+
+fn read_phobos_dir_byte(section: &IniSection, key: &str) -> Option<u8> {
+    section
+        .read_phobos_nullable_int(key, None)
+        .and_then(|value| u8::try_from(value).ok())
+}
+
+/// Phobos `BuildingTypeExt::LoadFromINIFile`: `AircraftDockingDir` fills slot
+/// 0, then `AircraftDockingDir0..N-1` fill the slots of a `NumberOfDocks`-sized
+/// vector. A malformed or out-of-range read, `<default>` or `none` leaves the
+/// previous slot value. The per-slot values are `DirType` bytes.
+fn read_phobos_aircraft_docking_dirs(
+    section: &IniSection,
+    number_of_docks: i32,
+) -> Vec<Option<u8>> {
+    let mut dirs = vec![None; number_of_docks.clamp(0, DOCK_CONTACT_LIMIT) as usize];
+    if dirs.is_empty() {
+        return dirs;
+    }
+    if let Some(dir) = read_phobos_dir_byte(section, "AircraftDockingDir") {
+        dirs[0] = Some(dir);
+    }
+    for (index, slot) in dirs.iter_mut().enumerate() {
+        if let Some(dir) = read_phobos_dir_byte(section, &format!("AircraftDockingDir{index}")) {
+            *slot = Some(dir);
+        }
+    }
+    dirs
+}
 
 fn native_minutes_to_ticks(value: f64) -> u32 {
     //ReadDouble widens its scanned f32; multiplication by900 fits binary64
@@ -67,6 +96,9 @@ impl ObjectType {
         // `TechnoTypeClass::ReadINI` reads `Organic=` into `+0xD97`; the
         // InfantryType constructor stores 1 and the other classes 0.
         let organic = section.read_bool("Organic", category == ObjectCategory::Infantry);
+        // BuildingTypeReadINI46492E; the same value sizes the Phobos docking
+        // direction vector below.
+        let number_of_docks = section.read_int("NumberOfDocks", 1);
         // Phobos `TechnoTypeExt::SelfHealGainType`, a Nullable enum. Resolve
         // its unset default only at use: `SelfHealGainType::NoHeal` must stay
         // distinct from an absent key.
@@ -1159,6 +1191,14 @@ impl ObjectType {
             tiberium_heal: ares_way && section.read_bool("TiberiumHeal", false),
             deploy_to_land: section.read_bool("DeployToLand", false),
             airport_bound: section.read_bool("AirportBound", false),
+            // Phobos `AircraftTypeExt::LandingDir`, read only from an
+            // `[AircraftTypes]` section. `Nullable<int>`: `<default>` and
+            // `none` clear it, and negative values stay valid.
+            phobos_landing_dir: phobos_read(|| {
+                (category == ObjectCategory::Aircraft)
+                    .then(|| section.read_phobos_nullable_int("LandingDir", None))
+                    .flatten()
+            }),
             // Phobos `AircraftTypeExt` (`Ext/AircraftType/Body.cpp`): only an
             // `[AircraftTypes]` section carries these. Every nullable value
             // defers to the effective extended-missions answer or to the
@@ -1556,7 +1596,15 @@ impl ObjectType {
             unit_reload: section.read_bool("UnitReload", false),
             bunker: section.read_bool("Bunker", false),
             helipad: section.read_bool("Helipad", false),
-            number_of_docks: section.read_int("NumberOfDocks", 1),
+            number_of_docks,
+            // Phobos BuildingTypeExt docking headings. Only a BuildingType
+            // reads these keys; a nonpositive dock count leaves the vector
+            // empty, matching the extension's NumberOfDocks > 0 guard.
+            phobos_aircraft_docking_dirs: phobos_read(|| {
+                (category == ObjectCategory::Building)
+                    .then(|| read_phobos_aircraft_docking_dirs(section, number_of_docks))
+                    .unwrap_or_default()
+            }),
             // TogglePower defaults to true for buildings, false for units.
             toggle_power: section.read_bool("TogglePower", category == ObjectCategory::Building),
             // BuildingType+0x1564/+0x1568. The native constructor does not write

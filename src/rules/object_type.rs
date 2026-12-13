@@ -2033,6 +2033,12 @@ pub struct ObjectType {
     pub deploy_to_land: bool,
     /// AirportBound=yes — aircraft must dock at helipad; crashes if none available.
     pub airport_bound: bool,
+    /// Phobos `AircraftTypeExt::LandingDir`: this aircraft's landing heading as
+    /// a 256-way direction byte, or `None` when the key is unset. A negative
+    /// value is meaningful only for `AirportBound=false`: land on the current
+    /// heading instead. Phobos `AircraftExt::GetLandingDir` feeds the value to
+    /// the flight-update landing hook `0x4CF31C` as `DirStruct(value).Raw`.
+    pub phobos_landing_dir: Option<i32>,
     /// Phobos `AircraftTypeExt::ExtendedAircraftMissions`:
     /// `ExtendedAircraftMissions=`, a nullable bool that defers to
     /// `[General] ExtendedAircraftMissions` (default false). Only an
@@ -2843,6 +2849,12 @@ pub struct ObjectType {
     /// ReadInteger46492E preserves zero/negative counts for coordinate queries.
     /// Contact allocation applies its separate minimum through `dock_contact_capacity`.
     pub number_of_docks: i32,
+    /// Phobos `BuildingTypeExt::AircraftDockingDirs`: per-dock landing headings
+    /// (`AircraftDockingDir` = slot 0, then `AircraftDockingDir0..N-1`), each a
+    /// 256-way byte or `None` when that slot has no override. A missing slot
+    /// falls back to slot 0. The vector is sized by `NumberOfDocks`; it stays
+    /// empty for non-buildings and nonpositive dock counts.
+    pub phobos_aircraft_docking_dirs: Vec<Option<u8>>,
 
     /// Whether this building can be toggled on/off by the player.
     /// Parsed from `TogglePower=yes` in rules.ini.

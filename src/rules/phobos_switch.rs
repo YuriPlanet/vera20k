@@ -95,7 +95,9 @@
 //! `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`,
 //! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), the per-mode IFV type
 //! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
-//! `WeaponGroupAsN`), and the power plant
+//! `WeaponGroupAsN`), custom landing directions (a BuildingType's
+//! `AircraftDockingDir`/`AircraftDockingDirN` and an AircraftType's
+//! `LandingDir`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
