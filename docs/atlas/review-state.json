@@ -758,24 +758,24 @@
     "en/phobos-paradrop-delays.md": {
       "status": "ok",
       "note": "AI review: Phobos ParadropDelay/ParadropEndDelay, the 0x00415A00 drop-visit hook, the 0x004CD54C Fly edge-check arm, the phobos-paradrop-delay-v1 rules digest tag, the phobos.md index and the drop_delay_frames/paradrop_flies_off_map VERA owners checked",
-      "hash": "5978476381b47cf131d9dbb408205e1f5188397bc59b1159edfe9ed27dc882f7",
-      "updated": "2026-12-13T04:59:26Z",
+      "hash": "41c524155e0233aca73fba254299f6f50146dd00fd71c69abca4c98d7ead3d48",
+      "updated": "2026-12-13T05:22:57Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-paradrop-delays.md": {
       "status": "ok",
       "note": "AI translation review of the Phobos paradrop drop delays page",
-      "hash": "727eb06766439c667080e9b125ce4f64de705c2c0d63cb1e7ce3e6ada04aa8b2",
-      "updated": "2026-12-13T04:59:26Z",
+      "hash": "30b175350cad670f862d86a08374ca34b4dc5501c0f73a05c89182473066d6cb",
+      "updated": "2026-12-13T05:22:57Z",
       "ai": true,
       "human": false
     },
     "de/phobos-paradrop-delays.md": {
       "status": "ok",
       "note": "AI translation review of the Phobos paradrop drop delays page",
-      "hash": "2cbd454bfc4535e305c7d610bfc9149539e00aa7011033512564c44d962f42e4",
-      "updated": "2026-12-13T04:59:26Z",
+      "hash": "e89d90653a315bfcaffed2ff5e3f298dc3282673389d9bce3756f88c55d98737",
+      "updated": "2026-12-13T05:22:57Z",
       "ai": true,
       "human": false
     },

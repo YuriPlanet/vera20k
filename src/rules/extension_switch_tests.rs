@@ -278,6 +278,24 @@ fn paradrop_delay_keys_are_a_runtime_phobos_feature() {
             .paradrop_delay(),
         None
     );
+
+    // Phobos keeps both keys in AircraftTypeExt: an Infantry section carries
+    // neither, and such a key is not even a Phobos input.
+    let infantry = rules_with(
+        "[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nParadropDelay=7\nParadropEndDelay=-1\n",
+    );
+    assert!(
+        !infantry.phobos(),
+        "a non-aircraft key does not turn Phobos on"
+    );
+    let soldier = infantry.object("E1").expect("E1 is an InfantryType");
+    assert_eq!(soldier.paradrop_delay(), None);
+    assert_eq!(soldier.paradrop_end_delay(), None);
+
+    // The launch's Off setting keeps the stock five frames over any authored
+    // value, even though the processed general keeps the parsed 9.
+    let off = rules_with_phobos("[General]\nParadropDelay=9\n", PhobosSetting::Off);
+    assert_eq!(off.paradrop_delay_for(None), 5);
 }
 
 /// The launch setting is the outer answer for the paradrop mission too: an

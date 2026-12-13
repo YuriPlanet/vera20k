@@ -144,7 +144,7 @@ pub(crate) fn remove_aircraft_off_map(
             terrain,
         );
     if (passes_playfield && map_cell_in_bounds(playfield_bounds, playfield_size_height, cell))
-        || (!paradrop_flies_off_map(entities, interner, rules, id)
+        || (!paradrop_flies_off_map(entity, Some(object), rules)
             && !aircraft_may_leave_map(
                 playfield_bounds,
                 entities,
@@ -178,25 +178,17 @@ pub(crate) fn remove_aircraft_off_map(
 /// predicate (`0x0041B890`, [`aircraft_may_leave_map`]) still refuses both
 /// paradrop missions, and Phobos leaves it alone.
 fn paradrop_flies_off_map(
-    entities: &EntityStore,
-    interner: &StringInterner,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: Option<&crate::rules::object_type::ObjectType>,
     rules: &RuleSet,
-    id: u64,
 ) -> bool {
     if !rules.phobos() {
         return false;
     }
-    let Some(entity) = entities.get(id) else {
-        return false;
-    };
     if entity.mission.current() != MissionId::from_known(MissionType::ParadropOverfly) {
         return false;
     }
-    let end_delay = interner
-        .object_type(entity.type_ref(), rules)
-        .and_then(|object| object.paradrop_end_delay())
-        .unwrap_or(rules.general.paradrop_end_delay);
-    end_delay < 0
+    rules.paradrop_end_delay_for(object) < 0
         && !entity
             .passenger_role()
             .cargo()

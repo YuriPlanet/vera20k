@@ -842,7 +842,8 @@ fn delay_rules(global: &str, plane: &str) -> RuleSet {
 }
 
 /// The plane over `at` with `passengers`, aimed at `at` and standing on the
-/// Overfly visit its timer has already reached.
+/// Overfly visit its timer has already reached. `at` must sit inside the
+/// fixture's isometric playfield; `(25, 25)` is its centre, local `(14, 14)`.
 fn overfly_plane(sim: &mut Simulation, rules: &RuleSet, at: (u16, u16), passengers: u32) -> u64 {
     let plane = plane_at(sim, rules, at, passengers);
     sim.assign_target_represented(
@@ -916,21 +917,17 @@ fn a_drop_visit_answers_the_configured_delays() {
 /// paradrop mission. A non-negative one, or Phobos off, keeps it.
 #[test]
 fn a_negative_end_delay_flies_the_empty_plane_off_the_map() {
-    for (global, removed) in [
-        ("ParadropEndDelay=-1\n", true),
-        ("ParadropEndDelay=0\n", false),
-        ("", false),
+    for (global, plane, removed, expected) in [
+        ("ParadropEndDelay=-1\n", "", true, i32::MAX),
+        ("", "ParadropEndDelay=-1\n", true, i32::MAX),
+        ("ParadropEndDelay=0\n", "", false, 0),
+        ("", "", false, 5),
+        // The AircraftType's own value wins over a negative global.
+        ("ParadropEndDelay=-1\n", "ParadropEndDelay=3\n", false, 3),
     ] {
-        let (rules, mut sim, _) = paradrop_world(delay_rules(global, ""));
+        let (rules, mut sim, _) = paradrop_world(delay_rules(global, plane));
         let plane = overfly_plane(&mut sim, &rules, (25, 25), 1);
-        assert_eq!(
-            dispatch_overfly(&mut sim, plane, &rules),
-            if removed {
-                i32::MAX
-            } else {
-                rules.general.paradrop_end_delay
-            }
-        );
+        assert_eq!(dispatch_overfly(&mut sim, plane, &rules), expected);
         // One cell outside the playfield, still inside the map's Size diamond.
         let plane_state = sim.substrate.entities.get_mut(plane).unwrap();
         plane_state.position.set_rx_for_test(0);
@@ -938,7 +935,7 @@ fn a_negative_end_delay_flies_the_empty_plane_off_the_map() {
         assert_eq!(
             sim.remove_aircraft_off_map_for_test(plane, &rules),
             removed,
-            "{global:?}"
+            "{global:?} {plane:?}"
         );
     }
 

@@ -752,6 +752,30 @@ impl RuleSet {
         )
     }
 
+    /// Phobos `AircraftTypeExt::ParadropDelay`, resolved the way the hook at
+    /// `0x00415A00` resolves it: the AircraftType's own nullable value, then
+    /// `[General] ParadropDelay=`, whose constructor default is the original
+    /// Overfly visit's five frames. `None` keeps the global, as an unresolvable
+    /// type does. With Phobos off the hook never runs and the answer stays five.
+    pub fn paradrop_delay_for(&self, ty: Option<&ObjectType>) -> i32 {
+        if !self.phobos() {
+            return 5;
+        }
+        ty.and_then(|ty| ty.paradrop_delay())
+            .unwrap_or(self.general.paradrop_delay)
+    }
+
+    /// Phobos `AircraftTypeExt::ParadropEndDelay`, resolved the same way; a
+    /// negative answer is the caller's `INT32_MAX` case. `None` keeps the
+    /// global, as an unresolvable type does.
+    pub fn paradrop_end_delay_for(&self, ty: Option<&ObjectType>) -> i32 {
+        if !self.phobos() {
+            return 5;
+        }
+        ty.and_then(|ty| ty.paradrop_end_delay())
+            .unwrap_or(self.general.paradrop_end_delay)
+    }
+
     /// Phobos `[General] FixRepairStepCost`: share the type's cost over the
     /// fractional `Strength / RepairStep` step count instead of the truncated
     /// integer one retail `0x007120D0` uses. Only while Phobos plays and the

@@ -2404,9 +2404,14 @@ impl RuleSet {
                 paradrop_missions.hash(&mut hasher);
             }
             // The paradrop plane's drop spacing decides when units land, and a
-            // negative end delay decides whether it leaves the map at all. Only
-            // authored values add a tag, so a game with none keeps its identity.
+            // negative end delay decides whether it leaves the map at all. Both
+            // keys live in AircraftTypeExt, so only an AircraftType's authored
+            // value counts; default values add no tag, so a game with none
+            // keeps its identity.
             let paradrop_delays = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                if object.category != crate::rules::object_type::ObjectCategory::Aircraft {
+                    return None;
+                }
                 let value = (object.paradrop_delay(), object.paradrop_end_delay());
                 (value.0.is_some() || value.1.is_some()).then_some((&object.id, value))
             }));

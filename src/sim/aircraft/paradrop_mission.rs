@@ -200,13 +200,12 @@ fn drop_delay_frames(sim: &Simulation, id: u64, rules: &RuleSet) -> i32 {
         .cargo()
         .is_some_and(|cargo| cargo.count() > 0);
     if carrying {
-        object
-            .and_then(|object| object.paradrop_delay())
-            .unwrap_or(rules.general.paradrop_delay)
+        rules.paradrop_delay_for(object)
     } else {
-        let end = object
-            .and_then(|object| object.paradrop_end_delay())
-            .unwrap_or(rules.general.paradrop_end_delay);
+        // The hook answers `INT32_MAX` for a negative end delay, so the
+        // timer never comes back and [`super::leave_map`] takes the plane
+        // once it is past the playfield.
+        let end = rules.paradrop_end_delay_for(object);
         if end < 0 { i32::MAX } else { end }
     }
 }

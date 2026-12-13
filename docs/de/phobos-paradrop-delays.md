@@ -34,7 +34,9 @@ für dieses Spiel ein, ebenso wie `[General] Phobos=yes`; die Typ-Schlüssel tun
 das ebenfalls. Die Globals sind `Valueable<int>`: ein fehlender, leerer oder
 unlesbarer Wert behält `5`. Die Typfelder sind `Nullable<int>`: `<default>`,
 `none` oder `<none>` löschen die Überschreibung und erben den Globalwert, ein
-unlesbarer Wert lässt den bisherigen Wert stehen.
+unlesbarer Wert lässt den bisherigen Wert stehen. Die Typschlüssel werden nur
+aus `[AircraftType]`-Sektionen gelesen; dieselbe Schreibweise in einer
+Fahrzeug- oder Infanteriesektion wird ignoriert und schaltet Phobos nicht ein.
 
 Der Phobos-Hook ersetzt das `MOV EAX,5` bei `0x00415A00`, die Rückgabe des
 Overfly-Besuchs, der gerade `Drop_Payload` (`0x004159FB`) ausgeführt hat. Er
@@ -61,7 +63,11 @@ Abwurf-Besuch über `drop_delay_frames`; mit ausgeschaltetem Phobos behält
 der Besuch seine fünf Frames. Das Entfernen ist ein Zweig von
 `remove_aircraft_off_map` (`paradrop_flies_off_map`), weil das Prädikat von
 `AircraftClass::AI` (`0x0041B890`) beide Fallschirm-Missionen weiterhin
-ablehnt und Phobos es unverändert ließ.
+ablehnt und Phobos es unverändert ließ. Der Geradeausflug braucht keinen neuen
+Bewegungscode: Jeder Overfly-Besuch setzt das Aktions-Latch des Flugzeugs, und
+`FlyRuntime::write_target_speed` bremst ein Flugzeug mit gesetztem Latch nie für
+sein Ziel ab, sodass eine nicht zurückkehrende Mission mit voller Geschwindigkeit
+weiterfliegt und der obige Zweig sie entfernt.
 
 Der Abstand eines Abwurfs entscheidet, wann Einheiten landen, daher gehen die
 Globals und jede geschriebene Typ-Überschreibung unter

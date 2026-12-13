@@ -33,6 +33,8 @@ like a `[General] Phobos=yes`; the type keys do too. The globals are
 `Valueable<int>`: an absent, empty or unparseable value keeps `5`. The type
 fields are `Nullable<int>`: `<default>`, `none` or `<none>` clear the override
 and inherit the global, while an unparseable value leaves the previous value.
+The type keys are read only from `[AircraftType]` sections; the same spelling
+on a ground or Infantry type is ignored and does not turn Phobos on.
 
 The Phobos hook replaces the `MOV EAX,5` at `0x00415A00`, the return of the
 Overfly visit that just ran `Drop_Payload` (`0x004159FB`). It reads
@@ -57,6 +59,10 @@ through `drop_delay_frames`; with Phobos off the visit keeps its five frames.
 The removal is one arm of `remove_aircraft_off_map`
 (`paradrop_flies_off_map`), because the `AircraftClass::AI` predicate
 (`0x0041B890`) still refuses both paradrop missions and Phobos left it alone.
+The straight run itself needs no new movement code: every Overfly visit sets the
+plane's aircraft action latch, and `FlyRuntime::write_target_speed` never slows
+a latched aircraft for its destination, so a mission that never comes back keeps
+flying at full speed and the arm above removes it.
 
 A drop's spacing decides when units land, so the globals and every authored
 type override enter `RuleSet::simulation_config_hash` under
