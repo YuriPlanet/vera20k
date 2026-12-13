@@ -49,6 +49,11 @@ use crate::util::time::{Duration, Instant};
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
 
+/// Opt-in Android gestures for the original battle sidebar. Keep other
+/// screens, the HUD and the default mapper on their original path.
+#[cfg(any(target_os = "android", test))]
+pub mod classic;
+
 /// A pending touch held this long without leaving its origin becomes a right
 /// click immediately.
 const LONG_PRESS: Duration = Duration::from_millis(400);
@@ -156,6 +161,8 @@ enum Gesture {
 /// Translates winit touch events into the synthetic mouse events they mean.
 #[derive(Debug)]
 pub struct TouchMouseMapper {
+    #[cfg(any(target_os = "android", test))]
+    pub classic: classic::ClassicTouch,
     /// Tracked fingers, oldest first — the survivor of a broken multi-finger
     /// gesture re-anchors from the oldest.
     fingers: [Option<Finger>; MAX_FINGERS],
@@ -180,6 +187,8 @@ pub struct TouchMouseMapper {
 impl TouchMouseMapper {
     pub const fn new() -> Self {
         Self {
+            #[cfg(any(target_os = "android", test))]
+            classic: classic::ClassicTouch::new(),
             fingers: [None, None],
             gesture: Gesture::Pending,
             origin: PhysicalPosition::new(0.0, 0.0),
@@ -245,6 +254,10 @@ impl TouchMouseMapper {
     /// contact is cancelled, or the window loses focus with fingers down — and
     /// a phantom finger would turn every later tap into a second finger.
     pub fn reset(&mut self) {
+        #[cfg(any(target_os = "android", test))]
+        {
+            self.classic = classic::ClassicTouch::new();
+        }
         self.held_at_release = false;
         self.fingers = [None; MAX_FINGERS];
         self.gesture = Gesture::Pending;
@@ -265,6 +278,10 @@ impl TouchMouseMapper {
 
     /// Whether a single-finger drag gesture is active (past the drag threshold).
     pub fn drag_active(&self) -> bool {
+        #[cfg(any(target_os = "android", test))]
+        if self.classic.dragging() {
+            return true;
+        }
         matches!(self.gesture, Gesture::Drag)
     }
 

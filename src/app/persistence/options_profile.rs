@@ -17,6 +17,8 @@ use crate::ui::main_menu_dialogs::options::{
     ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId,
     LeftSupportPowerLayout, LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
 };
+#[cfg(target_os = "android")]
+use crate::ui::main_menu_dialogs::options::{DEFAULT_PLACEMENT_OFFSET, PLACEMENT_OFFSET_LIMIT};
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
 use crate::ui::wol_options::WolPreferences;
@@ -203,6 +205,10 @@ pub struct RetailOptionsProfile {
     touch_controls: bool,
     touch_camera_stick: bool,
     pinch_zoom: bool,
+    #[cfg(target_os = "android")]
+    classic_touch: bool,
+    #[cfg(target_os = "android")]
+    placement_offset: [i32; 2],
     /// `[VERA] RightClickOrders=`: left selects, right issues context orders,
     /// and a double-click on an object selects its type on screen (the T key's
     /// screen pass, done without the key). VERA-only input preference; off by
@@ -593,6 +599,10 @@ impl Default for RetailOptionsProfile {
             touch_controls: true,
             touch_camera_stick: true,
             pinch_zoom: true,
+            #[cfg(target_os = "android")]
+            classic_touch: false,
+            #[cfg(target_os = "android")]
+            placement_offset: DEFAULT_PLACEMENT_OFFSET,
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
@@ -675,7 +685,8 @@ pub struct FormattedProfileSections {
     pub audio: [(&'static str, String); 7],
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub vera: [(&'static str, String); 76],
+    /// Android also stores the gesture choice and the two targeting offsets.
+    pub vera: [(&'static str, String); 76 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -925,6 +936,14 @@ impl RetailOptionsProfile {
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.touch_camera_stick = vera.read_bool("TouchCameraStick", self.touch_camera_stick);
             self.pinch_zoom = vera.read_bool("PinchZoom", self.pinch_zoom);
+            #[cfg(target_os = "android")]
+            {
+                self.classic_touch = vera.read_bool("ClassicTouch", self.classic_touch);
+                self.choose_placement_offset([
+                    vera.read_int("PlacementOffsetX", self.placement_offset[0]),
+                    vera.read_int("PlacementOffsetY", self.placement_offset[1]),
+                ]);
+            }
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             // A `LockCursor=yes` from before the lock held only during a match
             // was the player's choice; its `no` was what every save wrote.
@@ -1222,6 +1241,12 @@ impl RetailOptionsProfile {
                     "TouchControls",
                     format_bool(self.touch_controls).to_string(),
                 ),
+                #[cfg(target_os = "android")]
+                ("ClassicTouch", format_bool(self.classic_touch).to_string()),
+                #[cfg(target_os = "android")]
+                ("PlacementOffsetX", self.placement_offset[0].to_string()),
+                #[cfg(target_os = "android")]
+                ("PlacementOffsetY", self.placement_offset[1].to_string()),
                 (
                     "TouchCameraStick",
                     format_bool(self.touch_camera_stick).to_string(),
@@ -1647,6 +1672,19 @@ impl RetailOptionsProfile {
     pub fn pinch_zoom(&self) -> bool {
         self.pinch_zoom
     }
+    #[cfg(target_os = "android")]
+    pub fn classic_touch(&self) -> bool {
+        self.classic_touch
+    }
+    #[cfg(target_os = "android")]
+    pub fn placement_offset(&self) -> [i32; 2] {
+        self.placement_offset
+    }
+    #[cfg(target_os = "android")]
+    pub fn choose_placement_offset(&mut self, offset: [i32; 2]) {
+        self.placement_offset =
+            offset.map(|n| n.clamp(-PLACEMENT_OFFSET_LIMIT, PLACEMENT_OFFSET_LIMIT));
+    }
     pub fn right_click_orders(&self) -> bool {
         self.right_click_orders
     }
@@ -1968,6 +2006,8 @@ macro_rules! stored_box {
             C::TouchCameraStick => $($borrow)+ $profile.touch_camera_stick,
             #[cfg(target_os = "android")]
             C::PinchZoom => $($borrow)+ $profile.pinch_zoom,
+            #[cfg(target_os = "android")]
+            C::ClassicTouch => $($borrow)+ $profile.classic_touch,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
             C::MinimapBeacons => $($borrow)+ $profile.minimap_beacons,
             C::LockCursor => $($borrow)+ $profile.lock_cursor,
