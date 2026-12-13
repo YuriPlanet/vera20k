@@ -1653,6 +1653,53 @@ impl ObjectType {
             unit_absorb: section.read_bool("UnitAbsorb", false),
             infantry_absorb: section.read_bool("InfantryAbsorb", false),
             grinding: section.read_bool("Grinding", false),
+            grinding_allow_allies: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("Grinding.AllowAllies", false)),
+            grinding_allow_owner: category != ObjectCategory::Building
+                || phobos_read(|| section.read_bool("Grinding.AllowOwner", true)),
+            grinding_allow_types: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("Grinding.AllowTypes", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            grinding_disallow_types: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("Grinding.DisallowTypes", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            grinding_play_die_sound: category != ObjectCategory::Building
+                || phobos_read(|| section.read_bool("Grinding.PlayDieSound", true)),
+            grinding_sound: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    let sound = section.read_string("Grinding.Sound", "", 0x100);
+                    (!sound.trim().is_empty()).then_some(sound)
+                })
+            } else {
+                None
+            },
+            grinding_weapon: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    let weapon = section.read_string("Grinding.Weapon", "", 0x100);
+                    (!weapon.trim().is_empty()).then_some(weapon)
+                })
+            } else {
+                None
+            },
+            grinding_weapon_required_credits: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_int("Grinding.Weapon.RequiredCredits", 0))
+            } else {
+                0
+            },
             hospital,
             bunkerable: section.read_bool("Bunkerable", category == ObjectCategory::Vehicle),
             // Constructor values: the ordered Rules processor owns the

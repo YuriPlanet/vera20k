@@ -4632,11 +4632,13 @@ pub(crate) fn commit_projectile_detonations_inline(
             .projectile_type()
             .and_then(|projectile| world.interner.projectile_type(projectile, rules));
         // A death weapon and a Phobos instant AttachEffect shot both skip the
-        // BulletClass cluster loop and its draws.
+        // BulletClass cluster loop and its draws. A grinder weapon's
+        // `FireWeaponAtSelf` detonation does the same.
         let single_detonation = matches!(
             detonation.reason,
             crate::sim::projectile::ProjectileDetonationReason::DeathWeapon
                 | crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot
+                | crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon
         );
         // Phobos `BulletClass_Explodes_AirburstCheck1/2` and Ares
         // BulletClass_Fire_SplitsB (1001A810, hook 0x468FFA) make `Splits`

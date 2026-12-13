@@ -1586,6 +1586,9 @@ pub enum ProjectileDetonationReason {
     /// `WarheadTypeExt::DetonateAt` builds a bullet with no weapon type and
     /// explodes it at the target (`Ext/WarheadType/Body.cpp:102..110`).
     CritWarhead,
+    /// Phobos `TechnoExt::FireWeaponAtSelf`: a grinder's `Grinding.Weapon`
+    /// is created at the building and detonated there at once.
+    GrindingWeapon,
 }
 
 /// One deferred `BulletClass::Detonate` handoff for combat to apply.

@@ -464,6 +464,41 @@ fn flight_level_reader_and_fallback_match_original_executable() {
 }
 
 #[test]
+fn grinding_extension_keys_are_read_only_for_buildings() {
+    use crate::rules::ini_parser::IniFile;
+
+    let ini = IniFile::from_str(
+        "[TANK]\nGrinding.AllowAllies=yes\nGrinding.AllowOwner=no\n\
+         Grinding.AllowTypes=CIV\nGrinding.DisallowTypes=TANK\n\
+         Grinding.PlayDieSound=no\nGrinding.Sound=Grind\nGrinding.Weapon=Gun\n\
+         Grinding.Weapon.RequiredCredits=10\n",
+    );
+    let section = ini.section("TANK").unwrap();
+    let tank = ObjectType::from_ini_section("TANK", section, ObjectCategory::Vehicle);
+    assert!(
+        !tank.grinding_allow_allies,
+        "a vehicle ignores the building key"
+    );
+    assert!(tank.grinding_allow_owner);
+    assert!(tank.grinding_play_die_sound);
+    assert!(tank.grinding_allow_types.is_empty());
+    assert!(tank.grinding_disallow_types.is_empty());
+    assert_eq!(tank.grinding_sound, None);
+    assert_eq!(tank.grinding_weapon, None);
+    assert_eq!(tank.grinding_weapon_required_credits, 0);
+
+    let building = ObjectType::from_ini_section("TANK", section, ObjectCategory::Building);
+    assert!(building.grinding_allow_allies);
+    assert!(!building.grinding_allow_owner);
+    assert_eq!(building.grinding_allow_types, ["CIV"]);
+    assert_eq!(building.grinding_disallow_types, ["TANK"]);
+    assert!(!building.grinding_play_die_sound);
+    assert_eq!(building.grinding_sound.as_deref(), Some("Grind"));
+    assert_eq!(building.grinding_weapon.as_deref(), Some("Gun"));
+    assert_eq!(building.grinding_weapon_required_credits, 10);
+}
+
+#[test]
 fn signed_dock_count_is_distinct_from_contact_capacity() {
     #[derive(serde::Deserialize)]
     struct Row {
