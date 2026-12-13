@@ -1592,8 +1592,8 @@ mod tests {
             "startup fog_of_war must freeze the building in FogState"
         );
 
-        let entity = sim.entities().get(bldg_id).unwrap();
-        let record = ObjectRecord::of_test_in(entity, sim.resolved_terrain(), &rules);
+        let (entity, hot) = sim.entities().get_with_hot(bldg_id).unwrap();
+        let record = ObjectRecord::of_test_in_with_row(entity, hot, sim.resolved_terrain(), &rules);
         let projection = fog_radar_projection();
 
         // Living viewer under FogOfWar=true: live fogged building is hidden
