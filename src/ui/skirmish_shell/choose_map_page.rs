@@ -10,7 +10,7 @@ use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Value};
 
 use crate::ui::shell::geom::{ShellAlign, ShellScale};
 
-use super::layout::{ChooseMapModalButton, ChooseMapModalLayout, RectPx};
+use super::layout::{COMBO_ARROW_RESERVE_W, ChooseMapModalButton, ChooseMapModalLayout, RectPx};
 use super::map_browser::{CAPACITIES, SIZES};
 use super::page::Pointer;
 use super::state::{
@@ -38,14 +38,23 @@ const HEADINGS: [(u16, &str, &str); 3] = [
     (0x7131, "GUI:GameType", "Game Type"),
     (0x7132, "GUI:GameMap", "Game Map"),
 ];
-/// VERA: the search line over the map list, an edit that keeps the focus.
+/// VERA: the search line below the lists, an edit that keeps the focus.
 /// Typing anywhere on the chooser fills it and no press reaches it: it
 /// shows on its rect but hits nothing (an empty `HitRect`), and holds
 /// [`ChooseMapModalState::search`].
 pub const MAP_SEARCH: u16 = 0x7121;
-/// The search line's text inset, in 800x600 pixels: its text starts 2 px
-/// in, and its tail keeps 2 px clear at the end.
-pub const MAP_SEARCH_INSET: RectPx = RectPx::new(2, 0, 2, 0);
+/// The search line's text inset, in 800x600 pixels: clears the 2 px bevel
+/// with comfortable left/right breathing room.
+pub const MAP_SEARCH_INSET: RectPx = RectPx::new(6, 2, 6, 2);
+/// Horizontal padding inside both list rows so long titles stay clear of the
+/// left frame and the right scrollbar.
+const LIST_TEXT_INSET: RectPx = RectPx::new(5, 0, 5, 0);
+/// Padding inside the size and player filter combos, clear of the 2 px bevel
+/// and the right dropdown arrow.
+const FILTER_TEXT_INSET: RectPx = RectPx::new(5, 0, COMBO_ARROW_RESERVE_W, 0);
+/// Maximum visible rows in an open filter dropdown before its native scrollbar
+/// activates, keeping the upward-flipped list comfortably inside the dialog.
+const FILTER_VISIBLE_ROWS: i32 = 8;
 /// VERA: the selected map's author under the preview.
 const AUTHOR: u16 = super::CHOOSE_MAP_AUTHOR;
 const BUTTONS: [(u16, ChooseMapModalButton); 4] = [
@@ -70,13 +79,15 @@ fn surface(window: RectPx) -> RectPx {
 }
 
 fn spec() -> NodeSpec {
-    // The owner-draw list (`0x00618D40`) draws a row's text with
-    // `Shell__DrawTextAligned` (`0x006211D0`) and flags 0: top-left, so a
-    // name too wide for the row keeps its first line in the row.
+    // Centre each row vertically in its 19-px band and keep long titles on one
+    // line with clean left/right padding so they never collide with the
+    // scrollbar or lose trailing words to an invisible second line.
+    let list_align = (ShellAlign::V_CENTER | ShellAlign::SINGLE_LINE).0.into();
     let list = |id: u16| {
         NodeSpec::new(NodeKind::List)
             .id(id.into())
-            .with(Prop::Align, Value::Int(0))
+            .with(Prop::Align, Value::Int(list_align))
+            .with(Prop::TextInset, Value::Rect(LIST_TEXT_INSET))
     };
     let help = |target| status_help_key_for_choose_map_hover(target).unwrap_or_default();
     let align = |align: ShellAlign| Value::Int(align.0.into());
@@ -86,7 +97,6 @@ fn spec() -> NodeSpec {
             .id(id.into())
             .with(Prop::Align, align)
     };
-    // The search line paints before the map list, whose frame it sits on.
     let search = NodeSpec::new(NodeKind::Edit)
         .id(MAP_SEARCH.into())
         .with(Prop::HitRect, Value::Rect(RectPx::default()))
@@ -99,6 +109,8 @@ fn spec() -> NodeSpec {
             NodeSpec::new(NodeKind::Combo)
                 .id(id.into())
                 .with(Prop::OpenAnywhere, Value::Bool(true))
+                .with(Prop::VisibleRows, Value::Int(FILTER_VISIBLE_ROWS))
+                .with(Prop::TextInset, Value::Rect(FILTER_TEXT_INSET))
         }))
         // The column's captions sit centred in the buttons.
         .children(BUTTONS.map(|(id, _)| {
@@ -118,9 +130,9 @@ fn spec() -> NodeSpec {
                 .tooltip(""),
         )
         .children(HEADINGS.map(|(id, ..)| text(id, centred.clone())))
-        // Top-aligned like `0x102`'s game type there, so a long name keeps
-        // its first line.
-        .child(text(AUTHOR, align(ShellAlign::H_CENTER)))
+        // Centred in the two-line credit band beneath the preview bezel so
+        // short credits sit cleanly in the middle and long names wrap evenly.
+        .child(text(AUTHOR, centred))
 }
 
 /// Puts the chooser's dialog on top of the controller (dropping whatever a
@@ -217,6 +229,13 @@ pub fn sync_page(
             Prop::Enabled,
             Value::Bool(modal.row_labels.is_none()),
         );
+        page::set(
+            gui,
+            root,
+            id,
+            Prop::PopupFlipBelow,
+            Value::Int(layout.status_help.y),
+        );
         page::set(gui, root, id, Prop::Text, Value::Text(items[index].clone()));
         page::set(gui, root, id, Prop::Items, Value::Items(items));
         page::set(gui, root, id, Prop::Selected, Value::Int(index as i32));
@@ -279,8 +298,8 @@ pub fn show_texts(
         .and_then(|index| modal.dimensions(records.get(index)?))
         .or_else(|| modal.selected_saved_seed()?.dimensions);
     let credit = match (dimensions, author) {
-        (Some([w, h]), Some(author)) => format!("{w}×{h} · {author}"),
-        (Some([w, h]), None) => format!("{w}×{h}"),
+        (Some([w, h]), Some(author)) => format!("{w}x{h} - {author}"),
+        (Some([w, h]), None) => format!("{w}x{h}"),
         (None, author) => author.unwrap_or_default(),
     };
     let column = [
@@ -314,7 +333,7 @@ pub fn shown_texts<'a>(
     HEADINGS
         .map(|(id, ..)| (id, true))
         .into_iter()
-        .chain([(AUTHOR, false)])
+        .chain([(AUTHOR, true)])
         .filter_map(|(id, centred)| match page::get(gui, root, id, Prop::Text) {
             Some(Value::Text(text)) if !text.is_empty() => {
                 Some((text.as_str(), layout.rect(id), centred))
