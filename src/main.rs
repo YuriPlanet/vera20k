@@ -41,6 +41,16 @@ fn run() -> Result<i32> {
     // anything else runs, so no process this game starts inherits it.
     // SAFETY: nothing has started a thread yet; the worker pool starts below.
     unsafe { vera20k::util::launch_ticket::take_from_env() };
+    // Training starts its own simulation pool. The final installer build
+    // has neither this switch nor the benchmark code.
+    #[cfg(vera20k_pgo_train)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--pgo-train")
+    {
+        vera20k_core::run_pgo_training(std::env::args().skip(2)).map_err(anyhow::Error::msg)?;
+        return Ok(0);
+    }
     let mut args = Vec::new();
     let mut input = std::env::args_os().skip(1);
     while let Some(arg) = input.next() {
