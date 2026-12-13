@@ -1066,6 +1066,19 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a computer house's unit already attacking an object refuses
+    /// to retaliate against an attacker whose threat score equals the
+    /// target's, as Phobos's `TechnoClass_CanRetaliate_CheckThreat` (hook
+    /// `0x708A81`) does: under [`Self::fixes_original_bugs`] alone, as that
+    /// Phobos fix is not ported for Phobos games. Natively
+    /// `0x00708A9F..0x00708AA8` refuses only a lower score, so a unit fired
+    /// on by several equal attackers turns on each one that hits it, while
+    /// the threat scan keeps its pick on a strictly greater score only.
+    #[inline]
+    pub fn retaliation_keeps_equal_threat_target(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a Prism Tower under construction or being sold (body state 0,
     /// `Building+534`) supplies no support beam, as NPatch's fix (issue
     /// #2978): under NPatch's fixes or [`Self::fixes_original_bugs`].
