@@ -385,6 +385,7 @@ impl PureMove {
     }
 }
 
+pub(super) mod queued;
 mod stream;
 pub(crate) use stream::MovementBatch;
 use stream::{Command, Decision, GroundUpdate};
@@ -409,7 +410,37 @@ pub(crate) fn compute_movement_batch(
         {
             return Decision::Ordered(MovePlan::Deferred);
         }
-        compute_one_mover(view, &admission, candidate)
+        let Some(batch) = view.path_batch else {
+            return compute_one_mover(view, &admission, candidate);
+        };
+        if let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id)
+            && let Some(request) = batch.waits.check(view, &admission, slot, entity)
+        {
+            debug_assert!(matches!(
+                compute_one_mover(view, &admission, candidate),
+                Decision::Ordered(MovePlan::Pure {
+                    update: PureMove::BlockedWait { defer_path: Some(actual) }, ..
+                }) if actual == request
+            ));
+            return Decision::Ordered(MovePlan::Pure {
+                slot,
+                update: PureMove::BlockedWait {
+                    defer_path: Some(request),
+                },
+            });
+        }
+        let decision = compute_one_mover(view, &admission, candidate);
+        if let Decision::Ordered(MovePlan::Pure {
+            slot,
+            update: PureMove::BlockedWait {
+                defer_path: Some(request),
+            },
+        }) = decision
+            && let Some(wait) = batch.waits.observe(view, slot)
+        {
+            return Decision::Enroll(slot, wait, request);
+        }
+        decision
     })
 }
 
@@ -442,7 +473,12 @@ pub(crate) fn apply_pure_movement_batch(
     for (idx, command) in plans.commands().enumerate() {
         let candidate = candidates[idx];
         match command {
-            Command::Wait(request) => {
+            Command::Wait(request, record) => {
+                if let Some((slot, wait)) = record
+                    && let Some(paths) = path_batch
+                {
+                    paths.waits.insert(entities, slot, wait);
+                }
                 if let Some(request) = request {
                     register_deferred(
                         path_batch,
@@ -3797,7 +3833,7 @@ mod tests {
                     assert_eq!(slot, candidate.slot);
                     assert_eq!(u64::from(step.moved_steps()), kind - 1);
                 }
-                (3, Command::Wait(None)) => {}
+                (3, Command::Wait(None, None)) => {}
                 _ => panic!("movement plan out of order for {}", candidate.id),
             }
         }

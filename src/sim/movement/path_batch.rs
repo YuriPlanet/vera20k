@@ -509,6 +509,10 @@ pub struct PathBatch {
     /// ([`Simulation::empty_entry_facts`]).
     #[serde(skip)]
     entry_facts: EntryFacts,
+    /// Reconstructible movement decisions. Registrations and their
+    /// urgency live in the regular queue, including after reload.
+    #[serde(skip)]
+    pub(crate) waits: super::parallel_pass::queued::TrafficWaits,
     /// Answers Find_Path used, by [`WaitingRequest`].
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
@@ -1035,6 +1039,14 @@ impl PathBatch {
     /// pass left out keeps the urgency it had, and a no-queue request of a
     /// Foot whose recursion it left out registers as that recursion. Asking
     /// again with the answer gives the same answer.
+    pub(super) fn held_request(&self, id: u64) -> Option<WaitingRequest> {
+        let urgency = self.dispatch.urgency(id)?;
+        if self.ready.get(&id).is_some_and(|answer| !answer.claimed) {
+            return None;
+        }
+        Some(WaitingRequest::Code2Ladder { urgency })
+    }
+
     fn registered_request(&self, id: u64, request: WaitingRequest) -> WaitingRequest {
         match request {
             WaitingRequest::Code2Ladder { .. } => self

@@ -594,7 +594,7 @@ impl SleepCell {
         let owed = self.owed;
         self.written = pass;
         self.owed = 0;
-        self.marks &= !(QUIET | LOCOMOTOR_RESTS);
+        self.marks &= !(QUIET | LOCOMOTOR_RESTS | WAITING_IN_TRAFFIC);
         if self.wake_at != 0 {
             self.wake_at = 0;
             self.note = 0;
@@ -611,6 +611,7 @@ impl SleepCell {
     #[inline]
     fn wake_quiet_only(&mut self, pass: u16) {
         self.written = pass;
+        self.marks &= !WAITING_IN_TRAFFIC;
         self.wake_quiet_keep_written();
     }
 
@@ -648,6 +649,10 @@ const QUIET_IMPOSSIBLE: u8 = 8;
 /// so `mark_resting_after_pass` and Phase 1 `parallel_ai` skip loading its
 /// cold `GameEntity` and re-evaluating `steady_candidate`.
 const STEADY_IMPOSSIBLE: u8 = 16;
+/// The ground movement queue has a record for this unmodified actor.
+/// Visit accounting, estimated health recovery and stage clocks do not
+/// affect traffic. Other mutable handouts revoke the record.
+const WAITING_IN_TRAFFIC: u8 = 32;
 
 /// A product derived from the entities that re-derives from the touch log.
 /// Each reads its own log, so one reader's take leaves the others' intact.
@@ -1068,7 +1073,11 @@ impl EntityStore {
         };
         for slot in 0..self.cols.sleep.len() {
             let sleep = self.cols.sleep[slot];
-            if sleep.marks == 0 && sleep.wake_at == 0 && sleep.fit_until == 0 && sleep.owed == 0 {
+            if sleep.marks & !WAITING_IN_TRAFFIC == 0
+                && sleep.wake_at == 0
+                && sleep.fit_until == 0
+                && sleep.owed == 0
+            {
                 continue;
             }
             let Some(entity) = self.cols.entities[slot].as_ref() else {
@@ -1307,6 +1316,18 @@ impl EntityStore {
     pub(crate) fn is_steady_at(&self, slot: EntitySlot) -> bool {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.sleep[slot.index()].marks & STEADY != 0
+    }
+
+    #[inline]
+    pub(crate) fn traffic_wait_at(&self, slot: EntitySlot) -> bool {
+        debug_assert!(self.slot_matches(slot));
+        self.cols.sleep[slot.index()].marks & WAITING_IN_TRAFFIC != 0
+    }
+
+    #[inline]
+    pub(crate) fn mark_traffic_wait(&mut self, slot: EntitySlot) {
+        debug_assert!(self.slot_matches(slot));
+        self.cols.sleep[slot.index()].marks |= WAITING_IN_TRAFFIC;
     }
 
     /// Direct-slot owner read without hashing `stable_id`.

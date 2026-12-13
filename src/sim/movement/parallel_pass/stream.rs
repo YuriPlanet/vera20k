@@ -8,6 +8,7 @@
 //! details. Each stream has at most WIDTH entries, visited in insertion order.
 //! No operation retains a pointer into a worker's scratch space.
 
+use super::queued::Wait;
 use super::{
     EntitySlot, FacingClass, GroundPoseMut, MovePlan, NativeF64Bits, Position, PureMove, SIM_ONE,
     SharedCellDummy, TrackActiveSameCellPlan, TrackFamily, TrackProgress, WaitingRequest,
@@ -22,10 +23,11 @@ struct Page {
     order: Vec<Entry>,
     local: Vec<GroundUpdate>,
     ordered: Vec<MovePlan>,
+    waits: Vec<(EntitySlot, Wait)>,
 }
 
 enum Entry {
-    Wait(Option<WaitingRequest>),
+    Wait(Option<WaitingRequest>, Option<u8>),
     Local(EntitySlot, u8),
     Ordered(u8),
 }
@@ -35,6 +37,7 @@ enum Entry {
 /// for one actor. The retained order column carries only a slot and index.
 pub(super) enum Decision {
     Local(EntitySlot, GroundUpdate),
+    Enroll(EntitySlot, Wait, WaitingRequest),
     Ordered(MovePlan),
 }
 
@@ -56,7 +59,7 @@ impl Decision {
 }
 
 pub(super) enum Command<'a> {
-    Wait(Option<WaitingRequest>),
+    Wait(Option<WaitingRequest>, Option<(EntitySlot, Wait)>),
     Local(EntitySlot, &'a GroundUpdate),
     Ordered(&'a MovePlan, Option<EntitySlot>),
 }
@@ -125,6 +128,7 @@ impl Page {
             order: Vec::with_capacity(count),
             local: Vec::with_capacity(count / 2),
             ordered: Vec::with_capacity(count / 2),
+            waits: Vec::new(),
         }
     }
 
@@ -136,13 +140,19 @@ impl Page {
                 self.order.push(entry);
                 return;
             }
+            Decision::Enroll(slot, wait, request) => {
+                let index = self.waits.len() as u8;
+                self.waits.push((slot, wait));
+                self.order.push(Entry::Wait(Some(request), Some(index)));
+                return;
+            }
             Decision::Ordered(plan) => plan,
         };
         let entry = match &plan {
             MovePlan::Pure {
                 update: PureMove::BlockedWait { defer_path },
                 ..
-            } => Entry::Wait(*defer_path),
+            } => Entry::Wait(*defer_path, None),
             MovePlan::Pure {
                 slot,
                 update:
@@ -175,7 +185,9 @@ impl Page {
 
     fn command(&self, entry: &Entry) -> Command<'_> {
         match *entry {
-            Entry::Wait(request) => Command::Wait(request),
+            Entry::Wait(request, index) => {
+                Command::Wait(request, index.map(|i| self.waits[usize::from(i)]))
+            }
             Entry::Local(slot, i) => Command::Local(slot, &self.local[usize::from(i)]),
             Entry::Ordered(i) => {
                 let index = usize::from(i);

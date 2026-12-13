@@ -1661,6 +1661,25 @@ fn eight_ladders(rules: &RuleSet) -> (Simulation, Vec<u64>) {
     (sim, ladders)
 }
 
+#[test]
+fn traffic_wait_rechecks_the_current_path_offer_and_keeps_its_urgency() {
+    let rules = rules();
+    let (mut sim, ids) = eight_ladders(&rules);
+    register_as(&mut sim, &ids, CODE2);
+    let work = sim.prepare_path_turn(&rules).unwrap();
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert_eq!(batch.held_request(ids[0]), Some(CODE2));
+    assert_eq!(batch.held_request(u64::MAX), None);
+    let (answers, _) = sim.run_path_turn(&work, &rules, within(1), (0, |_| None::<()>));
+    sim.commit_path_turn(&rules, work, answers);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert_eq!(batch.held_request(ids[0]), None);
+    assert_eq!(batch.held_request(ids[7]), Some(CODE2));
+    let after_reload: PathBatch =
+        serde_json::from_slice(&serde_json::to_vec(batch).unwrap()).unwrap();
+    assert_eq!(after_reload.held_request(ids[7]), Some(CODE2));
+}
+
 /// Registers `request` for each of `ids`.
 fn register_as(sim: &mut Simulation, ids: &[u64], request: WaitingRequest) {
     for &id in ids {
