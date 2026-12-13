@@ -1242,6 +1242,24 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a shot-down Fly wreck whose cell lies outside the map's
+    /// `Size=` diamond (`MapClass::In_Bounds @ 0x00568300`) meets its impact
+    /// at once: under [`Self::fixes_original_bugs`] alone, as neither Ares
+    /// nor NPatch fixes it (Phobos does, hook `0x4CD797`). Natively the fall
+    /// block of `0x004CD600` drops the wreck only over a cell `In_Bounds`
+    /// admits (`0x004CD748`), so a wreck that stays past the map's edge
+    /// never reaches the ground; `AircraftClass::AI`'s map-leave removal
+    /// spares a shot-down combat aircraft, and the wreck stays for good,
+    /// counted toward its house's aircraft (`CheckBuildLimit`). As Phobos's
+    /// fix, a wreck outside meets its impact at once, also one that would
+    /// have drifted back over the map or that the map-leave removal would
+    /// have taken quietly. A map with no `Size=` (a headless fixture) is left
+    /// alone, as that removal leaves it.
+    #[inline]
+    pub fn lands_off_map_fly_wreck(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a naval factory's rally point accepts only a water cell, as
     /// NPatch's fix (issue #2953): under NPatch's fixes or
     /// [`Self::fixes_original_bugs`]. Natively `SetRallyPoint @
