@@ -1692,7 +1692,7 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
          [HIT]\nAttachEffect.AttachTypes=STICKY\n\
          [AttachEffectTypes]\n0=STICKY\n\
          [STICKY]\nDuration=100\nDiscardOn=ownerchange\n\
-         DiscardOn.OwnerChange.HumanToComputer=yes\n\
+         DiscardOn.OwnerChange.HumanToComputer=yes\nDiscardOn.OwnerChange.ComputerToHuman=no\n\
          DiscardOn.OwnerChange.IgnoreRevertOnExit=yes\n",
         48,
     );
@@ -1728,7 +1728,7 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
             .instances()[0]
             .should_be_discarded
     };
-    let change = |sim: &mut Simulation| {
+    let change = |sim: &mut Simulation, old_owner, new_owner| {
         phobos_attach_effects_on_owner_change(
             &mut sim.substrate.entities,
             &sim.session,
@@ -1740,8 +1740,15 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
             &rules,
         );
     };
-    change(&mut sim);
+    change(&mut sim, new_owner, old_owner);
+    assert!(!discarded(&sim), "the reverse direction is disabled");
+    change(&mut sim, old_owner, new_owner);
     assert!(discarded(&sim), "ordinary cargo cannot block a discard");
+    change(&mut sim, new_owner, old_owner);
+    assert!(
+        discarded(&sim),
+        "an unrelated transfer preserves a pending discard"
+    );
 
     let set_role = |sim: &mut Simulation, role| {
         sim.substrate
@@ -1752,10 +1759,10 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
     };
     use crate::sim::passenger::PassengerRole;
     set_role(&mut sim, PassengerRole::boarded_for_test(other, false));
-    change(&mut sim);
+    change(&mut sim, old_owner, new_owner);
     assert!(!discarded(&sim), "boarding cancels a pending discard");
     set_role(&mut sim, PassengerRole::default());
-    change(&mut sim);
+    change(&mut sim, old_owner, new_owner);
     assert!(discarded(&sim), "unboarded human to computer discards");
     sim.substrate
         .entities
@@ -1763,7 +1770,7 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
         .unwrap()
         .seldom
         .phobos_revert_on_exit_latch = crate::sim::auto_death::RevertOnExitLatch::held_for_test();
-    change(&mut sim);
+    change(&mut sim, old_owner, new_owner);
     assert!(!discarded(&sim), "the exit exemption also clears the flag");
 }
 

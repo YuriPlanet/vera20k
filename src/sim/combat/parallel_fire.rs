@@ -801,7 +801,9 @@ impl PairReads<'_> {
         target: TargetKind,
         weapon_index: i32,
     ) -> bool {
-        if shooter.spawn_manager().is_some() {
+        // A transport is a third actor. Its effects can change range
+        // after planning, even when aircraft unload left only the link.
+        if shooter.spawn_manager().is_some() || shooter.passenger_role().transporter().is_some() {
             return false;
         }
         if self.rules.ares()
@@ -2514,6 +2516,49 @@ mod tests {
             .expect("victim")
             .set_on_bridge_for_test(true);
         assert!(!offered(&sim, victim), "a tank on a bridge deck");
+    }
+
+    #[test]
+    fn a_link_after_aircraft_unload_requires_a_fresh_fire_decision() {
+        use crate::sim::passenger::PassengerRole;
+        let mut rules = combat_rules_with(
+            "[FAST_HULL]\nOpenTopped=yes\nOpenTopped.UseTransportRangeModifiers=yes\n",
+        );
+        let mut sim = rival_arena(&rules, 0x47);
+        let shooter = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .unwrap();
+        let carrier = sim
+            .spawn_object("FAST_HULL", "Americans", 8, 10, 0, &rules)
+            .unwrap();
+        let mut unloaded = PassengerRole::boarded_for_test(carrier, true);
+        unloaded.clear_carrier_relation();
+        for phobos in [true, false] {
+            rules.set_phobos_for_test(phobos);
+            rules.set_ares_for_test(!phobos);
+            for (role, reusable) in [(PassengerRole::default(), true), (unloaded.clone(), false)] {
+                sim.substrate
+                    .entities
+                    .get_mut(shooter)
+                    .unwrap()
+                    .set_passenger_role_for_test(role);
+                let reads = PairReads {
+                    entities: &sim.substrate.entities,
+                    interner: &sim.interner,
+                    session: &sim.session,
+                    rules: &rules,
+                };
+                let rider = sim.substrate.entities.get(shooter).unwrap();
+                assert_eq!(
+                    reads.covers(rider, false, TargetKind::Entity(victim), 0),
+                    reusable,
+                    "Phobos={phobos}",
+                );
+            }
+        }
     }
 
     /// A turning turret must reach the same facing and latch through the pure
