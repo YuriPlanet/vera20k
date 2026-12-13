@@ -399,7 +399,7 @@ impl RuleSet {
             Some(name) => self.country_index_of_name(name)?,
             None => CountryIdx(0),
         };
-        self.country_name(index)
+        self.country_key(index)
     }
 
     /// `HouseTypeClass__FindIndexOfName @ 0x005117D0` as a registered Country.
@@ -473,6 +473,13 @@ impl RuleSet {
 
     /// Resolve a country index back to its source spelling.
     pub fn country_name(&self, index: CountryIdx) -> Option<&str> {
+        let key = self.country_key(index)?;
+        Some(key.split_once('\0').map_or(key, |(name, _)| name))
+    }
+
+    /// The country identity a house retains, including the slot when two
+    /// countries have the same stored name. Map names cannot contain NUL.
+    pub fn country_key(&self, index: CountryIdx) -> Option<&str> {
         self.country_ids.get(index.0 as usize).map(String::as_str)
     }
 
@@ -1200,7 +1207,7 @@ impl RuleSet {
     /// Case-insensitive country lookup (gamemd parity), exact key first.
     pub(super) fn country_rules(&self, id: &str) -> Option<&CountryRules> {
         let index = self.country_index(id)?;
-        self.countries.get(self.country_name(index)?)
+        self.countries.get(self.country_key(index)?)
     }
 }
 

@@ -608,10 +608,7 @@ fn construct_roster_houses(
     house_roster: &HouseRoster,
     rules: &RuleSet,
     map_ini: Option<&crate::rules::ini_parser::IniFile>,
-    campaign_countries: &std::collections::BTreeMap<
-        String,
-        crate::rules::native_processing::NativeTypeConstructionEvent,
-    >,
+    campaign_countries: &std::collections::BTreeMap<String, crate::rules::ruleset::CountryIdx>,
 ) {
     assert!(
         sim.houses.is_empty()
@@ -647,7 +644,7 @@ fn construct_roster_houses(
             // previously constructed houses and their superweapons.
             next_native_load_id(&mut sim.native_unique_ids)
                 .expect("campaign country needs the admitted campaign ID cursor");
-            Some(country.native_stored_id())
+            rules.country_key(*country)
         } else {
             rules
                 .scenario_country_name(house.country.as_deref())

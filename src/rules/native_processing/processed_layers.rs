@@ -332,7 +332,7 @@ impl ProcessedRulesLayers {
     pub(crate) fn register_campaign_countries(
         &mut self,
         map: &IniFile,
-    ) -> std::collections::BTreeMap<String, NativeTypeConstructionEvent> {
+    ) -> std::collections::BTreeMap<String, crate::rules::ruleset::CountryIdx> {
         let state = &mut self.native_type_construction_trace.registry_state;
         let _ares = crate::rules::ares_switch::read_ares_way(state.reads_ares_way());
         let mut constructors = std::collections::BTreeMap::new();
@@ -341,7 +341,15 @@ impl ProcessedRulesLayers {
             if !seen.insert(house.to_ascii_uppercase()) {
                 continue;
             }
-            let Some(name) = country else { continue };
+            let family = RulesTypeFamily::Country;
+            let Some(name) = country else {
+                // A missing key requires a first country at this point in
+                // the roster. A later row cannot supply it retroactively.
+                if state.families.get(&family).is_none_or(Vec::is_empty) {
+                    break;
+                }
+                continue;
+            };
             let members = state
                 .country_projection()
                 .map(|(id, body, ..)| (id, body.read_name("Name", 49)));
@@ -350,22 +358,22 @@ impl ProcessedRulesLayers {
             {
                 continue;
             }
-            let family = RulesTypeFamily::Country;
             if state.families.get(&family).map_or(0, Vec::len)
                 >= super::pass_processor::COUNTRY_LIMIT
             {
                 break;
             }
             let mut events = Vec::new();
-            find_or_construct_type(
+            let index = find_or_construct_type(
                 &mut state.families,
                 &mut state.techno_type_order,
                 &mut events,
                 family,
                 name,
             );
-            if let Some(event) = events.pop() {
-                constructors.insert(house.to_owned(), event);
+            if !events.is_empty() {
+                let slot = u16::try_from(index).expect("country limit fits in u16");
+                constructors.insert(house.to_owned(), crate::rules::ruleset::CountryIdx(slot));
             }
         }
         constructors

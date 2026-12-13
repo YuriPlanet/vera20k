@@ -531,6 +531,21 @@ fn fresh_campaign_constructs_registered_supers_without_supported_dispatch_bodies
 
 #[test]
 fn fresh_campaign_rejects_an_absent_stock_roster_instead_of_fabricating_offline_houses() {
+    assert!(matches!(
+        campaign_roster_error(""),
+        FreshScenarioPrefixError::MissingCampaignHouseRoster
+    ));
+}
+
+#[test]
+fn fresh_campaign_cannot_borrow_a_country_from_a_later_house() {
+    assert!(matches!(
+        campaign_roster_error("[Houses]\n0=First\n1=Later\n[Later]\nCountry=New\n"),
+        FreshScenarioPrefixError::MissingCampaignCountryRegistry
+    ));
+}
+
+fn campaign_roster_error(rows: &str) -> FreshScenarioPrefixError {
     let ini =
         IniFile::from_str("[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n");
     let mut process = NativeRulesProcessOwner::from_cold_start_sources(
@@ -541,13 +556,13 @@ fn fresh_campaign_rejects_an_absent_stock_roster_instead_of_fabricating_offline_
         Default::default(),
     )
     .unwrap();
-    let map =
-        MapFile::from_bytes(b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n").unwrap();
+    let source = format!("[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n{rows}");
+    let map = MapFile::from_bytes(source.as_bytes()).unwrap();
     let (rules, _, _, receipt) = process
         .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
         .unwrap()
         .into_parts();
-    let roster = HouseRoster::default();
+    let roster = parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let result = ScenarioBootstrapRng::new(31).into_fresh_staged_simulation(
         &ScenarioDescriptor::default(),
         FreshScenarioPrefix::Campaign {
@@ -563,10 +578,7 @@ fn fresh_campaign_rejects_an_absent_stock_roster_instead_of_fabricating_offline_
             restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
         },
     );
-    assert!(matches!(
-        result,
-        Err(FreshScenarioPrefixError::MissingCampaignHouseRoster)
-    ));
+    result.err().expect("invalid campaign roster was accepted")
 }
 
 #[test]
@@ -579,7 +591,9 @@ fn fresh_campaign_constructs_missing_countries_before_their_first_house() {
 fn assert_campaign_country_registration(retail: bool) {
     let root = IniFile::from_str(
         "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
-         [Countries]\n0=Americans\n[Americans]\nName=America\nColor=Gold\n\
+         [Countries]\n0=Americans\n1=ABCDEFGHIJKLMNOPQRSTUVWX\n\
+         [Americans]\nName=America\nColor=Gold\n\
+         [ABCDEFGHIJKLMNOPQRSTUVWX]\nMultiplayPassive=yes\nWallOwner=no\n\
          [SuperWeaponTypes]\n0=KnownDispatch\n[KnownDispatch]\nType=PsychicReveal\n\
          [General]\nTeamDelays=1,1,1\n",
     );
@@ -595,12 +609,14 @@ fn assert_campaign_country_registration(retail: bool) {
     let map = MapFile::from_bytes(
         b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
           [Basic]\nPlayer=KnownHouse\n\
-          [Houses]\n0=KnownHouse\n1=Americans2 House\n2=Repeat\n3=Absent\n4=Long\n\
+          [Houses]\n0=KnownHouse\n1=Americans2 House\n2=Repeat\n3=Absent\n4=Long\n5=Twin\n6=Original\n\
           [KnownHouse]\nCountry=America\n\
           [Americans2 House]\nCountry=Americans2\n\
           [Americans2]\nColor=Gold\nMultiplayPassive=yes\nWallOwner=no\n\
           [Repeat]\nCountry=AMERICANS2\n\
-          [Long]\nCountry=AnUnregisteredCountryLongerThanTheStoredName\n",
+          [Long]\nCountry=AnUnregisteredCountryLongerThanTheStoredName\n\
+          [Twin]\nCountry=ABCDEFGHIJKLMNOPQRSTUVWX2\n\
+          [Original]\nCountry=ABCDEFGHIJKLMNOPQRSTUVWX\n",
     )
     .unwrap();
     let (rules, _, _, receipt) = process
@@ -612,7 +628,7 @@ fn assert_campaign_country_registration(retail: bool) {
         .unwrap();
     for projection in [&rules, &restored] {
         assert_eq!(projection.general.astar_corridor, !retail);
-        assert_eq!(projection.country_index("Americans2").unwrap().0, 1);
+        assert_eq!(projection.country_index("Americans2").unwrap().0, 2);
         assert_eq!(projection.country_color_scheme("Americans2"), 0);
         assert!(!projection.country_multiplay_passive("Americans2"));
         assert!(projection.country_wall_owner("Americans2"));
@@ -621,7 +637,7 @@ fn assert_campaign_country_registration(retail: bool) {
                 .country_index("AnUnregisteredCountryLon")
                 .unwrap()
                 .0,
-            2
+            3
         );
     }
     let roster = parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
@@ -656,7 +672,7 @@ fn assert_campaign_country_registration(retail: bool) {
         .map(|house| sim.interner.resolve(house.country().unwrap()))
         .collect();
     assert_eq!(
-        countries,
+        &countries[..5],
         [
             "Americans",
             "Americans2",
@@ -665,13 +681,30 @@ fn assert_campaign_country_registration(retail: bool) {
             "AnUnregisteredCountryLon"
         ]
     );
-    // One house and one super per row, plus a country only on rows 1 and 4.
+    let twin = countries[5];
+    let original = countries[6];
+    assert_eq!(original, "ABCDEFGHIJKLMNOPQRSTUVWX");
+    assert!(!houses[5].multiplay_passive());
+    assert!(houses[6].multiplay_passive());
+    for projection in [&rules, &restored] {
+        let slot = projection.country_index(twin).unwrap();
+        assert_eq!(slot.0, 4);
+        assert_eq!(
+            crate::sim::world::house_by_country_index(&sim.interner, &sim.houses, slot, projection),
+            Some(sim.houses.order()[5])
+        );
+        assert_eq!(projection.country_name(slot), Some(original));
+        assert_eq!(projection.country_index(original).unwrap().0, 1);
+        assert!(projection.country_wall_owner(twin));
+        assert!(!projection.country_wall_owner(original));
+    }
+    // One house and one super per row, plus a country on rows 1, 4 and 5.
     let first = houses[0].native_unique_id().unwrap();
     let offsets: Vec<_> = houses
         .iter()
         .map(|house| house.native_unique_id().unwrap() - first)
         .collect();
-    assert_eq!(offsets, [0, 3, 5, 7, 10]);
+    assert_eq!(offsets, [0, 3, 5, 7, 10, 13, 15]);
 }
 
 fn authored_start(difficulty: i32) -> AuthoredCampaignStart {
