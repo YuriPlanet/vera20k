@@ -94,7 +94,8 @@ el("time").max=N;
 keys.forEach(k=>el("unit").add(new Option(D.runs[0].units[k].stats.unit+"  #"+k,k)));
 let t=Math.min(N,Math.floor((D.runs[0].summary.last||N)*.72)),running=false,prior=0,carry=0;
 let follow=false;
-const original=keys.find(k=>D.runs[0].units[k].events.length)||keys[0];
+const crossingTick=k=>D.runs[0].units[k].stats.cleared??Infinity;
+const original=keys.reduce((first,k)=>crossingTick(k)<crossingTick(first)?k:first,keys[0]);
 el("unit").value=original;
 function choices(u){
   const events=[];
@@ -159,11 +160,7 @@ const panels=D.runs.map((r,j)=>{
     const [X,Y]=coord(x/F,y/F);
     g.strokeStyle="#a7c7ee";g.lineWidth=1.6;g.beginPath();g.moveTo(X,Y);
     for(let i=t-2;i>=0;i-=2){const p=sample(u.p,i);g.lineTo(...coord(p[1]/F,p[2]/F))}
-    g.stroke();g.setLineDash([4,3]);g.strokeStyle="#76d6bc";g.beginPath();g.moveTo(X,Y);
-    let [rx,ry]=(head||[x,y]).map(k=>Math.floor(k/F)+.5);
-    if(head)g.lineTo(...coord(head[0]/F,head[1]/F));
-    for(const dir of steps){if(dir>=8)break;rx+=directions[dir][0];ry+=directions[dir][1];g.lineTo(...coord(rx,ry))}
-    g.stroke();g.setLineDash([]);
+    g.stroke();
     dots=[];let passed=0;
     for(const k of [...keys.filter(k=>k!==id),id]){
       const v=r.units[k],p=sample(v.p,t),[x,y]=coord(p[1]/F,p[2]/F),focus=k===id;
@@ -180,6 +177,15 @@ const panels=D.runs.map((r,j)=>{
       if(focus){g.strokeStyle="#ffce80";g.beginPath();g.arc(0,0,radius+4,0,Math.PI*2);g.stroke()}
       g.restore();
     }
+    g.setLineDash([4,3]);g.strokeStyle="#78f8cc";g.beginPath();g.moveTo(X,Y);
+    let [rx,ry]=(head||[x,y]).map(k=>Math.floor(k/F)+.5);
+    if(head)g.lineTo(...coord(head[0]/F,head[1]/F));
+    for(const dir of steps){if(dir>=8)break;rx+=directions[dir][0];ry+=directions[dir][1];g.lineTo(...coord(rx,ry))}
+    g.stroke();g.setLineDash([]);
+    if(steps.length||head){
+      const [ix,iy]=coord(rx,ry);
+      g.fillStyle="#78f8cc";g.beginPath();g.arc(ix,iy,2.7,0,Math.PI*2);g.fill();
+    }
     const [gx,gy]=coord(stats.slot_x+.5,stats.slot_y+.5);
     g.save();g.translate(gx,gy);g.rotate(Math.PI/4);g.strokeStyle="#f3edde";g.lineWidth=1.8;g.strokeRect(-5,-5,10,10);g.restore();
     get(".title small").textContent=passed+" / "+keys.length+" clear";
@@ -189,7 +195,8 @@ const panels=D.runs.map((r,j)=>{
       sample(u.p,Math.max(0,t-1))[3]!==heading?"Turning in place (inferred)":blocked?"Waiting behind a blockage (inferred)":timer?"Movement timer active":"Stationary · reason unobserved");
     get(".facts").textContent="#"+id+"   ·   "+velocity.toFixed(1)+" leptons/tick   ·   Slot "+stats.slot_x+", "+stats.slot_y;
     get(".readout p").textContent=detail;
-    get(".readout small").textContent=stats.first_wait+" ticks to start · "+stats.stops+" stops · "+stats.stopped_ticks+" stationary ticks · "+Math.round(stats.heading_degrees)+"° of turning";
+    const count=(n,label)=>n+" "+label+(n===1?"":"s");
+    get(".readout small").textContent=count(stats.first_wait,"tick")+" to start · "+count(stats.stops,"stop")+" · "+count(stats.stopped_ticks,"stationary tick")+" · "+Math.round(stats.heading_degrees)+"° of turning";
     const last=u.decisions.findLast(x=>x[0]<=t);
     get(".last").textContent=last?"Last recorded decision at tick "+last[0]+" · "+label[last[1]]:"No search request or merge hold recorded yet";
     const [b,bw,bh]=canvas(graph);

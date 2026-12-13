@@ -15,7 +15,7 @@ type Point = (u16, u16);
 
 #[derive(Clone, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub(super) struct Entry {
-    files: FileApproach,
+    pub(super) files: FileApproach,
     owner: InternedId,
     goal: Point,
     start: u32,
@@ -69,10 +69,6 @@ impl Entry {
         )
     }
 
-    fn full_deck(&self) -> bool {
-        self.files.approach == FileApproachKind::Offset && self.files.deck_length().is_some()
-    }
-
     fn group(&self) -> Group {
         Group(
             self.owner,
@@ -88,7 +84,7 @@ impl Entry {
             self.files.wave,
             // The first rows across a deck may now be headed for different
             // columns. Keep servicing the front of each incoming file first.
-            Reverse(if self.full_deck() {
+            Reverse(if self.files.full_deck() {
                 -i32::from(self.files.behind)
             } else {
                 self.files.forward
@@ -156,7 +152,7 @@ impl Entry {
             && actor.navigation.nav_com() == Some(NavTargetRef::cell(self.goal.0, self.goal.1))
             && super::corridor_move(actor)
             && actor.unit_follower().is_none()
-            && (!actor.on_bridge() || self.full_deck())
+            && (!actor.on_bridge() || self.files.full_deck())
             && actor
                 .locomotor
                 .as_ref()
@@ -203,8 +199,8 @@ impl Entry {
         self.matches(actor)
             && self.files.crossing_open(grid)
             // Keep the front-to-back order while moving onto the landing.
-            && (!self.full_deck()
-                || self.files.deck_length().is_some_and(|last| self.distance_past(actor) <= last + 3))
+            && (!self.files.full_deck()
+                || self.files.on_landing(grid, self.goal, self.distance_past(actor)))
             // The rest of a broad front can keep its service order
             // when a different lane closes. The two sides of a paired
             // merge depend on each other and must be released together.

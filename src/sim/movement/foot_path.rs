@@ -137,7 +137,7 @@ struct FootSearchEntry<'a> {
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
-    coordinated_departure: bool,
+    group: super::path_batch::GroupRoute,
     approach_zones: Option<&'a ZoneMap>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
@@ -199,7 +199,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     }
 
     fn coordinated_departure(&self) -> bool {
-        self.coordinated_departure
+        self.group.departing
     }
 
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -248,6 +248,14 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                 ..seen
             });
             return Some(passage);
+        }
+        // A route window may end on the deck or just past a bottleneck.
+        // Keep the original file's exit line for the next window, without
+        // registering a second merge or restarting its departure timer.
+        if let Some(file) = self.group.file
+            && let Some(exit) = crate::sim::pathfinding::Passage::leaving(grid, start, goal, file)
+        {
+            return Some(exit);
         }
         let passage = crate::sim::pathfinding::Passage::for_group(
             grid,
@@ -1247,7 +1255,7 @@ impl Simulation {
                         grid,
                         counts,
                         MoverLift::Marked,
-                        super::path_batch::group_pace::departing(self.path_batch.as_ref(), id),
+                        super::path_batch::GroupRoute::for_unit(self.path_batch.as_ref(), id),
                         entry_facts(&self.path_batch),
                         threat_memo,
                         None,
@@ -1566,7 +1574,7 @@ pub(super) fn foot_core_search(
     grid: &crate::sim::pathfinding::PathGrid,
     counts: &crate::sim::pathfinding::BlockerNeighborCounts,
     lift: MoverLift,
-    coordinated_departure: bool,
+    group: super::path_batch::GroupRoute,
     facts: Option<&crate::sim::world::EntryFacts>,
     threat_memo: Option<&ThreatPrecheckMemo>,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
@@ -1651,7 +1659,7 @@ pub(super) fn foot_core_search(
                 threat_coefficient,
             ))
         .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
-        coordinated_departure,
+        group,
         approach_zones: if rules.general.astar_corridor && grid.has_structural_bridges() {
             zone_grid.and_then(|zones| zones.map_for(request.snapshot().movement_zone))
         } else {

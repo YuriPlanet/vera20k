@@ -463,6 +463,25 @@ impl PassWindow {
 
 #[path = "formation_arrival.rs"]
 pub(super) mod formation_arrival;
+/// Order-local hints for one path search. Read them at the same time for a
+/// batched search and its serial fallback. Neither hint creates a reservation.
+#[derive(Default)]
+pub(super) struct GroupRoute {
+    pub(super) departing: bool,
+    pub(super) file: Option<crate::sim::pathfinding::FileApproach>,
+}
+
+impl GroupRoute {
+    pub(super) fn for_unit(batch: Option<&PathBatch>, id: u64) -> Self {
+        Self {
+            departing: group_pace::departing(batch, id),
+            file: batch
+                .and_then(|batch| batch.files.get(&id))
+                .map(|entry| entry.files),
+        }
+    }
+}
+
 #[path = "group_pace.rs"]
 pub(crate) mod group_pace;
 #[path = "vehicle_files.rs"]
@@ -1720,7 +1739,7 @@ impl Simulation {
                         grid,
                         counts,
                         Some(facts),
-                        group_pace::departing(sim.path_batch.as_ref(), id),
+                        GroupRoute::for_unit(sim.path_batch.as_ref(), id),
                         threat_memos,
                         keep_searching,
                         &mut redirected_at,
@@ -1854,7 +1873,7 @@ fn batched_search(
     grid: &PathGrid,
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
-    coordinated_departure: bool,
+    group: GroupRoute,
     threat_memos: &super::ApproachThreatMemoCache,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
     redirected_at: &mut Option<u64>,
@@ -1963,7 +1982,7 @@ fn batched_search(
         grid,
         counts,
         MoverLift::Emulated,
-        coordinated_departure,
+        group,
         facts,
         threat_memo,
         keep_searching,
