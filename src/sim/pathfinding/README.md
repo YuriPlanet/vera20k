@@ -1,8 +1,7 @@
 # Pathfinding at scale
 
-Stock play uses cell-level `AStar_main_loop` (`0x00429A90`) with the three-level zone
-ladder of `AStar_pathfind_search` (`0x0042C900`), already implemented in
-[`zone_search`](zone_search.rs). Cell admission and cost depend
+VERA20K uses [Corridor A*](#corridor-a) by default. The original pathfinder
+uses cell-level A* with the three-level [zone search](zone_search.rs). Cell admission and cost depend
 on direction, layer, the mover, occupancy, bridges and re-path urgency. The first
 node generated for a cell and layer owns it, even if a cheaper route appears later.
 The [path batch](../movement/path_batch.rs) also uses expansion counts to
@@ -129,23 +128,23 @@ bound by the entry asks and by the memory they touch, so the next lever is the
 number of asks a search makes, not the price of an ask. The one place where VERA
 pays for something no native instruction asks of it, the per-search workspace,
 has now been measured and comes to nothing: clearing it per search is free. The
-remaining lever is the shape of the search itself, and every algorithm that
-changes the shape changes the route with it, so it belongs behind an opt-in of
-its own rather than in the stock path.
+remaining lever is the shape of the search itself. Changing the search
+changes routes, so the two planners have separate compatibility identities.
 
 ## Corridor A*
 
-To try the experimental route planner, add this to the map or rules INI.
+New games use Corridor A* when the key is absent or set to `yes`. To use
+the original pathfinder, add this to the map or rules INI.
 
 ```ini
 [General]
-AStarCorridor=yes
+AStarCorridor=no
 ```
 
-Omit the key or set it to `no` for stock routing. The setting affects all
-players. It changes routes and how many re-paths fit in a frame, so enabling
-it changes the simulation configuration hash. Use the same build and rules
-for every participant and for replay playback.
+The setting applies to every player and changes the simulation configuration
+hash. Use the same build and rules across peers and for replay playback.
+Player saves with the previous rules digest can resume under the new default.
+An explicit `no` in the saved rules keeps the original routing.
 
 For a direct move, a stationary driver can submit its destination to
 the [search batch](../movement/path_batch.rs) when the order is accepted.
@@ -402,7 +401,6 @@ Run the two builds in alternating pairs, not one after the other, and compare th
 fastest run of each: on a loaded machine the second build of a pair otherwise carries
 the machine's drift, and the load moves the frame time by up to 20%.
 
-For an opt-in algorithm, also measure same-goal and formation-offset loads separately,
-exercise bridge layers and topology changes, and measure arrival and queue delays.
-Changes to route selection need explicit opt-in and replay/online compatibility
-validation; a single flat-map throughput result is not enough.
+For both planners, measure shared destinations and formation offsets separately.
+Exercise bridge layers and topology changes and measure arrival and queue delays.
+Changes to route selection also need replay and multiplayer compatibility checks.

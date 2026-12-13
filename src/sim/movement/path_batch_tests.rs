@@ -448,8 +448,8 @@ fn whole_frames_do_not_depend_on_the_thread_count() {
 }
 
 #[test]
-fn corridor_crossing_frames_do_not_depend_on_the_thread_count() {
-    check_crossing_frames(rules_with_general("[General]\nAStarCorridor=yes\n"));
+fn original_crossing_frames_do_not_depend_on_the_thread_count() {
+    check_crossing_frames(rules_with_general("[General]\nAStarCorridor=no\n"));
 }
 
 fn check_crossing_frames(rules: RuleSet) {
@@ -678,9 +678,9 @@ fn an_idle_vehicle_can_use_the_first_search_pass_after_a_move() {
     use crate::sim::command::Command;
     for corridor in [false, true] {
         let rules = if corridor {
-            rules_with_general("[General]\nAStarCorridor=yes\n")
-        } else {
             rules()
+        } else {
+            rules_with_general("[General]\nAStarCorridor=no\n")
         };
         let (mut sim, _) = arena(&rules);
         let id = spawn(&mut sim, &rules, "TANK", (4, 8));
@@ -1054,14 +1054,15 @@ fn outer_files_do_not_all_start_on_the_same_tick() {
 
 #[test]
 fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
-    let mut enabled = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let mut enabled = rules();
+    assert!(crate::rules::ruleset::GeneralRules::default().astar_corridor);
     assert!(enabled.general.astar_corridor);
-    assert!(!rules().general.astar_corridor);
-    assert!(
-        !rules_with_general("[General]\nAStarCorridor=invalid\n")
-            .general
-            .astar_corridor
-    );
+    for value in ["yes", "invalid", ""] {
+        let ini = format!("[General]\nAStarCorridor={value}\n");
+        assert!(rules_with_general(&ini).general.astar_corridor);
+    }
+    let original = rules_with_general("[General]\nAStarCorridor=no\n");
+    assert!(!original.general.astar_corridor);
     let hash = enabled.simulation_config_hash();
     let answer_length = |rules: &RuleSet, follower: bool| {
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 77, 80);
@@ -1093,10 +1094,19 @@ fn corridor_refines_one_queue_unless_the_last_direction_is_needed() {
         crate::sim::components::FIND_PATH_WINDOW_WORDS
     );
     assert_eq!(answer_length(&enabled, true), 64);
+    assert_eq!(answer_length(&original, false), 64);
     // Keep source text identical to exercise the processed compatibility key.
     enabled.general.astar_corridor = false;
-    assert_ne!(enabled.simulation_config_hash(), hash);
+    let previous = enabled.simulation_config_hash();
+    assert_ne!(previous, hash);
     assert_eq!(answer_length(&enabled, false), 64);
+
+    let current = rules();
+    let ini = IniFile::empty();
+    assert!(current.matches_previous_pathfinder_save(&ini, previous));
+    assert!(!current.matches_previous_pathfinder_save(&ini, previous ^ 1));
+    let explicit = IniFile::from_str("[General]\nAStarCorridor=yes\n");
+    assert!(!current.matches_previous_pathfinder_save(&explicit, previous));
 }
 
 /// A saved game keeps the batching and the Foots waiting for the next
