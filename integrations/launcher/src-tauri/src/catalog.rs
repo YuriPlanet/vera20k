@@ -60,6 +60,8 @@ pub struct MapCardPreview {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMapEntry {
+    pub dimensions: Option<[u16; 2]>,
+    pub author: Option<String>,
     pub name: String,
     pub filename: String,
     pub path: String,
@@ -159,6 +161,8 @@ enum MapMetaSection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMapIniMeta {
+    pub dimensions: Option<[u16; 2]>,
+    pub author: Option<String>,
     pub name: String,
     pub theater: String,
     pub max_players: u32,
@@ -209,6 +213,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
     let mut buf_reader = BufReader::new(reader.take(MAX_MAP_META_BYTES));
     let mut section = MapMetaSection::Other;
     let mut name: Option<String> = None;
+    let mut dimensions = None;
+    let mut author = None;
     let mut theater = String::new();
     let mut max_player: Option<u32> = None;
     let mut max_players_ext: Option<u32> = None;
@@ -272,6 +278,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
             MapMetaSection::Basic => {
                 if key.eq_ignore_ascii_case("Name") && !val.is_empty() {
                     name = Some(val.to_string());
+                } else if key.eq_ignore_ascii_case("Author") && !val.is_empty() {
+                    author = Some(val.to_owned());
                 } else if key.eq_ignore_ascii_case("MaxPlayer") {
                     if let Ok(p) = val.parse::<u32>() {
                         if p >= 1 {
@@ -307,6 +315,12 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
             MapMetaSection::Map => {
                 if key.eq_ignore_ascii_case("Theater") && !val.is_empty() {
                     theater = normalize_theater(val);
+                } else if key.eq_ignore_ascii_case("Size") {
+                    let mut parts = val.split(',').skip(2).map(|p| p.trim().parse::<u16>());
+                    dimensions = match (parts.next(), parts.next(), parts.next()) {
+                        (Some(Ok(w)), Some(Ok(h)), None) if w > 0 && h > 0 => Some([w, h]),
+                        _ => None,
+                    };
                 }
             }
             MapMetaSection::Waypoints => {
@@ -358,6 +372,8 @@ pub fn parse_map_ini_meta_full<R: Read>(reader: R, fallback_name: &str) -> Parse
         && is_battle_quick_match_mode(&game_modes);
 
     ParsedMapIniMeta {
+        dimensions,
+        author,
         name: final_name,
         theater: final_theater,
         max_players: final_players,
@@ -457,6 +473,8 @@ pub fn scan_local_maps_in_targets(scan_targets: Vec<(PathBuf, &'static str)>) ->
                 let parsed = match File::open(&path) {
                     Ok(f) => parse_map_ini_meta_full(f, &fallback),
                     Err(_) => ParsedMapIniMeta {
+                        dimensions: None,
+                        author: None,
                         name: fallback,
                         theater: "Temperate".to_string(),
                         max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
@@ -465,6 +483,8 @@ pub fn scan_local_maps_in_targets(scan_targets: Vec<(PathBuf, &'static str)>) ->
                 };
                 let source_allows_qm = source != "generated" && source != "network-maps";
                 maps.push(LocalMapEntry {
+                    dimensions: parsed.dimensions,
+                    author: parsed.author,
                     name: parsed.name,
                     filename: filename.to_string(),
                     path: path.to_string_lossy().to_string(),
@@ -1516,12 +1536,16 @@ fn import_map_files_into_dir(
         let parsed = File::open(&dest)
             .map(|f| parse_map_ini_meta_full(f, &fname))
             .unwrap_or_else(|_| ParsedMapIniMeta {
+                dimensions: None,
+                author: None,
                 name: clean_fallback_name(&fname),
                 theater: "Temperate".to_string(),
                 max_players: DEFAULT_UNKNOWN_PLAYER_CAPACITY,
                 quick_match_eligible: false,
             });
         imported.push(LocalMapEntry {
+            dimensions: parsed.dimensions,
+            author: parsed.author,
             name: parsed.name,
             filename: fname,
             path: dest.to_string_lossy().to_string(),
@@ -1903,6 +1927,21 @@ Theater=TEMPERATE
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         TempDirGuard(dir)
+    }
+
+    #[test]
+    fn scan_local_maps_reads_battlefield_dimensions_and_author() {
+        let map = b"[Basic]\nAuthor=River\n[Preview]\nSize=0,0,50,50\n[Map]\nSize=0, 0, 446, 437 ; cells\n";
+        let parsed = parse_map_ini_meta_full(&map[..], "Island");
+        assert_eq!(parsed.dimensions, Some([446, 437]));
+        assert_eq!(parsed.author.as_deref(), Some("River"));
+        for size in ["0,0,0,4", "0,0,9", "0,0,-1,88", "0,0,1,70000"] {
+            let text = format!("[Map]\nSize={size}");
+            assert_eq!(
+                parse_map_ini_meta_full(text.as_bytes(), "test").dimensions,
+                None
+            );
+        }
     }
 
     #[test]

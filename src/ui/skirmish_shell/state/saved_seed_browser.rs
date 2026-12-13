@@ -582,6 +582,8 @@ mod tests {
                 SeedDescription::default()
             },
             last_write_time: time,
+            dimensions: None,
+            players: 4,
         }
     }
 

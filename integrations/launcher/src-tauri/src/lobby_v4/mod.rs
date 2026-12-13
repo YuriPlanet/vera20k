@@ -169,6 +169,8 @@ pub struct LobbySnapshotEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnlineCatalogMap {
+    pub dimensions: Option<[u16; 2]>,
+    pub author: Option<String>,
     pub sha256: String,
     pub name: String,
     pub file_name: String,

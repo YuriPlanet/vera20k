@@ -1,3 +1,5 @@
+import { createMapBrowser } from './mapBrowser';
+import { mapDimensions } from '../../features/mapBrowser';
 import { syncRangeFill } from '../../ui/range';
 import { playText } from '../../features/playText';
 import {
@@ -1300,7 +1302,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         </div>
         <div class="picker-details">
           <div class="font-bold text-white truncate" title="${esc(pickerRowTitle(entry))}">${esc(entry.name)}</div>
-          <div class="text-[#8cb4de] font-mono">${entry.maxPlayers}P · ${esc(tr().theaters[entry.theater] || entry.theater)}</div>
+          <div class="text-[#8cb4de] font-mono">${entry.maxPlayers}P${esc(mapDimensions(entry))} · ${esc(tr().theaters[entry.theater] || entry.theater)}</div>
         </div>
         <button type="button" id="picker-confirm-btn" class="btn-amber w-full rounded-[3px] font-bold uppercase cursor-pointer">${esc(L('Select This Map', '使用此地图', 'Diese Karte wählen', 'เลือกแผนที่นี้', 'Chọn bản đồ này'))}</button>
       </div>
@@ -1331,22 +1333,6 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     `;
   }
 
-  type PlayersFilter = 'all' | '2' | '4' | '6' | '8' | '9+';
-
-  function playerCountFilter() {
-    const label = playText('players');
-    return `<select id="picker-players" aria-label="${esc(label)}" class="sc-input">
-      <option value="all">${esc(label)} · ${esc(L('All', '全部', 'Alle', 'ทั้งหมด', 'Tất cả'))}</option>
-      ${['2', '4', '6', '8', '9+'].map(count => `<option value="${count}">${esc(label)} · ${count}</option>`).join('')}
-    </select>`;
-  }
-
-  function matchesPickerFilters(mp: LocalMapEntry, query: string, players: PlayersFilter): boolean {
-    if (players !== 'all' && (players === '9+' ? mp.maxPlayers < 9 : mp.maxPlayers !== Number(players))) return false;
-    return !query || [mp.name, mp.filename, mp.theater, tr().theaters[mp.theater]].some(value =>
-      value?.toLowerCase().includes(query));
-  }
-
   function emptyPickerList(): string {
     if (!state.localMaps.length) return `<p class="filter-empty">${esc(tr().engineUi.noLocalMapsFound)}</p>`;
     return `<div class="filter-empty">${esc(playText('noResults'))}
@@ -1355,8 +1341,14 @@ export function createMapModals(rawDeps: MapModalsDeps) {
   }
 
   function pickerRowTitle(mp: LocalMapEntry) {
-    return [mp.filename, formatBytes(mp.sizeBytes), mp.source === 'generated' && tr().engineUi.sourceGenerated,
+    return [mp.path, mp.author, formatBytes(mp.sizeBytes), mp.source === 'generated' && tr().engineUi.sourceGenerated,
       state.hdPreviews[mp.path] && 'HD'].filter(Boolean).join(' · ');
+  }
+
+  function browseOnlineMaps() {
+    closeModal();
+    state.mapLibView = 'online';
+    setTopSection('library', 'maps');
   }
 
   function openSkirmishMapPickerModal(): void {
@@ -1364,7 +1356,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     const eu = tr().engineUi;
     const sk = state.skirmish;
     const sortOptions = getMapSortOptions(state.lang);
-    let playerFilter: PlayersFilter = 'all';
+    const browser = createMapBrowser('skirmish');
     let previewPath = sk.mapPath || state.localMaps[0]?.path || '';
     let hoverTimer: number | null = null;
 
@@ -1374,13 +1366,13 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           <h2 class="font-bold text-sm uppercase tracking-wider text-white">${esc(eu.selectMapHeading)} (${state.localMaps.length})</h2>
           <button id="skmp-close" aria-label="${esc(m.close)}" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
         </div>
+        ${browser.tabs()}
         <div class="picker-tools">
-          <input type="search" id="sk-map-search" value="${esc(sk.mapSearch)}" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
-          ${playerCountFilter()}
+          <input type="search" id="sk-map-search" value="" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
+          ${browser.filters()}
           <select id="skmp-sort" class="sc-input h-8 px-2 rounded-[2px] text-xs shrink-0" aria-label="${esc(L('Sort maps', '地图排序', 'Karten sortieren', 'เรียงลำดับแผนที่', 'Sắp xếp bản đồ'))}">
             ${sortOptions.map((opt) => `<option value="${opt.id}" ${sk.mapSort === opt.id ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
           </select>
-          <button id="sk-fav-only" type="button" class="h-8 px-3 rounded-[2px] text-xs font-semibold cursor-pointer shrink-0 ${sk.onlyFavorites ? 'btn-cobalt text-[#fbbf24]' : 'btn-steel text-[#98bce4]'}" title="${esc(eu.favoritesOnly)}">★ ${esc(eu.favoritesOnly)}</button>
         </div>
         <div class="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
           <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -1391,7 +1383,8 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         </div>
         <div class="picker-footer">
             <button id="sk-browse-map" type="button" class="btn-steel h-8 px-3 rounded-[2px] font-semibold cursor-pointer">${esc(eu.browseMapBtn)}</button>
-            <button id="skmp-gen-btn" type="button" class="btn-cobalt h-8 px-3 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(eu.generateMapBtn)}</button>
+            <button type="button" data-browse-online class="btn-steel h-8 px-3 rounded-[2px]">${esc(tr().onlineUi.onlineLibraryTab)}</button>
+          <button id="skmp-gen-btn" type="button" class="btn-cobalt h-8 px-3 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(eu.generateMapBtn)}</button>
         </div>
       </div>
     `);
@@ -1445,63 +1438,36 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       });
     };
 
+    const browse = browser.bind(root, () => {
+      renderList();
+      renderPreviewPane(true);
+    });
     const renderList = () => {
       const listEl = root.querySelector<HTMLElement>('#skmp-list');
       if (!listEl) return;
-      const q = sk.mapSearch.trim().toLowerCase();
-      const favSet = new Set(state.favoriteMaps);
-      const filtered = sortLocalMaps(
-        state.localMaps.filter((mp) => {
-          if (sk.onlyFavorites && !favSet.has(mp.path)) return false;
-          return matchesPickerFilters(mp, q, playerFilter);
-        }),
-        sk.mapSort,
-        state.recentMaps
-      );
+      const { maps: filtered, more } = browse(sk.mapSort);
       if (!filtered.length) previewPath = '';
       else if (!filtered.some(mp => mp.path === previewPath)) previewPath = filtered[0].path;
-      root.querySelector<HTMLElement>('#skmp-recent-strip')!.hidden = Boolean(q || playerFilter !== 'all' || sk.onlyFavorites);
-
-      const favBtn = root.querySelector<HTMLButtonElement>('#sk-fav-only');
-      if (favBtn) {
-        favBtn.setAttribute('aria-pressed', String(sk.onlyFavorites));
-        favBtn.className = `h-8 px-3 rounded-[2px] text-xs font-semibold cursor-pointer shrink-0 ${
-          sk.onlyFavorites ? 'btn-cobalt text-[#fbbf24]' : 'btn-steel text-[#98bce4]'
-        }`;
-      }
       const prevScrollTop = listEl.scrollTop;
       listEl.innerHTML =
         filtered.length === 0
           ? emptyPickerList()
           : filtered
-              .slice(0, 150)
               .map((mp) => {
                 const sel = mp.path === previewPath;
-                const isFav = favSet.has(mp.path);
+                const isFav = state.favoriteMaps.includes(mp.path);
                 return `
                 <div data-sk-hover-map="${esc(mp.path)}" class="lobby-row recessed-panel rounded-[2px] px-2.5 py-2 flex items-center justify-between gap-2.5 text-xs ${sel ? 'selected' : ''}">
                   <button type="button" data-sk-fav-map="${esc(mp.path)}" class="text-sm leading-none cursor-pointer shrink-0 ${isFav ? 'text-[#fbbf24]' : 'text-[#5b7da6] hover:text-[#fbbf24]'}" title="${esc(eu.favoritesOnly)}">${isFav ? '★' : '☆'}</button>
                   <button type="button" title="${esc(pickerRowTitle(mp))}" data-sk-map="${esc(mp.path)}" class="flex-1 min-w-0 text-left cursor-pointer">
                     <span class="picker-name">${esc(mp.name)}</span>
-                    <span class="picker-meta">${mp.maxPlayers}P · ${esc(tr().theaters[mp.theater] || mp.theater)}</span>
+                    <span class="picker-meta">${mp.maxPlayers}P${esc(mapDimensions(mp))} · ${esc(tr().theaters[mp.theater] || mp.theater)}</span>
                   </button>
                 </div>
               `;
               })
-              .join('');
+              .join('') + more;
       listEl.scrollTop = prevScrollTop;
-      listEl.querySelector('[data-clear-map-search]')?.addEventListener('click', () => {
-        sk.mapSearch = '';
-        sk.onlyFavorites = false;
-        playerFilter = 'all';
-        root.querySelector<HTMLSelectElement>('#picker-players')!.value = 'all';
-        const search = root.querySelector<HTMLInputElement>('#sk-map-search')!;
-        search.value = '';
-        search.focus();
-        renderList();
-        renderPreviewPane(true);
-      });
-
       listEl.querySelectorAll<HTMLElement>('[data-sk-hover-map]').forEach((row) => {
         row.addEventListener('focusin', () => scheduleHoverPreview(row.dataset.skHoverMap!));
         row.addEventListener('pointermove', () => scheduleHoverPreview(row.dataset.skHoverMap!));
@@ -1540,27 +1506,13 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     renderRecentStrip();
     renderList();
     renderPreviewPane(true);
+    root.querySelector('[data-browse-online]')?.addEventListener('click', browseOnlineMaps);
     root.querySelector('#skmp-close')?.addEventListener('click', closeModal);
-    root.querySelector<HTMLInputElement>('#sk-map-search')?.addEventListener('input', (e) => {
-      sk.mapSearch = (e.target as HTMLInputElement).value;
-      renderList();
-      renderPreviewPane(true);
-    });
     root.querySelector<HTMLSelectElement>('#skmp-sort')?.addEventListener('change', (e) => {
       sk.mapSort = normalizeMapSortMode((e.target as HTMLSelectElement).value);
       renderList();
       renderPreviewPane(false);
     });
-    root.querySelector('#sk-fav-only')?.addEventListener('click', () => {
-      sk.onlyFavorites = !sk.onlyFavorites;
-      renderList();
-      renderPreviewPane(true);
-    });
-    root.querySelector<HTMLSelectElement>('#picker-players')!.onchange = e => {
-      playerFilter = (e.currentTarget as HTMLSelectElement).value as PlayersFilter;
-      renderList();
-      renderPreviewPane(true);
-    };
     root.querySelector('#sk-browse-map')?.addEventListener('click', async () => {
       const picked = await pickMapFileDialog();
       if (picked) {
@@ -1581,8 +1533,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     const inTauri = isTauriRuntime();
     const useLocalMaps = inTauri && state.localMaps.length > 0;
     const sortOptions = getMapSortOptions(state.lang);
-    let searchQ = '';
-    let playerFilter: PlayersFilter = 'all';
+    const browser = createMapBrowser('room');
     let previewPath =
       state.online.room.localMapPath ||
       findMatchingLocalMapForFeatured(state.activeRoom.mapId)?.path ||
@@ -1615,9 +1566,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         </div>
         ${
           useLocalMaps
-            ? `<div class="picker-tools">
+            ? `${browser.tabs()}<div class="picker-tools">
                 <input type="search" id="mp-local-search" placeholder="${esc(eu.filterLocalMaps)}" class="sc-input flex-1 min-w-[180px] h-8 px-2.5 rounded-[2px] text-xs" />
-                ${playerCountFilter()}
+                ${browser.filters()}
                 <select id="mp-sort" class="sc-input h-8 px-2 rounded-[2px] text-xs shrink-0" aria-label="${esc(L('Sort maps', '地图排序', 'Karten sortieren', 'เรียงลำดับแผนที่', 'Sắp xếp bản đồ'))}">
                   ${sortOptions.map((opt) => `<option value="${opt.id}" ${state.roomMapSort === opt.id ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
                 </select>
@@ -1667,11 +1618,13 @@ export function createMapModals(rawDeps: MapModalsDeps) {
               ? `<button id="mp-browse-file" class="btn-steel h-8 px-3 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(eu.browseMapBtn)}</button>`
               : `<span class="font-mono text-[#88b2dc]">${esc(m.shareCode)} <strong class="text-white">VR1-8P-SNW-4242</strong></span>`
           }
+          ${inTauri ? `<button type="button" data-browse-online class="btn-steel h-8 px-3 rounded-[2px]">${esc(tr().onlineUi.onlineLibraryTab)}</button>` : ''}
           <button id="mp-gen-random" class="btn-cobalt h-8 px-4 rounded-[2px] font-bold uppercase cursor-pointer">${esc(m.randomMapBtn)}</button>
         </div>
       </div>
     `);
 
+    root.querySelector('[data-browse-online]')?.addEventListener('click', browseOnlineMaps);
     root.querySelector('#mp-close')?.addEventListener('click', closeModal);
     if (useLocalMaps) {
       const renderPreviewPane = (triggerRender = true) =>
@@ -1719,45 +1672,31 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         });
       };
 
+      const browse = browser.bind(root, () => {
+        renderLocalList();
+        renderPreviewPane(true);
+      });
       const renderLocalList = () => {
         const listEl = root.querySelector<HTMLElement>('#mp-local-list');
         if (!listEl) return;
-        const q = searchQ.trim().toLowerCase();
-        const filtered = sortLocalMaps(
-          state.localMaps.filter(mp => matchesPickerFilters(mp, q, playerFilter)),
-          state.roomMapSort,
-          state.recentMaps
-        );
+        const { maps: filtered, more } = browse(state.roomMapSort);
         if (!filtered.length) previewPath = '';
         else if (!filtered.some(mp => mp.path === previewPath)) previewPath = filtered[0].path;
-        root.querySelector<HTMLElement>('#mp-recent-strip')!.hidden = Boolean(q || playerFilter !== 'all');
         const prevScrollTop = listEl.scrollTop;
         listEl.innerHTML =
           filtered.length === 0
             ? emptyPickerList()
             : filtered
-                .slice(0, 120)
                 .map((mp) => {
                   return `
                 <button type="button" title="${esc(pickerRowTitle(mp))}" data-pick-local-map="${esc(mp.path)}" data-pick-local-name="${esc(mp.name)}" class="lobby-row recessed-panel rounded-[2px] px-3 py-2 flex items-center justify-between gap-2.5 cursor-pointer ${previewPath === mp.path ? 'selected' : ''}">
                     <span class="picker-name">${esc(mp.name)}</span>
-                    <span class="picker-meta">${mp.maxPlayers}P · ${esc(tr().theaters[mp.theater] || mp.theater)}</span>
+                    <span class="picker-meta">${mp.maxPlayers}P${esc(mapDimensions(mp))} · ${esc(tr().theaters[mp.theater] || mp.theater)}</span>
                 </button>
               `;
                 })
-                .join('');
+                .join('') + more;
         listEl.scrollTop = prevScrollTop;
-        listEl.querySelector('[data-clear-map-search]')?.addEventListener('click', () => {
-          searchQ = '';
-          playerFilter = 'all';
-          root.querySelector<HTMLSelectElement>('#picker-players')!.value = 'all';
-          const search = root.querySelector<HTMLInputElement>('#mp-local-search')!;
-          search.value = '';
-          search.focus();
-          renderLocalList();
-          renderPreviewPane(true);
-        });
-
         listEl.querySelectorAll<HTMLElement>('[data-pick-local-map]').forEach((el) => {
           el.addEventListener('pointermove', () => scheduleHoverPreview(el.dataset.pickLocalMap!));
           el.addEventListener('focus', () => scheduleHoverPreview(el.dataset.pickLocalMap!));
@@ -1778,21 +1717,11 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       renderRecentStrip();
       renderLocalList();
       renderPreviewPane(true);
-      root.querySelector<HTMLInputElement>('#mp-local-search')?.addEventListener('input', (e) => {
-        searchQ = (e.target as HTMLInputElement).value;
-        renderLocalList();
-        renderPreviewPane(true);
-      });
       root.querySelector<HTMLSelectElement>('#mp-sort')?.addEventListener('change', (e) => {
         state.roomMapSort = normalizeMapSortMode((e.target as HTMLSelectElement).value);
         renderLocalList();
         renderPreviewPane(false);
       });
-      root.querySelector<HTMLSelectElement>('#picker-players')!.onchange = e => {
-        playerFilter = (e.currentTarget as HTMLSelectElement).value as PlayersFilter;
-        renderLocalList();
-        renderPreviewPane(true);
-      };
     } else if (!inTauri) {
       root.querySelectorAll<HTMLElement>('[data-pick-map]').forEach((el) => {
         el.onclick = () => useMapInRoom(el.dataset.pickMap!);

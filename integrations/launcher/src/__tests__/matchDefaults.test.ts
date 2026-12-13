@@ -480,6 +480,46 @@ describe('Independent mode preferences', () => {
     app.closeModal();
   });
 
+  it.each(['skirmish', 'room'])('browses curated, installed and generated maps in %s', context => {
+    const file = '120_Heck_Freezes_Over_4x5.map';
+    const base = { theater: 'Snow', sizeBytes: 120, modifiedEpochMs: 1, source: 'custom' as const };
+    app.state.localMaps = [
+      { ...base, name: 'Heck', path: file, filename: file, maxPlayers: 120, dimensions: [300, 180] },
+      { ...base, name: 'Wide', path: 'Wide.map', filename: file, maxPlayers: 4, dimensions: [200, 160] },
+      { ...base, name: 'My seed', path: 'seed.map', filename: 'seed.map', maxPlayers: 4, dimensions: [64, 64], source: 'generated' },
+      ...Array.from({ length: 121 }, (_, i) => ({
+        ...base, name: 'Pack ' + i, path: 'Imported/Pack/' + i + '.map', filename: i + '.map', maxPlayers: 8,
+      })),
+    ];
+    app.state.skirmish.mapPath = app.state.online.room.localMapPath = file;
+    const open = () => context === 'room' ? app.openMapPickerModal() : app.openSkirmishMapPickerModal();
+    const rows = () => document.querySelectorAll('[data-sk-hover-map], [data-pick-local-map]');
+    const tab = (view: string) => document.querySelector<HTMLButtonElement>('[data-map-view="' + view + '"]')!;
+    open();
+    expect(tab('choice').getAttribute('aria-pressed')).toBe('true');
+    expect(rows()).toHaveLength(1);
+    choose('picker-size', 'huge');
+    expect(rows()).toHaveLength(2);
+    choose('picker-players', '30+');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain('Heck');
+    choose('picker-players', '4');
+    expect(rows()[0].textContent).toContain('Wide');
+    tab('all').click();
+    expect(rows()).toHaveLength(120);
+    document.querySelector<HTMLButtonElement>('[data-more-maps]')!.click();
+    expect(rows()).toHaveLength(124);
+    tab('random').click();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain('My seed');
+    app.closeModal();
+    open();
+    expect(tab('random').getAttribute('aria-pressed')).toBe('true');
+    expect(app.state.skirmish.mapPath).toBe(file);
+    expect(app.state.online.room.localMapPath).toBe(file);
+    app.closeModal();
+  });
+
   it('lets players inspect a crowded map before showing all 120 starts', () => {
     const path = '/maps/large.map';
     app.state.localMaps = [{

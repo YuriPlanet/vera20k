@@ -11,6 +11,7 @@ use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Value};
 use crate::ui::shell::geom::{ShellAlign, ShellScale};
 
 use super::layout::{ChooseMapModalButton, ChooseMapModalLayout, RectPx};
+use super::map_browser::{CAPACITIES, SIZES};
 use super::page::Pointer;
 use super::state::{
     ChooseMapHoverTarget, ChooseMapModalState, status_help_key_for_choose_map_hover,
@@ -25,6 +26,8 @@ use vera20k_gui::shell::list::ListScrollPart;
 /// The chooser's dialog in the shell controller.
 pub const DIALOG: DialogResourceId = DialogResourceId(0x006B);
 
+const SIZE_FILTER: u16 = 0x7122;
+const PLAYER_FILTER: u16 = 0x7123;
 const MODE_LIST: u16 = 0x6EB;
 pub const MAP_LIST: u16 = 0x553;
 const PREVIEW: u16 = 0x468;
@@ -92,6 +95,11 @@ fn spec() -> NodeSpec {
         .child(search)
         .child(list(MODE_LIST))
         .child(list(MAP_LIST))
+        .children([SIZE_FILTER, PLAYER_FILTER].map(|id| {
+            NodeSpec::new(NodeKind::Combo)
+                .id(id.into())
+                .with(Prop::OpenAnywhere, Value::Bool(true))
+        }))
         // The column's captions sit centred in the buttons.
         .children(BUTTONS.map(|(id, _)| {
             NodeSpec::new(NodeKind::Button)
@@ -133,6 +141,8 @@ pub fn sync_page(
     let gui = controller.gui_mut();
     page::ensure_built(gui, root, spec);
     page::sync_rects(gui, root, |id| match id {
+        SIZE_FILTER => Some(layout.map_filters[0]),
+        PLAYER_FILTER => Some(layout.map_filters[1]),
         MODE_LIST => Some(surface(layout.mode_list)),
         MAP_LIST => Some(surface(layout.map_list)),
         // Shown (so it takes typing); its empty `HitRect` keeps presses
@@ -178,8 +188,41 @@ pub fn sync_page(
             Value::Bool(modal.button_enabled(button)),
         );
     }
+    for (id, index, items) in [
+        (
+            SIZE_FILTER,
+            modal.filters.size,
+            SIZES
+                .iter()
+                .map(|key| crate::i18n::tr(key))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            PLAYER_FILTER,
+            modal.filters.players,
+            CAPACITIES
+                .iter()
+                .map(|&n| match n {
+                    0 => crate::i18n::tr("VERA:BrowsePlayers"),
+                    9..=60 => format!("{n}+"),
+                    _ => n.to_string(),
+                })
+                .collect(),
+        ),
+    ] {
+        page::set(
+            gui,
+            root,
+            id,
+            Prop::Enabled,
+            Value::Bool(modal.row_labels.is_none()),
+        );
+        page::set(gui, root, id, Prop::Text, Value::Text(items[index].clone()));
+        page::set(gui, root, id, Prop::Items, Value::Items(items));
+        page::set(gui, root, id, Prop::Selected, Value::Int(index as i32));
+    }
     let search = gui.find_id(root, MAP_SEARCH.into());
-    if search.is_some() && gui.focus() != search {
+    if search.is_some() && gui.popup().is_none() && gui.focus() != search {
         controller.focus_edit(search);
     }
     Some(root)
@@ -231,12 +274,21 @@ pub fn show_texts(
         .map(str::trim)
         .filter(|author| !author.is_empty())
         .map(|author| crate::i18n::tr_fill("VERA:MapAuthor", &[("author", &author)]));
+    let dimensions = modal
+        .selected_record_index()
+        .and_then(|index| modal.dimensions(records.get(index)?))
+        .or_else(|| modal.selected_saved_seed()?.dimensions);
+    let credit = match (dimensions, author) {
+        (Some([w, h]), Some(author)) => format!("{w}×{h} · {author}"),
+        (Some([w, h]), None) => format!("{w}×{h}"),
+        (None, author) => author.unwrap_or_default(),
+    };
     let column = [
         (0x6C5, label("GUI:UseMap", "Use Map")),
         (0x5C0, label("GUI:Cancel", "Cancel")),
         (0x583, label("GUI:CreateRandomMap", "Create Random Map")),
         (0x7120, label(favorite, "")),
-        (AUTHOR, author.unwrap_or_default()),
+        (AUTHOR, credit),
     ];
     let headings = HEADINGS.map(|(id, key, fallback)| (id, label(key, fallback)));
     let gui = controller.gui_mut();
@@ -275,12 +327,7 @@ pub fn shown_texts<'a>(
 /// VERA: the ground behind a text `w` by `h` pixels, centred across `rect`
 /// and down it when `centred`, else at its top: a little larger than the
 /// text, which `rect` cuts to its own size.
-pub fn text_shade(
-    rect: RectPx,
-    (w, h): (i32, i32),
-    centred: bool,
-    scale: ShellScale,
-) -> RectPx {
+pub fn text_shade(rect: RectPx, (w, h): (i32, i32), centred: bool, scale: ShellScale) -> RectPx {
     let pad = |authored: f32| (authored * scale.factor()).round() as i32;
     let (pad_x, pad_y) = (pad(8.0), pad(3.0));
     let (w, h) = (w.min(rect.w), h.min(rect.h));
@@ -329,6 +376,17 @@ fn take_events(
     for event in events {
         match event {
             PageEvent::Cue(cue) => out.cues.push(cue),
+            PageEvent::Picked(id @ (SIZE_FILTER | PLAYER_FILTER), row) => {
+                let mut filters = modal.filters;
+                match id {
+                    SIZE_FILTER if (row as usize) < SIZES.len() => filters.size = row as usize,
+                    PLAYER_FILTER if (row as usize) < CAPACITIES.len() => {
+                        filters.players = row as usize
+                    }
+                    _ => continue,
+                }
+                modal.set_filters(filters, modes, records, layout);
+            }
             PageEvent::Selected(MODE_LIST, row) => {
                 out.rebuilt |=
                     modal.click_mode_row(row as usize, layout, modes, records, last_mode_row);

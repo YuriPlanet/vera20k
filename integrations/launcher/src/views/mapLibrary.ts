@@ -1,3 +1,4 @@
+import { capacityMatches, filterSelect, generatedMap, isChoice, mapDimensions, mapWords, rememberView, sizeMatches } from '../features/mapBrowser';
 import { playText } from '../features/playText';
 import {
   downloadOnlineMap,
@@ -362,7 +363,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   const q = state.librarySearch.trim().toLowerCase();
   const mf = state.mapFilter;
   const hasLocal = state.localMaps.length > 0;
-  const filteredOut = hasLocal && Boolean(q || mf.onlyFavorites || mf.players !== 'all' || mf.theater !== 'all' || mf.source !== 'all');
+  const filteredOut = hasLocal && Boolean(q || mf.onlyFavorites || mf.players !== 'all' || mf.size !== 'all' || mf.theater !== 'all' || mf.source !== 'all');
   const inTauri = isTauriRuntime();
   const view =
     inTauri && state.mapLibView === 'featured'
@@ -377,17 +378,16 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   const localList = sortLocalMaps(
     state.localMaps.filter((m) => {
       if (mf.onlyFavorites && !favSet.has(m.path) && !favSet.has(m.filename)) return false;
-      if (mf.players === '8+') {
-        if (m.maxPlayers <= 8) return false;
-      } else if (mf.players !== 'all' && m.maxPlayers !== Number(mf.players)) {
-        return false;
-      }
+      if (!capacityMatches(m.maxPlayers, mf.players) || !sizeMatches(m, mf.size)) return false;
       if (mf.theater !== 'all' && m.theater !== mf.theater) return false;
-      if (mf.source !== 'all' && m.source !== mf.source) return false;
+      if (mf.source === 'choice' ? !isChoice(m) : mf.source === 'generated' ? !generatedMap(m)
+          : mf.source !== 'all' && m.source !== mf.source) return false;
       if (
         q &&
         !m.name.toLowerCase().includes(q) &&
         !m.filename.toLowerCase().includes(q) &&
+        !m.path.toLowerCase().includes(q) &&
+        !m.author?.toLowerCase().includes(q) &&
         !m.theater.toLowerCase().includes(q)
       ) {
         return false;
@@ -418,6 +418,9 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
         }
       }
     }
+    if (state.onlineMapCategory === 'choice' && onlineAll.length && (!onlineCatCounts.choice || q)) {
+      state.onlineMapCategory = 'all';
+    }
     onlineList = sortOnlineMaps(
       onlineAll.filter((m) => {
         if (state.onlineMapHideInstalled) {
@@ -427,15 +430,12 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
         if (state.onlineMapCategory !== 'all' && !matchesOnlineMapCategory(m, state.onlineMapCategory)) {
           return false;
         }
-        if (state.onlineMapPlayers === '8+') {
-          if (m.players <= 8) return false;
-        } else if (state.onlineMapPlayers !== 'all' && m.players !== Number(state.onlineMapPlayers)) {
-          return false;
-        }
+        if (!capacityMatches(m.players, state.onlineMapPlayers) || !sizeMatches(m, state.onlineMapSize)) return false;
         if (
           q &&
           !m.name.toLowerCase().includes(q) &&
           !m.fileName.toLowerCase().includes(q) &&
+          !m.author?.toLowerCase().includes(q) &&
           !m.categories.some((c) => c.toLowerCase().includes(q)) &&
           !formatOnlineMapCardTags(m, state.lang).some((tag) => tag.toLowerCase().includes(q))
         ) {
@@ -462,7 +462,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   const remainingLocalCount = Math.max(0, localList.length - visibleLocalSlice.length);
 
   const sourceBadge = (src: string) => {
-    if (src === 'generated') return `<span class="px-1.5 py-0.5 rounded-[2px] font-mono bg-[#241b07] text-[#fbbf24]">${esc(eu.sourceGenerated)}</span>`;
+    if (src === 'generated') return `<span class="px-1.5 py-0.5 rounded-[2px] font-mono bg-[#241b07] text-[#fbbf24]">${esc(mapWords[state.lang][2])}</span>`;
     if (src === 'retail-loose') return `<span class="px-1.5 py-0.5 rounded-[2px] font-mono bg-[#0d223c] text-[#7cc4ff]">${esc(eu.sourceRetail)}</span>`;
     if (src === 'custom') return `<span class="px-1.5 py-0.5 rounded-[2px] font-mono bg-[#182138] text-[#c4b5fd]">${esc(eu.sourceCustom)}</span>`;
     return `<span class="px-1.5 py-0.5 rounded-[2px] font-mono bg-[#0b2a24] text-[#5ee89c]">${esc(eu.sourceVeraMaps)}</span>`;
@@ -530,22 +530,17 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
         ? `<div class="shrink-0 mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex flex-wrap items-center gap-1.5">
               <button id="ml-fav-toggle" class="h-7 px-2.5 rounded-[2px] font-semibold cursor-pointer ${mf.onlyFavorites ? 'btn-amber' : 'btn-steel'}" aria-pressed="${mf.onlyFavorites}">★ ${esc(L('Favorites', '收藏', 'Favoriten', 'รายการโปรด', 'Yêu thích'))} (${state.favoriteMaps.length})</button>
-              <div class="flex rounded-[2px] overflow-hidden border border-[#52a0f2]/30">
-                ${(['all', '2', '4', '6', '8', '8+'] as const)
-                  .map(
-                    (p) =>
-                      `<button data-ml-players="${p}" class="h-7 px-2 font-mono font-semibold cursor-pointer ${mf.players === p ? 'btn-cobalt' : 'btn-steel'}">${p === 'all' ? esc(L('All P', '全部人数', 'Alle', 'ทุกจำนวน', 'Mọi số người')) : p === '8+' ? '8+P' : `${p}P`}</button>`
-                  )
-                  .join('')}
-              </div>
+              ${filterSelect(state.lang, 'ml-size', 'size', mf.size)}
+              ${filterSelect(state.lang, 'ml-players', 'capacity', mf.players)}
               <select id="ml-theater-sel" class="sc-input h-7 px-2 rounded-[2px] text-xs">
                 <option value="all" ${mf.theater === 'all' ? 'selected' : ''}>${esc(L('All Theaters', '全部气候', 'Alle Gebiete', 'ทุกสมรภูมิ', 'Mọi địa hình'))}</option>
                 ${theaters.map((th) => `<option value="${esc(th)}" ${mf.theater === th ? 'selected' : ''}>${esc(tr().theaters[th] || th)}</option>`).join('')}
               </select>
               <select id="ml-source-sel" class="sc-input h-7 px-2 rounded-[2px] text-xs">
                 <option value="all" ${mf.source === 'all' ? 'selected' : ''}>${esc(L('All Sources', '全部来源', 'Alle Quellen', 'ทุกแหล่งที่มา', 'Mọi nguồn'))}</option>
+                <option value="choice" ${mf.source === 'choice' ? 'selected' : ''}>${esc(mapWords[state.lang][0])}</option>
                 <option value="vera-maps" ${mf.source === 'vera-maps' ? 'selected' : ''}>${esc(eu.sourceVeraMaps)}</option>
-                <option value="generated" ${mf.source === 'generated' ? 'selected' : ''}>${esc(eu.sourceGenerated)}</option>
+                <option value="generated" ${mf.source === 'generated' ? 'selected' : ''}>${esc(mapWords[state.lang][2])}</option>
                 <option value="retail-loose" ${mf.source === 'retail-loose' ? 'selected' : ''}>${esc(eu.sourceRetail)}</option>
                 <option value="custom" ${mf.source === 'custom' ? 'selected' : ''}>${esc(eu.sourceCustom)}</option>
               </select>
@@ -580,7 +575,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
                     active
                       ? 'bg-[#154586]/90 border-[#72c6ff]/75 text-white shadow-[0_0_10px_rgba(68,162,255,0.28)]'
                       : 'bg-[#061224]/70 border-[#52a0f2]/20 text-[#98bfe6] hover:text-white hover:bg-[#0d2444]/80 hover:border-[#6ebbff]/45'
-                  }">${esc(L(cat.labelEn, cat.labelZh, cat.labelDe, cat.labelTh, cat.labelVi))}<span class="font-mono text-[10px] opacity-70 ml-1.5">${cnt}</span></button>`;
+                  }">${esc(cat.id === 'choice' ? mapWords[state.lang][0] : L(cat.labelEn, cat.labelZh, cat.labelDe, cat.labelTh, cat.labelVi))}<span class="font-mono text-[10px] opacity-70 ml-1.5">${cnt}</span></button>`;
                 }).join('')}
               </div>
               <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -594,18 +589,8 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
                 }" title="${esc(L('Hide maps you already have installed', '只看尚未下载的新地图', 'Bereits installierte Karten ausblenden', 'ซ่อนแผนที่ที่ติดตั้งไว้ในเครื่องแล้ว', 'Ẩn các bản đồ đã cài trên máy'))}">${esc(
                   L(`Hide Installed (${onlineInstalledTotal})`, `隐藏已安装 (${onlineInstalledTotal})`, `Installierte ausblenden (${onlineInstalledTotal})`, `ซ่อนที่ติดตั้งแล้ว (${onlineInstalledTotal})`, `Ẩn đã cài (${onlineInstalledTotal})`)
                 )}</button>
-                <div class="flex rounded-[3px] overflow-hidden border border-[#52a0f2]/25 bg-[#061224]/70 shrink-0">
-                  ${(['all', '2', '4', '6', '8', '8+'] as const)
-                    .map(
-                      (p) =>
-                        `<button type="button" data-ml-online-players="${p}" class="h-7 px-2 font-mono font-semibold cursor-pointer transition-colors ${
-                          state.onlineMapPlayers === p
-                            ? 'bg-[#154586]/90 text-white'
-                            : 'text-[#8cb4de] hover:text-white hover:bg-[#0d2444]/80'
-                        }">${p === 'all' ? esc(L('All', '全部', 'Alle', 'ทั้งหมด', 'Tất cả')) : p === '8+' ? '8+P' : `${p}P`}</button>`
-                    )
-                    .join('')}
-                </div>
+                ${filterSelect(state.lang, 'ml-online-size', 'size', state.onlineMapSize)}
+                ${filterSelect(state.lang, 'ml-online-players', 'capacity', state.onlineMapPlayers)}
               </div>
             </div>`
           : ''
@@ -647,7 +632,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
                       </div>
                       <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#52a0f2]/18">
                         <div class="flex items-center gap-1.5 text-[10px] text-[#8cb2dc] min-w-0 truncate">
-                          <span class="font-mono text-[#78c4ff]">${m.maxPlayers}P</span>
+                          <span class="font-mono text-[#78c4ff]">${m.maxPlayers}P${esc(mapDimensions(m))}</span>
                           <span>·</span>
                           <span>${esc(tr().theaters[m.theater] || m.theater)}</span>
                           <span>·</span>
@@ -750,7 +735,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
                               ? `<span class="absolute top-1.5 left-1.5 z-[2] px-1.5 py-0.5 rounded-[2px] text-[10px] font-semibold bg-[#062418]/90 border border-[#36e388]/55 text-[#5ef0a2] shadow">✓ ${esc(L('Installed', '已安装', 'Installiert', 'ติดตั้งแล้ว', 'Đã cài'))}</span>`
                               : ''
                           }
-                          <span class="absolute top-1.5 right-1.5 z-[2] px-1.5 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#061224]/88 border border-[#5cb0ff]/45 text-[#d4ecff]">${m.players}P</span>
+                          <span class="absolute top-1.5 right-1.5 z-[2] px-1.5 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#061224]/88 border border-[#5cb0ff]/45 text-[#d4ecff]">${m.players}P${esc(mapDimensions(m))}</span>
                           ${masteryPipHtml ? `<span class="absolute bottom-1.5 left-1.5 z-[2]">${masteryPipHtml}</span>` : ''}
                           <span class="absolute bottom-1.5 right-1.5 z-[2] w-6 h-6 rounded-[2px] text-[11px] font-mono bg-[#061224]/85 border border-[#5cb0ff]/40 text-[#cde6ff] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">⤢</span>
                         </button>
@@ -876,9 +861,10 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   });
   document.getElementById('ml-online-reset-filters')?.addEventListener('click', () => {
     state.onlineMapCategory = 'all';
-    state.onlineMapPlayers = 'all';
+    rememberView('online', 'all');
+    state.onlineMapSize = state.onlineMapPlayers = 'all';
     state.onlineMapHideInstalled = false;
-    state.onlineMapSort = 'name';
+    state.onlineMapSort = 'players';
     state.librarySearch = '';
     state.onlineMapVisibleLimit = 60;
     renderAll();
@@ -904,17 +890,23 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   stage.querySelectorAll<HTMLButtonElement>('[data-ml-online-cat]').forEach((b) => {
     b.onclick = () => {
       state.onlineMapCategory = b.dataset.mlOnlineCat || 'all';
+      if (state.onlineMapCategory === 'choice') {
+        state.librarySearch = '';
+        state.onlineMapSize = state.onlineMapPlayers = 'all';
+      }
+      rememberView('online', state.onlineMapCategory === 'choice' ? 'choice' : 'all');
       state.onlineMapVisibleLimit = 60;
       renderAll();
     };
   });
-  stage.querySelectorAll<HTMLButtonElement>('[data-ml-online-players]').forEach((b) => {
-    b.onclick = () => {
-      state.onlineMapPlayers = (b.dataset.mlOnlinePlayers as typeof state.onlineMapPlayers) || 'all';
+  for (const [id, key] of [['ml-online-players', 'onlineMapPlayers'], ['ml-online-size', 'onlineMapSize']] as const) {
+    document.getElementById(id)?.addEventListener('change', e => {
+      state[key] = (e.target as HTMLSelectElement).value;
+      if (state.onlineMapCategory === 'choice') state.onlineMapCategory = 'all';
       state.onlineMapVisibleLimit = 60;
       renderAll();
-    };
-  });
+    });
+  }
   stage.querySelectorAll<HTMLImageElement>('[data-online-preview-img]').forEach((img) => {
     const sha = img.dataset.onlinePreviewImg || '';
     const skeleton = img.parentElement?.querySelector<HTMLElement>('[data-online-preview-skeleton]');
@@ -1004,12 +996,14 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
     state.mapFilter.onlyFavorites = !state.mapFilter.onlyFavorites;
     renderAll();
   });
-  stage.querySelectorAll<HTMLButtonElement>('[data-ml-players]').forEach((b) => {
-    b.onclick = () => {
-      state.mapFilter.players = b.dataset.mlPlayers as typeof state.mapFilter.players;
+  for (const key of ['players', 'size'] as const) {
+    document.getElementById('ml-' + key)?.addEventListener('change', e => {
+      mf[key] = (e.target as HTMLSelectElement).value;
+      if (mf.source === 'choice') mf.source = 'all';
+      state.mapLibVisibleLimit = 60;
       renderAll();
-    };
-  });
+    });
+  }
   document.getElementById('ml-theater-sel')?.addEventListener('change', (e) => {
     state.mapFilter.theater = (e.target as HTMLSelectElement).value;
     renderAll();
@@ -1095,7 +1089,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   });
   document.getElementById('ml-reset-filters')?.addEventListener('click', () => {
     state.librarySearch = '';
-    Object.assign(mf, { onlyFavorites: false, players: 'all', theater: 'all', source: 'all' });
+    Object.assign(mf, { onlyFavorites: false, players: 'all', size: 'all', theater: 'all', source: 'all' });
     state.mapLibVisibleLimit = 60;
     renderAll();
   });
@@ -1103,6 +1097,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
   document.getElementById('ml-empty-refresh')?.addEventListener('click', () => void refreshLocalCatalogs());
   (document.getElementById('map-lib-search') as HTMLInputElement).oninput = (e) => {
     state.librarySearch = (e.target as HTMLInputElement).value;
+    if (view === 'local' && mf.source === 'choice') mf.source = 'all';
     state.onlineMapVisibleLimit = 60;
     renderAll();
   };

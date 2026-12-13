@@ -1,3 +1,4 @@
+import { readView } from '../features/mapBrowser';
 import { DEFAULT_SKIRMISH_RULES } from '../features/presets';
 import type { BackdropMode } from '../earth/spinningEarth';
 import type { LastLaunchMeta } from '../features/postMatch';
@@ -113,7 +114,8 @@ export interface LauncherDiscordState {
 
 export interface LauncherMapFilterState {
   onlyFavorites: boolean;
-  players: 'all' | '2' | '4' | '6' | '8' | '8+';
+  players: string;
+  size: string;
   theater: string;
   source: string;
   sort: MapSortMode;
@@ -232,8 +234,6 @@ export interface LauncherAchievementsState {
 
 export interface LauncherSkirmishState {
   mapPath: string;
-  mapSearch: string;
-  onlyFavorites: boolean;
   mapSort: MapSortMode;
   teamsCount: number;
   gameMode: number;
@@ -417,7 +417,8 @@ export interface LauncherState {
   onlineMapVisibleLimit: number;
   mapLibView: 'local' | 'online' | 'featured';
   onlineMapCategory: string;
-  onlineMapPlayers: 'all' | '2' | '4' | '6' | '8' | '8+';
+  onlineMapPlayers: string;
+  onlineMapSize: string;
   onlineMapHideInstalled: boolean;
   onlineMapSort: MapSortMode;
   roomMapSort: MapSortMode;
@@ -551,15 +552,17 @@ export function createInitialLauncherState(): LauncherState {
     mapLibVisibleLimit: 60,
     onlineMapVisibleLimit: 60,
     mapLibView: 'local',
-    onlineMapCategory: 'all',
+    onlineMapCategory: readView('online') === 'all' ? 'all' : 'choice',
+    onlineMapSize: 'all',
     onlineMapPlayers: 'all',
     onlineMapHideInstalled: false,
-    onlineMapSort: 'name',
-    roomMapSort: 'name',
+    onlineMapSort: 'players',
+    roomMapSort: 'players',
     onlinePreviewFailed: new Set<string>(),
     mapFilter: {
       onlyFavorites: false,
       players: 'all',
+      size: 'all',
       theater: 'all',
       source: 'all',
       sort: 'name',
@@ -675,9 +678,7 @@ export function createInitialLauncherState(): LauncherState {
     },
     skirmish: {
       mapPath: '',
-      mapSearch: '',
-      onlyFavorites: false,
-      mapSort: 'name',
+      mapSort: 'players',
       teamsCount: 2,
       ...DEFAULT_SKIRMISH_RULES,
       gameSpeed: null,
