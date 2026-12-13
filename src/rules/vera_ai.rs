@@ -154,6 +154,18 @@ pub struct BrainTuning {
     /// The worth it keeps home while it attacks, in percent of the biggest
     /// raid on its base in the last `GUARD_FRAMES`.
     pub guard_percent: i32,
+    /// With `guard`, while it attacks, the least worth of ground units it
+    /// keeps home, in percent of the attack's ground units, raided lately
+    /// or not; with `guard_percent`'s guard at most a third of the attack.
+    /// 0: only that guard. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub home_guard_percent: i32,
+    /// While it remembers enemy aircraft it last saw near its buildings,
+    /// the anti-aircraft worth it keeps in its base, in percent of theirs,
+    /// by the building nearest where it last saw one, at most a third of
+    /// its army and none taken from an attack under way. 0: none. Off in
+    /// the stable profile; on for the selectable VERA AI.
+    pub air_guard_percent: i32,
     /// While an enemy that may build a spy could have one, the most units
     /// that see through disguises (`DetectDisguise=`: attack dogs, Yuri
     /// Clones) it keeps home, apart from its army, covering its key
@@ -324,6 +336,8 @@ impl Default for BrainTuning {
             keep_scouting: true,
             guard: true,
             guard_percent: 100,
+            home_guard_percent: 0,
+            air_guard_percent: 0,
             spy_watch: 0,
             spy_watch_percent: 25,
             spy_watch_frames: 5400,
@@ -404,6 +418,8 @@ impl BrainTuning {
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
             guard: section.read_bool("Guard", default.guard),
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
+            home_guard_percent: int("HomeGuardPercent", default.home_guard_percent).max(0),
+            air_guard_percent: int("AirGuardPercent", default.air_guard_percent).max(0),
             spy_watch: int("SpyWatch", default.spy_watch).max(0),
             spy_watch_percent: int("SpyWatchPercent", default.spy_watch_percent).max(0),
             spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
@@ -763,6 +779,37 @@ mod tests {
         assert_ne!(vera(&rules), vec![1, 2, 3]);
         rules.set_ra2_for_test(true);
         assert_eq!(vera(&rules), vec![1, 2, 3]);
+    }
+
+    /// The home guard floor and the anti-aircraft guard are VERA AI's: the
+    /// historical commanders keep playing without them, so their replays
+    /// and saves stay as they were.
+    #[test]
+    fn home_and_air_guards_are_on_for_vera_ai_only() {
+        let default = BrainTuning::default();
+        assert_eq!(
+            (default.home_guard_percent, default.air_guard_percent),
+            (0, 0)
+        );
+        let built_in = VeraAiRules::built_in();
+        let stable = built_in.brain_tuning();
+        assert_eq!(
+            (stable.home_guard_percent, stable.air_guard_percent),
+            (0, 0)
+        );
+        let adaptive = VeraAiRules::adaptive_settings(None);
+        let tuning = adaptive.brain_tuning();
+        assert_eq!(
+            (tuning.home_guard_percent, tuning.air_guard_percent),
+            (15, 100)
+        );
+        let negative =
+            VeraAiRules::from_text("[VeraAIBrain]\nHomeGuardPercent=-5\nAirGuardPercent=-1\n");
+        let clamped = negative.brain_tuning();
+        assert_eq!(
+            (clamped.home_guard_percent, clamped.air_guard_percent),
+            (0, 0)
+        );
     }
 
     /// Paradrops are VERA AI's: the historical commanders keep playing

@@ -321,7 +321,16 @@ fall between two of those think together on the next one.
   longer. Its army gathers toward the first, a cheap unit keeps watch at
   each way the army does not watch, and an enemy at one counts as a raid.
   When it attacks, it keeps a guard at home worth as much as the biggest
-  raid lately (`Guard=`, `GuardPercent=`). Where a broken bridge cuts its
+  raid lately (`Guard=`, `GuardPercent=`). VERA AI (`vera_ai_adaptive.ini`;
+  the historical commanders keep both off) also leaves ground units worth at
+  least 15% of the attack's own at home, raided lately or not, those nearest
+  the base, and with the raid guard at most a third of the attack
+  (`HomeGuardPercent=`). While it remembers enemy aircraft it last saw within
+  20 cells of its buildings, it keeps anti-aircraft units at home worth as
+  much as them, at most a third of its army, by the building nearest where
+  it last saw one, and takes none from an attack under way: a Harrier or
+  Black Eagle flies home before anyone sent after it arrives, so they meet
+  the next strike there (`AirGuardPercent=`). Where a broken bridge cuts its
   army off and the enemy guards the bridge's repair hut, the army clears the
   ground there for its engineer first. Each raid is answered apart, by the
   nearest units that beat it by `DefendPercent=`; only the raiders at its
@@ -726,9 +735,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
   `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,
-  `army/tactics.rs`, `army/superweapons.rs`, and `army/spy_watch.rs`) leads the
-  army, fliers, ships, engineers, superweapons, spies, the watch against enemy
-  spies, and MCV expansion/coastal relocation,
+  `army/tactics.rs`, `army/superweapons.rs`, `army/home_guard.rs`, and
+  `army/spy_watch.rs`) leads the army, fliers, ships, engineers, superweapons,
+  spies, the watch against enemy spies, and MCV expansion/coastal relocation,
   `groups.rs` follows the enemy groups it sees and leads its hunts, and
   `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
   save keeps it. The thinks share one table of every type's profile
