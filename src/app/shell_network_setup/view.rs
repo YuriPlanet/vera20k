@@ -399,6 +399,7 @@ pub fn view(
         session.campaign_room(),
         host,
         &stock_mode_label,
+        |key, fallback| strings.label(key, fallback),
     );
     let mut row_icons = std::array::from_fn(|_| None);
     let mut headers = std::array::from_fn(|_| None);

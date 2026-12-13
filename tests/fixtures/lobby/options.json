@@ -1299,6 +1299,203 @@
         "closed",
         "observer"
       ]
+    },
+    "shared_campaign": {
+      "campaign": {
+        "attempt": 1,
+        "carry_over": {
+          "countdown_frames": null,
+          "globals": null,
+          "houses": [],
+          "map_stage": null
+        },
+        "difficulty": 1,
+        "effective_map_digest": "e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7",
+        "manifest_sha256": "d7ebd6edc5a688dd93185b34efd9a762b4d31652af2ba527e1c7932f66b2d750",
+        "map_sha256": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "player_limit": 30,
+        "playing_sources": [
+          {
+            "player": "Player0",
+            "role": ""
+          },
+          {
+            "player": "Player1",
+            "role": ""
+          }
+        ],
+        "series": "installed/0",
+        "stage": "M0"
+      },
+      "cooperative_difficulty": 1,
+      "launch": {
+        "ai_player_count": 0,
+        "humans": [
+          {
+            "name": "Player0",
+            "raw_slot_index": 0,
+            "role": {
+              "Player": {
+                "group": 0
+              }
+            },
+            "slot": {
+              "color_index": 0,
+              "color_random": false,
+              "country": 0,
+              "country_random": false,
+              "start_position": "Auto",
+              "team": "None"
+            }
+          },
+          {
+            "name": "Player1",
+            "raw_slot_index": 1,
+            "role": {
+              "Player": {
+                "group": 0
+              }
+            },
+            "slot": {
+              "color_index": 1,
+              "color_random": false,
+              "country": 1,
+              "country_random": false,
+              "start_position": "Auto",
+              "team": "None"
+            }
+          }
+        ],
+        "local_player_index": 0,
+        "mode": {
+          "allies_allowed": true,
+          "class": "Battle",
+          "id": 1,
+          "map_filter": "standard",
+          "must_ally": false,
+          "override_file": "MPBattleMD.ini",
+          "random_maps_allowed": true,
+          "tooltip_key": "STT:ModeBattle",
+          "ui_name_key": "GUI:Battle"
+        },
+        "opponents": [],
+        "options": {
+          "ally_change_allowed": true,
+          "bases": true,
+          "bridges_destroyable": true,
+          "build_off_ally": true,
+          "crates": true,
+          "default_ai_difficulty": 0,
+          "fog_of_war": false,
+          "game_speed": 1,
+          "harvester_truce": false,
+          "mcv_redeploy": true,
+          "multi_engineer": false,
+          "short_game": true,
+          "shroud": true,
+          "starting_credits": 10000,
+          "super_weapons": true,
+          "tech_level": 10,
+          "tiberium_grows": true,
+          "unit_count": 10
+        },
+        "pre_fill_house_roster": {
+          "ai_slots": [
+            {
+              "slot_index": 0,
+              "valid": false
+            },
+            {
+              "slot_index": 1,
+              "valid": false
+            },
+            {
+              "slot_index": 2,
+              "valid": false
+            },
+            {
+              "slot_index": 3,
+              "valid": false
+            },
+            {
+              "slot_index": 4,
+              "valid": false
+            },
+            {
+              "slot_index": 5,
+              "valid": false
+            },
+            {
+              "slot_index": 6,
+              "valid": false
+            },
+            {
+              "slot_index": 7,
+              "valid": false
+            }
+          ],
+          "fixed_tail": [
+            "Neutral",
+            "Special"
+          ],
+          "human_nodes": [
+            {
+              "observer": false,
+              "priority": 0,
+              "source_order": 0
+            },
+            {
+              "observer": false,
+              "priority": 1,
+              "source_order": 1
+            }
+          ]
+        },
+        "selected_map_file": "Mission.map"
+      },
+      "map_metadata": {
+        "byte_length": 8388608,
+        "digest": "",
+        "display_name": "Mission.map",
+        "effective_digest": "e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7",
+        "official": false,
+        "player_capacity": 30,
+        "source_sha256": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+      },
+      "observer_row": null,
+      "seed": 0,
+      "vacancies": [
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed",
+        "closed"
+      ]
     }
   }
 }

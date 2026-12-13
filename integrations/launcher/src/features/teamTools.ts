@@ -6,6 +6,8 @@
 // colors, distance-based team starts, and bulk seat actions.
 // =========================================================================
 
+import type { StockRoomMode } from '../state/catalog';
+
 /** Matches YR spawn.ini `[HouseHandicaps]` (`0` = Brutal/Hard, `1` = Normal/Medium, `2` = Easy, `3` = VERA AI). */
 export type AiDifficultyCode = 0 | 1 | 2 | 3;
 
@@ -814,6 +816,19 @@ export function computeStartsByTeam(
     assigned[seatedIndices[i]] = spawns[seating[i]].n;
   }
   return assigned;
+}
+
+/** Keep the first human on each numbered start, every AI and both Cooperative partners. */
+export function roomStartOwners<T extends { isAi: boolean; start: number }>(
+  seats: readonly T[], mode: StockRoomMode
+): T[] {
+  const claimed = new Set<number>();
+  return seats.filter((seat) => {
+    if (!mode.shared_start_positions || mode.class === 'Cooperative' || seat.isAi || seat.start <= 0) return true;
+    if (claimed.has(seat.start)) return false;
+    claimed.add(seat.start);
+    return true;
+  });
 }
 
 /** Counts minimum map start waypoints needed (`occupied_teams + unteamed`), matching VERA20k `teams.rs:284-314`. */

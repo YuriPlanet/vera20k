@@ -1752,6 +1752,17 @@ impl SkirmishLaunchSession {
         self.shared_start(human).is_some()
     }
 
+    /// One playing human per occupied start, except in Cooperative where
+    /// the mission still reserves both partners' scripted positions.
+    pub fn human_start_owners(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
+        let cooperative = self.mode.class.uses_cooperative_setup();
+        self.humans_with_house_leaders()
+            .filter(move |(index, human, leader)| {
+                !human.is_observer() && (cooperative || index == leader)
+            })
+            .map(|(_, human, _)| human)
+    }
+
     /// VERA: whether players share bases, as a network room with Teams set
     /// seats more players than its map has starts and Team Starts puts a
     /// team's players on its starts together. Its people on one start share

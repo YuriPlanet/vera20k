@@ -18,7 +18,7 @@ text the game prints in the chat lobby, one line per `\n`. Without it the game p
 lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)), `official_rulesets`
 ([Official online rulesets](#official-online-rulesets)), `relay_probes`
 ([Relay probes](#relay-probes)), and `campaign_rooms`
-(HostOptions `campaign` below), which VERA's lobby does not offer.
+(HostOptions `campaign` below).
 A game says what it is and what it can do in [sign-in headers](#sign-in-headers).
 Each entry receives a fresh random player
 UUID and bearer token. `expires_at` is a Unix timestamp in seconds by the lobby's clock,
@@ -184,6 +184,10 @@ Multiplayer Campaign rooms add `campaign`, the authored room record
 that offers `campaign_rooms`; that lobby keeps it through room revisions, the start and
 `watch_started`. Without the feature a game refuses campaign rooms online, and a 400
 `invalid_options` for a campaign room's options turns them off until the next sign-in.
+The campaign record binds the playing names to their roles, stage, difficulty and
+file digests. Several players may hold one role. Each player needs the campaign
+installed locally. Campaign rooms use the stage's player limit and cannot upload
+or download the map through the room, add AI rows, or enter Quick Match.
 `launch` is the existing serde representation of `SkirmishLaunchSession` (including
 its human rows, AI rows and launch options). The game's tests keep `tests/fixtures/lobby/`
 current: `options.json` holds rooms' options as the game sends them at the limits it
@@ -260,9 +264,10 @@ Starting requires at least two playing participants, counting the actual
 `launch.opponents` AI rows. A host can select an AI opponent and start alone;
 `ai_player_count` without an AI row is insufficient. AI players may play while observers
 watch, and with two or more AI everyone in the room may watch. The map's
-`player_capacity` must cover every playing human and AI row, or with Teams set
-(`launch.options.teams`), where a team's players share its bases, one start for each
-team that has players or AI and one for each playing participant on no team. The host's
+`player_capacity` must cover each human army and AI row. Humans sharing an
+explicit start count once, under the lowest row's team. Random starts count
+separately. Cooperative still reserves both mission slots. With Teams set
+(`launch.options.teams`), allow one start per occupied team and one per unteamed army. The host's
 game checks this limit before publishing; past it, it tells the host the map is too small
 and publishes nothing. A lobby from before this refuses options past the map's capacity
 with `invalid_options`, and a start with both observers and AI with 409 `not_ready`; one

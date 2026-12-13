@@ -23,7 +23,7 @@ Read the sections in `campaign.ini`. Replace `<id>` with the stage ID. Boolean k
 | `Map` | Relative path | Required | The room and loader open this file from the series directory. Use an existing authored map, for example `Map=maps/opening.map`. A path that escapes the series is refused. |
 | `MapSha256` | 64 hex digits | — | On map verification, compare the file’s SHA-256 against this value when present. Players compare their map digests even when this key is omitted. |
 | `MinPlayers` | 1–128 | `1` | Before starting, require at least this many playing connections. For a two-role mission that needs both players, set `MinPlayers=2`. Watchers do not count. |
-| `MaxPlayers` | 1–128 | Role and room limits | During room admission, cap the number of players. The effective maximum is the smallest of this value, the available roles (one for a stage without roles) and room capacity. Use `MaxPlayers=2` for two seats. |
+| `MaxPlayers` | 1–128 | Room capacity | Limits playing connections, even when they share a faction. `MaxPlayers=2` seats up to two players. The room capacity always applies. |
 | `Title` | Text | `ID` | The stage picker and result screen show this label. Example `Title=Breakthrough`. |
 | `Title.<locale>` | Text | `Title` | The stage picker and result screen use this translation for the matching locale. Example `Title.zh-CN=突破`. Fallback follows `[Campaign] Title.<locale>`. |
 
@@ -31,7 +31,7 @@ Read the sections in `campaign.ini`. Replace `<id>` with the stage ID. Boolean k
 
 | Key or entry | Values | Default | When it takes effect |
 | --- | --- | --- | --- |
-| `RoleId=HouseId` | Map House ID | `[Basic] Player` for one player | On room setup and start, bind one playing role to an ID in the map’s `[Houses]` list. `Lead=Americans` and `Support=Americans` give two separate roles the same primary House. Assign each role to only one player. |
+| `RoleId=HouseId` | Map House ID | `[Basic] Player` for all players | Players can share a role and its grants. Different roles can also use the same primary House, as in `Lead=Americans` and `Support=Americans`, while keeping separate grants. |
 
 ## `[Grants <id>]`
 
