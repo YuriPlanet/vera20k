@@ -358,6 +358,35 @@ fn ares_country_catalog_sorts_hides_and_exposes_flag_and_status() {
 }
 
 #[test]
+fn quick_teams_and_seat_choices_share_the_map_limit() {
+    use crate::ui::team_tools::TeamPreset;
+
+    for (starts, has_team_e) in [(8, false), (9, true)] {
+        let maps = [test_map_entry_with_starts("teams.map", starts)];
+        let mut shell = controlled_country_shell();
+        initialize_rows_for_selected_map(&mut shell, &maps);
+        for row in 0..5 {
+            apply_combo_selection_for_test(
+                &mut shell,
+                SkirmishComboId::AiType(row),
+                SkirmishComboItem::AiType(SkirmishAiRowType::Easy),
+            );
+        }
+        assert_eq!(
+            team_items(&shell, &maps).contains(&SkirmishComboItem::Team(4)),
+            has_team_e
+        );
+        assert_eq!(
+            apply_team_preset(&mut shell, &maps, TeamPreset::AiTeams(5)),
+            has_team_e
+        );
+        if has_team_e {
+            assert_eq!(shell.opponents()[4].team, 4);
+        }
+    }
+}
+
+#[test]
 fn vera_seat_can_share_a_team_with_brutal_and_load_back_into_skirmish() {
     use crate::skirmish_launch::AiDifficulty;
     let maps = [test_map_entry_with_starts("four.map", 4)];
