@@ -114,17 +114,102 @@ impl<T: Copy> GenSlot<T> {
     }
 }
 
-/// Ground occupants a path batch can classify once for all friendly
-/// movers. A zero membership mask means the list needs a full walk.
-/// The mask is conservative: collisions only cause another list walk.
+/// A batch's common ground decisions. One 16-byte slot including its
+/// generation holds both entry prices, the land speed mask and the
+/// conditions under which they apply. An unsupported cell is cached too.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(super) struct GroundTraffic {
+    owner: InternedId,
+    members: u32,
+    speeds: u16,
+    opposing: u8,
+    prices: u8,
+}
+
+/// Scratch for reducing an ordinary ground list. Reservations are folded
+/// into the result only once the entire list has been seen.
+#[derive(Default)]
+pub(super) struct GroundList {
     pub(super) owner: InternedId,
     pub(super) members: u32,
     pub(super) opposing: u8,
     pub(super) vehicle: u8,
     pub(super) infantry: u8,
     pub(super) stationary: u8,
+}
+
+impl GroundTraffic {
+    const READY: u8 = 0x80;
+    const ALLY: u8 = 0x40;
+
+    pub(super) fn prices(list: GroundList, cell: &CellFacts) -> Option<Self> {
+        let (bits, reservation) = cell.ground();
+        if list.members != 0 && reservation.is_some_and(|id| id != list.owner) {
+            return None;
+        }
+        let vehicle_claim = bits & 0x20 != 0;
+        let full = bits & 0x1c == 0x1c;
+        let infantry = if list.infantry != 0 {
+            list.infantry
+        } else if vehicle_claim {
+            2
+        } else if !full {
+            0
+        } else if reservation.is_none() {
+            7
+        } else if list.stationary == 3 {
+            6
+        } else {
+            2
+        };
+        let vehicle = if list.vehicle != 0 {
+            list.vehicle
+        } else if bits & 0x3f == 0 {
+            0
+        } else if vehicle_claim || reservation.is_some() {
+            2
+        } else {
+            // An unowned infantry reservation needs this mover's crush
+            // and weapon rules.
+            return None;
+        };
+        let owner_check = if reservation.is_some() || list.members != 0 {
+            Self::ALLY
+        } else {
+            0
+        };
+        Some(Self {
+            owner: reservation.unwrap_or(list.owner),
+            members: list.members,
+            speeds: cell.speed_mask,
+            opposing: list.opposing,
+            prices: Self::READY | owner_check | (vehicle << 3) | infantry,
+        })
+    }
+
+    /// The caller has already checked height and both ends of the edge.
+    /// A collision in the membership mask only sends the mover to a live
+    /// check. Head-on tests need the precise positions of both vehicles.
+    #[inline]
+    pub(super) fn price(&self, mover: &super::EntryMover<'_>) -> Option<u8> {
+        if self.prices & Self::READY == 0
+            || self.members & (1 << (mover.id & 31)) != 0
+            || (!mover.infantry && self.opposing & (1 << mover.mover_dir) != 0)
+            || (self.prices & Self::ALLY != 0 && !mover.asker_allies.is_allied(self.owner))
+        {
+            return None;
+        }
+        if !(mover.infantry && mover.tethered) {
+            let row = mover.speed_row?;
+            if self.speeds & (1 << row) == 0 {
+                return None;
+            }
+            if self.speeds & (0x100 << row) == 0 {
+                return Some(7);
+            }
+        }
+        Some((self.prices >> if mover.infantry { 0 } else { 3 }) & 7)
+    }
 }
 
 const _: () = assert!(std::mem::size_of::<GenSlot<GroundTraffic>>() == 16);
@@ -1756,7 +1841,7 @@ mod tests {
         let mut facts = EntryFacts::default();
         let occupied = GroundTraffic {
             members: 8,
-            infantry: 2,
+            prices: GroundTraffic::READY | 2,
             ..Default::default()
         };
         let empty = GroundTraffic::default();

@@ -1630,7 +1630,14 @@ fn read_ground_traffic(
     live: &EntryReadContext<'_>,
     cell: CellFactsRef<'_>,
 ) -> Option<entry_facts::GroundTraffic> {
-    let mut traffic = entry_facts::GroundTraffic::default();
+    let cf = cell.get();
+    if !ordinary_terrain(live, cf) {
+        return None;
+    }
+    let mut traffic = entry_facts::GroundList::default();
+    if !cf.listed(MovementLayer::Ground) {
+        return entry_facts::GroundTraffic::prices(traffic, cf);
+    }
     let occupants = EntryCell::Kept(cell).objects(live, cell.get().coord, MovementLayer::Ground);
     for member in occupants {
         let CellObjectMemberSlot::Entity { id, slot } = member else {
@@ -1670,7 +1677,19 @@ fn read_ground_traffic(
             traffic.stationary = traffic.stationary.saturating_add(1);
         }
     }
-    Some(traffic)
+    entry_facts::GroundTraffic::prices(traffic, cf)
+}
+
+#[inline]
+fn ordinary_terrain(live: &EntryReadContext<'_>, cf: &CellFacts) -> bool {
+    cf.in_playfield()
+        && !cf.terrain_object()
+        && cf.overlay().overlay_id.is_none_or(|overlay| {
+            live.rules
+                .overlay_registry()
+                .flags(overlay)
+                .is_some_and(|f| !f.wall && !f.crate_type)
+        })
 }
 
 /// Ordinary traffic on flat ground. Retain the full walk for special
@@ -1693,18 +1712,14 @@ fn plain_occupied_entry(
     {
         return None;
     }
+    if let Some(traffic) = facts.ground_traffic(target, || {
+        read_ground_traffic(live, live.cell_facts(facts, target))
+    }) && let Some(price) = traffic.price(mover) {
+        return Some(price);
+    }
     let cell_ref = live.cell_facts(facts, target);
     let cf = cell_ref.get();
-    if !cf.in_playfield() || cf.terrain_object() {
-        return None;
-    }
-    if let Some(overlay) = cf.overlay().overlay_id
-        && !live
-            .rules
-            .overlay_registry()
-            .flags(overlay)
-            .is_some_and(|f| !f.wall && !f.crate_type)
-    {
+    if !ordinary_terrain(live, cf) {
         return None;
     }
     let (bits, owner) = cf.ground();
@@ -1712,26 +1727,7 @@ fn plain_occupied_entry(
     let mut entry_result = 0u8;
     let mut stationary_infantry = 0u8;
     let mut crush_latch = false;
-    // A raw reservation can outlive the listed occupant. It still goes
-    // through the normal owner, speed and subcell checks below.
-    let listed = cf.listed(MovementLayer::Ground);
-    let friendly = listed
-        .then(|| facts.ground_traffic(target, || read_ground_traffic(live, cell_ref)))
-        .flatten()
-        .filter(|traffic| {
-            traffic.members != 0
-                && traffic.members & (1u32 << (mover.id & 31)) == 0
-                && (mover.infantry || traffic.opposing & (1 << mover.mover_dir) == 0)
-                && mover.allied_with(live, traffic.owner)
-        });
-    if let Some(traffic) = friendly {
-        entry_result = if mover.infantry {
-            traffic.infantry
-        } else {
-            traffic.vehicle
-        };
-        stationary_infantry = traffic.stationary;
-    } else if listed {
+    if cf.listed(MovementLayer::Ground) {
         let entry_facts::CellOccupantsHint::One {
             id: blocker_id,
             slot: blocker_slot,

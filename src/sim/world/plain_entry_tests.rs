@@ -652,3 +652,56 @@ fn entry_cell_kept_objects_order_matches_live_across_inline_and_multi_cases() {
         ]
     );
 }
+
+#[test]
+fn shared_prices_match_entry_for_subcell_and_vehicle_reservations() {
+    use crate::sim::occupancy::RawCellKey;
+    let (mut sim, rules) = fixture();
+    let friendly = sim.intern("Americans");
+    let hostile = sim.intern("Russians");
+    let key = RawCellKey::Real(16, 15);
+    let args = InfantryEntryArgs {
+        previous_cell: None,
+        ..east(&sim, 0)
+    };
+    for count in 0..=4 {
+        if count > 0 {
+            let id = 100 + count;
+            let mut u = GameEntity::test_default(id, "ENGINEER", "Americans", 16, 15);
+            u.set_owner_for_test(friendly);
+            u.set_type_ref_for_test(sim.intern("ENGINEER"));
+            u.set_category_for_test(EntityCategory::Infantry);
+            sim.substrate.entities.insert(u);
+            sim.substrate.occupancy.add(
+                16,
+                15,
+                id,
+                MovementLayer::Ground,
+                None,
+                CellListInsertion::from_category(EntityCategory::Infantry),
+            );
+        }
+        for owner in [None, Some(friendly), Some(hostile)] {
+            for bits in [0, 4, 8, 16, 12, 20, 24, 28, 32, 36, 60] {
+                let raw = &mut sim.substrate.raw_cell_occupation;
+                raw.write_occupant(key, MovementLayer::Ground, 0x3f, None, false);
+                raw.write_occupant(key, MovementLayer::Ground, bits, owner, true);
+                for id in [ENGINEER, TRUCK] {
+                    let (fast, full) = step(&sim, &rules, id, args);
+                    if let Some(price) = fast {
+                        assert_eq!(
+                            Ok(price),
+                            full,
+                            "count={count} bits={bits} owner={owner:?} mover={id}"
+                        );
+                    } else {
+                        assert!(
+                            count > 1 && owner == Some(hostile),
+                            "expected a price for count={count} bits={bits} owner={owner:?} mover={id}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
