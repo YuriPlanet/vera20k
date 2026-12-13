@@ -657,15 +657,7 @@ pub fn house_by_country_index(
     country: crate::rules::ruleset::CountryIdx,
     rules: &RuleSet,
 ) -> Option<InternedId> {
-    // VERA-only: a House is of `country` when its Country's name is the
-    // one `RuleSet::country_index` answers `country` for, so the name is
-    // asked of the rules once, not once per House. The index keeps the
-    // first Country of an identity: a later one of the same identity is
-    // no name's answer, and no House's.
-    let identity = rules.country_name(country)?;
-    if rules.country_index(identity) != Some(country) {
-        return None;
-    }
+    let identity = rules.country_key(country)?;
     let found = houses.order().iter().copied().find(|owner| {
         houses
             .get(owner)
