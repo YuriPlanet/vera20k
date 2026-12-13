@@ -333,6 +333,44 @@ fall between two of those think together on the next one.
   take over nearby empty civilian buildings that change hands when occupied
   (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
   Its attack-moving infantry passes empty civilian buildings along the route.
+- **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
+  spy is hidden from the commander and from every unit and defense of its
+  house that does not see through disguises, as from a player's, so neither
+  its army nor its defenses stop one. The original AI's teams answer an
+  enemy that owns a spy with attack dogs guarding its buildings; the
+  commander has no teams. While an enemy's country may build a spy (the
+  lobby shows every country), once that enemy could have one (from
+  `SpyWatchFrames=`, or once it saw an enemy battle lab or spy), it keeps
+  units that see through disguises (`DetectDisguise=`, the cheapest it can
+  build: attack dogs, Yuri Clones for Yuri) at home, apart from its army,
+  scouts, pickets, raids and transport trips, its barracks building them
+  first while it has too few (a barracks that waits for credits still builds
+  them). A Yuri Clone holding all the units it may control is no watcher.
+  The watchers cover its key buildings, those a spy costs most in (battle
+  lab: the enemy's special unit; war factories and barracks: veteran units;
+  refineries: credits): the fewest posts that bring every cell a spy enters
+  one by (the corners and the middle of each side) within a watcher's
+  reach, the distance from which it still closes on a spy its Area Guard
+  scan finds before the spy gets in (from the guard scan, both speeds and
+  `GuardAreaTargetingDelay=`: 6 cells for an attack dog against a spy).
+  Neighbouring buildings share posts; the posts by the far sides from the
+  base's middle come first, the most worth first. What a disguise-detecting
+  building of its own (a Psychic Sensor's `DetectDisguiseRange=`) sees needs
+  no post. Cheap watchers (attack dogs) next stand close enough to every
+  cell a spy enters by to stop one a transport drops beside the building
+  (4 cells for an attack dog: the spy walks 3 cells in), then on the ways
+  into the base the enemy comes by and on the side of the base towards it,
+  where no post sees; below `SpyWatchCredits=` it builds attack dogs only
+  for the far sides (Yuri Clones for all their posts). A dear watcher (a
+  Yuri Clone) watches only the refineries and war factories, at most two
+  posts a base. It keeps at most `SpyWatch=` watchers, worth at most
+  `SpyWatchPercent=` of its army (at least two). A watcher keeps the post it
+  was sent to and Area Guards it (again, if it stopped, after 150 frames).
+  The commander never targets a spy itself: the watcher's own guard scan
+  (10 cells for a dog) finds the spies that come near and attacks them, and
+  the commander leaves a watcher chasing one within 18 cells of its post to
+  the chase, as Area Guard's own leash brings it back. In a last stand the
+  watchers fight with the rest.
 - **Uses each unit for what it does.** Its GIs and Guardian GIs deploy
   where an enemy their deployed weapon hurts more is in reach (a Guardian
   GI's missiles: vehicles and aircraft), hold there while one is, and
@@ -385,8 +423,9 @@ each retreat, and a report every 900 frames.
 
 Only the VERA AI seat uses the overrides in `src/rules/vera_ai_adaptive.ini`.
 They enable `NextGen=yes`, move the rally from 14 to 10 cells, lower the
-base attack value from 6,000 to 5,400 credits and shorten the scouting
-interval from 900 to 540 frames. The earlier VERA commander used
+base attack value from 6,000 to 5,400 credits, shorten the scouting
+interval from 900 to 540 frames and keep up to 12 watchers against enemy
+spies (`SpyWatch=12`). The earlier VERA commander used
 `src/rules/vera_ai.ini` alone.
 
 The adaptive commander compares the value of building up,
@@ -673,8 +712,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
   `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,
-  `army/tactics.rs`, and `army/superweapons.rs`) leads the
-  army, fliers, ships, engineers, superweapons, spies, and MCV expansion/coastal relocation,
+  `army/tactics.rs`, `army/superweapons.rs`, and `army/spy_watch.rs`) leads the
+  army, fliers, ships, engineers, superweapons, spies, the watch against enemy
+  spies, and MCV expansion/coastal relocation,
   `groups.rs` follows the enemy groups it sees and leads its hunts, and
   `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
   save keeps it. The thinks share one table of every type's profile

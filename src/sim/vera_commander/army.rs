@@ -48,6 +48,7 @@ pub(super) mod strategy;
 mod objective;
 pub(crate) mod obstacles;
 mod scouting;
+pub(crate) mod spy_watch;
 mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;

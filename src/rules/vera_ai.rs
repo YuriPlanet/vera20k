@@ -154,6 +154,21 @@ pub struct BrainTuning {
     /// The worth it keeps home while it attacks, in percent of the biggest
     /// raid on its base in the last `GUARD_FRAMES`.
     pub guard_percent: i32,
+    /// While an enemy that may build a spy could have one, the most units
+    /// that see through disguises (`DetectDisguise=`: attack dogs, Yuri
+    /// Clones) it keeps home, apart from its army, covering its key
+    /// buildings (battle lab, war factories, barracks, refineries) and the
+    /// ways in; 0: no watch.
+    pub spy_watch: i32,
+    /// The most its watchers may be worth, in percent of its army's worth
+    /// (at least two watchers).
+    pub spy_watch_percent: i32,
+    /// The frame from which it watches for spies without having seen an
+    /// enemy battle lab or spy.
+    pub spy_watch_frames: i32,
+    /// Credits from which it builds a watcher for any post; below them only
+    /// for the far sides of its key buildings.
+    pub spy_watch_credits: i32,
     /// The frame from which a base with its first refineries and a war
     /// factory wants a radar, and the frame from which it wants a battle
     /// lab, while it has money to spare.
@@ -302,6 +317,10 @@ impl Default for BrainTuning {
             keep_scouting: true,
             guard: true,
             guard_percent: 100,
+            spy_watch: 0,
+            spy_watch_percent: 25,
+            spy_watch_frames: 5400,
+            spy_watch_credits: 1000,
             radar_frames: 4500,
             lab_frames: 9000,
             ferry_odds: true,
@@ -377,6 +396,10 @@ impl BrainTuning {
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
             guard: section.read_bool("Guard", default.guard),
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
+            spy_watch: int("SpyWatch", default.spy_watch).max(0),
+            spy_watch_percent: int("SpyWatchPercent", default.spy_watch_percent).max(0),
+            spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
+            spy_watch_credits: int("SpyWatchCredits", default.spy_watch_credits).max(0),
             radar_frames: int("RadarFrames", default.radar_frames).max(0),
             lab_frames: int("LabFrames", default.lab_frames).max(0),
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),

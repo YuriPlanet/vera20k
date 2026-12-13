@@ -358,7 +358,7 @@ fn think(
     mut dice: Dice,
     controls_forces: bool,
 ) -> Vec<Vec<CommandEnvelope>> {
-    let Some(view) = view::View::read_with_memory(
+    let Some(mut view) = view::View::read_with_memory(
         sim,
         rules,
         profiles,
@@ -405,24 +405,15 @@ fn think(
             view.starts, unexplored
         ));
     }
-    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-        .with_commander_control(tuning.commander_control)
-        .with_structure_avoidance(army::StructureAvoidance::new(
-            sim,
-            rules,
-            &view,
-            &state.memory,
-            profiles,
-        ));
-    if tuning.next_gen
+    let plans_strategy = tuning.next_gen
         && controls_forces
         && !module_claims(
             sim.houses(),
             sim.ext_modules(),
             owner,
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
-        )
-    {
+        );
+    if plans_strategy {
         army::strategy::assess(
             sim,
             rules,
@@ -432,22 +423,48 @@ fn think(
             &mut state.army,
             &mut log,
         );
-        if state.army.strategy.approach == Approach::LastStand {
-            state.wanted_building = None;
-            state.plan = army::last_stand::run(
-                sim,
-                rules,
-                &view,
-                &state.memory,
-                profiles,
-                tuning,
-                &mut state.army,
-                &mut orders,
-                &mut log,
-            );
-            report(sim, owner, frame, log);
-            return orders.groups;
-        }
+    }
+    // Units that see through disguises guard its buildings against enemy
+    // spies, apart from the army (`SpyWatch=`); the strategy above still
+    // counts them, and in a last stand every unit fights.
+    let watch = if controls_forces && state.army.strategy.approach != Approach::LastStand {
+        army::spy_watch::plan(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            tuning,
+            &state.army,
+        )
+    } else {
+        army::spy_watch::Watch::default()
+    };
+    army::spy_watch::mark(&mut view, &watch);
+    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+        .with_commander_control(tuning.commander_control)
+        .with_structure_avoidance(army::StructureAvoidance::new(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+        ));
+    if plans_strategy && state.army.strategy.approach == Approach::LastStand {
+        state.wanted_building = None;
+        state.plan = army::last_stand::run(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            tuning,
+            &mut state.army,
+            &mut orders,
+            &mut log,
+        );
+        report(sim, owner, frame, log);
+        return orders.groups;
     }
     if controls_forces {
         army::think(
@@ -461,6 +478,15 @@ fn think(
             &mut orders,
             &destroyed_at,
             &mut dice,
+            &mut log,
+        );
+        army::spy_watch::post(
+            sim,
+            &view,
+            profiles,
+            &mut state.army,
+            &mut orders,
+            &watch,
             &mut log,
         );
     }
@@ -764,6 +790,10 @@ fn think(
         balance: tuning.balance_fronts,
         siege_pressure,
         wants_spy,
+        detector: watch
+            .short()
+            .then(|| army::spy_watch::detector(sim, rules, profiles, owner))
+            .flatten(),
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
