@@ -2342,7 +2342,9 @@ impl RuleSet {
             particle_system_types_by_name,
             voxel_anim_types,
             voxel_anim_types_by_name,
-            smudge_types: SmudgeTypeRegistry::from_rules_ini(ini),
+            smudge_types: SmudgeTypeRegistry::from_type_sections(
+                processed.smudge_type_read_sections(),
+            ),
             art_registry: crate::rules::art_data::ArtRegistry::empty(),
             anim_type_art_read_states: Vec::new(),
             anim_type_images: Vec::new(),
