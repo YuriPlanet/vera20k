@@ -106,7 +106,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::WorldMap;
-use crate::sim::world::edge_cell::{Edge, find_paradrop_edge_cell};
+use crate::sim::world::edge_cell::{Edge, find_aircraft_edge_cell};
 use crate::sim::world::{PlacementEvidence, SimSoundEvent, Simulation};
 
 /// The paradrop plane. gamemd holds the literal (`0x00839708`, looked up at
@@ -724,10 +724,14 @@ pub(crate) fn send_planes(
         (house.authored_edge(), house.waypoint_edge())
     });
     let edge = Edge::authored_or_waypoint(authored, waypoint);
-    let Some(cell) = find_paradrop_edge_cell(
+    let edge_mode = rules.aircraft_edge_mode(plane_type, false);
+    let target_cell = Some((target.0 as i16, target.1 as i16));
+    let Some(cell) = find_aircraft_edge_cell(
         sim.playfield_bounds(),
         sim.map.resolved_terrain.as_ref(),
         edge,
+        edge_mode,
+        target_cell,
         &mut sim.scenario_rng,
     ) else {
         // No MapClass authority (headless fixtures): no edge to pick.

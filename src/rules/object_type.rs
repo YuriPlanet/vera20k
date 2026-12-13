@@ -67,6 +67,38 @@ pub enum ObjectCategory {
     Building,
 }
 
+/// Phobos `EdgeType`: which map edge a reinforcement aircraft spawns from or
+/// retreats to.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum AircraftEdgeMode {
+    /// The house's authored `Edge=` (or waypoint edge), the stock choice.
+    #[default]
+    Owner,
+    /// The edge nearest the target or the aircraft's current cell.
+    Closest,
+    /// A random one of the four edges, drawn before the stock edge scan.
+    Random,
+}
+
+impl AircraftEdgeMode {
+    /// Phobos' case-insensitive `EdgeType` parser. Invalid text keeps the
+    /// caller's current value, so this answers `None`.
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        if raw.eq_ignore_ascii_case("owner") {
+            Some(Self::Owner)
+        } else if raw.eq_ignore_ascii_case("closest") {
+            Some(Self::Closest)
+        } else if raw.eq_ignore_ascii_case("random") {
+            Some(Self::Random)
+        } else {
+            None
+        }
+    }
+}
+
 /// `TechnoTypeClass+394`: constructor710CA5 and INI reader477590.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(i32)]
@@ -884,9 +916,28 @@ pub struct ObjectType {
     /// aircraft sets after Unlimbo, overriding its own `FlightLevel`. `None`
     /// keeps the type's flight level. Read only from `[AircraftTypes]`.
     pub spawn_height: Option<i32>,
+    /// Phobos `AircraftTypeExt::SpawnFromEdge`: the edge a reinforcement
+    /// aircraft of this type enters from. `None` defers to
+    /// `[General] AircraftSpawnFromEdge`. Read only from `[AircraftTypes]`.
+    pub spawn_from_edge: Option<AircraftEdgeMode>,
+    /// Phobos `AircraftTypeExt::RetreatToEdge`: the edge this aircraft heads
+    /// for in Mission_Retreat. `None` defers to
+    /// `[General] AircraftRetreatToEdge`. Read only from `[AircraftTypes]`.
+    pub retreat_to_edge: Option<AircraftEdgeMode>,
     /// TechnoType+C95: ctor7113B9=false, ReadINI712350..712373 reads
     /// IsDropship; Fly4CDA28 selects its distinct vertical motion.
     pub is_dropship: bool,
+    /// Phobos `AircraftTypeExt::LandingAnim` (`Ext/AircraftType/Body.cpp:41`):
+    /// overrides the landing animation selected by
+    /// [`crate::rules::ruleset::RuleSet::landing_anim_for`]. Unset falls back
+    /// to the `[AudioVisual] DefaultLandingAnim*` keys. Read only for an
+    /// AircraftType; an unknown name is treated as unset by the resolver.
+    landing_anim: Option<String>,
+    /// Phobos `TechnoTypeExt::CrashSpin.Multiplier` (hook `0x4DECBB`,
+    /// `Ext/Techno/Hooks.Misc.cpp:978-999`): scales the visual spin rates
+    /// Crash writes; 1.0 keeps the retail rates and `<=0` skips the spin
+    /// block and its three Scenario draws.
+    crash_spin_multiplier: f32,
     /// Phobos `AircraftTypeExt::FlyNoWobbles`: overrides whether the Fly
     /// `Draw_Point` wobble runs, which retail gates on `IsDropship` alone at
     /// `0x4CF8B1`. Unset defers to `[AudioVisual] FlyNoWobbles`, then to that

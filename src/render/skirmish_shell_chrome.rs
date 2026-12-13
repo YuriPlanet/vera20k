@@ -185,6 +185,10 @@ pub struct SkirmishShellChromeAtlas {
     wol_setup_icons: [Option<SkirmishShellChromeEntry>; 2],
     /// VERA's online room: the lobby's badge PCX images by file name.
     wol_badges: Vec<(&'static str, SkirmishShellChromeEntry)>,
+    /// VERA's room roster: the amber hourglass's four animation frames and
+    /// the ping bars for 0 (unknown) through 4 ([`push_room_icons`]).
+    hourglass_frames: [Option<SkirmishShellChromeEntry>; 4],
+    ping_icons: [Option<SkirmishShellChromeEntry>; 5],
     pub lower_side_640_lwscrns: Option<SkirmishShellChromeEntry>,
     pub lower_side_large_lwscrnl: Option<SkirmishShellChromeEntry>,
     mode_two_dialog_backgrounds: [Option<SkirmishShellChromeEntry>; 4],
@@ -335,6 +339,16 @@ impl SkirmishShellChromeAtlas {
             .iter()
             .find(|(name, _)| *name == file)
             .map(|(_, entry)| *entry)
+    }
+
+    /// VERA's room roster: a frame of the busy hourglass, animated.
+    pub fn hourglass(&self, frame: usize) -> Option<SkirmishShellChromeEntry> {
+        self.hourglass_frames[frame % 4]
+    }
+
+    /// VERA's room roster: the ping bars of `level` (0 unknown, 4 best).
+    pub fn ping(&self, level: u8) -> Option<SkirmishShellChromeEntry> {
+        self.ping_icons[usize::from(level).min(4)]
     }
 
     /// BB5DAFE0 gives the host glyph precedence, then accepted, else no icon.
@@ -715,6 +729,7 @@ pub fn build_skirmish_shell_chrome_atlas(
         wide.then(|| crate::render::movie_backdrop::picture_folder(settings_dir))
             .flatten(),
     );
+    push_room_icons(&mut art);
     let (texture, labels) = art.pack(gpu, batch, "Skirmish shell chrome")?;
     let get = |label: &str| labels.get(label);
     let first = |label: &str| labels.frame(label, 0);
@@ -752,6 +767,8 @@ pub fn build_skirmish_shell_chrome_atlas(
         wol_badges: crate::ui::wol_lobby::badge_files()
             .filter_map(|name| Some((name, get(name)?)))
             .collect(),
+        hourglass_frames: labels.frames("hourglass"),
+        ping_icons: labels.frames("ping"),
         lower_side_640_lwscrns: first("lwscrns.shp"),
         lower_side_large_lwscrnl: first("lwscrnl.shp"),
         mode_two_dialog_backgrounds: mode_two_dialog_labels(
@@ -812,6 +829,49 @@ pub fn build_skirmish_shell_chrome_atlas(
             .filter_map(|name| Some((name.to_string(), get(&name.to_ascii_lowercase())?)))
             .collect(),
     })
+}
+
+/// The room roster's own icons, original pixel art: the amber hourglass's
+/// four animation frames (from one 64x16 strip) in the status slot of a busy
+/// player, and the ping bars for a known round trip (4 best to 1) or none
+/// (0, all grey).
+fn push_room_icons(art: &mut ChromeArt<'_>) {
+    let hourglass = include_bytes!("room_icons/hourglass-amber-anim-16.png");
+    if let Ok(strip) = image::load_from_memory_with_format(hourglass, image::ImageFormat::Png) {
+        let strip = strip.into_rgba8();
+        let (width, height) = strip.dimensions();
+        let frame_w = width / 4;
+        if frame_w > 0 {
+            for frame in 0..4u32 {
+                let piece = image::imageops::crop_imm(&strip, frame * frame_w, 0, frame_w, height);
+                art.push(ChromePiece {
+                    label: format!("hourglass#{frame}"),
+                    width: frame_w,
+                    height,
+                    rgba: piece.to_image().into_raw(),
+                });
+            }
+        }
+    }
+    let pings: [&[u8]; 5] = [
+        include_bytes!("room_icons/ping-0-16.png"),
+        include_bytes!("room_icons/ping-1-16.png"),
+        include_bytes!("room_icons/ping-2-16.png"),
+        include_bytes!("room_icons/ping-3-16.png"),
+        include_bytes!("room_icons/ping-4-16.png"),
+    ];
+    for (level, bytes) in pings.into_iter().enumerate() {
+        let Ok(icon) = image::load_from_memory_with_format(bytes, image::ImageFormat::Png) else {
+            continue;
+        };
+        let icon = icon.into_rgba8();
+        art.push(ChromePiece {
+            label: format!("ping#{level}"),
+            width: icon.width(),
+            height: icon.height(),
+            rgba: icon.into_raw(),
+        });
+    }
 }
 
 /// The owner-draw combo faces the atlas bakes, in packing order: Skirmish

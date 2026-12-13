@@ -1075,7 +1075,7 @@ pub(crate) struct MapLoadInitial {
     generated_rules: Option<PreparedScenarioRules>,
 }
 
-struct PreparedScenarioRules {
+pub(super) struct PreparedScenarioRules {
     native: crate::rules::process_owner::NativeScenarioRulesLoad,
     team_ai_registry: crate::rules::team_ai_ini::TeamAiIniRegistry,
     rules_at_ai_read: Option<RuleSet>,
@@ -1085,7 +1085,7 @@ struct PreparedScenarioRules {
 
 /// The rules, AI registry, AI-read rules, fixed Art, receipt, Wasm modules
 /// and merged rules text of one scenario rules load.
-type ScenarioRulesParts = (
+pub(super) type ScenarioRulesParts = (
     RuleSet,
     crate::rules::team_ai_ini::TeamAiIniRegistry,
     Option<RuleSet>,
@@ -1096,7 +1096,7 @@ type ScenarioRulesParts = (
 );
 
 impl PreparedScenarioRules {
-    fn into_parts(self) -> ScenarioRulesParts {
+    pub(super) fn into_parts(self) -> ScenarioRulesParts {
         let (rules, processed_ini, art, receipt) = self.native.into_parts();
         (
             rules,
@@ -1136,7 +1136,7 @@ fn load_scenario_ext_modules(
 /// Process state remains in `owner`; this value carries immutable projections
 /// and the constructor receipt, never another live registry. VERA: `ai_file`
 /// is the AI INI the load reads (`LoadingStartup::ai_file`).
-fn prepare_scenario_rules(
+pub(super) fn prepare_scenario_rules(
     owner: &mut crate::rules::process_owner::NativeRulesProcessOwner,
     assets: &mut AssetManager,
     prefix: crate::rules::process_owner::NativeScenarioRulesPrefix<'_>,
@@ -2737,7 +2737,7 @@ pub(crate) fn load_map_from_initial(
 /// the game folder's terrain, as a selected mod's game and every other load
 /// do; its start then agrees on those files
 /// (`ProcessAssets::match_terrain_digest`).
-fn load_match_theater(
+pub(super) fn load_match_theater(
     asset_manager: &mut crate::assets::asset_manager::AssetManager,
     map: &crate::map::map_file::MapFile,
     network: bool,
