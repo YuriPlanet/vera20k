@@ -191,8 +191,6 @@ pub(super) fn tick_cloud(
         flight::Batch::plan(
             &sys.particles,
             &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             frame,
@@ -238,13 +236,15 @@ pub(super) fn tick_cloud(
         };
         match rules.particle_type(p.type_id).behaves_like {
             ParticleBehavesLike::Gas => {
-                if let Err(error) = tick_particle(
+                let prepared = flight.as_ref().and_then(|b| b.answer(index, p.coords));
+                if let Err(error) = tick_gas(
                     &mut p,
                     sim,
                     rules,
                     owner_house,
                     owner_entity,
                     context.reborrow(),
+                    prepared,
                 ) {
                     super::system_ai::retire_refused(&mut p, &error);
                 }
@@ -370,26 +370,44 @@ pub(super) fn tick_particle(
     owner: Option<u64>,
     context: UninitContext<'_>,
 ) -> Result<(), SparkSystemTickError> {
+    tick_gas(p, sim, rules, owner_house, owner, context, None)
+}
+
+/// A child due to deal damage can still use its prepared collision.
+/// Drift, damage and expiry remain in the original reverse order.
+fn tick_gas(
+    p: &mut Particle,
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner_house: Option<InternedId>,
+    owner: Option<u64>,
+    context: UninitContext<'_>,
+    prepared: Option<flight::Flight>,
+) -> Result<(), SparkSystemTickError> {
     if sim.session.binary_frame() & 1 == 0 {
         roll_drift(
             p,
             particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
         );
-        let terrain = sim.map.resolved_terrain.as_ref();
-        p.motion = flight::vertical(rules);
-        let world = if terrain.is_some() {
-            Some(SparkCollisionWorld::new(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.interner,
-                terrain,
-                sim.map.overlay_grid.as_ref(),
-                rules,
-            )?)
+        if let Some(step) = prepared {
+            step.apply(p);
         } else {
-            None
-        };
-        flight::probe(p.coords, p.motion, terrain, world.as_ref())?.apply(p);
+            let terrain = sim.map.resolved_terrain.as_ref();
+            p.motion = flight::vertical(rules);
+            let world = if terrain.is_some() {
+                Some(SparkCollisionWorld::new(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    terrain,
+                    sim.map.overlay_grid.as_ref(),
+                    rules,
+                )?)
+            } else {
+                None
+            };
+            flight::probe(p.coords, p.motion, terrain, world.as_ref())?.apply(p);
+        }
     }
     let pt = rules.particle_type(p.type_id);
     p.damage_counter = p.damage_counter.wrapping_sub(1);
@@ -779,14 +797,18 @@ fn destination(
 ) -> Result<IVec3, SparkWorldError> {
     let mut coords = wind_step(p.coords, pt, wind, frame);
     if frame & 1 != 0 {
-        coords.x = X87::ftol_i32_low_masked(X87::add(
-            X87::load_i32(coords.x),
-            X87::load_f32(p.motion[0]),
-        ));
-        coords.y = X87::ftol_i32_low_masked(X87::add(
-            X87::load_i32(coords.y),
-            X87::load_f32(p.motion[1]),
-        ));
+        if !p.motion[0].is_zero() {
+            coords.x = X87::ftol_i32_low_masked(X87::add(
+                X87::load_i32(coords.x),
+                X87::load_f32(p.motion[0]),
+            ));
+        }
+        if !p.motion[1].is_zero() {
+            coords.y = X87::ftol_i32_low_masked(X87::add(
+                X87::load_i32(coords.y),
+                X87::load_f32(p.motion[1]),
+            ));
+        }
         let floor = ground(terrain, coords)?.wrapping_add(5);
         if coords.z > floor {
             coords.z = coords.z.wrapping_sub(coords.z.wrapping_sub(floor).min(2));
