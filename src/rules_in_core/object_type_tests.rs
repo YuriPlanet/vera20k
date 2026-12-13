@@ -499,6 +499,39 @@ fn grinding_extension_keys_are_read_only_for_buildings() {
 }
 
 #[test]
+fn docking_offsets_keep_sparse_radio_slots_up_to_the_contact_limit() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::object_type::DOCK_CONTACT_LIMIT;
+    use crate::rules::ruleset::RuleSet;
+
+    let ini = IniFile::from_str(
+        "[BuildingTypes]\n0=PAD\n1=SMALL\n2=EMPTY\n\
+         [PAD]\nNumberOfDocks=300\n[SMALL]\nNumberOfDocks=4\n[EMPTY]\nNumberOfDocks=4\n",
+    );
+    let art = IniFile::from_str(
+        "[PAD]\nDockingOffset255=-1,2,-3\nDockingOffset8=10,20,30\nDockingOffset0=5,6,7\n\
+         dockingoffset4=7,8,9\n\
+         DockingOffset03=4,5,6\nDockingOffset5=12,bad,7\nDockingOffset+6=1,2,3\n\
+         [SMALL]\nDockingOffset2=11,12,13\nDockingOffset8=10,20,30\n\
+         [EMPTY]\nDockingOffset256=4,5,6\nDockingOffset999999999999999999999=4,5,6\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    let pads = &rules.object("PAD").unwrap().pads;
+    assert_eq!(pads.len(), DOCK_CONTACT_LIMIT as usize);
+    assert_eq!(pads[0].lepton_offset, (5, 6, 7));
+    assert!(pads[1..8].iter().all(|p| p.lepton_offset == (0, 0, 0)));
+    assert_eq!(pads[8].lepton_offset, (10, 20, 30));
+    assert_eq!(pads[255].lepton_offset, (-1, 2, -3));
+    let small = &rules.object("SMALL").unwrap().pads;
+    assert_eq!(small.len(), 4);
+    assert_eq!(small[2].lepton_offset, (11, 12, 13));
+    assert_eq!(small[3].lepton_offset, (0, 0, 0));
+    assert!(rules.object("EMPTY").unwrap().pads.is_empty());
+}
+
+#[test]
 fn signed_dock_count_is_distinct_from_contact_capacity() {
     #[derive(serde::Deserialize)]
     struct Row {
