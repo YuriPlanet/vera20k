@@ -439,9 +439,22 @@ network messages.
 The rally point stays near home even after a distant capture. On long
 approaches, reinforcements follow the group at the next waypoint
 even if a detour leaves others behind. Distant units count less when the
-commander decides whether the front can fight safely. Vehicles concentrate
-fire on threats in range and divide their shots between damaged targets.
-After a breakthrough the army looks for its next objective nearby.
+commander decides whether the front can fight safely.
+
+When picking a target, VERA AI weighs the building itself more heavily
+than the chance to attack its neighbors. It estimates each opponent’s power
+separately from scouted buildings. A power plant gets extra credit only
+when losing that plant would put its owner below the estimated demand
+and disable known defenses.
+
+Vehicles and infantry weigh threats in range against the damage already
+assigned to them. They keep their aim in close calls and can switch to a
+more dangerous target. On the way in, part of the column can fire on
+an exposed miner. At the objective, a few units can finish a damaged
+refinery or factory while the others fight its defenders. They can do
+this even when the building is a target of opportunity. The main attack
+keeps its destination. After a breakthrough the army looks for its next
+objective nearby.
 
 ### VERA AI’s last stand
 

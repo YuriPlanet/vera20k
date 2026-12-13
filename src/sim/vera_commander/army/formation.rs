@@ -519,6 +519,34 @@ pub(super) fn gather(
     }
 }
 
+/// Estimate each enemy's power using only buildings the commander knows.
+/// The candidate list may cover only one flank of a much larger base.
+#[derive(Default)]
+struct KnownPower {
+    made: i64,
+    drawn: i64,
+    defenses: i64,
+}
+
+impl KnownPower {
+    fn observe(&mut self, profile: &Profile, worth: impl FnOnce() -> i64) {
+        let power = i64::from(profile.power);
+        self.made += power.max(0);
+        self.drawn += (-power).max(0);
+        if profile.powered && profile.kind == Kind::Defense {
+            self.defenses += worth();
+        }
+    }
+
+    fn disabled_value(&self, lost: i64) -> i64 {
+        if lost > 0 && self.made >= self.drawn && self.made - lost < self.drawn {
+            self.defenses / 2
+        } else {
+            0
+        }
+    }
+}
+
 /// The best enemy building to attack: its worth over its defense and its
 /// distance from the units that reach it, by the share of the army that
 /// does. Among those about as good as the best, the one `lean` leans to.
@@ -545,20 +573,35 @@ pub(super) fn choose_target(
 ) -> Option<Target> {
     let flier_value = force_of(fliers, profiles).value;
     let flier_center = centroid(fliers);
-    // The power the enemy buildings it knows make and draw, and the worth of
-    // those of its defenses that stop while it is short of power.
-    let mut made: i64 = 0;
-    let mut drawn: i64 = 0;
-    let mut powered: i64 = 0;
-    for &(_, _, type_id) in buildings {
-        if let Some(profile) = profiles.get(type_id) {
-            made += i64::from(profile.power.max(0));
-            drawn += i64::from((-profile.power).max(0));
-            if profile.powered && profile.kind == Kind::Defense {
-                powered += building_worth(sim, rules, type_id);
+    let mut grids = BTreeMap::<InternedId, KnownPower>::new();
+    let mut legacy_grid = KnownPower::default();
+    if tuning.power_targets {
+        if tuning.next_gen {
+            for object in memory.objects.values().filter(|o| o.building && !o.lost) {
+                if let Some(profile) = profiles.get(object.type_id) {
+                    grids
+                        .entry(object.owner)
+                        .or_default()
+                        .observe(profile, || building_worth(sim, rules, object.type_id));
+                }
+            }
+        } else {
+            // Historical recordings estimated one network for the entire area.
+            for &(_, _, ty) in buildings {
+                if let Some(profile) = profiles.get(ty) {
+                    legacy_grid.observe(profile, || building_worth(sim, rules, ty));
+                }
             }
         }
     }
+    let economic_value = |ty| {
+        let value = building_worth(sim, rules, ty);
+        if tuning.group_forces && profiles.get(ty).is_some_and(|p| p.mobile_refinery) {
+            value / 8
+        } else {
+            value
+        }
+    };
     let scored: Vec<(i64, Target)> = buildings
         .iter()
         .filter(|(id, _, _)| !avoid.iter().any(|(avoided, _)| avoided == id))
@@ -616,36 +659,42 @@ pub(super) fn choose_target(
                     .iter()
                     .filter(move |(_, other, _)| distance_sq(*other, cell) <= 64)
             };
-            // Breaking the power plants here leaves the enemy short of power:
-            // its powered defenses stop, half their worth while it rebuilds.
-            let lost: i64 = around()
-                .filter_map(|&(_, _, other)| profiles.get(other))
-                .map(|profile| i64::from(profile.power.max(0)))
-                .sum();
-            let unpowers =
-                if tuning.power_targets && lost > 0 && made >= drawn && made - lost < drawn {
-                    powered / 2
-                } else {
-                    0
-                };
-            let worth: i64 = around()
-                .map(|&(_, _, other)| {
-                    // A mobile refinery (Yuri's Slave Miner, `YAREFN`) packs up
-                    // and moves around ore fields; under `GroupForces=yes`,
-                    // score it below fixed base structures so the army finishes
-                    // the enemy's real base instead of chasing moving miners.
-                    if tuning.group_forces
-                        && profiles
-                            .get(other)
-                            .is_some_and(|profile| profile.mobile_refinery)
-                    {
-                        building_worth(sim, rules, other) / 8
-                    } else {
-                        building_worth(sim, rules, other)
-                    }
-                })
-                .sum::<i64>()
-                + unpowers;
+            let (worth, unpowers) = if tuning.next_gen {
+                let site = memory.objects.get(&id);
+                // Only credit the plant that actually takes this owner below
+                // demand. Nearby buildings and other players keep their power.
+                let unpowers = site
+                    .and_then(|object| grids.get(&object.owner))
+                    .zip(profiles.get(type_id))
+                    .map_or(0, |(power, p)| power.disabled_value(i64::from(p.power)));
+                // A minor structure in the middle of a base should not be
+                // worth the entire base. Count nearby follow-up opportunities
+                // only up to the value of the building we can actually break.
+                let direct = economic_value(type_id);
+                let neighbors = around()
+                    .filter(|(other, _, _)| *other != id)
+                    .filter(|(other, _, _)| {
+                        site.is_some_and(|site| {
+                            memory
+                                .objects
+                                .get(other)
+                                .is_some_and(|near| near.owner == site.owner)
+                        })
+                    })
+                    .map(|&(_, _, ty)| economic_value(ty))
+                    .sum::<i64>();
+                (direct + (neighbors / 4).min(direct) + unpowers, unpowers)
+            } else {
+                let lost = around()
+                    .filter_map(|&(_, _, ty)| profiles.get(ty))
+                    .map(|p| i64::from(p.power.max(0)))
+                    .sum();
+                let unpowers = legacy_grid.disabled_value(lost);
+                (
+                    around().map(|&(_, _, ty)| economic_value(ty)).sum::<i64>() + unpowers,
+                    unpowers,
+                )
+            };
             let distance = i64::from(isqrt(distance_sq(cell, from)));
             let score = worth * 1000 / (1000 + defense.value) * 100 / (40 + distance) * reaching
                 / total.max(1);
