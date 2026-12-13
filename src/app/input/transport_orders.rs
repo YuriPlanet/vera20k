@@ -10,6 +10,28 @@ use crate::rules::object_type::ObjectType;
 use crate::sim::command::Command;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::world::ControlProjection;
+
+/// A campaign can assign the player several houses through PlayerControl.
+/// A civilian building takes its first occupant's house when garrisoned.
+pub(super) fn controlled_garrison(
+    control: &ControlProjection<'_>,
+    entity: &GameEntity,
+) -> bool {
+    entity.category() == EntityCategory::Structure
+        && !entity.passenger_role().occupants().is_empty()
+        && control.can_order(entity.owner())
+}
+
+/// Preserve owner-based orders for transports and absorber cargo. Only an
+/// actual garrison can additionally be emptied through campaign control.
+pub(super) fn can_order_self(
+    control: &ControlProjection<'_>,
+    entity: &GameEntity,
+    player: InternedId,
+) -> bool {
+    control.can_order_from(entity.owner(), player) || controlled_garrison(control, entity)
+}
 
 /// Resolve self-click/cursor unload and the aircraft deploy key.
 /// Unit transport D is handled by dispatch's separate Event9 route.
@@ -27,13 +49,13 @@ pub fn unload_command(
 
 pub(super) fn unload_command_with(
     sim: &crate::sim::world::Simulation,
-    control: &crate::sim::world::ControlProjection<'_>,
+    control: &ControlProjection<'_>,
     entity: &GameEntity,
     obj: Option<&ObjectType>,
     local_owner: Option<InternedId>,
 ) -> Option<Command> {
     let can_order = match local_owner {
-        Some(owner) => control.can_order_from(entity.owner(), owner),
+        Some(owner) => can_order_self(control, entity, owner),
         None if sim.session().has_custom_control_grants() => control.can_order(entity.owner()),
         None => true,
     };

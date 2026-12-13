@@ -1238,7 +1238,7 @@ pub(super) fn capability_cursor_for_hover(
     // admission with click/deploy-key, including loaded mobile transports.
     if selected == [hover.stable_id]
         && let (Some(rules), Some(entity), Some(viewer)) = (rules, hovered_entity, viewer)
-        && control.can_order_from(entity.owner(), viewer)
+        && super::transport_orders::can_order_self(&control, entity, viewer)
         && !entity.berserk.is_active()
         && !entity.is_warped_out()
     {
