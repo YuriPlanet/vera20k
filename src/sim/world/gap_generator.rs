@@ -282,6 +282,7 @@ fn building_operational_state_for_mission(
 ) -> Option<bool> {
     let (entity, hot) = entities.get_with_hot(id)?;
     operational_state_of(
+        entities,
         interner,
         power_states,
         binary_frame,
@@ -295,6 +296,7 @@ fn building_operational_state_for_mission(
 
 /// [`building_operational_state_for_mission`] of an object already read.
 fn operational_state_of(
+    entities: &EntityStore,
     interner: &StringInterner,
     power_states: &PowerStates,
     binary_frame: u32,
@@ -308,18 +310,26 @@ fn operational_state_of(
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
+    let keeps_online = rules.ares()
+        && power_states
+            .get(&entity.owner())
+            .is_some_and(|state| state.keeps_online(&object.id));
     let facts = power_system::OperationalFacts {
         // `0x004555DA`: an offline building (independent latch) is not
-        // operational unless two retained Tesla chargers bypass it.
+        // operational unless enough retained Tesla charge bypasses it.
         online: entity.building_online(),
-        tesla_chargers: entity.building.tesla_charge.chargers().len() as i32,
-        charger_bypass: {
-            let keep = rules.ares()
-                && power_states
-                    .get(&entity.owner())
-                    .is_some_and(|state| state.keeps_online(&object.id));
-            if keep { 0 } else { 2 }
+        tesla_chargers: entity
+            .building
+            .tesla_charge
+            .operational_charge_levels(entities, interner, rules),
+        charger_bypass: if keeps_online {
+            0
+        } else if rules.phobos() {
+            object.overpower_keep_online
+        } else {
+            2
         },
+        charger_bypass_ignores_charge: keeps_online,
         emp_remaining: entity.emp_remaining(),
         health: health.current(),
         powered: object.powered,
@@ -428,6 +438,7 @@ pub(crate) fn visit_building_operational(
         .get_with_hot(id)
         .filter(|(_, hot)| hot.status().is_object_alive() && !hot.status().in_limbo())?;
     let operational = operational_state_of(
+        entities,
         interner,
         power_states,
         session.binary_frame(),

@@ -1427,12 +1427,18 @@ impl FogState {
         origin: (u16, u16, i32),
         radius: i32,
         inner: i32,
+        ares: bool,
         native_cells: Option<&NativeCellQuery<'_>>,
     ) {
-        let inputs = (origin, radius, inner);
+        let inputs = (origin, radius, inner, ares);
         if self.border_geometry.inputs != Some(inputs) {
+            let walk = if ares {
+                super::ares_border_into
+            } else {
+                super::sight_border_into
+            };
             self.border_geometry.bounds =
-                super::sight_border_into(origin, radius, inner, &mut self.border_geometry.cells);
+                walk(origin, radius, inner, &mut self.border_geometry.cells);
             self.border_geometry.inputs = Some(inputs);
         }
         let Some(bounds) = self.border_geometry.bounds else {
@@ -1445,6 +1451,11 @@ impl FogState {
             &self.border_geometry.cells,
             native_cells,
         );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn last_border_cells(&self) -> &[(u16, u16)] {
+        &self.border_geometry.cells
     }
 
     /// Original Display4A9890, via Map653810/Execute16. Unlike4A9CA0 it

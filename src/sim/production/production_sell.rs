@@ -801,15 +801,26 @@ pub(super) fn undeploys(rules: &RuleSet, object: &crate::rules::object_type::Obj
 /// UpdateAnimation's archive-less sale (`0x00451186..0x004511DF`): an
 /// `UndeploysInto=` building with no ArchiveTarget completes its pack-up at
 /// stage `0x17` only while its effective mission is Selling (4511C7..4511DD).
-pub(crate) fn archive_less_sale(
+/// Phobos' `BuildingClass_AnimationAI_SellBuildup` at `0x4511D6` replaces the
+/// stock `cmp [esi+F8], 0x17` with a BuildingType's `SellBuildupLength`
+/// (default 23); its Continue `0x4511DF` sets the ready latch and its Skip
+/// `0x4511E6` takes the ordinary path. The returned length is the stage value
+/// at which the sale becomes ready; `None` marks a sale that uses the ordinary
+/// end-of-sequence test.
+pub(crate) fn archive_less_sale_length(
     rules: &RuleSet,
     type_id: &str,
     entity: &crate::sim::game_entity::GameEntity,
     mission: crate::sim::mission::MissionCom,
-) -> bool {
-    entity.building_down(mission)
+) -> Option<i32> {
+    (entity.building_down(mission)
         && undeploy_target(rules, type_id).is_some()
-        && !sale_archive(entity, mission)
+        && !sale_archive(entity, mission))
+    .then(|| {
+        rules
+            .object(type_id)
+            .map_or(23, |object| object.sell_buildup_length(rules))
+    })
 }
 
 /// The building's ArchiveTarget (`+0x218`); the player's undeploy order

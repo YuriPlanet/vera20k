@@ -1595,3 +1595,89 @@ fn a_rejected_owner_still_enters_the_client_map_once() {
         "a computer house opens no client map"
     );
 }
+
+#[test]
+fn ares_regrowth_protects_ground_sight_but_aircraft_run_both_passes() {
+    use crate::sim::arena_fixture::{OPEN_PLAYFIELD, clear_ground_ini, rival_arena_with_size};
+
+    let mut rules =
+        crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini("[General]\n")).unwrap();
+    rules.set_ares_for_test(true);
+    for (category, height, distance) in [
+        (EntityCategory::Unit, 0, 25),
+        (EntityCategory::Aircraft, 0, 1),
+        (EntityCategory::Aircraft, 208, 25),
+    ] {
+        let mut sim = rival_arena_with_size(&rules, 7, 128);
+        sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
+            base: 64,
+            ..OPEN_PLAYFIELD
+        }));
+        sim.set_playfield_size_height_for_test(Some(64));
+        sim.fog = crate::sim::vision::FogState::new(128, 128);
+        let owner = sim.interner.get("Americans").unwrap();
+        sim.session.set_current_house_for_test(Some(owner));
+        sim.session.game_options_mut_for_test().fog_of_war = true;
+        // Set flight altitude independently of the level ground below it.
+        let id = actor(&mut sim, owner, (63, 63), (128, 128), category);
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_in_playfield_for_test(true);
+        entity.seldom.sight.set_vision_range_for_test(30);
+        entity.position.set_exact_z_leptons_for_test(Some(height));
+        let cell = (63 + distance, 63);
+        sim.fog.reveal_map_cell(
+            owner,
+            cell,
+            false,
+            None,
+            vision::MapRevealProjection::Transient,
+        );
+        assert!(sim.fog.begin_fog_regrowth_cell(owner, cell, None));
+        assert!(sim.fog.admits_fog_reveal(owner, cell, None));
+        let ((), trace) = trace_reveal_calls(|| {
+            reveal_uncached_object_sight(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &mut sim.reveal_viewers,
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                false,
+                true,
+                Some(owner),
+                UninitContext::new(&rules),
+            );
+        });
+        let aircraft = category == EntityCategory::Aircraft;
+        assert_eq!(trace.walks.len(), if aircraft { 2 } else { 1 });
+        for walk in trace.walks {
+            assert!(
+                walk.contains(&cell),
+                "{category:?} at height {height}, {} cells",
+                walk.len()
+            );
+            assert_eq!(walk.len(), if distance == 1 { 9 } else { 2521 });
+        }
+        assert_eq!(sim.fog.fog_cell_initialized(owner, cell, None), aircraft);
+        if !aircraft {
+            assert!(trace.notifications.is_empty());
+        }
+    }
+}

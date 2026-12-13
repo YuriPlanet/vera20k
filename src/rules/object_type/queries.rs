@@ -869,6 +869,17 @@ impl ObjectType {
                 .unwrap_or(rules.general.explodes_during_buildup)
     }
 
+    /// Phobos `BuildingTypeExt::SellBuildupLength`: the number of buildup
+    /// frames an archive-less `UndeploysInto=` sale plays before it becomes
+    /// ready. The stock answer is 23; a game with Phobos off keeps it.
+    pub fn sell_buildup_length(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if rules.phobos() {
+            self.phobos_sell_buildup_length.unwrap_or(23)
+        } else {
+            23
+        }
+    }
+
     /// Phobos `Parasite.AllowWaterExit`: the type's value, else `[General]`'s.
     /// `None` keeps the original release rule, the type's `Naval=` byte. Only
     /// a game with Phobos switched on reads it.
@@ -1762,6 +1773,12 @@ impl ObjectType {
 
     pub fn damage_sound(&self) -> Option<&str> {
         self.damage_sound.as_deref()
+    }
+
+    /// Phobos `BuildingTypeExt::DisableDamageSound`: this building's struck cue
+    /// stays silent.
+    pub const fn disable_damage_sound(&self) -> bool {
+        self.disable_damage_sound
     }
 
     pub fn secret_lab(&self) -> &crate::rules::secret_lab::SecretLabRules {

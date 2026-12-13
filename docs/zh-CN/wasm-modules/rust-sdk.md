@@ -535,10 +535,11 @@ let me = House(seat.unwrap_or(0)); // House(0) 表示没有座位
 | --- | --- | --- |
 | 读取：`get`、`get_many`、`find`、`var_get`、`rules_get`、名字、`has_kind`、`random`、`log` | 总是 | |
 | `order` | 自己的阵营 | 其他任何阵营 |
-| `set` | 自己阵营的 `ControlDomains`、自己单位的 `Mission`、自己触发器的 `Enabled` | 其他所有属性和对象 |
+| `set` | 自己阵营的 `ControlDomains`、`IgnorePrerequisites` 和 `InstantProduction`，自己单位的 `Mission`，自己触发器的 `Enabled` | 其他所有属性和对象 |
 | `trigger_create` | 所有动作都是 `Module` 投递、且不做决策的触发器 | 带其他动作，或带决策（`decide_key`） |
 | `trigger_remove`、`trigger_bind`、`trigger_unbind` | 自己的触发器 | 其他模块的触发器 |
-| `action`、`modify`、`unmodify`、`var_set`、`rules_set`、`ini_register`、`send_notify` | | 总是 |
+| `action` | 对自己阵营的 `AddMoney` | 其他所有动作 |
+| `modify`、`unmodify`、`var_set`、`rules_set`、`ini_register`、`send_notify` | | 总是 |
 
 mod 和地图的模块不能给机器人的阵营下指令、设置任务或认领领域。机器人可以在自己的阵营上写 `ControlDomains`，把某个领域交还给游戏 AI。
 

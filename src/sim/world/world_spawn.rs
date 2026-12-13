@@ -80,8 +80,8 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::vision::FogState;
-use crate::sim::vision::MAX_SIGHT_RANGE;
 use crate::sim::vision::RevealViewers;
+use crate::sim::vision::sight_radius;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::PlanningState;
@@ -654,7 +654,7 @@ impl Simulation {
 
                 let sight_range =
                     authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules)
-                        .map(|obj| (obj.sight.max(0) as u16).min(MAX_SIGHT_RANGE))
+                        .map(|obj| sight_radius(obj.sight, rules.ares()))
                         .unwrap_or_else(|| {
                             Self::default_vision_range_for_category(map_ent.category)
                         });

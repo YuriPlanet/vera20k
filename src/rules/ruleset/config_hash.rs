@@ -461,6 +461,28 @@ impl RuleSet {
                     .collect::<BTreeMap<_, _>>()
                     .hash(&mut hasher);
             }
+            // Phobos `SellBuildupLength` changes when an archive-less
+            // `UndeploysInto=` sale becomes ready. Fold it only when a type
+            // authors a non-default length, so an unused game keeps its old
+            // hash.
+            let sell_buildup_length_changed = self.object_list.iter().any(|object| {
+                object
+                    .phobos_sell_buildup_length
+                    .is_some_and(|length| length != 23)
+            });
+            if sell_buildup_length_changed {
+                b"phobos-sell-buildup-length-v1".hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            object.phobos_sell_buildup_length,
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
             // Phobos `Parasite.AllowWaterExit` changes whether a parasite
             // released over water can exit. Fold it only when a game sets the
             // global or a type's key, so an unused game keeps its old hash.
@@ -3180,6 +3202,13 @@ impl RuleSet {
                     object.id.to_ascii_uppercase().hash(hasher);
                     object.phobos_landing_dir.hash(hasher);
                     object.phobos_aircraft_docking_dirs.hash(hasher);
+                }
+            }
+            b"phobos-barracks-exit-cell-v1".hash(hasher);
+            for object in &self.object_list {
+                if object.phobos_barracks_exit_cell.is_some() {
+                    object.id.to_ascii_uppercase().hash(hasher);
+                    object.phobos_barracks_exit_cell.hash(hasher);
                 }
             }
         }

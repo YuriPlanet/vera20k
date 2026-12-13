@@ -1035,14 +1035,26 @@ pub(crate) fn building_dock_cell(
 
     //44EFD8/44F051/44F0CA: flags alone choose the preferred cell; there is
     //no Infantry RTTI condition. A refused preferred cell tries the next flag.
-    for (flag, dx, dy) in [
-        (object.gdi_barracks(), 1, 2),
-        (object.nod_barracks(), 2, 2),
-        (object.yuri_barracks(), 2, 1),
-    ] {
-        let cell = relative(dx, dy);
-        if flag && admits(cell, EntryQueryMode::CheckLocomotor) {
+    // Phobos `BuildingClass_FindExitCell_BarracksExitCell` hooks 44EFD8: with
+    // `BarracksExitCell` set it tries only GetMapCoords + (short)offset and,
+    // on refusal, jumps to 44F13B rather than trying the stock flag cells.
+    if rules.phobos()
+        && let Some([offset_x, offset_y]) = object.phobos_barracks_exit_cell
+    {
+        let cell = relative(offset_x as i16, offset_y as i16);
+        if admits(cell, EntryQueryMode::CheckLocomotor) {
             return Some(published(cell));
+        }
+    } else {
+        for (flag, dx, dy) in [
+            (object.gdi_barracks(), 1, 2),
+            (object.nod_barracks(), 2, 2),
+            (object.yuri_barracks(), 2, 1),
+        ] {
+            let cell = relative(dx, dy);
+            if flag && admits(cell, EntryQueryMode::CheckLocomotor) {
+                return Some(published(cell));
+            }
         }
     }
     //44F141..44F29F calls the existing Building447B20 coordinate owner.

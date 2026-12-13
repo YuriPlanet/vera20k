@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Nötig sind ein Build mit `--features phobos` und `[General] SkirmishUnlimitedColors=yes`, damit ein Spawner jeden `[Colors]`-Eintrag als Spielerfarbe ansprechen kann. Das Feature ist Phobos `Phobos.INI.cpp`, Hook `InitRules_ThingsThatShouldntBeSerailized` bei `0x0052D21F` (6 Bytes), das den Schlüssel mit `CCINIClass::ReadBool` liest und dann `Game_GetLinkedColor` (`0x0069A310`) für den Rest des Prozesses patcht.
+In Phobos kann der Spawner mit `[General] SkirmishUnlimitedColors=yes` weitere Einträge aus `[Colors]` als Spielerfarben wählen. VERA20K unterstützt diese Einstellung noch nicht.
 
 ```ini
 [General]
@@ -27,11 +27,15 @@ shl eax, 1
 inc eax
 ```
 
-Der Patch hat kein eigenes Return, daher wird die Ausführung im nativen Body bei `0x0069A317` fortgesetzt. Sein `jne` wird immer verwendet (`2 * index + 1` ist ungerade, niemals Null), und das Ende bei `0x0069A328` liest immer noch die Prioritätstabelle für einen Wert unter 9. Ab Index 4 gibt die Funktion `2 * index + 1` zurück und der Eintrag `[Colors]` ist der Index, den der Spawner gesendet hat; mit Retail rulesmd.ini, Index 6 ist der siebte Eintrag, `Orange=25,230,255` – die Beispiel-Phobos-Dokumente. Die Indizes 0–3 lesen stattdessen die Tabelleneinträge 1, 3, 5 und 7 (Schemata 11, 29, 25 und 15) und lösen sie in `[Colors]` Einträge 5, 14, 12 und 7 auf; VERA20K reproduziert beide Bereiche. Der Quellkommentar für diesen Patch lautet „Deaktivieren Sie Ares-Hook an dieser Adresse, damit unsere Logik ausgeführt werden kann“: Ares Hooks dieselben sieben Bytes für seine anpassbaren Dropdown-Farben, weshalb Phobos die beiden als sich gegenseitig ausschließend auflistet. VERA20K verfügt über keine Ares-Dropdown-Farbfunktion, daher ist hier nichts deaktiviert.
+In Phobos führen die Prioritäten 0–3 über die Tabelleneinträge 1, 3, 5 und 7 zu den Farbschemata 11, 29, 25 und 15. Das entspricht den Einträgen 5, 14, 12 und 7 in `[Colors]`. Ab Index 4 gilt `2 * Index + 1`. Index 6 wählt in den Originalregeln die siebte Farbe `Orange=25,230,255`.
 
-Jeder Verbraucher der Konvertierung folgt dem Modus, da der Haken global ist: der Start `HouseColorMap`, die Teilnehmerzeilen des Ladebildschirms und ihre Kartenmarkierungen, der Kartenübertragungstext, Farben der Auslösemeldung und Netzwerk-Chat-Zeilen. Eine YR-Lobby-Priorität, die kein `[Colors]`-Index ist, zeigt daher in diesem Modus eine andere Farbe, was die „unerwünschten Effekte“ darstellt, vor denen Phobos für den Original-Launcher warnt. Starten Sie das Spiel über einen Spawner-Client, der `[Colors]`-Indizes sendet; aus diesem Grund akzeptiert der spawn.ini Leser eines `phobos` Builds das gesamte Farbbyte.
+Phobos verwendet diese Zuordnung für Spielerfarben, Ladebildschirm, Kartenmarkierungen, Kartenübertragung, Triggernachrichten und Chat. Phobos erwartet Farbindizes vom Spawner. Lobby-Prioritäten können daher andere Farben ergeben. Diese Option ist mit den Dropdown-Farben von Ares inkompatibel.
 
-## Wo VERA20K es besitzt
+VERA20K bietet eigene [Gefechtsfarben](skirmish-colors.md) für die Lobby. `SkirmishUnlimitedColors` in den Regeln oder auf der Karte hat keine Wirkung.
+
+## Hinweise zum inaktiven Code
+
+Der unten beschriebene Code ist im aktuellen Spiel inaktiv. Er lässt sich weder über eine Startoption noch über eine Karte aktivieren.
 
 - `rules/skirmish_colors.rs` — `SkirmishColorMode`, der gelesene Schlüssel und die Prioritätsumwandlung; die Original-Antwort bleibt in `rules/color_scheme.rs`.
 - `rules/ruleset.rs` – der unveränderliche Modus und sein Konfigurations-Hash; `RuleSet::skirmish_colors()` beantwortet diesen Modus in einem Build ohne diese Funktion nie, daher tragen Aufrufer kein `cfg`.
@@ -46,5 +50,3 @@ Jeder Verbraucher der Konvertierung folgt dem Modus, da der Haken global ist: de
 - Beim Speichern werden die Prioritäten des Spielers aufgezeichnet, nicht der Modus. Durch das Laden eines Speicherstands, der mit der Funktion unter der anderen Einstellung erstellt wurde, werden die Prioritäten neu aufgelöst, was dem gleichen Verhalten entspricht wie das Bearbeiten des Schlüssels zwischen Sitzungen.
 - `-2` ist der Zufalls-/Beobachtermarker der Lobby, kein Eintrag: Der Hook gibt dafür `-3` zurück, was keinen `[Colors]` Eintrag adressiert. VERA klemmt es auf Eintrag 0, wo der unberührte Launcher-Pfad den Beobachter im Standardschema belassen würde.
 - Ein Index nach dem Ende von `[Colors]` greift auf die Standardschemarampe zurück, anstatt wie das native Array über die Liste hinauszulesen.
-- Ein Standard-Build (nicht `phobos`) übernimmt die acht Prioritäten von YR und die zusätzlichen Lobbyfarben 9 bis 30 von spawn.ini ([skirmish colours](skirmish-colors.md)) von YR und lehnt 8, die des Beobachters und alles über 30 ab.
-- VERA liest den Schlüssel aus den geschichteten Regeln jedes Szenarios; Phobos liest es beim Start einmal aus RULESMD.INI (`0x0052D21F`), daher kann es nur in VERA durch eine Modus- oder Karten-INI geändert werden.

@@ -26,8 +26,8 @@ pub struct LaserFollow {
     pub shooter: Option<u64>,
     pub target: Option<ProjectileTarget>,
     pub weapon_index: i32,
-    /// `localFLH` passed to `GetFLH`; the current weapon's own FLH is added by
-    /// the fire-coordinate owner, so this stays zero for ordinary shots.
+    /// The weapon's unmirrored offset at creation. It rotates with the
+    /// shooter, independently of the fixed world-space correction.
     pub local_flh: Flh,
     /// `BurstIndex` frozen at laser creation.
     pub frozen_burst_index: i32,
@@ -226,11 +226,24 @@ fn laser_follow(
     }
     let frozen_burst_index = source.seldom.weapon_burst.index();
     let mut shooter = None;
+    let mut local_flh = Flh::default();
     let mut saved_offset = ProjectileCoord::new(0, 0, 0);
     let mut original_type = None;
     if !ignore_shooter && mode.includes_firer() {
         let object = interner.object_type(source.type_ref(), rules)?;
         if !(source.category() == EntityCategory::Structure && object.max_number_occupants > 0) {
+            // The frozen weapon offset is an additional local offset.
+            // A world-space correction alone stops matching once the hull
+            // or turret changes direction.
+            local_flh = super::combat_weapon::get_weapon_record(
+                source,
+                object,
+                weapon_index,
+                entities,
+                rules,
+                interner,
+            )
+            .map_or_else(Flh::default, |record| record.flh);
             let source_hot = entities.hot_of(source.stable_id());
             let world = super::fire_coord::fire_coordinate(
                 entities,
@@ -247,7 +260,7 @@ fn laser_follow(
                 object,
                 weapon_index,
                 frozen_burst_index,
-                Flh::default(),
+                local_flh,
             )
             .coord;
             saved_offset = ProjectileCoord::new(
@@ -267,11 +280,7 @@ fn laser_follow(
         shooter,
         target,
         weapon_index,
-        // Phobos freezes GetBurstFLH/weapon FLH as an extra GetFLH base, but
-        // that constant cancels in `SavedOffset` and in every update. VERA's
-        // zero base therefore yields the same endpoint motion without modeling
-        // per-burst FLH lists.
-        local_flh: Flh::default(),
+        local_flh,
         frozen_burst_index,
         saved_offset,
         stop_on_firer_convert: weapon.laser_position_update_stop_on_firer_convert(

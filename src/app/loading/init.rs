@@ -165,7 +165,10 @@ mod map_wall_owner_candidate_tests {
         let terrain = flat_terrain(15, 10);
         let gacnst = building(1, "GACNST", "GDI", 8, 8, "4x4");
         let cabhut = building(2, "CABHUT", "Neutral", 14, 9, "1x1");
-        let status = crate::sim::entity_store::HotStatus::default();
+        let mut status = crate::sim::entity_store::HotStatus::default();
+        let lifecycle = status.lifecycle_mut_for_test();
+        lifecycle.set_in_limbo_for_test(false);
+        lifecycle.set_cell_marked_for_test(true);
         let gacnst_candidate =
             map_wall_owner_candidate_from_building(&gacnst, status, &terrain, true);
         let cabhut_candidate =
