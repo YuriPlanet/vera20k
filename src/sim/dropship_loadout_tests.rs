@@ -602,7 +602,7 @@ fn a_save_in_the_middle_of_a_loadout_keeps_it_and_the_hash_sees_it() {
         DropshipDelivery::Cargo(_)
     ));
     let session: crate::sim::scenario_session::ScenarioSession =
-        save_codec::deserialize(&save_codec::serialize(&*sim.session).unwrap()).unwrap();
+        save_codec::deserialize(&save_codec::serialize(&sim.session).unwrap()).unwrap();
     let mut loaded = session.dropship_loadouts().clone();
     assert_eq!(&loaded, sim.session.dropship_loadouts());
     assert_eq!(

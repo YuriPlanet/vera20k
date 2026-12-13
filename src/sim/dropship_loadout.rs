@@ -746,7 +746,7 @@ impl crate::sim::world::Simulation {
 
     /// `Read_INI_Basic`'s dropship keys for a freshly read scenario, with
     /// each House's country for Phobos's HouseType keys.
-    pub(crate) fn read_map_dropship_loadouts(
+    pub fn read_map_dropship_loadouts(
         &mut self,
         basic: &crate::map::basic::BasicSection,
         rules: &RuleSet,
