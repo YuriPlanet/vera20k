@@ -514,9 +514,33 @@ mod tests {
 
     use crate::assets::picture_file::encode_frames;
 
+    /// A scratch folder under the system temp dir, removed on drop (this
+    /// crate's tests use `std::env::temp_dir`, not `tempfile`).
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("{name}-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn picture_piece_keeps_native_size_full_colour_and_alpha() {
-        let root = tempfile::tempdir().unwrap();
+        let root = TestDir::new("vera20k-picture-piece");
         let pixels = vec![255, 16, 32, 255, 12, 210, 44, 128];
         let png = encode_frames(2, 1, &[pixels.clone()]).unwrap();
         std::fs::write(root.path().join("DROP2.PNG"), png).unwrap();
@@ -532,7 +556,7 @@ mod tests {
 
     #[test]
     fn unreadable_picture_piece_leaves_the_background_fallback_available() {
-        let root = tempfile::tempdir().unwrap();
+        let root = TestDir::new("vera20k-picture-piece");
         std::fs::write(root.path().join("BROKEN.PNG"), b"not a picture").unwrap();
         let assets = AssetManager::from_loose_root_for_test(root.path());
 
