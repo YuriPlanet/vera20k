@@ -221,6 +221,24 @@ impl CrateMultipliers {
             .filter(|(_, level)| *level > 0)
     }
 
+    /// Whether a stock Armor or Firepower crate was taken without an Upgrade
+    /// Crate Limit, which counts nothing: the multiplier away from 1 (factoring
+    /// out any `UpgradeKind::Hp` contribution to `armor`).
+    pub(crate) fn stock_taken(&self, kind: UpgradeKind) -> bool {
+        match kind {
+            UpgradeKind::Armor => {
+                let mut expected = 1.0_f64;
+                let step = |n: u16| 1.0 + HP_STEP * f64::from(n);
+                for n in 0..self.level(UpgradeKind::Hp) {
+                    expected = (expected * (step(n.saturating_add(1)) / step(n))).min(f64::MAX);
+                }
+                self.armor != NativeF64Bits::from_bits(expected.to_bits())
+            }
+            UpgradeKind::Firepower => self.firepower != NativeF64Bits::ONE,
+            _ => false,
+        }
+    }
+
     /// Whether the object took any counted upgrade crate.
     pub(crate) fn has_levels(&self) -> bool {
         self.levels != [0; STOCK_UPGRADE_KINDS]

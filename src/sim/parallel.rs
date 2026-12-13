@@ -351,9 +351,14 @@ pub fn any_index(len: usize, test: impl Fn(usize) -> bool + Sync) -> bool {
 /// Run `pooled` on the worker pool while `here` runs on this thread, and
 /// return once both are done. Only `pooled` crosses threads, so `here` may
 /// hold this thread's `&mut` borrows and read its thread-locals. A panic in
-/// either resumes on the caller.
+/// either resumes on the caller. Beside a one-worker pool ([`runs_alone`])
+/// this thread runs `pooled` and then `here`, as the browser does.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn alongside(pooled: impl FnOnce() + Send, here: impl FnOnce()) {
+    if runs_alone() {
+        pooled();
+        return here();
+    }
     rayon::in_place_scope(|scope| {
         scope.spawn(move |_| pooled());
         here();
@@ -371,11 +376,13 @@ pub fn alongside(pooled: impl FnOnce() + Send, here: impl FnOnce()) {
 }
 
 /// Drop `value` on the worker pool, so the caller does not wait for it to be
-/// freed. The browser drops it here: its pool may not run.
+/// freed. The browser drops it here: its pool may not run. So does a thread
+/// beside a one-worker pool ([`runs_alone`]).
 pub fn drop_on_pool<T: Send + 'static>(value: T) {
     #[cfg(not(target_arch = "wasm32"))]
-    rayon::spawn(move || drop(value));
-    #[cfg(target_arch = "wasm32")]
+    if !runs_alone() {
+        return rayon::spawn(move || drop(value));
+    }
     drop(value);
 }
 
@@ -420,6 +427,17 @@ pub fn on_single_worker_for_test(work: impl FnOnce() + Send) {
 /// thread runs no engine work while the pool does (see [`alongside`]).
 fn caller_takes() -> bool {
     cfg!(not(target_arch = "wasm32")) && rayon::current_thread_index().is_none()
+}
+
+/// Whether this thread, outside the pool, does the helpers' work alone: the
+/// pool has one worker (`--threads 1`, as each of many games sharing a
+/// machine runs). Enlisting that worker would wake it for every call, and the
+/// caller would sleep until it answered, while the worker, once idle, spins
+/// in `sched_yield` before it sleeps: kernel time that a one-thread game
+/// spends instead of simulating. No result depends on which thread takes an
+/// item.
+fn runs_alone() -> bool {
+    caller_takes() && rayon::current_num_threads() == 1
 }
 
 /// How a call's indices are handed out: the first `singles` one at a time,
@@ -672,7 +690,7 @@ fn side_by_side<S: Clone + Send, T: Send>(
     // this thread's share stays out of it too.
     #[cfg(any(test, feature = "test-support"))]
     let _untraced = crate::sim::rng::untraced_draws();
-    let helpers = if PULLING.get() {
+    let helpers = if PULLING.get() || runs_alone() {
         0
     } else {
         most_helpers().min(takes.saturating_sub(1))
@@ -936,6 +954,88 @@ mod tests {
         let mut ran = false;
         pool.install(|| super::alongside(|| ran = true, || ()));
         assert!(ran);
+    }
+
+    /// Set in [`a_one_worker_pools_work_stays_on_the_caller`]'s child.
+    #[cfg(not(target_arch = "wasm32"))]
+    const ONE_WORKER_CHILD: &str = "VERA20K_ONE_WORKER_POOL_CHILD";
+
+    /// Beside a one-worker pool the calling thread does every helper's work
+    /// and drops in place, so the worker is never woken. The global pool's
+    /// size is fixed when it starts, so a child process starts it with one
+    /// worker.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_one_worker_pools_work_stays_on_the_caller() {
+        let output = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "--exact",
+                "sim::parallel::tests::one_worker_pool_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("RAYON_NUM_THREADS", "1")
+            .env(ONE_WORKER_CHILD, "1")
+            .output()
+            .expect("the child test runs");
+        assert!(output.status.success(), "{output:?}");
+        let done = format!("{ONE_WORKER_CHILD}=done");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains(&done),
+            "{output:?}"
+        );
+    }
+
+    /// [`a_one_worker_pools_work_stays_on_the_caller`]'s child. Each item
+    /// lasts long enough for an enlisted worker to arrive and take some.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn one_worker_pool_child() {
+        use std::sync::{Arc, Mutex};
+        use std::thread::ThreadId;
+
+        if std::env::var_os(ONE_WORKER_CHILD).is_none() {
+            return;
+        }
+        assert_eq!(rayon::current_num_threads(), 1);
+        let caller = std::thread::current().id();
+        let elsewhere = Mutex::new(Vec::new());
+        let item = || {
+            if std::thread::current().id() != caller {
+                elsewhere.lock().unwrap().push(std::thread::current().id());
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        };
+        let items = [0u8; 32];
+        drop(super::map(&items, |_| item()));
+        drop(super::map_with(&items, (), |(), _| item()));
+        drop(super::filter_map_indices(32, |_| Some(item())));
+        super::for_each_mut(&mut [0u8; 32], |_| item());
+        assert!(!super::any_index(32, |_| {
+            item();
+            false
+        }));
+        drop(super::map_in_order_then_filter_map_indices(
+            &items[..8],
+            |_, _| item(),
+            32,
+            |_| Some(item()),
+        ));
+        super::alongside(item, || ());
+
+        struct Dropped(Arc<Mutex<Option<ThreadId>>>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                *self.0.lock().unwrap() = Some(std::thread::current().id());
+            }
+        }
+        let dropped_on = Arc::new(Mutex::new(None));
+        super::drop_on_pool(Dropped(Arc::clone(&dropped_on)));
+
+        let elsewhere = elsewhere.into_inner().unwrap();
+        assert!(elsewhere.is_empty(), "items ran on {elsewhere:?}");
+        assert_eq!(*dropped_on.lock().unwrap(), Some(caller));
+        println!("{ONE_WORKER_CHILD}=done");
     }
 
     #[test]

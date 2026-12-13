@@ -104,7 +104,19 @@ impl Session {
 
     /// A session over a runtime the caller built, for a match loaded some
     /// other way and for tests that need no retail files.
-    pub fn from_runtime(runtime: SimRuntime, house: InternedId, max_ticks: Option<u64>) -> Self {
+    pub fn from_runtime(
+        mut runtime: SimRuntime,
+        house: InternedId,
+        max_ticks: Option<u64>,
+    ) -> Self {
+        // Each observation hashes the state it reports (`observe`). The
+        // periodic frame hashes feed replay logs and sync checks, which this
+        // CLI does not produce, and a launch hashes every frame by default:
+        // an interval no tick reaches skips them. A frame that ends the match
+        // still hashes.
+        runtime
+            .simulation
+            .hash_state_every(std::num::NonZeroU64::MAX);
         Self {
             runtime,
             house,
@@ -113,8 +125,13 @@ impl Session {
         }
     }
 
-    fn sim(&self) -> &Simulation {
+    pub(super) fn sim(&self) -> &Simulation {
         &self.runtime.simulation
+    }
+
+    #[cfg(test)]
+    pub(super) fn sim_mut_for_test(&mut self) -> &mut Simulation {
+        &mut self.runtime.simulation
     }
 
     pub fn eof(&self) -> Event {

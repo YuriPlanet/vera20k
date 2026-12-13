@@ -1043,6 +1043,41 @@ fn group_forces_keep_guard_credits_standing_base_defenses() {
         "GroupForces=yes should credit standing base defenses so fortified bases commit their full army, got {:?}",
         grouped_guard
     );
+
+    // Raided lately or not, `HomeGuardPercent=` keeps that share of the
+    // attack home ($7,000 of tanks: 20% keeps two), at most a third: three.
+    let quiet = ArmyState::default();
+    let floor = |percent: i32| {
+        let tuning = BrainTuning {
+            home_guard_percent: percent,
+            ..BrainTuning::default()
+        };
+        keep_guard(&view, &profiles, &tuning, &quiet, &group).len()
+    };
+    assert_eq!(floor(0), 0);
+    assert_eq!(floor(20), 2);
+    assert_eq!(floor(90), 3);
+    // With the raid, the larger of the two.
+    let floored = BrainTuning {
+        home_guard_percent: 20,
+        ..grouped_tuning
+    };
+    assert_eq!(
+        keep_guard(&view, &profiles, &floored, &state, &group).len(),
+        2
+    );
+    // Without the floor (the historical commanders), the raid's guard still
+    // goes past a third by one unit ($4,000 wanted, $2,310 a third: four
+    // tanks, $2,800); with it, the guard stops at three.
+    assert_eq!(legacy_guard.len(), 4);
+    let capped = BrainTuning {
+        home_guard_percent: 15,
+        ..legacy_tuning
+    };
+    assert_eq!(
+        keep_guard(&view, &profiles, &capped, &state, &group).len(),
+        3
+    );
 }
 
 #[test]

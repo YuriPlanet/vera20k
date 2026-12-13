@@ -107,6 +107,9 @@ pub struct MatchPresentationState {
     detail: std::cell::RefCell<super::detail::DetailState>,
     /// Phobos placement preview SHP cache for the current placing type.
     placement_preview_art: super::placement_preview::PlacementPreviewArt,
+    /// The upgrade symbols' gain pop-ups (`upgrade_icons`).
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    upgrade_gains: super::upgrade_icons::UpgradeGains,
 }
 
 impl MatchPresentationState {
@@ -144,6 +147,8 @@ impl MatchPresentationState {
             flying_credits: Default::default(),
             detail: Default::default(),
             placement_preview_art: Default::default(),
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            upgrade_gains: Default::default(),
         }
     }
 
@@ -321,6 +326,17 @@ impl MatchPresentationState {
         &self.placement_preview_art
     }
 
+    /// The upgrade symbols' gain pop-ups.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn upgrade_gains(&self) -> &super::upgrade_icons::UpgradeGains {
+        &self.upgrade_gains
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn upgrade_gains_mut(&mut self) -> &mut super::upgrade_icons::UpgradeGains {
+        &mut self.upgrade_gains
+    }
+
     pub(crate) fn placement_preview_build_parts_mut(
         &mut self,
     ) -> (
@@ -427,6 +443,10 @@ impl MatchPresentationState {
         self.surface_palette = None;
         self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self.upgrade_gains = Default::default();
+        }
     }
 
     /// Install incoming world GPU atlases atomically, resetting growth/check
@@ -449,6 +469,10 @@ impl MatchPresentationState {
         self.radar.drop_device_art();
         self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self.upgrade_gains = Default::default();
+        }
     }
 
     /// Apply scenario-start presentation toggles and sync frame-cache status rows.
