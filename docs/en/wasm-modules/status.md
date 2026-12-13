@@ -856,9 +856,11 @@ each other while people watch.
   another module's mission on a bot's object; `queue_order` refuses another module's
   order to a bot's house.
 - A stopped bot releases its claims as any module does (`ExtModules::retire_source`), so
-  the native AI takes over its house from the next frame (RFC 0.5.2); the house keeps
-  `HouseClaim::bot_seat`, so no other module claims or orders it. The module phase's end
-  abandons, refunded, the house queues the bot left (`clear_stopped_bot_house_queues`,
+  the native AI takes over its house in the same frame: the module phase runs before the
+  house and object AI (RFC 0.5.2). The house keeps `HouseClaim::bot_seat`, so no other
+  module claims or orders it. At the end of every module phase, a stopped bot's house whose
+  `Production` nobody claims loses, refunded, each house queue whose product its commander
+  did not order (`clear_stopped_bot_house_queues`,
   `production::abandon_uncommanded_house_queues`): the VERA AI commander delivers only
   what it ordered (`PendingObject::commander_order`) and would wait behind them. Its stop
   reason and its shown log lines name its file and seat.

@@ -408,7 +408,7 @@ When a bot traps or runs out of budget, it stops on every machine at the same fr
 Everyone is told which bot stopped, on which seat, and why. The game's AI then takes
 over its house, with the base, units and money the bot left, and plays it to the end of
 the match, so a match between bots always finishes. What the bot had queued is cancelled
-and refunded first. The house stays the bot's seat: no
+and refunded. The house stays the bot's seat: no
 other module can claim it. A tournament that counts a stop as a loss reads it from that
 notice.
 

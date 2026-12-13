@@ -2588,24 +2588,29 @@ fn stop_reason(reason: String, last_log: Option<&str>) -> String {
     format!("{reason}; its last log line: {cut:?}")
 }
 
-/// The native AI plays a stopped bot's house (RFC 0001 6j). What the bot
-/// left in the house's own queues goes first, refunded as a cancel refunds it
+/// The native AI plays a stopped bot's house (RFC 0001 6j). Each frame, a
+/// house queue there whose product its commander did not order goes,
+/// refunded as a cancel refunds it
 /// (`production::abandon_uncommanded_house_queues`): the VERA AI commander
 /// delivers only what it ordered and would wait behind it. A bot stops only
-/// in the module phase, as it decides nothing, so the phase's end clears its
-/// queues the frame it stops; later frames find none.
+/// in the module phase, as it decides nothing, so what it left goes the frame
+/// it stops; a build it queued behind one of the commander's goes once it
+/// leads its queue. A house whose `Production` is still claimed is left
+/// alone: a save from before 0.5.2 keeps a stopped bot's claims.
 fn clear_stopped_bot_house_queues(
     sim: &mut Simulation,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) {
+    let claims = sim.ext_modules().claims();
     let houses: Vec<_> = ext_slots(sim.ext_modules())
         .iter()
         .filter(|slot| slot.disabled.is_some())
         .filter_map(|slot| match slot.source {
-            ModuleSource::Bot(seat) => sim.ext_modules().claims().bot_house(seat),
+            ModuleSource::Bot(seat) => claims.bot_house(seat),
             _ => None,
         })
+        .filter(|&index| claims.mask(index) & vera20k_wasm_ext::DOMAIN_PRODUCTION == 0)
         .filter_map(|index| sim.houses().order().get(index).copied())
         .collect();
     for owner in houses {

@@ -663,8 +663,9 @@ pub(crate) fn abandon_house_factories(
 /// VERA (RFC 0001 6j): house `owner`'s own queues (`FactoryHolder::House`)
 /// whose product its VERA AI commander did not order are abandoned and
 /// deleted, as [`abandon_house_factories`] does: each product is refunded as
-/// a cancel refunds it and the builds queued behind it go. A bot that
-/// stopped leaves its builds there; the commander delivers only what it
+/// a cancel refunds it and the builds queued behind it go. A queue led by a
+/// product the commander ordered stays, with whatever waits behind it. A bot
+/// that stopped leaves its builds there; the commander delivers only what it
 /// ordered (`PendingObject::commander_order`), so it would wait behind them,
 /// and any other native AI builds at its own factory buildings and would
 /// leave their cost tied up in them. Returns whether a queue went.
