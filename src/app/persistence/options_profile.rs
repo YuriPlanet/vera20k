@@ -517,6 +517,10 @@ pub struct RetailOptionsProfile {
     /// `[VERA] BuildPerimeter=`: draw the build area perimeter when placing a
     /// building. Client presentation only.
     build_perimeter: bool,
+    /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
+    /// under it and a pop-up when it gains one. Client presentation only.
+    /// Default on.
+    upgrade_symbols: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -643,6 +647,7 @@ impl Default for RetailOptionsProfile {
             left_support_power_scale: LeftSupportPowerScale::default(),
             left_support_power_numbers: false,
             build_perimeter: true,
+            upgrade_symbols: true,
         }
     }
 }
@@ -659,7 +664,7 @@ pub struct FormattedProfileSections {
     pub audio: [(&'static str, String); 7],
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub vera: [(&'static str, String); 73],
+    pub vera: [(&'static str, String); 74],
 }
 
 impl RetailOptionsLoad {
@@ -1005,6 +1010,7 @@ impl RetailOptionsProfile {
             // The retired Always value and unknown values read as off.
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
+            self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1310,6 +1316,10 @@ impl RetailOptionsProfile {
                 (
                     "BuildPerimeter",
                     i32::from(self.build_perimeter).to_string(),
+                ),
+                (
+                    "UpgradeSymbols",
+                    format_bool(self.upgrade_symbols).to_string(),
                 ),
                 (
                     "TerrainDeformation",
@@ -1843,6 +1853,11 @@ impl RetailOptionsProfile {
     /// switch and its own tick are both on.
     pub fn effective_build_perimeter(&self) -> bool {
         self.experimental_master && self.build_perimeter
+    }
+
+    /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
+    pub fn upgrade_symbols(&self) -> bool {
+        self.upgrade_symbols
     }
 
     /// Whether an Options page box shows ticked from the profile: false for
@@ -3650,5 +3665,15 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 on
             );
         }
+    }
+
+    #[test]
+    fn upgrade_symbols_default_on_and_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(read(b"").upgrade_symbols());
+        assert!(!read(b"[VERA]\nUpgradeSymbols=no\n").upgrade_symbols());
+        let profile = read(b"[VERA]\nUpgradeSymbols=no\n");
+        assert!(!read(&profile.transform_settings(b"")).upgrade_symbols());
     }
 }

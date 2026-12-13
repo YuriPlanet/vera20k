@@ -157,6 +157,8 @@ pub struct ObjectRecord {
     pub(crate) selection: crate::sim::world::Selection,
     /// `GameEntity::foot_speed`'s applied fraction.
     pub(crate) applied_fraction: crate::util::native_x87::NativeF64Bits,
+    /// Its upgrade levels by kind (`presentation::upgrade_icons`).
+    pub(crate) upgrades: [u16; crate::sim::crates::UPGRADE_KINDS],
     /// The cargo a Carryall draws inside its own draw
     /// (`Simulation::carryall_drawn_cargo`).
     pub(crate) drawn_cargo: Option<u64>,
@@ -899,6 +901,7 @@ impl ObjectRecord {
             },
             selection: entity.seldom.selection,
             applied_fraction: entity.foot_speed.native_applied_fraction(),
+            upgrades: crate::sim::crates::object_upgrade_levels(entity),
             // Only an Aircraft can be a Carryall.
             drawn_cargo: (entity.category() == EntityCategory::Aircraft)
                 .then(|| at.sim.carryall_drawn_cargo(entity.stable_id(), at.rules()))
