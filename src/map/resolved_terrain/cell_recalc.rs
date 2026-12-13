@@ -369,7 +369,7 @@ impl ResolvedTerrainGrid {
         self.cells.begin_shadow(index);
         let outcome =
             self.recalc_cell_attributes_shadowed(state, index, overlay, level_override, effects);
-        self.cells.end_shadow();
+        self.finish_cell_recalc();
         outcome
     }
 
