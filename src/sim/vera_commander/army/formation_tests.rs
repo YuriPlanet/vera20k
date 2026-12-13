@@ -649,21 +649,23 @@ fn next_gen_concentrates_fire_without_overkill_or_chasing() {
         target(14, 1, (23, 10), false),
     ];
     objective::engage(
+        &sim,
         &profiles,
         &mut state,
         &mut orders,
         &[&own(1), &own(2)],
-        &enemies,
+        enemies.iter(),
     );
     assert_eq!(state.orders[&1].target, 12);
     assert_eq!(state.orders[&2].target, 11);
     assert!(orders.held(1) && orders.held(2));
     objective::engage(
+        &sim,
         &profiles,
         &mut state,
         &mut orders,
         &[&own(3)],
-        &enemies[2..],
+        enemies[2..].iter(),
     );
     assert!(!state.orders.contains_key(&3));
 }

@@ -969,8 +969,7 @@ struct Target {
     id: u64,
     cell: (u16, u16),
     score: i64,
-    /// The worth of the enemy defenses that stop once the buildings around
-    /// it are broken: the enemy then draws more power than it makes.
+    /// Estimated value of powered defenses disabled by this attack.
     unpowers: i64,
 }
 
@@ -2278,7 +2277,11 @@ pub(crate) fn think(
                 ));
             }
             if tuning.next_gen && alarm.approach.is_none() {
-                objective::engage(profiles, state, orders, &chosen, &view.seen);
+                let threats = view
+                    .seen
+                    .iter()
+                    .filter(|e| e.kind.fights() || e.kind == Kind::Defense);
+                objective::engage(sim, profiles, state, orders, &chosen, threats);
             }
             orders.attack_move(state, &chosen, cell);
             defenders.extend(chosen);
@@ -3478,18 +3481,40 @@ fn advance(
     // Long-range ground siege units focus visible defenses/power plants at
     // standoff range while the main screen advances in front.
     let _ = tactics::focus_siege_standoff(view, profiles, tuning, state, orders, &group);
-    if tuning.next_gen && !local.is_empty() {
-        objective::engage(profiles, state, orders, &group, &view.seen);
+    let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
+    if tuning.next_gen {
+        let contested = !local.is_empty();
+        let on_site = close
+            && state
+                .target
+                .and_then(|id| view.contact(id))
+                .is_some_and(|site| !site.invulnerable);
+        if close {
+            let before = orders.groups.len();
+            if let Some((cell, committed)) = objective::press(
+                sim, &view.seen, profiles, state, orders, &group, odds, contested,
+            ) && orders.groups.len() != before
+            {
+                log.push(format!("objective: {committed} in range press {cell:?}"));
+            }
+        }
+        // Take free shots at exposed miners on the way in. At the objective
+        // keep the rest of the wave focused unless it faces a real threat.
+        let contacts = view.seen.iter().filter(|e| {
+            (!on_site && e.kind == Kind::Harvester)
+                || (contested
+                    && (e.kind.fights() || e.kind == Kind::Defense)
+                    && (!on_site || objective::threatens(e, &force, profiles)))
+        });
+        objective::engage(sim, profiles, state, orders, &group, contacts);
     }
     // Close to the target: break it, defenses first, fighting what comes.
-    if distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells {
-        if tuning.next_gen {
-            objective::press(view, profiles, state, orders, &group, odds, log);
-        }
-        let enemies_close = view
-            .seen
-            .iter()
-            .any(|enemy| enemy.kind.fights() && distance_sq(enemy.cell, center) <= 10 * 10);
+    if close {
+        let enemies_close = view.seen.iter().any(|enemy| {
+            enemy.kind.fights()
+                && distance_sq(enemy.cell, center) <= 10 * 10
+                && (!tuning.next_gen || objective::threatens(enemy, &force, profiles))
+        });
         if enemies_close {
             orders.attack_move(state, &group, target_cell);
             return;
@@ -3499,12 +3524,25 @@ fn advance(
             .iter()
             .filter(|enemy| enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
             .filter(|enemy| distance_sq(enemy.cell, center) <= 12 * 12)
+            .filter(|enemy| !tuning.next_gen || objective::threatens(enemy, &force, profiles))
             .min_by_key(|enemy| distance_sq(enemy.cell, center))
-            .or_else(|| state.target.and_then(|id| view.contact(id)))
+            .or_else(|| {
+                state
+                    .target
+                    .and_then(|id| view.contact(id))
+                    .filter(|enemy| !tuning.next_gen || !enemy.invulnerable)
+            })
             .or_else(|| {
                 view.seen
                     .iter()
-                    .filter(|enemy| enemy.kind.building())
+                    .filter(|enemy| {
+                        // A scout across the map should not redirect the column
+                        // when its objective is briefly out of sight or shielded.
+                        enemy.kind.building()
+                            && (!tuning.next_gen
+                                || (!enemy.invulnerable
+                                    && distance_sq(enemy.cell, center) <= 12 * 12))
+                    })
                     .min_by_key(|enemy| distance_sq(enemy.cell, center))
             });
         match focus {
@@ -4631,6 +4669,10 @@ fn deploy_infantry(
         ));
     }
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "army/objective_tests.rs"]
+mod objective_tests;
 
 #[cfg(all(test, tests_sim_commander))]
 #[path = "army/formation_tests.rs"]

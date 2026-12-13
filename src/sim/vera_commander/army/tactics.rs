@@ -684,6 +684,7 @@ pub(super) fn focus_siege_standoff(
             continue;
         };
         if profile.siege_range < 8 || unit.deploy_transitioning || (profile.flies && !unit.deployed)
+            || (tuning.next_gen && orders.held(unit.id))
         {
             continue;
         }
@@ -693,7 +694,8 @@ pub(super) fn focus_siege_standoff(
             .seen
             .iter()
             .filter(|e| {
-                distance_sq(e.cell, unit.cell) <= reach * reach
+                (!tuning.next_gen || !e.invulnerable)
+                    && distance_sq(e.cell, unit.cell) <= reach * reach
                     && profiles.get(e.type_id).is_some_and(|their| {
                         (e.kind == Kind::Defense || their.power > 0) && profile.rate_vs(their) > 0
                     })
