@@ -27,7 +27,7 @@ pub enum AiProfile {
     /// VERA AI: gamemd's AI with VERA AI's own value for each key
     /// [`VeraAiRules`] sets.
     Vera,
-    /// Explicit VERA AI seat. The existing Vera profile keeps its stable commander.
+    /// Explicit VERA AI seat. Historical Hard commanders keep the Vera profile.
     Adaptive,
 }
 

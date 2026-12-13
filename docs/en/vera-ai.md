@@ -6,22 +6,29 @@ Bulk Seat Actions can fill the open seats with VERA AI. Random difficulty
 still draws from the three original choices.
 
 - **Easy and Medium** use the existing team AI and their normal difficulty rules.
-- **Brutal** keeps the established commander and its previous settings.
-- **VERA AI** adapts its production, scouting and attack plans as the match
-  develops. It can follow an ally's attack, send help or make a last stand.
-  Select it explicitly to play against the new commander.
+- **Brutal** uses Westwood’s original Hard AI, including the match’s AI teams,
+  build rules and difficulty bonuses.
+- **VERA AI** uses the adaptive commander. It can change production and attack
+  plans as it scouts, support an ally or make a last stand.
 
-Brutal and VERA AI have the same starting credits, refunds, combat multipliers
-and production rules as a human of the same country. Both receive one virtual
-Ore Purifier (`VirtualPurifiers=1`, +25% on ore and gems with the retail rules).
-The 5% handicap used in development comparisons never applies in normal play.
+With standard Yuri’s Revenge rules, the same lobby settings give these results
+before either side builds an Ore Purifier.
+
+| Opponent | Starting credits for a 10,000-credit game | Income from 1,000 credits of ore | Refund for a 1,000-credit building |
+| --- | ---: | ---: | ---: |
+| Brutal | 50,000 | 2,000 | 1,000 |
+| VERA AI | 10,000 | 1,250 | 500 |
+
+Brutal receives the original Hard starting grant and four virtual Ore
+Purifiers. VERA AI follows the player’s starting credits, refunds, combat
+multipliers and production limits, with one virtual Ore Purifier. The 5%
+handicap used during development never applies in normal play.
 
 ## Which rules apply
 
-The three established choices and the new commander share VERA's default AI
-rules for computer seats. The key `[General] VeraAI=` controls this whole
-family. The **Original AI** option overrides all four choices in offline
-skirmish. A VERA AI seat then plays Original AI at Hard difficulty.
+Brutal always uses the original AI. The **Original AI** option applies that
+controller to the other choices in offline skirmish as well. A VERA AI seat
+then plays Original AI at Hard difficulty.
 
 Campaign missions, human houses and map-defined houses keep the original
 game's rules. Mods that provide their own `rulesmd.ini` use the original AI
@@ -30,10 +37,8 @@ or artwork keeps the usual computer opponents.
 
 ## In RA2 Mode
 
-The computers of a [RA2 Mode](ra2-mode.md) skirmish or network match play VERA
-AI too. Where RA2 Mode plays Red Alert 2's computer AI, as for base defenses,
-both VERA AI and the original game's AI follow Red Alert 2. VERA AI's values
-apply as below, with two differences that follow what Red Alert 2 reads:
+[RA2 Mode](ra2-mode.md) keeps the same choices. Both controllers follow
+Red Alert 2’s rules. Two differences affect VERA AI’s settings.
 
 - Red Alert 2 counts base defenses for the Soviets and the Allies only, so a
   computer on any side but the Soviets' takes `AlliedBaseDefenseCounts=`,
@@ -82,7 +87,7 @@ Retail column lists what each difficulty plays, hardest first.
 | `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for Yuri. |
 | `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minutes a damaged building waits before the house decides on its repair again. Retail has one value in each difficulty section. |
 | `AISuperDefenseProbability=` | 100,80,25 | 90,50,10 | Percent chance to raise a Force Shield when a superweapon is aimed at its base. |
-| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Team AI's chance of spotting a Mirage Tank that has just fired. The Brutal commander uses player detection rules. |
+| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Team AI's chance of spotting a Mirage Tank that has just fired. The VERA AI commander uses player detection rules. |
 | `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | Frames its guarding infantry wait before they deploy. |
 
 VERA AI also reads `MinimumAIDefensiveTeams=` and `MaximumAIDefensiveTeams=`
@@ -103,10 +108,10 @@ building, up to `WarFactoryCounts=` (the first included). The commander builds
 one vehicle at a time. Additional war factories apply the same `MultipleFactory=`
 bonus a player earns. Under the retail rules, a tank with two war factories
 takes 80% of the time it takes with one, and with three it takes 64%.
-Medium and Easy keep one war factory. The two commanders use different
-thresholds and limits for extra factories.
+Medium and Easy keep one war factory. The following comparison shows the
+earlier VERA commander retained for replays alongside the selectable VERA AI.
 
-| Key | Brutal | VERA AI | What it decides |
+| Key | Earlier VERA commander | VERA AI | What it decides |
 | --- | ---: | ---: | --- |
 | `ExtraFactoryCredits=` | 5000 | 3800 | Credits needed to plan another war factory. |
 | `WarFactoryCounts=` | 3 | 7 | Maximum number of planned war factories, including the first. |
@@ -126,8 +131,8 @@ Original AI 8 before it built extra war factories, and 22 to 4 with them. Of
 the 28 that 60,000 frames then did not decide, half of them as Allies, VERA AI
 was ahead in 24. On six more maps (GoldSt, Kaliforn, PowdrKeg, Transylv,
 Tsunami and IsleLand) the extra war factories took it from 5 wins against 3 to
-12 against 3. That version did better with three factories than four. Both current
-commanders use the player queue. Only the VERA AI choice can expand to
+12 against 3. That version did better with three factories than four. The adaptive
+commander uses the player queue. Only the VERA AI choice can expand to
 seven factories on rich maps, spending its own credits on each one.
 
 ### Harvesters from its war factory
@@ -159,11 +164,10 @@ walls or expand to other islands to reach ore: ore behind a wall or across
 water counts once a way leads to it. Original AI keeps the original game's
 behavior.
 
-## How the two commanders play
+## How VERA AI plays
 
-At Brutal and VERA AI, a computer is played by a commander in place of
-the match's AI teams (`Brain=1,0,0`); Medium and Easy computers keep the
-teams. The commander plays as a player would: it gives its units the orders a
+A VERA AI seat uses the adaptive commander in place of the match’s AI teams.
+Easy, Medium and Brutal keep team AI. The commander gives its units the orders a
 player gives, its factories build what its player may build, and it sees only
 what its own units see. Its starting balance follows the player rules, while
 its ore and gems deposits receive 1 virtual Ore Purifier (`VirtualPurifiers=1`,
@@ -377,7 +381,8 @@ each retreat, and a report every 900 frames.
 Only the VERA AI seat uses the overrides in `src/rules/vera_ai_adaptive.ini`.
 They enable `NextGen=yes`, move the rally from 14 to 10 cells, lower the
 base attack value from 6,000 to 5,400 credits and shorten the scouting
-interval from 900 to 540 frames. Brutal reads `src/rules/vera_ai.ini` alone.
+interval from 900 to 540 frames. The earlier VERA commander used
+`src/rules/vera_ai.ini` alone.
 
 The adaptive commander compares the value of building up,
 defending, raiding, counterattacking and breaking through fortifications.
@@ -467,23 +472,17 @@ could eliminate the entire force before it moved.
 
 ## Saves, replays and online play
 
-A save keeps the AI each computer plays. A save from before VERA AI loads its
-computers as Original AI. Saves from the earlier VERA AI keep their team-based
-Brutal opponent. A VERA AI seat also stores its scouting, strategy,
-recovery timers and final commitment. A replay keeps the player's rules,
-including the Original AI setting. A skirmish or online replay from before
-VERA AI that has computers in it is refused when it starts, since its
-computers played Original AI. Recordings from the previous VERA AI rebuild
-their Brutal seats with the team controller they used at the time. A save
-or replay from the first adaptive commander retains that match's original
-economy, combat and factory rules.
+A saved game keeps the controller each computer was using. Replays record
+which seats use Original AI and which use a commander. Older recordings of
+Hard seats retain the VERA commander or earlier team AI that played them.
+Loading a saved lobby setup starts a new match, so its Brutal seats now use
+Westwood’s AI.
 
-Online rooms send `Vera` in the existing difficulty field. The lobby must
-accept that value and everyone in the room must run a compatible build.
-The launcher uses `3` in `[HouseHandicaps]` for this seat. LAN uses the
-same code and the roster marker `@VeraAI@`. The game still uses native
-Hard difficulty for both commanders. The synchronized world hash distinguishes
-their profiles at launch. Existing `Hard` selections always mean Brutal.
+Online rooms and the launcher keep the existing codes. The room sends
+`Hard` for Brutal and `Vera` for VERA AI. The launcher and LAN use 0 and 3,
+respectively. Both choices use native Hard difficulty. The synchronized
+world hash distinguishes the profiles at launch. All players need a compatible
+build.
 
 ## Head-to-head matches
 
@@ -495,17 +494,17 @@ python3 -m tools.cargo_run -- build --profile fast -p vera20k-core --bin sim-ben
 sim_bench="$(python3 -m tools.cargo_run --resolve sim-bench --profile fast)"
 "$sim_bench" \
   --map Death.mmx --scenario skirmish --computers 2 --watchers 1 \
-  --difficulty hard --country Russia --original-ai 2 --seed 1 --ticks 60000
+  --difficulty hard,vera --country Russia --seed 1 --ticks 60000
 ```
 
-`--difficulty hard` selects Brutal. Use `--difficulty vera` for the adaptive
-commander. Pass `--difficulty hard,vera` to play one of each. Swap their
-positions with `--difficulty vera,hard`. These selections are recorded in
-the replay. `--original-ai 2` seats `Computer2` as Original AI. `--watchers 1` makes the match end when one side is defeated, with a
-`match decided` line naming the winner's AI. Each run ends with one `computer`
-line per computer: what it has left, what it spent and built, and what it lost.
-Run each map and seed twice with the seats swapped (`--original-ai 1`), since a
-start position can decide a match on its own.
+`--difficulty hard,vera` seats Westwood Brutal against VERA AI. Swap their
+positions with `--difficulty vera,hard` using the same map, seed and countries.
+These selections are recorded in the replay. `--watchers 1` ends the match
+when one side is defeated.
+
+For a comparison with the earlier VERA Hard commander, use
+`--difficulty vera,hard --legacy-commander 2`. To force the original AI
+for a specific seat at its assigned difficulty, use `--original-ai 2`.
 
 `--previous-vera 2` seats `Computer2` as VERA AI without its commander, as VERA
 AI played before the commander came (`Brain=0`). `--income-cut 1:10` takes 10
@@ -513,11 +512,14 @@ percent from `Computer1`'s starting credits and from every load its harvesters
 bring in, so the commander can be tried with less money than the AI it plays.
 `--countries Russia,America` gives each computer its own country.
 `--vera-ai-ini <path>` reads VERA AI's values from that file in place of the
-built-in profiles for the whole run, including VERA AI seats. Supply
+built-in VERA profiles for the whole run. Original AI always keeps the
+match’s own values. Supply
 a complete file with `NextGen=yes` to test adaptive tactics. The game never
 reads it. `--seat-vera-ai-ini 2:<path>` has `Computer2` alone read VERA AI's
 values from that file, so two VERA AIs with different values can play each
-other. These options are for testing only.
+other. Targeting a Westwood seat with this flag returns an error. For a
+comparison against the earlier Hard commander, select it explicitly with
+`--legacy-commander 2`. These options are for testing only.
 
 For a team skirmish give one team number per computer in seat order, with
 1 to 15 for teams and zero for an unteamed seat. This records a 2v2 on
@@ -539,7 +541,8 @@ decision code.
 
 ### Development comparisons
 
-A comparison build ran each candidate alongside the archived Hard commander
+The development baseline was the earlier VERA Hard commander. It was distinct
+from Westwood Brutal. A comparison build ran each candidate against the archived commander
 and settings from `3aee81090f` in the same simulation. Only the adaptive candidate lost
 5% of its starting cash and harvester income. In each pair the commanders
 and handicap swapped seats while the map, seed and countries stayed fixed.
@@ -602,7 +605,7 @@ These three diagnostics are excluded from the table. The changes to relief
 timing and recovery after a gap in deposits have focused tests only.
 No candidate won more than half of all scheduled games. The selectable
 version has no held-out win rate or matched replay measurements, so these
-results do not establish that it is stronger than Brutal.
+results do not establish that it is stronger than the archived commander.
 
 ### Earlier commander comparisons
 
@@ -639,7 +642,7 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
   `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
-  (`techno_ai/mission_handlers.rs`), the Brutal commander's virtual ore purifier
+  (`techno_ai/mission_handlers.rs`), the VERA AI commander's virtual ore purifier
   (`effective_purifier_count` in `miner/miner_system.rs`), the war factory
   harvester's no-ore miss (`vera_ai_ignores_factory_miss` in
   `miner/miner_system.rs`) and the no-ore rescan (`miner/no_ore_rescan.rs`, run
@@ -647,7 +650,7 @@ All eight undecided games against the previous VERA AI were played as Yuri.
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
   box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
   composed into the scenario's rules root.
-- `src/sim/vera_commander/`: Brutal VERA AI's commander. `view.rs` gathers what
+- `src/sim/vera_commander/`: The VERA AI commander. `view.rs` gathers what
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
   `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,

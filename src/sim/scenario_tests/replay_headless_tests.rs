@@ -151,7 +151,7 @@ fn authored_match_reconstructs(
     )
     .unwrap();
     let marker = serde_json::to_value(&startup).unwrap();
-    let commander = difficulty == crate::skirmish_launch::AiDifficulty::Hard && !previous;
+    let commander = difficulty == crate::skirmish_launch::AiDifficulty::Vera && !previous;
     let expected = commander.then(|| serde_json::json!([launch.opponents[0].raw_slot_index]));
     assert_eq!(marker.get("vera_commander_slots"), expected.as_ref());
     let mut log = ReplayLog::new(ReplayHeader {
