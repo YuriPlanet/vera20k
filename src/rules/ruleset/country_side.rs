@@ -1194,14 +1194,20 @@ impl RuleSet {
             .map(|side| side.map_or(-1, |index| i32::from(index.0)))
     }
 
-    /// The country's `UIName=` string-table key, then its plain `Name=`.
-    /// Callers resolve the key through the CSF table; the plain name is the
-    /// fallback when there is no key or the key is missing from the table.
+    /// The country's localized and plain names. When a house needs a
+    /// distinct slot, keep its internal suffix out of display fallbacks.
     pub fn country_display_name_sources(&self, id: &str) -> (Option<&str>, Option<&str>) {
-        match self.country_rules(id) {
-            Some(rules) => (rules.ui_name.as_deref(), rules.name.as_deref()),
-            None => (None, None),
-        }
+        let Some(rules) = self.country_rules(id) else {
+            return (None, None);
+        };
+        let plain = rules.name.as_deref().or_else(|| {
+            if id.contains('\0') {
+                self.country_name(self.country_index(id)?)
+            } else {
+                None
+            }
+        });
+        (rules.ui_name.as_deref(), plain)
     }
 
     /// Case-insensitive country lookup (gamemd parity), exact key first.
