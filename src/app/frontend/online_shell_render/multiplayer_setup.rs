@@ -220,7 +220,7 @@ pub fn render_multiplayer_setup(
     let accept_highlight = multiplayer_setup
         .as_mut()
         .expect("active setup")
-        .accept_highlight(!view.dialog.host && view.start_requested, now);
+        .accept_highlight(view.enabled(ACCEPT) && view.start_requested, now);
     let controller = &mut *dialogs;
     if let Some(node) = controller.control(view.page().dialog, ACCEPT) {
         let lit = vera20k_gui::Value::Bool(accept_highlight);
@@ -385,6 +385,11 @@ pub fn render_multiplayer_setup(
     let controller = &*dialogs;
     let page_root = controller.root_in(view.page().dialog);
     let text_of = |id: i32| widget_text(skirmish_shell_state, strings, &view, &layout, id);
+    // VERA's guest Accept stays pressed while it reads Ready.
+    let ready_pressed = crate::ui::multiplayer_setup::accept_button(&view)
+        .is_some_and(|(_, pressed)| pressed);
+    let accept_pressed =
+        |id: i32| (ready_pressed && id == i32::from(ACCEPT)).then_some(true);
     let room_style = GuiStyle {
         buttons: ButtonArt::Modal,
         text_of: Some(&text_of),
@@ -801,6 +806,7 @@ pub fn render_multiplayer_setup(
             let ids: Vec<u16> = view.page().buttons().map(|button| button.id).collect();
             let style = GuiStyle {
                 buttons: super::gui_paint::ButtonArt::Panel,
+                pressed_of: Some(&accept_pressed),
                 ..room_style
             };
             let buttons = paint_ids(page_root, &ids, scale, style);
@@ -1243,9 +1249,11 @@ fn room_picture(view: &SetupView, id: i32) -> Option<Picture> {
             let frame = ((now / HOURGLASS_FRAME_MS) % 4) as usize;
             return Some(Picture::Hourglass(frame));
         }
+        let (host, accepted, pending) = crate::ui::multiplayer_setup::row_status(view, row)?;
         return Some(Picture::Status {
-            host: icon.host,
-            accepted: icon.accepted,
+            host,
+            accepted,
+            pending,
         });
     }
     if let Some(row) = painted_row(id, BADGE) {
@@ -1490,6 +1498,11 @@ mod tests {
             players_ready: true,
             start_label: None,
             start_requested: false,
+            auto_ready: Default::default(),
+            ready_star: None,
+            ready_toggle: false,
+            local_ready: false,
+            ready_label: None,
             combos: Vec::new(),
             trackbars: Vec::new(),
             checks: [false; 5],
