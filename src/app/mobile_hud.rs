@@ -492,20 +492,30 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
             }
             // The floating radar layout has no visible desktop grid. Read
             // exactly the same strips as the drawer, refreshed on the press.
-            let item = live_strip_items(&mut ctx.match_state)
-                .into_iter()
-                .find(|item| !item.is_superweapon && item.type_id == id)?;
-            let rules = crate::app::shell_rules::active_rules(
-                ctx.frontend.rules_source,
-                ctx.shell_rules,
-                ctx.match_state.sim_runtime.rules(),
-            )?;
-            let category = crate::sim::production::category_for_object(rules.object(&id)?);
+            let items = live_strip_items(&mut ctx.match_state);
+            let rules = &ctx.match_state.sim_runtime.presentation()?.resources.rules;
+            let item = items.into_iter().find(|item| {
+                !item.is_superweapon
+                    && crate::render::sidebar_cameo_atlas::touch_cameo_id(
+                        rules,
+                        item.queue_category.object_category(),
+                        &item.type_id,
+                    )
+                    .as_deref()
+                        == Some(id.as_str())
+            })?;
+            let category = item.queue_category;
+            let id = item.type_id;
             if batch || endless {
                 if right || batch == endless || !ctx.settings.shift_queue() {
                     return None;
                 }
-                let stopping = endless && ctx.match_state.input.build_repeat().is_repeating(&id);
+                let stopping = endless
+                    && ctx
+                        .match_state
+                        .input
+                        .build_repeat()
+                        .is_repeating(&id, item.queue_category);
                 if !crate::app::input::build_repeat::accepts_hud_quantity(
                     category,
                     item.enabled,
@@ -524,6 +534,7 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
             return Some(HudStep::Action(HudDispatch::Sidebar(
                 SidebarAction::CameoPress {
                     type_id: id,
+                    category: item.queue_category,
                     right,
                     shift: batch,
                     endless,
@@ -1877,15 +1888,22 @@ fn strip_items(
             }));
             continue;
         }
-        let Some(object) = rules.object(&item.type_id) else {
+        let category = item.queue_category;
+        let Some(id) = crate::render::sidebar_cameo_atlas::touch_cameo_id(
+            rules,
+            category.object_category(),
+            &item.type_id,
+        ) else {
             continue;
         };
-        let category = crate::sim::production::category_for_object(object);
         let tab = SidebarTab::for_category_in_mode(category, six_tabs).tab_index();
-        let repeating = match_state.input.build_repeat().is_repeating(&item.type_id);
+        let repeating = match_state
+            .input
+            .build_repeat()
+            .is_repeating(&item.type_id, item.queue_category);
         items.push(json!({
             "tab": tab,
-            "id": item.type_id,
+            "id": id,
             "name": item.display_name,
             "cost": item.cost,
             "progress": item.progress,

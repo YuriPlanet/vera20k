@@ -415,15 +415,17 @@ pub(crate) fn tab_art(
 }
 
 /// The type of the build cameo under the cursor, if any.
-fn hovered_cameo_type(presentation: &MatchPresentationState) -> Option<String> {
+fn hovered_cameo_type(
+    presentation: &MatchPresentationState,
+) -> Option<(String, ProductionCategory)> {
     let index = crate::app::input::chrome_input::hovered_cameo(presentation)?;
     let item = current_sidebar_view(presentation)?.items.get(index)?;
-    (!item.is_superweapon).then(|| item.type_id.clone())
+    (!item.is_superweapon).then(|| (item.type_id.clone(), item.queue_category))
 }
 
 struct QueueMarkers {
-    shared_types: Vec<InternedId>,
-    group_types: Vec<InternedId>,
+    shared_types: Vec<production::BuildTypeId>,
+    group_types: Vec<production::BuildTypeId>,
     next_taker: Option<u64>,
     next_free: Option<u64>,
 }
@@ -435,14 +437,13 @@ struct QueueMarkers {
 #[allow(clippy::too_many_arguments)]
 fn queue_markers(
     sim: &crate::sim::world::Simulation,
-    rules: &crate::rules::ruleset::RuleSet,
     frame: Option<&crate::app::presentation::frame::PresentationFrame>,
     slots: &[PlayerFactorySlotView],
     tab_slots: &[&PlayerFactorySlotView],
     selected: &[u64],
     scope: &[u64],
     tab_categories: &[ProductionCategory],
-    hovered_type: Option<&str>,
+    hovered_type: Option<(&str, ProductionCategory)>,
 ) -> QueueMarkers {
     let mut shared_types = Vec::new();
     let mut group_types = Vec::new();
@@ -456,7 +457,7 @@ fn queue_markers(
             next_free,
         };
     };
-    let able_for = |type_id: InternedId| -> &[u64] {
+    let able_for = |type_id: production::BuildTypeId| -> &[u64] {
         frame
             .and_then(|frame| frame.scene.ui.sidebar())
             .and_then(|sidebar| sidebar.factories_able_to_take.get(&type_id))
@@ -466,29 +467,26 @@ fn queue_markers(
         demand.owner() == owner_id && tab_categories.contains(&demand.category())
     }) {
         if demand.scope().is_empty() {
-            shared_types.push(demand.type_id());
+            shared_types.push(demand.category().build_type(demand.type_id()));
         } else if scope.len() > 1
             && demand
                 .scope()
                 .iter()
                 .all(|id| scope.binary_search(id).is_ok())
         {
-            group_types.push(demand.type_id());
+            group_types.push(demand.category().build_type(demand.type_id()));
         }
     }
     // The hovered cameo's marker: the factory its order would start at,
     // by the pull's own rule.
-    if let Some(type_id_name) = hovered_type
-        && let Some(category) = rules
-            .object(type_id_name)
-            .map(production::category_for_object)
+    if let Some((type_id_name, category)) = hovered_type
         && tab_categories.contains(&category)
         && let Some(type_id) = sim.interner().get(type_id_name)
     {
         let order_scope = category_scope(slots, selected, category);
         next_taker = production::next_taker_from_available(
             sim.production(),
-            able_for(type_id),
+            able_for(category.build_type(type_id)),
             &order_scope,
             category,
         );
@@ -580,19 +578,27 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
         |rt| {
             queue_markers(
                 &rt.simulation,
-                &rt.resources.rules,
                 frame.as_deref(),
                 &slots,
                 &tab_slots,
                 &selected,
                 &scope,
                 tab_categories,
-                hovered_type.as_deref(),
+                hovered_type
+                    .as_ref()
+                    .map(|(name, category)| (name.as_str(), *category)),
             )
         },
     );
-    let shared_places = queue_places(&shared_types, DOCK_PLACES);
-    let group_places = queue_places(&group_types, DOCK_PLACES);
+    // Group by factory type before looking up the icon by its art name.
+    let places = |types: &[production::BuildTypeId]| {
+        queue_places(types, DOCK_PLACES)
+            .into_iter()
+            .map(|(kind, count)| (kind.id, count))
+            .collect::<Vec<_>>()
+    };
+    let shared_places = places(&shared_types);
+    let group_places = places(&group_types);
     let (placement, above, scale) = placement(parts);
     let labels = labels(tab, six_tabs);
     let font = &renderer.bit_font;
@@ -2736,14 +2742,13 @@ mod tests {
             let scope = selected_scope(&tab_slots, selected);
             queue_markers(
                 &presentation.simulation,
-                &presentation.resources.rules,
                 Some(&frame),
                 &slots,
                 &tab_slots,
                 selected,
                 &scope,
                 tab_queue_categories(SidebarTab::Vehicle, true),
-                hovered,
+                hovered.map(|name| (name, ProductionCategory::Vehicle)),
             )
         };
 

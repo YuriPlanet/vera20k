@@ -1280,10 +1280,9 @@ pub fn ready_building_entity_for_owner(
     owner: InternedId,
     type_id: InternedId,
 ) -> Option<u64> {
-    let object_type = sim.object_type(type_id, rules)?;
-    if object_type.category != ObjectCategory::Building {
-        return None;
-    }
+    let object_type =
+        sim.interner
+            .object_type_in_category(type_id, ObjectCategory::Building, rules)?;
     let category = production_category_for_object(object_type);
     ready_object(
         &sim.substrate.entities,

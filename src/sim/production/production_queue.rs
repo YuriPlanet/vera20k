@@ -206,7 +206,7 @@ pub fn publish_production_changes(
             record,
             sim.session.tick(),
         ));
-        effects.clear_production_request(item.visit.type_id);
+        effects.clear_production_request(item.visit.category.build_type(item.visit.type_id));
     }
 }
 

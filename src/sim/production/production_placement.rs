@@ -56,7 +56,7 @@ pub fn placement_preview_for_owner_with_overlays(
     ry: u16,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Option<BuildingPlacementPreview> {
-    let obj = rules.object(type_id)?;
+    let obj = rules.object_in_category(ObjectCategory::Building, type_id)?;
     let (width, height) = obj.foundation.dimensions();
     // One fork covers admission, ground/shroud reads and wall filler queries;
     // none of the cursor's nested lookups may stamp simulation's live Dummy.
@@ -359,12 +359,14 @@ pub fn place_production_with_overlays<'k>(
     // there is no requested-type/held-type equality test.
     let (category, cell, selection) = match request {
         ProductionPlacement::Building { type_id, cell } => {
-            let Some(object) = sim.interner.key_object_type(type_id, rules) else {
-                return Err(CommandRefusal::Other);
-            };
-            if object.category != ObjectCategory::Building {
-                return Err(CommandRefusal::Other);
+            let object = match type_id {
+                InternKey::Id(id) => {
+                    sim.interner
+                        .object_type_in_category(id, ObjectCategory::Building, rules)
+                }
+                InternKey::Name(name) => rules.object_in_category(ObjectCategory::Building, name),
             }
+            .ok_or(CommandRefusal::Other)?;
             let Some(mut selection) = super::ProductionSelection::for_type(rules, object) else {
                 return Err(CommandRefusal::Other);
             };
@@ -1061,7 +1063,7 @@ fn evaluate_building_placement(
         overlays,
         rules,
         owner,
-        rules.object(type_id),
+        rules.object_in_category(ObjectCategory::Building, type_id),
         rx,
         ry,
         overlay_registry,
