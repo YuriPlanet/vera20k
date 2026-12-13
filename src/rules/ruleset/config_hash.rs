@@ -3206,6 +3206,13 @@ impl RuleSet {
                     object.phobos_aircraft_docking_dirs.hash(hasher);
                 }
             }
+            b"phobos-barracks-exit-cell-v1".hash(hasher);
+            for object in &self.object_list {
+                if object.phobos_barracks_exit_cell.is_some() {
+                    object.id.to_ascii_uppercase().hash(hasher);
+                    object.phobos_barracks_exit_cell.hash(hasher);
+                }
+            }
         }
     }
 

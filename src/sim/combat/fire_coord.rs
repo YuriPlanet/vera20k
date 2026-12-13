@@ -517,23 +517,21 @@ pub fn fire_coordinate(
             flh_turret_space(rules, obj, snap.category, true),
         )
     };
+    // Phobos mirrors the weapon's own offset before adding the launch
+    // offset. Alternate ports never mirror in a Phobos game.
+    let lateral = if rules.phobos() && weapon_index >= 0 {
+        crate::util::flh_transform::flh_lateral_for_burst(flh.lateral, burst_index as u8)
+    } else {
+        flh.lateral
+    };
     let flh = Flh {
         forward: flh.forward.wrapping_add(base_coords.forward),
-        lateral: flh.lateral.wrapping_add(base_coords.lateral),
+        lateral: lateral.wrapping_add(base_coords.lateral),
         height: flh.height.wrapping_add(base_coords.height),
     };
     let turret_offset = flh_turret_offset(rules, obj, &base, turret_space, burst_index);
     let (turret_offset, flh_facings) = flh_space_transform(&base, turret_space, turret_offset);
-    // The caller passes the full current burst so `BurstPerTurret` can select
-    // its turret; the lateral mirror still reads only its parity.
-    // Phobos's consolidated hook takes `AlternateFLHs[index]` and skips the
-    // burst parity entirely (`Ext/Techno/Hooks.Firing.cpp:1062-1071`); the
-    // regular arm keeps the stock mirror.
-    let burst_parity = if weapon_index < 0 {
-        alternate_flh_burst_parity(rules, burst_index)
-    } else {
-        (burst_index & 1) as u8
-    };
+    let burst_parity = transform_burst_parity(rules, burst_index);
     let flh_delta = crate::util::flh_transform::native_flh_world_delta_xyz(
         flh.forward,
         flh.lateral,
@@ -608,9 +606,9 @@ pub fn fire_coordinate(
 
     FireCoordinate {
         coord: ProjectileCoord::new(
-            (source_x + flh_delta.0).wrapping_add(voxel_x),
-            (source_y + flh_delta.1).wrapping_add(voxel_y),
-            source_z + flh_delta.2,
+            source_x.wrapping_add(flh_delta.0).wrapping_add(voxel_x),
+            source_y.wrapping_add(flh_delta.1).wrapping_add(voxel_y),
+            source_z.wrapping_add(flh_delta.2),
         ),
         source_z,
         aim_facing16,
@@ -1025,9 +1023,9 @@ fn alternate_flh_on_turret(rules: &RuleSet, obj: &ObjectType) -> bool {
     }
 }
 
-/// Phobos's consolidated `GetFLH` hook skips the stock burst-parity mirror for
-/// alternate weapons and open-topped carrier ports; the regular arm keeps it.
-fn alternate_flh_burst_parity(rules: &RuleSet, burst_index: i32) -> u8 {
+/// Stock mirrors the combined offset inside the transform. Phobos
+/// has already resolved the selected port and any weapon mirroring.
+fn transform_burst_parity(rules: &RuleSet, burst_index: i32) -> u8 {
     if rules.phobos() {
         0
     } else {
@@ -1238,7 +1236,7 @@ fn open_topped_port_coordinate(
             turret_offset.height as f32,
         ],
         facings,
-        alternate_flh_burst_parity(rules, burst_index),
+        transform_burst_parity(rules, burst_index),
         base.locomotor_basis,
     )
     .unwrap_or((0, 0, 0));
@@ -1255,7 +1253,11 @@ fn open_topped_port_coordinate(
     .facings
     .aim;
     Some(FireCoordinate {
-        coord: ProjectileCoord::new(base.x + delta.0, base.y + delta.1, base.z + delta.2),
+        coord: ProjectileCoord::new(
+            base.x.wrapping_add(delta.0),
+            base.y.wrapping_add(delta.1),
+            base.z.wrapping_add(delta.2),
+        ),
         source_z: base.z,
         aim_facing16: rider_aim,
         offset_y: delta.1,
@@ -1523,7 +1525,7 @@ mod tests {
             "[SHIP_OFF]\nAlternateFLH0=100,0,0\nTurretOffset=50\n\
              [SHIP_YES]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
              [SHIP_NOTURRET]\nAlternateFLH0=100,0,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
-             [SHIP_BURST]\nAlternateFLH0=100,20,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
+             [SHIP_BURST]\nPrimaryFireFLH=20,16,2\nAlternateFLH0=100,20,0\nTurretOffset=50\nAlternateFLH.OnTurret=yes\n\
              [SHIP_TILT]\nAlternateFLH0=0\nTurretOffset=100,20,30\nAlternateFLH.OnTurret=yes\n",
         );
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
@@ -2486,6 +2488,42 @@ mod tests {
                     expected[2].as_i64().unwrap() as i32,
                 )
             );
+        }
+    }
+
+    #[test]
+    fn phobos_mirrors_the_weapon_before_adding_the_launch_offset() {
+        assert_eq!(
+            crate::util::flh_transform::flh_lateral_for_burst(i32::MIN, 1),
+            i32::MIN
+        );
+        let world = Simulation::new();
+        let shooter = source(EntityCategory::Unit);
+        for phobos in [false, true] {
+            let mut rules = alternate_flh_rules("[General]\n");
+            rules.set_phobos_for_test(phobos);
+            let shot = |weapon, burst, lateral| {
+                fire_coordinate(
+                    &world.substrate.entities,
+                    &world.interner,
+                    &world.terrain_objects,
+                    world.map.resolved_terrain.as_ref(),
+                    world.session.binary_frame(),
+                    &rules,
+                    &shooter,
+                    rules.object("SHIP_BURST").unwrap(),
+                    weapon,
+                    burst,
+                    Flh::from([5, lateral, 7]),
+                )
+                .coord
+            };
+            // Weapon lateral 16 and launch lateral 40. An even shot is
+            // the same transform with the already combined lateral.
+            assert_eq!(shot(0, 1, 40), shot(0, 0, if phobos { 8 } else { -72 }));
+            assert_eq!(shot(0, 1, 0), shot(0, 0, -32));
+            assert_ne!(shot(0, 0, 40), shot(0, 1, 40));
+            assert_eq!(shot(-1, 1, 40) == shot(-1, 0, 40), phobos);
         }
     }
 

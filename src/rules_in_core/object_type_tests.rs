@@ -892,3 +892,42 @@ fn building_occupancy_rof_multipliers_and_bunker_sounds_are_nullable() {
     assert_eq!(cleared.bunker_walls_up_sound(), None);
     assert_eq!(cleared.bunker_walls_down_sound(), None);
 }
+
+#[test]
+fn phobos_barracks_exit_cell_is_a_building_point2d_and_opens_the_switch() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\nBarracksExitCell=2,0\n",
+    ))
+    .expect("building with BarracksExitCell");
+    assert!(rules.phobos(), "BarracksExitCell opens the runtime switch");
+    assert_eq!(
+        rules.object("BARR").unwrap().phobos_barracks_exit_cell,
+        Some([2, 0])
+    );
+
+    let cleared = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\nBarracksExitCell=<default>\n",
+    ))
+    .expect("cleared BarracksExitCell");
+    assert_eq!(
+        cleared.object("BARR").unwrap().phobos_barracks_exit_cell,
+        None,
+        "<default> leaves the stock exit search in place"
+    );
+
+    let vehicle = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nBarracksExitCell=2,0\n",
+    ))
+    .expect("vehicle with a same-named key");
+    assert_eq!(
+        vehicle.object("TANK").unwrap().phobos_barracks_exit_cell,
+        None
+    );
+    assert!(
+        !vehicle.phobos(),
+        "a non-building key is not read and does not enable Phobos"
+    );
+}

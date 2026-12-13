@@ -78,7 +78,7 @@ Ein Unit-Träger kann selbst Passagier eines oben offenen Transporters sein. Pho
 
 ## Burst-Parität
 
-Mit eingeschaltetem Phobos überspringen der alternative Zweig und ein oben offener Trägerport die ursprüngliche laterale Burst-Paritäts-Spiegelung; ihr lateraler Offset wechselt bei alternierenden Schüssen nicht das Vorzeichen. Reguläre Waffen behalten die ursprüngliche Spiegelung. Der vollständige Burst-Index bleibt für `BurstPerTurret` erhalten; nur die Spiegelung reduziert ihn auf die Parität.
+Mit Phobos behalten alternative Feuerpositionen ihren seitlichen Versatz bei jedem Schuss. Bei regulären Waffen spiegelt Phobos für einen ungeraden Salvenindex zuerst den seitlichen Versatz der Waffe und addiert danach den Startversatz. Das Original spiegelt die Summe der beiden Werte. `BurstPerTurret` verwendet für die Turmwahl den vollständigen Salvenindex.
 
 ## Native/Phobos-Stellen
 

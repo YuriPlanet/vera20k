@@ -386,10 +386,7 @@ pub(super) fn unit_z_adjust_in(
     } else {
         None
     };
-    let body_facing_now = view
-        .entities()
-        .body_facing_current(entity.stable_id(), view.session().binary_frame())
-        .unwrap_or(0);
+    let body_facing_now = entity.body_facing_current(view.session().binary_frame());
     let context = FootDepthContext {
         cell: coord,
         on_bridge: entity.on_bridge(),
