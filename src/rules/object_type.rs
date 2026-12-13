@@ -808,6 +808,22 @@ pub struct ObjectType {
     /// (`BunkerDamageMultiplier=`); `None` inherits
     /// `[CombatDamage] BunkerDamageMultiplier=`.
     bunker_damage_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingOccupyROFMult`
+    /// (`OccupyROFMultiplier=`); `None` inherits
+    /// `[CombatDamage] OccupyROFMultiplier=`.
+    occupy_rof_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingBunkerROFMult`
+    /// (`BunkerROFMultMultiplier=`); `None` inherits
+    /// `[CombatDamage] BunkerROFMultiplier=`.
+    bunker_rof_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BunkerWallsUpSound`
+    /// (`BunkerWallsUpSound=`); `None` inherits
+    /// `[AudioVisual] BunkerWallsUpSound=`.
+    bunker_walls_up_sound: Option<Option<String>>,
+    /// Phobos `BuildingTypeExt::BunkerWallsDownSound`
+    /// (`BunkerWallsDownSound=`); `None` inherits
+    /// `[AudioVisual] BunkerWallsDownSound=`.
+    bunker_walls_down_sound: Option<Option<String>>,
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`
     /// (`OpenTopped.DamageMultiplier=` on the transport); `None` inherits
     /// `[CombatDamage] OpenToppedDamageMultiplier=`.

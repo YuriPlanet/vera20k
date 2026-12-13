@@ -194,6 +194,29 @@ keys: VERA20K reads them only from a `[BuildingTypes]` section, so a
 Vehicle/Infantry/Aircraft section with the same key neither inherits the value
 nor turns Phobos on.
 
+The same `BuildingTypeExt` nullable rules cover the combat stages' reload
+divisors and a tank bunker's wall cues:
+
+```ini
+[CombatDamage]
+OccupyROFMultiplier=1.0              ; global garrison reload divisor
+BunkerROFMultiplier=1.0              ; global tank-bunker reload divisor
+[AudioVisual]
+BunkerWallsUpSound=                  ; global entering cue
+BunkerWallsDownSound=                ; global leaving cue
+[BARRACKS]
+OccupyROFMultiplier=                 ; absent inherits [CombatDamage]
+[BUNKER]
+BunkerROFMultMultiplier=             ; Phobos's spelling; absent inherits [CombatDamage]
+BunkerWallsUpSound=                  ; absent inherits [AudioVisual]
+BunkerWallsDownSound=                ; absent inherits [AudioVisual]
+```
+
+`BunkerROFMultMultiplier` keeps Phobos's doubled `Mult` and applies only to
+buildings. Omit a wall sound to use the global cue. An unregistered `none`
+or `<none>` selects silence. Other unknown names, including `<default>`, leave
+the previous choice in place. All four keys follow `[General] Phobos=`.
+
 ## Where VERA20K owns it
 
 - `rules/attach_effect.rs`: the `[AttachEffectTypes]` catalog
@@ -211,6 +234,11 @@ nor turns Phobos on.
 - `sim/attach_effect/combat.rs`: one shared `AttachEffectAttachInfo` pass for
   warhead detonations and weapon firing; `sim/combat/world_fire.rs` calls the
   weapon pass at `FireAt_BeforeTruelyFire`.
+- `sim/combat/world_fire.rs` and `sim/combat/rof.rs`: the occupant and bunker
+  damage and reload stages read the building type's nullable values, falling
+  back to `[CombatDamage]`.
+- `sim/docking/bunker_link.rs`: the tank bunker's up/down wall sounds read the
+  building type's cue, falling back to `[AudioVisual]`.
 - `sim/game_entity/attach_effect.rs`: the carrier-side attach sites
   (`CreateAndAttach` gate, stacking counts, source House).
 - `sim/combat/world_receiver.rs`: damage-time arms — expire/revenge weapons

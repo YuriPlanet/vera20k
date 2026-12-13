@@ -836,6 +836,128 @@ fn phobos_custom_pip_frames_and_offsets_bind_and_open_the_switch() {
 }
 
 #[test]
+fn building_occupancy_rof_multipliers_and_bunker_sounds_are_nullable() {
+    use crate::rules::ini_parser::IniFile;
+
+    let ini = IniFile::from_str(
+        "[BuildingTypes]\n0=BUNK\n[VehicleTypes]\n0=TANK\n\
+         [BUNK]\nStrength=100\n\
+         OccupyDamageMultiplier=1.5\nOccupyROFMultiplier=2.5\n\
+         BunkerDamageMultiplier=.75\nBunkerROFMultMultiplier=3\n\
+         BunkerWallsUpSound=TypeBunkerUp\nBunkerWallsDownSound=TypeBunkerDown\n\
+         [TANK]\nStrength=100\n\
+         OccupyDamageMultiplier=9\nOccupyROFMultiplier=9\n\
+         BunkerDamageMultiplier=9\nBunkerROFMultMultiplier=9\n\
+         BunkerWallsUpSound=BadBunkerUp\nBunkerWallsDownSound=BadBunkerDown\n",
+    );
+    let section = ini.section("BUNK").unwrap();
+    let building = crate::rules::object_type::ObjectType::from_ini_section(
+        "BUNK",
+        section,
+        crate::rules::object_type::ObjectCategory::Building,
+    );
+    assert_eq!(building.occupy_damage_multiplier(), Some(1.5));
+    assert_eq!(building.occupy_rof_multiplier(), Some(2.5));
+    assert_eq!(building.bunker_damage_multiplier(), Some(0.75));
+    assert_eq!(building.bunker_rof_multiplier(), Some(3.0));
+    assert_eq!(building.bunker_walls_up_sound(), Some(Some("TypeBunkerUp")));
+    assert_eq!(
+        building.bunker_walls_down_sound(),
+        Some(Some("TypeBunkerDown"))
+    );
+
+    // These are BuildingTypeExt keys. The same names in a Vehicle section
+    // must stay unread rather than leaking into a vehicle's fire stages.
+    let tank = crate::rules::object_type::ObjectType::from_ini_section(
+        "TANK",
+        ini.section("TANK").unwrap(),
+        crate::rules::object_type::ObjectCategory::Vehicle,
+    );
+    assert_eq!(tank.occupy_damage_multiplier(), None);
+    assert_eq!(tank.occupy_rof_multiplier(), None);
+    assert_eq!(tank.bunker_damage_multiplier(), None);
+    assert_eq!(tank.bunker_rof_multiplier(), None);
+    assert_eq!(tank.bunker_walls_up_sound(), None);
+    assert_eq!(tank.bunker_walls_down_sound(), None);
+
+    let cleared_ini = IniFile::from_str(
+        "[BUNK]\nStrength=100\n\
+         OccupyROFMultiplier=<default>\nBunkerROFMultMultiplier=<none>\n\
+         BunkerWallsUpSound=\nBunkerWallsDownSound=<default>\n",
+    );
+    let cleared = crate::rules::object_type::ObjectType::from_ini_section(
+        "BUNK",
+        cleared_ini.section("BUNK").unwrap(),
+        crate::rules::object_type::ObjectCategory::Building,
+    );
+    assert_eq!(cleared.occupy_rof_multiplier(), None);
+    assert_eq!(cleared.bunker_rof_multiplier(), None);
+    assert_eq!(cleared.bunker_walls_up_sound(), None);
+    assert_eq!(cleared.bunker_walls_down_sound(), None);
+}
+
+#[test]
+fn building_occupancy_wall_cues_retain_valid_layers_and_allow_silence() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    use crate::rules::sound_ini::SoundRegistry;
+
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=WallUp\n[WallUp]\nSounds=wallup\n",
+    ));
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[BuildingTypes]\n0=BUNK\n[BUNK]\nStrength=100\nBunkerWallsUpSound=WallUp\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[BUNK]\nBunkerWallsUpSound=Missing\nBunkerWallsDownSound=none\n"),
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[BUNK]\nBunkerWallsUpSound=<default>\nBunkerWallsDownSound=Missing\n"),
+    );
+    let processed = layers.process().unwrap();
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    rules.bind_type_sound_references(&processed, &sounds);
+    let bunker = rules.object("BUNK").unwrap();
+    assert_eq!(bunker.bunker_walls_up_sound(), Some(Some("WallUp")));
+    assert_eq!(bunker.bunker_walls_down_sound(), Some(None));
+}
+
+#[test]
+fn building_occupancy_reload_hash_tracks_only_active_overrides() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    // Swap only the parsed object, keeping the input file digest fixed.
+    for enabled in ["yes", "no"] {
+        let read = |key: &str| {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos={enabled}\n[BuildingTypes]\n0=BUNK\n[BUNK]\nStrength=100\n{key}\n"
+            )))
+            .unwrap()
+        };
+        let mut rules = read("");
+        let original = rules.simulation_config_hash();
+        for key in ["BunkerROFMultMultiplier=2", "OccupyROFMultiplier=2"] {
+            let mut other = read(key);
+            std::mem::swap(
+                rules.object_mut_for_test("BUNK").unwrap(),
+                other.object_mut_for_test("BUNK").unwrap(),
+            );
+            assert_eq!(rules.simulation_config_hash() != original, enabled == "yes");
+        }
+        let mut cleared = read("BunkerROFMultMultiplier=<default>");
+        std::mem::swap(
+            rules.object_mut_for_test("BUNK").unwrap(),
+            cleared.object_mut_for_test("BUNK").unwrap(),
+        );
+        assert_eq!(rules.simulation_config_hash(), original);
+    }
+}
+
+#[test]
 fn phobos_barracks_exit_cell_is_a_building_point2d_and_opens_the_switch() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;

@@ -644,6 +644,26 @@ impl RuleSet {
                     )
                 })
                 .collect();
+            // Keep the existing object tuple and digest for Phobos saves
+            // that do not override the reload divisors.
+            let reloads: BTreeMap<_, _> = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let occupy = object.occupy_rof_multiplier().map(f32::to_bits);
+                    let bunker = object.bunker_rof_multiplier().map(f32::to_bits);
+                    (occupy.is_some() || bunker.is_some()).then(|| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (occupy, bunker),
+                        )
+                    })
+                })
+                .collect();
+            if !reloads.is_empty() {
+                b"phobos-building-reload-v1".hash(&mut hasher);
+                reloads.hash(&mut hasher);
+            }
             let weapons: BTreeMap<String, _> = self
                 .weapon_entries()
                 .map(|(id, weapon)| {
