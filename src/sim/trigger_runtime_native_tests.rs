@@ -861,9 +861,8 @@ fn surviving_object_damage_tag_ingress_matches_original_call_admission() {
         let source = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (17, 15));
         sim.substrate
             .entities
-            .get_mut(victim)
+            .health_mut_for_test(victim)
             .unwrap()
-            .health
             .set_for_test(integer(&case["input"]["current"]));
         let detach = case["name"] == "tag_detach";
         install_event_ingress_map(
@@ -900,7 +899,7 @@ fn surviving_object_damage_tag_ingress_matches_original_call_admission() {
             &mut FrameEffects::default(),
         );
         assert_eq!(
-            json!(sim.substrate.entities.get(victim).unwrap().health.current()),
+            json!(sim.substrate.entities.health(victim).unwrap().current()),
             case["output"]["actual"],
             "{case}"
         );
@@ -1063,9 +1062,9 @@ fn per_cell_arrival_uses_native_bridge_admission_and_keeps_the_cached_tag() {
         let actor = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (15, 15));
         sim.substrate
             .entities
-            .get_mut(actor)
+            .status_mut_for_test(actor)
             .unwrap()
-            .set_on_bridge(case["inputs"]["on_bridge"].as_bool().unwrap());
+            .set_on_bridge_for_test(case["inputs"]["on_bridge"].as_bool().unwrap());
         let cached = case["name"] == "cached_after_detach";
         install_event_ingress_map(
             &mut sim,
@@ -1487,7 +1486,7 @@ fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
         .unwrap();
     }
     assert_eq!(sim.session.binary_frame(), 15);
-    assert_eq!(sim.entities().get(reactor).unwrap().health.current(), 769);
+    assert_eq!(sim.entities().health(reactor).unwrap().current(), 769);
     assert_eq!(
         (
             sim.power_states[&owner].total_output(),
@@ -1506,10 +1505,10 @@ fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
     )
     .unwrap();
     assert_eq!(sim.trigger_runtime.action_trace, vec![(129, 7), (63, 364)]);
-    let reactor = sim.entities().get(reactor).unwrap();
+    let (reactor, reactor_core) = sim.entities().get_with_core(reactor).unwrap();
     assert_eq!(
         (
-            reactor.health.current(),
+            reactor_core.health().current(),
             reactor.building_power_health_sample()
         ),
         (269, Some(269))
@@ -2018,7 +2017,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         .register(HouseState::new(owner, 0, None, false, 0, 10));
     let type_id = sim.interner.intern(&authored.type_id);
     assert_eq!(sim.substrate.allocate_stable_id(), 1);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         10,
@@ -2037,7 +2036,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         .seldom
         .type_facts
         .set_foundation_for_test(object.foundation.clone().into());
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair((entity, hot));
     sim.substrate
         .entities
         .begin_building_body(1, BuildingBodyMode::Idle, 0);
@@ -2125,8 +2124,8 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         );
     }
     let last = rows.last().unwrap();
-    let reactor = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(json!(reactor.health.current()), last["health"]);
+    let (reactor, reactor_core) = sim.substrate.entities.get_with_core(1).unwrap();
+    assert_eq!(json!(reactor_core.health().current()), last["health"]);
     assert_eq!(
         json!(sim.substrate.entities.estimated_health(1).unwrap().get()),
         last["estimated"]
@@ -2772,7 +2771,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
     );
     let object = sim.substrate.allocate_stable_id();
     let type_id = sim.interner.intern("E1");
-    let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let (entity, mut hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         object,
         0,
         0,
@@ -2786,8 +2785,10 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(true);
-    sim.substrate.entities.insert(entity);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
+    sim.substrate.entities.insert_pair((entity, hot));
     sim.trigger_runtime
         .replace_trigger_tag_attachment(TagAttachment::Object(object), Some(tag));
     let cell =
@@ -3735,8 +3736,8 @@ fn history_state(
                 .map(|&id| sim
                     .substrate
                     .entities
-                    .get(id)
-                    .map(|entity| i32::from(entity.lifecycle.object_alive())))
+                    .status(id)
+                    .map(|status| i32::from(status.is_object_alive())))
                 .collect::<Vec<_>>()
         );
     }
@@ -3849,11 +3850,16 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                 crate::map::entities::EntityCategory::Infantry,
             );
             actor.set_owner_for_test(house);
-            actor.lifecycle.set_cell_marked_for_test(true);
             actor
                 .position
                 .set_exact_z_leptons_for_test(Some(integer(height)));
             sim.substrate.entities.insert(actor);
+            sim.substrate
+                .entities
+                .status_mut_for_test(id)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             id
         });
         let flags = input.get("live_flags").cloned().unwrap_or(json!([0, 0]));
@@ -3916,7 +3922,7 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                             // concrete Unit destructor parity is claimed.
                             let id = sim.substrate.allocate_stable_id();
                             let type_id = sim.interner.intern("E1");
-                            let mut object =
+                            let (mut object, mut hot) =
                                 crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                                     id,
                                     0,
@@ -3931,9 +3937,11 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                                     5,
                                     false,
                                 );
-                            object.lifecycle.set_in_limbo_for_test(true);
                             object.seldom.in_logic_vector.set_for_test(false);
-                            sim.substrate.entities.insert(object);
+                            hot.status_mut_for_test()
+                                .lifecycle_mut_for_test()
+                                .set_in_limbo_for_test(true);
+                            sim.substrate.entities.insert_pair((object, hot));
                             objects.push(id);
                         } else {
                             objects.push(objects.len() as u64);
@@ -3942,9 +3950,9 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                     "object_alive" => {
                         sim.substrate
                             .entities
-                            .get_mut(objects[integer(&args[1]) as usize])
+                            .status_mut_for_test(objects[integer(&args[1]) as usize])
                             .unwrap()
-                            .lifecycle
+                            .lifecycle_mut_for_test()
                             .set_object_alive_for_test(integer(&args[2]) != 0);
                     }
                     "dispose_object" => {

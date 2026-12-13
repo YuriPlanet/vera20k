@@ -51,9 +51,13 @@ fn consequence_world() -> (Simulation, u64, u64) {
         (attacker, "TESLA", "Americans", 5, 300),
         (victim, "TARGET", "Soviet", 8, 10),
     ] {
-        let mut entity = GameEntity::test_default(id, kind, owner, rx, 5);
-        entity.health.set_for_test(hp);
+        let entity = GameEntity::test_default(id, kind, owner, rx, 5);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(hp);
     }
     sim.interner = crate::sim::intern::test_interner();
     for id in [attacker, victim] {
@@ -195,7 +199,7 @@ fn ordinary_lethal_fire_commits_debris_animations_and_sparks_once() {
     );
     // No second spark system. This world has no terrain, so the first one's
     // particles are refused their collision query and retire with their
-    // system (`tick_spark_system_with_query`) instead of holding it open.
+    // system (`tick_spark_children`) instead of holding it open.
     assert_eq!(sim.particle_systems().len(), 0);
 }
 
@@ -283,14 +287,7 @@ fn immediate_bullet_commits_before_return_with_its_original_sound_order() {
         sim.substrate.pending_delete.object_ids(),
         vec![victim, projectile]
     );
-    assert!(
-        !sim.substrate
-            .entities
-            .get(victim)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(!sim.substrate.entities.is_object_alive(victim));
     assert_eq!(
         delivery_sounds(&rules, &sim),
         ["DieA", "DEATHREPORT", "DESTROYREPORT"]

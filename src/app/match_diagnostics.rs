@@ -133,16 +133,17 @@ impl ActorMotionObservation {
             }
             None => (None, None),
         };
+        let mission = sim
+            .entities()
+            .mission(entity.stable_id())
+            .unwrap_or_default();
         Self::from_parts(
             sim.interner().resolve(entity.type_ref()),
             locomotor_kind,
             drive_track,
             entity.foot_speed.native_applied_fraction().bits(),
             crate::sim::movement::motion_query::is_moving(entity),
-            (
-                entity.mission.current().raw(),
-                entity.mission.queued().raw(),
-            ),
+            (mission.current().raw(), mission.queued().raw()),
         )
     }
 
@@ -247,14 +248,14 @@ impl CommandExecutionLog {
             self.overflowed = true;
             return;
         }
-        let entity = actor.and_then(|actor| sim.entities().get(actor));
+        let entry = actor.and_then(|actor| sim.entities().get_with_hot(actor));
         self.records.push(CommandExecutionObservation {
             observed_at: ObservationTime::now(),
             frame: sim.session().binary_frame(),
             record: record.clone(),
             applied,
             actor,
-            motion: entity.map(|entity| ActorMotionObservation::read(sim, entity)),
+            motion: entry.map(|(entity, _)| ActorMotionObservation::read(sim, entity)),
             timing: sim
                 .session()
                 .network_command_timing()
@@ -263,9 +264,12 @@ impl CommandExecutionLog {
                     frame_send_rate: Some(timing.frame_send_rate().get()),
                     max_ahead: sim.session().network_max_ahead_frames(),
                 }),
-            destination: entity.and_then(|e| e.navigation.nav_com()),
-            cell: entity.map(|e| (e.position.rx(), e.position.ry())),
-            mission: entity.map(|e| (e.mission.current().raw(), e.mission.queued().raw())),
+            destination: entry.and_then(|(e, _)| e.navigation.nav_com()),
+            cell: entry.map(|(e, _)| (e.position.rx(), e.position.ry())),
+            mission: entry.map(|(_, hot)| {
+                let m = hot.mission();
+                (m.current().raw(), m.queued().raw())
+            }),
         });
     }
 }

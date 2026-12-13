@@ -53,11 +53,16 @@ fn stock_selected_mastermind_submits_real_capture_count_and_overload_pips() {
         .get(scene.mind())
         .unwrap()
         .owner();
-    let controller = scene.simulation().entities().get(scene.mind()).unwrap();
+    let (controller, controller_core) = scene
+        .simulation()
+        .entities()
+        .get_with_core(scene.mind())
+        .unwrap();
+    let controller_status = controller_core.status();
     assert!(controller.seldom.selection.is_selected());
-    assert!(controller.lifecycle.object_alive() && !controller.lifecycle.in_limbo());
+    assert!(controller_status.is_object_alive() && !controller_status.in_limbo());
     assert_eq!(
-        controller.health.current(),
+        controller_core.health().current(),
         scene.rules().object("MIND").unwrap().strength,
         "real four-capture feedback is observed before the first overload pulse"
     );
@@ -123,18 +128,22 @@ fn ordinary_overload_pip_uses_ten_manager_visits_and_queries_preserve_rng() {
     let initial_health = scene
         .simulation()
         .entities()
-        .get(scene.mind())
+        .health(scene.mind())
         .unwrap()
-        .health
         .current();
     assert_eq!(pip_frames(&scene, None), [1, 1, 1, 4]);
     let mut saw_pulse = false;
     for _ in 0..180 {
         scene.step();
-        let controller = scene.simulation().entities().get(scene.mind()).unwrap();
-        if controller.health.current() < initial_health {
+        let controller_hp = scene
+            .simulation()
+            .entities()
+            .health(scene.mind())
+            .unwrap()
+            .current();
+        if controller_hp < initial_health {
             assert_eq!(
-                initial_health - controller.health.current(),
+                initial_health - controller_hp,
                 scene.rules().mind_control.overload_damage[1]
             );
             saw_pulse = true;
@@ -238,12 +247,12 @@ fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles
     let mut reduced = false;
     for _ in 0..500 {
         let shots = scene.step();
-        let controller = scene
+        let (_, controller_core) = scene
             .simulation()
             .entities()
-            .get(scene.mind())
+            .get_with_core(scene.mind())
             .expect("ordinary captive destruction must precede fatal overload");
-        assert!(controller.lifecycle.object_alive() && controller.health.current() > 0);
+        assert!(controller_core.status().is_object_alive() && controller_core.health().current() > 0);
         for shot in shots.iter().filter(|shot| {
             shot.attacker_id == attacker && shot.target == TargetKind::Entity(victim)
         }) {
@@ -268,17 +277,17 @@ fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles
                 scene
                     .simulation()
                     .entities()
-                    .get(victim)
-                    .map(|actor| actor.health.current()),
-                controller.health.current()
+                    .health(victim)
+                    .map(|health| health.current()),
+                controller_core.health().current()
             );
         }
         if genuine_fire {
             flight.push_back(format!(
                 "frame={} target={:?} shooter={:?} bullets={:?}",
                 scene.simulation().session().binary_frame() - 1,
-                scene.simulation().entities().get(victim).map(|actor| (
-                    actor.health.current(),
+                scene.simulation().entities().get_with_core(victim).map(|(actor, core)| (
+                    core.health().current(),
                     crate::sim::movement::ground_pose::position_world_coord(&actor.position)
                 )),
                 scene.simulation().entities().get(attacker).map(|actor| {
@@ -314,9 +323,9 @@ fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles
                 scene
                     .simulation()
                     .entities()
-                    .get(victim)
+                    .get_with_core(victim)
                     .is_none_or(
-                        |actor| actor.health.current() == 0 && !actor.lifecycle.object_alive()
+                        |(_, core)| core.health().current() == 0 && !core.status().is_object_alive()
                     )
             );
             assert!(!scene.victims().contains(&victim));
@@ -325,7 +334,7 @@ fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles
                 scene.simulation().session().binary_frame() - 1,
                 scene.simulation().session().tick(),
                 scene.simulation().session().tick() + 1,
-                controller.health.current()
+                controller_core.health().current()
             );
             scene.queue_command(CommandEnvelope::new(
                 owner,
@@ -346,19 +355,22 @@ fn stock_captive_force_attack_death_reduces_overload_then_the_controller_settles
     let mut retained_health = scene
         .simulation()
         .entities()
-        .get(scene.mind())
+        .health(scene.mind())
         .unwrap()
-        .health
         .current();
     for _ in 0..180 {
         scene.step();
-        let controller = scene.simulation().entities().get(scene.mind()).unwrap();
-        assert!(controller.lifecycle.object_alive());
+        let (_, controller_core) = scene
+            .simulation()
+            .entities()
+            .get_with_core(scene.mind())
+            .unwrap();
+        assert!(controller_core.status().is_object_alive());
         assert!(
-            controller.health.current() >= retained_health,
+            controller_core.health().current() >= retained_health,
             "three retained nodes select the nondamaging row while native self-healing continues"
         );
-        retained_health = controller.health.current();
+        retained_health = controller_core.health().current();
         assert_eq!(scene.victims().len(), 3);
         assert_eq!(pip_frames(&scene, None), [1, 1, 1]);
     }
@@ -397,9 +409,9 @@ fn stock_fatal_overload_releases_real_captives_and_retires_rings_and_sparks() {
         let health = scene
             .simulation()
             .entities()
-            .get(scene.mind())
-            .filter(|actor| actor.lifecycle.object_alive())
-            .map_or(0, |actor| actor.health.current());
+            .get_with_core(scene.mind())
+            .filter(|(_, core)| core.status().is_object_alive())
+            .map_or(0, |(_, core)| core.health().current());
         if health < previous_health {
             let after = spark_ids(&scene);
             eprintln!(
@@ -458,9 +470,9 @@ fn stock_fatal_overload_releases_real_captives_and_retires_rings_and_sparks() {
                 scene
                     .simulation()
                     .entities()
-                    .get(scene.mind())
+                    .get_with_core(scene.mind())
                     .is_none_or(
-                        |actor| actor.health.current() == 0 && !actor.lifecycle.object_alive()
+                        |(_, core)| core.health().current() == 0 && !core.status().is_object_alive()
                     )
             );
             for &id in &scene.targets() {
@@ -544,20 +556,19 @@ fn internal_snapshot_continues_real_overload_links_rocking_and_next_pulse() {
     let health = scene
         .simulation()
         .entities()
-        .get(scene.mind())
+        .health(scene.mind())
         .unwrap()
-        .health
         .current();
     for _ in 0..70 {
         scene.step();
         restored.step();
-        let live = scene.simulation().entities().get(scene.mind()).unwrap();
-        let replay = restored
+        let (live, live_core) = scene.simulation().entities().get_with_core(scene.mind()).unwrap();
+        let (replay, replay_core) = restored
             .simulation()
             .entities()
-            .get(restored.mind())
+            .get_with_core(restored.mind())
             .unwrap();
-        assert_eq!(live.health.current(), replay.health.current());
+        assert_eq!(live_core.health().current(), replay_core.health().current());
         assert_eq!(pip_frames(&scene, None), pip_frames(&restored, None));
         assert_eq!(scene.words(), restored.words());
         assert_eq!(
@@ -586,7 +597,7 @@ fn internal_snapshot_continues_real_overload_links_rocking_and_next_pulse() {
                 (b.owner(), b.seldom.mind_control)
             );
         }
-        if live.health.current() < health {
+        if live_core.health().current() < health {
             saw_next_pulse = true;
         }
     }

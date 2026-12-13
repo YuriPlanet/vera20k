@@ -41,14 +41,7 @@ fn primary_flag_survives_limbo_until_physical_disposal() {
         return;
     };
     sim.uninit(first);
-    assert!(
-        sim.substrate
-            .entities
-            .get(first)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(sim.substrate.entities.in_limbo(first));
     assert!(
         sim.production.is_primary_factory(first),
         "Limbo preserves +3D3"
@@ -288,36 +281,49 @@ fn supply_primary_actor_flags(sim: &mut Simulation, id: u64, flags: &serde_json:
     use crate::sim::mission::state::MissionTestFixture;
     use crate::sim::mission::{MissionDispatchTimer, MissionId};
 
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let (entity, mut hot) = sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(id)
+        .unwrap();
     if let Some(alive) = flags["alive"].as_u64() {
-        entity.lifecycle.set_object_alive_for_test(alive != 0);
+        hot.status_mut()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(alive != 0);
     }
     if let Some(limbo) = flags["limbo"].as_u64() {
-        entity.lifecycle.set_in_limbo_for_test(limbo != 0);
+        hot.status_mut()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(limbo != 0);
     }
     if let Some(health) = flags["health"].as_i64() {
-        entity.health.set_for_test(health as i32);
+        hot.health_mut().set_for_test(health as i32);
     }
     if let Some(online) = flags["online"].as_u64() {
         // Supplied online-latch control, using its existing Rust owner.
         // This does not claim a real CLEG/lifecycle producer of this prior.
-        entity.set_temporal_for_test(if online == 0 {
-            crate::sim::temporal::TemporalState::warped_by_for_test(id)
-        } else {
-            Default::default()
-        });
+        entity.set_temporal_for_test(
+            hot.status_mut(),
+            if online == 0 {
+                crate::sim::temporal::TemporalState::warped_by_for_test(id)
+            } else {
+                Default::default()
+            },
+        );
     }
-    entity.mission.apply_test_fixture(MissionTestFixture {
+    let current_raw = hot.mission().current().raw();
+    let queued_raw = hot.mission().queued().raw();
+    hot.mission_mut().apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(
             flags["mission"]
                 .as_i64()
-                .map_or(entity.mission.current().raw(), |raw| raw as i32),
+                .map_or(current_raw, |raw| raw as i32),
         ),
         suspended: MissionId::NONE,
         queued: MissionId::from_raw(
             flags["queued_mission"]
                 .as_i64()
-                .map_or(entity.mission.queued().raw(), |raw| raw as i32),
+                .map_or(queued_raw, |raw| raw as i32),
         ),
         movement_bypass_latch: 0,
         handler_state: 0,
@@ -369,15 +375,17 @@ fn assert_primary_native_state(
         "{context}: independent live MTNK FindFactory identity"
     );
     for (&id, native) in ids.iter().zip(expected["actors"].as_array().unwrap()) {
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+        let status = hot.status();
+        let mission = hot.mission();
         assert_eq!(
             json!({
-                "alive": u8::from(entity.lifecycle.object_alive()),
-                "limbo": u8::from(entity.lifecycle.in_limbo()),
-                "health": entity.health.current(),
+                "alive": u8::from(status.is_object_alive()),
+                "limbo": u8::from(status.in_limbo()),
+                "health": hot.health().current(),
                 "online": u8::from(entity.building_online()),
-                "mission": entity.mission.current().raw(),
-                "queued_mission": entity.mission.queued().raw(),
+                "mission": mission.current().raw(),
+                "queued_mission": mission.queued().raw(),
             }),
             native["flags"],
             "{context}: actor{id} flags"
@@ -386,8 +394,8 @@ fn assert_primary_native_state(
             u8::from(entity.seldom.selection.is_selected()),
             native["selected"]
         );
-        assert_eq!(u8::from(entity.lifecycle.cell_marked()), native["marked"]);
-        let timer = entity.mission.dispatch_timer();
+        assert_eq!(u8::from(status.cell_marked()), native["marked"]);
+        let timer = mission.dispatch_timer();
         assert_eq!(
             [timer.start_frame(), timer.delay()],
             [
@@ -504,8 +512,14 @@ fn manual_primary_native_histories_preserve_retained_flags_consumers_and_streams
             // full Unlimbo. Native overlapping 5x3 footprints are not a
             // claim about ordinary placement, occupancy or scene loading.
             supply_primary_actor_flags(&mut sim, id, &case["initial"]["actors"][index]["flags"]);
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.lifecycle.set_cell_marked_for_test(true);
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             entity.seldom.selection.set_selected_for_test(false);
             append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
             if actor["primary"].as_u64() == Some(1) {

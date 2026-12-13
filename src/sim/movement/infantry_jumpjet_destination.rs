@@ -148,7 +148,9 @@ fn infantry_should_use_jumpjet(
     requested: NavTargetRef,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let actor = entities.get(id).ok_or("missing JumpJet infantry")?;
+    let (actor, status) = entities
+        .get_with_status(id)
+        .ok_or("missing JumpJet infantry")?;
     let terrain = resolved_terrain.ok_or("JumpJet walk decision needs map cells")?;
     let cells = NativeCellQuery::canonical(terrain);
     let to = ground_pose::target_get_coords(
@@ -161,7 +163,7 @@ fn infantry_should_use_jumpjet(
     .ok_or("JumpJet infantry destination has no coordinates")?;
     let from = coord_cell(foot_navigation_coordinate(entities, resolved_terrain, id)?);
     let to = coord_cell(to);
-    if air_movement::current_fly_height(actor, Some(terrain)) > 0 {
+    if air_movement::current_fly_height(actor, status.on_bridge(), Some(terrain)) > 0 {
         return Ok(true);
     }
     if owner_is_human(session, houses, actor.owner())
@@ -180,7 +182,7 @@ fn infantry_should_use_jumpjet(
             ZoneQueryCell::Copied(from),
             ZoneQueryCell::Copied(to),
             MovementZone::Infantry,
-            actor.on_bridge(),
+            status.on_bridge(),
             goal_deck,
             false,
             bounds,
@@ -216,7 +218,7 @@ fn infantry_should_use_jumpjet(
         id,
         ZoneQueryCell::Copied(from),
         ZoneQueryCell::Copied(to),
-        actor.on_bridge(),
+        status.on_bridge(),
         goal_deck,
         rules,
         Some(MovementZone::Infantry),

@@ -54,11 +54,15 @@ fn notes_after_a_units_death_skip_it() {
             owner: rival,
         });
     sim.apply_call_follow_ups_for_test(&rules);
-    let victim = sim.substrate.entities.get(dead).expect("its removal waits");
-    assert!(!victim.is_ai_alive());
+    let (victim, victim_hot) = sim
+        .substrate
+        .entities
+        .get_with_hot(dead)
+        .expect("its removal waits");
+    assert!(!victim.is_ai_alive_with(victim_hot.status(), victim_hot.health()));
     assert_eq!(victim.owner(), own, "a dead unit changes no owner");
     assert_ne!(
-        victim.mission.dispatch_timer(),
+        victim_hot.mission().dispatch_timer(),
         MissionDispatchTimer::from_raw(5, 77)
     );
     assert_eq!(
@@ -85,8 +89,12 @@ fn a_recorded_kill_is_booked_after_an_earlier_uninit() {
         source: KillSource::House(Some(own)),
     }));
     sim.apply_call_follow_ups_for_test(&rules);
-    let victim = sim.substrate.entities.get(dead).expect("its removal waits");
-    assert!(!victim.is_ai_alive());
+    let (victim, victim_core) = sim
+        .substrate
+        .entities
+        .get_with_core(dead)
+        .expect("its removal waits");
+    assert!(!victim.is_ai_alive_with(victim_core.status(), victim_core.health()));
     assert_eq!(
         sim.houses[&own].stats().units_lost(),
         lost + 1,

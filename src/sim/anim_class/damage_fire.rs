@@ -97,9 +97,9 @@ pub(crate) fn update_building_damage_fire(
     rules: &RuleSet,
 ) {
     let Some((current, type_ref, position, prior_state, category)) =
-        substrate.entities.get(building_id).map(|entity| {
+        substrate.entities.get_with_core(building_id).map(|(entity, core)| {
             (
-                entity.health.current(),
+                core.health().current(),
                 entity.type_ref(),
                 entity.position,
                 entity.damage_fires.active,
@@ -171,8 +171,11 @@ pub(crate) fn update_building_damage_fire(
             .map_or(&[][..], |entry| entry.damage_fire_offsets.as_slice());
         let (foundation_w, foundation_h) = foundation.dimensions();
         let foundation_sum = i32::from(foundation_w).wrapping_add(i32::from(foundation_h));
+        let (building_entity, building_status) =
+            substrate.entities.get_with_status(building_id).unwrap();
         let location = crate::sim::movement::ground_pose::object_location(
-            substrate.entities.get(building_id).unwrap(),
+            building_entity,
+            building_status.on_bridge(),
             resolved_terrain.as_ref(),
         );
         let (base, _) =

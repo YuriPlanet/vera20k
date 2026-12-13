@@ -278,10 +278,14 @@ fn spawn_stock_miner(
     let id = sim
         .spawn_object(type_id, "Americans", START.0, START.1, 0, &oracle.rules)
         .unwrap_or_else(|| panic!("spawn {type_id}"));
-    let entity = sim.substrate.entities.get(id).expect("spawned miner");
-    assert!(entity.lifecycle.object_alive());
-    assert!(!entity.lifecycle.in_limbo());
-    assert!(entity.lifecycle.cell_marked());
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .expect("spawned miner");
+    assert!(status.is_object_alive());
+    assert!(!status.in_limbo());
+    assert!(status.cell_marked());
     assert!(entity.seldom.in_logic_vector.is_member());
     assert!(sim.live_object_order_snapshot().contains(&id));
     assert_eq!(
@@ -306,7 +310,7 @@ fn spawn_inert_dock_instance(sim: &mut Simulation) {
     const INERT_DOCK_ID: u64 = 900;
     let owner_id = sim.interner.intern("Americans");
     let type_id = sim.interner.intern("GAREFN");
-    let mut ge = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let ge = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         INERT_DOCK_ID,
         1,
         1,
@@ -320,8 +324,13 @@ fn spawn_inert_dock_instance(sim: &mut Simulation) {
         5,
         false,
     );
-    ge.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(ge);
+    sim.substrate.entities.insert_pair(ge);
+    sim.substrate
+        .entities
+        .status_mut_for_test(INERT_DOCK_ID)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     // The house counts the instance (a fixture without one gets a human
     // house, as the miner code treats a missing House); the class
     // constructor's `Add_Tracking`, which a direct insert skips.
@@ -359,10 +368,14 @@ fn spawn_stock_refinery(
     let id = sim
         .spawn_object("GAREFN", "Americans", anchor.0, anchor.1, 0, &oracle.rules)
         .expect("spawn GAREFN");
-    let entity = sim.substrate.entities.get(id).expect("spawned refinery");
-    assert!(entity.lifecycle.object_alive());
-    assert!(!entity.lifecycle.in_limbo());
-    assert!(entity.lifecycle.cell_marked());
+    let (entity, status) = sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .expect("spawned refinery");
+    assert!(status.is_object_alive());
+    assert!(!status.in_limbo());
+    assert!(status.cell_marked());
     assert!(entity.seldom.in_logic_vector.is_member());
     assert!(sim.live_object_order_snapshot().contains(&id));
     id
@@ -381,25 +394,21 @@ fn arm_full_ore_return(sim: &mut Simulation, entity_id: u64, rules: &RuleSet) {
             })
             .collect();
     });
-    let entity = sim
-        .substrate
+    sim.substrate
         .entities
-        .get_mut(entity_id)
-        .expect("miner entity");
-    entity
-        .mission
+        .mission_mut_for_test(entity_id)
+        .expect("miner entity")
         .set_handler_state(MinerState::ReturnToRefinery.cursor());
 }
 
 fn arm_search(sim: &mut Simulation, entity_id: u64) {
-    let (entity, stage) = sim
+    let (_, mut hot) = sim
         .substrate
         .entities
-        .get_mut_with_stage(entity_id)
+        .hot_slot_mut_for_test(entity_id)
         .expect("miner entity");
-    entity
-        .mission
-        .set_handler_state(MinerState::SearchOre.cursor());
+    let (stage, mission) = hot.stage_and_mission_mut();
+    mission.set_handler_state(MinerState::SearchOre.cursor());
     stage.restart(0, 0, 0);
 }
 
@@ -522,9 +531,8 @@ fn arm_dispatch_now(sim: &mut Simulation, entity_id: u64) {
     let now = sim.session.binary_frame() as i32;
     sim.substrate
         .entities
-        .get_mut(entity_id)
+        .mission_mut_for_test(entity_id)
         .expect("miner entity")
-        .mission
         .write_dispatch_epilogue(now, 0);
 }
 
@@ -651,7 +659,12 @@ fn check_far_return(oracle: &OutboundContractOracle) {
         .and_then(|r| r.retained())
         .expect("Drive runtime");
     assert_eq!(
-        entity.miner_state(sim.miner_of(entity)).unwrap(),
+        entity
+            .miner_state(
+                sim.miner_of(entity),
+                sim.substrate.entities.mission(entity_id).unwrap()
+            )
+            .unwrap(),
         MinerState::ReturnToRefinery
     );
     assert!(
@@ -668,7 +681,7 @@ fn check_far_return(oracle: &OutboundContractOracle) {
     );
     // Corridor A* starts north, already aligned. The original route starts
     // northwest and spends the issuing tick turning before it can accelerate.
-    let rotating = entity.body_facing.is_rotating(sim.session.binary_frame());
+    let rotating = sim.substrate.entities.body_facing(entity_id).unwrap().is_rotating(sim.session.binary_frame());
     if oracle.rules.general.astar_corridor {
         assert_eq!(drive.head_to(), Some(DriveCoord::cell(32, 31, 0)));
         assert!(!rotating);
@@ -832,7 +845,12 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
     let miner = sim.miner_of(entity).expect("miner");
     let timers_after = sim.substrate.entities.stage(entity_id).unwrap();
     assert_eq!(
-        entity.miner_state(sim.miner_of(entity)).unwrap(),
+        entity
+            .miner_state(
+                sim.miner_of(entity),
+                sim.substrate.entities.mission(entity_id).unwrap()
+            )
+            .unwrap(),
         MinerState::ReturnToRefinery
     );
     assert_eq!(entity.navigation.nav_com(), nav_before);
@@ -974,7 +992,12 @@ fn production_harv_navcom_defers_removed_target_revalidation() {
     advance(&mut sim, &oracle, &grid);
     let entity = sim.substrate.entities.get(entity_id).expect("HARV");
     assert_eq!(
-        entity.miner_state(sim.miner_of(entity)).unwrap(),
+        entity
+            .miner_state(
+                sim.miner_of(entity),
+                sim.substrate.entities.mission(entity_id).unwrap()
+            )
+            .unwrap(),
         MinerState::SearchOre
     );
     assert_eq!(
@@ -1080,13 +1103,14 @@ fn cmin_full_close_return_warps_onto_the_pad_and_deposits() {
         e.seldom.radio_contacts.is_empty(),
         "OVER_OUT at the end of the unload"
     );
+    let e_mission = sim.substrate.entities.mission(entity_id).unwrap();
     assert!(
         matches!(
-            e.miner_state(sim.miner_of(e)).expect("cursor"),
+            e.miner_state(sim.miner_of(e), e_mission).expect("cursor"),
             MinerState::SearchOre | MinerState::WaitNoOre
         ),
         "post-deposit cursor resumes harvest scheduling, got {:?}",
-        e.miner_state(sim.miner_of(e)),
+        e.miner_state(sim.miner_of(e), e_mission),
     );
 }
 

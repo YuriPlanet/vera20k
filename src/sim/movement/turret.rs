@@ -180,6 +180,7 @@ pub(crate) struct FacingUpdate {
 ///
 /// Recoil's separate presentation state (+3D8/+3F8) is owned by
 /// `game_entity::voxel_recoil`; it does not change aim or consume RNG.
+#[cfg(test)]
 pub(crate) fn facing_update(
     entity: &GameEntity,
     entity_store: &EntityStore,
@@ -192,9 +193,15 @@ pub(crate) fn facing_update(
     let initial_latch = entity_store
         .turret_rotation_latch(entity.stable_id())
         .unwrap_or_default();
+    let body_facing = entity_store
+        .body_facing(entity.stable_id())
+        .unwrap_or_default();
+    let attack_target = entity_store.attack_target_of(entity.stable_id());
     facing_update_with_hot(
         entity,
         initial_latch,
+        body_facing,
+        attack_target,
         None,
         entity_store,
         terrain_objects,
@@ -205,8 +212,8 @@ pub(crate) fn facing_update(
     )
 }
 
-/// Direct-slot [`facing_update`] reading `turret_rotation_latch` and
-/// `last_fire_frame` from `slot` without hashing `entity.stable_id()`.
+/// Direct-slot [`facing_update`] reading `turret_rotation_latch`, `body_facing`,
+/// `attack_target`, and `last_fire_frame` from `slot` without hashing `entity.stable_id()`.
 pub(crate) fn facing_update_at_slot(
     slot: crate::sim::entity_store::EntitySlot,
     entity: &GameEntity,
@@ -218,10 +225,14 @@ pub(crate) fn facing_update_at_slot(
     binary_frame: u32,
 ) -> FacingUpdate {
     let initial_latch = entity_store.turret_rotation_latch_at(slot);
+    let body_facing = entity_store.body_facing_at(slot);
+    let attack_target = entity_store.attack_target_at(slot).target();
     let last_fire = Some(entity_store.last_fire_frame_at(slot).frame());
     facing_update_with_hot(
         entity,
         initial_latch,
+        body_facing,
+        attack_target,
         last_fire,
         entity_store,
         terrain_objects,
@@ -235,6 +246,8 @@ pub(crate) fn facing_update_at_slot(
 fn facing_update_with_hot(
     entity: &GameEntity,
     initial_latch: crate::sim::world::unit_post::TurretRotationLatch,
+    body_facing: super::FacingClass,
+    attack_target: Option<crate::sim::combat::TargetKind>,
     last_fire: Option<i64>,
     entity_store: &EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -259,7 +272,7 @@ fn facing_update_with_hot(
     let target_facing: Option<u16> = if initial_latch.is_set() {
         None
     } else {
-        entity.attack_target.target().and_then(|attack| {
+        attack_target.and_then(|attack| {
             facing_toward_target(entity, &attack, entity_store, terrain_objects, terrain)
         })
     };
@@ -275,7 +288,7 @@ fn facing_update_with_hot(
             // neither; a locomotor the query does not answer reads as still.
             && entity.navigation.nav_com().is_none()
             && super::motion_query::is_moving(entity) != Some(true)
-            && entity.body_facing_current(binary_frame) == tgt
+            && body_facing.current(binary_frame) == tgt
         {
             out.hull_destination = Some(tgt);
         }
@@ -316,7 +329,7 @@ fn facing_update_with_hot(
         // in completed turns instead of re-snapshotting `prev` every frame
         // against a mover.
         let committed_to_an_arc = barrel.is_rotating(binary_frame);
-        if !committed_to_an_arc && entity.attack_target.target().is_none() {
+        if !committed_to_an_arc && attack_target.is_none() {
             let dwell =
                 i64::from(rules.general.guard_area_targeting_delay) + NATIVE_IDLE_TURRET_DWELL_BIAS;
             let last_fire = last_fire.unwrap_or_else(|| {
@@ -353,7 +366,7 @@ fn facing_update_with_hot(
                 out.turret_destination = Some(
                     match nav_destination_facing(entity, entity_store, terrain_objects, terrain) {
                         Some(nav) => nav,
-                        None => entity.body_facing_current(binary_frame),
+                        None => body_facing.current(binary_frame),
                     },
                 );
                 // `Set` at `0x00736BDD`, which native reaches only AFTER the
@@ -438,16 +451,24 @@ mod tests {
             let object = rules.object("FV").unwrap();
             let mut entity = GameEntity::test_default(1, "FV", "Americans", 5, 5);
             entity.barrel_facing = Some(crate::sim::movement::FacingClass::new(0, 5));
-            entity
-                .attack_target
-                .set_for_test(Some(TargetKind::Cell(10, 5)));
             let mut sim = crate::sim::world::Simulation::new();
             sim.interner = crate::sim::intern::test_interner();
+            sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(Some(TargetKind::Cell(10, 5)));
             for (mode, turns) in [(0, true), (2, false), (0, true)] {
-                entity.set_gunner_weapon(mode, object, ares_way);
+                sim.substrate
+                    .entities
+                    .get_mut(1)
+                    .unwrap()
+                    .set_gunner_weapon(mode, object, ares_way);
+                let entity = sim.substrate.entities.get(1).unwrap();
                 assert_eq!(
                     facing_update(
-                        &entity,
+                        entity,
                         &sim.substrate.entities,
                         &sim.terrain_objects,
                         sim.map.resolved_terrain.as_ref(),

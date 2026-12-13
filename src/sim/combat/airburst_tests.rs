@@ -174,13 +174,7 @@ fn stock_airburst_children_reach_shared_damage_and_expire() {
     let victim = world
         .spawn_object("VICTIM", "Russians", 10, 20, 0, &rules)
         .unwrap();
-    let before = world
-        .substrate
-        .entities
-        .get(victim)
-        .unwrap()
-        .health
-        .current();
+    let before = world.substrate.entities.health(victim).unwrap().current();
     detonate(&mut world, &rules, request);
     let first = world
         .projectiles
@@ -213,16 +207,7 @@ fn stock_airburst_children_reach_shared_damage_and_expire() {
             .collect::<Vec<_>>(),
         world.projectiles.iter().count(),
     );
-    assert!(
-        world
-            .substrate
-            .entities
-            .get(victim)
-            .unwrap()
-            .health
-            .current()
-            < before
-    );
+    assert!(world.substrate.entities.health(victim).unwrap().current() < before);
     assert!(world.projectiles.is_empty());
 }
 

@@ -26,15 +26,20 @@ struct Sample {
 }
 
 fn sample(s: &Scene, id: u64) -> Sample {
-    let miner = s.sim.substrate.entities.get(id).unwrap();
+    let (miner, miner_hot) = s.sim.substrate.entities.get_with_hot(id).unwrap();
     let state = s.sim.miner_of(miner).unwrap();
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
-        mission: miner.mission.current(),
+        mission: miner_hot.mission().current(),
         contact: miner.seldom.radio_contacts.slot(0),
         tethered: miner.seldom.tether.partner().is_some(),
         unloading: state.unload_active(),
-        facing: miner.body_facing_current(s.sim.session.binary_frame()),
+        facing: s
+            .sim
+            .substrate
+            .entities
+            .body_facing_current(id, s.sim.session.binary_frame())
+            .unwrap(),
         ore: state
             .cargo()
             .iter()
@@ -111,9 +116,11 @@ fn spawn_returning_miner(s: &mut Scene, cell: (u16, u16)) -> u64 {
         .substrate
         .mission_assign_exact(id, MissionId::from_known(MissionType::Harvest), now)
         .unwrap();
-    let entity = s.sim.substrate.entities.get_mut(id).unwrap();
-    entity
-        .mission
+    s.sim
+        .substrate
+        .entities
+        .mission_mut_for_test(id)
+        .unwrap()
         .set_handler_state(MinerState::ReturnToRefinery.cursor());
     s.sim.substrate.update_miner(id, |record| {
         record.set_cargo_for_test(vec![
@@ -353,8 +360,11 @@ fn retail_ore_deposit_funds_the_retained_cash_stalled_build() {
             .sim
             .substrate
             .entities
-            .values()
-            .filter(|e| s.sim.interner.resolve(e.type_ref()) == "E1" && !e.lifecycle.in_limbo())
+            .values_with_status()
+            .filter(|(e, status)| {
+                s.sim.interner.resolve(e.type_ref()) == "E1" && !status.in_limbo()
+            })
+            .map(|(e, _)| e)
             .collect();
         assert_eq!(products.len(), 2);
         assert!(products.iter().any(|e| e.stable_id() == head));
@@ -436,9 +446,12 @@ fn a_guarding_miner_sent_to_a_free_refinery_queues_enter_without_a_destination()
         true,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let miner = s.sim.substrate.entities.get(s.miner).unwrap();
+    let (miner, miner_hot) = s.sim.substrate.entities.get_with_hot(s.miner).unwrap();
     assert_eq!(miner.seldom.radio_contacts.slot(0), Some(s.refinery));
-    assert_eq!(miner.mission.queued().known(), Some(MissionType::Enter));
+    assert_eq!(
+        miner_hot.mission().queued().known(),
+        Some(MissionType::Enter)
+    );
     assert_eq!(miner.navigation.nav_com(), None);
 }
 
@@ -627,8 +640,8 @@ fn a_refinery_destroyed_mid_unload_hands_the_miner_to_harvest() {
         None,
         "NowDead clears pending500 even though it names another building",
     );
-    let building = s.sim.substrate.entities.get(refinery).unwrap();
-    assert!(!building.lifecycle.object_alive() && !building.lifecycle.cell_marked());
+    let building_status = s.sim.substrate.entities.status(refinery).unwrap();
+    assert!(!building_status.is_object_alive() && !building_status.cell_marked());
     let trace = &s.sim.lifecycle_test_events_for_test()[trace_start..];
     let expiry = trace
         .iter()

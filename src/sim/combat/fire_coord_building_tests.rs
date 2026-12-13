@@ -116,22 +116,25 @@ fn building_aim_directions_match_the_original() {
         }
         let frame = sim.session.binary_frame();
         let facing = input["facing"].as_u64().unwrap() as u16;
-        let building = sim.substrate.entities.get_mut(1).unwrap();
-        building.body_facing = FacingClass::new(facing, 10);
-        building
-            .attack_target
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(facing, 10);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
             .set_for_test((!target.is_null()).then(|| TargetKind::Entity(2)));
 
         let building = sim.substrate.entities.get(1).unwrap();
         let obj = sim.object_type(building.type_ref(), &rules).unwrap();
-        let current = building.body_facing.current(frame);
+        let body_facing = sim.substrate.entities.body_facing(1).unwrap();
+        let current = body_facing.current(frame);
+        let attack_target = sim.substrate.entities.attack_target_of(1);
         let (flh, fire) = building_fire_facings(
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
             sim.map.resolved_terrain.as_ref(),
             &rules,
-            &FireSource::of_entity(building),
+            &FireSource::of_entity(building, body_facing, attack_target),
             obj,
             firer_art(&rules, obj),
             current,
@@ -153,7 +156,7 @@ fn building_aim_directions_match_the_original() {
         let word = |key: &str| output[key].as_u64().map(|value| value as u16);
         assert_eq!(Some(fire), word("fire_facing"), "{name} vt+0x308");
         assert_eq!(Some(flh), word("turret_facing"), "{name} vt+0x2A8");
-        let direction = building.attack_target.target().and_then(|attack| {
+        let direction = attack_target.and_then(|attack| {
             building_direction_to(
                 &sim.substrate.entities,
                 &sim.interner,
@@ -228,9 +231,13 @@ fn building_identity_matrix_matches_original_get_flh() {
             EntityCategory::Structure,
             &input["location"],
         );
-        sim.substrate.entities.get_mut(1).unwrap().body_facing =
-            FacingClass::new(input["heading"].as_u64().unwrap() as u16, 0);
-        let source = FireSource::of_entity(sim.substrate.entities.get(1).unwrap());
+        let body_facing = FacingClass::new(input["heading"].as_u64().unwrap() as u16, 0);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = body_facing;
+        let source = FireSource::of_entity(
+            sim.substrate.entities.get(1).unwrap(),
+            body_facing,
+            sim.substrate.entities.attack_target_of(1),
+        );
         let before = sim.state_hash();
         let shot = fire_coordinate(
             &sim.substrate.entities,
@@ -365,7 +372,8 @@ fn building_voxel_turret_shot_origin_matches_the_original_flh() {
             &input["location"],
         );
         let heading = input["heading"].as_u64().unwrap() as u16;
-        sim.substrate.entities.get_mut(1).unwrap().body_facing = FacingClass::new(heading, 0);
+        let body_facing = FacingClass::new(heading, 0);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = body_facing;
         let building = sim.substrate.entities.get(1).unwrap();
         let obj = sim.object_type(building.type_ref(), &rules).unwrap();
         let shot = fire_coordinate(
@@ -375,7 +383,11 @@ fn building_voxel_turret_shot_origin_matches_the_original_flh() {
             sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
-            &FireSource::of_entity(building),
+            &FireSource::of_entity(
+                building,
+                body_facing,
+                sim.substrate.entities.attack_target_of(1),
+            ),
             obj,
             input["weapon_index"].as_i64().unwrap() as i32,
             input["burst"].as_u64().unwrap() as i32,
@@ -451,8 +463,9 @@ fn building_voxel_barrel_shot_origin_matches_the_original_flh() {
         );
         let heading = input["heading"].as_u64().unwrap() as u16;
         let elevation = input["elevation"].as_u64().unwrap() as u16;
-        let building = sim.substrate.entities.get_mut(1).unwrap();
-        building.body_facing = FacingClass::new(heading, 0);
+        let body_facing = FacingClass::new(heading, 0);
+        let (building, building_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
+        *building_facing = body_facing;
         building.set_barrel_elevation_for_test(FacingClass::new(elevation, 0));
         for _ in 0..input["burst"].as_u64().unwrap() {
             building.seldom.weapon_burst.advance();
@@ -467,7 +480,11 @@ fn building_voxel_barrel_shot_origin_matches_the_original_flh() {
             sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
-            &FireSource::of_entity(building),
+            &FireSource::of_entity(
+                building,
+                body_facing,
+                sim.substrate.entities.attack_target_of(1),
+            ),
             obj,
             input["weapon_index"].as_i64().unwrap() as i32,
             0,
@@ -559,7 +576,7 @@ fn a_voxel_turrets_laser_birth_uses_the_original_get_flh_coordinate() {
             .type_facts
             .set_foundation_for_test("1x1".to_string().into());
         let heading = input["heading"].as_u64().unwrap() as u16;
-        sim.substrate.entities.get_mut(1).unwrap().body_facing = FacingClass::new(heading, 0);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(heading, 0);
         sim.lifecycle_outputs.clear_for_test();
         crate::sim::combat::laser::fired(
             &sim.substrate.entities,
@@ -615,7 +632,11 @@ fn an_occupied_voxel_building_keeps_its_muzzle_port_precedence() {
     );
     let building = sim.substrate.entities.get(1).unwrap();
     let obj = sim.object_type(building.type_ref(), &rules).unwrap();
-    let mut source = FireSource::of_entity(building);
+    let mut source = FireSource::of_entity(
+        building,
+        sim.substrate.entities.body_facing(1).unwrap(),
+        sim.substrate.entities.attack_target_of(1),
+    );
     source.garrison_fire_index = Some(0);
     let shot = fire_coordinate(
         &sim.substrate.entities,
@@ -686,10 +707,15 @@ fn an_occupied_barrel_building_keeps_its_muzzle_port_precedence() {
         &input["location"],
     );
     let heading = input["heading"].as_u64().unwrap() as u16;
-    sim.substrate.entities.get_mut(1).unwrap().body_facing = FacingClass::new(heading, 0);
+    let body_facing = FacingClass::new(heading, 0);
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = body_facing;
     let building = sim.substrate.entities.get(1).unwrap();
     let obj = sim.object_type(building.type_ref(), &rules).unwrap();
-    let mut source = FireSource::of_entity(building);
+    let mut source = FireSource::of_entity(
+        building,
+        body_facing,
+        sim.substrate.entities.attack_target_of(1),
+    );
     source.garrison_fire_index = Some(0);
     let shot = fire_coordinate(
         &sim.substrate.entities,

@@ -140,7 +140,7 @@ fn unlimbo_z(
     use crate::sim::movement::ground_pose::ground_surface_z_at;
 
     let xy = crate::sim::movement::ground_pose::position_world_xy(&position);
-    let entity = entities.get(stable_id)?;
+    let (entity, status) = entities.get_with_status(stable_id)?;
     if entity.is_falling_down() {
         // Paradrop's Unlimbo coordinate is the drop coordinate, which
         // SetLocation then commits whole (`0x005F5A50`): the falling
@@ -197,12 +197,12 @@ fn unlimbo_z(
         );
     let input_z = if let Some(input_z) = position.exact_z_leptons() {
         input_z
-    } else if entity.on_bridge()
+    } else if status.on_bridge()
         && let Some(deck) =
             terrain.corrected_high_bridge_deck_level(((xy[0] / 256) as u16, (xy[1] / 256) as u16))
     {
         i32::from(deck).wrapping_mul(LEPTONS_PER_LEVEL as i32)
-    } else if entity.on_bridge() && i32::from(position.z() as i8) == i32::from(level) + 4 {
+    } else if status.on_bridge() && i32::from(position.z() as i8) == i32::from(level) + 4 {
         // VERA input adapter: retain the ramp remainder that the existing
         // coarse bridge-level API cannot carry. Native clamp remains max.
         ground_z.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS)
@@ -375,18 +375,18 @@ impl Simulation {
         request: RevealRequest,
         mut context: UninitContext<'_>,
     ) -> RevealOutcome {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
+        let Some(status) = self.substrate.entities.status(stable_id) else {
             return RevealOutcome::Failed(RevealFailure::MissingObject);
         };
-        if !entity.lifecycle.in_limbo {
+        if !status.in_limbo() {
             return RevealOutcome::AlreadyRevealed;
         }
-        if entity.lifecycle.cell_marked || request.placement == PlacementEvidence::RejectedEarly {
+        if status.cell_marked() || request.placement == PlacementEvidence::RejectedEarly {
             return RevealOutcome::Failed(RevealFailure::RejectedEarly);
         }
 
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.lifecycle.in_limbo = false;
+        if let Some(status) = self.substrate.entities.status_mut(stable_id) {
+            status.lifecycle_mut().in_limbo = false;
         }
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -435,8 +435,8 @@ impl Simulation {
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(&mut self.lifecycle_test_events, LifecycleTestEvent::MarkPut);
         if request.placement == PlacementEvidence::MarkFailed {
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-                entity.lifecycle.in_limbo = true;
+            if let Some(status) = self.substrate.entities.status_mut(stable_id) {
+                status.lifecycle_mut().in_limbo = true;
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
@@ -483,8 +483,8 @@ impl Simulation {
             }
         };
         if !marked {
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-                entity.lifecycle.in_limbo = true;
+            if let Some(status) = self.substrate.entities.status_mut(stable_id) {
+                status.lifecycle_mut().in_limbo = true;
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
@@ -545,11 +545,7 @@ impl Simulation {
         // Techno6F6D04/D0C tests +90 once before the synchronous sight
         // receiver. Original6F6D27..6EDE does not recheck it after callbacks;
         // carry this admission while each owner retains object-existence safety.
-        let techno_alive_on_entry = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.lifecycle.object_alive);
+        let techno_alive_on_entry = self.substrate.entities.is_object_alive(stable_id);
         //6F6D27/6F6D61: source sight and Cell ground-frame border run
         //synchronously before Added_To_Game and the ordinary discovery tail.
         if techno_alive_on_entry {
@@ -610,11 +606,9 @@ impl Simulation {
         // Its original6F6CA0 body is retained in the shared Unlimbo evidence.
         if techno_alive_on_entry
             && let Some(facing) = context.requested_facing
-            && let Some(entity) = self.substrate.entities.get_mut(stable_id)
+            && let Some(body_facing) = self.substrate.entities.body_facing_mut(stable_id)
         {
-            entity
-                .body_facing
-                .snap(u16::from(facing) << 8, self.session.binary_frame());
+            body_facing.snap(u16::from(facing) << 8, self.session.binary_frame());
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut self.lifecycle_test_events,
@@ -736,10 +730,11 @@ impl Simulation {
                 .map(|cell| cell.slope_type)
         });
         if let Some(sampled_slope) = reveal_slope
-            && let Some(entity) = self.substrate.entities.get_mut(stable_id)
+            && let Some((entity, status)) = self.substrate.entities.get_mut_with_status(stable_id)
         {
             crate::sim::movement::slope_transition::snap_after_successful_unlimbo(
                 entity,
+                status.on_bridge(),
                 sampled_slope,
                 self.session.binary_frame(),
             );
@@ -916,7 +911,7 @@ impl Simulation {
         //   passengers after Unlimbo, and `superweapon::paradrop` records why
         //   VERA keeps no latch for the paradrop's own writes (`0x0065E7B8`,
         //   `0x0065DCE9`).
-        if let Some((entity, stage)) = self.substrate.entities.get_mut_with_stage(stable_id) {
+        if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(stable_id) {
             let type_id = self.interner.resolve(entity.type_ref());
             entity.retain_aircraft_unlimbo_control(context.rules(), type_id);
             if entity.category() == EntityCategory::Aircraft
@@ -927,10 +922,11 @@ impl Simulation {
             {
                 let height = crate::sim::movement::air_movement::current_fly_height(
                     entity,
+                    hot.status().on_bridge(),
                     context.terrain().or(self.map.resolved_terrain.as_ref()),
                 );
                 entity.finish_aircraft_unlimbo(
-                    stage,
+                    hot.stage_mut(),
                     height,
                     object.flight_level(context.rules().general.flight_level),
                     self.session.binary_frame() as i32,
@@ -982,12 +978,7 @@ impl Simulation {
                 );
             }
         }
-        if !self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.lifecycle.object_alive)
-        {
+        if !self.substrate.entities.is_object_alive(stable_id) {
             return RevealOutcome::Revealed {
                 logic_registered: false,
             };
@@ -1228,8 +1219,8 @@ impl Simulation {
         let still_placed = self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.lifecycle.object_alive && !entity.lifecycle.in_limbo);
+            .status(stable_id)
+            .is_some_and(|status| status.is_object_alive() && !status.in_limbo());
         let mut logic_registered = false;
         if still_placed {
             Self::submit_entity_display(

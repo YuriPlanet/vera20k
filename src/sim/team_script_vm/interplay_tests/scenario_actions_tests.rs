@@ -111,17 +111,20 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         state.set_mission_target_for_test(Some(TeamTarget::Cell { x: 25, y: 25 }));
         state.set_focus_for_test(state.mission_target_for_test());
         sim.team_coordinate_move(team, &rules, None, &mut FrameEffects::default());
-        let actor = sim.entities().get(source).unwrap();
+        let (actor, actor_hot) = sim.entities().get_with_hot(source).unwrap();
         if automatic {
-            assert_eq!(actor.attack_target.target(), None);
+            assert_eq!(actor_hot.attack_target().target(), None);
             assert!(!actor.tesla_charger_for_test().is_active());
             assert_eq!(
-                actor.mission.effective(),
+                actor_hot.mission().effective(),
                 MissionId::from_known(MissionType::Move)
             );
             assert!(actor.navigation.nav_com().is_some());
         } else {
-            assert_eq!(actor.attack_target.target(), Some(TargetKind::Entity(coil)));
+            assert_eq!(
+                sim.entities().attack_target_of(source),
+                Some(TargetKind::Entity(coil))
+            );
             assert!(actor.navigation.nav_com().is_none());
         }
     }
@@ -696,7 +699,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
             );
             for &member in &members {
                 assert_eq!(
-                    sim.entities().get(member).unwrap().attack_target.target(),
+                    sim.entities().attack_target_of(member),
                     Some(crate::sim::combat::TargetKind::Entity(buildings[0])),
                     "{input}: existing CoordinateAttack consumer"
                 );
@@ -846,7 +849,7 @@ fn the_team_attacks_the_building_its_first_member_finds() {
         // passable cell nearest the plant as its destination
         // (`0x004D68E7..0x004D6A58`).
         assert_eq!(
-            first.attack_target.target(),
+            sim.entities().attack_target_of(members[0]),
             None,
             "mode {mode}: the unarmed first member drops its target"
         );
@@ -1289,20 +1292,21 @@ impl DeployTeam {
     /// Whether `id` was ordered to Unload: queued, or already its mission.
     fn unloading(&self, id: u64) -> bool {
         let unload = MissionId::from_known(MissionType::Unload);
-        self.sim.entities().get(id).is_some_and(|entity| {
-            entity.mission.queued() == unload || entity.mission.current() == unload
-        })
+        self.sim
+            .entities()
+            .mission(id)
+            .is_some_and(|mission| mission.queued() == unload || mission.current() == unload)
     }
 
     /// The cells of the yards standing.
     fn yards(&self) -> Vec<(u16, u16)> {
         self.sim
             .entities()
-            .values()
-            .filter(|entity| {
-                !entity.death.is_dying() && self.sim.interner().resolve(entity.type_ref()) == "YARD"
+            .values_with_status()
+            .filter(|(entity, status)| {
+                !status.is_dying() && self.sim.interner().resolve(entity.type_ref()) == "YARD"
             })
-            .map(|entity| (entity.position.rx(), entity.position.ry()))
+            .map(|(entity, _)| (entity.position.rx(), entity.position.ry()))
             .collect()
     }
 
@@ -2006,9 +2010,9 @@ fn phobos_move_nearest_farthest_and_allies_follow_find_best_object() {
         Some(TeamTarget::Object(enemy_near)),
         "enemy-closer must keep the closest enemy object"
     );
-    let hunter_entity = sim.entities().get(hunter).unwrap();
+    let (hunter_entity, hunter_hot) = sim.entities().get_with_hot(hunter).unwrap();
     assert_eq!(
-        hunter_entity.mission.queued(),
+        hunter_hot.mission().queued(),
         crate::sim::mission::MissionId::from_known(MissionType::Move),
         "SetDestination(cell, true) keeps the queued Move"
     );

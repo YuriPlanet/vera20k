@@ -149,9 +149,8 @@ impl HuntHost for WorldHunt<'_> {
     type Threat = TargetKind;
 
     fn target(&mut self) -> bool {
-        let entity = self.sim.substrate.entities.get(self.id).unwrap();
         crate::sim::combat::target_present(
-            entity.attack_target.target(),
+            self.sim.substrate.entities.attack_target_of(self.id),
             &self.sim.substrate.entities,
             &self.sim.terrain_objects,
         )

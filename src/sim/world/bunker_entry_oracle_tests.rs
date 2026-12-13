@@ -86,7 +86,12 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
         Some(NavTargetRef::object(bunker)),
     );
     assert_ne!(
-        building.mission.effective().known(),
+        sim.substrate
+            .entities
+            .mission(bunker)
+            .unwrap()
+            .effective()
+            .known(),
         Some(MissionType::Repair)
     );
     assert_eq!(building.bunker.occupant(), None);
@@ -168,7 +173,15 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
         building.building.bunker_runtime.unwrap().state(),
         BunkerState::Occupied,
     );
-    assert_eq!(unit.mission.effective().known(), Some(MissionType::Guard));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .mission(tank)
+            .unwrap()
+            .effective()
+            .known(),
+        Some(MissionType::Guard)
+    );
     assert!(!unit.seldom.selection.is_selected());
 }
 
@@ -472,10 +485,8 @@ impl NativeScene {
         sim.remove_entity_occupancy(unit);
         sim.remove_entity_occupancy(second);
         for id in [unit, second, bunker, other] {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity
-                .mission
-                .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
+            let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
+            mission.apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                     current: MissionId::from_raw(if id == unit || id == second {
                         int(&row["input"]["mission"])
                     } else {
@@ -503,11 +514,14 @@ impl NativeScene {
                 ),
                 !unarmed
             );
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.body_facing = crate::sim::movement::facing_class::FacingClass::new(
+            *sim.substrate
+                .entities
+                .body_facing_mut_for_test(id)
+                .unwrap() = crate::sim::movement::facing_class::FacingClass::new(
                 int(&inputs["unit"]["facing"]) as u16,
                 int(&inputs["unit"]["rot"]),
             );
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.navigation.set_nav_com_for_test(None);
             entity.navigation.set_nav_com_aux_for_test(None);
             entity
@@ -556,8 +570,8 @@ impl NativeScene {
     }
 
     fn snapshot(&self) -> Value {
-        let unit = self.sim.substrate.entities.get(self.unit).unwrap();
-        let bunker = self.sim.substrate.entities.get(self.bunker).unwrap();
+        let (unit, unit_hot) = self.sim.substrate.entities.get_with_hot(self.unit).unwrap();
+        let (bunker, bunker_hot) = self.sim.substrate.entities.get_with_hot(self.bunker).unwrap();
         let other = self.sim.substrate.entities.get(self.other).unwrap();
         let second = self.sim.substrate.entities.get(self.second).unwrap();
         let drive = unit
@@ -573,6 +587,7 @@ impl NativeScene {
         };
         let position = crate::sim::movement::ground_pose::object_get_coords(
             unit,
+            unit_hot.status().on_bridge(),
             self.sim.map.resolved_terrain.as_ref(),
         );
         let rng = self.sim.scenario_rng.logical_view();
@@ -585,10 +600,10 @@ impl NativeScene {
             .map(|&x| if x == u8::MAX { -1 } else { i32::from(x) })
             .collect();
         json!({
-            "unit_mission":unit.mission.current().raw(), "unit_queued":unit.mission.queued().raw(),
+            "unit_mission":unit_hot.mission().current().raw(), "unit_queued":unit_hot.mission().queued().raw(),
             "unit_nav":self.nav(unit.navigation.nav_com()), "unit_contact":self.name(unit.seldom.radio_contacts.slot(0)),
             "bunker_contact":self.name(bunker.seldom.radio_contacts.slot(0)), "other_contact":self.name(other.seldom.radio_contacts.slot(0)),
-            "bunker_mission":bunker.mission.current().raw(), "bunker_queued":bunker.mission.queued().raw(),
+            "bunker_mission":bunker_hot.mission().current().raw(), "bunker_queued":bunker_hot.mission().queued().raw(),
             "bunker_state":bunker.building.bunker_runtime.unwrap().state() as u8,
             "unit_coord":[position.x,position.y,position.z],
             "drive_destination":xyz(drive.destination()), "drive_head":xyz(drive.head_to()),

@@ -231,6 +231,7 @@ fn laser_follow(
     if !ignore_shooter && mode.includes_firer() {
         let object = interner.object_type(source.type_ref(), rules)?;
         if !(source.category() == EntityCategory::Structure && object.max_number_occupants > 0) {
+            let source_hot = entities.hot_of(source.stable_id());
             let world = super::fire_coord::fire_coordinate(
                 entities,
                 interner,
@@ -238,7 +239,11 @@ fn laser_follow(
                 terrain,
                 session.binary_frame(),
                 rules,
-                &super::fire_coord::FireSource::of_entity(source),
+                &super::fire_coord::FireSource::of_entity(
+                    source,
+                    source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+                    source_hot.and_then(|hot| hot.attack_target().target()),
+                ),
                 object,
                 weapon_index,
                 frozen_burst_index,
@@ -388,6 +393,7 @@ pub(crate) fn create_with_options<'w>(
             (from, 0)
         } else {
             let object = interner.object_type(source.type_ref(), rules)?;
+            let source_hot = entities.hot_of(source.stable_id());
             let from = super::fire_coord::fire_coordinate(
                 entities,
                 interner,
@@ -395,7 +401,11 @@ pub(crate) fn create_with_options<'w>(
                 terrain,
                 session.binary_frame(),
                 rules,
-                &super::fire_coord::FireSource::of_entity(source),
+                &super::fire_coord::FireSource::of_entity(
+                    source,
+                    source_hot.map_or_default(crate::sim::entity_store::HotRow::body_facing),
+                    source_hot.and_then(|hot| hot.attack_target().target()),
+                ),
                 object,
                 weapon_index,
                 source.seldom.weapon_burst.index(),
@@ -407,6 +417,7 @@ pub(crate) fn create_with_options<'w>(
                 super::fire_coord::effect_z_adjust(
                     terrain,
                     source,
+                    source_hot.is_some_and(|hot| hot.status().on_bridge()),
                     from,
                     super::fire_coord::EffectDepthProjection::ClampedBuilding,
                 ),
@@ -525,7 +536,7 @@ impl crate::sim::world::Simulation {
     ) -> LaserTrackingUpdate {
         let mut clear_shooter = false;
         let from = follow.shooter.and_then(|id| {
-            let source = self.substrate.entities.get(id)?;
+            let (slot, source) = self.substrate.entities.get_in_hot_slot(id)?;
             if follow.stop_on_firer_convert
                 && follow
                     .original_type
@@ -535,6 +546,7 @@ impl crate::sim::world::Simulation {
                 return None;
             }
             let object = self.interner.object_type(source.type_ref(), rules)?;
+            let hot = self.substrate.entities.hot_at(slot);
             let world = super::fire_coord::fire_coordinate(
                 &self.substrate.entities,
                 &self.interner,
@@ -542,7 +554,11 @@ impl crate::sim::world::Simulation {
                 self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 rules,
-                &super::fire_coord::FireSource::of_entity(source),
+                &super::fire_coord::FireSource::of_entity(
+                    source,
+                    hot.body_facing(),
+                    hot.attack_target().target(),
+                ),
                 object,
                 follow.weapon_index,
                 follow.frozen_burst_index,
@@ -655,8 +671,9 @@ pub(crate) fn support_source(
     rules: &RuleSet,
     source_id: u64,
 ) -> Option<ProjectileCoord> {
-    let source = entities.get(source_id)?;
+    let (slot, source) = entities.get_in_hot_slot(source_id)?;
     let obj = interner.object_type(source.type_ref(), rules)?;
+    let hot = entities.hot_at(slot);
     Some(
         super::fire_coord::fire_coordinate(
             entities,
@@ -665,7 +682,11 @@ pub(crate) fn support_source(
             terrain,
             binary_frame,
             rules,
-            &super::fire_coord::FireSource::of_entity(source),
+            &super::fire_coord::FireSource::of_entity(
+                source,
+                hot.body_facing(),
+                hot.attack_target().target(),
+            ),
             obj,
             0,
             source.seldom.weapon_burst.index(),

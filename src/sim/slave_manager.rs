@@ -589,7 +589,7 @@ pub(crate) fn slave_manager_plan<'r>(
         count,
         owner: parent.owner(),
         cell: (parent.position.rx(), parent.position.ry()),
-        facing: parent.body_facing_byte(session.binary_frame()),
+        facing: entities.body_facing_byte(master, session.binary_frame())?,
         z: parent.position.z(),
         regen_rate: object.slave_regen_rate,
         reload_rate: object.slave_reload_rate,
@@ -808,7 +808,7 @@ impl Simulation {
                 // 0x006AF7F8: Tiberium land under the slave (0x00487DF0).
                 // A slave walking on an elevated bridge deck is above the ground
                 // plane and must not dig ore four levels beneath the deck.
-                if !entity.on_bridge()
+                if !self.substrate.entities.on_bridge(slave)
                     && crate::sim::miner::ore_scan::cell_is_tiberium_land(
                         self.map.resolved_terrain.as_ref(),
                         self.map.overlay_grid.as_ref(),
@@ -826,13 +826,13 @@ impl Simulation {
                 let Some(slave) = node.slave else {
                     return Ok(());
                 };
-                let Some(entity) = self.substrate.entities.get(slave) else {
+                let Some((entity, hot)) = self.substrate.entities.get_with_hot(slave) else {
                     return Ok(());
                 };
                 let cell = (entity.position.rx(), entity.position.ry());
                 // 0x00522FC0: Get_Mission (vt+0x184 = 0x005B3040, the current
                 // mission, else the queued one) is Harvest.
-                let harvesting = entity.mission.effective().known() == Some(MissionType::Harvest);
+                let harvesting = hot.mission().effective().known() == Some(MissionType::Harvest);
                 if slave_is_full(&self.substrate.entities, &self.interner, slave, rules) {
                     // 0x006AF8F3: archive its cell and carry the load home.
                     if let Some(entity) = self.substrate.entities.get_mut(slave) {
@@ -856,7 +856,7 @@ impl Simulation {
                         self.apply_call_follow_ups(rules, frame_effects);
                     }
                     node.state = SlaveState::Returning;
-                } else if entity.on_bridge()
+                } else if hot.status().on_bridge()
                     || !crate::sim::miner::ore_scan::cell_is_tiberium_land(
                         self.map.resolved_terrain.as_ref(),
                         self.map.overlay_grid.as_ref(),
@@ -911,10 +911,10 @@ impl Simulation {
                         .get(slave)
                         .and_then(|e| self.object_type(e.type_ref(), rules))
                         .map(|object| object.strength);
-                    if let (Some(strength), Some(entity)) =
-                        (strength, self.substrate.entities.get_mut(slave))
+                    if let (Some(strength), Some(health)) =
+                        (strength, self.substrate.entities.health_mut(slave))
                     {
-                        entity.health.set(strength);
+                        health.set(strength);
                         if let Some(est) = self.substrate.entities.estimated_health_mut(slave) {
                             est.reset(strength);
                         }
@@ -1087,16 +1087,17 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), TiberiumImageError> {
         let now = Self::now_frame(&self.session);
-        let Some(owner) = self.substrate.entities.get(master) else {
+        let Some((owner, owner_hot)) = self.substrate.entities.get_with_hot(master) else {
             return Ok(());
         };
+        let owner_mission = owner_hot.mission();
         let building = owner.category() == EntityCategory::Structure;
         let unit = owner.category() == EntityCategory::Unit;
         let driving = owner.navigation.nav_com().is_some();
         let deploy_pending = owner.seldom.mcv_deploy_pending.is_pending();
-        let unloading = owner.mission.effective().known() == Some(MissionType::Unload);
-        let guarding = owner.mission.current().known() == Some(MissionType::Guard);
-        let constructing_or_selling = owner.constructing_or_selling();
+        let unloading = owner_mission.effective().known() == Some(MissionType::Unload);
+        let guarding = owner_mission.current().known() == Some(MissionType::Guard);
+        let constructing_or_selling = owner_mission.is_constructing_or_selling();
         let built = !owner.in_construction_bstate();
         let Some(state) = self
             .substrate
@@ -1227,11 +1228,11 @@ impl Simulation {
                         && !unloading
                         && terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref())
                         && let Some((own, own_on_bridge, short, long)) =
-                            self.substrate.entities.get(master).map(|owner| {
+                            self.substrate.entities.get_with_status(master).map(|(owner, status)| {
                                 let object = entity_object_type(&self.interner, owner, rules);
                                 (
                                     (owner.position.rx(), owner.position.ry()),
-                                    owner.on_bridge(),
+                                    status.on_bridge(),
                                     crate::sim::miner::ore_scan::scan_cells(
                                         crate::sim::miner::ore_scan::harvester_value(
                                             object,
@@ -1882,7 +1883,7 @@ pub(crate) fn should_recall_slaves(
     {
         return Ok(Recall::Decided(true));
     }
-    if !owner.on_bridge()
+    if !substrate.entities.on_bridge(master)
         && crate::sim::miner::ore_scan::cell_is_tiberium_land(
             map.resolved_terrain.as_ref(),
             map.overlay_grid.as_ref(),
@@ -2204,7 +2205,7 @@ pub(crate) fn slave_master_kick_due(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Result<Recall, TiberiumImageError> {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some(mission) = substrate.entities.mission(id) else {
         return Ok(Recall::Decided(false));
     };
     // The world table owns the manager record; a manager-less Unit answers
@@ -2212,7 +2213,7 @@ pub(crate) fn slave_master_kick_due(
     if substrate.slave_managers.get(id).is_none() {
         return Ok(Recall::Decided(false));
     }
-    let started = entity.mission.mission_start_frame() as i32;
+    let started = mission.mission_start_frame() as i32;
     // Ares 3.0 1004D5F0/1004D5A0 (hooks 0x74081F/0x74410D): the Unit's
     // Harvester.KickDelay; a negative delay never kicks.
     let delay = crate::sim::miner::ore_scan::harvester_value(
@@ -2699,7 +2700,7 @@ pub(crate) fn infantry_mission_harvest(
     let cell = (entity.position.rx(), entity.position.ry());
     let doing = entity.mission_leaf.as_infantry().map(|leaf| leaf.doing());
     if storage != 0
-        && !entity.on_bridge()
+        && !substrate.entities.on_bridge(slave)
         && crate::sim::miner::ore_scan::cell_is_tiberium_land(
             map.resolved_terrain.as_ref(),
             map.overlay_grid.as_ref(),
@@ -3020,11 +3021,11 @@ impl Simulation {
             else {
                 continue;
             };
-            let Some(entity) = self.substrate.entities.get_mut(slave) else {
+            let Some((entity, status)) = self.substrate.entities.get_mut_with_status(slave) else {
                 continue;
             };
             entity.seldom.slave.owner = None;
-            if entity.lifecycle.in_limbo() {
+            if status.in_limbo() {
                 self.slave_dies_inside(slave, killer, rules, frame_effects);
                 continue;
             }
@@ -3171,7 +3172,7 @@ fn slave_dies_unfreed(
     slave: u64,
     rules: &RuleSet,
 ) {
-    let Some(health) = entities.get(slave).map(|entity| entity.health.current()) else {
+    let Some(health) = entities.health(slave).map(|health| health.current()) else {
         return;
     };
     let c4 = interner.intern(&rules.bridge_warheads.c4_name);
@@ -3285,16 +3286,20 @@ impl crate::sim::world::ObjectSubstrate {
         });
     }
     fn queue_slave_mission(&mut self, slave: u64, mission: MissionType) {
-        if let Some(entity) = self.entities.get_mut(slave) {
-            queue_entity_mission_deferred(entity, MissionId::from_known(mission));
+        if let Some((entity, entity_mission)) = self.entities.get_mut_with_mission(slave) {
+            queue_entity_mission_deferred(entity, entity_mission, MissionId::from_known(mission));
         }
     }
     /// `0x00522D00`: queue Harvest unless it is already the mission.
     fn slave_start_harvest(&mut self, slave: u64) {
-        if let Some(entity) = self.entities.get_mut(slave)
-            && entity.mission.current().known() != Some(MissionType::Harvest)
+        if let Some((entity, entity_mission)) = self.entities.get_mut_with_mission(slave)
+            && entity_mission.current().known() != Some(MissionType::Harvest)
         {
-            queue_entity_mission_deferred(entity, MissionId::from_known(MissionType::Harvest));
+            queue_entity_mission_deferred(
+                entity,
+                entity_mission,
+                MissionId::from_known(MissionType::Harvest),
+            );
         }
     }
 }
@@ -3343,9 +3348,8 @@ mod tests {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(slave)
+            .body_facing_mut(slave)
             .unwrap()
-            .body_facing
             .snap(0x4000, 0);
         sim.substrate.raw_cell_occupation.mark_ground(15, 15, 0x20);
         let before = sim.scenario_rng.logical_state();
@@ -3357,21 +3361,12 @@ mod tests {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         ));
-        assert!(
-            sim.substrate
-                .entities
-                .get(slave)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(sim.substrate.entities.in_limbo(slave));
         assert_eq!(
             sim.substrate
                 .entities
-                .get(slave)
-                .unwrap()
-                .body_facing
-                .current(0),
+                .body_facing_current(slave, 0)
+                .unwrap(),
             0x4000
         );
         assert_eq!(sim.scenario_rng.logical_state(), before);
@@ -3383,14 +3378,20 @@ mod tests {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         )));
-        let entity = sim.substrate.entities.get(slave).unwrap();
-        assert!(!entity.lifecycle.in_limbo());
+        let (entity, status) = sim.substrate.entities.get_with_status(slave).unwrap();
+        assert!(!status.in_limbo());
         assert_eq!(entity.sub_cell(), Some(0));
         assert_eq!(
             (entity.position.sub_x(), entity.position.sub_y()),
             (centre, centre)
         );
-        assert_eq!(entity.body_facing.current(0), 0);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(slave, 0)
+                .unwrap(),
+            0
+        );
         assert_eq!(sim.scenario_rng.logical_state(), before);
         assert!(!sim.object_placement_scope_active());
     }
@@ -3415,9 +3416,9 @@ mod tests {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(slave)
+            .status_mut_for_test(slave)
             .unwrap()
-            .set_on_bridge(true);
+            .set_on_bridge_for_test(true);
         let centre = crate::util::lepton::CELL_CENTER_LEPTON;
         assert!(sim.with_object_placement_scope(|sim| sim.unlimbo_slave(
             slave,
@@ -3426,7 +3427,7 @@ mod tests {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         )));
-        assert!(sim.substrate.entities.get(slave).unwrap().on_bridge());
+        assert!(sim.substrate.entities.on_bridge(slave));
     }
 
     #[test]

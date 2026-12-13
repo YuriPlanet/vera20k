@@ -36,6 +36,7 @@ fn pose(sim: &super::Simulation, id: u64) -> Pose {
             .and_then(|(doing, _)| crate::rules::infantry_sequence::action_kind(doing)),
         altitude: crate::sim::movement::air_movement::current_fly_height(
             entity,
+            sim.test_parts().substrate.entities.on_bridge(id),
             sim.test_parts().map.resolved_terrain.as_ref(),
         ),
     }
@@ -249,12 +250,18 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
         );
     }
     let sim = &scenario.runtime.simulation;
-    let entity = sim.test_parts().substrate.entities.get(actor).unwrap();
+    let (entity, status) = sim
+        .test_parts()
+        .substrate
+        .entities
+        .get_with_status(actor)
+        .unwrap();
     assert_eq!((entity.position.rx(), entity.position.ry()), target);
     assert_eq!(pose(sim, actor).phase, 2, "the real Move finishes in hold");
-    assert!(entity.lifecycle.cell_marked());
+    assert!(status.cell_marked());
     assert!(crate::sim::movement::air_movement::is_high_flying(
         entity,
+        status,
         sim.test_parts().map.resolved_terrain.as_ref(),
         Some((&scenario.runtime.resources.rules, &sim.test_parts().interner)),
     ));
@@ -473,7 +480,7 @@ fn retail_dustbowl_rocketeer_flies_hovers_and_fires_in_its_airborne_poses() {
                 "airborne pose {now:?}"
             );
         }
-        let Some(target) = sim.test_parts().substrate.entities.get(conscript) else {
+        let Some((target, target_hot)) = sim.test_parts().substrate.entities.get_with_hot(conscript) else {
             break;
         };
         // Within the 20mm's five cells while still faster than a tenth: the
@@ -481,7 +488,15 @@ fn retail_dustbowl_rocketeer_flies_hovers_and_fires_in_its_airborne_poses() {
         let shooter = sim.test_parts().substrate.entities.get(rocketeer).expect("rocketeer");
         let in_range = shooter.position.rx().abs_diff(target.position.rx()) <= 4
             && shooter.position.ry().abs_diff(target.position.ry()) <= 1;
-        if in_range && now.fraction > 6553 && shooter.attack_target.target().is_some() {
+        if in_range
+            && now.fraction > 6553
+            && sim
+                .test_parts()
+                .substrate
+                .entities
+                .attack_target_of(rocketeer)
+                .is_some()
+        {
             held_by_speed += 1;
         }
         for event in output
@@ -494,7 +509,7 @@ fn retail_dustbowl_rocketeer_flies_hovers_and_fires_in_its_airborne_poses() {
                 crate::sim::combat::TargetKind::Entity(conscript),
                 "the actual discharge targets the conscript"
             );
-            shots.push((now, target.health.current()));
+            shots.push((now, target_hot.health().current()));
         }
     }
     assert!(
@@ -558,11 +573,11 @@ fn a_grounded_rocketeer_fidgets_and_turns_to_the_fidgets_facing() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
-        sim.test_parts().substrate
+        sim.test_parts()
+            .substrate
             .entities
-            .get(1)
+            .mission(1)
             .unwrap()
-            .mission
             .current()
             .known(),
         Some(crate::sim::mission::MissionType::Guard)
@@ -588,7 +603,11 @@ fn a_grounded_rocketeer_fidgets_and_turns_to_the_fidgets_facing() {
             (Some(action), DO_READY) => {
                 fidgets.push((
                     action,
-                    entity.body_facing_byte(sim.test_parts().session.binary_frame() - 1),
+                    sim.test_parts()
+                        .substrate
+                        .entities
+                        .body_facing_byte(1, sim.test_parts().session.binary_frame() - 1)
+                        .unwrap(),
                 ));
                 playing = None;
             }
@@ -712,7 +731,7 @@ fn rocketeer_crash_fixture(
     assert_eq!(sim.substrate_mut_for_test().allocate_stable_id(), 1);
     let americans = sim.test_parts_mut().interner.intern("Americans");
     let jumpjet = sim.test_parts_mut().interner.intern("JUMPJET");
-    let mut rocketeer = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let (rocketeer, mut rocketeer_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         1,
         52,
         52,
@@ -726,8 +745,14 @@ fn rocketeer_crash_fixture(
         5,
         false,
     );
-    rocketeer.lifecycle.set_in_limbo_for_test(true);
-    sim.test_parts_mut().substrate.entities.insert(rocketeer);
+    rocketeer_hot
+        .status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .insert_pair((rocketeer, rocketeer_hot));
     {
         sim.test_parts_mut().substrate.entities.set_animation_for_test(
             1,
@@ -749,10 +774,15 @@ fn rocketeer_crash_fixture(
     sim.remove_entity_occupancy(1);
     let height = input["height"].as_i64().unwrap_or(500) as i32;
     {
-        let entity = sim.test_parts_mut().substrate.entities.get_mut(1).unwrap();
-        entity.health.set_for_test(125);
+        let (entity, mut hot) = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(1)
+            .unwrap();
+        *hot.body_facing_mut() = crate::sim::movement::FacingClass::new(0x4000, 127);
+        hot.health_mut().set_for_test(125);
         entity.position.set_exact_z_leptons_for_test(Some(height));
-        entity.body_facing = crate::sim::movement::FacingClass::new(0x4000, 127);
         entity
             .foot_speed
             .set_speed_fraction_native_bits(input["fraction"].as_f64().unwrap_or(0.0).to_bits());
@@ -785,7 +815,7 @@ fn rocketeer_crash_fixture(
     let shooter_type = sim.test_parts_mut().interner.intern("SHOOTER");
     let soviets = sim.test_parts_mut().interner.intern("Soviets");
     let shooter = sim.substrate_mut_for_test().allocate_stable_id();
-    let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let (entity, mut entity_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         shooter,
         40,
         40,
@@ -799,8 +829,14 @@ fn rocketeer_crash_fixture(
         5,
         true,
     );
-    entity.lifecycle.set_in_limbo_for_test(true);
-    sim.test_parts_mut().substrate.entities.insert(entity);
+    entity_hot
+        .status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .insert_pair((entity, entity_hot));
     reveal(&mut sim, shooter, 40, 40);
     sim.resolve_type_handles(&rules);
     (sim, rules, shooter)
@@ -847,7 +883,7 @@ fn shoot_the_rocketeer(
 ) {
     let soviets = sim.test_parts_mut().interner.intern("Soviets");
     let warhead = sim.test_parts_mut().interner.intern("CrashWH");
-    let health = sim.test_parts_mut().substrate.entities.get(1).unwrap().health.current();
+    let health = sim.test_parts().substrate.entities.health(1).unwrap().current();
     sim.commit_direct_damage_receiver(
         rules,
         None,
@@ -930,22 +966,22 @@ fn a_shot_down_rocketeer_falls_like_the_native_crash() {
             steps.last().unwrap()["accepted"].as_bool().unwrap()
         };
         let accepted = kill(&mut sim, &output["kills"][0], "kill");
-        let entity = sim.test_parts().substrate.entities.get(1);
+        let entity = sim.test_parts().substrate.entities.get_with_hot(1);
         if !accepted {
             // A refused crash: InfantryExplode, then UnInit.
             assert!(
-                entity.is_none_or(|entity| !entity.lifecycle.object_alive()),
+                entity.is_none_or(|(_, hot)| !hot.status().is_object_alive()),
                 "{name}: refused crash removes it"
             );
             continue;
         }
-        let entity = entity.expect("a crashing Rocketeer stays");
+        let (entity, hot) = entity.expect("a crashing Rocketeer stays");
         let crash = output["kills"][0].as_array().unwrap().last().unwrap()["after"].clone();
         assert!(
-            entity.crash.is_crashing() && !entity.death.is_dying(),
+            entity.crash.is_crashing() && !hot.status().is_dying(),
             "{name}"
         );
-        assert_eq!(entity.health.current(), 0, "{name}");
+        assert_eq!(hot.health().current(), 0, "{name}");
         assert_eq!(
             i64::from(entity.mission_leaf.as_infantry().unwrap().doing()),
             crash["doing"].as_i64().unwrap(),
@@ -982,15 +1018,16 @@ fn a_shot_down_rocketeer_falls_like_the_native_crash() {
             let events = expected["events"].as_array().unwrap();
             let removed = events.iter().any(|event| event == "uninit");
             let entity = sim
-                .test_parts().substrate
+                .test_parts()
+                .substrate
                 .entities
-                .get(1)
-                .filter(|e| e.lifecycle.object_alive());
+                .get_with_hot(1)
+                .filter(|(_, hot)| hot.status().is_object_alive());
             if removed {
                 assert!(entity.is_none(), "{name}: removed on frame {index}");
                 break;
             }
-            let entity = entity.unwrap_or_else(|| panic!("{name}: alive on frame {index}"));
+            let (entity, hot) = entity.unwrap_or_else(|| panic!("{name}: alive on frame {index}"));
             let at = format!("{name}: frame {index}");
             assert_eq!(
                 i64::from(entity.mission_leaf.as_infantry().unwrap().doing()),
@@ -998,18 +1035,12 @@ fn a_shot_down_rocketeer_falls_like_the_native_crash() {
                 "{at}: Doing"
             );
             assert_eq!(
-                i64::from(
-                    sim.test_parts().substrate
-                        .entities
-                        .stage(entity.stable_id())
-                        .unwrap()
-                        .value()
-                ),
+                i64::from(hot.stage().value()),
                 expected["stage"].as_i64().unwrap(),
                 "{at}: stage"
             );
             assert_eq!(
-                i64::from(entity.health.current()),
+                i64::from(hot.health().current()),
                 expected["health"].as_i64().unwrap(),
                 "{at}: Health"
             );

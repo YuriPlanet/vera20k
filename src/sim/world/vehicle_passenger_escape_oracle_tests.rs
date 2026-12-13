@@ -126,7 +126,7 @@ fn world(rules: &RuleSet) -> Simulation {
 }
 
 fn state(sim: &Simulation, id: u64) -> Value {
-    let entity = sim.substrate.entities.get(id).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let position = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
     let nav = entity.navigation.nav_com().map(|nav| match nav {
         NavTargetRef::Cell { rx, ry } => [rx, ry],
@@ -139,14 +139,15 @@ fn state(sim: &Simulation, id: u64) -> Value {
         .unwrap()
         .track_destination(TrackFamily::Drive)
         .map_or([0, 0, 0], |coord| [coord.x, coord.y, coord.z]);
+    let status = hot.status();
     json!({
-        "alive": entity.lifecycle.object_alive(),
-        "limbo": entity.lifecycle.in_limbo(),
-        "marked": entity.lifecycle.cell_marked(),
+        "alive": status.is_object_alive(),
+        "limbo": status.in_limbo(),
+        "marked": status.cell_marked(),
         "logic_registered": sim.live_object_order_snapshot().contains(&id),
         "position": [position.x, position.y, position.z],
-        "mission": entity.mission.current().raw(),
-        "queued": entity.mission.queued().raw(),
+        "mission": hot.mission().current().raw(),
+        "queued": hot.mission().queued().raw(),
         "mega_mission": if entity.seldom.mega_mission.is_attack_move() { 29 } else { -1 },
         "transporter": entity.passenger_role().transporter().is_some(),
         "nav_cell": nav,
@@ -238,14 +239,14 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 &mut FrameEffects::default(),
             )
             .unwrap();
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
             assert_eq!(
                 entity.seldom.mega_mission,
                 crate::sim::mission::mega_mission::MegaMission::default(),
                 "{name}: Rust Foot constructor has no saved mission or payload"
             );
             entity.position.put_location(DriveCoord::cell(x, y, 0));
-            entity.mission.set_current_for_test(
+            mission.set_current_for_test(
                 MissionId::from_raw(spec["mission"].as_i64().unwrap() as i32),
                 0,
             );
@@ -360,12 +361,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
             let placed = expected["placement_admitted"].as_bool().unwrap();
             assert!(placed, "{name}: retained native row admits placement");
             assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .lifecycle
-                    .cell_marked(),
+                sim.substrate.entities.status(id).unwrap().cell_marked(),
                 placed,
                 "{name}: passenger {index} placement"
             );

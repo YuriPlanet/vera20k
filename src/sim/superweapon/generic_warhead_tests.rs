@@ -206,7 +206,7 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
         first.ares_charge_origin_frame.unwrap() as i64,
         rows[7]["counter"]["last_frame"].as_i64().unwrap()
     );
-    assert_eq!(sim.entities().get(target).unwrap().health.current(), 125);
+    assert_eq!(sim.entities().health(target).unwrap().current(), 125);
     assert!(
         !fire(&mut sim, &rules, owner, typ, (15, 15)),
         "not ready does not count"
@@ -277,10 +277,10 @@ fn successful_ares_launch_history_limits_commands_survives_save_and_keeps_fallba
         owner,
         "Strike"
     ));
-    let hp = restored.entities().get(target).unwrap().health.current();
+    let hp = restored.entities().health(target).unwrap().current();
     assert!(!fire(&mut restored, &rules, owner, typ, (15, 15)));
     assert_eq!(
-        restored.entities().get(target).unwrap().health.current(),
+        restored.entities().health(target).unwrap().current(),
         hp
     );
     // Original scene has no attached Art body. Bind a synthetic registered

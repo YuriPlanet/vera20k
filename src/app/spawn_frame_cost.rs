@@ -22,6 +22,26 @@
 use crate::app::diagnostics::thread_load::calling_thread_cpu;
 use crate::util::time::{Duration, Instant};
 
+/// Optional tactical viewpoint for the launcher's measured battle. Read
+/// once during map loading, before the first rendered sample.
+pub fn requested_view() -> Option<(u16, u16)> {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        FrameCost::requested()?;
+        parse_view(&std::env::var("VERA20K_SPAWN_CAMERA_CELL").ok()?)
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        None
+    }
+}
+
+#[cfg(any(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
+fn parse_view(value: &str) -> Option<(u16, u16)> {
+    let (x, y) = value.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
 /// A launch's record. Empty until the match reaches its first frame to count.
 #[derive(Debug, Default)]
 pub struct FrameCost {
@@ -307,6 +327,14 @@ pub fn begin(cost: Option<&FrameCost>) -> Span {
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measured_view_requires_a_pair_of_cell_coordinates() {
+        assert_eq!(parse_view(" 66, 232 "), Some((66, 232)));
+        for value in ["", "64", "1,2,3", "-1,1", "4,65536", "1,"] {
+            assert_eq!(parse_view(value), None);
+        }
+    }
 
     #[test]
     fn the_switch_reads_a_frame_and_counts_from_it() {

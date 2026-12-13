@@ -41,7 +41,7 @@ fn rules() -> RuleSet {
 fn click_blasts_the_cell_centre_at_its_level() {
     let (rules, mut sim, americans) = world_with(rules(), 64, &[((20, 20), 2)]);
     let tank = place(&mut sim, &rules, "TANK", (20, 20), 2, false, false);
-    let before = sim.entities().get(tank).unwrap().health.current();
+    let before = sim.entities().health(tank).unwrap().current();
     let sw = charge_super(&mut sim, americans, "IonCannonSpecial");
 
     click(&mut sim, &rules, americans, "IonCannonSpecial", (20, 20));
@@ -52,7 +52,7 @@ fn click_blasts_the_cell_centre_at_its_level() {
     assert!(!super::super::is_charged(&sim.super_weapons, americans, sw));
 
     step(&mut sim, &rules);
-    assert!(sim.entities().get(tank).unwrap().health.current() < before);
+    assert!(sim.entities().health(tank).unwrap().current() < before);
 }
 
 /// `Action=IonCannon` is an action only for the Ion Cannon type; the same
@@ -77,7 +77,7 @@ fn only_type_ion_cannon_reads_its_action_and_fires() {
     click(&mut sim, &rules, americans, "PlainSpecial", (20, 20));
     step(&mut sim, &rules);
     assert_eq!(sim.ion_blasts().count(), 0);
-    assert_eq!(sim.entities().get(tank).unwrap().health.current(), 5000);
+    assert_eq!(sim.entities().health(tank).unwrap().current(), 5000);
 }
 
 /// The computer aims at the enemy object the blast can kill: WEAK's 10

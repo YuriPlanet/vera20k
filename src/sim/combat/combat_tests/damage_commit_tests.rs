@@ -55,32 +55,35 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
 
     let mut dead = make_entity(1, "MTNK", 5, 5, 0);
     dead.seldom.selection.set_selected_for_test(true);
-    dead.attack_target.set_for_test(Some(TargetKind::Entity(2)));
     dead.navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(9, 9)));
     dead.seldom.in_logic_vector.set_for_test(true);
-    dead.lifecycle.set_in_limbo_for_test(false);
-    dead.lifecycle.set_cell_marked_for_test(true);
     dead.seldom.radio_contacts.insert(2);
-    store.insert(dead);
+    insert_marked(&mut store, dead);
+    store
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(2)));
 
-    let mut observer = make_entity(2, "MTNK", 6, 5, 300);
-    observer
-        .attack_target
+    let observer = make_entity(2, "MTNK", 6, 5, 300);
+    insert_live(&mut store, observer);
+    store
+        .attack_target_mut_for_test(2)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(1)));
-    store.insert(observer);
 
     let mut interner = test_interner();
     let result = run_combat_death_handoff(&mut store, &rules, &mut interner, &[1], &[]);
 
     assert_eq!(result.immediate_uninit_ids, vec![1]);
     assert_eq!(result.despawned_ids, vec![1]);
-    let dead = store
-        .get(1)
+    let (dead, dead_core) = store
+        .get_with_core(1)
         .expect("world must still be able to UnInit the victim");
-    assert_eq!(dead.health.current(), 0);
+    let dead_status = dead_core.status();
+    assert_eq!(dead_core.health().current(), 0);
     assert!(
-        !dead.death.is_dying(),
+        !dead_status.is_dying(),
         "immediate UnInit, not combat, owns the death gate"
     );
     assert!(
@@ -88,7 +91,7 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
         "UnInit owns deselection"
     );
     assert!(
-        dead.attack_target.target().is_some(),
+        store.attack_target_of(1).is_some(),
         "UnInit owns attack cleanup"
     );
     assert!(
@@ -99,9 +102,9 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
         dead.seldom.in_logic_vector.is_member(),
         "UnInit owns LogicVector removal"
     );
-    assert!(dead.lifecycle.object_alive());
-    assert!(!dead.lifecycle.in_limbo());
-    assert!(dead.lifecycle.cell_marked());
+    assert!(dead_status.is_object_alive());
+    assert!(!dead_status.in_limbo());
+    assert!(dead_status.cell_marked());
     assert!(
         dead.seldom.radio_contacts.contains(2),
         "Techno Limbo owns BREAK"
@@ -111,7 +114,7 @@ fn lifecycle_authority_immediate_combat_death_reaches_uninit_without_precleanup(
         "world lifecycle owns count release"
     );
     assert!(
-        store.get(2).unwrap().attack_target.target().is_some(),
+        store.attack_target_of(2).is_some(),
         "combat must not bulk-clear other objects' targets"
     );
 }
@@ -125,7 +128,7 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
     cargo.board_forced_chain(&[(2, 1.0)]);
     let mut carrier = make_entity(1, "MTNK", 5, 5, 0);
     carrier.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
-    store.insert(carrier);
+    insert_live(&mut store, carrier);
 
     let mut passenger = make_infantry_entity(2, "E1", 5, 5, 125);
     passenger.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
@@ -133,13 +136,14 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
     ));
     passenger.seldom.selection.set_selected_for_test(true);
     passenger
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(3)));
-    passenger
         .navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(9, 9)));
-    store.insert(passenger);
-    store.insert(make_entity(3, "MTNK", 6, 5, 300));
+    insert_live(&mut store, passenger);
+    store
+        .attack_target_mut_for_test(2)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(3)));
+    insert_live(&mut store, make_entity(3, "MTNK", 6, 5, 300));
 
     let mut interner = test_interner();
     let result = run_combat_death_handoff(&mut store, &rules, &mut interner, &[1], &[]);
@@ -150,12 +154,12 @@ fn lifecycle_authority_combat_leaves_transport_cargo_for_carrier_uninit() {
         carrier.passenger_role().cargo().unwrap().passengers(),
         vec![2]
     );
-    let passenger = store.get(2).unwrap();
-    assert_eq!(passenger.health.current(), 125);
-    assert!(!passenger.death.is_dying());
+    let (passenger, passenger_core) = store.get_with_core(2).unwrap();
+    assert_eq!(passenger_core.health().current(), 125);
+    assert!(!passenger_core.status().is_dying());
     assert_eq!(passenger.passenger_role().inside_transport_id(), Some(1));
     assert!(passenger.seldom.selection.is_selected());
-    assert!(passenger.attack_target.target().is_some());
+    assert!(store.attack_target_of(2).is_some());
     assert!(passenger.navigation.nav_com().is_some());
 }
 
@@ -179,14 +183,14 @@ fn gsi_04_07_damage_wall_dies_in_the_tail_after_both_attackers_fire() {
     let rules = RuleSet::from_ini(&ini).expect("live-order wall rules");
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut entities = EntityStore::new();
-    entities.insert(make_entity(10, "MTNK", 5, 5, 300));
+    insert_live(&mut entities, make_entity(10, "MTNK", 5, 5, 300));
     // Both tanks fire at the wall cell in the object pass. Their (Inviso)
     // bullets detonate in the same frame's Logic tail, where the first one
     // razes the wall and its detach restores the second tank's suspended
     // target (`0x0070D4A0`) for its next AI.
     let mut second = make_entity(20, "MTNK", 4, 5, 300);
     set_mission(
-        &mut second,
+        second.hot.mission_mut_for_test(),
         MissionType::Attack,
         MissionId::from_known(MissionType::Guard),
     );
@@ -194,7 +198,7 @@ fn gsi_04_07_damage_wall_dies_in_the_tail_after_both_attackers_fire() {
         .seldom
         .suspended_attack_target
         .set_for_test(Some(TargetKind::Entity(10)));
-    entities.insert(second);
+    insert_live(&mut entities, second);
     let mut interner = test_interner();
     let _handles =
         crate::sim::type_handle_table::ResolvedRuleHandles::resolve(&rules, &mut interner);
@@ -286,8 +290,8 @@ fn gsi_04_07_damage_repair_bullet_cellspread_zero_keeps_signed_area_record() {
 
     let mut entities = EntityStore::new();
     let mut target = make_entity(10, "TARGET", 8, 5, 180);
-    target.health.set_for_test(100);
-    entities.insert(target);
+    target.hot.health_mut_for_test().set_for_test(100);
+    insert_live(&mut entities, target);
     let mut interner = test_interner();
     let warhead_ref = interner.intern("Mechanical");
     let weapon_ref = interner.intern("RepairBullet");
@@ -325,7 +329,7 @@ fn gsi_04_07_damage_repair_bullet_cellspread_zero_keeps_signed_area_record() {
     );
 
     // The detonation commits its receivers inline: one heal of 50.
-    assert_eq!(entities.get(10).unwrap().health.current(), 150);
+    assert_eq!(entities.health(10).unwrap().current(), 150);
 }
 
 /// `Apply_area_damage`'s dispatch skips an `InvisibleInGame=` building
@@ -342,8 +346,14 @@ fn gsi_04_07_area_dispatch_skips_an_invisible_in_game_building() {
     ))
     .expect("invisible-building fixture parses");
     let mut entities = EntityStore::new();
-    entities.insert(make_structure_entity(1, "LAMP", 5, 5, 6000, 6000));
-    entities.insert(make_structure_entity(2, "SHED", 6, 5, 300, 300));
+    insert_live(
+        &mut entities,
+        make_structure_entity(1, "LAMP", 5, 5, 6000, 6000),
+    );
+    insert_live(
+        &mut entities,
+        make_structure_entity(2, "SHED", 6, 5, 300, 300),
+    );
     let mut interner = test_interner();
     let warhead = interner.intern("HE");
     let house = Some(interner.intern("Test"));
@@ -377,8 +387,8 @@ fn gsi_04_07_area_dispatch_skips_an_invisible_in_game_building() {
         &mut fatal_lifecycle,
         &mut sound_sink,
     );
-    assert_eq!(entities.get(1).unwrap().health.current(), 6000);
-    assert_eq!(entities.get(2).unwrap().health.current(), 200);
+    assert_eq!(entities.health(1).unwrap().current(), 6000);
+    assert_eq!(entities.health(2).unwrap().current(), 200);
 }
 
 #[test]

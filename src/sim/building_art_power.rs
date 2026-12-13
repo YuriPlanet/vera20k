@@ -78,14 +78,14 @@ fn create_power_slot(
     slot: u8,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
     let damaged = requested_damage_state(
-        entity.health,
+        core.health(),
         object.strength,
         rules.general.condition_yellow,
     );
@@ -634,9 +634,18 @@ mod tests {
         );
         entity.set_type_ref_for_test(sim.interner.intern("B"));
         entity.set_owner_for_test(sim.interner.intern("A"));
-        entity.health.set_for_test(current);
-        entity.lifecycle.set_in_limbo_for_test(false);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(current);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         (sim, id)
     }
 
@@ -705,7 +714,7 @@ mod tests {
             entry.is_anim_delayed_fire = i.delayed;
             let (mut sim, id) = building(i.current);
             let damaged = requested_damage_state(
-                sim.entities().get(id).unwrap().health,
+                sim.entities().health(id).unwrap(),
                 i.strength,
                 rules.general.condition_yellow,
             );
@@ -1127,9 +1136,8 @@ mod tests {
             // building's last operational sample does not change.
             sim.substrate
                 .entities
-                .get_mut(id)
+                .health_mut_for_test(id)
                 .unwrap()
-                .health
                 .set_for_test(rules.object(name).unwrap().strength / 4);
             crate::sim::building_art::refresh_building_damage_state(
                 sim.object_placement_scope_depth(),
@@ -1177,9 +1185,8 @@ mod tests {
             assert_motion(&mut sim, &rules, id, slots, false, "restored power");
             sim.substrate
                 .entities
-                .get_mut(id)
+                .health_mut_for_test(id)
                 .unwrap()
-                .health
                 .set_for_test(rules.object(name).unwrap().strength);
             crate::sim::building_art::refresh_building_damage_state(
                 sim.object_placement_scope_depth(),
@@ -1249,7 +1256,7 @@ mod tests {
             entry.building_anim_power[10].powered_special = true;
             let (mut sim, id) = building(current);
             let damaged = requested_damage_state(
-                sim.entities().get(id).unwrap().health,
+                sim.entities().health(id).unwrap(),
                 100,
                 rules.general.condition_yellow,
             );

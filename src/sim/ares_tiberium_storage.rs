@@ -689,8 +689,8 @@ pub(crate) fn tiberium_gift(
         .ares_storage()
         .building_ids()
         .filter_map(|id| {
-            let entity = entities.get(id)?;
-            if entity.in_limbo() {
+            let (entity, status) = entities.get_with_status(id)?;
+            if status.in_limbo() {
                 return None;
             }
             let storage = interner.object_type(entity.type_ref(), rules)?.storage;

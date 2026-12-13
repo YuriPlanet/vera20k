@@ -17,8 +17,12 @@ fn signed_actual_and_estimated_health_survive_save_restore_independently() {
             crate::sim::game_entity::GameEntity::test_default(1, "SIGNED", "Americans", 0, 0);
         entity.set_type_ref_for_test(sim.intern("SIGNED"));
         entity.set_owner_for_test(sim.intern("Americans"));
-        entity.health.set_for_test(actual);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(1)
+            .unwrap()
+            .set_for_test(actual);
         *sim.substrate
             .entities
             .estimated_health_mut_for_test(1)
@@ -34,34 +38,24 @@ fn signed_actual_and_estimated_health_survive_save_restore_independently() {
         restored
             .restore_after_snapshot_load()
             .expect("restore signed health");
-        let entity = restored.substrate.entities.get(1).unwrap();
+        let (_, hot) = restored.substrate.entities.get_with_hot(1).unwrap();
         assert_eq!(
-            (
-                entity.health.current(),
-                restored
-                    .substrate
-                    .entities
-                    .estimated_health(1)
-                    .unwrap()
-                    .get()
-            ),
+            (hot.health().current(), hot.estimated_health().get()),
             (actual, estimated)
         );
         assert_eq!(restored.state_hash(), before);
         restored
             .substrate
             .entities
-            .get_mut(1)
+            .health_mut_for_test(1)
             .unwrap()
-            .health
             .set_for_test(actual.wrapping_add(1));
         assert_ne!(restored.state_hash(), before);
         restored
             .substrate
             .entities
-            .get_mut(1)
+            .health_mut_for_test(1)
             .unwrap()
-            .health
             .set_for_test(actual);
         *restored
             .substrate
@@ -189,9 +183,12 @@ fn restore_rejects_a_live_infantryman_with_the_dying_mark() {
         let mut sim = Simulation::new();
         let mut entity = GameEntity::test_default(1, "E1", "Americans", 5, 5);
         entity.set_category_for_test(category);
-        entity.death.set_dying_for_test(true);
-        entity.lifecycle.set_object_alive_for_test(object_alive);
         sim.substrate.entities.insert(entity);
+        let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+        status.death_mut_for_test().set_dying_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(object_alive);
         let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         assert_eq!(
@@ -1036,7 +1033,7 @@ fn gsi_13_06_body_frame_counter_roundtrips_and_changes_hash() {
     let type_ref = sim.interner.intern("DRON");
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             1,
             5,
             5,
@@ -1172,7 +1169,7 @@ fn gsi_05_10_pending_building_fire_roundtrips_and_changes_hash() {
     let owner = sim.interner.intern("Soviet");
     let type_ref = sim.interner.intern("NATSLA");
     for id in [1, 2] {
-        let entity = GameEntity::new_at_frame_zero_for_test(
+        let pair = GameEntity::new_at_frame_zero_for_test(
             id,
             5,
             5,
@@ -1186,7 +1183,7 @@ fn gsi_05_10_pending_building_fire_roundtrips_and_changes_hash() {
             8,
             false,
         );
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair(pair);
     }
     // Full snapshot load resets Scenario RNG to Seed0. Compare the
     // authoritative delayed-fire state on that same post-load cursor.
@@ -1262,8 +1259,6 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     let mut sim = Simulation::new();
     let entity_id = sim.substrate.allocate_stable_id();
     let mut entity = GameEntity::test_default(entity_id, "MTNK", "Americans", 5, 7);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(false);
     entity.seldom.in_logic_vector.set_for_test(true);
     entity.position.set_z_for_test(3);
     entity.position.set_exact_z_leptons_for_test(Some(-37));
@@ -1277,6 +1272,15 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
         },
     )));
     sim.substrate.entities.insert(entity);
+    let status = sim
+        .substrate
+        .entities
+        .status_mut_for_test(entity_id)
+        .unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
     sim.substrate
         .logic
         .try_push(entity_id, crate::sim::world::ObjectKind::Entity)
@@ -1298,10 +1302,10 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
         .restore_after_snapshot_load()
         .expect("active detached tube object restores");
 
-    let restored_entity = restored
+    let (restored_entity, restored_status) = restored
         .substrate
         .entities
-        .get(entity_id)
+        .get_with_status(entity_id)
         .expect("tube mover restored");
     assert_eq!(restored_entity.position.z(), 3);
     assert_eq!(restored_entity.position.exact_z_leptons(), Some(-37));
@@ -1317,7 +1321,7 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
             }
         ))
     );
-    assert!(!restored_entity.lifecycle.cell_marked());
+    assert!(!restored_status.cell_marked());
     assert!(
         !restored
             .substrate
@@ -1677,7 +1681,7 @@ fn gsi_04_05_hidden_snapshot_and_hash_preserve_counter_and_exit_profile() {
     // hidden-occupation persistence on that same post-load cursor.
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
-    sim.substrate.hidden_occupation.exit_building(
+    let _ = sim.substrate.hidden_occupation.exit_building(
         (10, 10),
         &"4x3".into(),
         profile,
@@ -1685,7 +1689,7 @@ fn gsi_04_05_hidden_snapshot_and_hash_preserve_counter_and_exit_profile() {
         false,
     );
     assert_ne!(sim.state_hash(), expected_hash);
-    sim.substrate.hidden_occupation.enter_building(
+    let _ = sim.substrate.hidden_occupation.enter_building(
         (10, 10),
         &"4x3".into(),
         profile,
@@ -2010,19 +2014,23 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
             }));
         entity.set_falling_down_for_test(index & 1 == 0);
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-        if index == 0 {
-            entity.mission.apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(i32::MIN),
-                suspended: MissionId::from_raw(0x1234_5678),
-                queued: MissionId::from_raw(i32::MAX),
-                movement_bypass_latch: 0xa5,
-                handler_state: 0x1122_3344,
-                mission_start_frame: 0x5566_7788,
-                ai_counter: 0x99aa_bbcc,
-                dispatch_timer: MissionDispatchTimer::from_raw(-17, -29),
-            });
-        }
         sim.substrate.entities.insert(entity);
+        if index == 0 {
+            sim.substrate
+                .entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .apply_test_fixture(MissionTestFixture {
+                    current: MissionId::from_raw(i32::MIN),
+                    suspended: MissionId::from_raw(0x1234_5678),
+                    queued: MissionId::from_raw(i32::MAX),
+                    movement_bypass_latch: 0xa5,
+                    handler_state: 0x1122_3344,
+                    mission_start_frame: 0x5566_7788,
+                    ai_counter: 0x99aa_bbcc,
+                    dispatch_timer: MissionDispatchTimer::from_raw(-17, -29),
+                });
+        }
     }
 
     let bytes = GameSnapshot::save(&sim, 1, 2, "mission-schema", 3);
@@ -2050,12 +2058,12 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
         assert_eq!(entity.is_falling_down(), index & 1 == 0);
     }
 
-    let first = loaded.sim.substrate.entities.get(1).unwrap();
-    assert_eq!(first.mission.current(), MissionId::from_raw(i32::MIN));
-    assert_eq!(first.mission.suspended(), MissionId::from_raw(0x1234_5678));
-    assert_eq!(first.mission.queued(), MissionId::from_raw(i32::MAX));
+    let first = loaded.sim.substrate.entities.mission(1).unwrap();
+    assert_eq!(first.current(), MissionId::from_raw(i32::MIN));
+    assert_eq!(first.suspended(), MissionId::from_raw(0x1234_5678));
+    assert_eq!(first.queued(), MissionId::from_raw(i32::MAX));
     assert_eq!(
-        first.mission.dispatch_timer(),
+        first.dispatch_timer(),
         MissionDispatchTimer::from_raw(-17, -29)
     );
 }
@@ -2106,7 +2114,7 @@ fn entity_construction_frame_round_trips_as_dispatch_start() {
     let mut sim = Simulation::new();
     let owner = sim.interner.intern("Americans");
     let type_ref = sim.interner.intern("MTNK");
-    let entity = GameEntity::new_at_frame_for_test(
+    let pair = GameEntity::new_at_frame_for_test(
         1,
         5,
         5,
@@ -2121,7 +2129,7 @@ fn entity_construction_frame_round_trips_as_dispatch_start() {
         true,
         37,
     );
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(pair);
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "frame-37", 0);
     let loaded = GameSnapshot::load(&bytes).expect("load frame-37 entity");
@@ -2130,9 +2138,8 @@ fn entity_construction_frame_round_trips_as_dispatch_start() {
             .sim
             .substrate
             .entities
-            .get(1)
+            .mission(1)
             .unwrap()
-            .mission
             .dispatch_timer()
             .start_frame(),
         37

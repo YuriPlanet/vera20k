@@ -248,8 +248,8 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
             runtime.resources.rules.overlay_registry(),
         )
         .expect("native fixture Road resident");
-    let entity = sim.test_parts_mut().substrate.entities.get_mut(tank).unwrap();
-    assert_eq!(entity.health.current(), 300);
+    let (entity, hot) = sim.test_parts_mut().substrate.entities.hot_slot_mut_for_test(tank).unwrap();
+    assert_eq!(hot.health().current(), 300);
     // Supplied retained head matches native north_head_center. Normal spawn
     // owns placement/type/locomotor; this fixture does not claim path production.
     {
@@ -276,7 +276,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         !crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(sim, rules, &[event])
     );
     assert_eq!(
-        sim.test_parts().substrate.entities.get(tank).unwrap().health.current(),
+        sim.test_parts().substrate.entities.health(tank).unwrap().current(),
         300
     );
     assert_eq!(
@@ -314,10 +314,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
     // Original487A10 checks the active Drive Is_At_Coord even though the
     // object's current cell stays Road. Actual native MTNK receiver then dies.
     assert!(
-        !sim.test_parts().substrate
-            .entities
-            .get(tank)
-            .is_some_and(|e| e.is_alive()),
+        !sim.test_parts().substrate.entities.is_alive(tank),
         "the incoming tank must receive copied-Health C4 before damage returns"
     );
 }
@@ -494,10 +491,9 @@ fn retail_force_fire_collapses_concrete_then_engineer_rebuilds_it() {
         collapsed,
         "ordinary force fire must reach the concrete damage controller"
     );
-    let source = scene.sim().entities().get(tank).unwrap();
-    assert!(source.is_alive());
+    assert!(scene.sim().entities().is_alive(tank));
     assert!(
-        source.attack_target.target().is_none(),
+        scene.sim().entities().attack_target_of(tank).is_none(),
         "native70D4A0 detaches the collapsed Cell target immediately"
     );
     let mut guarding = false;
@@ -521,9 +517,8 @@ fn retail_force_fire_collapses_concrete_then_engineer_rebuilds_it() {
         if scene
             .sim()
             .entities()
-            .get(tank)
+            .mission(tank)
             .unwrap()
-            .mission
             .current()
             .known()
             == Some(crate::sim::mission::MissionType::Guard)

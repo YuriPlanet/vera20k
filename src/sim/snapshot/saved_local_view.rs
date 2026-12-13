@@ -23,6 +23,9 @@ use crate::sim::intern::InternedId;
 pub enum SavedCameoId {
     Object(InternedId),
     SuperWeapon(InternedId),
+    /// Appended to preserve the original save discriminants. A legacy
+    /// Object is resolved against the loaded rules before the strip is used.
+    ClassifiedObject(crate::sim::production_types::BuildTypeId),
 }
 
 /// Mouse5BE715/5BE092 preserves Power's semantic state in its raw display

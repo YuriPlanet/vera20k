@@ -67,9 +67,9 @@ pub fn boarded_ifv(rules: &RuleSet, passenger_type: &str) -> (Simulation, u64, u
             == Some(ifv)
     );
     let tank = sim.spawn_object("MTNK", OWNER, 17, 16, 64, rules).unwrap();
-    sim.entity_mut_for_test(tank)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(100);
     (sim, ifv, tank)
 }
@@ -266,7 +266,7 @@ fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
         // already published before the actor became berserk is still received.
         assert!(sim.apply_command(OWNER, &already_sent, Some(rules)));
         assert_eq!(
-            sim.entities().get(ifv).unwrap().attack_target.target(),
+            sim.entities().attack_target_of(ifv),
             Some(TargetKind::Entity(tank))
         );
     }
@@ -302,18 +302,18 @@ pub fn ordinary_welding_children(rules: &RuleSet) -> OrdinaryWeldingScene {
     let command = repair_click(&sim, rules, ifv, tank);
     assert!(sim.apply_command(OWNER, &command, Some(rules)));
     assert_eq!(
-        sim.entities().get(ifv).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(ifv),
         Some(TargetKind::Entity(tank))
     );
     let grid = sim.path_grid_snapshot().unwrap();
-    let before = sim.entities().get(tank).unwrap().health.current();
+    let before = sim.entities().health(tank).unwrap().current();
     for _ in 0..120 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
-        if sim.entities().get(tank).unwrap().health.current() > before {
+        if sim.entities().health(tank).unwrap().current() > before {
             break;
         }
     }
-    let after = sim.entities().get(tank).unwrap().health.current();
+    let after = sim.entities().health(tank).unwrap().current();
     assert!(
         after > before && after <= rules.object("MTNK").unwrap().strength,
         "the ordinary selected repair weapon must raise target health"
@@ -362,7 +362,7 @@ pub fn ordinary_welding_children(rules: &RuleSet) -> OrdinaryWeldingScene {
         "ordinary Logic must create real Welding children"
     );
     assert_eq!(
-        sim.entities().get(tank).unwrap().health.current(),
+        sim.entities().health(tank).unwrap().current(),
         after,
         "the fixture stops before the next repair"
     );
@@ -403,7 +403,7 @@ fn retail_engineer_ifv_plain_repair_click_reaches_attack_mission_and_heals() {
             }
             None => retired = true,
         }
-        if sim.entities().get(tank).unwrap().health.current() > after {
+        if sim.entities().health(tank).unwrap().current() > after {
             break;
         }
     }
@@ -413,7 +413,7 @@ fn retail_engineer_ifv_plain_repair_click_reaches_attack_mission_and_heals() {
     );
     assert!(retired, "the first system must retire through ordinary AI");
     assert!(
-        sim.entities().get(tank).unwrap().health.current() > after,
+        sim.entities().health(tank).unwrap().current() > after,
         "the next ordinary repair must resume after actual system expiry and rearm"
     );
     assert!(sim.particle_systems().iter().any(|(&id, system)| {
@@ -430,9 +430,9 @@ fn retail_far_repair_click_drives_into_range_and_heals_without_ctrl() {
     let rules = &retail.rules;
     let (mut sim, ifv, _) = repair_ifv(rules);
     let far = sim.spawn_object("MTNK", OWNER, 25, 16, 64, rules).unwrap();
-    sim.entity_mut_for_test(far)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(far)
         .unwrap()
-        .health
         .set_for_test(100);
     let start = sim.entities().get(ifv).unwrap().position;
     let command = repair_click(&sim, rules, ifv, far);
@@ -440,7 +440,7 @@ fn retail_far_repair_click_drives_into_range_and_heals_without_ctrl() {
     let grid = sim.path_grid_snapshot().unwrap();
     for _ in 0..900 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
-        if sim.entities().get(far).unwrap().health.current() > 100 {
+        if sim.entities().health(far).unwrap().current() > 100 {
             break;
         }
     }
@@ -451,7 +451,7 @@ fn retail_far_repair_click_drives_into_range_and_heals_without_ctrl() {
         "the ordered repair must approach a distant ally"
     );
     assert!(
-        sim.entities().get(far).unwrap().health.current() > 100,
+        sim.entities().health(far).unwrap().current() > 100,
         "a normal repair click must reach its damaged target and fire"
     );
 }
@@ -552,9 +552,9 @@ fn retail_repair_click_preserves_native_modifier_and_target_controls() {
             ),
             None
         );
-        sim.entity_mut_for_test(tank)
+        sim.entities_mut_for_test()
+            .health_mut_for_test(tank)
             .unwrap()
-            .health
             .set_for_test(rules.object("MTNK").unwrap().strength);
         assert!(
             unit_repair_branch_orders(
@@ -571,16 +571,16 @@ fn retail_repair_click_preserves_native_modifier_and_target_controls() {
             .commands
             .is_empty()
         );
-        sim.entity_mut_for_test(tank)
+        sim.entities_mut_for_test()
+            .health_mut_for_test(tank)
             .unwrap()
-            .health
             .set_for_test(100);
         let enemy = sim
             .spawn_object("MTNK", "Russians", 23, 16, 64, rules)
             .unwrap();
-        sim.entity_mut_for_test(enemy)
+        sim.entities_mut_for_test()
+            .health_mut_for_test(enemy)
             .unwrap()
-            .health
             .set_for_test(100);
         assert_eq!(
             sim.unit_repair_action(
@@ -661,13 +661,13 @@ fn issued_repair_attack_is_not_readmitted_when_health_or_cargo_changes() {
     let rules = &retail.rules;
     let (mut sim, ifv, tank) = repair_ifv(rules);
     let command = repair_click(&sim, rules, ifv, tank);
-    sim.entity_mut_for_test(tank)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(tank)
         .unwrap()
-        .health
         .set_for_test(rules.object("MTNK").unwrap().strength);
     assert!(sim.apply_command(OWNER, &command, Some(rules)));
     assert_eq!(
-        sim.entities().get(ifv).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(ifv),
         Some(TargetKind::Entity(tank)),
         "the event still commits its original target"
     );
@@ -679,7 +679,7 @@ fn issued_repair_attack_is_not_readmitted_when_health_or_cargo_changes() {
     assert_eq!(sim.entities().get(ifv).unwrap().current_weapon_number(), 0);
     assert!(sim.apply_command(OWNER, &command, Some(rules)));
     assert_eq!(
-        sim.entities().get(ifv).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(ifv),
         Some(TargetKind::Entity(tank)),
         "cargo changes do not replace the issued event"
     );

@@ -211,7 +211,7 @@ pub(crate) fn house_added_to_game(
     stable_id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(stable_id) else {
+    let Some((entity, status)) = entities.get_with_status(stable_id) else {
         return;
     };
     let owner = entity.owner();
@@ -219,7 +219,7 @@ pub(crate) fn house_added_to_game(
     if let Some(house) = houses.get_mut(&owner) {
         house.add_to_game_tracking(entity);
         if category == EntityCategory::Structure {
-            let drain = power_system::building_power_drain(entity, rules, interner);
+            let drain = power_system::building_power_drain(entity, status, rules, interner);
             power_states.house_mut(owner).add_building_drain(drain);
         }
     }
@@ -334,10 +334,10 @@ impl Simulation {
         if !game_active {
             return;
         }
-        let Some(owner) = substrate.entities.get(id).and_then(|entity| {
+        let Some(owner) = substrate.entities.get_with_core(id).and_then(|(entity, core)| {
             entity
                 .building_power_health_sample()
-                .filter(|sample| *sample != entity.health.current())
+                .filter(|sample| *sample != core.health().current())
                 .map(|_| entity.owner())
         }) else {
             return;
@@ -353,15 +353,15 @@ impl Simulation {
         power_states: &mut PowerStates,
         id: u64,
     ) {
+        let Some(health) = substrate.entities.health(id) else {
+            return;
+        };
         let owner = substrate
             .entities
-            .get_mut_if(
-                id,
-                crate::sim::game_entity::GameEntity::building_health_sample_changes,
-            )
+            .get_mut_if(id, |entity| entity.building_health_sample_changes(health))
             .and_then(|entity| {
                 entity
-                    .sample_building_health_for_power()
+                    .sample_building_health_for_power(health)
                     .then_some(entity.owner())
             });
         if let Some(owner) = owner {
@@ -586,14 +586,17 @@ pub(crate) fn append_live_build_const(
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
-    let Some(owner) = entities.get(stable_id).and_then(|entity| {
-        (entity.category() == EntityCategory::Structure
-            && entity.seldom.type_facts.build_const_eligible()
-            && entity.lifecycle.object_alive()
-            && !entity.lifecycle.in_limbo()
-            && entity.lifecycle.cell_marked())
-        .then_some(entity.owner())
-    }) else {
+    let Some(owner) = entities
+        .get_with_status(stable_id)
+        .and_then(|(entity, status)| {
+            (entity.category() == EntityCategory::Structure
+                && entity.seldom.type_facts.build_const_eligible()
+                && status.is_object_alive()
+                && !status.in_limbo()
+                && status.cell_marked())
+            .then_some(entity.owner())
+        })
+    else {
         return;
     };
     let _appended = houses
@@ -657,15 +660,7 @@ pub fn house_by_country_index(
     country: crate::rules::ruleset::CountryIdx,
     rules: &RuleSet,
 ) -> Option<InternedId> {
-    // VERA-only: a House is of `country` when its Country's name is the
-    // one `RuleSet::country_index` answers `country` for, so the name is
-    // asked of the rules once, not once per House. The index keeps the
-    // first Country of an identity: a later one of the same identity is
-    // no name's answer, and no House's.
-    let identity = rules.country_name(country)?;
-    if rules.country_index(identity) != Some(country) {
-        return None;
-    }
+    let identity = rules.country_key(country)?;
     let found = houses.order().iter().copied().find(|owner| {
         houses
             .get(owner)
@@ -1145,7 +1140,13 @@ impl Simulation {
         // The late70182F/70183B setters remain below on the new house.
         use crate::sim::mission::{MissionId, MissionType};
         let entity = self.substrate.entities.get(stable_id).unwrap();
-        let current = entity.mission.current().known();
+        let current = self
+            .substrate
+            .entities
+            .mission(stable_id)
+            .unwrap()
+            .current()
+            .known();
         let unit_deploying = category == EntityCategory::Unit
             && entity.mission_leaf.as_unit().is_some_and(|leaf| {
                 leaf.deploy_begin_active() != 0 || leaf.deploy_reverse_active() != 0
@@ -1246,8 +1247,8 @@ impl Simulation {
         let on_map = self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| !entity.lifecycle.in_limbo());
+            .status(stable_id)
+            .is_some_and(|status| !status.in_limbo());
         if on_map
             && let Some((removed_owner, structure)) = begin_house_removed_from_game(
                 &mut self.substrate.entities,
@@ -1663,8 +1664,8 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .get(stable_id)
-            .is_some_and(|entity| !entity.lifecycle.in_limbo())
+            .status(stable_id)
+            .is_some_and(|status| !status.in_limbo())
         {
             update_object_sight_with_context(
                 self.playfield_bounds(),
@@ -2001,11 +2002,17 @@ fn docked_at_dock_coord(
     ) else {
         return false;
     };
-    entities.get(contact).is_some_and(|entity| {
-        let at = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-        crate::util::native_x87::distance_3d_leptons([at.x, at.y, at.z], [dock.x, dock.y, dock.z])
-            <= 0x3F
-    })
+    entities
+        .get_with_status(contact)
+        .is_some_and(|(entity, status)| {
+            let at = crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                terrain,
+            );
+            crate::util::native_x87::distance_3d_leptons([at.x, at.y, at.z], [dock.x, dock.y, dock.z])
+                <= 0x3F
+        })
 }
 
 /// `BuildingClass::ChangeOwner`'s re-link (`0x00449289..0x004492D7`),
@@ -2141,12 +2148,12 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         use crate::sim::mission::{MissionId, MissionType};
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
+        let Some(status) = self.substrate.entities.status(stable_id) else {
             return;
         };
         let factory_unloading =
             weapons_factory_unloading(&self.substrate.entities, &self.interner, stable_id, rules);
-        let in_limbo = entity.lifecycle.in_limbo();
+        let in_limbo = status.in_limbo();
         let now = self.session.binary_frame();
         // NPatch (NPExt item 30, #2973): a captured building must stop being
         // everyone's current attack target. Native only resets the captured
@@ -2158,19 +2165,17 @@ impl Simulation {
                 .into_iter()
                 .filter(|&id| {
                     id != stable_id
-                        && self.substrate.entities.get(id).is_some_and(|entity| {
-                            entity.attack_target.target()
-                                == Some(crate::sim::combat::TargetKind::Entity(stable_id))
-                        })
+                        && self.substrate.entities.attack_target_of(id)
+                            == Some(crate::sim::combat::TargetKind::Entity(stable_id))
                 })
                 .collect();
             for attacker in attackers {
                 let _ = self.assign_target_represented(attacker, None, rules, effects);
             }
         }
-        let rescue = self.substrate.entities.get(stable_id).is_some_and(|e| {
-            e.mission.current().known() == Some(MissionType::Rescue)
-                || e.mission.queued().known() == Some(MissionType::Rescue)
+        let rescue = self.substrate.entities.mission(stable_id).is_some_and(|m| {
+            m.current().known() == Some(MissionType::Rescue)
+                || m.queued().known() == Some(MissionType::Rescue)
         });
         if rescue {
             let _ = self.substrate.mission_assign_exact(
@@ -2240,7 +2245,7 @@ fn weapons_factory_unloading(
 ) -> bool {
     use crate::sim::mission::MissionType;
     entities
-        .get(stable_id)
-        .is_some_and(|entity| entity.mission.current().known() == Some(MissionType::Unload))
+        .mission(stable_id)
+        .is_some_and(|mission| mission.current().known() == Some(MissionType::Unload))
         && is_weapons_factory(entities, interner, stable_id, rules)
 }

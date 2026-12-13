@@ -229,7 +229,7 @@ fn techno_playfield_action_40_exact_recompute_and_mobile_reveal_callback() {
         .register(HouseState::new(owner, 0, Some(owner), true, 0, 10));
     let mobile_type = sim.interner.intern("MTNK");
     let building_type = sim.interner.intern("GAPOWR");
-    let mut mobile = GameEntity::new_at_frame_zero_for_test(
+    let mobile = GameEntity::new_at_frame_zero_for_test(
         1,
         mobile_cell.0,
         mobile_cell.1,
@@ -243,9 +243,7 @@ fn techno_playfield_action_40_exact_recompute_and_mobile_reveal_callback() {
         1,
         true,
     );
-    mobile.lifecycle.set_object_alive_for_test(true);
-    mobile.lifecycle.set_in_limbo_for_test(false);
-    let mut building = GameEntity::new_at_frame_zero_for_test(
+    let building = GameEntity::new_at_frame_zero_for_test(
         2,
         building_cell.0,
         building_cell.1,
@@ -259,17 +257,20 @@ fn techno_playfield_action_40_exact_recompute_and_mobile_reveal_callback() {
         1,
         false,
     );
-    building.lifecycle.set_object_alive_for_test(true);
-    building.lifecycle.set_in_limbo_for_test(false);
-    sim.substrate.entities.insert(mobile);
-    sim.substrate.entities.insert(building);
+    sim.substrate.entities.insert_pair(mobile);
+    sim.substrate.entities.insert_pair(building);
+    for id in [1, 2] {
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    }
 
     assert!(sim.change_visible_map_area(
         ACTION40_GROWN,
         crate::sim::world::UninitContext::new(&rules)
     ));
-    assert!(sim.substrate.entities.get(1).unwrap().in_playfield());
-    assert!(sim.substrate.entities.get(2).unwrap().in_playfield());
+    assert!(sim.substrate.entities.in_playfield(1));
+    assert!(sim.substrate.entities.in_playfield(2));
     assert!(
         sim.fog
             .is_cell_revealed(owner, mobile_cell.0, mobile_cell.1)
@@ -289,14 +290,14 @@ fn techno_playfield_action_40_exact_recompute_and_mobile_reveal_callback() {
         [30, 20, 8, 6],
         crate::sim::world::UninitContext::new(&rules)
     ));
-    assert!(!sim.substrate.entities.get(1).unwrap().in_playfield());
-    assert!(!sim.substrate.entities.get(2).unwrap().in_playfield());
+    assert!(!sim.substrate.entities.in_playfield(1));
+    assert!(!sim.substrate.entities.in_playfield(2));
     assert!(sim.change_visible_map_area(
         ACTION40_GROWN,
         crate::sim::world::UninitContext::new(&rules)
     ));
-    assert!(sim.substrate.entities.get(1).unwrap().in_playfield());
-    assert!(sim.substrate.entities.get(2).unwrap().in_playfield());
+    assert!(sim.substrate.entities.in_playfield(1));
+    assert!(sim.substrate.entities.in_playfield(2));
 }
 
 /// Places one live, out-of-Limbo object per `(owner, type, category, health)`
@@ -317,7 +318,7 @@ fn action40_objects(
         cells.iter().zip(objects).enumerate()
     {
         let type_ref = sim.interner.intern(type_name);
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             index as u64 + 1,
             rx,
             ry,
@@ -331,9 +332,10 @@ fn action40_objects(
             1,
             category == EntityCategory::Unit,
         );
-        entity.lifecycle.set_object_alive_for_test(true);
-        entity.lifecycle.set_in_limbo_for_test(false);
-        sim.substrate.entities.insert(entity);
+        let status = hot.status_mut_for_test();
+        status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        sim.substrate.entities.insert_pair((entity, hot));
     }
     cells
 }
@@ -374,9 +376,9 @@ fn action40_sees_for_corpses_and_player_controlled_houses_not_wrecks() {
     let cells = action40_objects(&mut sim, &added, &objects);
     sim.substrate
         .entities
-        .get_mut(4)
+        .status_mut_for_test(4)
         .unwrap()
-        .death
+        .death_mut_for_test()
         .set_dying_for_test(true);
 
     let rules = action40_rules();

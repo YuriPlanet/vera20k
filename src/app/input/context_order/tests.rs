@@ -324,9 +324,9 @@ fn engineer_hut_click_fixture(
     let hut = sim
         .spawn_object("CABHUT", owner, 10, 10, 0, &rules)
         .unwrap();
-    sim.entity_mut_for_test(hut)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(hut)
         .unwrap()
-        .health
         .set_for_test(150);
     if relation == "allied" {
         sim.house_alliances_mut_for_test()
@@ -605,11 +605,14 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["warp_out"] == true {
-            sim.entity_mut_for_test(engineer)
-                .unwrap()
-                .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-                    hover.stable_id,
-                ));
+            let (entity, status) = sim
+                .entities_mut_for_test()
+                .get_mut_with_status_for_test(engineer)
+                .unwrap();
+            entity.set_temporal_for_test(
+                status,
+                crate::sim::temporal::TemporalState::warped_by_for_test(hover.stable_id),
+            );
         }
         if gates["warp_in"] == true {
             sim.entity_mut_for_test(engineer)
@@ -634,9 +637,10 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                     let child = sim
                         .spawn_object("ENGINEER", "Americans", 5 + index as u16, 12, 0, &rules)
                         .unwrap();
-                    sim.entity_mut_for_test(child)
+                    sim.entities_mut_for_test()
+                        .status_mut_for_test(child)
                         .unwrap()
-                        .lifecycle
+                        .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(native_slot["limbo"] == true);
                     Some(child)
                 } else {

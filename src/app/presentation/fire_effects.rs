@@ -223,7 +223,9 @@ mod tests {
                 TargetKind::Entity(target),
             )
             .unwrap();
-            sim.entity_mut_for_test(gun).unwrap().body_facing = FacingClass::new(facing, 0);
+            *sim.entities_mut_for_test()
+                .body_facing_mut_for_test(gun)
+                .unwrap() = FacingClass::new(facing, 0);
             sim.assign_target_represented(
                 gun,
                 Some(TargetKind::Entity(target)),
@@ -252,7 +254,7 @@ mod tests {
                         "a real Grand Cannon shell: frame={} shot={event:?} live_bullets={:?} target_health={:?}",
                         sim.session().binary_frame(),
                         sim.projectiles().iter().collect::<Vec<_>>(),
-                        sim.entities().get(target).map(|entity| entity.health)
+                        sim.entities().health(target)
                     ))
                     .1;
                 assert_eq!(shell.launch_origin(), event.fire_coord);

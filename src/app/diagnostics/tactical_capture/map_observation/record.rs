@@ -29,7 +29,7 @@ impl TacticalCaptureSession {
         let mut ids = map.observed_ids.clone();
         let mut actors = Vec::new();
         if !profile.observe_owners().is_empty() {
-            for (id, entity) in sim.entities().iter_sorted() {
+            for (id, entity, hot) in sim.entities().iter_with_hot() {
                 let owner = sim.interner().resolve(entity.owner());
                 let type_name = sim.interner().resolve(entity.type_ref());
                 if !map.observes_actor(profile, id, owner, type_name) {
@@ -38,7 +38,8 @@ impl TacticalCaptureSession {
                 ids.insert(id);
                 let coord =
                     crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-                let timer = entity.mission.dispatch_timer();
+                let mission = hot.mission();
+                let timer = mission.dispatch_timer();
                 // Only the installed class owns this runtime. These value
                 // getters preserve retained integer/float bits without running
                 // a movement, facing, height or owner callback.
@@ -182,7 +183,10 @@ impl TacticalCaptureSession {
                     "last_operational": entity.building.building_last_operational,
                     "animation_slots": slots,
                     "voxel_gun": {
-                        "facing": entity.body_facing_current(sim.session().binary_frame()),
+                        "facing": sim
+                            .entities()
+                            .body_facing_current(entity.stable_id(), sim.session().binary_frame())
+                            .unwrap_or(0),
                         "elevation": entity.barrel_elevation().current(sim.session().binary_frame()),
                         "hva_counter": sim
                             .entities()
@@ -209,6 +213,7 @@ impl TacticalCaptureSession {
                 // Read the existing cloak/type owners, without advancing a
                 // timer or inferring a phase from the rendered pixels. Signed
                 // +224 progress is what the native visual query consumes.
+                let status = hot.status();
                 let cloak = if let Some(cloak) = entity.cloak() {
                     let rules = rules.context("cloak observation rules absent")?;
                     let object = rules
@@ -224,7 +229,7 @@ impl TacticalCaptureSession {
                     if profile.observe_cloak == Some(true) {
                         snapshot["runtime"] = cloak_runtime_observation(
                             cloak,
-                            entity.in_playfield(),
+                            status.in_playfield(),
                             sim.session().binary_frame() as i32,
                         );
                     }
@@ -236,27 +241,27 @@ impl TacticalCaptureSession {
                     "stable_id": id, "owner": owner,
                     "type_id": type_name, "category": entity.category(),
                     "cell": [entity.position.rx(), entity.position.ry()],
-                    "physical_leptons": [coord.x, coord.y, coord.z], "on_bridge": entity.on_bridge(),
-                    "health": entity.health.current(), "active": entity.is_active(),
+                    "physical_leptons": [coord.x, coord.y, coord.z], "on_bridge": status.on_bridge(),
+                    "health": hot.health().current(), "active": status.is_active(),
                     "veterancy_raw_bits": entity.veterancy.raw().bits(),
                     "veterancy_rank_cache": entity.veterancy.rank_cache(),
                     "elite_flash_frames": sim
                         .entities()
                         .flashing(id)
                         .map_or(0, |flashing| flashing.frames()),
-                    "object_alive": entity.is_object_alive(),
-                    "in_limbo": entity.lifecycle.in_limbo(), "dying": entity.death.is_dying(),
+                    "object_alive": status.is_object_alive(),
+                    "in_limbo": status.in_limbo(), "dying": status.is_dying(),
                     // Techno +0x1C8, the offline latch (`sim::powered_unit`).
-                    "deactivated": entity.deactivated,
+                    "deactivated": status.deactivated(),
                     // Mark and Logic membership are independent retained facts.
-                    "cell_marked": entity.lifecycle.cell_marked(),
+                    "cell_marked": status.cell_marked(),
                     "in_logic_vector": entity.seldom.in_logic_vector.is_member(),
-                    "mission": {"current": entity.mission.current().raw(),
-                        "queued": entity.mission.queued().raw(), "suspended": entity.mission.suspended().raw(),
-                        "effective": entity.mission.effective().raw(), "handler_state": entity.mission.handler_state(),
-                        "start_frame": entity.mission.mission_start_frame(), "ai_counter": sim.entities().mission_ai_counter(id).unwrap_or_else(|| entity.mission.ai_counter()),
+                    "mission": {"current": mission.current().raw(),
+                        "queued": mission.queued().raw(), "suspended": mission.suspended().raw(),
+                        "effective": mission.effective().raw(), "handler_state": mission.handler_state(),
+                        "start_frame": mission.mission_start_frame(), "ai_counter": sim.entities().mission_ai_counter(id).unwrap_or_else(|| mission.ai_counter()),
                         "dispatch_timer": {"start_frame": timer.start_frame(), "delay": timer.delay()}},
-                    "target": entity.attack_target.target(),
+                    "target": sim.entities().attack_target_of(id),
                     "archive": entity.archive_target(), "nav": entity.navigation.nav_com(), "foot": foot,
                     "retask": retask_observation(entity),
                     "jumpjet": jumpjet,
@@ -271,8 +276,11 @@ impl TacticalCaptureSession {
                 if profile.observe_lasers == Some(true)
                     || profile.observe_electric_bolts == Some(true)
                 {
-                    observation["prism"] =
-                        prism_observation(entity, sim.session().binary_frame() as i32);
+                    observation["prism"] = prism_observation(
+                        sim.entities(),
+                        entity,
+                        sim.session().binary_frame() as i32,
+                    );
                 }
                 if profile.observe_electric_bolts == Some(true) {
                     observation["damage_smoke_system_id"] =
@@ -311,7 +319,10 @@ impl TacticalCaptureSession {
                         // off as native doubles. Native comparisons establish
                         // each getter before consuming these prepared inputs.
                         json!({
-                            "body_facing": entity.body_facing_current(sim.session().binary_frame()),
+                            "body_facing": sim
+                                .entities()
+                                .body_facing_current(id, sim.session().binary_frame())
+                                .unwrap_or(0),
                             "turret_facing": entity.barrel_facing.as_ref()
                                 .map(|facing| facing.current(sim.session().binary_frame())),
                             "locomotor": entity.locomotor.as_ref().map(|loco| loco.active_kind()),

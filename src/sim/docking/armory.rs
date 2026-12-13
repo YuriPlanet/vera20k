@@ -65,12 +65,12 @@ pub(super) fn mission_repair(
     armory: u64,
 ) -> i32 {
     let now = binary_frame;
-    let Some(building) = entities.get_mut(armory) else {
+    let Some((building, mission)) = entities.get_mut_with_mission(armory) else {
         return 1;
     };
-    let state = building.mission.handler_state();
+    let state = mission.handler_state();
     if state == 0 {
-        building.mission.set_handler_state(2);
+        mission.set_handler_state(2);
         building.mission_leaf.set_building_ready_latch(0);
         building
             .mission_leaf

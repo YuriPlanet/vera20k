@@ -196,9 +196,8 @@ fn fixture(input: &Value, stock: &Value) -> (Scene, Vec<(u16, u16)>) {
                 s.sim
                     .substrate
                     .entities
-                    .get_mut(id)
+                    .health_mut_for_test(id)
                     .unwrap()
-                    .health
                     .set_for_test(input["building_health"].as_i64().unwrap_or(100) as i32);
             }
             other => panic!("unhandled native fixture blocker {other}"),

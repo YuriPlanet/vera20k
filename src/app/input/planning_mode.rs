@@ -1162,7 +1162,7 @@ mod tests {
         sim.houses_mut_for_test()
             .register(HouseState::new(local, 0, None, false, 0, 10));
         for id in [42, 43] {
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 1,
                 1,
@@ -1176,8 +1176,10 @@ mod tests {
                 5,
                 false,
             );
-            entity.lifecycle.set_in_limbo_for_test(false);
-            sim.entities_mut_for_test().insert(entity);
+            hot.status_mut_for_test()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
+            sim.entities_mut_for_test().insert_pair((entity, hot));
         }
         (sim, local)
     }

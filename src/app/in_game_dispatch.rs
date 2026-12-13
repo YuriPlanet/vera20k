@@ -1745,6 +1745,7 @@ fn apply_sidebar_action_inner(
         }
         SidebarAction::CameoPress {
             type_id,
+            category,
             right,
             shift,
             endless,
@@ -1769,6 +1770,7 @@ fn apply_sidebar_action_inner(
                 &mut sounds,
                 settings,
                 &type_id,
+                category,
                 press,
                 at_build_limit,
                 shift,

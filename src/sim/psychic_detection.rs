@@ -60,8 +60,8 @@ pub(crate) fn psychic_detection_sites<'a>(
     let entities = entity_store;
     let owned = entities.owned_ids(viewer, crate::map::entities::EntityCategory::Structure);
     owned.iter().filter_map(move |&id| {
-        let entity = entities.get(id)?;
-        if !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo() {
+        let (entity, status) = entities.get_with_status(id)?;
+        if !status.is_object_alive() || status.in_limbo() {
             return None;
         }
         let radius = interner
@@ -80,7 +80,11 @@ pub(crate) fn psychic_detection_sites<'a>(
             return None;
         }
         Some((
-            crate::sim::movement::ground_pose::object_get_coords(entity, terrain),
+            crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ),
             radius << 8,
         ))
     })
@@ -175,7 +179,7 @@ pub fn techno_intent_psychically_detected(
             cells,
         ),
     };
-    let target = entity.attack_target.target().and_then(coords);
+    let target = entities.attack_target_of(id).and_then(coords);
     let destination = entity
         .category()
         .is_foot()
@@ -229,9 +233,8 @@ pub fn psychic_sensor_watch_fixture(rules: &RuleSet) -> (Simulation, u64, Intern
     sim.advance_tick(&commands, Some(rules), None, None, 33);
     sim.substrate
         .entities
-        .get_mut(tank)
+        .attack_target_mut_for_test(tank)
         .unwrap()
-        .attack_target
         .set_for_test(Some(TargetKind::Cell(18, 18)));
     sim.session.set_current_house_for_test(Some(americans));
     (sim, tank, americans)

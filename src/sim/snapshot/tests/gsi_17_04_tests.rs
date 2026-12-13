@@ -101,7 +101,7 @@ fn add_marked_unit(sim: &mut Simulation, cell: (u16, u16), on_bridge: bool) {
         let parts = sim.test_parts_mut();
         let owner = parts.interner.intern("Americans");
         let type_ref = parts.interner.intern("TESTUNIT");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             stable_id,
             cell.0,
             cell.1,
@@ -115,10 +115,11 @@ fn add_marked_unit(sim: &mut Simulation, cell: (u16, u16), on_bridge: bool) {
             5,
             true,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.seldom.in_logic_vector.set_for_test(true);
-        entity.set_on_bridge(on_bridge);
-        parts.substrate.entities.insert(entity);
+        let status = hot.status_mut_for_test();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_on_bridge_for_test(on_bridge);
+        parts.substrate.entities.insert_pair((entity, hot));
     }
     sim.add_entity_occupancy(stable_id);
     sim.test_parts_mut()

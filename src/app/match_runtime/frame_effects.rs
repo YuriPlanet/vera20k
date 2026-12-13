@@ -387,7 +387,7 @@ impl FrameClient for FrameClientBoundary<'_> {
         }
     }
 
-    fn production_request_cleared(&mut self, type_id: crate::sim::intern::InternedId) {
+    fn production_request_cleared(&mut self, type_id: crate::sim::production::BuildTypeId) {
         if let Some(sidebar) = self.sidebar.as_deref_mut() {
             sidebar.clear_production_request(type_id);
         }

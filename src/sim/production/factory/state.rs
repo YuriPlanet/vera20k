@@ -75,7 +75,7 @@ impl ProductionState {
     ) -> i32 {
         self.factories
             .count_total(owner, category, type_id)
-            .wrapping_add(self.demand.count(owner, type_id))
+            .wrapping_add(self.demand.count(owner, category, type_id))
     }
 
     /// The waiting per-factory orders; nothing while there are none.

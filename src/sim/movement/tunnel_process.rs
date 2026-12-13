@@ -122,14 +122,14 @@ fn tunnel_location(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> Option<DriveCoord> {
-    let entity = entities.get(id)?;
-    Some(object_location(entity, terrain))
+    let (entity, status) = entities.get_with_status(id)?;
+    Some(object_location(entity, status.on_bridge(), terrain))
 }
 
 /// `ObjectClass::GetHeight` (vt+0x1C8).
 fn tunnel_height(entities: &EntityStore, terrain: Option<&ResolvedTerrainGrid>, id: u64) -> i32 {
-    entities.get(id).map_or(0, |entity| {
-        super::air_movement::current_fly_height(entity, terrain)
+    entities.get_with_status(id).map_or(0, |(entity, status)| {
+        super::air_movement::current_fly_height(entity, status.on_bridge(), terrain)
     })
 }
 
@@ -297,7 +297,7 @@ pub(crate) fn tunnel_dig_effects(
     effects: DigEffects,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
     let (sound, anim) = tunnel_dig_effect_types(&*interner, entity, effects, rules);
@@ -305,6 +305,7 @@ pub(crate) fn tunnel_dig_effects(
         sounds.emit(crate::sim::world::SimSoundEvent::voc_at_location(
             rules.sound_name(sound),
             entity,
+            status.on_bridge(),
             resolved_terrain.as_ref(),
         ));
     }
@@ -408,7 +409,7 @@ pub(crate) fn tunnel_move_to(
     registry: Option<&OverlayTypeRegistry>,
 ) {
     let frame = binary_frame;
-    let Some(actor) = substrate.entities.get(id) else {
+    let Some((actor, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
     if tunnel_runtime(&substrate.entities, id).is_none()
@@ -419,7 +420,7 @@ pub(crate) fn tunnel_move_to(
                 .unwrap_or_default(),
         )
         || actor.parasite.is_paralyzed(frame)
-        || actor.is_warped_out()
+        || status.is_warped_out()
         || actor.is_warping_in()
     {
         return;
@@ -825,11 +826,15 @@ impl Simulation {
                         Err(error) => log::debug!("Tunnel {id} arrival PerCellProcess: {error}"),
                     }
                     outcome.per_cell_ran = true;
-                    let on_map = self.substrate.entities.get(id).is_some_and(|entity| {
-                        entity.is_object_alive()
-                            && !entity.lifecycle.in_limbo()
-                            && !entity.is_falling_down()
-                    });
+                    let on_map = self
+                        .substrate
+                        .entities
+                        .get_with_status(id)
+                        .is_some_and(|(entity, status)| {
+                            status.is_object_alive()
+                                && !status.in_limbo()
+                                && !entity.is_falling_down()
+                        });
                     if on_map {
                         tunnel_stop_moving(
                             self.playfield_bounds(),
@@ -899,14 +904,14 @@ fn tunnel_damage_smoke(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
     let strength = interner
         .object_type(entity.type_ref(), rules)
         .map_or(0, |object| object.strength);
-    let healthy = entity
-        .health
+    let healthy = core
+        .health()
         .compare_ratio(strength, rules.general.condition_yellow)
         == crate::util::native_x87::MaskedX87Ordering::Greater;
     if healthy || tunnel_height(&substrate.entities, terrain, id) < -10 {
@@ -942,10 +947,10 @@ fn tunnel_pre_dig_in(
     rules: &RuleSet,
 ) {
     let frame = session.binary_frame();
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some(body_facing) = substrate.entities.body_facing(id) else {
         return;
     };
-    if entity.body_facing.is_rotating(frame) {
+    if body_facing.is_rotating(frame) {
         return;
     }
     let destination =
@@ -961,9 +966,13 @@ fn tunnel_pre_dig_in(
         return;
     };
     let facing = tunnel_movement::facing_toward(location, destination);
-    let entity = substrate.entities.get_mut(id).expect("same owner");
-    if facing != entity.body_facing.current(frame) {
-        super::drive_do_turn(entity, facing, frame);
+    let current_facing = substrate
+        .entities
+        .body_facing_current(id, frame)
+        .expect("same owner");
+    if facing != current_facing {
+        let body_facing = substrate.entities.body_facing_mut(id).expect("same owner");
+        super::drive_do_turn(body_facing, facing, frame);
         return;
     }
     let frames = tunnel_movement::dig_in_frames(

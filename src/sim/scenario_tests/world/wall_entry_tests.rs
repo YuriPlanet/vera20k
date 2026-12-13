@@ -95,9 +95,14 @@ fn wall_fixture() -> (
         mover.set_owner_for_test(owner);
         mover.set_type_ref_for_test(sim.intern(name));
         mover.set_category_for_test(category);
-        mover.set_in_playfield(true);
         mover.locomotor = Some(LocomotorState::for_test_kind(kind));
         sim.test_parts_mut().substrate.entities.insert(mover);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .set_in_playfield_for_test(true);
     }
     (sim, rules, registry)
 }
@@ -591,12 +596,7 @@ fn assert_retail_wall_fire_profile(
                 "ordinary fire first damages the connected source"
             );
             assert!(
-                sim.entities()
-                    .get(attacker_id)
-                    .unwrap()
-                    .attack_target
-                    .target()
-                    .is_none(),
+                sim.entities().attack_target_of(attacker_id).is_none(),
                 "AreaDamage4896BA restores targets synchronously after wall cleanup"
             );
             assert!(sim.test_parts().dirty_cells.radar().contains(&source));
@@ -631,10 +631,10 @@ fn assert_retail_wall_fire_profile(
         shots_at_removal,
         "the tank stops firing at the expired Cell target"
     );
-    let tank = scene.sim().entities().get(attacker_id).unwrap();
-    assert!(tank.attack_target.target().is_none());
+    let (_, tank_hot) = scene.sim().entities().get_with_hot(attacker_id).unwrap();
+    assert!(tank_hot.attack_target().target().is_none());
     assert_eq!(
-        tank.mission.current().known(),
+        tank_hot.mission().current().known(),
         Some(crate::rules::mission_data::MissionType::Guard)
     );
 }
@@ -1453,10 +1453,10 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         sounds, 2,
         "one sound at each actual admitted overlay callback"
     );
-    let actor = scene.sim().entities().get(1376).unwrap();
+    let (actor, actor_hot) = scene.sim().entities().get_with_hot(1376).unwrap();
     assert_eq!((actor.position.rx(), actor.position.ry()), (45, 81));
     assert_eq!(
-        actor.mission.current().known(),
+        actor_hot.mission().current().known(),
         Some(crate::rules::mission_data::MissionType::Guard)
     );
     println!("authored_fence_driveover clears={clears:?} sounds={sounds}");

@@ -141,8 +141,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
         if frame == 9 {
             approach_snapshot = Some(save_scene(&scene, "Shrapnel Engineer approaching hut"));
         }
-        let actor = scene.sim().entities().get(engineer);
-        if actor.is_none_or(|entity| !entity.lifecycle.object_alive()) {
+        if !scene.sim().entities().is_object_alive(engineer) {
             consumed = true;
             eprintln!("SHRAPNEL_ENGINEER consumed after {} frames", frame + 1);
             break;
@@ -257,9 +256,9 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
                 SIM_TICK_MS,
             )
             .unwrap();
-        let actor = runtime.simulation.entities().get(fv).unwrap();
+        let (actor, actor_status) = runtime.simulation.entities().get_with_status(fv).unwrap();
         assert!(
-            !actor.on_bridge(),
+            !actor_status.on_bridge(),
             "low road must not create raised-deck occupation"
         );
         assert!(actor.low_bridge_tube_state.is_none());
@@ -445,10 +444,19 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
             );
             assert_eq!(json!([coord.x, coord.y, coord.z]), head_input["source_xyz"]);
             assert_eq!(
-                u64::from(actor.body_facing_current(visit_frame)),
+                u64::from(
+                    scene
+                        .sim()
+                        .entities()
+                        .body_facing_current(ship, visit_frame)
+                        .unwrap()
+                ),
                 head_input["facing_raw"]
             );
-            assert_eq!(actor.lifecycle.cell_marked(), head_input["initial_marked"]);
+            assert_eq!(
+                scene.sim().entities().status(ship).unwrap().cell_marked(),
+                head_input["initial_marked"]
+            );
             assert!(
                 actor
                     .locomotor
@@ -479,10 +487,10 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         };
         let envelope = command
             .map(|command| CommandEnvelope::new(owner, scene.sim().test_parts().session.tick() + 1, command));
-        let before = scene.sim().entities().get(ship).map(|e| {
+        let before = scene.sim().entities().get_with_hot(ship).map(|(e, hot)| {
             json!({
-                "position":e.position,"ship":e.locomotor.as_ref().and_then(|l| l.selected_ship_runtime()).and_then(|r| r.retained()).cloned(),"lifecycle":e.lifecycle,
-                "health":e.health,"entity":e,
+                "position":e.position,"ship":e.locomotor.as_ref().and_then(|l| l.selected_ship_runtime()).and_then(|r| r.retained()).cloned(),"lifecycle":hot.status().lifecycle(),
+                "health":hot.health(),"entity":e,
             })
         });
         let before_coord = scene
@@ -573,11 +581,11 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
                     head_process["retries"]
                 );
                 assert_eq!(
-                    u64::from(actor.lifecycle.cell_marked()),
+                    u64::from(scene.sim().entities().status(ship).unwrap().cell_marked()),
                     head_process["marked"]
                 );
                 assert_eq!(
-                    actor.health.current(),
+                    scene.sim().entities().health(ship).unwrap().current(),
                     native["initial"]["health"].as_i64().unwrap() as i32
                 );
             }
@@ -766,14 +774,15 @@ fn assert_retained_naval_ship(
     initial_losses: u32,
 ) {
     use crate::sim::world::display_layers::DisplayLayer;
-    let actor = sim.entities().get(id).unwrap();
+    let (actor, actor_hot) = sim.entities().get_with_hot(id).unwrap();
+    let actor_status = actor_hot.status();
     assert_eq!(
-        actor.health.current(),
+        actor_hot.health().current(),
         native["health"].as_i64().unwrap() as i32
     );
-    assert_eq!(actor.lifecycle.object_alive(), native["alive"] == 1);
-    assert_eq!(actor.lifecycle.in_limbo(), native["limbo"] == 1);
-    assert_eq!(actor.lifecycle.cell_marked(), native["marked"] == 1);
+    assert_eq!(actor_status.is_object_alive(), native["alive"] == 1);
+    assert_eq!(actor_status.in_limbo(), native["limbo"] == 1);
+    assert_eq!(actor_status.cell_marked(), native["marked"] == 1);
     assert_eq!(actor.sinking.is_active(), native["sinking"] == 1);
     assert_eq!(
         actor.seldom.in_logic_vector.is_member(),

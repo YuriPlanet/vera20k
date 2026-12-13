@@ -1557,12 +1557,17 @@ impl SkirmishCapture {
         };
         {
             let owners = host.owners_mut();
-            let layout = crate::ui::shell::modal::menu_message_box(
-                2,
-                owners.renderer.render_width(owners.frontend.chrome.screen()) as i32,
+            let prompt = owners
+                .frontend
+                .skirmish_shell_state
+                .choose_map_modal()
+                .and_then(|modal| modal.message_box)
+                .context("the eject prompt closed before it could be answered")?;
+            let layout = crate::app::frontend::shell_layout::shell_box_parts_at(
                 owners
                     .renderer
-                    .render_height(owners.frontend.chrome.screen()) as i32,
+                    .window_chrome_size(owners.frontend.chrome.screen()),
+                &prompt.shell_box(String::new(), String::new(), String::new()),
             );
             let button = match answer {
                 crate::ui::skirmish_shell::ChooseMapPromptButton::Ok => layout.button(0),

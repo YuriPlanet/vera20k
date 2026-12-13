@@ -31,9 +31,9 @@ fn a_sale_hides_slot_anims_in_its_build_down_and_drops_the_zshape_move() {
     let object = rules.object("GAWEAP").unwrap();
     let art = rules.art().resolve_metadata_entry("GAWEAP", &object.image);
     let sample = |sim: &Simulation| {
-        sim.entities().get(factory).map(|building| {
+        sim.entities().get_with_hot(factory).map(|(building, hot)| {
             (
-                building.building_down(),
+                building.building_down(hot.mission()),
                 building.in_construction_bstate(),
                 slot_anims_hidden_by_sale(&ObjectRecord::of_test_sim(sim, rules, factory)),
                 building_zshape_point_move(
@@ -171,16 +171,16 @@ fn retail_gate_make_body_uses_native_gate_and_selling_reflections() {
         .simulation
         .advance_tick(&[order], Some(&rules), None, None, 67);
     for _ in 0..8 {
-        let entity = runtime.simulation.entities().get(gate).unwrap();
-        if entity.building_down() && entity.in_construction_bstate() {
+        let (entity, hot) = runtime.simulation.entities().get_with_hot(gate).unwrap();
+        if entity.building_down(hot.mission()) && entity.in_construction_bstate() {
             break;
         }
         runtime
             .simulation
             .advance_tick(&[], Some(&rules), None, None, 67);
     }
-    let entity = runtime.simulation.entities().get(gate).unwrap();
-    assert!(entity.building_down() && entity.in_construction_bstate());
+    let (entity, hot) = runtime.simulation.entities().get_with_hot(gate).unwrap();
+    assert!(entity.building_down(hot.mission()) && entity.in_construction_bstate());
     let sale_stage = runtime
         .simulation
         .entities()
@@ -265,10 +265,10 @@ fn an_ares_trench_sale_holds_its_buildup_at_frame_zero() {
         .advance_tick(&[order], Some(&rules), None, None, 67);
     let mut frames = Vec::new();
     for _ in 0..60 {
-        let Some(entity) = runtime.simulation.entities().get(trench) else {
+        let Some((entity, hot)) = runtime.simulation.entities().get_with_hot(trench) else {
             break;
         };
-        if entity.building_down() && entity.in_construction_bstate() {
+        if entity.building_down(hot.mission()) && entity.in_construction_bstate() {
             let frame = gate_piece(&runtime, &atlas, trench, &colors, BuildupOrSpecial).0;
             if frames.last() != Some(&frame) {
                 frames.push(frame);

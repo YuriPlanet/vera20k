@@ -243,9 +243,10 @@ fn the_deploy_key_skips_an_object_neither_controllable_nor_active() {
         ),
         [Command::DeployMcv { entity_id: heli }]
     );
-    sim.entity_mut_for_test(heli)
+    sim.entities_mut_for_test()
+        .status_mut_for_test(heli)
         .unwrap()
-        .deactivated
+        .deactivated_mut_for_test()
         .set_for_test(true);
     assert!(
         deploy_key_commands(&sim, Some(&rules), &[heli], sim.session().current_house()).is_empty()

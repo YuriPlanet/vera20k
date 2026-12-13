@@ -1526,8 +1526,8 @@ impl Simulation {
             Command::Scatter { entity_id } => self
                 .substrate
                 .entities
-                .get(entity_id)
-                .map(|entity| (entity_id, entity.on_bridge())),
+                .status(entity_id)
+                .map(|status| (entity_id, status.on_bridge())),
             _ => None,
         };
         // PLACE resolves the completed Factory head before dispatch and may
@@ -1554,7 +1554,7 @@ impl Simulation {
         let placed_building_owner = placed_building_owner.filter(|_| applied);
         let synchronous_deploy = applied
             && matches!(cmd.payload, Command::DeployMcv { entity_id }
-            if self.substrate.entities.get(entity_id).is_none_or(|e| e.death.is_dying()));
+            if self.substrate.entities.status(entity_id).is_none_or(|status| status.is_dying()));
         let spawned_entity = synchronous_deploy
             || placed_building_owner.is_some()
             || applied && matches!(cmd.payload, Command::PlaceProducedMobile { .. })
@@ -1573,8 +1573,8 @@ impl Simulation {
             || scatter_bridge_before.is_some_and(|(id, before)| {
                 self.substrate
                     .entities
-                    .get(id)
-                    .is_some_and(|entity| entity.on_bridge() != before)
+                    .status(id)
+                    .is_some_and(|status| status.on_bridge() != before)
             });
         self.raise_module_command_outcome(rules, frame_effects, cmd, outcome);
         (applied, spawned_entity)
@@ -1952,7 +1952,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                 else {
                     continue;
                 };
-                let Some(entity) = entities.get(entity_id) else {
+                let Some((entity, status)) = entities.get_with_status(entity_id) else {
                     continue;
                 };
                 // The receiver refuses an attached slave in every game mode.
@@ -1996,8 +1996,11 @@ pub(super) fn adjust_staged_megamission_destinations(
                 {
                     continue;
                 }
-                let location =
-                    crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
+                let location = crate::sim::movement::ground_pose::object_location(
+                    entity,
+                    status.on_bridge(),
+                    Some(terrain),
+                );
                 //64D27A reads the probe ray's origin through vt+0x4C. An
                 // error names a state native has no outcome for (a Tube
                 // member is filtered above, a Foot always has a

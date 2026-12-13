@@ -1516,6 +1516,27 @@ fn simulation_config_hash_covers_per_aircraft_is_a_loaner() {
 }
 
 #[test]
+fn simulation_config_hash_covers_per_building_considered_vehicle() {
+    let building = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=BUILD\n[BUILD]\nStrength=100\n{key}"
+        )))
+        .unwrap()
+    };
+    let absent = building("");
+    assert_ne!(
+        absent.simulation_config_hash(),
+        building("ConsideredVehicle=yes\n").simulation_config_hash(),
+        "an authored ConsideredVehicle changes the Phobos digest"
+    );
+    assert_ne!(
+        building("ConsideredVehicle=yes\n").simulation_config_hash(),
+        building("ConsideredVehicle=no\n").simulation_config_hash(),
+        "the two authored ConsideredVehicle values are distinct"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
     let make = || {
         RuleSet::from_ini(&IniFile::from_str(

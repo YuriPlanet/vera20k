@@ -81,7 +81,7 @@ fn retail_parachute_canopy_uses_each_attached_house_remap_in_gpu_pixels() {
     let mut body_ids = Vec::with_capacity(2);
     for (owner, (rx, ry)) in owner_ids.iter().copied().zip(positions) {
         let id = sim.substrate_mut_for_test().allocate_stable_id();
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             rx,
             ry,
@@ -95,8 +95,10 @@ fn retail_parachute_canopy_uses_each_attached_house_remap_in_gpu_pixels() {
             5,
             false,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        sim.entities_mut_for_test().insert(entity);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
         assert!(begin_parachute_descent(
             sim.entities_mut_for_test(),
             id,

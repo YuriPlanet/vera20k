@@ -90,9 +90,7 @@ pub(super) fn emp(sim: &Simulation, id: u64) -> i32 {
 }
 
 pub(super) fn offline(sim: &Simulation, id: u64) -> bool {
-    sim.entities()
-        .get(id)
-        .is_some_and(|entity| entity.deactivated.is_offline())
+    sim.entities().is_offline(id)
 }
 
 /// Steps until `until` holds, at most `frames` frames; whether it held.
@@ -132,11 +130,8 @@ pub(super) fn fire(
 }
 
 pub(super) fn missions(sim: &Simulation, id: u64) -> (Option<MissionType>, Option<MissionType>) {
-    let entity = sim.entities().get(id).unwrap();
-    (
-        entity.mission.current().known(),
-        entity.mission.queued().known(),
-    )
+    let mission = sim.entities().mission(id).unwrap();
+    (mission.current().known(), mission.queued().known())
 }
 
 /// DisableEMPEffect100627F0's Unit Harvester/ResourceGatherer branch: a

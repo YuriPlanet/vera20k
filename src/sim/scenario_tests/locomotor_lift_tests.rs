@@ -72,6 +72,7 @@ fn climb(sim: &mut Simulation, rules: &RuleSet, grid: &PathGrid, tank: u64) {
         run_until(sim, rules, grid, 200, |sim| {
             crate::sim::movement::air_movement::current_fly_height(
                 entity(sim, tank),
+                sim.test_parts().substrate.entities.on_bridge(tank),
                 sim.test_parts().map.resolved_terrain.as_ref(),
             ) > 200
         }),
@@ -95,7 +96,7 @@ fn move_away(sim: &mut Simulation, magnetron: u64) {
 
 /// Lethal damage through the production receiver, as a weapon deals it.
 fn kill(sim: &mut Simulation, rules: &RuleSet, victim: u64, attacker: u64) {
-    let health = entity(sim, victim).health.current();
+    let health = sim.entities().health(victim).unwrap().current();
     let warhead = sim.test_parts_mut().interner.intern(&rules.bridge_warheads.crush_name);
     sim.commit_noncombat_aoe_receivers(
         rules,
@@ -124,7 +125,7 @@ fn lift(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64) {
     let (mut sim, grid) = arena(rules);
     let magnetron = spawn(&mut sim, rules, "TELE", "Americans", 10, 16);
     let tank = spawn(&mut sim, rules, "MTNK", "Russians", 16, 16);
-    let health = entity(&sim, tank).health.current();
+    let health = sim.entities().health(tank).unwrap().current();
     order(
         &mut sim,
         "Americans",
@@ -142,7 +143,7 @@ fn lift(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64) {
     let held = entity(&sim, tank);
     assert_eq!(held.lift.source(), Some(magnetron));
     assert_eq!(entity(&sim, magnetron).lift.target(), Some(tank));
-    assert_eq!(held.health.current(), health, "the beam deals no damage");
+    assert_eq!(sim.entities().health(tank).unwrap().current(), health, "the beam deals no damage");
     let locomotor = held.locomotor.as_ref().unwrap();
     assert_eq!(locomotor.active_kind(), LocomotorKind::Jumpjet);
     assert!(locomotor.piggyback().is_some(), "the Drive is suspended");
@@ -182,6 +183,7 @@ fn pull_sensor_ship_across_cell(
             && at != origin
             && crate::sim::movement::air_movement::is_high_flying(
                 held,
+                sim.test_parts().substrate.entities.status(ship).unwrap_or_default(),
                 sim.test_parts().map.resolved_terrain.as_ref(),
                 Some((&runtime.resources.rules, &sim.test_parts().interner)),
             )
@@ -330,7 +332,7 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
     );
     let sim = &runtime.simulation;
     let freed = entity(sim, ship);
-    assert!(freed.lifecycle.object_alive());
+    assert!(sim.test_parts().substrate.entities.is_object_alive(ship));
     assert_eq!(freed.owner(), player);
     assert_eq!((freed.position.rx(), freed.position.ry()), at);
     assert_eq!(
@@ -467,7 +469,7 @@ fn retail_magnetron_pulls_a_tank_beside_itself_and_lets_go() {
         return;
     };
     let (mut sim, grid, magnetron, tank) = lift(&rules);
-    let health = entity(&sim, tank).health.current();
+    let health = sim.entities().health(tank).unwrap().current();
     let americans = sim.test_parts().interner.get("Americans").unwrap();
 
     assert!(
@@ -487,7 +489,7 @@ fn retail_magnetron_pulls_a_tank_beside_itself_and_lets_go() {
     let holder = entity(&sim, magnetron);
     assert_eq!(holder.lift.target(), None);
     assert!(
-        holder.attack_target.target().is_none(),
+        sim.entities().attack_target_of(magnetron).is_none(),
         "the release clears its target"
     );
     let offset = (
@@ -506,7 +508,7 @@ fn retail_magnetron_pulls_a_tank_beside_itself_and_lets_go() {
         }),
         "the tank lands and its lift ends"
     );
-    assert_eq!(entity(&sim, tank).health.current(), health);
+    assert_eq!(sim.entities().health(tank).unwrap().current(), health);
 }
 
 /// Choose a real admitted map cell in the requested distance band. Placement
@@ -558,7 +560,7 @@ fn retail_tank_let_go_over_a_unit_crashes_onto_it() {
     };
     let (mut sim, grid, magnetron, tank) = lift(&rules);
     let below = spawn(&mut sim, &rules, "AMCV", "Americans", 13, 16);
-    let below_health = entity(&sim, below).health.current();
+    let below_health = sim.entities().health(below).unwrap().current();
     let americans = sim.test_parts().interner.get("Americans").unwrap();
     let kills = sim.test_parts().houses[&americans].stats().units_killed();
 
@@ -571,7 +573,7 @@ fn retail_tank_let_go_over_a_unit_crashes_onto_it() {
     );
     assert!(rules.combat_damage.current_strength_damage);
     assert_eq!(rules.combat_damage.falling_damage_multiplier, 1.0);
-    let falling_damage = entity(&sim, tank).health.current();
+    let falling_damage = sim.entities().health(tank).unwrap().current();
     let death_weapon = rules
         .weapon(rules.combat_damage.death_weapon.as_deref().unwrap())
         .unwrap();
@@ -600,7 +602,7 @@ fn retail_tank_let_go_over_a_unit_crashes_onto_it() {
     }
     let impact_lights = impact_lights.expect("the tank crashes onto the Unit");
     assert!(
-        entity(&sim, below).health.current() < below_health,
+        sim.entities().health(below).unwrap().current() < below_health,
         "the fall hurts the Unit below"
     );
     assert_eq!(
@@ -771,11 +773,11 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
     };
     for death in [false, true] {
         let (mut sim, grid, magnetron, tank) = lift(&rules);
-        let health = entity(&sim, tank).health.current();
+        let health = sim.entities().health(tank).unwrap().current();
         climb(&mut sim, &rules, &grid, tank);
         if death {
             kill(&mut sim, &rules, magnetron, tank);
-            assert!(!entity(&sim, magnetron).lifecycle.object_alive());
+            assert!(!sim.test_parts().substrate.entities.is_object_alive(magnetron));
         } else {
             move_away(&mut sim, magnetron);
             assert!(
@@ -804,7 +806,7 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
             "the tank lands and its lift ends (death {death})"
         );
         let landed = entity(&sim, tank);
-        assert_eq!(landed.health.current(), health, "death {death}");
+        assert_eq!(sim.entities().health(tank).unwrap().current(), health, "death {death}");
         assert!(!landed.crash.is_crashing() && !landed.seldom.drop_credit_for_test().being_manipulated());
         assert!(!landed.lift.may_end());
         assert_eq!(landed.seldom.drop_credit_for_test().manipulated_by(), None);
@@ -845,7 +847,7 @@ fn retail_tank_killed_in_the_air_is_uninit_at_once() {
         }
         kill(&mut sim, &rules, tank, magnetron);
         assert!(
-            !entity(&sim, tank).lifecycle.object_alive(),
+            !sim.test_parts().substrate.entities.is_object_alive(tank),
             "dropped {dropped}"
         );
         assert_eq!(
@@ -943,7 +945,7 @@ fn retail_locomotor_arm_admission() {
         );
         if lifted {
             assert_eq!(
-                entity(&sim, tank).mission.queued(),
+                sim.entities().mission(tank).unwrap().queued(),
                 MissionId::from_known(MissionType::Hunt)
             );
         }

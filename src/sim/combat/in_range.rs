@@ -214,11 +214,12 @@ impl RangeMemo {
     pub(crate) fn attacker_flies(
         &mut self,
         attacker: &GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         cells: Option<&NativeCellQuery<'_>>,
         rules_context: (&RuleSet, &StringInterner),
         high: bool,
     ) -> bool {
-        self.flies(Party::Attacker, attacker, cells, rules_context, high)
+        self.flies(Party::Attacker, attacker, status, cells, rules_context, high)
             .0
     }
 
@@ -227,11 +228,12 @@ impl RangeMemo {
     pub(crate) fn target_flies(
         &mut self,
         target: &GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         cells: Option<&NativeCellQuery<'_>>,
         rules_context: (&RuleSet, &StringInterner),
         high: bool,
     ) -> bool {
-        self.flies(Party::Target, target, cells, rules_context, high)
+        self.flies(Party::Target, target, status, cells, rules_context, high)
             .0
     }
 
@@ -254,6 +256,7 @@ impl RangeMemo {
         &mut self,
         party: Party,
         entity: &GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         cells: Option<&NativeCellQuery<'_>>,
         (rules, interner): (&RuleSet, &StringInterner),
         high: bool,
@@ -263,13 +266,14 @@ impl RangeMemo {
             Party::Target => &mut self.target_height,
         };
         let mut quiet = true;
-        let answer = flight_predicate_with(entity, Some((rules, interner)), high, || {
+        let on_bridge = status.on_bridge();
+        let answer = flight_predicate_with(entity, status, Some((rules, interner)), high, || {
             let height = match *slot {
                 Some(Some(height)) => height,
-                Some(None) => queried_flight_height(entity, cells),
+                Some(None) => queried_flight_height(entity, on_bridge, cells),
                 None => {
-                    let height = queried_flight_height(entity, cells);
-                    let kept = Self::keeps(|| flight_height_is_quiet(entity, cells));
+                    let height = queried_flight_height(entity, on_bridge, cells);
+                    let kept = Self::keeps(|| flight_height_is_quiet(entity, on_bridge, cells));
                     *slot = Some(kept.then_some(height));
                     height
                 }
@@ -284,6 +288,7 @@ impl RangeMemo {
     fn elevation(
         &mut self,
         attacker: &GameEntity,
+        attacker_status: crate::sim::entity_store::HotStatus,
         target: RangeTarget<'_>,
         rules: &RuleSet,
         interner: &StringInterner,
@@ -292,7 +297,8 @@ impl RangeMemo {
         if let Some(drop) = self.elevation {
             return drop;
         }
-        let (drop, quiet) = elevation_drop(attacker, target, rules, interner, cells, self);
+        let (drop, quiet) =
+            elevation_drop(attacker, attacker_status, target, rules, interner, cells, self);
         if Self::keeps(|| quiet) {
             self.elevation = Some(drop);
         }
@@ -323,6 +329,7 @@ impl RangeMemo {
 /// that a read called quiet stamps nothing.
 pub(crate) fn flight_height_is_quiet(
     entity: &GameEntity,
+    on_bridge: bool,
     cells: Option<&NativeCellQuery<'_>>,
 ) -> bool {
     let Some(cells) = cells else {
@@ -336,7 +343,7 @@ pub(crate) fn flight_height_is_quiet(
         debug_assert!(
             !cells
                 .dummy()
-                .detached_stamps(|| queried_flight_height(entity, Some(cells)))
+                .detached_stamps(|| queried_flight_height(entity, on_bridge, Some(cells)))
                 .1,
             "a flight height called quiet stamped the Dummy"
         );
@@ -490,6 +497,7 @@ enum ElevationArm {
 /// rows), through `TechnoClass::InRange`.
 fn elevation_drop(
     attacker: &GameEntity,
+    attacker_status: crate::sim::entity_store::HotStatus,
     target: RangeTarget<'_>,
     rules: &RuleSet,
     interner: &StringInterner,
@@ -497,14 +505,15 @@ fn elevation_drop(
     memo: &mut RangeMemo,
 ) -> (Option<(i32, i32)>, bool) {
     let context = (rules, interner);
-    let (low, mut quiet) = memo.flies(Party::Attacker, attacker, Some(cells), context, false);
+    let (low, mut quiet) =
+        memo.flies(Party::Attacker, attacker, attacker_status, Some(cells), context, false);
     if !low {
         return (None, quiet);
     }
     let target_xy = match target {
-        RangeTarget::Techno(target) => {
+        RangeTarget::Techno(target, target_status) => {
             let (low, target_quiet) =
-                memo.flies(Party::Target, target, Some(cells), context, false);
+                memo.flies(Party::Target, target, target_status, Some(cells), context, false);
             quiet &= target_quiet;
             if !low {
                 return (None, quiet);
@@ -686,6 +695,7 @@ pub(crate) fn compute_in_range_kept(
 ) -> bool {
     compute_range_target(
         attacker,
+        entities.status(attacker.stable_id()).unwrap_or_default(),
         src,
         RangeTarget::from_target(target, entities, terrain_objects, cells.terrain()),
         weapon,
@@ -703,7 +713,7 @@ pub(crate) fn compute_in_range_kept(
 /// holding a Techno (EvaluateCandidate6F8178) retain that same receiver.
 #[derive(Clone, Copy)]
 pub(crate) enum RangeTarget<'a> {
-    Techno(&'a GameEntity),
+    Techno(&'a GameEntity, crate::sim::entity_store::HotStatus),
     Terrain(&'a TerrainObjectState),
     Cell(NativeCellIdentity),
     // InRange6F724E's -512 sentinel precedes even a missing target read.
@@ -719,8 +729,8 @@ impl<'a> RangeTarget<'a> {
     ) -> Self {
         match *target {
             TargetKind::Entity(id) => entities
-                .get(id)
-                .map(Self::Techno)
+                .get_with_status(id)
+                .map(|(entity, status)| Self::Techno(entity, status))
                 .or_else(|| terrain_objects.objects().get(&id).map(Self::Terrain))
                 .unwrap_or(Self::Missing),
             TargetKind::Cell(..) => target
@@ -747,9 +757,13 @@ pub(crate) fn cell_target_in_range(
 ) -> Option<bool> {
     let cells = NativeCellQuery::canonical(terrain);
     let target = RangeTarget::Cell(target);
+    let attacker_status = entities
+        .and_then(|store| store.status(attacker.stable_id()))
+        .unwrap_or_default();
     let mut memo = RangeMemo::default();
     let source = fire_source_for_target(
         attacker,
+        attacker_status,
         target,
         weapon,
         &cells,
@@ -757,12 +771,23 @@ pub(crate) fn cell_target_in_range(
         &mut memo,
     )?;
     Some(compute_range_target(
-        attacker, source, target, weapon, rules, interner, &cells, los, entities, &mut memo,
+        attacker,
+        attacker_status,
+        source,
+        target,
+        weapon,
+        rules,
+        interner,
+        &cells,
+        los,
+        entities,
+        &mut memo,
     ))
 }
 
 pub(crate) fn compute_range_target(
     attacker: &GameEntity,
+    attacker_status: crate::sim::entity_store::HotStatus,
     src: (i64, i64, i64),
     target: RangeTarget<'_>,
     weapon: &WeaponType,
@@ -784,8 +809,8 @@ pub(crate) fn compute_range_target(
     }
 
     let target_flies_high = match target {
-        RangeTarget::Techno(target) => {
-            memo.target_flies(target, Some(cells), (rules, interner), true)
+        RangeTarget::Techno(target, target_status) => {
+            memo.target_flies(target, target_status, Some(cells), (rules, interner), true)
         }
         RangeTarget::Terrain(target) => target.is_high_flying_in_query(Some(cells)),
         RangeTarget::Cell(_) | RangeTarget::Missing => false,
@@ -812,7 +837,7 @@ pub(crate) fn compute_range_target(
     // arms, before the target's coordinates, so its cell lookups come first.
     // Only the direct arm adds it, so it finishes it there.
     let direct_drop = if subject_to_elevation {
-        memo.elevation(attacker, target, rules, interner, cells)
+        memo.elevation(attacker, attacker_status, target, rules, interner, cells)
     } else {
         None
     };
@@ -836,7 +861,7 @@ pub(crate) fn compute_range_target(
     if let Some(projectile) = projectile.filter(|p| p.arcing) {
         // `0x006F746B`: the arcing bonus reads the drop again.
         let drop = if subject_to_elevation {
-            memo.elevation(attacker, target, rules, interner, cells)
+            memo.elevation(attacker, attacker_status, target, rules, interner, cells)
         } else {
             None
         };
@@ -884,7 +909,7 @@ pub(crate) fn compute_range_target(
 
     let mut max_range_lep =
         initial_range_lep + elevation_arm_leptons(direct_drop, ElevationArm::Direct);
-    if let RangeTarget::Techno(entity) = target {
+    if let RangeTarget::Techno(entity, _) = target {
         max_range_lep += foundation_reach_leptons(entity, rules, interner);
     }
     if !direct_reaches(
@@ -939,7 +964,7 @@ fn line_of_fire_clear(
             firing_house: Some(attacker.owner()),
             source_object: Some(attacker.stable_id()),
             target_object: match target {
-                RangeTarget::Techno(target) => Some(target.stable_id()),
+                RangeTarget::Techno(target, _) => Some(target.stable_id()),
                 _ => None,
             },
         },
@@ -985,15 +1010,25 @@ fn range_target_coords_3d(
         return coords;
     }
     let (coords, quiet) = match target {
-        RangeTarget::Techno(target) => {
+        RangeTarget::Techno(target, target_status) => {
             let (rx, ry, sub_x, sub_y) = super::target_coords(target);
             let tx = i64::from(rx) * 256 + sub_x.to_num::<i64>();
             let ty = i64::from(ry) * 256 + sub_y.to_num::<i64>();
             // Virtual+48 precedes +50. The predicate reads physical XY;
             // Map queries use GetCoords (including a foundation centre).
-            let own_z = i64::from(object_world_z_leptons(target, Some(cells.terrain())));
-            let (low, quiet) =
-                memo.flies(Party::Target, target, Some(cells), (rules, interner), false);
+            let own_z = i64::from(object_world_z_leptons(
+                target,
+                target_status.on_bridge(),
+                Some(cells.terrain()),
+            ));
+            let (low, quiet) = memo.flies(
+                Party::Target,
+                target,
+                target_status,
+                Some(cells),
+                (rules, interner),
+                false,
+            );
             if low {
                 let (tz, ground_quiet) = ground_target_z(tx as i32, ty as i32, cells);
                 (tz.map(|tz| (tx, ty, tz)), quiet && ground_quiet)
@@ -1107,8 +1142,9 @@ fn native_source_under_bridge(
 /// the snap belongs to `InRange` 0x006F7332, not to this read.
 fn target_own_z_leptons(target: RangeTarget<'_>, cells: &NativeCellQuery<'_>) -> Option<i64> {
     match target {
-        RangeTarget::Techno(target) => Some(i64::from(object_world_z_leptons(
+        RangeTarget::Techno(target, target_status) => Some(i64::from(object_world_z_leptons(
             target,
+            target_status.on_bridge(),
             Some(cells.terrain()),
         ))),
         RangeTarget::Terrain(target) => Some(i64::from(target.world_coord().z)),
@@ -1176,6 +1212,7 @@ pub(crate) fn fire_source_coords_in_query(
 ) -> Option<(i64, i64, i64)> {
     fire_source_for_target(
         attacker,
+        entities.status(attacker.stable_id()).unwrap_or_default(),
         RangeTarget::from_target(target, entities, terrain_objects, cells.terrain()),
         weapon,
         cells,
@@ -1188,6 +1225,7 @@ pub(crate) fn fire_source_coords_in_query(
 /// flight height through `memo`.
 pub(crate) fn fire_source_for_target(
     attacker: &GameEntity,
+    attacker_status: crate::sim::entity_store::HotStatus,
     target: RangeTarget<'_>,
     weapon: &WeaponType,
     cells: &NativeCellQuery<'_>,
@@ -1195,9 +1233,10 @@ pub(crate) fn fire_source_for_target(
     memo: &mut RangeMemo,
 ) -> Option<(i64, i64, i64)> {
     let terrain = cells.terrain();
+    let attacker_on_bridge = attacker_status.on_bridge();
     // `this->GetCoords()` at `0x006F77D3`, for every target class: a
     // building's foundation centre, any other object's Location.
-    let origin = object_get_coords(attacker, Some(terrain));
+    let origin = object_get_coords(attacker, attacker_on_bridge, Some(terrain));
     let mut x = i64::from(origin.x);
     let mut y = i64::from(origin.y);
     let mut z = i64::from(origin.z);
@@ -1210,7 +1249,7 @@ pub(crate) fn fire_source_for_target(
         let (cell_x, cell_y, cell_z) = native_cell_own_coords(cell, cells)?;
         x = cell_x;
         y = cell_y;
-        z = if attacker.on_bridge() {
+        z = if attacker_on_bridge {
             i64::from(crate::sim::movement::ground_pose::deck_surface_z(
                 cells,
                 cell,
@@ -1221,7 +1260,7 @@ pub(crate) fn fire_source_for_target(
         };
     }
 
-    if memo.attacker_flies(attacker, Some(cells), rules_context, true) {
+    if memo.attacker_flies(attacker, attacker_status, Some(cells), rules_context, true) {
         z = target_own_z_leptons(target, cells)?;
     }
 
@@ -1233,8 +1272,12 @@ pub(crate) fn fire_source_for_target(
 /// VERA's `on_bridge`) in or beside a bridge cell
 /// ([`crate::map::bridge_facts::near_bridge`], shared with the render depth
 /// fudge). A missing cell (off the map) answers nothing.
-pub(crate) fn is_on_bridge_for_firing(entity: &GameEntity, terrain: &ResolvedTerrainGrid) -> bool {
-    if entity.on_bridge() {
+pub(crate) fn is_on_bridge_for_firing(
+    entity: &GameEntity,
+    on_bridge: bool,
+    terrain: &ResolvedTerrainGrid,
+) -> bool {
+    if on_bridge {
         return false;
     }
     let (rx, ry) = (entity.position.rx(), entity.position.ry());
@@ -1312,11 +1355,13 @@ pub(crate) fn assign_target_fire_teardown(
     rules: &RuleSet,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) {
-    let Some(target) = entities
-        .get(id)
-        .filter(|entity| entity.seldom.fire_particle_system.system().is_some())
-        .and_then(|entity| entity.attack_target.target())
-    else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
+        return;
+    };
+    if entity.seldom.fire_particle_system.system().is_none() {
+        return;
+    }
+    let Some(target) = entities.attack_target_at(slot).target() else {
         return;
     };
     if !techno_can_fire_at_target(
@@ -1393,7 +1438,7 @@ pub(crate) fn in_range_with_weapon(
     weapon: &WeaponType,
     rules: &RuleSet,
 ) -> bool {
-    let Some(attacker) = entities.get(attacker_id) else {
+    let Some((attacker, status)) = entities.get_with_status(attacker_id) else {
         return false;
     };
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -1401,6 +1446,7 @@ pub(crate) fn in_range_with_weapon(
     let mut memo = RangeMemo::default();
     let Some(source) = fire_source_for_target(
         attacker,
+        status,
         target,
         weapon,
         &cells,
@@ -1411,6 +1457,7 @@ pub(crate) fn in_range_with_weapon(
     };
     compute_range_target(
         attacker,
+        status,
         source,
         target,
         weapon,
@@ -1442,9 +1489,10 @@ pub fn can_fire_at_target_in_query(
     los: &line_of_fire::LineOfFireInputs<'_>,
     selection_target: Option<&TargetKind>,
 ) -> bool {
-    let Some(attacker) = entities.get(attacker_id) else {
+    let Some((attacker_slot, attacker)) = entities.get_in_hot_slot(attacker_id) else {
         return false;
     };
+    let attacker_status = entities.status_at(attacker_slot);
     let Some(attacker_obj) = interner.object_type(attacker.type_ref(), rules) else {
         return false;
     };
@@ -1452,7 +1500,7 @@ pub fn can_fire_at_target_in_query(
         rules,
         attacker,
         attacker_obj,
-        &combat_weapon::attacker_facts(attacker, attacker_obj),
+        &combat_weapon::attacker_facts(attacker, entities.mission_at(attacker_slot), attacker_obj),
         selection_target,
         entities,
         terrain_objects,
@@ -1481,6 +1529,7 @@ pub fn can_fire_at_target_in_query(
     let mut memo = RangeMemo::default();
     let Some(source) = fire_source_for_target(
         attacker,
+        attacker_status,
         target,
         weapon,
         cells,
@@ -1491,6 +1540,7 @@ pub fn can_fire_at_target_in_query(
     };
     compute_range_target(
         attacker,
+        attacker_status,
         source,
         target,
         weapon,
@@ -1540,11 +1590,19 @@ pub fn mapless_in_range(
         return true;
     }
     let (techno, point) = match target {
-        MaplessTarget::Techno(entity) => (Some(entity), object_get_coords(entity, None)),
+        MaplessTarget::Techno(entity) => {
+            let status = entities
+                .and_then(|store| store.status(entity.stable_id()))
+                .unwrap_or_default();
+            (
+                Some((entity, status)),
+                object_get_coords(entity, status.on_bridge(), None),
+            )
+        }
         MaplessTarget::Point(point) => (None, point),
     };
-    let flies_high =
-        techno.is_some_and(|entity| is_high_flying(entity, None, Some((rules, interner))));
+    let flies_high = techno
+        .is_some_and(|(entity, status)| is_high_flying(entity, status, None, Some((rules, interner))));
     let range = reach_leptons(
         attacker,
         flies_high,
@@ -1553,7 +1611,8 @@ pub fn mapless_in_range(
         interner,
         entities,
     );
-    let source = object_get_coords(attacker, None);
+    let attacker_on_bridge = entities.is_some_and(|store| store.on_bridge(attacker.stable_id()));
+    let source = object_get_coords(attacker, attacker_on_bridge, None);
     let src = (
         i64::from(source.x),
         i64::from(source.y),
@@ -1567,7 +1626,7 @@ pub fn mapless_in_range(
     if let Some(projectile) = projectile.filter(|p| p.arcing) {
         return arcing_reaches(src, target, range, projectile, rules);
     }
-    let foundation = techno.map_or(0, |entity| {
+    let foundation = techno.map_or(0, |(entity, _)| {
         foundation_reach_leptons(entity, rules, interner)
     });
     direct_reaches(
@@ -1594,11 +1653,18 @@ mod tests {
     use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
     use crate::util::lepton::{HIGH_FLIGHT_THRESHOLD_LEPTONS, LEPTONS_PER_LEVEL};
 
+    fn marked_status() -> crate::sim::entity_store::HotStatus {
+        let mut status = crate::sim::entity_store::HotStatus::default();
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
+        status
+    }
+
     fn ground_entity_at_level(level: u8) -> GameEntity {
         let mut e = GameEntity::test_default(1, "MTNK", "Test", 10, 10);
         e.position.set_z_for_test(level);
         e.set_category_for_test(EntityCategory::Unit);
-        e.lifecycle.set_cell_marked_for_test(true);
         e
     }
 
@@ -1606,7 +1672,6 @@ mod tests {
     fn aircraft_at_altitude(altitude_lep: i64) -> GameEntity {
         let mut e = GameEntity::test_default(2, "ORCA", "Test", 10, 10);
         e.set_category_for_test(EntityCategory::Aircraft);
-        e.lifecycle.set_cell_marked_for_test(true);
         e.position
             .set_exact_z_leptons_for_test(Some(altitude_lep as i32));
         let mut loco = LocomotorState::for_test_kind(LocomotorKind::Fly);
@@ -1623,43 +1688,48 @@ mod tests {
         entity.position.set_ry_for_test(600);
         entity.position.set_z_for_test(9);
         entity.position.set_exact_z_leptons_for_test(Some(-137));
-        entity.set_on_bridge(true);
 
         let terrain = flat_terrain(1, 1);
         assert_eq!(
-            crate::sim::movement::ground_pose::object_world_z_leptons(&entity, Some(&terrain)),
+            crate::sim::movement::ground_pose::object_world_z_leptons(
+                &entity,
+                true,
+                Some(&terrain)
+            ),
             -137
         );
     }
 
     #[test]
     fn low_flight_includes_marked_ground_objects_below_the_native_threshold() {
+        let marked = marked_status();
         let ground = ground_entity_at_level(5);
-        assert!(is_low_flying(&ground, None, None));
+        assert!(is_low_flying(&ground, marked, None, None));
 
         let grounded_air = aircraft_at_altitude(0);
-        assert!(is_low_flying(&grounded_air, None, None));
+        assert!(is_low_flying(&grounded_air, marked, None, None));
 
         let low = aircraft_at_altitude(HIGH_FLIGHT_THRESHOLD_LEPTONS - 1);
-        assert!(is_low_flying(&low, None, None));
+        assert!(is_low_flying(&low, marked, None, None));
 
         let high = aircraft_at_altitude(1500);
-        assert!(!is_low_flying(&high, None, None));
+        assert!(!is_low_flying(&high, marked, None, None));
     }
 
     #[test]
     fn is_high_flying_inverse_threshold() {
+        let marked = marked_status();
         let just_below = aircraft_at_altitude(HIGH_FLIGHT_THRESHOLD_LEPTONS - 1);
-        assert!(!is_high_flying(&just_below, None, None));
+        assert!(!is_high_flying(&just_below, marked, None, None));
 
         let at_threshold = aircraft_at_altitude(HIGH_FLIGHT_THRESHOLD_LEPTONS);
-        assert!(is_high_flying(&at_threshold, None, None));
+        assert!(is_high_flying(&at_threshold, marked, None, None));
 
         let cruise = aircraft_at_altitude(1500);
-        assert!(is_high_flying(&cruise, None, None));
+        assert!(is_high_flying(&cruise, marked, None, None));
 
         let ground = ground_entity_at_level(5);
-        assert!(!is_high_flying(&ground, None, None));
+        assert!(!is_high_flying(&ground, marked, None, None));
     }
 
     // ─── Fixtures for compute_in_range tests ────────────────────────────
@@ -1828,12 +1898,17 @@ mod tests {
                 .position
                 .set_sub_y_for_test(SimFixed::from_num(y % 256));
             actor.position.set_exact_z_leptons_for_test(Some(z));
-            actor
-                .lifecycle
-                .set_cell_marked_for_test(input["marked"].as_bool().unwrap_or(false));
-            actor.set_on_bridge(input["on_bridge"].as_bool().unwrap_or(false));
+            let actor_marked = input["marked"].as_bool().unwrap_or(false);
+            let actor_on_bridge = input["on_bridge"].as_bool().unwrap_or(false);
+            let mut actor_store = Simulation::new();
+            actor_store.substrate.entities.insert(actor.clone());
+            if let Some(status) = actor_store.substrate.entities.status_mut_for_test(1) {
+                status.lifecycle_mut_for_test().set_cell_marked_for_test(actor_marked);
+                status.set_on_bridge_for_test(actor_on_bridge);
+            }
+            let actor_status = actor_store.substrate.entities.status(1).unwrap();
             if !row["source_geometry"].is_null() {
-                let geometry = object_get_coords(&actor, Some(&terrain));
+                let geometry = object_get_coords(&actor, actor_on_bridge, Some(&terrain));
                 assert_eq!(
                     serde_json::json!([geometry.x, geometry.y, geometry.z]),
                     row["source_geometry"],
@@ -1866,6 +1941,7 @@ mod tests {
                     };
                     let (drop, _) = elevation_drop(
                         &actor,
+                        actor_status,
                         target,
                         rules,
                         &interner,
@@ -1898,11 +1974,21 @@ mod tests {
                     .position
                     .set_sub_y_for_test(SimFixed::from_num(at(1) % 256));
                 target.position.set_exact_z_leptons_for_test(Some(at(2)));
-                target
-                    .lifecycle
-                    .set_cell_marked_for_test(object["marked"].as_bool().unwrap_or(true));
+                let target_marked = object["marked"].as_bool().unwrap_or(true);
                 let mut objects = Simulation::new();
+                objects.substrate.entities.insert(actor.clone());
+                if let Some(status) = objects.substrate.entities.status_mut_for_test(1) {
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_cell_marked_for_test(actor_marked);
+                    status.set_on_bridge_for_test(actor_on_bridge);
+                }
                 objects.substrate.entities.insert(target);
+                if let Some(status) = objects.substrate.entities.status_mut_for_test(2) {
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_cell_marked_for_test(target_marked);
+                }
                 let target = TargetKind::Entity(2);
                 let cells = NativeCellQuery::canonical(&terrain);
                 let source = fire_source_coords_in_query(
@@ -1959,6 +2045,7 @@ mod tests {
             let cells = NativeCellQuery::canonical(&terrain);
             let source = fire_source_for_target(
                 &actor,
+                actor_status,
                 range_target,
                 &weapon,
                 &cells,
@@ -1991,7 +2078,7 @@ mod tests {
                 &interner,
                 &terrain,
                 &LineOfFireInputs::terrain_only(),
-                None,
+                Some(&actor_store.substrate.entities),
             );
             assert_eq!(actual, row["result"].as_bool(), "row {index}: full range");
             let dummy = terrain.dummy_cell_requested_coord();
@@ -2017,7 +2104,7 @@ mod tests {
                     &actor,
                     &target,
                     &weapon,
-                    &entities.substrate.entities,
+                    &actor_store.substrate.entities,
                     &entities.terrain_objects,
                     &cells,
                     (rules, &interner),
@@ -2030,7 +2117,7 @@ mod tests {
                     &weapon,
                     rules,
                     &interner,
-                    &entities.substrate.entities,
+                    &actor_store.substrate.entities,
                     &entities.terrain_objects,
                     &cells,
                     &LineOfFireInputs::terrain_only(),
@@ -2184,34 +2271,48 @@ mod tests {
         let attacker = at(ground_attacker(6, 8, 4, "ATKR"), up);
         let target = at(ground_target(11, 8, 0, "TGT"), Some(0));
         let off_target = at(ground_target(40, 3, 0, "TGT"), Some(0));
-        let mut unmarked = off_target.clone();
-        unmarked.lifecycle.set_cell_marked_for_test(false);
+        let marked = marked_status();
+        let mut unmarked_status = marked;
+        unmarked_status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(false);
+        let unmarked = off_target.clone();
         // Each case, and the arms (`Arcing=`) on which it reads a value the
         // memo could keep through the Dummy.
-        let cases: [(&str, GameEntity, GameEntity, &[&str]); 6] = [
-            ("both on the map", attacker.clone(), target.clone(), &[]),
+        let cases: [(
+            &str,
+            GameEntity,
+            GameEntity,
+            crate::sim::entity_store::HotStatus,
+            &[&str],
+        ); 6] = [
+            ("both on the map", attacker.clone(), target.clone(), marked, &[]),
             (
                 "a high attacker off the map",
                 at(ground_attacker(20, 8, 4, "ATKR"), up),
                 target.clone(),
+                marked,
                 &["yes", "no"],
             ),
             (
                 "a low attacker off the map",
                 at(ground_attacker(20, 8, 4, "ATKR"), Some(0)),
                 target,
+                marked,
                 &["yes", "no"],
             ),
             (
                 "a target off the map",
                 attacker.clone(),
                 off_target,
+                marked,
                 &["yes", "no"],
             ),
             (
                 "a target off the map with no exact point",
                 attacker.clone(),
                 at(ground_target(40, 3, 0, "TGT"), None),
+                marked,
                 &["yes", "no"],
             ),
             // Only the arcing arm's ceiling reads its cell.
@@ -2219,6 +2320,7 @@ mod tests {
                 "an unmarked target off the map",
                 attacker,
                 unmarked,
+                unmarked_status,
                 &["yes"],
             ),
         ];
@@ -2245,7 +2347,7 @@ mod tests {
                 "",
             );
             let weapon = rules.weapon("GUN").expect("weapon");
-            for (name, attacker, target, dummy_arms) in &cases {
+            for (name, attacker, target, target_status, dummy_arms) in &cases {
                 // Each question's answer, its stamps in order and the Dummy
                 // after it, with one memo kept across the questions.
                 let ask_all = |keep: Option<bool>| {
@@ -2259,8 +2361,9 @@ mod tests {
                                 let (answer, stamps) = cells.dummy().trace_stamps(|| {
                                     compute_range_target(
                                         attacker,
+                                        marked,
                                         src,
-                                        RangeTarget::Techno(target),
+                                        RangeTarget::Techno(target, *target_status),
                                         weapon,
                                         &rules,
                                         &interner,
@@ -2318,7 +2421,6 @@ mod tests {
         let mut e = GameEntity::test_default(100, type_ref, "Attackers", rx, ry);
         e.position.set_z_for_test(level);
         e.set_category_for_test(EntityCategory::Unit);
-        e.lifecycle.set_cell_marked_for_test(true);
         e
     }
 
@@ -2326,7 +2428,6 @@ mod tests {
         let mut e = GameEntity::test_default(200, type_ref, "Defenders", rx, ry);
         e.position.set_z_for_test(level);
         e.set_category_for_test(EntityCategory::Unit);
-        e.lifecycle.set_cell_marked_for_test(true);
         e
     }
 
@@ -2386,10 +2487,25 @@ mod tests {
         let weapon = rules.weapon("GUN").expect("weapon");
         let attacker = ground_attacker(2, 2, 0, "ATKR");
         let mut world = Simulation::new();
+        world.substrate.entities.insert(attacker.clone());
+        world
+            .substrate
+            .entities
+            .status_mut_for_test(100)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         world
             .substrate
             .entities
             .insert(ground_target(6, 2, 0, "TGT"));
+        world
+            .substrate
+            .entities
+            .status_mut_for_test(200)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         world
             .substrate
             .entities

@@ -500,9 +500,8 @@ fn initialize_house_base_from_build_const(
         .iter()
         .rev()
         .find_map(|&id| {
-            let building = substrate.entities.get(id)?;
-            (!building.lifecycle.in_limbo() && building.seldom.type_facts.build_const_eligible())
-                .then_some(id)
+            let (building, status) = substrate.entities.get_with_status(id)?;
+            (!status.in_limbo() && building.seldom.type_facts.build_const_eligible()).then_some(id)
         });
     let Some(cell) = candidate.and_then(|id| raw_building_base_cell(&substrate.entities, id))
     else {
@@ -1025,10 +1024,11 @@ pub(crate) fn recalculate_house_base_geometry(
     let mut buildings = Vec::with_capacity(house.base_projection().buildings.len());
     if house.tracking().buildings() > 0 {
         for &id in house.base_projection().buildings() {
-            let Some(entity) = entities.get(id) else {
+            let Some((entity, core)) = entities.get_with_core(id) else {
                 continue;
             };
-            if entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+            let status = core.status();
+            if status.in_limbo() || !core.is_alive() {
                 continue;
             }
             let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -1036,7 +1036,11 @@ pub(crate) fn recalculate_house_base_geometry(
             };
             buildings.push(ProjectionBuilding {
                 cost: cost_of(interner, &*houses, owner, object, rules),
-                coord: crate::sim::movement::ground_pose::object_get_coords(entity, terrain),
+                coord: crate::sim::movement::ground_pose::object_get_coords(
+                    entity,
+                    status.on_bridge(),
+                    terrain,
+                ),
             });
         }
     }
@@ -1122,10 +1126,10 @@ pub(crate) fn determine_house_edge(
         let mut other = None;
         if house.tracking().buildings() != 0 {
             for &id in house.base_projection().buildings() {
-                let Some(entity) = entities.get(id) else {
+                let Some((entity, status)) = entities.get_with_status(id) else {
                     continue;
                 };
-                if entity.lifecycle.in_limbo() {
+                if status.in_limbo() {
                     continue;
                 }
                 if interner
@@ -1878,7 +1882,7 @@ mod tests {
         let id = 1;
         let rx = (current[0] / 256).max(0) as u16;
         let ry = (current[1] / 256).max(0) as u16;
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
+        let (mut actor, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             rx,
             ry,
@@ -1904,8 +1908,9 @@ mod tests {
         actor
             .position
             .set_exact_z_leptons_for_test(Some(current[2]));
-        actor.set_on_bridge(input["on_bridge"].as_bool().unwrap_or(false));
-        sim.substrate.entities.insert(actor);
+        hot.status_mut_for_test()
+            .set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
+        sim.substrate.entities.insert_pair((actor, hot));
         sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap());
         (sim, id, owner)
     }
@@ -2115,7 +2120,7 @@ mod tests {
                 }
                 let id = index as u64 + 1;
                 let type_ref = sim.interner.intern(&name);
-                let mut entity = GameEntity::new_at_frame_zero_for_test(
+                let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
                     id,
                     (xyz[0] / 256) as u16,
                     (xyz[1] / 256) as u16,
@@ -2129,7 +2134,6 @@ mod tests {
                     0,
                     false,
                 );
-                entity.lifecycle.set_in_limbo_for_test(limbo);
                 entity
                     .position
                     .set_sub_x_for_test(SimFixed::from_num(xyz[0] % 256));
@@ -2137,7 +2141,10 @@ mod tests {
                     .position
                     .set_sub_y_for_test(SimFixed::from_num(xyz[1] % 256));
                 entity.position.set_exact_z_leptons_for_test(Some(xyz[2]));
-                sim.substrate.entities.insert(entity);
+                hot.status_mut_for_test()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(limbo);
+                sim.substrate.entities.insert_pair((entity, hot));
                 ids.push(id);
             }
             let cell = (
@@ -2352,9 +2359,13 @@ mod tests {
                 &rules,
             )
             .unwrap();
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
             if index == 1 {
-                entity.lifecycle.set_object_alive_for_test(false);
+                sim.substrate
+                    .entities
+                    .status_mut_for_test(id)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(false);
             }
             let result = sim.try_reveal_entity_with_context(
                 id,

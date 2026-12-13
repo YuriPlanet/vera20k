@@ -115,10 +115,10 @@ pub(crate) fn finish_walk_navigation(
     id: u64,
     rules: &RuleSet,
 ) -> Result<(), String> {
-    let Some(actor) = substrate.entities.get(id) else {
+    let Some((actor, status)) = substrate.entities.get_with_status(id) else {
         return Ok(());
     };
-    if !actor.lifecycle.object_alive() || actor.lifecycle.in_limbo() || actor.is_falling_down() {
+    if !status.is_object_alive() || status.in_limbo() || actor.is_falling_down() {
         return Ok(());
     }
     let Some(loco) = actor.locomotor.as_ref().filter(|l| {
@@ -262,7 +262,7 @@ pub(crate) fn run_walk_boundary(
     );
     //75C12E: SetLocation (vt+0x1B4).
     ground_pose::foot_set_location(&mut substrate.entities, id, coord, rules, interner);
-    let Some(e) = substrate.entities.get_mut(id) else {
+    let Some((e, status)) = substrate.entities.get_mut_with_status(id) else {
         return;
     };
     let cell = (e.position.rx(), e.position.ry());
@@ -274,10 +274,14 @@ pub(crate) fn run_walk_boundary(
         resolved_terrain.as_ref(),
         old_cell,
         cell,
-        e.on_bridge.get(),
+        status.on_bridge(),
     );
-    super::movement_bridge::apply_bridge_layer_state(&mut e.locomotor, &mut e.on_bridge, update);
-    let on_bridge = e.on_bridge();
+    super::movement_bridge::apply_bridge_layer_state(
+        &mut e.locomotor,
+        status.on_bridge_mut(),
+        update,
+    );
+    let on_bridge = status.on_bridge();
     e.position.set_height(
         on_bridge,
         0,
@@ -367,7 +371,7 @@ impl Simulation {
             rules,
             &self.interner,
         );
-        let Some(e) = self.substrate.entities.get_mut(id) else {
+        let Some((e, status)) = self.substrate.entities.get_mut_with_status(id) else {
             return Ok(false);
         };
         e.navigation
@@ -375,7 +379,7 @@ impl Simulation {
             .rebase((e.position.rx() as i16, e.position.ry() as i16));
         //Infantry+1CC=5F5FA0; marked is already false, so the SetHeight0
         //receiver samples current ground+OnBridge without nested Mark calls.
-        let on_bridge = e.on_bridge();
+        let on_bridge = status.on_bridge();
         e.position.set_height(
             on_bridge,
             0,

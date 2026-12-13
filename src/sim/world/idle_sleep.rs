@@ -13,7 +13,7 @@
 //! - nothing has been handed it for writing since (`EntityStore` wakes it on
 //!   every mutable hand-out, settling the owed counters first);
 //! - nothing it reads outside itself has changed: the client's pending voice
-//!   set and its cell's hidden state (the Mark owners wake every object, and
+//!   set and its cell's hidden state (building changes wake affected actors, and
 //!   an infantryman never sleeps on a cell that could hide him, where the
 //!   Behind indicator reads how the screen shows him; a building stays
 //!   awake where its next visit may act on the indicator: constructing it
@@ -387,18 +387,18 @@ impl Simulation {
             self.substrate
                 .entities
                 .fit_to_sleep(id, frame.wrapping_sub(1));
-            let mut expected = self
+            let expected = self
                 .substrate
                 .entities
                 .get(id)
                 .expect("a sleeper is stored")
                 .clone();
-            let expected_hot = self
+            let mut expected_hot = self
                 .substrate
                 .entities
                 .hot_of(id)
                 .expect("a sleeper is stored");
-            expected.settle_sleep(1);
+            expected_hot.mission_mut().add_owed_ai_visits(1);
             return SleepVisit::Check(Box::new(self.sleep_check(
                 "idle sleep",
                 id,
@@ -466,9 +466,10 @@ pub(super) fn finish_sleep_check(
         .entities
         .get_in_hot_slot(id)
         .map(|(slot, entity)| {
-            let mut entity = entity.clone();
-            entity.settle_sleep(substrate.entities.owed_visits(id));
-            (entity, substrate.entities.hot_at(slot))
+            let mut hot = substrate.entities.hot_at(slot);
+            hot.mission_mut()
+                .add_owed_ai_visits(substrate.entities.owed_visits(id));
+            (entity.clone(), hot)
         });
     let name = substrate
         .entities
@@ -644,6 +645,7 @@ pub(super) fn power_note(power_states: &PowerStates, binary_frame: u32, owner: I
 /// visit (never gating a whole phase on a rules flag).
 pub(super) fn extension_ai_acts(
     entity: &GameEntity,
+    health: crate::sim::combat::Health,
     object: &ObjectType,
     rules: &RuleSet,
 ) -> bool {
@@ -692,7 +694,7 @@ pub(super) fn extension_ai_acts(
         || entity.veterancy.rank_cache() != entity.veterancy.level()
         || (entity.category().is_foot()
             && rules.ares_tiberium_globals().heal_enabled()
-            && entity.health.current() < object.strength
+            && health.current() < object.strength
             && Simulation::tiberium_heals(entity, object))
 }
 
@@ -750,17 +752,20 @@ fn building_sleep(
         return None;
     }
     // The state: nothing in progress.
+    let status = entities.status_at(slot);
     let airstrike_tint = entities.airstrike_tint_at(slot);
-    let health = entity.health.current();
-    let idle = entity.lifecycle.object_alive()
-        && !entity.lifecycle.in_limbo()
-        && !entity.death.is_dying()
+    let health_val = entities.health_at(slot);
+    let health = health_val.current();
+    let mission = entities.mission_at(slot);
+    let idle = status.is_object_alive()
+        && !status.in_limbo()
+        && !status.is_dying()
         && health == object.strength
         && entities.estimated_health_at(slot)
             == crate::sim::estimated_health::EstimatedHealth::from_raw(health)
-        && entity.mission.current().known() == Some(MissionType::Guard)
-        && entity.mission.queued() == MissionId::NONE
-        && entity.attack_target.target().is_none()
+        && mission.current().known() == Some(MissionType::Guard)
+        && mission.queued() == MissionId::NONE
+        && entities.attack_target_at(slot).target().is_none()
         // UpdateAnimation sets `+0x6DD` every visit until a Commence
         // clears it (`0x0043FE4D`): set is its resting value.
         && entity.building_ready_latch() == 1
@@ -785,10 +790,10 @@ fn building_sleep(
         && entity.invulnerability.is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
-        && !entity.needs_warp_ai()
+        && !entity.needs_warp_ai(status)
         && !entity.temporal.is_warping_someone()
         && !bombs.has_bomb(id)
-        && !entity.constructing_or_selling()
+        && !mission.is_constructing_or_selling()
         && entity.building.pending_c4_detonation.pending().is_none()
         && entity.building.pending_building_fire.pending().is_none()
         && entity.capture_manager().is_none()
@@ -799,7 +804,7 @@ fn building_sleep(
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
         && !entity.berserk.is_active()
-        && !entity.deactivated.is_offline()
+        && !status.is_offline()
         && entity.building.tesla_charge.chargers().is_empty()
         && entity.drain.draining_me().is_none()
         && entity.drain.target().is_none()
@@ -814,7 +819,7 @@ fn building_sleep(
             rules,
             interner,
         )
-        && !extension_ai_acts(entity, object, rules)
+        && !extension_ai_acts(entity, health_val, object, rules)
         && (!rules.ares()
             || (!entity.seldom.ares.radar_jam.is_jammed()
                 && (object.ammo == -1
@@ -844,7 +849,7 @@ fn building_sleep(
     // `MissionClass::AI @ 0x005B3060`'s dispatch timer: the Guard handler
     // (`BuildingClass::Mission_Guard @ 0x004496B0`) runs when it is out.
     let now = session.binary_frame();
-    let remaining = entity.mission.dispatch_timer().remaining_if_pending(now)?;
+    let remaining = mission.dispatch_timer().remaining_if_pending(now)?;
     let frames = u32::try_from(remaining).ok()?.min(SLEEP_CAP_FRAMES);
     let wake_at = now.checked_add(frames)?;
     // The turn at `now` has run; sleeping starts with the next frame.
@@ -1005,7 +1010,9 @@ pub(crate) fn infantry_sleep_at_slot(
     let leaf = entity.mission_leaf.as_infantry()?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let now = session.binary_frame();
-    let health = entity.health.current();
+    let health_val = entities.health_at(slot);
+    let health = health_val.current();
+    let mission = entities.mission_at(slot);
     let idle = infantry_rests(
         entity,
         entities,
@@ -1016,10 +1023,10 @@ pub(crate) fn infantry_sleep_at_slot(
         bombs.has_bomb(id),
     )
         && matches!(
-            entity.mission.current().known(),
+            mission.current().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
         )
-        && entity.mission.queued() == MissionId::NONE
+        && mission.queued() == MissionId::NONE
         && entities.estimated_health_at(slot)
             == crate::sim::estimated_health::EstimatedHealth::from_raw(health)
         // Standing ready, not lying down, firing, fidgeting or afraid
@@ -1034,6 +1041,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && !entity.seldom.mega_mission.is_attack_move()
         && !crate::sim::movement::motion_query::is_moving_now(
             entity,
+            entities.body_facing_at(slot),
             crate::sim::movement::SpeedRules::new(rules, interner, houses),
             now,
         )
@@ -1042,11 +1050,11 @@ pub(crate) fn infantry_sleep_at_slot(
         && entity.emp_remaining() == 0
         && !entity.temporal.is_warping_someone()
         && !entity.berserk.is_active()
-        && !entity.deactivated.is_offline()
+        && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
         && entity.invulnerability.is_none()
         && !object_custom_sounds.contains_key(&id)
-        && !extension_ai_acts(entity, object, rules)
+        && !extension_ai_acts(entity, health_val, object, rules)
         && (!rules.ares()
             || object.ammo == -1
             || entity.ammo().is_none_or(|a| a.current() >= object.ammo))
@@ -1074,7 +1082,7 @@ pub(crate) fn infantry_sleep_at_slot(
     // Area Guard handlers run when it is out, the idle fidget
     // (`InfantryClass::UpdateIdleAction @ 0x0051CDB0`) inside them.
     let mut frames =
-        u32::try_from(entity.mission.dispatch_timer().remaining_if_pending(now)?).ok()?;
+        u32::try_from(mission.dispatch_timer().remaining_if_pending(now)?).ok()?;
     // The passive block of `TechnoClass::AI_Update` (`0x006FA65A`) scans
     // when its targeting timer runs out, if it would act at all.
     if super::techno_ai::passive_block_acts(
@@ -1125,16 +1133,18 @@ fn infantry_rests(
     move_sound_active: bool,
     bombed: bool,
 ) -> bool {
+    let core = entities.core_at(slot);
+    let status = core.status();
     object.idle_rate == 0
-        && entity.attack_target.target().is_none()
+        && core.attack_target().target().is_none()
         && entity.navigation.nav_com().is_none()
         && !entity.navigation.destination_setter_owed()
-        && entity.health.current() == object.strength
+        && core.health().current() == object.strength
         && !move_sound_active
-        && entity.lifecycle.object_alive()
-        && !entity.lifecycle.in_limbo()
-        && !entity.death.is_dying()
-        && !entity.needs_warp_ai()
+        && status.is_object_alive()
+        && !status.in_limbo()
+        && !status.is_dying()
+        && !entity.needs_warp_ai(status)
         // The tube tests return before the AI counter.
         && entity.active_tube().is_none()
         && entity.drain.is_idle()

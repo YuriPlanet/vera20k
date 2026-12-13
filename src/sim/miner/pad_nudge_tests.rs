@@ -99,9 +99,9 @@ fn nudge(sim: &mut Simulation, rules: &RuleSet, id: u64) {
 }
 
 fn moving(sim: &Simulation, id: u64) -> bool {
-    let unit = sim.substrate.entities.get(id).unwrap();
+    let mission = sim.substrate.entities.mission(id).unwrap();
     let move_ = MissionId::from_known(MissionType::Move);
-    unit.mission.current() == move_ || unit.mission.queued() == move_
+    mission.current() == move_ || mission.queued() == move_
 }
 
 /// A computer miner on its refinery's dock Cell (the refinery's Cell plus

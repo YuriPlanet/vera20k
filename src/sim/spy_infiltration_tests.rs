@@ -508,9 +508,7 @@ fn a_spy_sent_into_an_enemy_power_plant_blacks_it_out() {
     // tail's.
     assert!(
         run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
-            sim.entities()
-                .get(spy)
-                .is_none_or(|spy| !spy.lifecycle.object_alive())
+            !sim.entities().is_object_alive(spy)
         }),
         "the spy never went in"
     );
@@ -575,11 +573,11 @@ fn a_computer_spy_attacking_a_power_plant_goes_in() {
     let mut captured = false;
     assert!(
         run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
-            let Some(spy) = sim.entities().get(spy) else {
+            let Some((_, spy_hot)) = sim.entities().get_with_hot(spy) else {
                 return true;
             };
-            captured |= spy.mission.current() == MissionId::from_known(MissionType::Capture);
-            !spy.lifecycle.object_alive()
+            captured |= spy_hot.mission().current() == MissionId::from_known(MissionType::Capture);
+            !spy_hot.status().is_object_alive()
         }),
         "the spy never went in"
     );

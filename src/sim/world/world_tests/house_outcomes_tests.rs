@@ -57,12 +57,12 @@ fn defeated_house_is_flagged_has_lost_and_its_stragglers_die() {
         assert_eq!(sim.houses[&survivor].has_won(), !local_loser);
         let remote = if local_loser { survivor } else { defeated };
         assert!(sim.houses[&remote].outcome().is_none());
-        let straggler = sim
+        let (straggler, straggler_hot) = sim
             .entities()
-            .get(1)
+            .get_with_hot(1)
             .expect("dead objects wait for the drain");
         assert_eq!(
-            straggler.health.current(),
+            straggler_hot.health().current(),
             0,
             "Blowup_All killed the straggler"
         );
@@ -223,13 +223,22 @@ fn one_way_alliance_does_not_end_the_game() {
 }
 
 fn capture_eva_rules() -> RuleSet {
-    let ini = IniFile::from_str(
-        "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
+    capture_eva_rules_with("", "", "")
+}
+
+fn capture_eva_rules_with(general: &str, gapowr_extra: &str, caolid_extra: &str) -> RuleSet {
+    let general = if general.is_empty() {
+        String::new()
+    } else {
+        format!("[General]\n{general}")
+    };
+    let ini = IniFile::from_str(&format!(
+        "{general}[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
          [BuildingTypes]\n0=GAPOWR\n1=CAOILD\n\n\
-         [GAPOWR]\nStrength=100\nArmor=wood\nCapturable=yes\n\n\
+         [GAPOWR]\nStrength=100\nArmor=wood\nCapturable=yes\n{gapowr_extra}\n\
          [CAOILD]\nStrength=1000\nArmor=wood\nCapturable=yes\nNeedsEngineer=yes\n\
-         CaptureEvaEvent=EVA_OilRefineryCaptured\n",
-    );
+         CaptureEvaEvent=EVA_OilRefineryCaptured\n{caolid_extra}"
+    ));
     RuleSet::from_ini(&ini).expect("capture eva rules should parse")
 }
 
@@ -318,6 +327,41 @@ fn engineer_capture_of_an_ordinary_building_requests_the_radar_event() {
         captured_events(&sim),
         vec![(enemy, player, false, true, None)]
     );
+}
+
+/// A Phobos building authored as `ConsideredVehicle=yes` makes the native
+/// `IsVehicle`/`IsStrange` virtual true even without a 1x1 foundation or
+/// `UndeploysInto`; the Phobos ChangeOwner wrapper then clears the announce
+/// argument, so no radar request or capture EVA is published.
+#[test]
+fn considered_vehicle_capture_skips_the_capture_announcement() {
+    let rules = capture_eva_rules_with("Phobos=yes\n", "ConsideredVehicle=yes\n", "");
+    assert_eq!(
+        rules.object("GAPOWR").unwrap().phobos_considered_vehicle(),
+        Some(true)
+    );
+    let mut sim = Simulation::new();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    let player = insert_house_with_counts(&mut sim, "Americans", 0, 0);
+    let enemy = insert_house_with_counts(&mut sim, "Russians", 1, 0);
+    sim.houses
+        .get_mut(&enemy)
+        .expect("enemy")
+        .set_is_human_for_test(false);
+    insert_test_entity_for_owner(&mut sim, 1, enemy, "GAPOWR", EntityCategory::Structure);
+
+    announce_building_capture(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
+        1,
+        player,
+        &rules,
+    );
+    assert!(captured_events(&sim).is_empty());
 }
 
 /// `0x00448401 MOV CL,[Type+0x1552]` (`NeedsEngineer=`): no radar event; the

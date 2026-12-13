@@ -300,10 +300,10 @@ impl Simulation {
         use crate::sim::movement::locomotor::MovementLayer;
         use crate::sim::world::{SimSoundEvent, UninitContext};
 
-        let Some(foot) = self.substrate.entities.get(id) else {
+        let Some((foot, foot_hot)) = self.substrate.entities.get_with_hot(id) else {
             return false;
         };
-        if foot.mission.effective().known() != Some(MissionType::Eaten) {
+        if foot_hot.mission().effective().known() != Some(MissionType::Eaten) {
             return false;
         }
         let Some(building_id) = self.substrate.occupancy.first_building_on_layer(
@@ -314,11 +314,18 @@ impl Simulation {
             return false;
         };
         let nav_matches = foot.navigation.nav_com() == Some(NavTargetRef::object(building_id));
-        if !nav_matches && foot.attack_target.target() != Some(TargetKind::Entity(building_id)) {
+        if !nav_matches
+            && self.substrate.entities.attack_target_of(id)
+                != Some(TargetKind::Entity(building_id))
+        {
             return false;
         }
         let unit = foot.category() == crate::map::entities::EntityCategory::Unit;
-        let coordinate = object_get_coords(foot, self.map.resolved_terrain.as_ref());
+        let coordinate = object_get_coords(
+            foot,
+            self.substrate.entities.on_bridge(id),
+            self.map.resolved_terrain.as_ref(),
+        );
         let entry_world = crate::sim::anim_class::AnimWorldCoord {
             x: coordinate.x,
             y: coordinate.y,
@@ -418,20 +425,24 @@ impl Simulation {
             self.apply_call_follow_ups(rules, context.effects());
         }
         if grinding
-            && let Some(building) = self.substrate.entities.get(building_id)
+            && let Some((building, building_core)) = self.substrate.entities.get_with_core(building_id)
             && let Some(object) = self.object_type(building.type_ref(), rules)
         {
             let damaged = building.building_art.anim_slots()[3].map(|_| {
                 crate::sim::building_art::requested_damage_state(
-                    building.health,
+                    building_core.health(),
                     object.strength,
                     rules.general.condition_yellow,
                 )
             });
             if let Some(sound_id) = rules.general.enter_grinder_sound.as_deref()
-                && let Some(foot) = self.substrate.entities.get(id)
+                && let Some((foot, foot_status)) = self.substrate.entities.get_with_status(id)
             {
-                let coordinate = object_get_coords(foot, self.map.resolved_terrain.as_ref());
+                let coordinate = object_get_coords(
+                    foot,
+                    foot_status.on_bridge(),
+                    self.map.resolved_terrain.as_ref(),
+                );
                 self.sound_events.emit(SimSoundEvent::voc_at_world_coord(
                     rules.sound_name(sound_id),
                     crate::sim::anim_class::AnimWorldCoord {
@@ -627,13 +638,16 @@ pub(crate) fn foot_enter_bio_reactor(
             crate::sim::radio::RadioPayload::default(),
             rules,
         ) == RadioResponse::Roger;
-        let distance = match (substrate.entities.get(id), substrate.entities.get(absorber)) {
-            (Some(foot), Some(building)) if roger => {
+        let distance = match (
+            substrate.entities.get_with_status(id),
+            substrate.entities.get_with_status(absorber),
+        ) {
+            (Some((foot, foot_status)), Some((building, building_status))) if roger => {
                 // Distance's arithmetic between the two GetCoords (vt+0x48),
                 // inlined without its building trim (`0x004DFBC4..0x004DFC30`).
                 let terrain = resolved_terrain;
-                let from = object_get_coords(foot, terrain);
-                let to = object_get_coords(building, terrain);
+                let from = object_get_coords(foot, foot_status.on_bridge(), terrain);
+                let to = object_get_coords(building, building_status.on_bridge(), terrain);
                 object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
             }
             _ => i32::MAX,
@@ -739,14 +753,14 @@ pub(crate) fn foot_enter_battle_bunker(
             id,
         )
     });
-    let Some(foot) = entities.get_mut(id) else {
+    let Some((foot, mission)) = entities.get_mut_with_mission(id) else {
         return false;
     };
     foot.seldom.building_entry.should_enter_occupiable = best.is_some();
     let Some(best) = best else {
         return false;
     };
-    if !garrison_seek_reissues(best, foot.navigation.nav_com(), foot.mission.current()) {
+    if !garrison_seek_reissues(best, foot.navigation.nav_com(), mission.current()) {
         return true;
     }
     let _ = crate::sim::mission::authority::leave_destination_represented(
@@ -836,26 +850,26 @@ pub(crate) fn foot_enter_nearest_occupiable(
         {
             continue;
         }
-        let Some(foot) = entities.get(id) else {
+        let Some((foot, foot_status)) = entities.get_with_status(id) else {
             return false;
         };
         let terrain = map.resolved_terrain.as_ref();
-        let from = object_get_coords(foot, terrain);
-        let to = object_get_coords(building, terrain);
+        let from = object_get_coords(foot, foot_status.on_bridge(), terrain);
+        let to = object_get_coords(building, entities.on_bridge(building_id), terrain);
         let distance = object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None);
         if distance < best_distance {
             best = Some(building_id);
             best_distance = distance;
         }
     }
-    let Some(foot) = entities.get_mut(id) else {
+    let Some((foot, mission)) = entities.get_mut_with_mission(id) else {
         return false;
     };
     foot.seldom.building_entry.should_enter_nearest_occupiable = best.is_some();
     let Some(best) = best else {
         return false;
     };
-    if !garrison_seek_reissues(best, foot.navigation.nav_com(), foot.mission.current()) {
+    if !garrison_seek_reissues(best, foot.navigation.nav_com(), mission.current()) {
         return true;
     }
     let _ = crate::sim::mission::authority::leave_destination_represented(
@@ -977,15 +991,17 @@ fn walk_from_last(
     buildings: Vec<u64>,
 ) -> Vec<(u64, i32)> {
     let terrain = resolved_terrain;
-    let from = object_get_coords(foot, terrain);
+    let from = object_get_coords(foot, entities.on_bridge(foot.stable_id()), terrain);
     buildings
         .into_iter()
         .rev()
         .map(|building| {
-            let distance = entities.get(building).map_or(i32::MAX, |entity| {
-                let to = object_get_coords(entity, terrain);
-                object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
-            });
+            let distance = entities
+                .get_with_status(building)
+                .map_or(i32::MAX, |(entity, status)| {
+                    let to = object_get_coords(entity, status.on_bridge(), terrain);
+                    object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
+                });
             (building, distance)
         })
         .collect()

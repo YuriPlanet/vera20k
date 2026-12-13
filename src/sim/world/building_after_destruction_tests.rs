@@ -159,10 +159,8 @@ fn zero_health_building_ai_matches_original_terminal_gate() {
         let id = sim
             .spawn_object_at_height("PLAIN", "Americans", 10, 12, 0, 0, &rules)
             .unwrap();
-        let building = sim.substrate.entities.get_mut(id).unwrap();
-        building
-            .health
-            .set(input["health"].as_i64().unwrap() as i32);
+        let (building, health) = sim.substrate.entities.get_mut_with_health(id).unwrap();
+        health.set(input["health"].as_i64().unwrap() as i32);
         if let Some(timer) = input["timer_override"].as_array() {
             building.building.pending_c4_detonation.set_for_test(Some(
                 crate::sim::c4_plant::PendingC4Detonation::new(
@@ -191,8 +189,8 @@ fn zero_health_building_ai_matches_original_terminal_gate() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(id)
-                .is_none_or(|e| e.lifecycle.in_limbo()),
+                .status(id)
+                .is_none_or(|status| status.in_limbo()),
             terminal,
             "{}",
             row["name"]
@@ -226,9 +224,8 @@ fn zero_health_map_building_retires_without_a_loss() {
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(id)
+        .health_mut_for_test(id)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.object_ai_visit_one(
         id,
@@ -238,12 +235,7 @@ fn zero_health_map_building_retires_without_a_loss() {
             ..Default::default()
         },
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(id)
-            .is_none_or(|e| !e.lifecycle.object_alive())
-    );
+    assert!(!sim.substrate.entities.is_object_alive(id));
     let owner = sim.interner.intern("Americans");
     assert_eq!(sim.houses[&owner].stats().buildings_lost(), 0);
 }

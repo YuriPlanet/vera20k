@@ -95,9 +95,10 @@ fn main() -> Result<()> {
         let sim = scene.sim();
         let waits: BTreeMap<_, _> = sim.movement_waits().collect();
         let mut units = BTreeMap::new();
-        for actor in sim.entities().values_of_category(EntityCategory::Unit) {
-            if !actor.is_alive()
-                || actor.in_limbo()
+        for (id, actor, core) in sim.entities().iter_with_core() {
+            if actor.category() != EntityCategory::Unit
+                || !core.is_alive()
+                || core.status().in_limbo()
                 || !sim
                     .houses()
                     .get(&actor.owner())
@@ -111,7 +112,6 @@ fn main() -> Result<()> {
             let Some(family) = TrackFamily::from_kind(loco.active_kind()) else {
                 continue;
             };
-            let id = actor.stable_id();
             let [x, y] = position_world_xy(&actor.position);
             let goal = match actor.navigation.nav_com() {
                 Some(NavTargetRef::Cell { rx, ry }) => Some([rx, ry]),
@@ -142,8 +142,8 @@ fn main() -> Result<()> {
                     unit,
                     x,
                     y,
-                    actor.body_facing_current(sim.session().binary_frame()),
-                    actor.on_bridge(),
+                    core.body_facing().current(sim.session().binary_frame()),
+                    core.status().on_bridge(),
                     goal,
                     head,
                     path.remaining_directions(),

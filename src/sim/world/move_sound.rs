@@ -65,6 +65,7 @@ pub(crate) enum MoveSoundPlan {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_move_sound_with_facts(
     entity: &crate::sim::game_entity::GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
     state: MoveSoundState,
     body_frame_before_process: u32,
     body_frame_after_process: u32,
@@ -79,7 +80,12 @@ pub(crate) fn plan_move_sound_with_facts(
     }
     let changed_or_moving = body_frame_before_process != body_frame_after_process
         || cached_moving_now.unwrap_or_else(|| {
-            crate::sim::movement::motion_query::is_moving_now(entity, speed_rules, binary_frame)
+            crate::sim::movement::motion_query::is_moving_now(
+                entity,
+                body_facing,
+                speed_rules,
+                binary_frame,
+            )
         });
     let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
     let magnetron_held = rules.lifts_magnetron_victim_unpowered() && entity.lift.source().is_some();
@@ -145,6 +151,7 @@ impl Simulation {
             != substrate.entities.body_frame_counter_at(slot).get()
             || crate::sim::movement::motion_query::is_moving_now(
                 entity,
+                substrate.entities.body_facing_at(slot),
                 crate::sim::movement::SpeedRules::new(rules, interner, houses),
                 session.binary_frame(),
             );

@@ -32,7 +32,7 @@ fn scene() -> Simulation {
         (6, "BETA", EntityCategory::Unit),
     ] {
         let ty = sim.intern(name);
-        let mut e = GameEntity::new_at_frame_zero_for_test(
+        let (e, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             10,
             10,
@@ -46,9 +46,14 @@ fn scene() -> Simulation {
             5,
             false,
         );
-        e.lifecycle.set_object_alive_for_test(true);
-        e.lifecycle.set_in_limbo_for_test(id == 6);
-        sim.entities_mut_for_test().insert(e);
+        let status = hot.status_mut_for_test();
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(id == 6);
+        sim.entities_mut_for_test().insert_pair((e, hot));
     }
     sim
 }
@@ -84,7 +89,7 @@ fn ifv_scene_for(rules: &RuleSet, modes: &[(u64, &str, i32)]) -> Simulation {
     for &(id, type_name, mode) in modes {
         let ifv = rules.object(type_name).expect("the fixture Gunner");
         let ty = sim.intern(type_name);
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             10,
             10,
@@ -98,10 +103,14 @@ fn ifv_scene_for(rules: &RuleSet, modes: &[(u64, &str, i32)]) -> Simulation {
             5,
             false,
         );
-        entity.lifecycle.set_object_alive_for_test(true);
-        entity.lifecycle.set_in_limbo_for_test(false);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         entity.set_gunner_weapon(mode, ifv, rules.ares());
-        sim.entities_mut_for_test().insert(entity);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
     }
     sim
 }
@@ -144,7 +153,7 @@ fn ifv_modes_are_separate_groups_only_when_both_switches_are_on() {
             .as_deref(),
         Some("1")
     );
-    assert!(sim.entities().get(1).unwrap().lifecycle.object_alive());
+    assert!(sim.entities().is_object_alive(1));
 
     assert_eq!(ifv_click(&rules, &sim, 1, true), vec![1]);
     assert_eq!(ifv_click(&rules, &sim, 2, true), vec![2]);
@@ -253,7 +262,7 @@ fn ifv_group_as_does_not_filter_a_non_gunner_in_the_same_base_group() {
     let mut sim = ifv_scene(&rules, &[(1, 0), (2, 1)]);
     let owner = sim.intern("me");
     let tank = sim.intern("TANK");
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
         3,
         10,
         10,
@@ -267,9 +276,13 @@ fn ifv_group_as_does_not_filter_a_non_gunner_in_the_same_base_group() {
         5,
         false,
     );
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    sim.entities_mut_for_test().insert(entity);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    sim.entities_mut_for_test().insert_pair((entity, hot));
 
     // The candidate tank has no Gunner group, so Phobos' extra layer does not
     // gate it; its Ares GroupAs key still matches the selected IFV.

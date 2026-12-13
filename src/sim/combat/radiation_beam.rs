@@ -126,12 +126,13 @@ pub(crate) fn create(
     } else {
         0
     };
-    let Some(source) = entities.get(source_id) else {
+    let Some((slot, source)) = entities.get_in_hot_slot(source_id) else {
         return;
     };
     let Some(object) = interner.object_type(source.type_ref(), rules) else {
         return;
     };
+    let hot = entities.hot_at(slot);
     let from = super::fire_coord::fire_coordinate(
         entities,
         interner,
@@ -139,7 +140,11 @@ pub(crate) fn create(
         terrain,
         binary_frame,
         rules,
-        &super::fire_coord::FireSource::of_entity(source),
+        &super::fire_coord::FireSource::of_entity(
+            source,
+            hot.body_facing(),
+            hot.attack_target().target(),
+        ),
         object,
         flh_index,
         source.seldom.weapon_burst.index(),
@@ -150,6 +155,7 @@ pub(crate) fn create(
     let z_adjust = super::fire_coord::effect_z_adjust(
         terrain,
         source,
+        hot.status().on_bridge(),
         from,
         super::fire_coord::EffectDepthProjection::ChangedY,
     );

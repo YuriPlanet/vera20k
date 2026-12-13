@@ -56,7 +56,7 @@ pub(crate) fn keep_target_on_move_keeps_move_target(
     if !object.keep_target_on_move || !rules.phobos() {
         return false;
     }
-    let Some(target) = entity.attack_target.target() else {
+    let Some(target) = entities.attack_target_of(id) else {
         return false;
     };
     in_range::techno_can_fire_at_target(
@@ -100,14 +100,14 @@ pub(crate) fn update_keep_target_on_move(
     id: u64,
     rules: &RuleSet,
 ) -> KeepTargetAction {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, core, orders)) = entities.get_with_core_and_mission(id) else {
         return KeepTargetAction::Keep;
     };
     if !entity.keep_target_on_move || entity.category() != EntityCategory::Unit {
         return KeepTargetAction::Keep;
     }
-    let mission = entity.mission.effective().known();
-    let target = entity.attack_target.target();
+    let mission = orders.effective().known();
+    let target = core.attack_target().target();
     let Some(target) = target else {
         // Phobos clears the latch when the target has gone.
         return KeepTargetAction::ClearLatch;
@@ -130,16 +130,10 @@ pub(crate) fn update_keep_target_on_move(
     if !matches!(mission, Some(MissionType::Move) | Some(MissionType::Guard)) {
         return KeepTargetAction::Keep;
     }
-    let Some(entity) = entities.get(id) else {
-        return KeepTargetAction::Keep;
-    };
-    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-        return KeepTargetAction::Keep;
-    };
     let weapon = if weapon_index >= 0 {
         combat_weapon::get_weapon(entity, object, weapon_index, entities, rules, interner).cloned()
     } else {
-        let facts = combat_weapon::attacker_facts(entity, object);
+        let facts = combat_weapon::attacker_facts(entity, *orders, object);
         combat_weapon::select_weapon_against(
             rules,
             entity,

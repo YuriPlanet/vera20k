@@ -267,8 +267,7 @@ impl KamikazeHost for WorldHost<'_> {
         self.sim
             .substrate
             .entities
-            .get(child)
-            .map(|entity| entity.body_facing_current(self.sim.session.binary_frame()))
+            .body_facing_current(child, self.sim.session.binary_frame())
             .unwrap_or_default()
     }
 

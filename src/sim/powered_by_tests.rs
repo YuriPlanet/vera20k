@@ -64,17 +64,12 @@ fn ares_powered_by_scans_every_fifteen_frames_and_toggles_through_the_shared_own
         .set_building_online_for_test(false);
     visit(&mut sim, &rules, drone, 29);
     assert!(
-        !sim.substrate
-            .entities
-            .get(drone)
-            .unwrap()
-            .deactivated
-            .is_offline(),
+        !sim.substrate.entities.is_offline(drone),
         "fourteen frames after the last scan nothing is asked"
     );
     visit(&mut sim, &rules, drone, 30);
-    let entity = sim.substrate.entities.get(drone).unwrap();
-    assert!(entity.deactivated.is_offline());
+    let (entity, status) = sim.substrate.entities.get_with_status(drone).unwrap();
+    assert!(status.is_offline());
     assert!(!entity.seldom.ares.powered_by.unwrap().powered());
     assert!(!ares_is_powered(
         &sim.substrate.entities,
@@ -84,7 +79,7 @@ fn ares_powered_by_scans_every_fifteen_frames_and_toggles_through_the_shared_own
         &rules
     ));
     assert_eq!(
-        entity.mission.current().known(),
+        sim.substrate.entities.mission(drone).unwrap().current().known(),
         Some(MissionType::Sleep),
         "EnableEMPEffect2 queues and commences Sleep for a Foot"
     );
@@ -95,10 +90,10 @@ fn ares_powered_by_scans_every_fifteen_frames_and_toggles_through_the_shared_own
         .unwrap()
         .set_building_online_for_test(true);
     visit(&mut sim, &rules, drone, 45);
-    let entity = sim.substrate.entities.get(drone).unwrap();
-    assert!(!entity.deactivated.is_offline());
+    let (_, hot) = sim.substrate.entities.get_with_hot(drone).unwrap();
+    assert!(!hot.status().is_offline());
     assert_eq!(
-        entity.mission.queued().known(),
+        hot.mission().queued().known(),
         Some(MissionType::Hunt),
         "DisableEMPEffect2 sends a computer house's unit hunting"
     );

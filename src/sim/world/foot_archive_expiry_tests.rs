@@ -30,7 +30,7 @@ fn native_foot_archive_expiry_matches_all_22_original_class_rows() {
         let owner = sim.interner.intern("Receiver");
         let other_owner = sim.interner.intern("Enemy");
         let type_ref = sim.interner.intern("TEST");
-        let mut listener = GameEntity::new_at_frame_zero_for_test(
+        let (mut listener, mut listener_hot) = GameEntity::new_at_frame_zero_for_test(
             1,
             0,
             0,
@@ -44,16 +44,18 @@ fn native_foot_archive_expiry_matches_all_22_original_class_rows() {
             0,
             category != EntityCategory::Infantry,
         );
-        listener.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Rescue),
-            suspended: MissionId::NONE,
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 1000,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(1000),
-        });
+        listener_hot
+            .mission_mut_for_test()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_known(MissionType::Rescue),
+                suspended: MissionId::NONE,
+                queued: MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 1000,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::at_frame(1000),
+            });
         listener.set_archive_target(Some(TargetKind::Entity(
             if input["archive_match"].as_bool().unwrap() {
                 2
@@ -61,12 +63,16 @@ fn native_foot_archive_expiry_matches_all_22_original_class_rows() {
                 3
             },
         )));
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(listener, listener_hot);
         if input["target_match"].as_bool().unwrap() {
-            listener
-                .attack_target
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
                 .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
         }
-        sim.substrate.entities.insert(listener);
         if input["expired_flags"].as_i64().unwrap() & 1 != 0 {
             // This native input is a real Techno. Supply its authoritative
             // store identity; an arbitrary Object ID no longer implies Techno.
@@ -111,7 +117,7 @@ fn native_foot_archive_expiry_matches_all_22_original_class_rows() {
         };
         let target = (row["target"] != 0).then_some(TargetKind::Entity(2));
         assert_eq!(listener.archive_target(), archive, "{input}");
-        assert_eq!(listener.attack_target.target(), target, "{input}");
+        assert_eq!(sim.substrate.entities.attack_target_of(1), target, "{input}");
         assert_eq!(
             sim.scenario_rng.logical_state(),
             rng_before,

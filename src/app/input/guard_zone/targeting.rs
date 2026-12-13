@@ -105,10 +105,11 @@ pub(super) fn guard_unit_alive<'a>(
     id: u64,
     owner: InternedId,
 ) -> Option<(&'a GameEntity, &'a ObjectType)> {
-    let entity = sim.entities().get(id)?;
-    if !entity.is_alive()
-        || entity.death.is_dying()
-        || entity.lifecycle.in_limbo()
+    let (entity, core) = sim.entities().get_with_core(id)?;
+    let status = core.status();
+    if !core.is_alive()
+        || status.is_dying()
+        || status.in_limbo()
         || !control.can_order_from(entity.owner(), owner)
         || entity.passenger_role().is_inside_transport()
         || !matches!(
@@ -146,7 +147,7 @@ pub(super) fn guard_unit_orderable_now(
     entity: &GameEntity,
 ) -> bool {
     !entity.berserk.is_active()
-        && !entity.is_warped_out()
+        && !sim.entities().is_warped_out(id)
         && !entity.is_mission_only()
         && sim.local_techno_controllable_with(control, id, rules)
         && sim.local_techno_is_active_with(control, id, rules)
@@ -197,7 +198,7 @@ fn candidate_threat_capabilities(
     candidate: &GameEntity,
     candidate_obj: &ObjectType,
 ) -> (bool, bool) {
-    if candidate.deactivated.is_offline() {
+    if sim.entities().is_offline(candidate.stable_id()) {
         return (false, false);
     }
     let mut can_hit_air = false;
@@ -238,7 +239,11 @@ fn actor_weapon_against<'r>(
     actor: ActorRef<'r>,
     target_id: u64,
 ) -> Option<&'r WeaponType> {
-    let facts = combat_weapon::attacker_facts(actor.entity, actor.object);
+    let facts = combat_weapon::attacker_facts(
+        actor.entity,
+        sim.entities().mission(actor.id).unwrap_or_default(),
+        actor.object,
+    );
     let target_kind = TargetKind::Entity(target_id);
     if let Some((_, Some(selected))) = combat_weapon::select_weapon_against_in_query(
         rules,
@@ -331,11 +336,15 @@ pub(super) fn visible_hostile_in_radius<'a>(
     center: Cell,
     radius_cells: i64,
 ) -> Option<(&'a ObjectType, Cell)> {
-    if !candidate.is_alive()
-        || candidate.death.is_dying()
-        || candidate.lifecycle.in_limbo()
+    let Some((_, core)) = ctx.sim.entities().get_with_core(candidate.stable_id()) else {
+        return None;
+    };
+    let status = core.status();
+    if !core.is_alive()
+        || status.is_dying()
+        || status.in_limbo()
         || candidate.passenger_role().is_inside_transport()
-        || candidate.is_warped_out()
+        || status.is_warped_out()
     {
         return None;
     }
@@ -550,8 +559,7 @@ pub(super) fn find_guard_enemy(
         search.guard_kind == GuardKind::Ground && search.profile.is_ranged_standoff();
     let mut best: Option<CandidateRank> = None;
 
-    for candidate in ctx.sim.entities().values() {
-        let candidate_id = candidate.stable_id();
+    for (candidate_id, candidate, candidate_core) in ctx.sim.entities().iter_with_core() {
         if !enemy_valid_in_radius(ctx, actor, candidate_id, search.center, search.radius_cells) {
             continue;
         }
@@ -563,7 +571,7 @@ pub(super) fn find_guard_enemy(
             continue;
         };
 
-        let hp = candidate.health.current().max(1);
+        let hp = candidate_core.health().current().max(1);
         let (soft_cap, hard_cap) = overkill_caps(hp, search.finite_ammo_air);
         let already = assigned_damage.get(&candidate_id).copied().unwrap_or(0);
 
@@ -653,11 +661,12 @@ pub(super) fn find_friendly_dock(
     }
     let ac_cell = (aircraft.entity.position.rx(), aircraft.entity.position.ry());
     let mut best: Option<((bool, i64, u64), u64)> = None;
-    for candidate in sim.entities().values() {
+    for (_, candidate, core) in sim.entities().iter_with_core() {
+        let status = core.status();
         if candidate.category() != EntityCategory::Structure
-            || !candidate.is_alive()
-            || candidate.death.is_dying()
-            || candidate.lifecycle.in_limbo()
+            || !core.is_alive()
+            || status.is_dying()
+            || status.in_limbo()
             || candidate.owner() != aircraft.entity.owner()
         {
             continue;

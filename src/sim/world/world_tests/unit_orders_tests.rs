@@ -147,13 +147,15 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
     ));
     sim.apply_call_follow_ups_for_test(&rules);
     // BeingWarpedOut (`+0x270`): a Temporal chain's head.
-    sim.substrate
+    let (tank_entity, tank_status) = sim
+        .substrate
         .entities
-        .get_mut(tank)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-            wingman,
-        ));
+        .get_mut_with_status_for_test(tank)
+        .unwrap();
+    tank_entity.set_temporal_for_test(
+        tank_status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(wingman),
+    );
 
     assert!(
         sim.substrate
@@ -363,7 +365,7 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
         Some(&rules),
     );
     {
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
+        let (entity, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Ship));
         assert!(
             entity
@@ -372,7 +374,7 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
                 .unwrap()
                 .install_ship_state_for_test(Some(ShipLocomotionRuntime::default()))
         );
-        entity.body_facing.snap(0x4000, 0);
+        body_facing.snap(0x4000, 0);
     }
 
     install_rectangular_test_map(&mut sim, 16, 16);

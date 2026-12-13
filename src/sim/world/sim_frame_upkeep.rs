@@ -88,14 +88,16 @@ fn house_has_spy_sat_provider(
     let house = &houses[&owner];
     let require_discovery = building_services_require_discovery(session, house);
     for &stable_id in house.base_projection().buildings() {
-        let Some(entity) = entities.get(stable_id) else {
+        let Some((entity, hot)) = entities.get_with_hot(stable_id) else {
             continue;
         };
-        let coarse_candidate = !entity.lifecycle.in_limbo()
-            && entity.lifecycle.cell_marked()
+        let status = hot.status();
+        let mission = hot.mission();
+        let coarse_candidate = !status.in_limbo()
+            && status.cell_marked()
             && (!require_discovery || entity.seldom.discovery.discovered_by_current_house())
-            && entity.mission.current() != selling
-            && entity.mission.queued() != selling
+            && mission.current() != selling
+            && mission.queued() != selling
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.spy_sat);
@@ -110,7 +112,7 @@ fn house_has_spy_sat_provider(
         }
         // The first coarse candidate decides the house. Warp-out is a
         // blocking result, not a reason to continue to a later uplink.
-        return !entity.is_warped_out();
+        return !status.is_warped_out();
     }
     false
 }
@@ -421,9 +423,9 @@ pub(crate) fn announce_super_weapon_building_complete(
     stable_id: u64,
     rules: &RuleSet,
 ) {
-    let Some(building) = entities
-        .get(stable_id)
-        .filter(|e| e.category() == EntityCategory::Structure && !e.death.is_dying())
+    let Some((building, _)) = entities
+        .get_with_status(stable_id)
+        .filter(|(e, status)| e.category() == EntityCategory::Structure && !status.is_dying())
     else {
         return;
     };
@@ -474,27 +476,29 @@ impl Simulation {
         use crate::sim::building_construction::PackUpFrame;
         let now = self.session.binary_frame() as i32;
         let visit = {
-            let Some(entity) = self.substrate.entities.get(sid) else {
+            let Some((entity, hot)) = self.substrate.entities.get_with_hot(sid) else {
                 return;
             };
+            let hot_status = hot.status();
+            let hot_mission = hot.mission();
             // The visit is the Selling mission's handler; Assign_Mission
             // (which Selling does not refuse) can end it early.
-            if !entity.building_down()
-                || entity.mission.current().known()
+            if !entity.building_down(hot_mission)
+                || hot_mission.current().known()
                     != Some(crate::sim::mission::MissionType::Selling)
-                || entity.ai_frozen()
-                || !entity.is_ai_alive()
-                || entity.lifecycle.in_limbo()
+                || entity.ai_frozen(hot_status)
+                || !entity.is_ai_alive_with(hot_status, hot.health())
+                || hot_status.in_limbo()
             {
                 return;
             }
-            let Some(entity) = self.substrate.entities.get_mut(sid) else {
+            let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(sid) else {
                 return;
             };
-            let mut status = entity.mission.handler_state();
+            let mut status = mission.handler_state();
             let visit = entity.advance_building_down(&mut status);
-            entity.mission.set_handler_state(status);
-            entity.mission.write_dispatch_epilogue(now, 1);
+            mission.set_handler_state(status);
+            mission.write_dispatch_epilogue(now, 1);
             visit
         };
         // Every visit stops a repair first (`ToggleRepair(0)`, `0x00449C41`).
@@ -581,14 +585,18 @@ pub(crate) fn spawn_wakes_for_frame(
     let water_land = crate::rules::terrain_rules::LandType::Water.as_index();
     let wake_positions: Vec<(crate::sim::anim_class::AnimWorldCoord, String)> = substrate
         .entities
-        .values_filtered(|category| {
-            matches!(category, EntityCategory::Unit | EntityCategory::Infantry)
+        .live_slots()
+        .filter(|slot| {
+            matches!(
+                slot.category(),
+                EntityCategory::Unit | EntityCategory::Infantry
+            ) && !slot.status().on_bridge()
         })
-        .filter_map(|entity| {
+        .filter_map(|slot| {
+            let entity = slot.entity()?;
             // Check cell water and bridge before loading ObjectType or
             // evaluating locomotor speed: 99%+ of ground units are on land.
-            if entity.on_bridge()
-                || entity.sinking.is_active()
+            if entity.sinking.is_active()
                 || terrain
                     .cell(entity.position.rx(), entity.position.ry())
                     .is_none_or(|cell| cell.land_type != water_land)
@@ -604,6 +612,8 @@ pub(crate) fn spawn_wakes_for_frame(
             let underwater = object.underwater;
             let (world, name) = wake_anchor_for(
                 entity,
+                slot.body_facing(),
+                false,
                 object,
                 rules,
                 rules_context,

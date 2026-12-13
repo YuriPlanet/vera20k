@@ -763,18 +763,19 @@ impl Simulation {
                     let light = self
                         .substrate
                         .entities
-                        .get(id)
-                        .filter(|e| {
-                            e.health.current() > 0
-                                && e.lifecycle.object_alive()
-                                && e.lifecycle.cell_marked()
-                                && !e.lifecycle.in_limbo()
+                        .get_with_core(id)
+                        .filter(|(_, core)| {
+                            let status = core.status();
+                            core.is_alive()
+                                && status.is_object_alive()
+                                && status.cell_marked()
+                                && !status.in_limbo()
                         })
-                        .filter(|e| {
+                        .filter(|(e, _)| {
                             self.object_type(e.type_ref(), rules)
                                 .is_some_and(|o| o.has_spotlight)
                         })
-                        .and_then(|e| e.building.building_light.light());
+                        .and_then(|(e, _)| e.building.building_light.light());
                     if let Some(light) = light
                         && tag_contains_live_trigger(
                             &self.trigger_runtime,
@@ -809,12 +810,16 @@ impl Simulation {
                 let mut matched = false;
                 let mut ordinal = 0;
                 while let Some(id) = self.substrate.entities.building_registry_at(ordinal) {
-                    let eligible = self.substrate.entities.get(id).is_some_and(|entity| {
-                        entity.category() == crate::map::entities::EntityCategory::Structure
-                            && entity.lifecycle.object_alive()
-                            && entity.lifecycle.cell_marked()
-                            && !entity.lifecycle.in_limbo()
-                    });
+                    let eligible = self
+                        .substrate
+                        .entities
+                        .get_with_status(id)
+                        .is_some_and(|(entity, status)| {
+                            entity.category() == crate::map::entities::EntityCategory::Structure
+                                && status.is_object_alive()
+                                && status.cell_marked()
+                                && !status.in_limbo()
+                        });
                     if eligible
                         && tag_contains_live_trigger(
                             &self.trigger_runtime,
@@ -847,12 +852,16 @@ impl Simulation {
                 let mut matched = false;
                 let mut ordinal = 0;
                 while let Some(id) = self.substrate.entities.building_registry_at(ordinal) {
-                    let eligible = self.substrate.entities.get(id).is_some_and(|entity| {
-                        entity.lifecycle.object_alive()
-                            && entity.lifecycle.cell_marked()
-                            && !entity.lifecycle.in_limbo()
-                            && entity.building_online() != online
-                    });
+                    let eligible = self
+                        .substrate
+                        .entities
+                        .get_with_status(id)
+                        .is_some_and(|(entity, status)| {
+                            status.is_object_alive()
+                                && status.cell_marked()
+                                && !status.in_limbo()
+                                && entity.building_online() != online
+                        });
                     if eligible
                         && tag_contains_live_trigger(
                             &self.trigger_runtime,
@@ -911,10 +920,10 @@ impl Simulation {
                 let mut found = false;
                 let mut ordinal = 0;
                 while let Some(id) = self.substrate.entities.infantry_registry_at(ordinal) {
-                    let eligible = self.substrate.entities.get(id).is_some_and(|entity| {
-                        entity.lifecycle.object_alive()
-                            && entity.lifecycle.cell_marked()
-                            && !entity.lifecycle.in_limbo()
+                    let eligible = self.substrate.entities.status(id).is_some_and(|status| {
+                        status.is_object_alive()
+                            && status.cell_marked()
+                            && !status.in_limbo()
                             && tag_contains_live_trigger(
                                 &self.trigger_runtime,
                                 TagAttachment::Object(id),
@@ -956,47 +965,58 @@ impl Simulation {
                 } else {
                     self.substrate.entities.foot_registry_at(ordinal)
                 } {
-                    let eligible = self.substrate.entities.get(id).is_some_and(|entity| {
-                        let mission = entity.mission.effective().known();
-                        entity.lifecycle.object_alive()
-                            && entity.lifecycle.cell_marked()
-                            && if action.kind == 81 {
-                                entity.category() != EntityCategory::Structure
-                                    && matches!(
-                                        mission,
-                                        Some(MissionType::Sleep | MissionType::Harmless)
-                                    )
-                                    && context.live_index.is_some_and(|live| {
-                                        tag_contains_live_trigger(
-                                            &self.trigger_runtime,
-                                            TagAttachment::Object(id),
-                                            live,
+                    let eligible = self
+                        .substrate
+                        .entities
+                        .get_with_hot(id)
+                        .is_some_and(|(entity, hot)| {
+                            let status = hot.status();
+                            let mission = hot.mission().effective().known();
+                            status.is_object_alive()
+                                && status.cell_marked()
+                                && if action.kind == 81 {
+                                    entity.category() != EntityCategory::Structure
+                                        && matches!(
+                                            mission,
+                                            Some(MissionType::Sleep | MissionType::Harmless)
                                         )
-                                    })
-                            } else {
-                                entity.health.current() > 0
-                                    && !entity.lifecycle.in_limbo()
-                                    && if action.kind == 84 {
-                                        entity.object_group() == value.unwrap_or(0)
-                                            && matches!(
-                                                mission,
-                                                Some(MissionType::Sleep | MissionType::Harmless)
+                                        && context.live_index.is_some_and(|live| {
+                                            tag_contains_live_trigger(
+                                                &self.trigger_runtime,
+                                                TagAttachment::Object(id),
+                                                live,
                                             )
-                                    } else if action.kind == 82 {
-                                        mission == Some(MissionType::Sleep)
-                                            && Some(entity.owner()) != context.incoming_house
-                                    } else {
-                                        mission == Some(MissionType::Harmless)
-                                            && Some(entity.owner()) == context.incoming_house
-                                    }
-                            }
-                    });
-                    if eligible && let Some(entity) = self.substrate.entities.get_mut(id) {
+                                        })
+                                } else {
+                                    hot.is_alive()
+                                        && !status.in_limbo()
+                                        && if action.kind == 84 {
+                                            entity.object_group() == value.unwrap_or(0)
+                                                && matches!(
+                                                    mission,
+                                                    Some(
+                                                        MissionType::Sleep | MissionType::Harmless
+                                                    )
+                                                )
+                                        } else if action.kind == 82 {
+                                            mission == Some(MissionType::Sleep)
+                                                && Some(entity.owner()) != context.incoming_house
+                                        } else {
+                                            mission == Some(MissionType::Harmless)
+                                                && Some(entity.owner()) == context.incoming_house
+                                        }
+                                }
+                        });
+                    if eligible
+                        && let Some((entity, mission)) =
+                            self.substrate.entities.get_mut_with_mission(id)
+                    {
                         //Every admitted call is Queue(Guard,0): no readiness,
                         //Commence, timer write, RNG draw or detach. The normal
                         //AI promotion remains with Mission's existing owner.
                         crate::sim::mission::authority::queue_entity_mission_deferred(
                             entity,
+                            mission,
                             MissionId::from_known(MissionType::Guard),
                         );
                     }
@@ -1034,12 +1054,13 @@ impl Simulation {
                             ordinal += 1;
                             continue;
                         }
-                        let health = self.substrate.entities.get(id).and_then(|entity| {
-                            (entity.health.current() > 0
-                                && entity.lifecycle.object_alive()
-                                && entity.lifecycle.cell_marked()
-                                && !entity.lifecycle.in_limbo())
-                            .then_some(entity.health.current())
+                        let health = self.substrate.entities.core_of(id).and_then(|core| {
+                            let status = core.status();
+                            (core.is_alive()
+                                && status.is_object_alive()
+                                && status.cell_marked()
+                                && !status.in_limbo())
+                            .then_some(core.health().current())
                         });
                         let Some(health) = health.filter(|_| {
                             tag_contains_live_trigger(
@@ -1074,17 +1095,22 @@ impl Simulation {
                         // NowDead) is passed over; it neither counts nor
                         // restarts the scan, so no refusal set is needed.
                         if ares {
-                            if self.substrate.entities.get(id).is_some_and(|entity| {
-                                entity.health.current() > 0 && entity.lifecycle.object_alive()
-                            }) {
+                            if self
+                                .substrate
+                                .entities
+                                .core_of(id)
+                                .is_some_and(|core| {
+                                    core.is_alive() && core.status().is_object_alive()
+                                })
+                            {
                                 ordinal += 1;
                                 continue;
                             }
                         } else if self
                             .substrate
                             .entities
-                            .get(id)
-                            .is_some_and(|entity| entity.health.current() >= health)
+                            .health(id)
+                            .is_some_and(|current| current.current() >= health)
                         {
                             refused.insert(id);
                         }
@@ -1159,12 +1185,16 @@ impl Simulation {
                 };
                 let mut ordinal = 0;
                 while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
-                    let eligible = self.substrate.entities.get(id).is_some_and(|e| {
-                        e.category() == crate::map::entities::EntityCategory::Structure
-                            && e.lifecycle.object_alive()
-                            && e.lifecycle.cell_marked()
-                            && !e.lifecycle.in_limbo()
-                    });
+                    let eligible = self
+                        .substrate
+                        .entities
+                        .get_with_status(id)
+                        .is_some_and(|(e, status)| {
+                            e.category() == crate::map::entities::EntityCategory::Structure
+                                && status.is_object_alive()
+                                && status.cell_marked()
+                                && !status.in_limbo()
+                        });
                     if eligible
                         && tag_contains_live_trigger(
                             &self.trigger_runtime,
@@ -1368,10 +1398,8 @@ impl Simulation {
                 let mut found = false;
                 let mut ordinal = 0;
                 while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
-                    let eligible = self.substrate.entities.get(id).is_some_and(|entity| {
-                        entity.lifecycle.object_alive()
-                            && entity.lifecycle.cell_marked()
-                            && !entity.lifecycle.in_limbo()
+                    let eligible = self.substrate.entities.status(id).is_some_and(|status| {
+                        status.is_object_alive() && status.cell_marked() && !status.in_limbo()
                     });
                     let attached = tag_contains_live_trigger(
                         &self.trigger_runtime,

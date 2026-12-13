@@ -15,10 +15,10 @@ fn building_destructor_power_owner_uses_unsampled_health_and_game_state_gate() {
         sim.houses
             .register(HouseState::new(owner, 0, None, true, 0, 10));
         insert_entity(&mut sim, 1, EntityCategory::Structure);
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.health.set_for_test(100);
-        assert!(entity.sample_building_health_for_power());
-        entity.health.set_for_test(40);
+        let (entity, health) = sim.substrate.entities.get_mut_with_health(1).unwrap();
+        health.set_for_test(100);
+        assert!(entity.sample_building_health_for_power(*health));
+        health.set_for_test(40);
         sim.power_states
             .map_mut_for_test()
             .insert(owner, PowerState::settled_for_test());
@@ -100,7 +100,7 @@ fn receiver_fatal_limbo_clears_elevated_ground_occupation() {
 
     commit_receiver_authority_lethal_hit(&mut sim, 1);
 
-    assert!(sim.substrate.entities.get(1).unwrap().lifecycle.in_limbo());
+    assert!(sim.substrate.entities.in_limbo(1));
     assert_eq!(
         sim.substrate.raw_cell_occupation.ground_bits(3, 4),
         0,
@@ -130,7 +130,7 @@ fn receiver_fatal_limbo_clears_sparse_map_dummy_reservation() {
 
     commit_receiver_authority_lethal_hit(&mut sim, 41);
 
-    assert!(sim.substrate.entities.get(41).unwrap().lifecycle.in_limbo());
+    assert!(sim.substrate.entities.in_limbo(41));
     assert_eq!(
         sim.substrate.base_reservations.dummy_mask(),
         0,
@@ -145,9 +145,9 @@ fn uninit_clears_aircraft_bridge_occupation() {
     install_fly_aircraft(&mut sim, 1, SimFixed::from_num(0));
     sim.substrate
         .entities
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .set_on_bridge(true);
+        .set_on_bridge_for_test(true);
     assert!(matches!(
         sim.try_reveal_entity(1, common_raw_request(3, 4, 5, 128, 128)),
         RevealOutcome::Revealed { .. }
@@ -158,7 +158,7 @@ fn uninit_clears_aircraft_bridge_occupation() {
     // starts a crash and does not immediately UnInit.
     sim.uninit_with_context(1, super::UninitContext::default());
 
-    assert!(sim.substrate.entities.get(1).unwrap().lifecycle.in_limbo());
+    assert!(sim.substrate.entities.in_limbo(1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0);
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(3, 4), 0);
 }

@@ -36,7 +36,11 @@ fn pair(value: &Value) -> (u16, u16) {
     )
 }
 
-pub fn candidate(input: &Value, id: u64, type_name: &str) -> GameEntity {
+pub fn candidate(
+    input: &Value,
+    id: u64,
+    type_name: &str,
+) -> (GameEntity, crate::sim::entity_store::HotRow) {
     let current = coord(&input["current"]);
     let head = coord(&input["stored_head"]);
     let kind = match input["family"].as_str().unwrap() {
@@ -69,7 +73,12 @@ pub fn candidate(input: &Value, id: u64, type_name: &str) -> GameEntity {
     entity
         .position
         .set_exact_z_leptons_for_test(Some(current.z));
-    entity.set_on_bridge(input["on_bridge"].as_bool().unwrap());
+    let mut hot = crate::sim::entity_store::HotRow::constructed(
+        entity.construction_frame_hint(),
+        100,
+    );
+    hot.status_mut_for_test()
+        .set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap());
     if input["locomotor_present"].as_bool().unwrap() {
         entity.locomotor = Some(LocomotorState::for_test_kind(kind));
         let track = {
@@ -130,7 +139,7 @@ pub fn candidate(input: &Value, id: u64, type_name: &str) -> GameEntity {
                 ry: (nav.y / 256) as u16,
             }));
     }
-    entity
+    (entity, hot)
 }
 
 pub fn terrain(input: &Value) -> ResolvedTerrainGrid {

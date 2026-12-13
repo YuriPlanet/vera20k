@@ -10,7 +10,10 @@ const WORLD: Hit = Hit::Battlefield;
 fn icon() -> Hit {
     Hit::Cameo {
         slot: 5,
-        product: CameoId::Object(crate::sim::intern::InternedId::from_index(1)),
+        product: CameoId::Object(
+            crate::sim::production::ProductionCategory::Infantry
+                .build_type(crate::sim::intern::InternedId::from_index(1)),
+        ),
         ready_building: false,
     }
 }
@@ -18,7 +21,10 @@ fn icon() -> Hit {
 fn ready() -> Hit {
     Hit::Cameo {
         slot: 0,
-        product: CameoId::Object(crate::sim::intern::InternedId::from_index(2)),
+        product: CameoId::Object(
+            crate::sim::production::ProductionCategory::Building
+                .build_type(crate::sim::intern::InternedId::from_index(2)),
+        ),
         ready_building: true,
     }
 }
@@ -701,7 +707,10 @@ fn a_parked_icon_cannot_cancel_its_replacement_in_the_same_slot() {
     let repeat = t.event(140, 2, Ended, 200., WORLD);
     let replacement = Hit::Cameo {
         slot: 5,
-        product: CameoId::Object(crate::sim::intern::InternedId::from_index(3)),
+        product: CameoId::Object(
+            crate::sim::production::ProductionCategory::Infantry
+                .build_type(crate::sim::intern::InternedId::from_index(3)),
+        ),
         ready_building: false,
     };
     assert_eq!(repeat.recheck(|_| replacement), Action::None);

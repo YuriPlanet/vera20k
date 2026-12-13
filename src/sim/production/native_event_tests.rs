@@ -358,8 +358,8 @@ fn place_uses_the_current_held_type_and_retains_original_selector_for_settlement
         changed,
         "raw PLACE must request the ordinary world/vision refresh"
     );
-    let placed = sim.entities().get(id).unwrap();
-    assert!(!placed.lifecycle.in_limbo());
+    let (placed, placed_status) = sim.entities().get_with_status(id).unwrap();
+    assert!(!placed_status.in_limbo());
     assert_eq!((placed.position.rx(), placed.position.ry()), (12, 10));
     assert_eq!(sim.interner().resolve(placed.type_ref()), "GAPOWR");
     // Both authored types have BuildCat0. The original GAGAP index is retained

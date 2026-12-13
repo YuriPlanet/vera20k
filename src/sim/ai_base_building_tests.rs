@@ -264,14 +264,7 @@ fn a_unit_of_the_house_on_the_site_makes_the_yard_try_later() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(exit, BuildingExit::TryLater);
-        assert!(
-            sim.substrate
-                .entities
-                .get(product)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(sim.substrate.entities.in_limbo(product));
         assert_eq!(node_state(&sim, owner), [((16, 16), count)]);
     }
     assert!(sim.substrate.entities.get(tank).is_some());
@@ -330,14 +323,7 @@ fn a_human_yard_places_nothing() {
     );
 
     assert_eq!(exit, BuildingExit::Failed);
-    assert!(
-        sim.substrate
-            .entities
-            .get(product)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(sim.substrate.entities.in_limbo(product));
     assert_eq!(node_state(&sim, owner), [((16, 16), 0)]);
 }
 
@@ -1141,7 +1127,7 @@ fn a_unit_with_the_yard_flag_is_not_a_construction_yard() {
         ),
         (2, "YARDU", crate::map::entities::EntityCategory::Unit),
     ] {
-        sim.substrate.entities.insert(
+        sim.substrate.entities.insert_pair(
             crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                 id,
                 12,
@@ -1159,9 +1145,9 @@ fn a_unit_with_the_yard_flag_is_not_a_construction_yard() {
         );
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
     }
 

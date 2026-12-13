@@ -186,8 +186,12 @@ fn is_firewall_type(object: &ObjectType) -> bool {
 /// section its [`FirestormWallFrame`] and an `IsTrench` trench 0 whatever
 /// its health or occupants; anything else (-1) takes the ordinary frames
 /// (`0x0043EFC6`).
-pub(crate) fn ares_static_image_frame(entity: &GameEntity, object: &ObjectType) -> Option<i32> {
-    if entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Construction) {
+pub(crate) fn ares_static_image_frame(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    object: &ObjectType,
+) -> Option<i32> {
+    if mission.effective().known() == Some(crate::sim::mission::MissionType::Construction) {
         return None;
     }
     if is_firewall_type(object) {
@@ -221,12 +225,12 @@ pub(crate) fn is_active_firestorm_wall(
     if !houses.any_active() {
         return false;
     }
-    let Some(entity) = entities.get(building) else {
+    let Some((entity, status)) = entities.get_with_status(building) else {
         return false;
     };
     Some(entity.owner()) != ignore
-        && !entity.in_limbo()
-        && entity.is_object_alive()
+        && !status.in_limbo()
+        && status.is_object_alive()
         && houses.is_active(entity.owner())
         && interner
             .object_type(entity.type_ref(), rules)
@@ -529,7 +533,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
         let owner = entity.owner();
@@ -537,6 +541,7 @@ impl Simulation {
         let globals = rules.ares_firestorm_globals();
         let centre = crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         if !changed_state {
@@ -697,8 +702,8 @@ fn ares_firewall_flags(
         let Some(neighbour) = ares_cell_building(occupancy, terrain, x + dx, y + dy) else {
             continue;
         };
-        let linked = entities.get(neighbour).is_some_and(|other| {
-            other.owner() == owner && !other.in_limbo() && other.is_object_alive()
+        let linked = entities.get_with_status(neighbour).is_some_and(|(other, status)| {
+            other.owner() == owner && !status.in_limbo() && status.is_object_alive()
         }) && ares_is_firewall(entities, interner, neighbour, rules);
         if linked {
             flags |= 1 << (direction >> 1);
@@ -723,10 +728,10 @@ impl Simulation {
         if !ares_is_firewall(&self.substrate.entities, &self.interner, id, rules) {
             return;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
-        let placed = !entity.in_limbo() && entity.is_object_alive();
+        let placed = !status.in_limbo() && status.is_object_alive();
         let (x, y) = (
             i32::from(entity.position.rx()),
             i32::from(entity.position.ry()),
@@ -884,13 +889,21 @@ pub(crate) fn ares_immolation(
     victim: u64,
     rules: &RuleSet,
 ) -> Option<Immolation> {
-    let entity = entities.get(victim)?;
-    let health = entity.health.current();
+    let (entity, core) = entities.get_with_core(victim)?;
+    let health = core.health().current();
     if health <= 0 {
         return None;
     }
-    let coords = crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain);
-    let height = crate::sim::movement::air_movement::current_fly_height(entity, resolved_terrain);
+    let coords = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        core.status().on_bridge(),
+        resolved_terrain,
+    );
+    let height = crate::sim::movement::air_movement::current_fly_height(
+        entity,
+        core.status().on_bridge(),
+        resolved_terrain,
+    );
     let globals = rules.ares_firestorm_globals();
     let event = globals
         .warhead(&rules.bridge_warheads.c4_name)
@@ -1073,10 +1086,10 @@ pub(crate) fn ares_foot_firestorm_could_apply(
     if !ares_firestorm.any_active() || !ares_firestorm_burns(entities, interner, id, rules) {
         return false;
     }
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
-    if !entity.is_object_alive() {
+    if !status.is_object_alive() {
         return false;
     }
     let Some(wall) = ares_cell_building(
@@ -1104,10 +1117,10 @@ pub(crate) fn ares_foot_firestorm(
     if !ares_firestorm.any_active() || !ares_firestorm_burns(entities, interner, id, rules) {
         return;
     }
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
-    if !entity.is_object_alive() {
+    if !status.is_object_alive() {
         return;
     }
     let Some(wall) = ares_cell_building(
@@ -1541,9 +1554,10 @@ impl Simulation {
                     effects,
                 );
                 self.object_placement_scope.close(bracket);
-                if let Some(entity) = self.substrate.entities.get_mut(section) {
+                if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(section) {
                     crate::sim::mission::authority::queue_entity_mission_deferred(
                         entity,
+                        mission,
                         crate::sim::mission::MissionId::from_known(
                             crate::sim::mission::MissionType::Construction,
                         ),

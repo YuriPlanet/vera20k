@@ -203,7 +203,7 @@ fn victims(sim: &Simulation, controller: u64) -> Vec<u64> {
 }
 
 fn queued_mission(sim: &Simulation, id: u64) -> Option<MissionType> {
-    sim.substrate.entities.get(id)?.mission.queued().known()
+    sim.substrate.entities.mission(id)?.queued().known()
 }
 
 /// One DecideUnitFate draw for a computer-owned result.
@@ -438,9 +438,8 @@ fn native_decide_unit_fate_corpus() {
         let unit = spawn(&mut sim, rules, "E1", unit_house, 12, 10);
         sim.substrate
             .entities
-            .get_mut(unit)
+            .health_mut_for_test(unit)
             .unwrap()
-            .health
             .set_for_test(int("health"));
         let controller_house = sim.interner.get("YuriCountry").unwrap();
         sim.houses
@@ -687,11 +686,11 @@ fn native_overload_update_corpus() {
             constructed["flash"].as_i64().unwrap() as i32,
             "{name}: constructor pip countdown"
         );
-        let entity = sim.substrate.entities.get_mut(mind).unwrap();
+        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(mind).unwrap();
         entity.install_capture_manager(Box::new(manager));
         if input.get("kill").is_some() {
             // Dies to the first damaging row, as the fixture's owner does.
-            entity.health.set_for_test(50);
+            hot.health_mut().set_for_test(50);
         }
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let location = glam::IVec3::new(location.x, location.y, location.z);
@@ -719,7 +718,7 @@ fn native_overload_update_corpus() {
                     manager.nodes = nodes(count.as_i64().unwrap());
                 });
             }
-            let health = sim.substrate.entities.get(mind).unwrap().health.current();
+            let health = sim.substrate.entities.health(mind).unwrap().current();
             let systems: Vec<u64> = sim.particle_systems().iter().map(|(&id, _)| id).collect();
             sim.sound_events.clear_for_test();
 
@@ -765,8 +764,8 @@ fn native_overload_update_corpus() {
                 - sim
                     .substrate
                     .entities
-                    .get(mind)
-                    .map_or(0, |entity| entity.health.current());
+                    .health(mind)
+                    .map_or(0, |health| health.current());
             assert_eq!(dealt, native_damage, "{name} frame {frame}");
             // The voice plays at the controller's Location on both sides.
             let voices: Vec<glam::IVec3> = sim
@@ -831,11 +830,7 @@ fn native_overload_update_corpus() {
         }
 
         let final_state = &case["final"];
-        let alive = sim
-            .substrate
-            .entities
-            .get(mind)
-            .is_some_and(|entity| entity.lifecycle.object_alive());
+        let alive = sim.substrate.entities.is_object_alive(mind);
         assert_eq!(alive, final_state["alive"] != 0, "{name}");
         if alive {
             // This legacy fixture executes only CaptureManager::Update:
@@ -951,19 +946,21 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         })
     };
     let compare_actor = |world: &Simulation, id: u64, expected: &Value| {
-        let actor = world.substrate.entities.get(id).unwrap();
+        let (actor, core) = world.substrate.entities.get_with_core(id).unwrap();
+        let status = core.status();
         let manager = actor.capture_manager().unwrap();
         let point = crate::sim::movement::ground_pose::object_location(
             actor,
+            status.on_bridge(),
             world.map.resolved_terrain.as_ref(),
         );
-        assert_eq!(json!(actor.health.current()), expected["health"]);
+        assert_eq!(json!(core.health().current()), expected["health"]);
         assert_eq!(
-            json!(u8::from(actor.lifecycle.object_alive())),
+            json!(u8::from(status.is_object_alive())),
             expected["alive"]
         );
         assert_eq!(
-            json!(u8::from(actor.lifecycle.in_limbo())),
+            json!(u8::from(status.in_limbo())),
             expected["limbo"]
         );
         assert_eq!(json!([point.x, point.y, point.z]), expected["location"]);
@@ -1017,9 +1014,9 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
             world
                 .session
                 .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-            let actor = world.substrate.entities.get(mind).unwrap();
+            let (actor, actor_hot) = world.substrate.entities.get_with_hot(mind).unwrap();
             assert_eq!(
-                json!(actor.mission.current().raw()),
+                json!(actor_hot.mission().current().raw()),
                 row["context"]["mission"]
             );
             assert_eq!(
@@ -1277,11 +1274,11 @@ fn a_released_captive_resumes_its_attack_move() {
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    let captive = sim.substrate.entities.get(gi).unwrap();
+    let (captive, captive_hot) = sim.substrate.entities.get_with_hot(gi).unwrap();
     assert!(captive.seldom.mega_mission.is_attack_move());
     assert_eq!(captive.navigation.nav_com(), None);
     assert_eq!(
-        captive.mission.effective().known(),
+        captive_hot.mission().effective().known(),
         Some(MissionType::Guard)
     );
 
@@ -1300,10 +1297,10 @@ fn a_released_captive_resumes_its_attack_move() {
         &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(owner(&sim, gi), "Americans");
-    let freed = sim.substrate.entities.get(gi).unwrap();
+    let (freed, freed_hot) = sim.substrate.entities.get_with_hot(gi).unwrap();
     assert!(freed.seldom.mega_mission.is_attack_move());
     assert_eq!(freed.navigation.nav_com(), Some(NavTargetRef::cell(30, 30)));
-    assert_eq!(freed.mission.effective().known(), Some(MissionType::Move));
+    assert_eq!(freed_hot.mission().effective().known(), Some(MissionType::Move));
 }
 
 /// Techno6FA6F5 checks a carried bomb before CaptureManager471A50. A
@@ -1351,8 +1348,8 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
 
     for _ in 0..=fuse_visits {
         let sim = scene.simulation();
-        let controller = sim.entities().get(mind).unwrap();
-        assert!(controller.lifecycle.object_alive());
+        let (controller, controller_status) = sim.entities().get_with_status(mind).unwrap();
+        assert!(controller_status.is_object_alive());
         let expired = sim
             .bombs
             .record(mind)
@@ -1360,15 +1357,14 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
             .expired(sim.session.binary_frame() as i32);
         if expired {
             assert_eq!(controller.capture_manager().unwrap().overload_countdown, 0);
-            assert!(controller.health.current() <= rules.combat_damage.ivan_damage);
+            assert!(
+                sim.substrate.entities.health(mind).unwrap().current()
+                    <= rules.combat_damage.ivan_damage
+            );
             let before = spark_ids(&scene);
             scene.step();
             assert!(
-                scene
-                    .simulation()
-                    .entities()
-                    .get(mind)
-                    .is_none_or(|actor| !actor.lifecycle.object_alive()),
+                !scene.simulation().entities().is_object_alive(mind),
                 "the real Ivan blast must kill the controller"
             );
             let original_owner = scene.simulation().interner.get("Russians").unwrap();
@@ -1894,16 +1890,19 @@ fn ra2_capture_commences_guard_on_a_moving_attacking_victim() {
     let victim = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
     let target = spawn(&mut sim, &rules, "E1", "YuriCountry", 14, 10);
     {
-        let entity = sim.substrate.entities.get_mut(victim).unwrap();
-        entity
-            .mission
+        let (_, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(victim)
+            .unwrap();
+        hot.mission_mut()
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
-        entity
-            .attack_target
+        hot.attack_target_mut()
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target)));
-        let next = entity.body_facing.destination().wrapping_add(0x4000);
-        assert!(entity.body_facing.set(next, now));
-        assert!(entity.body_facing.is_rotating(now));
+        let body_facing = hot.body_facing_mut();
+        let next = body_facing.destination().wrapping_add(0x4000);
+        assert!(body_facing.set(next, now));
+        assert!(body_facing.is_rotating(now));
     }
 
     assert!(sim.capture_unit(
@@ -1913,9 +1912,11 @@ fn ra2_capture_commences_guard_on_a_moving_attacking_victim() {
         None,
         &mut FrameEffects::default()
     ));
-    let entity = sim.substrate.entities.get(victim).unwrap();
-    assert_eq!(entity.attack_target.target(), None);
-    assert_eq!(entity.mission.current().known(), Some(MissionType::Guard));
+    assert_eq!(sim.substrate.entities.attack_target_of(victim), None);
+    assert_eq!(
+        sim.substrate.entities.mission(victim).unwrap().current().known(),
+        Some(MissionType::Guard)
+    );
 }
 
 /// game.exe `CaptureManagerClass::CanCapture @ 0x00467F80` checks only owner,
@@ -1930,9 +1931,8 @@ fn ra2_can_capture_matches_game_exe_gates() {
     let building = spawn(&mut sim, &rules, "GAPOWR", "Russians", 14, 10);
     sim.substrate
         .entities
-        .get_mut(building)
+        .mission_mut_for_test(building)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Selling), 0);
 
     assert!(!can_capture(

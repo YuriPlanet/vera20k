@@ -566,37 +566,24 @@ fn assert_retail_amcv_sight_raster(moving: bool) {
                 [2, 2, 1, 1],
                 crate::sim::world::UninitContext::new(&runtime.resources.rules),
             ));
-            assert!(
-                !runtime
-                    .simulation
-                    .entities()
-                    .get(source_id)
-                    .unwrap()
-                    .in_playfield()
-            );
+            assert!(!runtime.simulation.entities().in_playfield(source_id));
             assert!(runtime.simulation.change_visible_map_area(
                 restore_local_size,
                 crate::sim::world::UninitContext::new(&runtime.resources.rules),
             ));
-            assert!(
-                runtime
-                    .simulation
-                    .entities()
-                    .get(source_id)
-                    .unwrap()
-                    .in_playfield()
-            );
+            assert!(runtime.simulation.entities().in_playfield(source_id));
             assert_eq!(runtime.simulation.session().tick(), 2);
         }
-        let entity = scene.sim().entities().get(source_id).unwrap();
-        assert!(entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo());
-        assert!(entity.lifecycle.cell_marked() && entity.in_playfield());
+        let (entity, status) = scene.sim().entities().get_with_status(source_id).unwrap();
+        assert!(status.is_object_alive() && !status.in_limbo());
+        assert!(status.cell_marked() && status.in_playfield());
         let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let xyz = [
             coord.x,
             coord.y,
             crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
+                status.on_bridge(),
                 scene.sim().resolved_terrain(),
             ),
         ];

@@ -602,7 +602,7 @@ impl SuppliedFootFixture {
             }
             supplied_poses.insert(id, pose);
             let hostile = pointer == &setup["candidate"] || extra.is_some();
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
+            let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
                 id,
                 (placed[0] / 256) as u16,
                 (placed[1] / 256) as u16,
@@ -619,6 +619,7 @@ impl SuppliedFootFixture {
                 0,
                 object.sight as u16,
                 !infantry,
+                0,
             );
             entity
                 .position
@@ -629,8 +630,9 @@ impl SuppliedFootFixture {
             entity
                 .position
                 .set_exact_z_leptons_for_test(Some(placed[2]));
-            entity
-                .lifecycle
+            let status = hot.status_mut_for_test();
+            status
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(if pointer == &setup["candidate"] {
                     input["candidate_live"] != true
                 } else if let Some(extra) = extra {
@@ -650,11 +652,11 @@ impl SuppliedFootFixture {
                 // Preserve both explicitly supplied lifecycle bytes. Native
                 //6F7D98 rejects InLimbo; the earlier scratch observation of
                 //a limbo-only hit came from prototype_restore, not this row.
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(control["limbo"] != 0);
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_object_alive_for_test(control["alive"] != 0);
             }
             if let Some(control) = supplied_lifecycle {
@@ -666,22 +668,23 @@ impl SuppliedFootFixture {
                 // These receipts occur after prototype_restore and the row's
                 // explicit controls. Do not infer extra-candidate liveness
                 // from the earlier scan arrays or outside-row scratch writes.
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(control["limbo"] != 0);
-                entity
-                    .lifecycle
+                status
+                    .lifecycle_mut_for_test()
                     .set_object_alive_for_test(control["alive"] != 0);
             }
-            entity.lifecycle.set_cell_marked_for_test(true);
-            entity.set_in_playfield(true);
+            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status.set_in_playfield_for_test(true);
             entity.locomotor = Some(LocomotorState::from_object_type(object, 0));
             if infantry {
                 entity.infantry = Some(InfantryRuntime::new());
             }
             if id == actor {
                 let before = &row["before"];
-                entity.mission.apply_test_fixture(MissionTestFixture {
+                hot.mission_mut_for_test()
+                    .apply_test_fixture(MissionTestFixture {
                     current: MissionId::from_raw(signed(&before["mission"])),
                     suspended: MissionId::NONE,
                     queued: MissionId::from_raw(signed(&before["queued"])),
@@ -696,7 +699,6 @@ impl SuppliedFootFixture {
                 });
                 let target = |pointer: &Value| supplied_target(&pointers, &cells, pointer);
                 entity.set_archive_target(target(&before["archive"]));
-                entity.attack_target.set_for_test(target(&before["target"]));
                 // The oracle writes raw NavCom without Move_To. A supplied
                 // nonnull NavCom therefore does not arm Walk's moving byte.
                 entity
@@ -780,9 +782,6 @@ impl SuppliedFootFixture {
                         .mission_leaf
                         .set_infantry_doing_verified(signed(&before["doing"]))
                         .unwrap();
-                    if let Some(words) = before["primary_facing_words"].as_array() {
-                        entity.body_facing.snap(signed(&words[0]) as u16, 1);
-                    }
                     entity
                         .infantry
                         .as_mut()
@@ -799,10 +798,23 @@ impl SuppliedFootFixture {
                 }
             }
             let inserted_id = entity.stable_id();
-            sim.substrate.entities.insert(entity);
+            sim.substrate.entities.insert_with_hot_for_test(entity, hot);
             if id == actor {
                 let before = &row["before"];
+                let target = |pointer: &Value| supplied_target(&pointers, &cells, pointer);
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(inserted_id)
+                    .unwrap()
+                    .set_for_test(target(&before["target"]));
                 if infantry {
+                    if let Some(words) = before["primary_facing_words"].as_array() {
+                        sim.substrate
+                            .entities
+                            .body_facing_mut_for_test(inserted_id)
+                            .unwrap()
+                            .snap(signed(&words[0]) as u16, 1);
+                    }
                     let words = before["sequence_timer_words"].as_array();
                     let word = |index| words.and_then(|w| w.get(index)).map_or(0, signed);
                     sim.substrate.entities.install_native_stage_fixture(
@@ -829,21 +841,29 @@ impl SuppliedFootFixture {
         if row["destination_input_readback"].is_object() {
             let before = &row["destination_input_readback"]["archive_object"];
             let archive_id = pointers[setup["victim"].as_str().unwrap()];
-            let archive = sim.substrate.entities.get_mut(archive_id).unwrap();
-            archive.mission.apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_raw(signed(&before["mission"])),
-                suspended: MissionId::NONE,
-                queued: MissionId::from_raw(signed(&before["queued"])),
-                movement_bypass_latch: 0,
-                handler_state: signed(&before["status"]) as u32,
-                mission_start_frame: 0,
-                ai_counter: signed(&before["visit"]) as u32,
-                dispatch_timer: MissionDispatchTimer::from_raw(
-                    signed(&before["dispatch"][0]),
-                    signed(&before["dispatch"][1]),
-                ),
-            });
-            archive.set_on_bridge(before["on_bridge"] != 0);
+            let (_, mut archive_hot) = sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(archive_id)
+                .unwrap();
+            archive_hot
+                .mission_mut()
+                .apply_test_fixture(MissionTestFixture {
+                    current: MissionId::from_raw(signed(&before["mission"])),
+                    suspended: MissionId::NONE,
+                    queued: MissionId::from_raw(signed(&before["queued"])),
+                    movement_bypass_latch: 0,
+                    handler_state: signed(&before["status"]) as u32,
+                    mission_start_frame: 0,
+                    ai_counter: signed(&before["visit"]) as u32,
+                    dispatch_timer: MissionDispatchTimer::from_raw(
+                        signed(&before["dispatch"][0]),
+                        signed(&before["dispatch"][1]),
+                    ),
+                });
+            archive_hot
+                .status_mut()
+                .set_on_bridge_for_test(before["on_bridge"] != 0);
             sim.substrate
                 .entities
                 .passive_scan_mut_for_test(archive_id)
@@ -900,7 +920,7 @@ impl SuppliedFootFixture {
         // not reinsert Display or relocate the native Cell lists. In
         // particular a NullCoord archive keeps its original Display slot.
         for (id, pose) in supplied_poses {
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
             entity.position.set_rx_for_test((pose[0] / 256) as u16);
             entity.position.set_ry_for_test((pose[1] / 256) as u16);
             entity
@@ -911,7 +931,7 @@ impl SuppliedFootFixture {
                 .set_sub_y_for_test(SimFixed::from_num(pose[1] % 256));
             entity.position.set_exact_z_leptons_for_test(Some(pose[2]));
             if id == actor {
-                entity.set_on_bridge(row["before"]["on_bridge"] != 0);
+                status.set_on_bridge_for_test(row["before"]["on_bridge"] != 0);
             }
         }
         let fixture = Self {
@@ -1093,19 +1113,25 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
 ) {
     let name = row["input"]["name"].as_str().unwrap();
     let expected = &row["after"];
-    let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
+    let (actor, actor_hot) = fixture
+        .sim
+        .substrate
+        .entities
+        .get_with_hot(fixture.actor)
+        .unwrap();
+    let actor_mission = actor_hot.mission();
     assert_eq!(
-        actor.mission.current().raw(),
+        actor_mission.current().raw(),
         signed(&expected["mission"]),
         "{name}: mission"
     );
     assert_eq!(
-        actor.mission.queued().raw(),
+        actor_mission.queued().raw(),
         signed(&expected["queued"]),
         "{name}: queued"
     );
     assert_eq!(
-        actor.mission.handler_state(),
+        actor_mission.handler_state(),
         signed(&expected["status"]) as u32,
         "{name}: status"
     );
@@ -1125,7 +1151,7 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         "{name}: archive"
     );
     assert_eq!(
-        actor.attack_target.target(),
+        fixture.sim.substrate.entities.attack_target_of(fixture.actor),
         fixture.target(&expected["target"]),
         "{name}: TarCom"
     );
@@ -1141,8 +1167,8 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
     );
     assert_eq!(
         [
-            actor.mission.dispatch_timer().start_frame(),
-            actor.mission.dispatch_timer().delay()
+            actor_mission.dispatch_timer().start_frame(),
+            actor_mission.dispatch_timer().delay()
         ],
         [
             signed(&expected["dispatch"][0]),
@@ -1174,7 +1200,7 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         "{name}: physical XYZ"
     );
     assert_eq!(
-        actor.on_bridge(),
+        fixture.sim.substrate.entities.on_bridge(fixture.actor),
         expected["on_bridge"] != 0,
         "{name}: OnBridge"
     );
@@ -1209,7 +1235,12 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         }
         if expected["primary_facing_words"].is_array() {
             assert_eq!(
-                actor.body_facing_current(1),
+                fixture
+                    .sim
+                    .substrate
+                    .entities
+                    .body_facing_current(fixture.actor, 1)
+                    .unwrap(),
                 signed(&expected["primary_facing_words"][0]) as u16,
                 "{name}: primary facing"
             );
@@ -1335,9 +1366,9 @@ fn original_ground_fireup_stage_uses_absolute_native_frames() {
             .sim
             .substrate
             .entities
-            .get_mut(fixture.actor)
+            .status_mut_for_test(fixture.actor)
             .unwrap()
-            .set_on_bridge(case["input"]["source_on_bridge"] != 0);
+            .set_on_bridge_for_test(case["input"]["source_on_bridge"] != 0);
         let rng = (
             fixture.sim.scenario_rng.logical_state(),
             fixture.sim.main_rng.logical_state(),
@@ -1530,14 +1561,14 @@ fn dying_infantry_visits_shared_native_clock() {
         crate::sim::world::InfantryDeathSequence::Die1,
         &rules,
     );
-    let (actor, stage) = fixture
+    let (_, mut hot) = fixture
         .sim
         .substrate
         .entities
-        .get_mut_with_stage(fixture.actor)
+        .hot_slot_mut_for_test(fixture.actor)
         .unwrap();
-    actor.health.set_for_test(0);
-    *stage = native_clock_fixture(&frame["before"]);
+    hot.health_mut().set_for_test(0);
+    *hot.stage_mut() = native_clock_fixture(&frame["before"]);
     fixture.sim.object_ai_visit_one(
         fixture.actor,
         Some(&rules),

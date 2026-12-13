@@ -194,12 +194,15 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         mover.set_owner_for_test(ours);
         mover.set_type_ref_for_test(sim.intern("MOVER"));
         mover.set_category_for_test(EntityCategory::Unit);
-        mover.set_in_playfield(flag("in_playfield"));
         if flag("mission_only") {
             mover.seldom.mission_only.mark();
         }
         mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         sim.entities_mut_for_test().insert(mover);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(90)
+            .unwrap()
+            .set_in_playfield_for_test(flag("in_playfield"));
         sim.substrate_mut_for_test()
             .mission_assign_exact(
                 90,
@@ -212,9 +215,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         if let Some(queued) = input["queued"].as_i64() {
             use crate::sim::mission::{MissionDispatchTimer, MissionId, state::MissionTestFixture};
             sim.entities_mut_for_test()
-                .get_mut(90)
+                .mission_mut_for_test(90)
                 .unwrap()
-                .mission
                 .apply_test_fixture(MissionTestFixture {
                     current: MissionId::from_raw(input["mission"].as_i64().unwrap_or(5) as i32),
                     queued: MissionId::from_raw(queued as i32),
@@ -355,24 +357,34 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                         .navigation
                         .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
                 }
-                if node["turn"].as_bool().unwrap_or(false) {
+                let turning_facing = if node["turn"].as_bool().unwrap_or(false) {
                     let mut facing = crate::sim::movement::FacingClass::new(0, 5);
                     facing.set(0x4000, 100);
-                    blocker.body_facing = facing;
-                }
+                    Some(facing)
+                } else {
+                    None
+                };
+                let mut gate_mission = None;
                 if node["gate"].as_bool().unwrap_or(false) {
                     let opened = node["open"].as_bool().unwrap_or(false);
                     blocker.building.install_gate_for_test();
                     if opened {
+                        let mut mission = crate::sim::mission::MissionCom::default();
                         crate::sim::test_hooks::queue_entity_mission_deferred_for_test(
                             &mut blocker,
+                            &mut mission,
                             crate::sim::mission::MissionId::from_known(
                                 crate::sim::mission::MissionType::Open,
                             ),
                         );
-                        crate::sim::test_hooks::commence_entity_mission_for_test(&mut blocker, 100);
+                        crate::sim::test_hooks::commence_entity_mission_for_test(
+                            &mut blocker,
+                            &mut mission,
+                            100,
+                        );
                         blocker.open_door(0, 100);
                         blocker.advance_door_for_test(100);
+                        gate_mission = Some(mission);
                     }
                 }
                 if node["cloaked"].as_bool().unwrap_or(false) {
@@ -381,6 +393,16 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     blocker.install_cloak(Some(Box::new(cloak)));
                 }
                 sim.entities_mut_for_test().insert(blocker);
+                if let Some(mission) = gate_mission {
+                    *sim.entities_mut_for_test()
+                        .mission_mut_for_test(id)
+                        .unwrap() = mission;
+                }
+                if let Some(facing) = turning_facing {
+                    *sim.entities_mut_for_test()
+                        .body_facing_mut_for_test(id)
+                        .unwrap() = facing;
+                }
                 sim.entities_mut_for_test()
                     .set_foot_occupation_enabled_for_test(
                         id,

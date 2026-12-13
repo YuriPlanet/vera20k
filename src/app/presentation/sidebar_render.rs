@@ -1045,17 +1045,23 @@ fn build_view(
             item.alt_cameo = !item.is_superweapon
                 && house.is_some_and(|house| {
                     rules.is_some_and(|rules| {
-                        rules.object(&item.type_id).is_some_and(|obj| {
-                            let country = simulation
-                                .map_or("", |sim| sim.interner().resolve(house.house_type_id()));
-                            shows_alt_cameo(
-                                house,
-                                obj,
-                                rules,
-                                country,
-                                atlas.has_alternate(&item.type_id),
+                        rules
+                            .object_in_category(
+                                item.queue_category.object_category(),
+                                &item.type_id,
                             )
-                        })
+                            .is_some_and(|obj| {
+                                let country = simulation.map_or("", |sim| {
+                                    sim.interner().resolve(house.house_type_id())
+                                });
+                                shows_alt_cameo(
+                                    house,
+                                    obj,
+                                    rules,
+                                    country,
+                                    atlas.has_alternate(&item.type_id),
+                                )
+                            })
                     })
                 });
             item.has_cameo_art = if item.is_superweapon {
@@ -1953,7 +1959,8 @@ mod tests {
             .register(HouseState::new(owner, 0, None, true, 1000, 10));
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(owner));
-        let infantry = sim.interner().get("E1").unwrap();
+        let infantry = crate::sim::production::ProductionCategory::Infantry
+            .build_type(sim.interner().get("E1").unwrap());
         let cameo = Cameo {
             id: CameoId::Object(infantry),
             tab: SidebarTab::Infantry,
@@ -2007,7 +2014,11 @@ mod tests {
         let infantry = interner.intern("TESTSOLDIER");
         let building = interner.intern("TESTYARD");
         let cameo = |id, tab| Cameo {
-            id: CameoId::Object(id),
+            id: CameoId::Object(if tab == SidebarTab::Infantry {
+                crate::sim::production::ProductionCategory::Infantry.build_type(id)
+            } else {
+                crate::sim::production::ProductionCategory::Building.build_type(id)
+            }),
             tab,
             available: true,
             key: CameoKey::Techno {
@@ -2208,7 +2219,7 @@ pub(crate) struct UiFrame {
     /// `production::cameo_draw_state` of each of those build options' types:
     /// what `StripClass::Draw` asks of every entry it draws.
     cameo_draw: std::collections::HashMap<
-        crate::sim::intern::InternedId,
+        crate::sim::production::BuildTypeId,
         crate::sim::production::CameoDrawState,
     >,
     /// Each live bomb's ticking loop, in carrier order
@@ -2253,9 +2264,13 @@ impl UiFrame {
                 .build_options
                 .iter()
                 .filter_map(|option| {
-                    let object = rules.object(sim.interner().resolve(option.type_id))?;
-                    Some((
+                    let object = sim.interner().object_type_in_category(
                         option.type_id,
+                        option.object_category,
+                        rules,
+                    )?;
+                    Some((
+                        option.build_type(),
                         production::cameo_draw_state(sim, rules, owner, object),
                     ))
                 })
@@ -2329,7 +2344,7 @@ impl UiFrame {
     /// asked.
     pub(crate) fn cameo_draw_state(
         &self,
-        type_id: crate::sim::intern::InternedId,
+        type_id: crate::sim::production::BuildTypeId,
     ) -> crate::sim::production::CameoDrawState {
         self.cameo_draw
             .get(&type_id)

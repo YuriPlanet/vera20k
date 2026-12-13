@@ -70,7 +70,10 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
 
     let sim = scene.sim();
     let rules = &scene.runtime.resources.rules;
-    let entity = sim.entities().get(actor_id).expect("spawned SHP entity");
+    let (entity, entity_status) = sim
+        .entities()
+        .get_with_status(actor_id)
+        .expect("spawned SHP entity");
     let presented = crate::app::presentation::frame::PresentationFrame::capture(
         &scene.runtime,
         &Default::default(),
@@ -81,7 +84,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     let owner = sim.interner().resolve(entity.owner());
     assert_eq!(type_id, expected_type);
     assert_eq!(owner, owner_name);
-    assert!(entity.lifecycle.object_alive());
+    assert!(entity_status.is_object_alive());
     let object = rules.object(type_id).expect("retail ObjectType");
     assert!(!object.no_shadow, "{type_id} leaves NoShadow unset");
 
@@ -98,7 +101,11 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                     .expect("retail Unit layout"),
                 crate::sim::animation::shp_vehicle_facing_slot(
                     8,
-                    u16::from(entity.body_facing_byte(sim.session().binary_frame())) << 8,
+                    u16::from(
+                        sim.entities()
+                            .body_facing_byte(entity.stable_id(), sim.session().binary_frame())
+                            .unwrap(),
+                    ) << 8,
                     false,
                     false,
                 ),
@@ -122,7 +129,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                     .then_some(art.map_or(9, |entry| entry.building_gate_stages)),
                 occupants: object.can_be_occupied.then_some(occupants as i32),
                 tech_level: sim.object_tech_level(object),
-                selling: entity.building_down(),
+                selling: entity.building_down(hot.mission()),
                 buildup: [0, 1],
                 ordinary: art.map_or([[0, 1]; 4], |entry| {
                     entry
@@ -130,7 +137,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                         .map(|[start, count, _]| [start, count])
                 }),
             },
-            entity.health,
+            hot.health(),
             object.strength,
             rules.general.condition_yellow,
             rules.general.condition_red,

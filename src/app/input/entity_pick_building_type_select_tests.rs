@@ -19,19 +19,27 @@ use crate::sim::world::Simulation;
 /// One ordinary building (`GAPOWR`, no `UndeploysInto`) and one construction
 /// yard that undeploys into its vehicle form.
 fn rules(general: &str) -> RuleSet {
+    rules_with_gapowr(general, "")
+}
+
+fn rules_with_gapowr(general: &str, gapowr_extra: &str) -> RuleSet {
     let ini = format!(
         "[General]\n{general}\
          [BuildingTypes]\n0=GAPOWR\n1=GACNST\n\
          [VehicleTypes]\n0=AMCV\n\
-         [GAPOWR]\nStrength=750\n\
+         [GAPOWR]\nStrength=750\n{gapowr_extra}\
          [GACNST]\nStrength=1000\nUndeploysInto=AMCV\n\
          [AMCV]\nStrength=200\n"
     );
     RuleSet::from_ini(&IniFile::from_str(&ini)).expect("rules read")
 }
 
-fn structure(id: u64, owner: InternedId, type_ref: InternedId) -> GameEntity {
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+fn structure(
+    id: u64,
+    owner: InternedId,
+    type_ref: InternedId,
+) -> (GameEntity, crate::sim::entity_store::HotRow) {
+    let (entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
         id,
         10 + id as u16,
         10,
@@ -44,14 +52,23 @@ fn structure(id: u64, owner: InternedId, type_ref: InternedId) -> GameEntity {
         0,
         5,
         false,
+        0,
     );
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    (entity, hot)
 }
 
-fn vehicle(id: u64, owner: InternedId, type_ref: InternedId) -> GameEntity {
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+fn vehicle(
+    id: u64,
+    owner: InternedId,
+    type_ref: InternedId,
+) -> (GameEntity, crate::sim::entity_store::HotRow) {
+    let (entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
         id,
         10 + id as u16,
         10,
@@ -64,10 +81,15 @@ fn vehicle(id: u64, owner: InternedId, type_ref: InternedId) -> GameEntity {
         0,
         5,
         false,
+        0,
     );
-    entity.lifecycle.set_object_alive_for_test(true);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    (entity, hot)
 }
 
 /// `(sim, order)`, with entity 1 selected and entity 2 of the same type.
@@ -76,7 +98,9 @@ fn two_buildings(type_id: &str) -> (Simulation, Vec<u64>) {
     let owner = sim.intern("me");
     let ty = sim.intern(type_id);
     for id in [1u64, 2] {
-        sim.entities_mut_for_test().insert(structure(id, owner, ty));
+        let (entity, hot) = structure(id, owner, ty);
+        sim.entities_mut_for_test()
+            .insert_with_hot_for_test(entity, hot);
     }
     (sim, vec![1, 2])
 }
@@ -114,6 +138,23 @@ fn a_plain_building_is_not_a_type_select_seed_without_the_switch() {
     assert!(
         tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
         "the retail gate admits no plain building"
+    );
+}
+
+#[test]
+fn a_considered_vehicle_is_a_type_select_seed() {
+    let (sim, order) = two_buildings("GAPOWR");
+    let rules = rules_with_gapowr("Phobos=yes\n", "ConsideredVehicle=yes\n");
+    assert!(
+        rules
+            .object("GAPOWR")
+            .is_some_and(|object| object.is_1x1_with_undeploy()),
+        "ConsideredVehicle=yes replaces the stock CanBeSelectedNow answer"
+    );
+    assert!(rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        tap(sim.entities(), &order, &rules, sim.interner()),
+        vec![1, 2]
     );
 }
 
@@ -163,7 +204,9 @@ fn ra2_type_select_takes_the_screens_buildings_then_the_maps() {
     let owner = sim.intern("me");
     let ty = sim.intern("GAPOWR");
     for id in [1u64, 2, 3] {
-        sim.entities_mut_for_test().insert(structure(id, owner, ty));
+        let (entity, hot) = structure(id, owner, ty);
+        sim.entities_mut_for_test()
+            .insert_with_hot_for_test(entity, hot);
     }
     let mut rules = rules("");
     rules.set_ra2_for_test(true);
@@ -262,10 +305,12 @@ fn npatch_type_select_keeps_the_mcv_and_the_yard_apart() {
     let owner = sim.intern("me");
     let mcv_type = sim.intern("AMCV");
     let yard_type = sim.intern("GACNST");
+    let (mcv, mcv_hot) = vehicle(1, owner, mcv_type);
     sim.entities_mut_for_test()
-        .insert(vehicle(1, owner, mcv_type));
+        .insert_with_hot_for_test(mcv, mcv_hot);
+    let (yard, yard_hot) = structure(2, owner, yard_type);
     sim.entities_mut_for_test()
-        .insert(structure(2, owner, yard_type));
+        .insert_with_hot_for_test(yard, yard_hot);
     let order = vec![1u64, 2];
 
     // T with the MCV selected gathers MCVs, not the yard it deploys into.
