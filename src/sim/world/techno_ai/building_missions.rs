@@ -440,6 +440,14 @@ pub(super) fn dispatch(
     };
     let current = sim.substrate.entities.mission_at(slot).current().known();
     let now = sim.session.binary_frame();
+    if current == Some(MissionType::Repair) {
+        crate::sim::docking::airfield_reload::periodic_repairs_for_dock(
+            sim,
+            rules,
+            id,
+            &mut ctx.effects,
+        );
+    }
     if !sim.substrate.entities.mission_handler_due_at(slot, now) {
         return;
     }
@@ -2317,8 +2325,7 @@ fn arm_delayed_fire(
         return;
     };
     entity.building.pending_building_fire.arm(delay, fire);
-    let damaged =
-        requested_damage_state(*health, obj.strength, rules.general.condition_yellow);
+    let damaged = requested_damage_state(*health, obj.strength, rules.general.condition_yellow);
     clear_building_anim_slot(
         &mut *substrate,
         &mut *terrain_objects,

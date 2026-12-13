@@ -137,7 +137,9 @@
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
 //! and the custom overpower thresholds (a BuildingType's
 //! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
-//! `ElectricAssaultLevel`). `AllowParallelAIQueues`, which Ares reads too, turns
+//! `ElectricAssaultLevel`), and the custom unit-repair buildings (a
+//! BuildingType's `Units.RepairRate`/`Units.RepairStep`/`Units.RepairPercent`/
+//! `Units.UseRepairCost`). `AllowParallelAIQueues`, which Ares reads too, turns
 //! neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

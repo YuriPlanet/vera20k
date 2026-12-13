@@ -2940,6 +2940,24 @@ pub struct ObjectType {
     /// Whether this building reloads ammo for docked aircraft (UnitReload=yes in rules.ini).
     /// Used by Airfields (GAAIRC, NAAIRC).
     pub unit_reload: bool,
+    /// Phobos `BuildingTypeExt::Units_RepairRate`: the repair-service cadence
+    /// in game minutes for `UnitRepair=`, `UnitReload=`, `Hospital=` and
+    /// `Armory=` buildings. `None` keeps the stock rate at the caller: Rules
+    /// `URepairRate` for UnitRepair, `ReloadRate` for UnitReload's periodic
+    /// arm, and `IRepairRate` for Hospital and Armory. A negative value on
+    /// `UnitReload` suppresses its repair arm but leaves reloading active.
+    pub phobos_units_repair_rate: Option<f64>,
+    /// Phobos `BuildingTypeExt::Units_RepairStep`: Strength restored per paid
+    /// repair tick. `None` keeps the recipient's stock step: `IRepairStep`
+    /// for infantry, Rules `RepairStep` otherwise.
+    pub phobos_units_repair_step: Option<i32>,
+    /// Phobos `BuildingTypeExt::Units_RepairPercent`: the repair-cost
+    /// multiplier, defaulting to Rules `RepairPercent`.
+    pub phobos_units_repair_percent: Option<f64>,
+    /// Phobos `BuildingTypeExt::Units_UseRepairCost`: whether a repair tick
+    /// pays. `None` keeps the stock category default: false for infantry,
+    /// true for every other recipient.
+    pub phobos_units_use_repair_cost: Option<bool>,
     /// Whether this building is a helipad (Helipad=yes in rules.ini).
     pub helipad: bool,
     /// Signed BuildingType+1780 (`NumberOfDocks`), constructor45E28A default1.

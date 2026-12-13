@@ -133,6 +133,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` Ausgangsverstärkungen, `PowerPlant.DamageFactor` und Platzierungsbereichsringe)
 - [Schadensound von Gebäuden abschalten](phobos-disable-damage-sound.md) (`DisableDamageSound` eines BuildingType unterdrückt den eigenen und den globalen Treffersound)
 - [Überlastungslogik anpassen](phobos-custom-overpower.md) (`Overpower.KeepOnline`, `Overpower.ChargeWeapon` und `ElectricAssaultLevel` setzen die Ladeschwellen der Tesla-Spule)
+- [Reparaturgebäude anpassen](phobos-custom-unit-repair.md) (`Units.RepairRate`, `Units.RepairStep`, `Units.RepairPercent` und `Units.UseRepairCost` stimmen Depot-, Hospital-, Lade- und Waffenkammer-Service ab)
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` pro Gefechtskopf und global, und die luftgestützte `DamageSelf` Lösung)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in einem `[Projectiles]`-Eintrag)
 - [Benutzerdefiniertes Explosionsverhalten](phobos-explodes-customization.md) (`Explodes.KillPassengers` und `Explodes.DuringBuildup`, global und pro Typ)
