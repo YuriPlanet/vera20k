@@ -1252,12 +1252,15 @@ impl KeptMapFiles {
     /// The last folder is the writable Maps tree. Earlier roots are flat.
     pub fn scan(folders: &[&Path]) -> Self {
         let mut files = Self::default();
+        let Some((_, higher)) = folders.split_last() else {
+            return files;
+        };
         for (i, folder) in folders.iter().enumerate() {
             let mut stems = Vec::new();
             let paths =
                 crate::util::case_insensitive_path::native_listing(folder).unwrap_or_default();
-            let packs = if i + 1 == folders.len() {
-                nested_map_entries(&paths, &folders[..i])
+            let packs = if i == higher.len() {
+                nested_map_entries(&paths, higher)
             } else {
                 Vec::new()
             };

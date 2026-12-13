@@ -624,6 +624,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("touch_hud.rs", "LazyLock", 1, TOUCH_BRIDGE),
     ("ui/match_layout.rs", "LazyLock", 2, BUILT_ONCE),
     ("ui/shell/layout_data.rs", "OnceLock", 1, BUILT_ONCE),
+    ("ui/skirmish_shell/map_browser.rs", "LazyLock", 1, BUILT_ONCE),
     ("ui/wol_account.rs", "Atomic*", 1, SERIAL),
     ("web/sim_worker.rs", "OnceLock", 1, PROCESS_INPUT),
     ("web/sim_worker.rs", "other", 1, FFI_STATIC),
