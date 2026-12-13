@@ -117,6 +117,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Erntefahrzeug-Steuerung](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` und `HarvesterScanAfterUnload` steuern Wache, Entladen und Ernten)
 - [Entfaltungsrichtung und -animation](phobos-deploy-direction.md) (`DeployDir`, `DeployingAnims`, `DeployingAnim.*` und `IsSimpleDeployer.*` für Fahrzeuge)
 - [Benutzerdefinierte Landeausrichtung](phobos-landing-direction.md) (`LandingDir` je Flugzeug und `AircraftDockingDirN` je Landeplatz, mit `PoseDir` / `PoseDir.Field` als Ersatz)
+- [Eigene Ausrückzelle für Kasernen](phobos-barracks-exit-cell.md) (`BarracksExitCell` je Gebäudetyp ersetzt die originalen bevorzugten Zellversätze und setzt `ExitCoord` auf die gewählte Dockzelle)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` leert und tötet die Kinder eines abgeschalteten Spawners; `MissileSpawnAttackCell` zielt auf die Zelle des Ziels)
 - [Globale Standardwerte für einige Vanilla-/Ares-Schlüssel](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` sowie `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` als Vorgabe für die typweisen Schlüssel)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)

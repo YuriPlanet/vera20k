@@ -804,7 +804,10 @@ fn simulation_config_hash_covers_phobos_create_unit_inherit_facings() {
     };
     let base = make("");
     for (label, keys) in [
-        ("CreateUnit.InheritFacings", "CreateUnit.InheritFacings=yes\n"),
+        (
+            "CreateUnit.InheritFacings",
+            "CreateUnit.InheritFacings=yes\n",
+        ),
         (
             "CreateUnit.InheritTurretFacings",
             "CreateUnit.InheritTurretFacings=yes\n",
@@ -1579,6 +1582,40 @@ fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
         off_hash,
         off.simulation_config_hash(),
         "with Phobos off the stock landing path ignores the key"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_barracks_exit_cells() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\n",
+        ))
+        .expect("barracks rules")
+    };
+    let base = make();
+    let mut custom = make();
+    custom
+        .object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_barracks_exit_cell = Some([1, 0]);
+    assert_eq!(base.source_ini_hash(), custom.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        custom.simulation_config_hash(),
+        "BarracksExitCell enters the Phobos identity"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let off_hash = off.simulation_config_hash();
+    off.object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_barracks_exit_cell = Some([1, 0]);
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the stock exit search ignores the key"
     );
 }
 
