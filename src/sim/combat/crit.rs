@@ -9,29 +9,19 @@
 //! it kills is already gone when the main warhead dispatches.
 //!
 //! RESIDUALS:
-//! - The pass runs only in the ordinary-damage arm of the bullet detonation
-//!   and in `MapClass::DamageArea`; Phobos runs it before the whole bullet arm
-//!   chain (`0x46920B`). A warhead with a special arm (IvanBomb, MindControl,
-//!   Temporal, Locomotor, ...) therefore skips its per-target effects and the
-//!   prefix draws.
+//! - Ordinary impacts still use the damage receiver order after shrapnel.
+//!   The air and cell filters can therefore differ from special impacts.
+//! - Special impacts use the default distance rules. The optional
+//!   `CellSpread.Cylinder` setting is still unsupported.
 //! - Of `PossibleCellSpreadDetonate`'s members VERA reads only the
-//!   AttachEffect lists. A warhead that sets only an unread member
-//!   (`RemoveDisguise`, `Shield.*`, `Convert.*`, `ReturnWarhead`, `Taunt`, ...)
+//!   AttachEffect lists and shield modifiers. A warhead that sets only an unread member
+//!   (`RemoveDisguise`, `Convert.*`, `ReturnWarhead`, `Taunt`, ...)
 //!   skips the two buffer draws native makes per detonation, shifting the
 //!   scenario stream; the members' own effects are not ported.
 //! - `Detonate`'s earlier per-house arms (`CreateGap`, `Reveal`,
 //!   `TransactMoney`, `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW`) and
 //!   `InterceptBullets` are not ported; a warhead with `SpawnsCrate.Types`
 //!   misses one draw before this prefix.
-//! - The per-target list reuses the area receiver collection instead of
-//!   Phobos' own `getCellSpreadItemsExt` walk, which also reads the
-//!   `AircraftTracker` for airborne items; membership and order can differ
-//!   (no airborne phase, different cell-list filters). During a Harvester
-//!   Truce the receiver collection leaves out `HarvesterUnit=` units
-//!   (`0x00489710`), which Phobos' walk keeps, so they miss crits and
-//!   AttachEffects. Because that collection
-//!   happens after SpawnShrapnel, the pass also runs after the shrapnel
-//!   draws, where native runs it first.
 //! - `CanAffectTarget`'s `AffectsAbovePercent`/`AffectsBelowPercent`,
 //!   `AffectsVeterancy` and `AffectsInvokerOnly` gates are unread and pass.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
@@ -103,6 +93,12 @@ pub(crate) struct CritRoll {
     per_target: bool,
 }
 
+pub(super) fn at_impact(rules: &RuleSet, warhead: &WarheadType) -> bool {
+    warhead
+        .apply_per_target_effects_on_detonate
+        .unwrap_or_else(|| rules.crit_globals().apply_per_target_effects_on_detonate())
+}
+
 /// `WarheadTypeExt::Detonate`'s per-target prefix and pass
 /// (`Detonate.cpp:156..199`): `Crit_CurrentChance = GetCritChance(owner)`;
 /// when the warhead has a per-target effect or a chance, the crit and
@@ -123,7 +119,7 @@ pub(crate) fn detonate(
     source_house: Option<InternedId>,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
-    receivers: &[AreaDamageReceiver],
+    receivers: Option<&[AreaDamageReceiver]>,
     effects: &mut DeathEffects,
 ) -> bool {
     if !rules.phobos() {
@@ -153,9 +149,7 @@ pub(crate) fn detonate(
     if !(attach || chance > 0.0 || shield_modifiers) {
         return false;
     }
-    let on_detonate = warhead
-        .apply_per_target_effects_on_detonate
-        .unwrap_or(globals.apply_per_target_effects_on_detonate());
+    let on_detonate = at_impact(rules, warhead);
     let mut roll = CritRoll {
         chance,
         buffer: 0.0,
@@ -209,14 +203,7 @@ pub(crate) fn detonate(
     }
     let invoker = (source_id != 0).then_some(source_id);
     let mut active = false;
-    for target_id in detonation_targets(
-        &world.substrate.entities,
-        world.map.resolved_terrain.as_ref(),
-        warhead,
-        impact,
-        intended_target,
-        receivers,
-    ) {
+    for target_id in detonation_targets(world, rules, warhead, impact, intended_target, receivers) {
         if !can_detonate_on(
             &world.substrate.entities,
             &world.interner,
@@ -1026,18 +1013,34 @@ fn spawn_anim_at_coord(
     }
 }
 
-/// The targets `DetonateOnOneUnit` visits for this detonation: every collected
-/// entity receiver in order for a cell-spread warhead, else the intended target
-/// within 64 leptons of the impact (Ares' quarter-cell tolerance).
+/// Ordinary impacts supply their damage receivers, even when empty.
+/// Special impacts supply none and must collect each nearby object once.
 fn detonation_targets(
-    entities: &EntityStore,
-    terrain: Option<&ResolvedTerrainGrid>,
+    world: &Simulation,
+    rules: &RuleSet,
     warhead: &WarheadType,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
-    receivers: &[AreaDamageReceiver],
+    receivers: Option<&[AreaDamageReceiver]>,
 ) -> Vec<u64> {
+    let entities = &world.substrate.entities;
+    let terrain = world.map.resolved_terrain.as_ref();
     if warhead.cell_spread_f64 > 0.0 {
+        let Some(receivers) = receivers else {
+            return super::phobos_airburst::cell_spread_technos(
+                &world.substrate.occupancy,
+                entities,
+                &world.interner,
+                &world.terrain_objects,
+                &world.session,
+                terrain,
+                rules,
+                impact,
+                warhead.cell_spread_f64,
+                false,
+            );
+        };
+        // Ordinary effects retain the existing receiver order.
         return receivers
             .iter()
             .filter_map(|receiver| match receiver {

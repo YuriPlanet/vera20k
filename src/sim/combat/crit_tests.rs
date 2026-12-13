@@ -37,7 +37,7 @@ fn scene_with_firer(
          [WeaponTypes]\n0=GUN\n\
          [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
          [Warheads]\n0=WH\n{warheads}\
-         [WH]\nCellSpread=0\n{wh_ini}\
+         [WH]\n{wh_ini}\
          [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n{firer_ini}\
          [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n{target_ini}\n\
          {sections}"
@@ -157,7 +157,7 @@ fn detonate_once(
         source_house,
         impact,
         intended,
-        &[],
+        Some(&[]),
         &mut effects,
     );
     run.finish();
@@ -461,4 +461,81 @@ fn crit_warhead_allocates_an_unlisted_type() {
         30,
         "the allocated crit warhead detonated"
     );
+}
+
+#[test]
+fn special_impacts_attach_once_without_applying_ordinary_damage() {
+    for special in ["IvanBomb", "Temporal", "MindControl"] {
+        for (spread, immediate) in [(0, true), (2, true), (2, false)] {
+            let (mut sim, rules, firer, target) = scene_with_firer(
+                "",
+                &format!(
+                    "{special}=yes\nCellSpread={spread}\nAttachEffect.AttachTypes=MARK\n\
+                     ApplyPerTargetEffectsOnDetonate={}\n",
+                    if immediate { "yes" } else { "no" },
+                ),
+                "",
+                "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nCumulative=yes\nFirepowerMultiplier=2\n",
+                "Immune=yes\n",
+                "Russians",
+            );
+            assert_eq!(
+                rules.warhead("WH").unwrap().cell_spread_f64,
+                f64::from(spread)
+            );
+            let neighbor = sim
+                .spawn_object("TARGET", "Russians", 23, 20, 0, &rules)
+                .unwrap();
+            let distant = sim
+                .spawn_object("TARGET", "Russians", 25, 20, 0, &rules)
+                .unwrap();
+            let mut rng = sim.scenario_rng.clone();
+            if immediate {
+                rng.random_double();
+                rng.random_double();
+            }
+            shoot(&mut sim, &rules, "WH", firer, target, 40);
+            for (id, affected) in [
+                (target, immediate),
+                (neighbor, immediate && spread > 0),
+                (distant, false),
+            ] {
+                let entity = sim.entities().get(id).unwrap();
+                assert_eq!(
+                    entity.phobos_attach_effects().instances().len(),
+                    usize::from(affected),
+                    "{special} spread {spread} immediate {immediate} target {id}"
+                );
+                assert_eq!(
+                    entity.phobos_stat_multipliers().firepower,
+                    if affected { 2.0 } else { 1.0 },
+                    "{special} modifies firepower only on affected targets"
+                );
+                assert_eq!(health(&sim, id), 500, "{special} defers ordinary damage");
+            }
+            assert_eq!(
+                sim.scenario_rng.logical_state(),
+                rng.logical_state(),
+                "{special} draws the buffers once"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_ordinary_impact_applies_a_cumulative_effect_once_in_either_mode() {
+    for timing in ["", "ApplyPerTargetEffectsOnDetonate=no\n"] {
+        let (mut sim, rules, firer, target) = scene(
+            "",
+            &format!("{timing}CellSpread=1\nAttachEffect.AttachTypes=MARK\n"),
+            "",
+            "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nCumulative=yes\nFirepowerMultiplier=2\n",
+            "Russians",
+        );
+        shoot(&mut sim, &rules, "WH", firer, target, 40);
+        let unit = sim.entities().get(target).unwrap();
+        assert_eq!(unit.phobos_attach_effects().instances().len(), 1);
+        assert_eq!(unit.phobos_stat_multipliers().firepower, 2.0);
+        assert_eq!(health(&sim, target), 460);
+    }
 }

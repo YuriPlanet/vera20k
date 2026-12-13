@@ -590,7 +590,7 @@ pub(crate) fn apply_area_damage_in_run(
             origin.1,
             impact,
             area_target,
-            &area.aoe.receivers,
+            Some(&area.aoe.receivers),
             &mut effects,
         )
     } else {
@@ -4125,7 +4125,7 @@ fn emit_detonation_receivers<'r>(
                     ProjectileTarget::Entity(id) => Some(id),
                     _ => None,
                 },
-                &area.aoe.receivers,
+                Some(&area.aoe.receivers),
                 &mut out.effects,
             );
             out.damage_events.extend(area.aoe.receivers);
@@ -4133,15 +4133,47 @@ fn emit_detonation_receivers<'r>(
             (Some(area.continuation), crit_active)
         }
         claimed => {
+            let mut current = *detonation;
+            let mut crit_active = false;
+            if rules.phobos() && super::crit::at_impact(rules, warhead) {
+                // Special actions skip ordinary damage. Their effects run
+                // against the live target or the objects around the impact.
+                current = world.projectiles.current_detonation(current);
+                let source_house = detonation_source_house(
+                    &world.substrate.entities,
+                    &world.projectiles,
+                    &current,
+                    true,
+                );
+                crit_active = super::crit::detonate(
+                    world,
+                    run,
+                    rules,
+                    overlay_registry,
+                    warhead,
+                    current.payload.warhead,
+                    current.source_id,
+                    source_house,
+                    current.impact,
+                    match current.target {
+                        ProjectileTarget::Entity(id) => Some(id),
+                        _ => None,
+                    },
+                    None,
+                    &mut out.effects,
+                );
+                // An effect can kill or detach the target.
+                current = world.projectiles.current_detonation(current);
+            }
             run_special_detonation_arm(
                 world,
                 rules,
                 claimed,
-                detonation,
+                &current,
                 overlay_registry,
                 run.effects(),
             );
-            (None, false)
+            (None, crit_active)
         }
     }
 }
