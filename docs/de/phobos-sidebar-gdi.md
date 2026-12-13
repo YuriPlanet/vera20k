@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um die fest codierte Seitenleisten-Koordinatentabelle pro Seite auszuwählen, unabhängig von der SIDE MIX-Grafik.
+In Phobos lässt sich die Position der Seitenleistenelemente für jede Seite unabhängig von der SIDE-Grafik wählen. VERA20K unterstützt diese Einstellung noch nicht.
 
 ```ini
 [SOMESIDE]                    ; side section in rulesmd.ini
@@ -23,7 +23,9 @@ Quelle: `SideExt::Sidebar_GDIPositions` und `SideExt::Initialize` (`src/Ext/Side
 
 `RadarClass::Init_For_House @ 0x00652E90` liest das gleiche Flag und verzweigt bei `0x00652EB9`. Beide Zweige schreiben MapAreaX 16 (`0x00652ECF`, `0x00652F13`); Sie unterscheiden sich nur in den beiden oberen Tasten, DIPLOBTN bei Form X + `0xB` / `0xE` und OPTBTN bei Form X + `0x53` / `0x56`, obere Form Y + `4` / `5`. Die Radarapertur (MapAreaX 16, MapAreaY 49 von `One_Time @ 0x00652CF0`) ist für beide Tabellen gleich; `RebuildRadarSurfaces` (`0x006546FD`) und `RadarClass::Draw` (`0x00653427`) platzieren das Bild daraus.
 
-## Wo VERA20K es besitzt
+## Hinweise zum inaktiven Code
+
+Der unten beschriebene Code ist im aktuellen Spiel inaktiv. Er lässt sich weder über eine Startoption noch über eine Karte aktivieren.
 
 - `rules/ruleset.rs` – `side_gdi_positions`, lesen Sie aus dem Abschnitt jeder Seite in der Reihenfolge `[Sides]`, mit dem Standard- und Konfigurations-Hash der ersten Seite.
 - `ui/sidebar/layout_spec.rs` – `for_theme_and_positions`, wodurch das Kunstthema von der GDI/NOD-Koordinatenauswahl getrennt bleibt.

@@ -709,6 +709,17 @@ impl ObjectType {
             } else {
                 None
             },
+            // Phobos `BuildingTypeExt::SellBuildupLength`: a non-nullable
+            // Valueable<int> with constructor default 23, read from rulesmd.ini.
+            phobos_sell_buildup_length: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .is_present("SellBuildupLength")
+                        .then(|| section.read_int("SellBuildupLength", 23))
+                })
+            } else {
+                None
+            },
             phobos_considered_vehicle: if category == ObjectCategory::Building {
                 phobos_read(|| section.read_phobos_nullable_bool("ConsideredVehicle", None))
             } else {

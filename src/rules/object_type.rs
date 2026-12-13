@@ -1137,6 +1137,10 @@ pub struct ObjectType {
     /// Phobos `BuildingTypeExt::Explodes_DuringBuildup` (`Nullable<bool>`);
     /// `None` inherits `[General] Explodes.DuringBuildup`, default true.
     pub phobos_explodes_during_buildup: Option<bool>,
+    /// Phobos `BuildingTypeExt::SellBuildupLength`: the buildup stage at
+    /// which an archive-less `UndeploysInto=` sale becomes ready. `None` keeps
+    /// the stock 23; only a game with Phobos switched on reads the key.
+    pub phobos_sell_buildup_length: Option<i32>,
     /// Phobos `BuildingTypeExt::ConsideredVehicle` (`Nullable<bool>`):
     /// overrides the stock 1x1-with-`UndeploysInto` `IsVehicle` answer.
     pub phobos_considered_vehicle: Option<bool>,

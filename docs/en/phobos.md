@@ -1,22 +1,41 @@
 # Optional Phobos compatibility
 
-VERA20K can build in partial, Rust-native support for some Phobos extensions. It does not load the
-Phobos DLL and is not general mod support.
+Every VERA20K build includes the extensions under [Supported extensions](#supported-extensions).
+VERA20K implements them in Rust without loading `Phobos.dll`. Each page lists the keys it
+supports and any limitations.
 
 ## The Phobos switch
 
-These extensions are in every build, the release build too, and play in a game whose rules,
-mode or map hold one of their keys. Such a key turns Phobos on for that game, as loading Phobos.dll
-would, and the game's log names it, e.g.
-`Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`.
-`AllowParallelAIQueues`, which Ares reads too, turns neither extension on. Retail data holds no
-such key, so a retail game plays as the original. A save, a replay and every player in an online
-match reach the same answer from the same rules, mode and map
-([Networking](Networking.md)). Examples of the switch-opening pieces are:
+Choose **Options → Game Options → Extensions → Phobos** (`[VERA] Phobos=` in VERA.INI).
+**On** enables the features controlled by this switch, including their defaults.
+**Off** disables those features. Other settings work independently, including
+`CenterPauseMenuBackground` and `BuildingProductionQueue`.
+
+**Auto** is the default. It checks the game data in this order.
+
+1. In `[General]`, `Phobos=yes` turns the switch on and `Phobos=no` turns it off.
+2. Otherwise, VERA20K looks for Phobos-specific keys or values it recognizes in the rules,
+   art, mode or map. For example, `Locomotor=Drive` uses a Phobos alias and enables the switch.
+   `AllowParallelAIQueues`, also read by Ares, cannot enable Phobos on its own.
+
+For example, the log can report `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`.
+With unmodified retail data and the default settings, Phobos stays off.
+
+The processed rules retain the choice for saves and replays.
+Online players agree on it through `settings.phobos` and the agreed INI
+([Networking](Networking.md)). Phobos can run independently or alongside
+[Ares](ares.md) and [NPatch](npatch.md#cross-extension-compatibility).
+
+When active, Phobos shows the following message in red on black at the top right of the tactical view.
+
+```
+Phobos v0.5.0.0-alpha1. Please test the build before shipping.
+```
+
+### Examples of extensions detected in Auto mode
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
-- [AI base building keys](phobos-ai-base-building.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Unit power](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)
@@ -27,68 +46,32 @@ match reach the same answer from the same rules, mode and map
 - [Subterranean travel height and speed](phobos-subterranean.md) (`[General]` and per-type `SubterraneanHeight` / `SubterraneanSpeed`)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
 - [Building damage sound gate](phobos-disable-damage-sound.md) (`DisableDamageSound` on a BuildingType mutes its own and the global struck cue)
-- [The image swap](phobos-art-image-swap.md) (`[General] ArtImageSwap`)
-- [Damaged speed](phobos-damaged-speed.md) (`[General]`/`[TechnoType] DamagedSpeed`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike target eligibility](phobos-airstrike-targets.md)
 - [Alternate fire FLH](phobos-alternate-flh.md)
 - [Building-provided self-heal](phobos-self-heal.md)
-- [Custom pip sizes and frames](phobos-pip-scale.md)
 - [Warhead self-damage](phobos-allow-damage-on-self.md)
 - [Type select for buildings](phobos-building-type-selectable.md)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` and `MissileSpawnAttackCell`)
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` on a weapon)
+
+## Supported extensions
+
+- [AI base building keys](phobos-ai-base-building.md)
+- [The image swap](phobos-art-image-swap.md) (`[General] ArtImageSwap`)
+- [Damaged speed](phobos-damaged-speed.md) (`[General]`/`[TechnoType] DamagedSpeed`)
+- [Custom pip sizes and frames](phobos-pip-scale.md)
 - [Extended aircraft missions](phobos-extended-aircraft-missions.md) (waypoints, water destinations, Guard/AreaGuard/Attack Move, loop patrol, FastScramble and the `ExtendedAircraftMissions.*` keys)
 - [Per-aircraft CurleyShuffle](phobos-aircraft-curley-shuffle.md) (an AircraftType's nullable `CurleyShuffle` overrides the global attack-pass shuffle)
-
-The rest is not ported yet, so no build has it. Its code is still behind
-`cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build
-behind the Phobos switch as it is ported. That switch has NPatch's three layers: the keys above,
-the game's data master switch and the launch setting.
-
-```ini
-[General]
-Phobos=yes
-```
-
-`[General] Phobos=` is the data master switch. `yes` plays the Phobos pieces every build has,
-their default values included, even when no Phobos key is present; `no` keeps them off even when
-one is; absent leaves the answer to the keys. The key is a plain read, so its own presence never
-turns Phobos on, and the log names the deciding input.
-
-**Options → Game Options → Extensions → Phobos** (`[VERA] Phobos=` in VERA.INI) is the
-stronger, outer answer for a whole launch: **On** plays every such piece, its default values
-included, **Off** plays none, so a Phobos mod reads as the original game, and **Auto**, the
-default, leaves the answer to the data. The processed rules carry the setting and the pass reads,
-so a save, a replay and every peer decide the same answer, and the effective switch is part of the
-network agreement (`settings.phobos`, `[VERA] Phobos=` in the agreed INI). On reaches only the
-pieces every build compiles: the code still behind the build feature runs without asking the
-switch.
-
-Phobos is independent of Ares and NPatch and needs neither, since both are
-in every build and a game's data switches them on ([Ares](ares.md),
-[NPatch](npatch.md)). Every implemented Phobos chain must keep working when Ares or NPatch
-plays, or the other capabilities are compiled in — the compatibility rule and the pattern for two
-extensions touching one native site are in
-[NPatch](npatch.md#cross-extension-compatibility).
-
-The build description is drawn at the tactical view's top right while Phobos plays in a game.
-That description is Phobos's own text: the product name, the version and the build-type warning
-derived exactly as `Phobos.version.h` derives them, so a Phobos game prints
-
-```
-Phobos v0.5.0.0-alpha1. Please test the build before shipping.
-```
-
-in red on black, ten pixels in from the view's right edge — the same string, site and colors as
-Phobos's `GScreenClass::DrawText` hook. The window title and startup log still come from the
-unported code; a game with Phobos off keeps the retail screen. Saves retain the build capability
-and cannot load in the other mode, even with identical retail INIs.
-
-Supported extensions:
-
+- [Beacon placement](phobos-beacon-placement.md)
+- [Custom water wakes](phobos-custom-wake.md)
+- [Ground units scattering under air attack](phobos-firing-force-scatter.md)
+- [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
+- [Jumpjet climb and turning](phobos-jumpjet-climb.md)
+- [Keeping targets while moving](phobos-keep-target-on-move.md)
+- [Warhead animations](phobos-warhead-animation.md)
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
 - [Custom ore spawners](phobos-ore-spawners.md)
@@ -98,15 +81,14 @@ Supported extensions:
 - [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
 - [Refinery active animations](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` fills the ordinary building slots)
 - [ZShapePointMove during buildup](phobos-zshape-point-move-buildup.md) (`ZShapePointMove.OnBuildup` keeps the z-shape offset while a building is built or sold)
+- [Custom sell buildup length](phobos-sell-buildup-length.md) (`SellBuildupLength` changes how many buildup frames a sold `UndeploysInto=` building plays)
 - [Veinholes and weeds](phobos-veins-weeds.md) (`Weeder=` harvesting and storage, the sidebar weed total, `UseWeeds` Supers, and TS veinhole growth, shrink, mouth states, gas puffs and attack animations)
 - [RevealToAll radius](phobos-reveal-to-all-radius.md) (`RevealToAll.Radius` sets the radius its reveal shows)
 - [Carryall pickup voice](phobos-voice-pickup.md) (`VoicePickup` replaces VoiceMove when a carryall lifts a vehicle)
-- [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Digital display](phobos-digital-display.md) (numeric health/ammo/cargo/timer values near the health bar)
 - [Placement preview](phobos-placement-preview.md) (building artwork and grid translucency while placing)
 - [Custom insignia](phobos-custom-insignia.md) (`[InsigniaTypes]`, per-type shapes and frames, turret/passenger variants and draw offsets)
 - [Falling damage](phobos-falling-damage.md) (`FallingDownDamage` for bridge falls, with land/water and EMP variants)
-- [Sidebar positions](phobos-sidebar-gdi.md) (per-side GDI/NOD sidebar coordinates)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` changes a VehicleType's ammo when a simple deploy or undeploy completes)
 - [Permanently stationary vehicles](phobos-fixed-vehicles.md) (`Speed=0` makes a Vehicle type refuse movement and hull rotation)
@@ -134,7 +116,6 @@ Supported extensions:
 - [Global default values for some vanilla/Ares keys](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` and `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` back up the per-type keys)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`SubterraneanHeight` and `SubterraneanSpeed` globally and per TechnoType)
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` keeps a fired weapon out of the native recoil arm; the recoil keys themselves are native)
-- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (spawner colour indices address any `[Colors]` entry)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (left-edge superweapon cameos, toggle and positional hotkeys)
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` for crawling and non-crawling prone infantry)
 - [Land-only secondary-fire sequences](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` keeps `SecondaryFire`/`SecondaryProne` off the water)
@@ -155,7 +136,6 @@ Supported extensions:
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` and `AirstrikeLineColor` per TechnoType, and the line depth fix)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` catalog, warhead and TechnoType attach lists, stat multipliers, tint, discard conditions, expire/revenge/reflect weapons and the weapon-side gates)
 - [Critical hits](phobos-critical-hit.md) (per-warhead `Crit.*` chance, extra damage, second warhead and animations, `ImmuneToCrit`, rank abilities)
-- [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` behind `[Phobos] ShowFlashOnSelecting`)
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md) (`Locomotor=Drive` and friends beside the braced CLSIDs)
 - [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` per TechnoType, `AirstrikeTargets` per warhead, and object targets for non-buildings)
 - [Alternate fire FLH](phobos-alternate-flh.md) (Phobos' port list with `AlternateFLH5` and up, `AlternateFLH.OnTurret`/`ApplyVehicle`, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`, and nested open-topped passengers)
@@ -166,6 +146,15 @@ Supported extensions:
 - [Crate improvements](phobos-crate-improvements.md) (`CrateOnlyOnLand`, `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold` and a vehicle type's `CrateGoodie.RerollChance`)
 - [Targeting over-optimization switch](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` makes a ring scan visit every ring instead of stopping at `radius/4` or `radius/2`)
 - [Pursuing the target during ApproachTarget](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` makes the Target itself the destination and `ApproachTarget.StopWhenInRange` stops in range, with their legacy aliases)
+
+## Reference only
+
+These pages describe Phobos features that the VERA20K runtime switch cannot enable.
+
+- [Superweapon techno gates](phobos-superweapon-technos.md)
+- [Sidebar positions](phobos-sidebar-gdi.md) (per-side GDI/NOD sidebar coordinates)
+- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (additional `[Colors]` entries as player colours)
+- [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` behind `[Phobos] ShowFlashOnSelecting`)
 
 ## Original project and authors
 
@@ -266,8 +255,8 @@ the merged pull requests that carried each chain:
   explosion behaviour, the airstrike flare colours, AttachEffect with the
   critical-hit chain, the building-provided self-heal chain, the team-member
   considered-as chain, the global default-value chain, the target
-  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, the
-  building damage-sound gate, and the `$Include`/`$Inherits` native hooks.
+  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, and
+  the `$Include`/`$Inherits` native hooks.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
 - **CCDawn** — the Phobos build description drawn at the tactical view's
   top right.

@@ -225,8 +225,9 @@ impl Entry {
 }
 
 impl PathBatch {
-    /// Slow only a driver closing on a slower vehicle in its own deck
-    /// lane. The ordered movement pass still checks every cell claim.
+    /// A file can start closing up before the deck and continue on the
+    /// far ramp. Look only along this lane and on the same movement layer.
+    /// The ordered movement pass still checks every cell claim.
     pub(crate) fn deck_budget(
         &self,
         id: u64,
@@ -242,15 +243,22 @@ impl PathBatch {
         let Some(entry) = self.files.get(&id) else {
             return budget;
         };
-        let Some(last) = entry.files.deck_length() else {
+        let Some(limit) = entry.files.landing_limit() else {
             return budget;
         };
         let Some(actor) = entities.get(id) else {
             return budget;
         };
-        if !entities.on_bridge(actor.stable_id()) || !entry.matches(entities, actor) || entry.distance_past(actor) >= last - 1 {
+        let depth = entry.distance_past(actor);
+        if depth >= limit || !entry.matches(entities, actor) {
             return budget;
         }
+        let on_deck = entities.on_bridge(id);
+        let layer = if on_deck {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        };
         let (dx, dy) = entry.files.direction;
         let (dx, dy) = (i32::from(dx), i32::from(dy));
         let [x, y] = ground_pose::position_world_xy(&actor.position);
@@ -263,7 +271,7 @@ impl PathBatch {
             let Some(cell) = occupancy.get(tx, ty) else {
                 continue;
             };
-            for peer in cell.iter_layer(MovementLayer::Bridge) {
+            for peer in cell.iter_layer(layer) {
                 if peer.entity_id == id || peer.is_building {
                     continue;
                 }
@@ -271,9 +279,10 @@ impl PathBatch {
                     continue;
                 };
                 if leader.owner() != actor.owner()
-                    || !entities.on_bridge(leader.stable_id())
+                    || entities.on_bridge(peer.entity_id) != on_deck
                     || !self.files.get(&peer.entity_id).is_some_and(|ahead| {
-                        ahead.files.direction == entry.files.direction && ahead.matches(entities, leader)
+                        ahead.files.direction == entry.files.direction
+                            && ahead.matches(entities, leader)
                     })
                 {
                     continue;
@@ -283,7 +292,13 @@ impl PathBatch {
                 if gap < 0 || ((u - x) * dy - (v - y) * dx).abs() > 100 {
                     continue;
                 }
-                return following_budget(budget, speeds.owner_current_speed(leader), gap);
+                let lead = speeds.owner_current_speed(leader);
+                // Only pace a rolling queue on open ground. A stationary
+                // blocker there may need to be passed on either side.
+                if (!on_deck && lead <= 0) || (lead > 0 && gap == 0) {
+                    return budget;
+                }
+                return following_budget(budget, lead, gap, on_deck || depth >= 0);
             }
         }
         budget
@@ -380,14 +395,22 @@ impl PathBatch {
     }
 }
 
-/// Keep roughly one diagonal cell of clearance. Taper the approach
-/// over about ten ticks, allowing for eleven leptons per seven points.
-/// A driver already moving no faster than the leader keeps its budget.
-pub(super) fn following_budget(budget: i32, lead: i32, gap: i32) -> i32 {
-    const CLEARANCE: i32 = 360;
+/// Limit closing speed so the extra gap takes about ten ticks to use
+/// up (eleven leptons per seven movement points). A rolling file needs
+/// one cell plus a small buffer. Keep the wider margin for a stopped lead.
+pub(super) fn following_budget(budget: i32, lead: i32, gap: i32, in_lane: bool) -> i32 {
+    const ROLLING: i32 = 256 + 48;
+    const STOPPED: i32 = 360;
     const POINT: i32 = 7;
+    // A close pair at equal speeds otherwise reaches consecutive cell
+    // centres too soon. Ease back by at most two points once in line.
+    if in_lane && budget == lead && budget > POINT {
+        let trim = ((256 + 64 - gap) / 16).clamp(0, 2);
+        return (budget - trim).max(POINT);
+    }
     if budget <= lead {
         return budget;
     }
-    budget.min(lead.saturating_add((gap - CLEARANCE) / 16).max(POINT))
+    let clearance = if lead > 0 { ROLLING } else { STOPPED };
+    budget.min(lead.saturating_add((gap - clearance) / 16).max(POINT))
 }

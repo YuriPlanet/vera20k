@@ -1,11 +1,17 @@
+---
+layout: default
+title: "Optional Phobos unlimited skirmish colours"
+lang: en
+support:
+  - extension: Phobos
+    state: not-ported
+    optional: true
+---
+
 # Optional Phobos unlimited skirmish colours
 
-This Phobos feature is not ported yet, so no build has it. Once ported, setting
-`[General] SkirmishUnlimitedColors=yes` will let a spawner address any
-`[Colors]` entry as a player colour. The feature is Phobos `Phobos.INI.cpp`,
-hook `InitRules_ThingsThatShouldntBeSerailized` at `0x0052D21F` (6 bytes), which
-reads the key with `CCINIClass::ReadBool` and then patches `Game_GetLinkedColor`
-(`0x0069A310`) for the rest of the process.
+In Phobos, `[General] SkirmishUnlimitedColors=yes` lets the spawner use additional
+`[Colors]` entries for player colours. VERA20K does not support this setting yet.
 
 ```ini
 [General]
@@ -29,29 +35,21 @@ shl eax, 1
 inc eax
 ```
 
-The patch has no return of its own, so execution continues into the native body
-at `0x0069A317`. Its `jne` is always taken (`2 * index + 1` is odd, never zero),
-and the tail at `0x0069A328` still reads the priority table for a value below 9.
-From index 4 on, the function returns `2 * index + 1` and the `[Colors]` entry is
-the index the spawner sent; with stock rulesmd.ini, index 6 is the seventh entry,
-`Orange=25,230,255` — the example Phobos documents. Indices 0–3 instead read
-table entries 1, 3, 5 and 7 (schemes 11, 29, 25 and 15) and resolve to `[Colors]`
-entries 5, 14, 12 and 7; VERA20K reproduces both ranges. The source comment for
-that patch is "Disable Ares hook at this address so that our logic can run":
-Ares hooks the same seven bytes for its customisable dropdown colours, which is
-why Phobos lists the two as mutually exclusive. VERA20K has no Ares dropdown
-colour feature, so nothing is disabled here.
+In Phobos, priorities 0–3 resolve through table entries 1, 3, 5 and 7 to colour schemes
+11, 29, 25 and 15. Those correspond to `[Colors]` entries 5, 14, 12 and 7. From index 4
+onward the scheme is `2 * index + 1`. For example, index 6 selects the seventh colour,
+`Orange=25,230,255`, in the stock rules.
 
-Every consumer of the conversion follows the mode, because the hook is global:
-the launch `HouseColorMap`, the loading screen's participant rows and their map
-markers, the map-transfer text, trigger message colours, and network chat lines.
-A YR-lobby priority that is not a `[Colors]` index therefore shows a different
-colour under this mode, which is the "undesireable effects" Phobos warns about
-for the stock launcher. Launch the game through a spawner client that sends
-`[Colors]` indices; a `phobos` build's spawn.ini reader accepts the whole colour
-byte for that reason.
+Phobos applies this mapping to player colours, loading rows, map markers, map-transfer text,
+trigger messages and chat. It expects colour indices from the spawner. Lobby priorities can
+therefore produce different colours. The Phobos option conflicts with Ares dropdown colours.
 
-## Where VERA20K owns it
+In VERA20K, use [skirmish colours](skirmish-colors.md) for additional lobby colours.
+Setting `SkirmishUnlimitedColors` in the rules or map has no effect.
+
+## Inactive implementation notes
+
+The notes below describe code outside the current game. Neither a launch option nor a map can activate it.
 
 - `rules/skirmish_colors.rs` — `SkirmishColorMode`, the key read and the
   priority conversion; the vanilla answer stays in `rules/color_scheme.rs`.
@@ -78,9 +76,3 @@ byte for that reason.
   the untouched launcher path would leave the observer on the default scheme.
 - An index past the end of `[Colors]` falls back to the default scheme ramp
   instead of reading past the list as the native array would.
-- A stock (non-`phobos`) build takes YR's eight priorities and VERA's extra
-  lobby colours 9 to 30 from spawn.ini ([skirmish colours](skirmish-colors.md)),
-  and rejects 8, the observer's, and anything past 30.
-- VERA reads the key from each scenario's layered rules; Phobos reads it once
-  from RULESMD.INI at startup (`0x0052D21F`), so only in VERA can a mode or map
-  INI change it.
