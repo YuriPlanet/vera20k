@@ -674,6 +674,13 @@ fn ares_sight_limits_rings_and_checks_levels_toward_the_viewer() {
     assert_eq!(cells.len(), 175789);
     assert!(cells.contains(&(4, 260)));
     assert!(!cells.contains(&(3, 260)));
+    let (outer, inner) = moving_sight_border(i32::MAX, true);
+    ares_border_into((260, 260, 0), outer, inner, &mut cells);
+    assert!(cells.contains(&(4, 260)));
+    assert!(cells.contains(&(7, 260)));
+    assert!(!cells.contains(&(8, 260)));
+    assert!(!cells.contains(&(3, 260)));
+    assert_eq!(moving_sight_border(i32::MIN, true), (3, -3));
     let mut levels = vec![0; 80 * 80];
     levels[42 * 80 + 71] = 4;
     cells.clear();

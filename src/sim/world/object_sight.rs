@@ -937,7 +937,7 @@ pub(super) fn refresh_object_sight_border_on(
             resolved_terrain,
             viewer,
             origin,
-            radius.wrapping_add(3),
+            vision::moving_sight_border(radius, context.rules().ares()).0,
             context.reborrow(),
         );
     }
@@ -1059,6 +1059,8 @@ pub fn reveal_uncached_object_sight(
             //enabled-fog unreveal/fogged-object handling is not ported.
             return;
         }
+        // Ares aircraft always run their paired passes for positive sight.
+        let protect_only = skip_reveal && !context.rules().ares();
         for final_pass in [false, true] {
             //41AE63..41AE95 recopies live Location/Owner after final0;
             //a synchronous Cell notification may have changed either.
@@ -1111,7 +1113,7 @@ pub fn reveal_uncached_object_sight(
                 final_pass,
                 &config,
                 context.reborrow(),
-                if skip_reveal {
+                if protect_only {
                     vision::MapRevealProjection::FogProtect
                 } else {
                     vision::MapRevealProjection::Transient

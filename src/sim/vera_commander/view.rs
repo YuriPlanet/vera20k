@@ -664,11 +664,14 @@ impl View {
             .iter()
             .map(|object| profiles.get(object.type_id).map(|p| p.sight))
             .collect();
+        let ares = self.sight.sources.ares;
         for &start in self.starts.iter().skip(1) {
             if !memory.start_seen(start)
                 && self.own.iter().zip(&sights).any(|(object, sight)| {
-                    let sight = sight.unwrap_or(1) - 1;
-                    distance_sq(object.cell, start) <= sight.max(2) * sight.max(2)
+                    let sight = sight.unwrap_or(1);
+                    let radius = (sight - 1).max(2);
+                    let radius = if ares { radius.min(sight) } else { radius };
+                    crate::sim::commander_bridge::sight_reaches(object.cell, start, radius, ares)
                 })
             {
                 memory.seen_starts.push(start);
@@ -677,7 +680,16 @@ impl View {
         for (object, sight) in self.own.iter().zip(&sights) {
             // What its sight covers, a block at a time.
             let sight = sight.unwrap_or(1);
-            let reach = sight * 7 / 10;
+            if ares && sight == 0 {
+                continue;
+            }
+            // Along a diagonal an Ares ring costs d + floor(d / 2).
+            // A circular sample can cross into an entirely unseen block.
+            let reach = if ares {
+                (2 * sight + 1) / 3
+            } else {
+                sight * 7 / 10
+            };
             for (dx, dy) in [
                 (0, 0),
                 (sight, 0),
@@ -691,8 +703,8 @@ impl View {
             ] {
                 let x = i32::from(object.cell.0) + dx;
                 let y = i32::from(object.cell.1) + dy;
-                if x >= 0 && y >= 0 {
-                    memory.mark_explored((x as u16, y as u16), self.frame);
+                if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
+                    memory.mark_explored((x, y), self.frame);
                 }
             }
         }
@@ -719,7 +731,10 @@ impl View {
         // What each object has well in sight, at most 5 cells away, which
         // its bucket and those beside it hold; a reach past a bucket's side,
         // which no profile gives, is asked of each such object.
-        let mut near = Sources::default();
+        let mut near = Sources {
+            ares,
+            ..Sources::default()
+        };
         let mut far = Vec::new();
         for (object, sight) in self.own.iter().zip(&sights) {
             let reach = sight.unwrap_or(1).min(5);

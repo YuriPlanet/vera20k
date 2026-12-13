@@ -2936,6 +2936,52 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
 }
 
 #[test]
+fn extended_sight_never_discovers_an_unseen_diagonal_block_from_memory() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [VehicleTypes]\n0=SCOUT\n[BuildingTypes]\n0=CAOILD\n\
+         [SCOUT]\nStrength=100\nSpeed=7\nSight=30\nOwner=Americans,Russians\n\
+         [CAOILD]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\n",
+    ))
+    .unwrap();
+    rules.set_ares_for_test(true);
+    let mut sim = rival_arena_with_size(&rules, 11, 128);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(128, 128);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    sim.spawn_object("SCOUT", "Americans", 59, 59, 0, &rules)
+        .unwrap();
+    sim.spawn_object("CAOILD", "Russians", 80, 80, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut memory = view::Memory::default();
+    for frame in [50, 100] {
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        let mut view = view::View::read_with_memory(
+            &sim,
+            &rules,
+            &profiles,
+            owner,
+            false,
+            false,
+            Some(&memory),
+        )
+        .unwrap();
+        assert!(view.tech.is_empty());
+        view.starts = vec![(59, 59), (84, 73), (88, 59)];
+        let _ = view.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+        assert!(!memory.start_seen((84, 73)));
+        assert!(memory.start_seen((88, 59)));
+        assert!(memory.is_explored((79, 79)));
+        assert!(!memory.is_explored((80, 80)));
+    }
+}
+
+#[test]
 fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};

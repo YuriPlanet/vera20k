@@ -130,6 +130,17 @@ pub fn sight_radius(radius: i32, ares: bool) -> u16 {
     radius.clamp(0, i32::from(limit)) as u16
 }
 
+/// Moving sources refresh three rings on either side of the cached
+/// sight radius. Bound the extended walk before computing either edge.
+pub(crate) fn moving_sight_border(radius: i32, ares: bool) -> (i32, i32) {
+    if ares {
+        let radius = i32::from(sight_radius(radius, true));
+        (radius + 3, radius - 3)
+    } else {
+        (radius.wrapping_add(3), radius.wrapping_sub(3))
+    }
+}
+
 /// World height of one terrain level, in leptons. Same retail value the
 /// coordinate-Z evaluator uses (`util::lepton::LEPTONS_PER_LEVEL`); kept local
 /// because the reveal kernel's input is a height, not a bridge or range query.
