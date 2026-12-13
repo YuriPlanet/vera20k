@@ -93,6 +93,7 @@ Supported extensions:
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [Custom paradrop missions](phobos-paradrop-missions.md) (`ParadropMission` and `AIParadropMission` for Infantry and Units)
+- [Paradrop drop delays](phobos-paradrop-delays.md) (`ParadropDelay` and `ParadropEndDelay` between a paradrop plane's drops)
 - [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
 - [Refinery active animations](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` fills the ordinary building slots)
 - [Veinholes and weeds](phobos-veins-weeds.md) (`Weeder=` harvesting and storage, the sidebar weed total, `UseWeeds` Supers, and TS veinhole growth, shrink, mouth states, gas puffs and attack animations)

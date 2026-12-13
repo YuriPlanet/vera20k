@@ -222,6 +222,64 @@ fn paradrop_mission_keys_are_a_runtime_phobos_feature() {
     );
 }
 
+/// `[General] ParadropDelay`/`ParadropEndDelay` and their AircraftType
+/// nullable overrides belong to the runtime delay feature: the two globals
+/// start at the Overfly visit's five frames, either one selects Phobos, and a
+/// type value overrides or clears.
+#[test]
+fn paradrop_delay_keys_are_a_runtime_phobos_feature() {
+    let defaults = rules_with("[General]\nPhobos=yes\n");
+    assert_eq!(
+        (
+            defaults.general.paradrop_delay,
+            defaults.general.paradrop_end_delay
+        ),
+        (5, 5)
+    );
+
+    let rules = rules_with(
+        "[General]\nParadropDelay=9\nParadropEndDelay=-1\n\
+         [AircraftTypes]\n0=PDPLANE\n\
+         [PDPLANE]\nStrength=400\nParadropDelay=7\nParadropEndDelay=13\n",
+    );
+    assert!(
+        rules.phobos(),
+        "the global or type delay keys turn Phobos on"
+    );
+    assert_eq!(rules.general.paradrop_delay, 9);
+    assert_eq!(rules.general.paradrop_end_delay, -1);
+    let plane = rules.object("PDPLANE").expect("PDPLANE is an AircraftType");
+    assert_eq!(plane.paradrop_delay(), Some(7));
+    assert_eq!(plane.paradrop_end_delay(), Some(13));
+
+    let cleared = rules_with(
+        "[General]\nParadropDelay=9\n\
+         [AircraftTypes]\n0=PDPLANE\n\
+         [PDPLANE]\nStrength=400\nParadropDelay=<default>\nParadropEndDelay=none\n",
+    );
+    let plane = cleared
+        .object("PDPLANE")
+        .expect("PDPLANE is an AircraftType");
+    assert_eq!(plane.paradrop_delay(), None);
+    assert_eq!(plane.paradrop_end_delay(), None);
+
+    let unreadable = rules_with(
+        "[General]\nParadropEndDelay=spam\n\
+         [AircraftTypes]\n0=PDPLANE\n[PDPLANE]\nStrength=400\nParadropDelay=spam\n",
+    );
+    assert_eq!(
+        unreadable.general.paradrop_end_delay, 5,
+        "an absent value keeps five frames"
+    );
+    assert_eq!(
+        unreadable
+            .object("PDPLANE")
+            .expect("PDPLANE is an AircraftType")
+            .paradrop_delay(),
+        None
+    );
+}
+
 /// The launch setting is the outer answer for the paradrop mission too: an
 /// Off setting keeps the stock Infantry/Unit branches even when the mod sets
 /// both global keys.

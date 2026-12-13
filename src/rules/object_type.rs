@@ -1630,6 +1630,14 @@ pub struct ObjectType {
     /// house's paradropped Infantry or Unit of this type takes this mission,
     /// or the global value when unset.
     ai_paradrop_mission: Option<crate::rules::mission_data::MissionType>,
+    /// Phobos `AircraftTypeExt::ParadropDelay` (`Nullable<int>`): the frames
+    /// this AircraftType's paradrop plane waits between drops, or the global
+    /// `[General] ParadropDelay` when unset.
+    paradrop_delay: Option<i32>,
+    /// Phobos `AircraftTypeExt::ParadropEndDelay` (`Nullable<int>`): the frames
+    /// it waits after the last drop, or `[General] ParadropEndDelay` when
+    /// unset. Negative keeps it overflying until it flies off the map.
+    paradrop_end_delay: Option<i32>,
     /// `NukeSilo=` (BuildingType `+0x16BA`, ReadBool at `0x00460A45`,
     /// constructor clear at `0x0045E127`): `SuperClass::Launch @ 0x006CC390`
     /// fires a `MultiMissile` weapon from the first such type granting it,

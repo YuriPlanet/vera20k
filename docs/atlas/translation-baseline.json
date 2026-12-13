@@ -687,6 +687,11 @@
       "sourceHash": "bf4b4de43559a69c1b4110105107b1e68637b4463c2b4c17230aa639b630c558",
       "translationHash": "0f40e89dd23b90cdb81547f0629fa8071d97f3f4721156c32910d8360a03a554"
     },
+    "de/phobos-paradrop-delays.md": {
+      "source": "en/phobos-paradrop-delays.md",
+      "sourceHash": "5978476381b47cf131d9dbb408205e1f5188397bc59b1159edfe9ed27dc882f7",
+      "translationHash": "2cbd454bfc4535e305c7d610bfc9149539e00aa7011033512564c44d962f42e4"
+    },
     "de/phobos-paradrop-missions.md": {
       "source": "en/phobos-paradrop-missions.md",
       "sourceHash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
@@ -1686,6 +1691,11 @@
       "source": "en/phobos-ore-spawners.md",
       "sourceHash": "bf4b4de43559a69c1b4110105107b1e68637b4463c2b4c17230aa639b630c558",
       "translationHash": "7a79a304c450b57bb8c36ed0dd18c53fcb3b74ac0a31a7408083b889f0f9b6b8"
+    },
+    "zh-CN/phobos-paradrop-delays.md": {
+      "source": "en/phobos-paradrop-delays.md",
+      "sourceHash": "5978476381b47cf131d9dbb408205e1f5188397bc59b1159edfe9ed27dc882f7",
+      "translationHash": "727eb06766439c667080e9b125ce4f64de705c2c0d63cb1e7ce3e6ada04aa8b2"
     },
     "zh-CN/phobos-paradrop-missions.md": {
       "source": "en/phobos-paradrop-missions.md",

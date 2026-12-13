@@ -2403,6 +2403,22 @@ impl RuleSet {
                 self.general.ai_paradrop_mission.hash(&mut hasher);
                 paradrop_missions.hash(&mut hasher);
             }
+            // The paradrop plane's drop spacing decides when units land, and a
+            // negative end delay decides whether it leaves the map at all. Only
+            // authored values add a tag, so a game with none keeps its identity.
+            let paradrop_delays = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let value = (object.paradrop_delay(), object.paradrop_end_delay());
+                (value.0.is_some() || value.1.is_some()).then_some((&object.id, value))
+            }));
+            if self.general.paradrop_delay != 5
+                || self.general.paradrop_end_delay != 5
+                || !paradrop_delays.is_empty()
+            {
+                b"phobos-paradrop-delay-v1".hash(&mut hasher);
+                self.general.paradrop_delay.hash(&mut hasher);
+                self.general.paradrop_end_delay.hash(&mut hasher);
+                paradrop_delays.hash(&mut hasher);
+            }
             let guard_ranges = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 let value = (object.area_guard_range, object.max_guard_range);
                 (value

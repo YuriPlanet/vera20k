@@ -177,8 +177,38 @@ pub(super) fn overfly(
     });
     if over_playfield {
         super::drop_payload::drop_payload(sim, id, rules, frame_effects);
+        // Phobos hooks this visit's return (`0x00415A00`, the `MOV EAX,5`
+        // after `Drop_Payload`): the type's or the global delay, and the end
+        // delay once this drop emptied the cargo, `INT32_MAX` when negative.
+        return drop_delay_frames(sim, id, rules);
     }
     OVERFLY_FRAMES
+}
+
+/// Phobos `AircraftClass__Mission_ParadropOverfly`: the frames this Overfly
+/// visit returns, read after its drop.
+fn drop_delay_frames(sim: &Simulation, id: u64, rules: &RuleSet) -> i32 {
+    if !rules.phobos() {
+        return OVERFLY_FRAMES;
+    }
+    let Some(entity) = sim.substrate.entities.get(id) else {
+        return OVERFLY_FRAMES;
+    };
+    let object = sim.interner.object_type(entity.type_ref(), rules);
+    let carrying = entity
+        .passenger_role()
+        .cargo()
+        .is_some_and(|cargo| cargo.count() > 0);
+    if carrying {
+        object
+            .and_then(|object| object.paradrop_delay())
+            .unwrap_or(rules.general.paradrop_delay)
+    } else {
+        let end = object
+            .and_then(|object| object.paradrop_end_delay())
+            .unwrap_or(rules.general.paradrop_end_delay);
+        if end < 0 { i32::MAX } else { end }
+    }
 }
 
 /// Overfly's way out (`0x00415A0A..0x00415A33`): the latch cleared, no

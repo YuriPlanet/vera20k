@@ -755,6 +755,30 @@
       "ai": true,
       "human": false
     },
+    "en/phobos-paradrop-delays.md": {
+      "status": "ok",
+      "note": "AI review: Phobos ParadropDelay/ParadropEndDelay, the 0x00415A00 drop-visit hook, the 0x004CD54C Fly edge-check arm, the phobos-paradrop-delay-v1 rules digest tag, the phobos.md index and the drop_delay_frames/paradrop_flies_off_map VERA owners checked",
+      "hash": "5978476381b47cf131d9dbb408205e1f5188397bc59b1159edfe9ed27dc882f7",
+      "updated": "2026-12-13T04:59:26Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-paradrop-delays.md": {
+      "status": "ok",
+      "note": "AI translation review of the Phobos paradrop drop delays page",
+      "hash": "727eb06766439c667080e9b125ce4f64de705c2c0d63cb1e7ce3e6ada04aa8b2",
+      "updated": "2026-12-13T04:59:26Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-paradrop-delays.md": {
+      "status": "ok",
+      "note": "AI translation review of the Phobos paradrop drop delays page",
+      "hash": "2cbd454bfc4535e305c7d610bfc9149539e00aa7011033512564c44d962f42e4",
+      "updated": "2026-12-13T04:59:26Z",
+      "ai": true,
+      "human": false
+    },
     "en/phobos-timer-blink-color.md": {
       "status": "ok",
       "note": "AI review: runtime Phobos switch and Scenario/blackout blink extension checked",

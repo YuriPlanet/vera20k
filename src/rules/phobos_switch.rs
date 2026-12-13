@@ -76,7 +76,9 @@
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
-//! overrides), the ApproachTarget pursuit and in-range stop (`[General]
+//! overrides), the paradrop drop delays (`[General] ParadropDelay`/
+//! `ParadropEndDelay` and an AircraftType's same nullable overrides), the
+//! ApproachTarget pursuit and in-range stop (`[General]
 //! ApproachTarget.StopWhenInRange` and a TechnoType's
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
 //! keep-target-on-move latch (a VehicleType's `KeepTargetOnMove`,

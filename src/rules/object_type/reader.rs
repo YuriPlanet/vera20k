@@ -918,6 +918,10 @@ impl ObjectType {
             ai_paradrop_mission: phobos_read(|| {
                 section.read_phobos_nullable_mission("AIParadropMission", None)
             }),
+            paradrop_delay: phobos_read(|| section.read_phobos_nullable_int("ParadropDelay", None)),
+            paradrop_end_delay: phobos_read(|| {
+                section.read_phobos_nullable_int("ParadropEndDelay", None)
+            }),
             nuke_silo: section.read_bool("NukeSilo", false),
             charged_anim_time: section.read_float("ChargedAnimTime", 999.0),
             spy_sat: section.read_bool("SpySat", false),
