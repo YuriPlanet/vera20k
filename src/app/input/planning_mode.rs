@@ -625,7 +625,12 @@ fn submit_plan_click(
     if commands.is_empty() {
         return Ok(false);
     }
-    let commands = if commands.len() > crate::sim::command_queue::OUT_LIST_CAPACITY {
+    // A relay can stamp several clicks with the same execution frame.
+    // All lockstep edits must use their issue frame for waypoint sharing
+    // and run in submission order, even when the selection size changes.
+    let commands = if sim.session().execution_topology().is_lockstep()
+        || commands.len() > crate::sim::command_queue::OUT_LIST_CAPACITY
+    {
         crate::sim::command::planning_batch::pack(commands)
     } else {
         commands

@@ -2681,12 +2681,16 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
             // sender/actor checks. Generated missions still get the normal
             // formation spread together when their leg starts.
             if let Some(orders) = crate::sim::command::planning_batch::unpack(record) {
+                // Unit types cannot change between members of one Connect.
+                // Discard negative capability checks before the next record.
+                self.sim.planning.unarmed_in_batch = Some(Default::default());
                 for order in orders {
                     self.execute_order(&QueuedCommand::Native {
                         record: order,
                         diagnostic_issue_tick: self.execute_tick,
                     });
                 }
+                self.sim.planning.unarmed_in_batch = None;
             }
             return;
         }

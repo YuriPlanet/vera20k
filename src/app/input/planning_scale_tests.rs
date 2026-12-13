@@ -372,6 +372,77 @@ fn packetized_waypoints_execute_and_replay() {
     shared_waypoints(1300, true);
 }
 
+fn execute_at_current_frame(sim: &mut Simulation, rules: &RuleSet) {
+    let frame = sim.session().binary_frame() as i32;
+    let mut queues = sim.network_command_queues();
+    let records: Vec<_> = queues
+        .local_records()
+        .unwrap()
+        .into_iter()
+        .cloned()
+        .map(|mut record| {
+            record.set_frame_stamp(frame);
+            record
+        })
+        .collect();
+    queues.commit_local_mirrors(&records).unwrap();
+    let out = sim
+        .advance_app_frame(
+            &[],
+            rules,
+            33,
+            TickLane::Ordinary,
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(out.tick.frame_committed && out.network_failure.is_none());
+}
+
+#[test]
+fn restamped_small_and_large_clicks_keep_separate_groups_and_order() {
+    let rules = rules();
+    let (mut sim, owner, ids) = army(&rules, 130, true);
+    assert!(click(&mut sim, owner, &ids[..1], (12, 12)).unwrap());
+    sim.session_mut_for_test().set_binary_frame_for_test(4);
+    assert!(click(&mut sim, owner, &ids[1..], (12, 12)).unwrap());
+    execute_at_current_frame(&mut sim, &rules);
+    assert_eq!(sim.planning_connect_actors(&ids[..1]), &ids[..1]);
+    assert_eq!(sim.planning_connect_actors(&ids[1..2]), &ids[1..]);
+
+    // A small edit followed by a large edit for the same actor must
+    // reach that actor's path in the order the player issued them.
+    let (mut sim, owner, ids) = army(&rules, 130, true);
+    assert!(click(&mut sim, owner, &ids[..1], (14, 14)).unwrap());
+    assert!(click(&mut sim, owner, &ids, (18, 18)).unwrap());
+    execute_at_current_frame(&mut sim, &rules);
+    let paths = sim.planning_paths(owner);
+    let first = paths.iter().find(|p| p.actor_id == ids[0]).unwrap();
+    assert_eq!(first.cells, [(14, 14), (18, 18)]);
+}
+
+#[test]
+fn unarmed_group_can_close_a_patrol_across_multiple_batches() {
+    let rules = rules();
+    let (mut sim, owner, ids) = army(&rules, 510, true);
+    assert!(!sim.techno_can_attack_move(ids[0], &rules));
+    for cell in [(12, 12), (18, 18)] {
+        assert!(click(&mut sim, owner, &ids, cell).unwrap());
+        execute_at_current_frame(&mut sim, &rules);
+    }
+    let commands = ids
+        .iter()
+        .map(|&id| {
+            let order = sim.encode_plan_connect_record(owner, id, (12, 12)).unwrap();
+            CommandEnvelope::synchronized(order, sim.session().tick())
+        })
+        .collect();
+    assert!(submit_plan_click(&mut sim, commands).unwrap());
+    execute_at_current_frame(&mut sim, &rules);
+    let paths = sim.planning_paths(owner);
+    assert_eq!(paths.len(), ids.len());
+    assert!(paths.iter().all(|p| p.loop_start == Some(0)));
+}
+
 #[test]
 #[ignore = "20,000-unit planning and replay stress test"]
 fn full_army_offline_and_lockstep() {

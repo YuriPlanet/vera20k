@@ -94,6 +94,9 @@ pub struct PlanningState {
     /// Selects partners, so their Selects (and any Select their tag events
     /// start) do not expand. Clear between calls; neither saved nor hashed.
     select_expanding: bool,
+    // Only present while expanding a single planning record. A Connect
+    // can add members inside that record, so key by node and member count.
+    pub(super) unarmed_in_batch: Option<BTreeSet<(u64, usize)>>,
     // AC4B48: PlanMgr's independent event copies, made inline by 6385C0 at
     // 638633..6386B5 (the identical 6375B0 has no callers), published by 637550.
     // Detach/capture changes the path, never these already-generated orders.
@@ -172,6 +175,7 @@ impl<'de> Deserialize<'de> for PlanningState {
             live_token_count,
             house_charges: stored.house_charges,
             select_expanding: false,
+            unarmed_in_batch: None,
             pending_publication: stored.pending_publication,
         };
         state.restore_index().map_err(serde::de::Error::custom)?;
@@ -3422,16 +3426,23 @@ fn planning_promote_patrol(
     {
         return;
     }
-    let enabled = path
-        .nodes
-        .first()
-        .and_then(|id| planning_state.nodes.get(id))
-        .is_some_and(|node| {
-            node.live_members
-                .values()
-                .any(|member| techno_can_attack_move(entities, interner, *member, rules))
-        });
-    if !enabled {
+    let first = &planning_state.nodes[&path.nodes[0]];
+    let key = (first.id, first.live_members.len());
+    if planning_state
+        .unarmed_in_batch
+        .as_ref()
+        .is_some_and(|checked| checked.contains(&key))
+    {
+        return;
+    }
+    if !first
+        .live_members
+        .values()
+        .any(|member| techno_can_attack_move(entities, interner, *member, rules))
+    {
+        if let Some(checked) = &mut planning_state.unarmed_in_batch {
+            checked.insert(key);
+        }
         return;
     }
     // One borrow of the store for the path read beside the node writes.
