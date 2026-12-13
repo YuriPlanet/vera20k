@@ -52,7 +52,9 @@ Phobos ones wrap them. The techno vectors are
 absent key retains it. The building gates listed above — retail `AuxBuilding=` and Ares
 `SW.AuxBuildings`/`SW.NegBuildings` — stay with their existing owners.
 
-## Where VERA20K owns it
+## Inactive implementation notes
+
+The notes below describe code outside the current game. Neither a launch option nor a map can activate it.
 
 - `rules/native_processing.rs` reads the three keys in the same ordered per-pass body as the Ares
   keys, so a later INI layer that names the superweapon again replaces its lists and keeps the level
@@ -66,5 +68,3 @@ absent key retains it. The building gates listed above — retail `AuxBuilding=`
 - `sim/house_tracking/phobos.rs` owns the limbo counters and placement history. The lifecycle's
   Unlimbo, Limbo, capture and UnInit hooks update them; map loading seeds existing limboed Foot
   objects after the authored readers. Both the counters and placement history are saved and hashed.
-
-A build without the capability reads none of the keys and keeps the stock `AuxBuilding` gate.

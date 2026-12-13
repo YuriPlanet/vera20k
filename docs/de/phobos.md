@@ -16,19 +16,23 @@ stehen die verfügbaren Schlüssel und die jeweiligen Einschränkungen.
 ## Der Phobos-Schalter
 
 Unter **Optionen → Spieloptionen → Erweiterungen → Phobos** (`[VERA] Phobos=` in VERA.INI)
-aktiviert **Ein** die unterstützten Erweiterungen samt ihren Standardwerten für die gesamte
-Sitzung. **Aus** deaktiviert sie. In der Standardeinstellung **Auto** gilt folgende Reihenfolge.
+aktiviert **Ein** die von diesem Schalter gesteuerten Funktionen samt ihren Standardwerten.
+**Aus** deaktiviert diese Funktionen. Andere Einstellungen wie `CenterPauseMenuBackground`
+und `BuildingProductionQueue` funktionieren unabhängig davon.
 
-1. In `[General]` aktiviert `Phobos=yes` die Erweiterungen und `Phobos=no` deaktiviert sie.
-2. Fehlt diese Einstellung, genügt ein Phobos-spezifischer Schlüssel in den Regeln, im Spielmodus
-   oder auf der Karte. `AllowParallelAIQueues` allein genügt nicht, da auch Ares diesen Schlüssel liest.
+In der Standardeinstellung **Auto** gilt folgende Reihenfolge.
+
+1. In `[General]` schaltet `Phobos=yes` Phobos ein und `Phobos=no` schaltet es aus.
+2. Fehlt diese Einstellung, sucht VERA20K in den Regeln, Grafikdaten, Spielmodi und Karten nach
+   unterstützten Schlüsseln oder Werten, die nur Phobos verwendet. So schaltet der Alias
+   `Locomotor=Drive` Phobos ein. `AllowParallelAIQueues` allein genügt nicht, da auch Ares diesen
+   Schlüssel liest.
 
 Ein Beispiel aus dem Protokoll ist `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`.
 Mit den unveränderten Originaldaten und den Standardeinstellungen bleibt Phobos aus.
 
-Die verarbeiteten Regeln
-halten die Entscheidung für Spielstände und Wiederholungen fest. Online stimmen die Teilnehmer
-sie über `settings.phobos` und die gemeinsame INI ab ([Networking](Networking.md)).
+Die verarbeiteten Regeln halten die Entscheidung für Spielstände und Wiederholungen fest.
+Online stimmen die Teilnehmer sie über `settings.phobos` und die gemeinsame INI ab ([Networking](Networking.md)).
 Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 [NPatch](npatch.md#cross-extension-compatibility).
 
@@ -70,6 +74,13 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Geschwindigkeit bei Schaden](phobos-damaged-speed.md) (`[General]`/`[TechnoType] DamagedSpeed`)
 - [Benutzerdefinierte Pip-Größen und -Frames](phobos-pip-scale.md)
 - [CurleyShuffle je Flugzeugtyp](phobos-aircraft-curley-shuffle.md) (nullable `CurleyShuffle` eines AircraftType überschreibt den globalen Positionswechsel zwischen Angriffspässen)
+- [Platzierung von Signalen](phobos-beacon-placement.md)
+- [Eigene Kielwassereffekte](phobos-custom-wake.md)
+- [Streuung bei Luftangriffen](phobos-firing-force-scatter.md)
+- [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
+- [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
+- [Ziel beim Bewegen beibehalten](phobos-keep-target-on-move.md)
+- [Sprengkopfanimationen](phobos-warhead-animation.md)
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md) (Schadensabsorption, Schildleiste, Schildtönung, Bruch, Respawn und Selbstheilung)
 - [Custom ore spawners](phobos-ore-spawners.md)

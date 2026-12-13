@@ -13,10 +13,12 @@ lang: zh-CN
 <a id="the-phobos-switch"></a>
 ## Phobos开关
 
-在**选项 → 游戏选项 → 扩展 → Phobos** 中设置开关，对应 VERA.INI 中的 `[VERA] Phobos=`。选择**开启**会在本次启动期间启用已支持的扩展及其默认值，选择**关闭**会停用这些扩展。默认的**自动**模式按以下顺序判断。
+在**选项 → 游戏选项 → 扩展 → Phobos** 中设置开关，对应 VERA.INI 中的 `[VERA] Phobos=`。选择**开启**会启用受此开关控制的功能及其默认值，选择**关闭**会停用这些功能。`CenterPauseMenuBackground` 和 `BuildingProductionQueue` 等设置独立生效。
 
-1. 如果 `[General]` 中设置了 `Phobos=yes`，则启用扩展。设置为 `Phobos=no` 则停用。
-2. 如果没有设置这一项，规则、游戏模式或地图中出现 Phobos 专用配置项时就会启用扩展。Ares 也会读取 `AllowParallelAIQueues`，所以单独设置这一项不会启用 Phobos。
+默认的**自动**模式按以下顺序判断。
+
+1. 如果 `[General]` 中设置了 `Phobos=yes`，则开启 Phobos。设置为 `Phobos=no` 则关闭。
+2. 如果没有设置这一项，VERA20K 会在规则、美术配置、游戏模式或地图中查找已支持的 Phobos 专用配置项或取值。例如，`Locomotor=Drive` 使用了 Phobos 的别名，会开启 Phobos。Ares 也会读取 `AllowParallelAIQueues`，所以单独设置这一项不会开启 Phobos。
 
 日志会记录决定开关状态的设置或配置项，例如 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。使用原版数据和默认设置时，Phobos 保持关闭。
 
@@ -61,6 +63,13 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [自定义 pip 尺寸与帧](phobos-pip-scale.md)
 - [按 IFV 模式类型选择](phobos-ifv-type-select.md)（`TypeSelectUseIFVMode` 全局与用户端开关，以及载具的 `WeaponGroupAsN`）
 - [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
+- [信标放置](phobos-beacon-placement.md)
+- [自定义水面尾迹](phobos-custom-wake.md)
+- [飞机攻击散布](phobos-firing-force-scatter.md)
+- [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
+- [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
+- [移动时保留目标](phobos-keep-target-on-move.md)
+- [弹头动画](phobos-warhead-animation.md)
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
 - [Custom ore spawners](phobos-ore-spawners.md)

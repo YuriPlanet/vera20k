@@ -21,7 +21,9 @@ Sidebar.GDIPositions=         ; boolean
 
 `RadarClass::Init_For_House @ 0x00652E90` 读取同一标志，并在 `0x00652EB9` 分支。两条分支都写入 MapAreaX 16（`0x00652ECF`、`0x00652F13`），区别只在两个顶部按钮：DIPLOBTN 位于形状 X + `0xB` / `0xE`，OPTBTN 位于形状 X + `0x53` / `0x56`，顶部形状 Y + `4` / `5`。两张表下的雷达视口相同（MapAreaX 16、MapAreaY 49，来自 `One_Time @ 0x00652CF0`）；`RebuildRadarSurfaces`（`0x006546FD`）与 `RadarClass::Draw`（`0x00653427`）据此摆放雷达图。
 
-## VERA20K 的归属
+## 尚未启用的实现
+
+以下代码在当前版本中尚未启用，启动选项和地图设置都无法开启这些功能。
 
 - `rules/ruleset.rs` — `side_gdi_positions`，按 `[Sides]` 顺序从各阵营的节读取，含第一阵营的默认值与配置哈希。
 - `ui/sidebar/layout_spec.rs` — `for_theme_and_positions`，把美术主题与 GDI/NOD 坐标选择分开。

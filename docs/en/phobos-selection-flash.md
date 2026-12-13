@@ -26,7 +26,9 @@ A selection flashes when both settings allow it: the client switch must be
 the current player (`GetOwningHouse()->IsControlledByCurrentPlayer()`).
 Computer-owned units never flash.
 
-## Where VERA20K owns it
+## Inactive implementation notes
+
+The notes below describe code outside the current game. Neither a launch option nor a map can activate it.
 
 - `rules/phobos_selection_flash.rs`: `[AudioVisual]
   SelectionFlashDuration` (`RulesExt::LoadBeforeTypeData`, constructor

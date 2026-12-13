@@ -7,18 +7,22 @@ supports and any limitations.
 ## The Phobos switch
 
 Choose **Options → Game Options → Extensions → Phobos** (`[VERA] Phobos=` in VERA.INI).
-**On** enables the supported extensions and their defaults for the whole launch.
-**Off** disables them. **Auto** is the default and checks the game data in this order.
+**On** enables the features controlled by this switch, including their defaults.
+**Off** disables those features. Other settings work independently, including
+`CenterPauseMenuBackground` and `BuildingProductionQueue`.
 
-1. In `[General]`, `Phobos=yes` enables the extensions and `Phobos=no` disables them.
-2. With that setting absent, a Phobos-specific key in the rules, mode or map enables them.
-   A shared key such as `AllowParallelAIQueues`, also read by Ares, cannot enable Phobos on its own.
+**Auto** is the default. It checks the game data in this order.
+
+1. In `[General]`, `Phobos=yes` turns the switch on and `Phobos=no` turns it off.
+2. Otherwise, VERA20K looks for Phobos-specific keys or values it recognizes in the rules,
+   art, mode or map. For example, `Locomotor=Drive` uses a Phobos alias and enables the switch.
+   `AllowParallelAIQueues`, also read by Ares, cannot enable Phobos on its own.
 
 For example, the log can report `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`.
 With unmodified retail data and the default settings, Phobos stays off.
 
-The processed rules retain the choice for
-saves and replays. Online players agree on it through `settings.phobos` and the agreed INI
+The processed rules retain the choice for saves and replays.
+Online players agree on it through `settings.phobos` and the agreed INI
 ([Networking](Networking.md)). Phobos can run independently or alongside
 [Ares](ares.md) and [NPatch](npatch.md#cross-extension-compatibility).
 
@@ -60,6 +64,13 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Custom pip sizes and frames](phobos-pip-scale.md)
 - [Extended aircraft missions](phobos-extended-aircraft-missions.md) (waypoints, water destinations, Guard/AreaGuard/Attack Move, loop patrol, FastScramble and the `ExtendedAircraftMissions.*` keys)
 - [Per-aircraft CurleyShuffle](phobos-aircraft-curley-shuffle.md) (an AircraftType's nullable `CurleyShuffle` overrides the global attack-pass shuffle)
+- [Beacon placement](phobos-beacon-placement.md)
+- [Custom water wakes](phobos-custom-wake.md)
+- [Aircraft attack scatter](phobos-firing-force-scatter.md)
+- [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
+- [Jumpjet climb and turning](phobos-jumpjet-climb.md)
+- [Keeping targets while moving](phobos-keep-target-on-move.md)
+- [Warhead animations](phobos-warhead-animation.md)
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
 - [Custom ore spawners](phobos-ore-spawners.md)

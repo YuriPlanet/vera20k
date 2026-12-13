@@ -20,7 +20,9 @@ ShowFlashOnSelecting=yes       ; client switch, default no
 
 Eine Auswahl blinkt, wenn beide Einstellungen dies zulassen: Der Client-Schalter muss `yes` und die Dauer über 0 sein, und das ausgewählte Objekt muss vom aktuellen Spieler (`GetOwningHouse()->IsControlledByCurrentPlayer()`) gesteuert werden. Computereigene Einheiten blinken nie.
 
-## Wo VERA20K es besitzt
+## Hinweise zum inaktiven Code
+
+Der unten beschriebene Code ist im aktuellen Spiel inaktiv. Er lässt sich weder über eine Startoption noch über eine Karte aktivieren.
 
 - `rules/phobos_selection_flash.rs`: `[AudioVisual] SelectionFlashDuration` (`RulesExt::LoadBeforeTypeData`, Konstruktorstandard 0).
 - `app/persistence/phobos_settings.rs`: `[Phobos] ShowFlashOnSelecting`, aus dem importierten Spielerprofil lesen (Phobos liest `RA2MD.INI [Phobos]` direkt; VERA importiert diese Datei in `VERA.INI`).

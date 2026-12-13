@@ -39,7 +39,9 @@ aperture (MapAreaX 16, MapAreaY 49 from `One_Time @ 0x00652CF0`) is the same
 for both tables; `RebuildRadarSurfaces` (`0x006546FD`) and `RadarClass::Draw`
 (`0x00653427`) place the picture from it.
 
-## Where VERA20K owns it
+## Inactive implementation notes
+
+The notes below describe code outside the current game. Neither a launch option nor a map can activate it.
 
 - `rules/ruleset.rs` — `side_gdi_positions`, read from each side's section in
   `[Sides]` order, with the first-side default and configuration hash.
