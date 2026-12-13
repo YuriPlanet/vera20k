@@ -77,15 +77,10 @@ class CachePolicy:
                          (headroom, 'VERA20K_FREE_HEADROOM_GIB', '8'))))
 
 
-# A pass evicts working sets whole, one cache profile at a time and the least
-# recently used first, so recent work keeps all of its own. An exceeded budget never
-# takes a profile used this recently; a short reserve does once every older profile
-# has gone. Passes used to take the oldest sessions of every cache instead, sparing
-# each crate's newest for 12 hours. Every cache had built within that window, so
-# the budgets went unmet, and the reserve took minutes-old sessions from active test
-# loops: on 2026-10-21 passes ran every 6-7 minutes, each removing 8-9 GiB that the
-# next builds compiled again. Under the soft budgets alone on 2026-10-19, 18% of
-# focused-test compiles took 75 s or more against a 32 s median.
+# Protect a profile's working set for an hour, even below the admission
+# floor. Throwing away a recent incremental graph to make room for a build
+# can force that very build to regenerate it. Admission measures space again
+# and refuses to start if cold and disposable files did not free enough.
 ACTIVE_PROFILE_SECONDS = 60 * 60
 # A registered cache whose checkout is gone, unused at least this long, is
 # reclaimed whatever the budgets; see _abandoned_roots. A run holds its checkout's
@@ -811,7 +806,7 @@ def _profile_uses(roots, profiles, uses: dict) -> dict:
 
 
 def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
-                  idle_before: float) -> tuple[dict, set[str]]:
+                  idle_before: float) -> tuple[dict, set[str], float | None]:
     """The files of each cache profile unused for an hour; see ACTIVE_PROFILE_SECONDS.
 
     A short reserve takes everything Cargo and rustc wrote there: libraries, build
@@ -828,8 +823,8 @@ def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
     their source, so this reclaims less than it unlinks: clearing ten profiles idle
     1.5-4 days by hand unlinked 9.2 GiB and freed 3.5 GiB.
 
-    Returns each idle profile's files and the checkouts whose held lock alone kept
-    an idle profile's files; a run holds that lock while its tests may still run.
+    Also report locked checkouts and when the next file-age hold expires.
+    An interrupted build can leave new files behind a stale registry entry.
     """
     prefixes = {os.path.join(profile, ''): profile for profile in profiles if used[profile] < idle_before}
     outputs, locked, running = {}, set(), {}
@@ -838,14 +833,21 @@ def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
         text = str(path)
         if starts and text.startswith(starts):
             outputs.setdefault(prefixes[next(start for start in starts if text.startswith(start))], []).append(path)
+    retry_at = None
     for profile in sorted(outputs):
+        newest = max(inventory[path].st_mtime for path in outputs[profile])
+        if newest >= idle_before:
+            expires = newest + ACTIVE_PROFILE_SECONDS
+            retry_at = expires if retry_at is None else min(retry_at, expires)
+            del outputs[profile]
+            continue
         namespace = next(cache.name for cache in roots if profile.is_relative_to(cache))
         if namespace not in running:
             running[namespace] = _checkout_running(store, namespace)
         if running[namespace]:
             locked.add(namespace)
             del outputs[profile]
-    return outputs, locked
+    return outputs, locked, retry_at
 
 
 # Kinds of retention group, in the order a pass considers them.
@@ -867,32 +869,20 @@ class _Eviction:
     """Which groups one pass takes, in order; a profile's working set leaves whole.
 
     An abandoned cache's output always goes; disposable files (superseded sessions,
-    orphaned objects, older executables) while any target is unmet. A working set
-    (each crate's newest finalized session in one cache profile directory) goes for
-    a short reserve, or for an exceeded budget once its profile is idle; see
-    ACTIVE_PROFILE_SECONDS. The rest of a profile goes only for a short reserve,
-    once the profile is idle; see _idle_outputs. Taking any of a profile takes all
-    of its working set.
+    orphaned objects, older executables) while any target is unmet. Only idle
+    profiles contribute working sets, for either a short reserve or an exceeded
+    budget. Their other outputs go only for a short reserve.
     """
 
-    def __init__(self, policy: CachePolicy, free_target: int, used: dict, idle_before: float):
-        self.policy, self.free_target, self.used, self.idle_before = policy, free_target, used, idle_before
-        # Eviction is all-or-nothing for a profile. In a concurrent build
-        # run the final step to reach 20 GiB free threw away a three-minute-old
-        # fast build's incremental graph and left 23.5 GiB free. Seek the full
-        # headroom from idle and disposable files. Allow the last quarter (at
-        # most 2 GiB) to go unmet before starting another active working set.
-        extra = free_target - policy.min_free_bytes
-        self.active_target = free_target - min(extra // 4, 2 * GIB)
+    def __init__(self, policy: CachePolicy, free_target: int):
+        self.policy, self.free_target = policy, free_target
         self.evicted = []  # Profiles in the order their working sets went.
 
     def wanted(self, group: _Group, total: int, incremental: int, free: int) -> bool:
         if group.output:
-            return free < self.free_target and self.used[group.profile] < self.idle_before
+            return free < self.free_target
         if group.kind == ABANDONED or group.profile in self.evicted:
             return True
-        if group.kind == WORKING_SET and self.used[group.profile] >= self.idle_before:
-            return free < self.active_target
         if free < self.free_target:
             return True
         over = total > self.policy.cache_bytes or (
@@ -1003,16 +993,16 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
             links = _CacheLinks(inventory, increments)
             superseded, lock_protected = _superseded(
                 store, roots, profiles, inventory, links, binaries - published)
-            outputs, output_locked = _idle_outputs(
-                store, roots, profiles, inventory, used, idle_before) if short else ({}, set())
+            idle_profiles, output_locked, retry_at = _idle_outputs(
+                store, roots, profiles, inventory, used, idle_before)
+            if retry_at is not None:
+                receipt['recheck_after_unix'] = retry_at
+            outputs = idle_profiles if short else {}
             if idle_roots is not None:
-                # An interrupted build can leave recent files behind an old
-                # registry timestamp. Keep that whole profile, including its
-                # binaries, so they still protect all their debug inputs.
+                # The worker narrows the ordinary eligible set further.
                 superseded = set()
                 outputs = {profile: files for profile, files in outputs.items()
-                           if profile.parent in idle_roots and profile in uses
-                           and all(inventory[path].st_mtime < idle_before for path in files)}
+                           if profile.parent in idle_roots and profile in uses}
             idle = {path: profile for profile, paths in outputs.items() for path in paths}
             receipt['superseded_executables'] = sorted(map(str, superseded))
             # The checkouts whose held lock alone kept an otherwise reclaimable
@@ -1150,13 +1140,17 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
             free_target = policy.min_free_bytes + (policy.free_headroom_bytes if short else 0)
             receipt['profile_last_use'] = {str(profile): used[profile] for profile in sorted(
                 {group.profile for group in groups if group.kind == WORKING_SET})}
-            unchanged = _Eviction(policy, free_target, used, idle_before)
+            # Apply the same guard before preview, preflight and every fallback
+            # on a volume where deleting shared files releases fewer blocks.
+            groups = [group for group in groups
+                      if group.kind != WORKING_SET or group.profile in idle_profiles]
+            unchanged = _Eviction(policy, free_target)
             receipt['removable_groups'] = sum(
                 unchanged.wanted(group, total, incremental, free[str(inventory[group.paths[0]].st_dev)])
                 for group in groups)
             selected, projected_free, projected_total, projected_incremental = [], dict(free), total, incremental
             chosen = set()
-            plan = _Eviction(policy, free_target, used, idle_before)
+            plan = _Eviction(policy, free_target)
             for group in groups:
                 device = str(inventory[group.paths[0]].st_dev)
                 if not plan.wanted(group, projected_total, projected_incremental, projected_free[device]):
@@ -1214,7 +1208,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
                 remaining_total, remaining_incremental, checked_at = total, incremental, 0.0
                 removed = set()
                 cleared = []  # Idle profiles whose compiled output went.
-                eviction = _Eviction(policy, free_target, used, idle_before)
+                eviction = _Eviction(policy, free_target)
                 # Cache parents change from our unlinks; label/latest
                 # directories do not. Keep checking those publications.
                 caches = tuple(os.path.join(cache, '') for cache in roots | abandoned)
@@ -1468,7 +1462,7 @@ def _futile_pass(root: Path, store: Path, policy: CachePolicy, volumes) -> Path 
 
     That pass found nothing removable, and nothing that decides removability has
     changed since. The interval bounds trust in the digest, as for the budgets. A
-    short reserve takes working sets the budgets leave, so while it is short only a
+    short reserve takes idle profile outputs the budgets leave, so while it is short only a
     pass that found it short counts.
 
     A receipt written before the locks were recorded proves nothing about them,
@@ -1478,6 +1472,11 @@ def _futile_pass(root: Path, store: Path, policy: CachePolicy, volumes) -> Path 
     if (last := _last_applied_pass(store)) is None:
         return None
     path, receipt, finished = last
+    # File timestamps can age out even when no directory or registration
+    # changed. Do not let a cached no-op delay a newly eligible cleanup.
+    retry_at = receipt.get('recheck_after_unix')
+    if retry_at is not None and (type(retry_at) not in (int, float) or time.time() >= retry_at):
+        return None
     try:
         short = any(shutil.disk_usage(volume).free < policy.min_free_bytes for volume in volumes)
     except OSError:

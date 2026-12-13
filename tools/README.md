@@ -227,9 +227,9 @@ client crate cannot go far below half, and an engine group should stay under abo
 crate's tests has its own build. Its first build compiles them from nothing, and it
 keeps its own incremental cache (0.5 to 1.3 GiB) and test executable (0.13 to
 0.18 GiB); the build of every test keeps 2.6 GiB and 0.3 GiB for the engine. The
-cache retention below treats them like any other build: its budgets and the
-free-space reserve evict a checkout's incremental caches together, least recently
-used first, and keep only the newest test executable of a crate.
+cache retention below protects the latest incremental state of recently
+used profiles. An older test executable can still be superseded by a
+newer one for the same crate.
 
 Test code that more than one group uses:
 
@@ -412,17 +412,19 @@ worktree, so the runner starts one only when it can matter:
   within that interval and nothing deciding removability has changed since:
   cache directories, registered roots and profiles, protected executables,
   which cache profiles are idle, and the checkout locks that held an otherwise
-  reclaimable executable or idle profile back. While the reserve is short, only a pass that
-  found it short counts.
+  reclaimable executable or idle profile back. A recent file in a profile
+  with an old registration sets a deadline to recheck eligibility. While the
+  reserve is short, only a pass that found it short counts.
 
 Between passes the cache can exceed its budgets; the free-space reserve is still
 measured on every invocation. Defaults are **40 GiB total compiler
 cache**, **16 GiB incremental cache**, and **12 GiB minimum free space** per cache
 volume. When the reserve is short, retention aims to free **8 GiB of headroom**
-above it. It seeks the full amount from disposable files and idle profiles.
-Before discarding another active profile's entire incremental cache it allows
-the last quarter of the headroom (at most 2 GiB) to go unmet. With the defaults
-that protects active caches once 18 GiB is free. Set
+above it using disposable files and idle profiles. **A profile used or
+written in the past hour keeps its latest incremental state**, even below
+the minimum. This applies to automatic cleanup, previews and explicit
+trims. If safe cleanup falls short of the minimum, the runner declines
+the build. Missing only the extra headroom never blocks a build. Set
 `VERA20K_CACHE_GIB`, `VERA20K_INCREMENTAL_GIB`, `VERA20K_MIN_FREE_GIB` and
 `VERA20K_FREE_HEADROOM_GIB`, or pass `--cache-gib`, `--incremental-gib`, and
 `--min-free-gib` before `--`; they set the policy the next pass applies. Sizes
@@ -494,9 +496,10 @@ is its profile's working set. Working sets leave whole, one cache profile
 directory (`debug`, `fast`, `release`) at a time and least recently used first,
 so the most recent work keeps all of its own. Recency is the last run the
 registry records for that profile, or its cache's last run where none is
-recorded; a run registers when it starts and when Cargo ends. A short reserve evicts profiles in
-that order subject to the headroom rule above. The budgets evict only profiles
-unused for an hour (`ACTIVE_PROFILE_SECONDS`). Outside a clear, working sessions and sessions
+recorded. A run registers when it starts and when Cargo ends. Neither a
+budget nor a short reserve can evict a working set until both the last
+use and all file writes are at least an hour old (`ACTIVE_PROFILE_SECONDS`).
+A held checkout lock protects its working sets as well. Outside a clear, working sessions and sessions
 containing links or unknown files stay protected. Shared compiler objects are eligible only when every inode alias
 is accounted for in registered caches and required debug-reference paths survive.
 Unknown external hardlinks remain protected; the cleaner never unlinks a required
