@@ -650,6 +650,11 @@ pub struct GeneralRules {
     /// VERA: `[General] DropshipStartCountdown=` seconds (default 5, clamped
     /// to 0..=10): the countdown between everyone being ready and the battle.
     pub dropship_start_countdown: i32,
+    /// VERA: `[General] DropshipStyle=Sidebar` (default `Classic`): the
+    /// loadout screen is drawn from the local side's sidebar art instead of
+    /// the TS hangar art. Rules, mode INI and map set it
+    /// ([docs/en/dropship-loadout.md]).
+    pub dropship_sidebar: bool,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
     pub hover_height: i32,
@@ -2636,6 +2641,7 @@ impl Default for GeneralRules {
             vera_ai: true,
             dropship_wait_all: false,
             dropship_countdown: DROPSHIP_COUNTDOWN_DEFAULT,
+            dropship_sidebar: false,
             dropship_start_countdown: DROPSHIP_START_COUNTDOWN_DEFAULT,
             // Rules constructor 0x00665E2B..0x00665E81.
             hover_height: 120,
@@ -3462,6 +3468,10 @@ impl GeneralRules {
             s.read_string("DropshipWait", "Countdown", 32)
                 .eq_ignore_ascii_case("All")
         });
+        let dropship_sidebar = general_section.is_some_and(|s| {
+            s.read_string("DropshipStyle", "Classic", 32)
+                .eq_ignore_ascii_case("Sidebar")
+        });
         let dropship_countdown = general_section.map_or(DROPSHIP_COUNTDOWN_DEFAULT, |s| {
             s.read_int("DropshipCountdown", DROPSHIP_COUNTDOWN_DEFAULT)
                 .clamp(5, 300)
@@ -3754,6 +3764,7 @@ impl GeneralRules {
                 dropship_wait_all,
                 dropship_countdown,
                 dropship_start_countdown,
+                dropship_sidebar,
                 condition_yellow: condition_yellow_native,
                 condition_yellow_terrain: condition_yellow_terrain_native,
                 tibtree_is_passable: tibtree_is_passable_native,
@@ -4177,6 +4188,7 @@ impl GeneralRules {
             dropship_wait_all,
             dropship_countdown,
             dropship_start_countdown,
+            dropship_sidebar,
             npatch_enabled,
             ares_enabled,
             kratos_enabled,

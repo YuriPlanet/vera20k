@@ -1271,15 +1271,29 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                         session.current_house()?
                     };
                     let loadouts = session.dropship_loadouts();
-                    (loadouts.opens_at_start(house) && !loadouts.has_committed(house)).then_some(house)
+                    (loadouts.opens_at_start(house) && !loadouts.has_committed(house))
+                        .then_some(house)
                 });
                 if let Some(house) = opening {
                     let screen = state.match_state.sim_runtime.runtime().map(|runtime| {
+                        // `DropshipStyle=Sidebar` draws the side's sidebar art.
+                        let sidebar =
+                            crate::app::presentation::sidebar_render::current_sidebar_chrome(
+                                &state.match_state,
+                                Some(&runtime.resources.rules),
+                            )
+                            .map(|atlas| {
+                                (
+                                    atlas,
+                                    &state.match_state.match_presentation.sidebar_layout_spec,
+                                )
+                            });
                         crate::app::dropship_screen::DropshipScreen::new(
                             runtime,
                             house,
                             &state.renderer,
                             state.process_assets.manager(),
+                            sidebar,
                         )
                     });
                     // `DropshipTheme` and `DropshipStartEVA` when the screen opens.
@@ -1297,7 +1311,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                             state.audio.sfx_player.as_mut(),
                             state.process_assets.audio_catalog(),
                         ) {
-                            let _ = sfx.play_eva(&eva, None, catalog.eva(), assets, catalog.index());
+                            let _ =
+                                sfx.play_eva(&eva, None, catalog.eva(), assets, catalog.index());
                         }
                     }
                     let source = crate::app::shell_rules::RulesSource::of(

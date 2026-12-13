@@ -2143,13 +2143,17 @@ impl App {
                         KeyCode::Escape | KeyCode::ArrowUp | KeyCode::ArrowDown
                     )
                 {
+                    let size = [
+                        state.renderer.render_width(state.frontend.chrome.screen()) as i32,
+                        state.renderer.render_height(state.frontend.chrome.screen()) as i32,
+                    ];
                     crate::app::dropship_screen::with_screen(
                         &mut state.match_state,
                         &state.process_assets,
                         &mut state.audio,
                         |screen, keys, rules| match code {
                             KeyCode::Escape => screen.sell_all(keys, rules),
-                            code => screen.arrow(code == KeyCode::ArrowUp),
+                            code => screen.arrow(code == KeyCode::ArrowUp, size),
                         },
                     );
                     return;
@@ -2561,12 +2565,16 @@ impl App {
             }
             ScreenPage::InGameShell(InGameMenuState::DropshipLoadout) => {
                 // PR 2270: the wheel scrolls the unit list.
+                let size = [
+                    state.renderer.render_width(state.frontend.chrome.screen()) as i32,
+                    state.renderer.render_height(state.frontend.chrome.screen()) as i32,
+                ];
                 if let Some(screen) = state
                     .match_state
                     .dropship_screen
                     .as_mut()
                 {
-                    screen.wheel(lines);
+                    screen.wheel(lines, size);
                 }
             }
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield

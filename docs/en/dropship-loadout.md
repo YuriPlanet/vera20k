@@ -197,6 +197,28 @@ DropshipLoadout.Money=6000
 GI and Conscript are limited to three, the Guardian GI to two, the rest are
 unlimited. Each player sees only the units their country owns.
 
+## Sidebar style
+
+`[General] DropshipStyle=Sidebar` (VERA20K; default `Classic`) keeps the
+Tiberian Sun hangar and uses the player's own side's sidebar art for the unit
+list. A mod sets it once in its `rulesmd.ini`; a mode INI or a map's
+`[General]` overrides it. It leaves Phobos off.
+
+- It is the same full screen as the classic one, with the battlefield hidden,
+  and it works the same way: clicks, drags, right-clicks, **Esc**, the wheel,
+  the frames, the tooltip, the online wait and the start countdown.
+- The hangar fills the space left of one sidebar column. Its original
+  dropship slots, title, pilot light, hint and online status stay in place.
+  The hangar's old unit-list frame is cut away.
+- The right-edge column shows the money on its credits plate and the units in
+  SIDE2 rows, with as many rows as fit the screen. It has the side's scroll
+  buttons and a Continue button from the in-game menu art (`SIDEBTTN.SHP`).
+  **Space** and **Enter** also continue.
+- The hangar uses `DROP000n.SHP` with `DROPSHIP.PAL` by default.
+  `DropshipBackground=` or `DropshipBackgroundPCX=` replaces it for both styles.
+- The art follows the side's sidebar (Allied, Soviet or Yuri, and a mod's
+  own); without it the classic screen opens.
+
 ## Multiplayer
 
 - The screen opens in campaign, skirmish and online games. Offline, Space
@@ -249,7 +271,7 @@ unlimited. Each player sees only the units their country owns.
 > violet frame), the look and sound keys below (presentation only, outside
 > the multiplayer rules check), and the online wait keys. Not yet: PCX
 > versions of the arrows, title, pilot and row lights, `DropshipListCameos`
-> (the list keeps 8 cells), `DropshipSlotsPerShip` (5 slots a dropship). The rest
+> (the classic list keeps 8 cells), `DropshipSlotsPerShip` (5 slots a dropship). The rest
 > of this list is still a plan.
 >
 > Every Phobos pull request 2270 key (FS-21,
@@ -287,7 +309,7 @@ Phobos numbers them from 0.
 
 | VERA key | Default | Meaning |
 | --- | --- | --- |
-| `DropshipStyle` | Classic | `Classic` (the TS screen) or `Sidebar` (buy from the game's sidebar). |
+| `DropshipStyle` | Classic | `Classic` (the TS hangar art) or `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)). |
 | `DropshipWait` | Countdown | Online: `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until everyone presses Continue (a player who leaves counts as ready). |
 | `DropshipCountdown` | 60 | Real seconds, 5 to 300, at the match's synchronized frame rate online or game speed offline. A slow network can make the wait longer, never shorter. |
 | `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10, at the match's synchronized frame rate online or game speed offline; 0 skips it. A slow network can make it longer, never shorter. Offline too. |

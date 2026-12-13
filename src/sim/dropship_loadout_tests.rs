@@ -310,6 +310,33 @@ fn the_online_wait_keys_default_and_clamp() {
     assert_eq!(read("DropshipCountdown=1\n"), (false, 5, 5, false));
 }
 
+#[test]
+fn the_style_key_layers_from_rules_to_mode_to_map() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    let sidebar = |layers: &RulesLayerStack| {
+        let rules = RuleSet::from_rules_layers(layers).unwrap();
+        (rules.general.dropship_sidebar, rules.phobos())
+    };
+    let mut layers = RulesLayerStack::new(IniFile::from_str(RULES));
+    assert_eq!(sidebar(&layers), (false, false));
+    let mut modded = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{RULES}[General]\nDropshipStyle=sidebar\n"
+    )));
+    assert_eq!(sidebar(&modded), (true, false));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[General]\nDropshipStyle=Sidebar\n"),
+    );
+    assert_eq!(sidebar(&layers), (true, false));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nDropshipStyle=Classic\n"),
+    );
+    assert_eq!(sidebar(&layers), (false, false));
+    modded.push(RulesLayerKind::Scenario, IniFile::from_str("[General]\n"));
+    assert_eq!(sidebar(&modded), (true, false));
+}
+
 /// Two human players in a phase, the rules' wait keys from `general`.
 fn phase_world(general: &str) -> (Simulation, RuleSet, InternedId, InternedId) {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
