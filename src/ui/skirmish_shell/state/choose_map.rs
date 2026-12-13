@@ -1235,14 +1235,19 @@ mod tests {
 
     #[test]
     fn size_and_capacity_dropdowns_accept_pointer_selections() {
+        for (width, height) in [(640, 480), (800, 600)] {
+            check_filter_selection(compute_choose_map_modal_layout(width, height));
+        }
+    }
+
+    fn check_filter_selection(layout: ChooseMapModalLayout) {
         use crate::ui::skirmish_shell::{choose_map_page, page::Pointer};
-        let layout = compute_choose_map_modal_layout(800, 600);
         let modes = stock_skirmish_modes();
         let mut controller = crate::ui::shell::controller::DialogController::default();
         let mut modal =
             ChooseMapModalState::open(ChooseMapContext::Skirmish, 1, None, &modes, &[], &layout);
         let mut last = None;
-        for face in layout.map_filters {
+        for (index, face) in layout.map_filters.into_iter().enumerate() {
             for at in [Pointer::Down, Pointer::Up] {
                 choose_map_page::pointer(
                     &mut controller,
@@ -1257,7 +1262,19 @@ mod tests {
             }
             let gui = controller.gui();
             let popup = gui.combo_drop_down(gui.popup().unwrap()).unwrap().popup;
-            let row = popup.row_rect(1).unwrap();
+            assert!(
+                popup.rect.y >= 0 && popup.rect.y + popup.rect.h <= layout.status_help.y,
+                "filter {index} popup {:?} must stay above the status bar",
+                popup.rect
+            );
+            assert!(popup.scrollbar().is_none());
+            let option = if index == 1 {
+                // Even two-player maps must be reachable without scrolling.
+                map_browser::CAPACITIES.len() - 1
+            } else {
+                1
+            };
+            let row = popup.row_rect(option).unwrap();
             for at in [Pointer::Move, Pointer::Down, Pointer::Up] {
                 choose_map_page::pointer(
                     &mut controller,
@@ -1271,7 +1288,8 @@ mod tests {
                 );
             }
         }
-        assert_eq!((modal.filters.size, modal.filters.players), (1, 1));
+        assert_eq!(modal.filters.size, 1);
+        assert_eq!(map_browser::CAPACITIES[modal.filters.players], 2);
     }
 
     /// The wheel over Choose Map's map list scrolls it three rows a notch, up
@@ -1599,17 +1617,16 @@ mod tests {
             &[],
             &layout,
         );
-        // VERA: both lists are 20 px wider, the game types to the left and
-        // the maps to the right.
-        assert_eq!(
-            modal.mode_geometry(&layout).row(0),
-            RectPx::new(97, 155, 215, 19)
-        );
+        // VERA: compact Game Type column and wider Game Map column, both on
+        // the same 19-row height and y origin.
+        let mode_geom = modal.mode_geometry(&layout);
+        assert_eq!(mode_geom.visible_rows, 19);
+        assert_eq!(mode_geom.row(0), RectPx::new(57, 105, 187, 19));
         modal.filtered_record_indices = (0..60).collect();
         let maps = modal.map_geometry(&layout);
-        // VERA: the map rows start 20 px lower, under the search box.
-        assert_eq!(maps.row(0), RectPx::new(339, 148, 195, 19));
-        assert_eq!(maps.scrollbar.map(|bar| bar.x), Some(534));
+        assert_eq!(maps.visible_rows, 19);
+        assert_eq!(maps.row(0), RectPx::new(263, 105, 293, 19));
+        assert_eq!(maps.scrollbar.map(|bar| bar.x), Some(556));
         let lines = vera20k_gui::shell::list::list_frame_lines(layout.mode_list);
         let left = lines.iter().map(|(r, _)| r.x).min();
         let right = lines.iter().map(|(r, _)| r.x + r.w - 1).max();
@@ -1617,7 +1634,7 @@ mod tests {
         let bottom = lines.iter().map(|(r, _)| r.y + r.h - 1).max();
         assert_eq!(
             (left, right, top, bottom),
-            (Some(95), Some(313), Some(153), Some(472))
+            (Some(55), Some(245), Some(103), Some(467))
         );
     }
 
