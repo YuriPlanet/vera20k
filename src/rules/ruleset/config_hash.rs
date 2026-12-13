@@ -3261,6 +3261,28 @@ impl RuleSet {
                     object.phobos_aircraft_docking_dirs.hash(hasher);
                 }
             }
+            let docking_default_changed = !self.general.aircraft_docking_dir_default_to_pose_dir
+                || self.object_list.iter().any(|object| {
+                    object.category == ObjectCategory::Building
+                        && object
+                            .phobos_aircraft_docking_dir_default_to_pose_dir
+                            .is_some()
+                });
+            if docking_default_changed {
+                b"phobos-aircraft-docking-default-v1".hash(hasher);
+                self.general
+                    .aircraft_docking_dir_default_to_pose_dir
+                    .hash(hasher);
+                for object in &self.object_list {
+                    if object.category != ObjectCategory::Building {
+                        continue;
+                    }
+                    if let Some(value) = object.phobos_aircraft_docking_dir_default_to_pose_dir {
+                        object.id.to_ascii_uppercase().hash(hasher);
+                        value.hash(hasher);
+                    }
+                }
+            }
             b"phobos-barracks-exit-cell-v1".hash(hasher);
             for object in &self.object_list {
                 if object.phobos_barracks_exit_cell.is_some() {

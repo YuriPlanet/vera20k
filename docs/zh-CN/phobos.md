@@ -110,7 +110,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)（`TeamMember.ConsideredAs` 让地图上已有的单位在 AI 与“创建作战小队”招募时顶替列表类型的 TaskForce 条目）
 - [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload` 控制矿车的警戒、卸矿与采矿）
 - [部署方向与动画](phobos-deploy-direction.md)（`DeployDir`、`DeployingAnims`、`DeployingAnim.*` 与 `IsSimpleDeployer.*` 控制载具部署）
-- [自定义着陆朝向](phobos-landing-direction.md)（每架飞机的 `LandingDir` 与每个停靠位的 `AircraftDockingDirN`，默认使用 `PoseDir` / `PoseDir.Field`）
+- [自定义着陆朝向](phobos-landing-direction.md)（每架飞机的 `LandingDir`、每个停靠位的 `AircraftDockingDirN`，以及用 `AircraftDockingDir.DefaultToPoseDir` 控制回落到建筑朝向）
 - [自定义兵营出兵格](phobos-barracks-exit-cell.md)（建筑的 `BarracksExitCell` 替换原版首选格偏移，并把 `ExitCoord` 应用到实际选中的停靠格）
 - [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）

@@ -899,14 +899,16 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(id)
-                    .and_then(|building| {
+                    .map(|building| {
                         crate::sim::aircraft::landing_base::phobos_dock_direction(
                             building,
                             None,
+                            true,
                             rules,
                             &self.interner,
                         )
                     })
+                    .and_then(|direction| direction.override_dir())
                     .unwrap_or_else(|| rules.pose_dir_production())
             } else {
                 rules.pose_dir_production()

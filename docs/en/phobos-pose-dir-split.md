@@ -30,17 +30,21 @@ directions, even when the section carries the keys.
 
 `PoseDir.Production` is the direction written to an aircraft's
 `SecondaryFacing`, the facing a Fly locomotor draws and turns with. The body's
-`PrimaryFacing` keeps stock `PoseDir` unless the aircraft's effective
+`PrimaryFacing` keeps the Unlimbo direction unless the aircraft's effective
 `ExtendedAircraftMissions` is on, in which case Phobos writes
 `PoseDir.Production` there as well. The production exit asks `GetLandingDir`
-once with `isProduction=false`: with the default
-`[AudioVisual] AircraftDockingDir.DefaultToPoseDir=true` and a factory dock
-that has no `AircraftDockingDir*`, that call reaches stock `PoseDir`. A stock
-game writes stock `PoseDir` to both facings.
+twice: the first call (`0x443FC7`, `isProduction=false`) supplies Unlimbo, so
+an explicit `AircraftDockingDir*` wins, otherwise an effective
+`AircraftDockingDir.DefaultToPoseDir=false` uses the building's current
+`PrimaryFacing`, and otherwise it reaches stock `PoseDir`. The second call
+(`0x44402E`, `isProduction=true`) supplies the production facing: an explicit
+docking direction, otherwise `PoseDir.Production`. A stock game writes stock
+`PoseDir` to both facings.
 
 A `HoverPad=true` building with `[General] SeparateAircraft=false` also
 spawns its first `[General] PadAircraft` at the dock on Grand Opening, faces
-it with `PoseDir.Production`, queues Guard, and answers HELLO and TETHER. The
+it with an explicit `AircraftDockingDir*` or `PoseDir.Production`, queues
+Guard, and answers HELLO and TETHER. The
 native block checks the capture argument rather than ScenarioInit, so a
 HoverPad placed on the map opens with one too.
 
@@ -92,13 +96,18 @@ Source: `src/Ext/Rules/Body.h`, `src/Ext/Rules/Body.cpp`,
 - `rules/ruleset/lookup.rs`: `pose_dir_production` and `pose_dir_field` apply
   the fallbacks and truncate to a byte; `[General] Phobos=no` returns the
   stock bytes.
-- `sim/production/production_queue.rs`: `exit_aircraft` unlimbos with stock
-  `PoseDir` and then snaps `barrel_facing` (SecondaryFacing, which Fly draws)
-  to `pose_dir_production`, and `body_facing` too when
+- `sim/production/production_queue.rs`: `exit_aircraft` chooses the Unlimbo
+  direction from an explicit docking override, the building's current facing
+  when the effective `AircraftDockingDir.DefaultToPoseDir` is false, or stock
+  `PoseDir`; the production direction from an explicit override or
+  `pose_dir_production`. It then snaps `barrel_facing` (SecondaryFacing, which
+  Fly draws) to that production direction, and `body_facing` too when
   `ExtendedAircraftMissions` is on.
 - `sim/building_art.rs`: `grand_opening`'s HoverPad block constructs the
-  first `[General] PadAircraft` at the dock, faces it with
-  `pose_dir_production`, queues Guard, and sends HELLO/TETHER.
+  first `[General] PadAircraft` at the dock, faces it with an explicit
+  `AircraftDockingDir*` or `pose_dir_production`, queues Guard, and sends
+  HELLO/TETHER. The effective `DefaultToPoseDir=false` is not consulted for
+  this production query.
 - `sim/aircraft/landing_base.rs`: `landing_direction`'s field fallback returns
   `rules.pose_dir_field() << 8`; the stock path keeps its contact/passenger
   eight-way rounding, and the custom landing-direction branches own their
@@ -111,13 +120,14 @@ Source: `src/Ext/Rules/Body.h`, `src/Ext/Rules/Body.cpp`,
 
 ## Residuals
 
-VERA20K still does not cover a spawnee's `SpawnOwner` facing, or
-`AircraftDockingDir.DefaultToPoseDir=no`. `LandingDir`, `AircraftDockingDir*`
-and the contact/dock branches are owned by the custom landing-directions
-feature in the flight update; this feature feeds their `PoseDir.Field` fallback.
-The production exits and GrandOpening take `PoseDir.Production` directly and
-still ignore `LandingDir` and docking overrides. The production exit
-uses the stock `PoseDir` for `PrimaryFacing` unless `ExtendedAircraftMissions`
-is on, matching Phobos' default `AircraftDockingDir.DefaultToPoseDir=true`; a
-dock that sets that key to `no` would ask for the building facing instead and is
-not covered.
+VERA20K still does not cover a spawnee's `SpawnOwner` facing. `LandingDir`,
+`AircraftDockingDir*` and the contact/dock branches are owned by the custom
+landing-directions feature in the flight update; this feature feeds their
+`PoseDir.Field` fallback.
+
+Factory exits and GrandOpening do not consult the aircraft's `LandingDir`: an
+explicit docking direction and `PoseDir.Production` are covered, but a type
+whose `LandingDir` should precede production still uses the pose default.
+`AircraftDockingDir.DefaultToPoseDir=false` is covered for the first factory
+query (`0x443FC7`, non-production), which supplies Unlimbo. GrandOpening is a
+production query, so that false default does not change it.
