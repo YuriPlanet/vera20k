@@ -635,7 +635,7 @@ pub(crate) fn with_screen<R>(
     ) -> R,
 ) -> Option<R> {
     let runtime = match_state.sim_runtime.runtime()?;
-    let screen = match_state.match_presentation.dropship_screen.as_mut()?;
+    let screen = match_state.dropship_screen.as_mut()?;
     let rules = &runtime.resources.rules;
     let out = f(
         screen,
@@ -676,7 +676,7 @@ pub(crate) fn with_screen<R>(
 /// Returns whether the screen closes now: offline without a start
 /// countdown. Otherwise it stays, locked, until [`advance`] closes it.
 pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchState) -> bool {
-    let Some(screen) = match_state.match_presentation.dropship_screen.as_ref() else {
+    let Some(screen) = match_state.dropship_screen.as_ref() else {
         return false;
     };
     if screen.committed {
@@ -725,10 +725,10 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
             .runtime()
             .is_some_and(|runtime| runtime.resources.rules.general.dropship_start_countdown > 0);
     if !waits {
-        match_state.match_presentation.dropship_screen = None;
+        match_state.dropship_screen = None;
         return true;
     }
-    if let Some(screen) = match_state.match_presentation.dropship_screen.as_mut() {
+    if let Some(screen) = match_state.dropship_screen.as_mut() {
         screen.committed = true;
         screen.committed_at_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     }
@@ -757,7 +757,7 @@ pub(crate) fn wait(
     match_state: &crate::app::match_runtime::state::MatchState,
     now_ms: u64,
 ) -> Option<Wait> {
-    let screen = match_state.match_presentation.dropship_screen.as_ref()?;
+    let screen = match_state.dropship_screen.as_ref()?;
     let runtime = match_state.sim_runtime.runtime()?;
     let general = &runtime.resources.rules.general;
     if !match_state.session_mode().is_network() {
@@ -821,7 +821,6 @@ pub(crate) fn advance(
         Some(Wait::Choosing(Some(seconds)))
             if seconds <= 1
                 && match_state
-                    .match_presentation
                     .dropship_screen
                     .as_ref()
                     .is_some_and(|screen| !screen.committed) =>
@@ -829,7 +828,7 @@ pub(crate) fn advance(
             commit(match_state)
         }
         Some(Wait::Over) => {
-            match_state.match_presentation.dropship_screen = None;
+            match_state.dropship_screen = None;
             true
         }
         _ => false,
@@ -980,7 +979,6 @@ pub(crate) fn render(
     let renderer = &state.renderer;
     let Some(screen) = state
         .match_state
-        .match_presentation
         .dropship_screen
         .as_ref()
     else {
@@ -1063,8 +1061,8 @@ pub(crate) fn render(
     let cameo_atlas = state
         .match_state
         .match_presentation
-        .sidebar_cameo_atlas
-        .as_ref();
+        .atlases()
+        .sidebar_cameo_atlas();
     let hovered_list = screen
         .hovered_cameo
         .filter(|_| screen.drag.is_none())
@@ -1330,8 +1328,8 @@ pub(crate) fn render(
         {
             let instance = SpriteInstance {
                 position: [
-                    state.match_state.input.cursor_x - sequence.hotspot[0],
-                    state.match_state.input.cursor_y - sequence.hotspot[1],
+                    state.match_state.input.cursor_x() - sequence.hotspot[0],
+                    state.match_state.input.cursor_y() - sequence.hotspot[1],
                 ],
                 size: [frame.width, frame.height],
                 uv_origin: [0.0; 2],

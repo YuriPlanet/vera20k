@@ -354,7 +354,7 @@ impl SimTeamReinforcements for Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if !rules.phobos() || self.session.execution_topology().is_lockstep() {
+        if !rules.phobos() || self.session().execution_topology().is_lockstep() {
             return true;
         }
         let Ok(ship) = usize::try_from(ship) else {
@@ -399,10 +399,7 @@ impl SimTeamReinforcements for Simulation {
             }
             None => None,
         };
-        let Some(cargo) = self
-            .session
-            .dropship_loadouts_mut()
-            .take_ship(owner, ship, persistent)
+        let Some(cargo) = self.take_dropship_ship(owner, ship, persistent)
         else {
             return true;
         };
@@ -474,7 +471,7 @@ impl SimTeamReinforcements for Simulation {
         if let Some((cargo, owner)) = forced_cargo {
             dropship_cargo = cargo;
             carrier_owner = owner;
-        } else if self.session.dropship_loadouts().enabled()
+        } else if self.session().dropship_loadouts().enabled()
             && let Some(entry) = lone_entry
             && is_loadout_dropship(entry, self.interner(), rules)
         {
@@ -488,12 +485,12 @@ impl SimTeamReinforcements for Simulation {
             ) else {
                 return (false, None);
             };
-            match self.session.dropship_loadouts_mut().take_next(owner) {
+            match self.take_dropship_delivery(owner) {
                 DropshipDelivery::Ordinary => {}
                 DropshipDelivery::Empty => return (false, None),
                 DropshipDelivery::Cargo(cargo) => {
                     dropship_cargo = cargo;
-                    let loadouts = self.session.dropship_loadouts();
+                    let loadouts = self.session().dropship_loadouts();
                     carrier = loadouts
                         .last_taken(owner)
                         .and_then(|ship| loadouts.carrier(owner, ship))

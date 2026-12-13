@@ -1286,7 +1286,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     let (theme, eva) = screen.as_ref().map_or((None, None), |screen| {
                         (screen.look.theme.clone(), screen.look.start_eva.clone())
                     });
-                    state.match_state.match_presentation.dropship_screen = screen;
+                    state.match_state.dropship_screen = screen;
                     if let Some(assets) = state.process_assets.manager() {
                         if let Some(theme) = theme {
                             let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();

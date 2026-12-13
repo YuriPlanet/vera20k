@@ -330,6 +330,35 @@ impl Simulation {
         };
         bring(self, team_type, waypoint, rules, registry, frame_effects)
     }
+
+    /// Phobos action 901 ([`crate::sim::drivers::TeamDriver::dropship_transport`]):
+    /// whether the dropship's team arrived. Without the team scripts it fails.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dropship_transport(
+        &mut self,
+        team_type: InternedId,
+        ship: i32,
+        persistent: bool,
+        owner_override: Option<i32>,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> bool {
+        let Some(teams) = team_scripts(self.team_driver, &*self.team_script_vm) else {
+            DormantTeams::reinforcements_without_scripts(&mut *self.team_script_vm);
+            return false;
+        };
+        (teams.dropship_transport)(
+            self,
+            team_type,
+            ship,
+            persistent,
+            owner_override,
+            rules,
+            registry,
+            frame_effects,
+        )
+    }
 }
 
 /// The attached team scripts, once they hold the world's teams.

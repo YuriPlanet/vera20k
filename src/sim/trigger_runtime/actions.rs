@@ -30,7 +30,6 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::chrono_screen::start_chrono_screen;
-use crate::sim::team_script_vm::passes::SimTeamReinforcements;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::ares::ares_execute_action;
 use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
@@ -2690,7 +2689,7 @@ impl Simulation {
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
                 let param = |index: usize| action.params.get(index).map_or(0, |v| crt_atoi(v));
-                return self.spawn_dropship_loadout_transport(
+                return self.dropship_transport(
                     team_id,
                     param(2),
                     param(5) == 1,

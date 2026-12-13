@@ -818,6 +818,11 @@ pub fn driver() -> &'static crate::sim::drivers::TeamDriver {
                 sim, team_type, waypoint, rules, registry, effects,
             )
         },
+        dropship_transport: |sim, team_type, ship, persistent, owner, rules, registry, effects| {
+            super::passes::SimTeamReinforcements::spawn_dropship_loadout_transport(
+                sim, team_type, ship, persistent, owner, rules, registry, effects,
+            )
+        },
     };
     &DRIVER
 }

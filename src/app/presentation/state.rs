@@ -84,8 +84,6 @@ pub struct MatchPresentationState {
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).
     dialog_ui: crate::ui::shell::controller::DialogController,
-    /// Draft and art for TS `Dropship_Screen` (0x004B6C30); absent after Continue.
-    pub(crate) dropship_screen: Option<crate::app::dropship_screen::DropshipScreen>,
     /// Native Techno+3CA waterline cache, captured by drawing and retained in
     /// the snapshot presentation supplement rather than simulation authority.
     /// A `RefCell`: the unit visitor writes it while the Display-order
@@ -137,7 +135,6 @@ impl MatchPresentationState {
             tactical_tip_cache: Default::default(),
             beacons: Default::default(),
             dialog_ui: Default::default(),
-            dropship_screen: None,
             sinking_waterlines: Default::default(),
             surface_palette: Default::default(),
             flying_credits: Default::default(),

@@ -197,7 +197,7 @@ pub fn pcx_piece(assets: &AssetManager, file: &str, keyed: bool) -> Option<Chrom
 
 /// The first frame of a PNG, APNG or WebP, in full colour with its alpha.
 /// A missing or unreadable picture leaves the caller free to use fallback art.
-pub(crate) fn picture_piece(assets: &AssetManager, file: &str, label: &str) -> Option<ChromePiece> {
+pub fn picture_piece(assets: &AssetManager, file: &str, label: &str) -> Option<ChromePiece> {
     let Some((found, bytes)) = find_picture(file, |name| assets.get_ref(name)) else {
         log::warn!("Could not load picture {file}: missing");
         return None;

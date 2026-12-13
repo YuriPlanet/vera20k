@@ -73,6 +73,8 @@ pub(crate) struct MatchState {
     /// frame remains visible but simulation is frozen; its destination is
     /// committed only after the retail fade/voice-wait sequence completes.
     pub(crate) scenario_exit: Option<crate::app::match_runtime::scenario_exit::ScenarioExitCascade>,
+    /// Draft and art for TS `Dropship_Screen` (0x004B6C30); absent after Continue.
+    pub(crate) dropship_screen: Option<crate::app::dropship_screen::DropshipScreen>,
     /// Match elapsed wall time for the retail score screen. App-local and never
     /// serialized, hashed, or read by deterministic simulation.
     pub(crate) scenario_elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,

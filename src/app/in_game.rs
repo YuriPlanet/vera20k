@@ -609,7 +609,7 @@ impl App {
             return;
         }
         if previous == InGameMenuState::DropshipLoadout && next != previous {
-            match_state.match_presentation.dropship_screen = None;
+            match_state.dropship_screen = None;
         }
         if !previous.is_open() && next.is_open() && !Self::state_machine_admits_modal(match_state) {
             return;

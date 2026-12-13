@@ -345,7 +345,6 @@ impl TacticalCaptureSession {
                     state.match_state.menus.in_game_menu() == InGameMenuState::DropshipLoadout
                         && state
                             .match_state
-                            .match_presentation
                             .dropship_screen
                             .is_some(),
                     "dropship_loadout requires the open dropship modal"
@@ -361,7 +360,6 @@ impl TacticalCaptureSession {
                     let rules = &runtime.resources.rules;
                     let screen = state
                         .match_state
-                        .match_presentation
                         .dropship_screen
                         .as_mut()
                         .context("dropship screen disappeared")?;
@@ -425,7 +423,7 @@ impl TacticalCaptureSession {
                 });
                 crate::app::dropship_screen::commit(&mut state.match_state);
                 // The capture skips the start countdown.
-                state.match_state.match_presentation.dropship_screen = None;
+                state.match_state.dropship_screen = None;
                 let source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
                     state.frontend.chrome.screen(),

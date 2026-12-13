@@ -725,6 +725,25 @@ impl DropshipLoadouts {
 }
 
 impl crate::sim::world::Simulation {
+    /// The next dropship's delivery for `house`
+    /// ([`DropshipLoadouts::take_next`]), for the team scripts' reinforcements.
+    pub fn take_dropship_delivery(&mut self, house: InternedId) -> DropshipDelivery {
+        self.session.dropship_loadouts_mut().take_next(house)
+    }
+
+    /// Phobos action 901's cargo of dropship `ship` for `house`
+    /// ([`DropshipLoadouts::take_ship`]).
+    pub fn take_dropship_ship(
+        &mut self,
+        house: InternedId,
+        ship: usize,
+        persistent: bool,
+    ) -> Option<Vec<LoadoutType>> {
+        self.session
+            .dropship_loadouts_mut()
+            .take_ship(house, ship, persistent)
+    }
+
     /// `Read_INI_Basic`'s dropship keys for a freshly read scenario, with
     /// each House's country for Phobos's HouseType keys.
     pub(crate) fn read_map_dropship_loadouts(
@@ -881,7 +900,7 @@ impl crate::sim::world::Simulation {
         rules: &RuleSet,
     ) -> usize {
         let candidates = self.dropship_candidates(rules, house);
-        let houses = &mut *self.houses;
+        let houses = &mut self.houses;
         self.session
             .dropship_loadouts_mut()
             .commit(house, picks, &candidates, rules, houses)

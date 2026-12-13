@@ -1601,7 +1601,6 @@ impl LiveLanCapture {
         // countdown sends the picks).
         if state
             .match_state
-            .match_presentation
             .dropship_screen
             .is_some()
             || state

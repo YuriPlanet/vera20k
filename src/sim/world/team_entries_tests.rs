@@ -18,6 +18,7 @@ static REFUSING: TeamDriver = TeamDriver {
     team_creation: |_, _, _, _| panic!("team creation without the scripts' roster"),
     reinforcements: |_, _, _, _, _, _| panic!("reinforcements without the scripts' roster"),
     chrono_reinforcements: |_, _, _, _, _, _| panic!("reinforcements without the scripts' roster"),
+    dropship_transport: |_, _, _, _, _, _, _, _| panic!("a dropship without the scripts' roster"),
 };
 
 fn reported(sim: &Simulation) -> bool {
