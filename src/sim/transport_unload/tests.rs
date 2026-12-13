@@ -244,8 +244,8 @@ impl Fixture {
         self.sim
             .substrate
             .entities
-            .get(id)
-            .is_some_and(|e| !e.lifecycle.in_limbo())
+            .status(id)
+            .is_some_and(|status| !status.in_limbo())
     }
 
     fn cargo_ids(&self, transport: u64) -> Vec<u64> {
@@ -262,9 +262,8 @@ impl Fixture {
         self.sim
             .substrate
             .entities
-            .get(id)
+            .mission(id)
             .expect("entity")
-            .mission
             .current()
     }
 
@@ -287,9 +286,8 @@ impl Fixture {
                         .sim
                         .substrate
                         .entities
-                        .get(id)
+                        .mission(id)
                         .expect("passenger")
-                        .mission
                         .effective();
                     order.push((id, self.frame(), mission));
                 }
@@ -402,15 +400,18 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
         &fx.rules,
         None,
     );
-    let entity = fx.sim.substrate.entities.get_mut(passenger).unwrap();
+    let (entity, mission) = fx
+        .sim
+        .substrate
+        .entities
+        .get_mut_with_mission(passenger)
+        .unwrap();
     entity
         .navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(
             transport,
         )));
-    entity
-        .mission
-        .set_current_for_test(MissionId::from_known(MissionType::Enter), 0);
+    mission.set_current_for_test(MissionId::from_known(MissionType::Enter), 0);
     fx.sim
         .per_cell_process(
             passenger,
@@ -569,10 +570,8 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
             .unwrap()
             .test_set_native_allocated_cells(&allocated);
         let frame = fx.frame();
-        let entity = fx.sim.substrate.entities.get_mut(lcrf).unwrap();
-        entity
-            .mission
-            .set_current_for_test(MissionId::from_known(MissionType::Unload), frame);
+        let (entity, mission) = fx.sim.substrate.entities.get_mut_with_mission(lcrf).unwrap();
+        mission.set_current_for_test(MissionId::from_known(MissionType::Unload), frame);
         entity
             .position
             .set_exact_z_leptons_for_test(Some(input["height"].as_i64().unwrap() as i32));
@@ -609,7 +608,12 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
             expected["movement_timer"][1].as_i64().unwrap() as i32
         );
         assert_eq!(
-            entity.mission.handler_state(),
+            fx.sim
+                .substrate
+                .entities
+                .mission(lcrf)
+                .unwrap()
+                .handler_state(),
             expected["handler_state"].as_u64().unwrap() as u32
         );
         assert_eq!(
@@ -693,9 +697,8 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
                 .sim
                 .substrate
                 .entities
-                .get(carrier)
+                .mission(carrier)
                 .unwrap()
-                .mission
                 .current()
                 == MissionId::from_known(MissionType::Unload)
             {
@@ -703,12 +706,13 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
             }
         }
         let entity = fx.sim.substrate.entities.get(carrier).unwrap();
+        let carrier_mission = fx.sim.substrate.entities.mission(carrier).unwrap();
         assert_eq!(
-            entity.mission.current(),
+            carrier_mission.current(),
             MissionId::from_known(MissionType::Unload)
         );
         assert_eq!(entity.navigation.nav_com(), None, "{kind}: completed frame");
-        assert_eq!(entity.mission.handler_state(), super::STATE_PICK_EXIT);
+        assert_eq!(carrier_mission.handler_state(), super::STATE_PICK_EXIT);
         assert!(passengers.iter().all(|&id| !fx.revealed(id)));
         // Supply the next handler dispatch boundary explicitly to save the
         // nonnull handoff BEFORE Hover Process consumes it. This is not an
@@ -937,9 +941,9 @@ fn vehicle_passenger_off_the_playfield_exit_lands_on_raised_in_playfield_ground(
     fx.sim
         .substrate
         .entities
-        .get_mut(bggy)
+        .status_mut_for_test(bggy)
         .expect("passenger")
-        .set_in_playfield(false);
+        .set_in_playfield_for_test(false);
     assert!(fx.apply(Command::UnloadPassengers { transport_id: bfrt }));
 
     let order = fx.run_until_revealed_with_missions(&[bggy], 200);
@@ -975,12 +979,17 @@ fn turning_unload_uses_the_turret_latch_and_native_cadence() {
             .substrate
             .mission_assign_exact(carrier, MissionId::from_known(MissionType::Unload), 100)
             .unwrap();
-        let entity = fx.sim.substrate.entities.get_mut(carrier).unwrap();
-        entity.body_facing = FacingClass::new(0, 5);
+        let (_, mut hot) = fx
+            .sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(carrier)
+            .unwrap();
+        *hot.body_facing_mut() = FacingClass::new(0, 5);
         if hull_turning {
-            entity.body_facing.set(0x2000, 100);
+            hot.body_facing_mut().set(0x2000, 100);
         }
-        entity.mission.set_handler_state(super::STATE_TURNING);
+        hot.mission_mut().set_handler_state(super::STATE_TURNING);
         fx.sim
             .substrate
             .entities
@@ -992,9 +1001,8 @@ fn turning_unload_uses_the_turret_latch_and_native_cadence() {
             fx.sim
                 .substrate
                 .entities
-                .get(carrier)
+                .body_facing(carrier)
                 .unwrap()
-                .body_facing
                 .is_rotating(101),
             hull_turning
         );
@@ -1011,9 +1019,8 @@ fn turning_unload_uses_the_turret_latch_and_native_cadence() {
             fx.sim
                 .substrate
                 .entities
-                .get(carrier)
+                .mission(carrier)
                 .unwrap()
-                .mission
                 .handler_state(),
             state,
             "{kind}: hull_turning={hull_turning}, turret_latch={turret_latch}"
@@ -1068,18 +1075,31 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
             .sim
             .substrate
             .entities
-            .get(carrier)
+            .mission(carrier)
             .unwrap()
-            .mission
             .handler_state()
             == super::STATE_TURNING
         {
             break;
         }
     }
-    let entity = fx.sim.substrate.entities.get(carrier).unwrap();
-    assert_eq!(entity.mission.handler_state(), super::STATE_TURNING);
-    assert!(entity.body_facing.is_rotating(fx.frame()));
+    assert_eq!(
+        fx.sim
+            .substrate
+            .entities
+            .mission(carrier)
+            .unwrap()
+            .handler_state(),
+        super::STATE_TURNING
+    );
+    assert!(
+        fx.sim
+            .substrate
+            .entities
+            .body_facing(carrier)
+            .unwrap()
+            .is_rotating(fx.frame())
+    );
     let bytes = crate::sim::snapshot::GameSnapshot::save_validated(&fx.sim, 17, 23, "unload", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load_validated(&bytes, 17, 23, "")
         .unwrap()
@@ -1133,7 +1153,12 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
                 if order.is_empty() {
                     let entity = fx.sim.substrate.entities.get(carrier).unwrap();
                     assert!(
-                        entity.body_facing.is_rotating(fx.frame()),
+                        fx.sim
+                            .substrate
+                            .entities
+                            .body_facing(carrier)
+                            .unwrap()
+                            .is_rotating(fx.frame()),
                         "turretless BFRT must eject at its mid-turn heading (frame {})",
                         fx.frame()
                     );
@@ -1148,7 +1173,13 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
                     // advance_tick has advanced the public clock. Compare
                     // the heading actually consumed during the object turn.
                     assert_eq!(
-                        u64::from(entity.body_facing_current(fx.frame() - 1)),
+                        u64::from(
+                            fx.sim
+                                .substrate
+                                .entities
+                                .body_facing_current(carrier, fx.frame() - 1)
+                                .unwrap()
+                        ),
                         ejection["ejection_heading"].as_u64().unwrap()
                     );
                     let position = ejection["passenger_position"].as_array().unwrap();
@@ -1239,10 +1270,22 @@ fn retail_aligned_transports_wait_only_for_their_turrets() {
             fx.tick();
             let entity = fx.sim.substrate.entities.get(carrier).unwrap();
             assert!(
-                !entity.body_facing.is_rotating(fx.frame()),
+                !fx.sim
+                    .substrate
+                    .entities
+                    .body_facing(carrier)
+                    .unwrap()
+                    .is_rotating(fx.frame()),
                 "{kind}: aligned hull"
             );
-            if entity.mission.handler_state() == super::STATE_TURNING
+            if fx
+                .sim
+                .substrate
+                .entities
+                .mission(carrier)
+                .unwrap()
+                .handler_state()
+                == super::STATE_TURNING
                 && fx
                     .sim
                     .substrate

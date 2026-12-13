@@ -264,7 +264,12 @@ pub(crate) fn ares_make_stuff_up_logic(
                 crate::sim::infantry::apply_unpanic_force(object, entity);
             }
         } else if let Some(canopy) = entity.parachute_animation() {
-            if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 415 {
+            if crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                entities.on_bridge(id),
+                terrain,
+            ) > 415
+            {
                 if let Some(anim) = anims.get_mut(canopy) {
                     anim.end_loops();
                 }

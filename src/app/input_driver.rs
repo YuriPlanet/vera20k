@@ -16,7 +16,7 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::in_game_dispatch::{chrome_mouse_button, minimap_mouse, tactical_mouse};
-use crate::app::input::chat::{self, ChatEffects, SkirmishCommand, parse_skirmish_command};
+use crate::app::input::chat::{self, AiLevel, ChatEffects, SkirmishCommand, parse_skirmish_command};
 use crate::app::input::dispatch::{clamp_tactical_drag_endpoint, is_shift_held};
 use crate::app::input::hotkeys;
 use crate::app::input::precedence::{ModalPage, modal_page};
@@ -608,6 +608,31 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::Apply(command) => {
             apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
         }
+        SkirmishCommand::Ai { level, house } => {
+            skirmish_ai_difficulty(&mut state.match_state, &state.settings, level, house)
+        }
+        SkirmishCommand::AiIncome(pct) => {
+            skirmish_set_ai_income(&mut state.match_state, &state.settings, pct)
+        }
+        SkirmishCommand::ToggleOre => skirmish_toggle_ore(&mut state.match_state, &state.settings),
+        SkirmishCommand::ToggleMoney => {
+            skirmish_toggle_infinite_money(&mut state.match_state, &state.settings)
+        }
+        SkirmishCommand::ToggleBuild => {
+            skirmish_toggle_instant_build(&mut state.match_state, &state.settings)
+        }
+        SkirmishCommand::BuildAnywhere(requested) => {
+            skirmish_set_build_anywhere(&mut state.match_state, &state.settings, requested)
+        }
+        SkirmishCommand::ToggleReveal => {
+            skirmish_toggle_reveal(&mut state.match_state, &state.settings)
+        }
+        SkirmishCommand::TogglePower => {
+            skirmish_toggle_infinite_power(&mut state.match_state, &state.settings)
+        }
+        SkirmishCommand::Elite => {
+            skirmish_promote_selected(&mut state.match_state, &state.settings)
+        }
         SkirmishCommand::Place(order) => {
             let rt = state
                 .match_state
@@ -630,6 +655,322 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
             Ok(prompt)
         }
     }
+}
+
+/// `/ai` lists the computer houses or moves one (or all) to another
+/// difficulty. The change is a trainer write, so it needs the offline trainer
+/// gate and closes replay recording instead of entering the command stream.
+fn skirmish_ai_difficulty(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    level: Option<AiLevel>,
+    house: Option<String>,
+) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+    use crate::sim::house_state::HouseDifficulty;
+
+    // `skirmish_command` finished the threaded frame (`ready_skirmish_cheats`).
+    if !offline_trainer_spawn_available(match_state, settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    // Read-only snapshot first: a bad target must not close replay recording.
+    let computers: Vec<(String, HouseDifficulty)> = {
+        let Some(home) = match_state.sim_runtime.home_runtime() else {
+            return Err("VERA:CheatUnavailable");
+        };
+        let sim = &home.simulation;
+        let policy = sim.session().rule_policy();
+        let mut computers = Vec::new();
+        for house in sim.houses().in_order() {
+            let id = house.name();
+            let name = sim.interner().resolve(id).to_owned();
+            if house.is_controlled_by_human(policy)
+                || house.is_defeated()
+                || house.multiplay_passive()
+                || sim.session().is_observer_house(id)
+                || matches!(
+                    name.as_str(),
+                    "Neutral" | "Civilian" | "Passive" | "Special"
+                )
+            {
+                continue;
+            }
+            computers.push((name, house.difficulty()));
+        }
+        computers
+    };
+    let Some(level) = level else {
+        if computers.is_empty() {
+            return Ok("AI: no computer players".to_owned());
+        }
+        let listing = computers
+            .iter()
+            .map(|(name, difficulty)| format!("{name}={}", difficulty_label(*difficulty)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Ok(format!("AI: {listing}"));
+    };
+    let difficulty = match level {
+        AiLevel::Easy => HouseDifficulty::Easy,
+        AiLevel::Normal => HouseDifficulty::Normal,
+        AiLevel::Hard => HouseDifficulty::Hard,
+    };
+    let matching: Vec<(String, HouseDifficulty)> = computers
+        .into_iter()
+        .filter(|(name, _)| {
+            house
+                .as_deref()
+                .is_none_or(|target| name.eq_ignore_ascii_case(target))
+        })
+        .collect();
+    if matching.is_empty() {
+        return Err("VERA:CheatUsage");
+    }
+    // A selection that changes nothing must not close the replay segment.
+    let targets: Vec<String> = matching
+        .into_iter()
+        .filter(|(_, current)| *current != difficulty)
+        .map(|(name, _)| name)
+        .collect();
+    if targets.is_empty() {
+        return Ok(format!(
+            "AI difficulty: {} already",
+            difficulty_label(difficulty)
+        ));
+    }
+    let trainer_ready = match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_available());
+    if !trainer_ready {
+        return Err("VERA:CheatUnavailable");
+    }
+    let modified = match_state
+        .sim_runtime
+        .home_runtime()
+        .is_some_and(|home| home.simulation.trainer_modified());
+    if !modified {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &match_state.sim_runtime,
+            &mut match_state.match_diagnostics,
+            match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    for target in &targets {
+        if let Err(error) =
+            rt.simulation
+                .trainer_set_ai_difficulty(target, difficulty, &rt.resources.rules)
+        {
+            log::warn!("AI difficulty change for {target} refused: {error}");
+            return Err("VERA:CheatUnavailable");
+        }
+    }
+    Ok(format!(
+        "AI difficulty: {} for {}",
+        difficulty_label(difficulty),
+        targets.join(", ")
+    ))
+}
+
+fn difficulty_label(difficulty: crate::sim::house_state::HouseDifficulty) -> &'static str {
+    use crate::sim::house_state::HouseDifficulty;
+    match difficulty {
+        HouseDifficulty::Easy => "easy",
+        HouseDifficulty::Normal => "normal",
+        HouseDifficulty::Hard => "hard",
+    }
+}
+
+/// Applies one trainer-flag edit from chat. The offline gate and the
+/// authority check run before any replay cut, so a refused edit leaves the
+/// recording intact.
+fn skirmish_edit_trainer_flags(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    mutate: impl FnOnce(&mut crate::sim::cheats::CheatFlags) -> String,
+) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+
+    // `skirmish_command` finished the threaded frame (`ready_skirmish_cheats`).
+    if !offline_trainer_spawn_available(match_state, settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    let sim = &match_state
+        .sim_runtime
+        .home_runtime()
+        .ok_or("VERA:CheatUnavailable")?
+        .simulation;
+    if !sim.trainer_available() {
+        return Err("VERA:CheatUnavailable");
+    }
+    let current = sim.cheat_flags();
+    let mut flags = current;
+    let message = mutate(&mut flags);
+    // Repeating a setting, such as /ai income 100 at default, keeps recording.
+    if flags == current {
+        return Ok(message);
+    }
+    if !sim.trainer_modified() {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &match_state.sim_runtime,
+            &mut match_state.match_diagnostics,
+            match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    rt.simulation
+        .set_cheat_flags(flags)
+        .map_err(|_| "VERA:CheatUnavailable")?;
+    rt.simulation.apply_debug_tools(&rt.resources.rules);
+    Ok(message)
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value { "on" } else { "off" }
+}
+
+/// `/ore` toggles infinite ore: a harvester cut still fills the hold, but the
+/// cell keeps its density so the field never runs dry.
+fn skirmish_toggle_ore(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.infinite_ore = !flags.infinite_ore;
+        format!("Infinite ore: {}", on_off(flags.infinite_ore))
+    })
+}
+
+/// `/build` toggles instant build for the local player.
+fn skirmish_toggle_instant_build(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.instant_build = !flags.instant_build;
+        format!("Instant build: {}", on_off(flags.instant_build))
+    })
+}
+
+/// `/reveal` toggles persistent full-map visibility: the renderer, radar and
+/// selection treat every cell as seen and every unit as visible while the
+/// trainer admits the match. `/spysat` stays the one-shot reveal.
+fn skirmish_toggle_reveal(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.reveal_map = !flags.reveal_map;
+        format!("Full map: {}", on_off(flags.reveal_map))
+    })
+}
+
+/// `/build anywhere open|close` sets the trainer's build-anywhere switch; the
+/// bare form toggles it. Placement still keeps occupancy and map bounds.
+fn skirmish_set_build_anywhere(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    requested: Option<bool>,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.build_anywhere = requested.unwrap_or(!flags.build_anywhere);
+        format!("Build anywhere: {}", on_off(flags.build_anywhere))
+    })
+}
+
+/// `/power` keeps the local house's assessed power above its drain, the same
+/// switch the panel's Infinite Power card flips.
+fn skirmish_toggle_infinite_power(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.infinite_power = !flags.infinite_power;
+        format!("Infinite power: {}", on_off(flags.infinite_power))
+    })
+}
+
+/// `/money` without an amount toggles the infinite-money top-up; a target of
+/// the maximum keeps the balance from ever running short.
+fn skirmish_toggle_infinite_money(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.infinite_money = !flags.infinite_money;
+        if flags.infinite_money && flags.money_target <= 0 {
+            flags.money_target = crate::sim::cheats::MAX_MONEY_TARGET;
+        }
+        format!("Infinite money: {}", on_off(flags.infinite_money))
+    })
+}
+
+/// `/ai income <pct>` scales what a computer house is paid for a refinery
+/// deposit; 0 (or 100) restores the retail payment. The scale is read at each
+/// deposit, so it applies at once and needs no per-house write.
+fn skirmish_set_ai_income(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    pct: u16,
+) -> Result<String, &'static str> {
+    use crate::sim::cheats::{AI_INCOME_PCT_MAX, AI_INCOME_PCT_MIN};
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        // 0 restores retail; the retained percent is clamped here so the reply
+        // reports the value the flags will actually hold.
+        let percent = if pct == 0 {
+            100
+        } else {
+            pct.clamp(AI_INCOME_PCT_MIN, AI_INCOME_PCT_MAX)
+        };
+        flags.ai_income_pct = (percent != 100).then_some(percent);
+        format!("AI income: {percent}%")
+    })
+}
+
+/// `/elite` promotes the selected units of the local player to Elite (three
+/// stars), the same trainer action the cheat panel's button requests.
+fn skirmish_promote_selected(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+    use crate::sim::cheats::TrainerAction;
+
+    // `skirmish_command` finished the threaded frame (`ready_skirmish_cheats`).
+    if !offline_trainer_spawn_available(match_state, settings) {
+        return Err("VERA:CheatUnavailable");
+    }
+    let sim = &match_state
+        .sim_runtime
+        .home_runtime()
+        .ok_or("VERA:CheatUnavailable")?
+        .simulation;
+    if !sim.trainer_available() {
+        return Err("VERA:CheatUnavailable");
+    }
+    if !sim.trainer_can_promote_selected() {
+        return Ok("No selected units to promote".to_owned());
+    }
+    if !sim.trainer_modified() {
+        sim_tick::close_home_replay_segment_for_new_timeline(
+            &match_state.sim_runtime,
+            &mut match_state.match_diagnostics,
+            match_state.control.frame_stopped(),
+        );
+    }
+    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    rt.simulation
+        .request_trainer_action(TrainerAction::PromoteSelected)
+        .map_err(|_| "VERA:CheatUnavailable")?;
+    rt.simulation.apply_debug_tools(&rt.resources.rules);
+    Ok("Promoted the selected units to Elite".to_owned())
 }
 
 fn cancel_skirmish_spawn(
@@ -988,6 +1329,7 @@ pub(crate) fn in_game_key_edge(
             .input
             .formation_line_mut()
             .release_key(edge.physical);
+        state.match_state.input.release_move_together(edge.physical);
     }
     // VERA improvement (`[General] ClearHeldScrollKeysOnPause=`, default true)
     // and NPatch (NPExt item 95, #2941): a release clears the held key even
@@ -1210,6 +1552,16 @@ pub(crate) fn in_game_key_edge(
             );
             consumed
         };
+        if edge.state.is_pressed()
+            && !edge.repeat
+            && !consumed
+            && !locked
+            && !paused_at_event
+            && resolution
+                == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::MoveTogether)
+        {
+            state.match_state.input.press_move_together(edge.physical);
+        }
         // VERA formation line: its key is held, not run.
         if edge.state.is_pressed()
             && !consumed
@@ -2029,15 +2381,14 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         &state.settings,
     );
     // Minimap: gamemd re-centers only on press edges and ignores held motion
-    // (decompile 0x006539D0: `param_1 & 0x22` early-out). The touch HUD is the
-    // exception: a finger held on its small radar follows the finger, and the
-    // release only finishes that pan instead of issuing a minimap order.
+    // A finger drag on either Android radar or the browser HUD moves the
+    // camera and consumes the release without an order.
     #[cfg(any(
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
     if state.match_state.input.minimap_press_button() == Some(MouseButton::Left)
-        && crate::touch_hud::active()
+        && (cfg!(target_os = "android") || crate::touch_hud::active())
         && state.match_state.input.cursor_from_touch()
         && !state.match_state.is_input_locked()
     {

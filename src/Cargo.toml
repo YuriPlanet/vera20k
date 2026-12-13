@@ -31,6 +31,11 @@ path = "bin/sim-bench.rs"
 name = "autoplay-match"
 path = "bin/autoplay-match.rs"
 
+# Read-only replay inspection, with no sampling in the game client.
+[[bin]]
+name = "movement-trace"
+path = "bin/movement-trace.rs"
+
 # Headless skirmish control over JSON Lines (play_cli/README.md).
 [[bin]]
 name = "vera20k-play"
@@ -118,6 +123,7 @@ vera20k-sim-commander = { path = "sim/vera_commander" }
 vera20k-sim-ext = { path = "sim/ext_modules" }
 vera20k-net = { path = "net" }
 vera20k-headless = { path = "headless_scenario" }
+vera20k-sim-teams = { path = "sim/team_script_vm" }
 vera20k-play-cli = { path = "play_cli" }
 # Binaries in `src/bin/` use these directly.
 anyhow = { workspace = true }

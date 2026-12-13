@@ -158,6 +158,10 @@ enum Command {
         id: String,
         #[serde(default)]
         right: bool,
+        #[serde(default)]
+        batch: bool,
+        #[serde(default)]
+        endless: bool,
     },
     Super {
         section: String,
@@ -477,36 +481,64 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
             return selected
                 .map(|tab| HudStep::Action(HudDispatch::Sidebar(SidebarAction::SelectTab(tab))));
         }
-        Command::Cameo { id, right } => {
-            let at_build_limit = ctx
-                .match_state
-                .match_presentation
-                .sidebar()
-                .projection()
-                .view()
-                .and_then(|view| view.items.iter().find(|item| item.type_id == id))
-                .is_some_and(|item| item.at_build_limit);
-            // The cameo's strip must be the one shown: the press reads it.
-            if !ctx.match_state.is_input_locked()
-                && let Some(tab) = cameo_tab(
-                    ctx.frontend.rules_source,
-                    ctx.shell_rules,
-                    ctx.match_state.sim_runtime,
-                    ctx.settings,
-                    &id,
-                )
-            {
-                ctx.match_state
-                    .match_presentation
-                    .sidebar_mut()
-                    .set_active_tab(tab);
+        Command::Cameo {
+            id,
+            right,
+            batch,
+            endless,
+        } => {
+            if ctx.match_state.is_input_locked() || ctx.match_state.paused() {
+                return None;
             }
+            // The floating radar layout has no visible desktop grid. Read
+            // exactly the same strips as the drawer, refreshed on the press.
+            let items = live_strip_items(&mut ctx.match_state);
+            let rules = &ctx.match_state.sim_runtime.presentation()?.resources.rules;
+            let item = items.into_iter().find(|item| {
+                !item.is_superweapon
+                    && crate::render::sidebar_cameo_atlas::touch_cameo_id(
+                        rules,
+                        item.queue_category.object_category(),
+                        &item.type_id,
+                    )
+                    .as_deref()
+                        == Some(id.as_str())
+            })?;
+            let category = item.queue_category;
+            let id = item.type_id;
+            if batch || endless {
+                if right || batch == endless || !ctx.settings.shift_queue() {
+                    return None;
+                }
+                let stopping = endless
+                    && ctx
+                        .match_state
+                        .input
+                        .build_repeat()
+                        .is_repeating(&id, item.queue_category);
+                if !crate::app::input::build_repeat::accepts_hud_quantity(
+                    category,
+                    item.enabled,
+                    item.at_build_limit,
+                    item.is_on_hold,
+                    stopping,
+                ) {
+                    return None;
+                }
+            }
+            let tab = SidebarTab::for_category_in_mode(category, ctx.settings.effective_six_tabs());
+            ctx.match_state
+                .match_presentation
+                .sidebar_mut()
+                .set_active_tab(tab);
             return Some(HudStep::Action(HudDispatch::Sidebar(
                 SidebarAction::CameoPress {
                     type_id: id,
+                    category: item.queue_category,
                     right,
-                    shift: false,
-                    at_build_limit,
+                    shift: batch,
+                    endless,
+                    at_build_limit: item.at_build_limit,
                 },
             )));
         }
@@ -677,33 +709,16 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
         Command::Building { action } => building_order(ctx, &action),
         Command::Pan { dx, dy } if dx.is_finite() && dy.is_finite() => {
             let scale = ctx.platform.window.scale_factor() as f32;
-            let input = &mut ctx.match_state.input;
-            let zoom = input.zoom_level().max(0.01);
-            let position = (
-                input.camera_x() + dx * scale / zoom,
-                input.camera_y() + dy * scale / zoom,
+            crate::app::input::camera::pan_window_pixels(
+                ctx.match_state.input,
+                ctx.renderer.frame_scale(ctx.frontend.screen),
+                dx * scale,
+                dy * scale,
             );
-            crate::app::input::camera::set_camera_position(input, position);
         }
         Command::Pan { .. } => {}
     }
     None
-}
-
-/// The strip a buildable type's cameo sits on.
-fn cameo_tab(
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &ShellRules,
-    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
-    settings: &RetailOptionsProfile,
-    id: &str,
-) -> Option<SidebarTab> {
-    let rules = crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules())?;
-    let object = rules.object(id)?;
-    Some(SidebarTab::for_category_in_mode(
-        crate::sim::production::category_for_object(object),
-        settings.effective_six_tabs(),
-    ))
 }
 
 /// Keep only the selected objects of one type.
@@ -822,8 +837,8 @@ fn select_all_type(ctx: &mut MobileHudCtx<'_>, type_name: &str) {
     );
     let ids: Vec<u64> = sim
         .entities()
-        .values_sorted()
-        .filter(|entity| {
+        .iter_with_core()
+        .filter(|&(_, entity, core)| {
             sim.interner()
                 .resolve(entity.type_ref())
                 .eq_ignore_ascii_case(type_name)
@@ -833,9 +848,11 @@ fn select_all_type(ctx: &mut MobileHudCtx<'_>, type_name: &str) {
                     &control,
                     rules,
                     entity,
+                    core.status(),
+                    core.health(),
                 )
         })
-        .map(|entity| entity.stable_id())
+        .map(|(id, _, _)| id)
         .collect();
     if !ids.is_empty() {
         select(ctx, ids);
@@ -1584,6 +1601,10 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
     });
     #[cfg(target_os = "android")]
     {
+        out["cameraStick"] = json!(ctx.settings.touch_camera_stick());
+        if ctx.settings.shift_queue() {
+            out["batchCount"] = json!(ctx.settings.shift_queue_count());
+        }
         if let Some(aim_at) = aim_at(
             ctx.platform,
             ctx.renderer,
@@ -1664,12 +1685,12 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
         // a building and whether it deploys.
         let mut groups: Vec<(String, String, usize, f32, bool, bool)> = Vec::new();
         for id in &selected {
-            let Some(entity) = sim.entities().get(*id) else {
+            let Some((entity, core)) = sim.entities().get_with_core(*id) else {
                 continue;
             };
             let type_name = sim.interner().resolve(entity.type_ref());
             let object = rules.object(type_name);
-            let ratio = health_ratio(entity, object);
+            let ratio = health_ratio(core.health(), object);
             if let Some(group) = groups
                 .iter_mut()
                 .find(|group| group.0.eq_ignore_ascii_case(type_name))
@@ -1724,17 +1745,17 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
             crate::app::input::commands::preferred_local_owner_name(match_view.sim_runtime)
                 .and_then(|owner| sim.interner().get(&owner));
         let shown = hud(|hud| hud.info)
-            .and_then(|id| Some((id, sim.entities().get(id)?)))
-            .filter(|(_, entity)| entity.health.current() > 0);
+            .and_then(|id| Some((id, sim.entities().get_with_core(id)?)))
+            .filter(|(_, (_, core))| core.health().current() > 0);
         match shown {
-            Some((id, entity)) => {
+            Some((id, (entity, core))) => {
                 let type_name = sim.interner().resolve(entity.type_ref());
                 let object = rules.object(type_name);
                 out["info"] = json!({
                     "id": id,
                     "type": type_name,
                     "name": ui_name(object, type_name, csf),
-                    "hp": entity.health.current().max(0),
+                    "hp": core.health().current().max(0),
                     "max": object.map_or(0, |object| object.strength),
                     "mine": owner == Some(entity.owner()),
                     "building": entity.category() == crate::map::entities::EntityCategory::Structure,
@@ -1763,22 +1784,20 @@ fn ui_name(
 
 /// Health over the type's Strength, 0 to 1.
 fn health_ratio(
-    entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
     object: Option<&crate::rules::object_type::ObjectType>,
 ) -> f32 {
     let max = object.map_or(0, |object| object.strength);
     if max <= 0 {
         return 1.0;
     }
-    (entity.health.current() as f32 / max as f32).clamp(0.0, 1.0)
+    (health.current() as f32 / max as f32).clamp(0.0, 1.0)
 }
 
-/// Every strip's whole order, each cameo with its live drawn state, and the
-/// superweapons apart.
-fn strip_items(
+/// A touch drawer spans the full strips, including rows outside the desktop grid.
+fn live_strip_items(
     match_state: &mut PresentationMatchMut<'_>,
-    settings: &RetailOptionsProfile,
-) -> (Vec<Value>, Vec<Value>) {
+) -> Vec<crate::ui::sidebar::SidebarItem> {
     let Some(owner_name) =
         crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime)
     else {
@@ -1844,10 +1863,22 @@ fn strip_items(
         .projection()
         .model
         .apply_cameo_draw_state(&mut scratch, sim, &frame, rules, owner, armed_building);
+    scratch.items
+}
+
+fn strip_items(
+    match_state: &mut PresentationMatchMut<'_>,
+    settings: &RetailOptionsProfile,
+) -> (Vec<Value>, Vec<Value>) {
+    let list = live_strip_items(match_state);
+    let Some(runtime) = match_state.sim_runtime.presentation() else {
+        return Default::default();
+    };
+    let rules = &runtime.resources.rules;
     let six_tabs = settings.effective_six_tabs();
     let mut items = Vec::new();
     let mut supers = Vec::new();
-    for item in &scratch.items {
+    for item in &list {
         if item.is_superweapon {
             supers.push(json!({
                 "section": item.super_weapon_section,
@@ -1859,16 +1890,22 @@ fn strip_items(
             }));
             continue;
         }
-        let tab = rules.object(&item.type_id).map_or(0, |object| {
-            SidebarTab::for_category_in_mode(
-                crate::sim::production::category_for_object(object),
-                six_tabs,
-            )
-            .tab_index()
-        });
+        let category = item.queue_category;
+        let Some(id) = crate::render::sidebar_cameo_atlas::touch_cameo_id(
+            rules,
+            category.object_category(),
+            &item.type_id,
+        ) else {
+            continue;
+        };
+        let tab = SidebarTab::for_category_in_mode(category, six_tabs).tab_index();
+        let repeating = match_state
+            .input
+            .build_repeat()
+            .is_repeating(&item.type_id, item.queue_category);
         items.push(json!({
             "tab": tab,
-            "id": item.type_id,
+            "id": id,
             "name": item.display_name,
             "cost": item.cost,
             "progress": item.progress,
@@ -1877,6 +1914,9 @@ fn strip_items(
             "building": item.is_building_this_type,
             "queued": item.queued_count,
             "enabled": item.enabled,
+            "multiple": crate::app::input::build_repeat::repeats(category),
+            "atLimit": item.at_build_limit,
+            "endless": repeating,
         }));
     }
     (items, supers)

@@ -24,9 +24,8 @@ fn a_due_overload_component_replaces_its_rate_without_erasing_natural_roll() {
     let health = scene
         .simulation()
         .entities()
-        .get(scene.mind())
+        .health(scene.mind())
         .unwrap()
-        .health
         .current();
     let births = spark_ids(&scene);
     // Declared CaptureManager component continuation. Visit every real
@@ -44,9 +43,8 @@ fn a_due_overload_component_replaces_its_rate_without_erasing_natural_roll() {
         let current = scene
             .simulation()
             .entities()
-            .get(scene.mind())
+            .health(scene.mind())
             .unwrap()
-            .health
             .current();
         if current < health {
             assert_eq!(

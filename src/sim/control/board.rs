@@ -455,8 +455,9 @@ impl ControlBoard {
     fn refresh_player_authority(&mut self, sim: &Simulation) {
         let owner = self.owner;
         self.player_authority.refresh(sim.session().tick(), |id| {
-            sim.entities().get(id).is_some_and(|e| e.owner() == owner
-                && e.is_object_alive() && e.health.current() > 0)
+            sim.entities().get(id).is_some_and(|e| e.owner() == owner)
+                && sim.entities().is_object_alive(id)
+                && sim.entities().health(id).is_some_and(|h| h.current() > 0)
         });
         if !self.player_authority.active().is_empty() {
             self.retain_managed_scope();
@@ -478,8 +479,10 @@ impl ControlBoard {
         selected: &[u64]) -> Option<(bool, usize)> {
         self.refresh_player_authority(sim);
         let eligible: BTreeSet<u64> = selected.iter().copied().filter(|id| {
-            sim.entities().get(*id).is_some_and(|e| e.owner() == self.owner
-                && e.is_object_alive() && e.health.current() > 0 && !e.in_limbo())
+            sim.entities().get(*id).is_some_and(|e| e.owner() == self.owner)
+                && sim.entities().is_object_alive(*id)
+                && sim.entities().health(*id).is_some_and(|h| h.current() > 0)
+                && !sim.entities().in_limbo(*id)
                 && player_controllable(sim, rules, *id)
         }).collect();
         let before = self.player_authority.active().clone();
@@ -885,8 +888,8 @@ impl ControlBoard {
             for ((actor,x,y,source),count) in hotspots {
                 if count < 20 { continue; }
                 let native_destination = Observation::new(sim,self.owner).destination(actor);
-                let native_mission = sim.entities().get(actor)
-                    .map(|unit|unit.mission.effective().known());
+                let native_mission = sim.entities().mission(actor)
+                    .map(|m|m.effective().known());
                 let label = match source {0=>"brain",1=>"managed",_=>"direct"};
                 log::info!("auto play: u28_move_hotspot tick={execute_tick} owner={owner_name} actor={actor} target=({x},{y}) source={label} queued={count} native_destination={native_destination:?} native_mission={native_mission:?}");
             }
@@ -1428,7 +1431,7 @@ fn order_stands(
         ||!sim.order_actor_admits(actor)||!player_controllable(sim,rules,actor){
         return None;
     }
-    let mission=entity.mission.effective().known();
+    let mission=sim.entities().mission(actor).and_then(|m| m.effective().known());
     use crate::sim::mission::MissionType;
     let obs = Observation::new(sim, owner);
     match *goal {

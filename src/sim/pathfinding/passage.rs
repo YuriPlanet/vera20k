@@ -3,10 +3,16 @@
 
 use super::{PathGrid, corridor};
 
+#[path = "landing.rs"]
+mod landing;
+
 type Point = (u16, u16);
-const RADIUS: i32 = 16;
+pub(super) const RADIUS: i32 = 16;
 const MAX_GAP: i32 = 5;
 const RUN_UP: i32 = 3;
+/// Keep the merge order across an open landing while the tail clears.
+const LANDING_DEPTH: i32 = 10;
+const BANK_LOOKAHEAD: i32 = 24;
 
 /// Keep full avoidance at an immediate blockage on an urgent retry.
 /// Traffic farther along the route has time to move before we get there.
@@ -115,6 +121,7 @@ impl Axis {
 
 #[derive(Clone, Copy)]
 struct Lane {
+    exit_run: Option<i32>,
     axis: Axis,
     exit_distance: i32,
     exit: (i32, i32),
@@ -142,17 +149,119 @@ pub struct FileApproach {
 }
 
 impl FileApproach {
+    /// The last row relative to the first, including any level landing.
+    pub fn deck_length(&self) -> Option<i32> {
+        self.deck.map(|(_, last)| i32::from(last))
+    }
+
+    /// End of the shared approach, measured from the first bridge cell.
+    pub fn landing_limit(&self) -> Option<i32> {
+        self.deck_length().map(|last| last + LANDING_DEPTH)
+    }
+
+    /// Three incoming lanes have the same merge order whether or not
+    /// the destination is centred on the bridge.
+    pub fn full_deck(&self) -> bool {
+        self.deck.is_some() && matches!(self.approach, Approach::Offset | Approach::Spread)
+    }
+
+    pub fn merges_in_parallel(&self) -> bool {
+        self.approach == Approach::Pair
+            || self.full_deck()
+            || (self.approach == Approach::Offset && corridor::distance(self.left, self.right) == 1)
+    }
+
+    fn axis(&self) -> Axis {
+        Axis {
+            origin: self.crossing,
+            dx: i32::from(self.direction.0),
+            dy: i32::from(self.direction.1),
+        }
+    }
+
+    /// Keep the normal short landing at a constrained exit. On an open
+    /// bank the tail still needs front-to-back service through the turn.
+    pub fn on_landing(&self, grid: &PathGrid, goal: Point, ahead: i32) -> bool {
+        let Some(last) = self.deck_length() else {
+            return false;
+        };
+        let past = ahead - last;
+        past <= RUN_UP || (past <= LANDING_DEPTH && self.exit_run(grid, goal).is_some())
+    }
+
+    /// Check for space to turn on a level landing. Ground files use the
+    /// run-up on a later search. On a bridge only the clearance matters.
+    fn exit_run(&self, grid: &PathGrid, goal: Point) -> Option<i32> {
+        let axis = self.axis();
+        let (depth, offset) = axis.project(goal);
+        let width = i32::from(corridor::distance(self.left, self.right));
+        let base = Axis {
+            origin: self.left,
+            ..axis
+        };
+        let lane = base.project(self.crossing).1;
+        let deck = self.deck_length().unwrap_or(0);
+        let length = depth - deck;
+        if offset.abs() > BANK_LOOKAHEAD / 2 || length < 2 * LANDING_DEPTH {
+            return None;
+        }
+        let (level, end) = if let Some((level, _)) = self.deck {
+            if self.approach != Approach::Spread {
+                return None;
+            }
+            // An edge file heading back through the middle needs to wait
+            // until the parallel lanes clear. Leave that merge to A*.
+            if (2 * lane - width) * offset < 0 || (2 * lane == width && offset.abs() > 2) {
+                return None;
+            }
+            (level, LANDING_DEPTH)
+        } else {
+            // The approach through a wall is often shorter than the path
+            // window. Only resume a file with another full window to go
+            // beyond the exit, leaving nearby parking to its original path.
+            if width == 0
+                || self.approach == Approach::Counterflow
+                || length < RADIUS + BANK_LOOKAHEAD
+            {
+                return None;
+            }
+            (
+                grid.cell(self.crossing.0, self.crossing.1)?.ground_level,
+                LANDING_DEPTH - RUN_UP,
+            )
+        };
+        // Probe the outer diagonal and the road centre for an open bank.
+        // This is a clearance check, independent of where the driver turns.
+        let run = (end - offset.abs()).max(RUN_UP);
+        for step in RUN_UP..=length.min(BANK_LOOKAHEAD) {
+            let side = offset.signum() * (step - run).clamp(0, offset.abs());
+            let (x, y) = axis.cell(deck + step, side)?;
+            let cell = grid.cell(x, y)?;
+            let (x, y) = base.cell(deck + step, width / 2)?;
+            let centre = grid.cell(x, y)?;
+            if cell.has_structural_bridge()
+                || cell.low_bridge_tube_cell
+                || centre.has_structural_bridge()
+                || centre.low_bridge_tube_cell
+                || (step <= run + offset.abs() + 2
+                    && (!cell.ground_walkable
+                        || cell.transition
+                        || cell.slope_type != 0
+                        || cell.ground_level != level))
+            {
+                return None;
+            }
+        }
+        Some(run)
+    }
+
     /// A broken bridge can leave perfectly walkable ground beneath it.
     /// Keep a queued approach only while its lane reaches the far ramp.
     pub fn crossing_open(&self, grid: &PathGrid) -> bool {
         let Some((level, last)) = self.deck else {
             return grid.is_walkable(self.crossing.0, self.crossing.1);
         };
-        let axis = Axis {
-            origin: self.crossing,
-            dx: i32::from(self.direction.0),
-            dy: i32::from(self.direction.1),
-        };
+        let axis = self.axis();
         (0..=last).all(|i| {
             let Some(cell) = axis
                 .cell(i32::from(i), 0)
@@ -290,6 +399,32 @@ impl Formation {
         unreachable!("the shares sum to the number of files")
     }
 
+    // Fill each wave with the files nearest the entrance. The interval
+    // grows outwards from the centre until one flank runs out. Send
+    // neighbours in the same wave to lanes in their original order.
+    fn feed(&self, first: i32, width: i32) -> (usize, i32) {
+        let middle = 2 * first + width - 1;
+        let towards_right = i32::from(self.left + self.right > middle);
+        let mut previous = 0;
+        let mut previous_left = 0;
+        let total = self.right - self.left + 1;
+        loop {
+            let count = (previous + width).min(total);
+            let low = (middle - count + 1 + towards_right)
+                .div_euclid(2)
+                .clamp(self.left, self.right - count + 1);
+            if low <= 0 && low + count > 0 {
+                let mut lane = -low - (-previous_left).clamp(0, previous);
+                if count - previous < width && previous_left + previous <= 0 {
+                    lane += width - (count - previous);
+                }
+                return (lane as usize, previous / width);
+            }
+            previous = count;
+            previous_left = low;
+        }
+    }
+
     fn assign(
         &self,
         axis: Axis,
@@ -298,11 +433,17 @@ impl Formation {
         goal: Point,
         horizon: i32,
         opposing: bool,
+        full_deck: bool,
     ) -> Option<(usize, FileApproach)> {
         let first = *lanes.first()?;
         let last = *lanes.last()?;
         let (index, wave, reverse, approach) = if first == last {
             (0, self.single(first), false, Approach::Single)
+        } else if full_deck
+            || (!opposing && first + 1 == last && (self.left > first || self.right < last))
+        {
+            let (index, wave) = self.feed(first, lanes.len() as i32);
+            (index, wave, false, Approach::Offset)
         } else if first + 1 == last && self.left <= first && last <= self.right {
             let (index, wave, reverse) = self.pair(first, last);
             (
@@ -320,7 +461,13 @@ impl Formation {
             (index, wave, false, kind)
         };
         let intervals = ((self.right - self.left) / lanes.len() as i32).max(1);
-        let horizon = if approach == Approach::Single {
+        // The last files of a deep group can still be well outside the
+        // opening when the first queue runs out. Compressing them into one
+        // window makes the next turn cut across the previous file's tail.
+        let horizon = if matches!(approach, Approach::Single | Approach::Pair)
+            || full_deck
+            || (approach == Approach::Offset && first + 1 == last)
+        {
             horizon * 2
         } else {
             horizon
@@ -378,12 +525,65 @@ pub struct Passage {
 }
 
 impl Passage {
+    /// Reconstruct only the exit cost, never an intermediate destination.
+    /// A new crossing ahead has priority. On ground keep the mouth clear
+    /// until the driver has travelled beyond the merging vehicles.
+    pub fn leaving(
+        grid: &PathGrid,
+        start: Point,
+        goal: Point,
+        files: FileApproach,
+    ) -> Option<Self> {
+        let axis = files.axis();
+        let (ahead, right) = axis.project(start);
+        let (depth, offset) = axis.project(goal);
+        let deck = files.deck_length().unwrap_or(0);
+        let in_range = if files.deck.is_some() {
+            (0..=deck + LANDING_DEPTH).contains(&ahead)
+        } else {
+            // A driver already peeling away from a ground file should
+            // finish that turn without being pulled back into the queue.
+            right == 0 && (3 * RUN_UP..=RADIUS).contains(&ahead)
+        };
+        if !in_range
+            || right.abs() > RUN_UP
+            || depth - ahead <= 5
+            || grid.cell(goal.0, goal.1)?.has_structural_bridge()
+        {
+            return None;
+        }
+        let run = files.exit_run(grid, goal)?;
+        Some(Self {
+            files: Some((files, start)),
+            lane: Some(Lane {
+                axis,
+                exit: (depth - deck, offset),
+                deck,
+                exit_run: Some(run),
+                // The driver has already reached the opening. The approach
+                // estimate and merge lead only apply before it.
+                exit_distance: depth,
+                lead: 0,
+            }),
+        })
+    }
+
+    /// Keep a full-width approach clear for the bridge planner.
+    pub fn bridge_ahead(grid: &PathGrid, start: Point, goal: Point, horizon: i32) -> bool {
+        if !grid.has_structural_bridges() {
+            return false;
+        }
+        let axis = Axis::toward(start, goal);
+        let (depth, lateral) = axis.project(goal);
+        depth > 0 && axis.crosses_bridge(grid, depth, lateral, horizon)
+    }
+
     pub fn files(&self) -> Option<FileApproach> {
         self.files.map(|(files, _)| files)
     }
 
-    /// Before opposing columns meet, put their files in the lanes the
-    /// deck search will use. A single stream can take the whole width.
+    /// Use the whole deck in one direction, or separate lanes before
+    /// opposing columns meet. The bridge search uses the same split.
     pub fn for_bridge<E: super::SearchFootEntry + ?Sized>(
         grid: &PathGrid,
         terrain: &super::ResolvedTerrainGrid,
@@ -391,6 +591,7 @@ impl Passage {
         goal: Point,
         window: u16,
         entry: &E,
+        zones: Option<&crate::sim::pathfinding::zone_map::ZoneMap>,
     ) -> Option<Self> {
         if !grid.has_structural_bridges() {
             return None;
@@ -428,7 +629,17 @@ impl Passage {
                 if at != line || side.abs() > RADIUS / 2 {
                     return None;
                 }
+                let full_deck = width == 3;
+                let zone =
+                    |(x, y): Point| zones.map(|z| z.zone_at(x, y, super::MovementLayer::Ground));
+                let origin_zone = zone(start);
+                if full_deck && origin_zone == Some(crate::sim::pathfinding::zone_map::ZONE_INVALID)
+                {
+                    return None;
+                }
                 let mut form = Formation::default();
+                let (mut first_slot, mut last_slot) = (lateral, lateral);
+                let mut nearest = depth;
                 let mut count = 1;
                 for ahead in -RADIUS..=RADIUS.min(at - 1) {
                     for right in -RADIUS..=RADIUS {
@@ -439,10 +650,19 @@ impl Passage {
                         else {
                             continue;
                         };
-                        if axis.project(target).0 > at + length
+                        let (along, across) = axis.project(target);
+                        if along > at + length
                             && i32::from(corridor::distance(target, goal)) <= RADIUS
                         {
+                            // A compact rectangle can straddle a cliff. Drivers
+                            // without a shared approach need independent routes.
+                            if full_deck && zone(p) != origin_zone {
+                                return None;
+                            }
                             form.include(ahead, right);
+                            first_slot = first_slot.min(across);
+                            last_slot = last_slot.max(across);
+                            nearest = nearest.min(along);
                             count += 1;
                         }
                     }
@@ -450,18 +670,59 @@ impl Passage {
                 if !form.compact(count) || form.rear == form.front {
                     return None;
                 }
-                let available = [side - 1, side];
-                let (index, mut files) =
-                    form.assign(axis, at, &available[..width], goal, horizon, true)?;
+                // Keep a straight column moving. If the front covers
+                // parallel spans, let each route choose its own crossing.
+                if full_deck
+                    && (at - form.front < RUN_UP
+                        || form.right - form.left < 3
+                        || (form.left + form.right - 2 * side).abs() > RADIUS
+                        || depth <= at + length + 1
+                        || (form.left - RUN_UP..=form.right + RUN_UP).any(|right| {
+                            (right - side).abs() > 2
+                                && axis
+                                    .cell(at, right)
+                                    .and_then(|(x, y)| grid.cell(x, y))
+                                    .is_some_and(|c| {
+                                        c.bridge_walkable
+                                            && c.has_structural_bridge()
+                                            && c.bridge_deck_level == cell.bridge_deck_level
+                                    })
+                        }))
+                {
+                    return None;
+                }
+                let available = [side - 1, side, side + 1];
+                let (index, mut files) = form.assign(
+                    axis,
+                    at,
+                    &available[..width],
+                    goal,
+                    horizon,
+                    !full_deck,
+                    full_deck,
+                )?;
                 let across = available[index];
                 // Allow the last driver to clear the merge before the
-                // next file starts. Spread out only beyond the far ramp.
-                files.spacing = files.spacing.saturating_add(1);
+                // next file starts. Keep the deck lanes through the ramp.
+                if !full_deck {
+                    files.spacing = files.spacing.saturating_add(1);
+                } else if (first_slot + last_slot - 2 * side).abs() <= 2
+                    && nearest - at - length >= 2 * LANDING_DEPTH
+                {
+                    // The middle of the destination must line up with a
+                    // driving lane. Otherwise the group needs to move
+                    // sideways as a whole before separating into columns.
+                    files.approach = Approach::Spread;
+                }
                 files.deck = Some((cell.bridge_deck_level, length.try_into().ok()?));
+                if full_deck && !files.crossing_open(grid) {
+                    return None;
+                }
                 let portal = axis.cell(at + length, across)?;
                 return Some(Self {
                     files: Some((files, start)),
                     lane: Some(Lane {
+                        exit_run: files.exit_run(grid, goal),
                         axis: Axis {
                             origin: files.crossing,
                             ..axis
@@ -558,8 +819,11 @@ impl Passage {
                 if !compact
                     || (width == 2
                         && (cells[1] != cells[0] + 1
-                            || formation.left > cells[0]
-                            || formation.right < cells[1]))
+                            || ((formation.left > cells[0] || formation.right < cells[1])
+                                && (formation.left == formation.right
+                                    || (formation.left + formation.right - cells[0] - cells[1])
+                                        .abs()
+                                        > RADIUS))))
                     || axis.openings(grid, line, cells[0], &mut nearby) != width
                 {
                     return Some(queue);
@@ -620,7 +884,7 @@ impl Passage {
             let mut lead = 0;
             let (index, files) = if compact && (formation.rear < formation.front || width <= 2) {
                 let (index, files) =
-                    formation.assign(axis, line, lanes, goal, horizon, opposing)?;
+                    formation.assign(axis, line, lanes, goal, horizon, opposing, false)?;
                 // Let the first rows pull clear before cutting across into
                 // the shared approach. Keep room for the turn itself.
                 if files.approach == Approach::Pair {
@@ -660,6 +924,7 @@ impl Passage {
             return Some(Self {
                 files,
                 lane: Some(Lane {
+                    exit_run: None,
                     axis: Axis {
                         origin: crossing,
                         ..axis
@@ -685,15 +950,32 @@ impl Passage {
         let side = right.abs();
         if let Some((files, start)) = self.files {
             if ahead > 0 {
-                // First clear the mouth, then fan out towards the assigned
-                // slot. Directing everyone to the clicked cell here would
-                // cause another merge immediately behind the opening.
+                // Keep the crossing lane through the ramp. Beyond it each
+                // driver heads for its own slot, preserving the file order.
                 let ahead = ahead - lane.deck;
                 if ahead <= 0 {
                     return (0, None);
                 }
                 let (length, offset) = lane.exit;
-                let run = if files.approach == Approach::Pair {
+                let full_deck = files.full_deck();
+                if full_deck && lane.exit_run.is_some() && ahead > RUN_UP {
+                    // Keep the crossing compact. A driver can make part of its
+                    // lateral move early or wait for room farther up the road.
+                    // Leave enough steps to reach the final column diagonally.
+                    let room = length - RUN_UP;
+                    let remaining = (length - ahead).max(0);
+                    let width = offset.abs();
+                    let travel = offset.signum() * (width / 3).max(width - remaining);
+                    let progress = (3 * (ahead - RUN_UP)).min(room);
+                    let toward = offset * progress / room;
+                    let nearest = right.clamp(travel.min(toward), travel.max(toward));
+                    return ((2 * (right - nearest).abs()).min(15), None);
+                }
+                let run = if let Some(run) = lane.exit_run {
+                    run
+                } else if full_deck {
+                    RUN_UP
+                } else if files.approach == Approach::Pair {
                     i32::from(files.spacing).clamp(RUN_UP, i32::from(corridor::POSITIONING_RADIUS))
                 } else if files.approach == Approach::Spread {
                     2 * RUN_UP - 1 + lane.lead
@@ -702,7 +984,9 @@ impl Passage {
                 };
                 let clear = run.min((length - 1).max(0));
                 let progress = (ahead - clear).max(0);
-                let wanted = if matches!(files.approach, Approach::Single | Approach::Pair) {
+                let wanted = if full_deck || lane.exit_run.is_some() {
+                    offset.signum() * progress.min(offset.abs())
+                } else if matches!(files.approach, Approach::Single | Approach::Pair) {
                     // A long queue needs a clear centre line. Make
                     // room for the next file by peeling off towards the
                     // outside of the destination row before turning in.
@@ -716,7 +1000,13 @@ impl Passage {
             // opening makes the following vehicle stop for the entire turn.
             let (begin, offset) = lane.axis.project(start);
             let progress = (ahead - begin - lane.lead).max(0);
-            let wanted = offset.signum() * (offset.abs() - progress).max(0);
+            let mut wanted = offset.signum() * (offset.abs() - progress).max(0);
+            if files.full_deck() {
+                // A wide front near the bank may need sideways travel
+                // before it has room to take a diagonal into the ramp.
+                let space = (-ahead - RUN_UP).max(0);
+                wanted = wanted.clamp(-space, space);
+            }
             let charge = 3 * (right - wanted).abs().min(2 * RUN_UP);
             return (charge, Some((lane.exit_distance - ahead + side) as u32));
         }

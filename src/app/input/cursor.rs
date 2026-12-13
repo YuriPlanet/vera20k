@@ -1238,9 +1238,9 @@ pub(super) fn capability_cursor_for_hover(
     // admission with click/deploy-key, including loaded mobile transports.
     if selected == [hover.stable_id]
         && let (Some(rules), Some(entity), Some(viewer)) = (rules, hovered_entity, viewer)
-        && control.can_order_from(entity.owner(), viewer)
+        && super::transport_orders::can_order_self(&control, entity, viewer)
         && !entity.berserk.is_active()
-        && !entity.is_warped_out()
+        && !sim.entities().is_warped_out(hover.stable_id)
     {
         if super::context_order::self_click_command(
             sim,
@@ -2006,7 +2006,7 @@ pub fn select_best_for_action(
     let mut best_dist = i32::MAX;
 
     for &sid in selected {
-        let Some(entity) = sim.entities().get(sid) else {
+        let Some((entity, status)) = sim.entities().get_with_status(sid) else {
             continue;
         };
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
@@ -2033,7 +2033,7 @@ pub fn select_best_for_action(
             4
         };
 
-        let coords = object_get_coords(entity, terrain);
+        let coords = object_get_coords(entity, status.on_bridge(), terrain);
         let dist = crate::util::native_x87::sqrt_approx_length([
             coords.x.wrapping_sub(target_point[0]),
             coords.z.wrapping_sub(target_point[2]),
@@ -2769,10 +2769,9 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                     .set_bunker_link_for_test(BunkerLink::Installed(99));
             }
             // Active rearm never belongs to WhatAction's control/range gate.
-            sim.entity_mut_for_test(actor)
+            sim.entities_mut_for_test()
+                .rearm_timer_mut_for_test(actor)
                 .unwrap()
-                .seldom
-                .rearm_timer
                 .set_for_test(crate::sim::timer::CdTimer::started(0, 999));
             let x = if case["in_range"].as_bool().unwrap() {
                 4
@@ -2956,9 +2955,14 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // Z and marked state force source +54 and target +50/+54 to read the
         // native fallback Cell rather than bypassing the query as limbo objects.
         for id in [actor_id, target_id] {
-            let entity = sim.entity_mut_for_test(id).unwrap();
+            let (entity, status) = sim
+                .entities_mut_for_test()
+                .get_mut_with_status_for_test(id)
+                .unwrap();
             entity.position.set_exact_z_leptons_for_test(Some(900));
-            entity.lifecycle.set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
         let mut retained_cell = crate::map::resolved_terrain::test_flat_cell(0, 0);
         // A bridge anchor retaining Dummy makes its requested coordinate a
@@ -3156,9 +3160,9 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                     .unwrap();
                 // A damaged friendly hut and a capturable hostile hut must
                 // still terminate this branch instead of taking those fallbacks.
-                sim.entity_mut_for_test(hut)
+                sim.entities_mut_for_test()
+                    .health_mut_for_test(hut)
                     .unwrap()
-                    .health
                     .set_for_test(150);
                 if relation == "allied" {
                     sim.house_alliances_mut_for_test()

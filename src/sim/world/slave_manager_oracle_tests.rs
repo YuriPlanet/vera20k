@@ -387,10 +387,10 @@ fn place_slave(
         )
         .unwrap();
     }
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let (entity, health_col) = sim.substrate.entities.get_mut_with_health(id).unwrap();
     // The oracle writes the row's health to both Strength and EstimatedHealth.
     let health = node["health"].as_i64().unwrap_or(125) as i32;
-    entity.health.set_for_test(health);
+    health_col.set_for_test(health);
     if let Some(doing) = node["doing"].as_i64() {
         entity
             .mission_leaf
@@ -504,15 +504,15 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
     // The Slave Miner itself, unless its deploy converted it (the oracle
     // answers UnitClass::Deploy without converting).
     if !native["owner"].is_null() && holder == s.master {
-        let owner = sim.substrate.entities.get(s.master).unwrap();
+        let (owner, owner_hot) = sim.substrate.entities.get_with_hot(s.master).unwrap();
         let expected = &native["owner"];
         assert_eq!(
-            owner.mission.current().raw() as i64,
+            owner_hot.mission().current().raw() as i64,
             expected["mission"].as_i64().unwrap(),
             "{context}: owner mission"
         );
         assert_eq!(
-            owner.mission.queued().raw() as i64,
+            owner_hot.mission().queued().raw() as i64,
             expected["queued"].as_i64().unwrap(),
             "{context}: owner queued mission"
         );
@@ -533,7 +533,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
     // relocation's +4F8 voice suppression is retained by the Techno owner;
     // its complete reader/voice controls live in slave_miner_pack_voice.json.
     if !native["building"].is_null() && holder == s.refinery {
-        let refinery = sim.substrate.entities.get(s.refinery).unwrap();
+        let (refinery, refinery_hot) = sim.substrate.entities.get_with_hot(s.refinery).unwrap();
         let expected = &native["building"];
         let queued = match expected["queued"].as_i64().unwrap() {
             -1 => false,
@@ -541,7 +541,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             other => panic!("{context}: refinery queued mission {other}"),
         };
         assert_eq!(
-            refinery.mission.queued().known() == Some(MissionType::Selling),
+            refinery_hot.mission().queued().known() == Some(MissionType::Selling),
             queued,
             "{context}: refinery Selling (undeploy)"
         );
@@ -569,21 +569,21 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
     for (index, id) in compared {
         let context = format!("{context}: slave {index}");
         let expected = &native["slaves"][index.to_string()];
-        let entity = sim
+        let (entity, entity_hot) = sim
             .substrate
             .entities
-            .get(id)
+            .get_with_hot(id)
             .unwrap_or_else(|| panic!("{context}: gone"));
         // The oracle's spare carries its fixture's Guard; a constructed
         // slave carries the MissionClass constructor's none.
         if index != SPARE {
             assert_eq!(
-                entity.mission.current().raw() as i64,
+                entity_hot.mission().current().raw() as i64,
                 expected["mission"].as_i64().unwrap(),
                 "{context}: mission"
             );
             assert_eq!(
-                entity.mission.queued().raw() as i64,
+                entity_hot.mission().queued().raw() as i64,
                 expected["queued"].as_i64().unwrap(),
                 "{context}: queued"
             );
@@ -621,7 +621,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             "{context}: Storage"
         );
         assert_eq!(
-            i64::from(entity.health.current()),
+            i64::from(entity_hot.health().current()),
             expected["health"][0].as_i64().unwrap(),
             "{context}: Strength"
         );
@@ -644,7 +644,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             "{context}: SlaveOwner"
         );
         assert_eq!(
-            u64::from(entity.lifecycle.in_limbo()),
+            u64::from(s.scene.sim.substrate.entities.in_limbo(entity.stable_id())),
             expected["limbo"].as_u64().unwrap(),
             "{context}: limbo"
         );
@@ -820,6 +820,7 @@ fn slave_deposit_matches_the_original_payment() {
             &s.scene.sim.interner,
             &mut s.scene.sim.terrain_objects,
             &s.scene.sim.session,
+            &s.scene.sim.debug_tools,
             &mut s.scene.sim.native_unique_ids,
             &mut s.scene.sim.lifecycle_test_events,
             &mut s.scene.sim.projectiles,

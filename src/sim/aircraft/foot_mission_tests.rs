@@ -45,14 +45,13 @@ fn an_aircraft_mission_runs_its_foot_handler_and_rearms_the_timer() {
         MissionType::Rescue,
     ] {
         let (mut sim, rules, registry, plane) = one_hornet();
-        let entity = sim.substrate.entities.get_mut(plane).unwrap();
-        // No destination and no Target. Rescue starts in state 1, where the
-        // Foot body queues and commences AreaGuard at once.
         let initial_state = u32::from(mission == MissionType::Rescue);
-        entity
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(plane)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(mission), initial_state);
-        assert!(entity.mission_handler_due(0));
+        assert!(sim.substrate.entities.mission_handler_due(plane, 0));
 
         let mut ctx = ObjectAiCtx {
             overlay_registry: Some(&registry),
@@ -60,15 +59,14 @@ fn an_aircraft_mission_runs_its_foot_handler_and_rearms_the_timer() {
         };
         assert!(super::dispatch_mission(&mut sim, plane, &rules, &mut ctx).is_none());
 
-        let entity = sim.substrate.entities.get(plane).unwrap();
         assert!(
-            !entity.mission_handler_due(0),
+            !sim.substrate.entities.mission_handler_due(plane, 0),
             "{mission:?} must write the dispatch epilogue"
         );
         if mission == MissionType::Rescue {
             // The Foot body's status-1 arm queues AreaGuard and commences it.
             assert_eq!(
-                entity.mission.current(),
+                sim.substrate.entities.mission(plane).unwrap().current(),
                 MissionId::from_known(MissionType::AreaGuard),
                 "Rescue hands the aircraft to Area Guard"
             );
@@ -83,11 +81,12 @@ fn an_aircraft_mission_runs_its_foot_handler_and_rearms_the_timer() {
 #[test]
 fn an_aircraft_on_rescue_runs_the_body_and_gets_no_home_cell() {
     let (mut sim, rules, registry, plane) = one_hornet();
-    let entity = sim.substrate.entities.get_mut(plane).unwrap();
-    entity
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(plane)
+        .unwrap()
         .set_current_for_test(MissionId::from_known(MissionType::Rescue), 0);
-    assert!(entity.mission_handler_due(0));
+    assert!(sim.substrate.entities.mission_handler_due(plane, 0));
 
     let mut ctx = ObjectAiCtx {
         overlay_registry: Some(&registry),
@@ -97,7 +96,7 @@ fn an_aircraft_on_rescue_runs_the_body_and_gets_no_home_cell() {
 
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(
-        entity.mission.handler_state(),
+        sim.substrate.entities.mission(plane).unwrap().handler_state(),
         1,
         "the shared body runs and takes the house-return arm"
     );

@@ -32,6 +32,7 @@ use crate::render::sidebar_cameo_atlas::SidebarCameoAtlas;
 use crate::render::sidebar_chrome::{ResolvedSidebarChromeIdentity, SidebarChromeSet};
 use crate::render::sprite_atlas::SpriteAtlas;
 use crate::render::sw_sidebar_art::SwSidebarArt;
+use crate::render::terrain_instances::{TerrainDrawGrid, TerrainInstances};
 use crate::render::tile_atlas::TileAtlas;
 use crate::render::unit_atlas::UnitAtlas;
 use crate::sim::anim_class::AnimId;
@@ -253,10 +254,10 @@ impl MatchAtlases {
         self.atlas_check.checked(sim, house_colors);
     }
 
-    pub(crate) fn publish_growth(
+    pub(crate) fn publish_growth<'q>(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: impl FnOnce() -> &'q wgpu::Queue,
         batch: &BatchRenderer,
         wait: bool,
     ) -> bool {
@@ -385,7 +386,7 @@ impl MatchAtlases {
 /// Closed owner for loaded map geometry, overlay indices, radar colors, and
 /// theater identity.
 pub struct MapTerrainPresentation {
-    terrain_grid: Option<TerrainGrid>,
+    terrain_grid: Option<TerrainDrawGrid>,
     overlays: crate::app::presentation::overlay_index::OverlayRenderIndex,
     terrain_objects: Vec<TerrainObject>,
     overlay_names: BTreeMap<u8, String>,
@@ -420,7 +421,7 @@ impl MapTerrainPresentation {
         theater_name: String,
         theater_ext: String,
     ) {
-        self.terrain_grid = terrain_grid;
+        self.terrain_grid = terrain_grid.map(TerrainDrawGrid::new);
         self.overlays.replace_from_source(overlays);
         self.terrain_objects = terrain_objects;
         self.overlay_names = overlay_names;
@@ -430,12 +431,15 @@ impl MapTerrainPresentation {
     }
 
     pub fn terrain_grid(&self) -> Option<&TerrainGrid> {
+        self.terrain_draw_grid().map(TerrainDrawGrid::grid)
+    }
+
+    pub(crate) fn terrain_draw_grid(&self) -> Option<&TerrainDrawGrid> {
         self.terrain_grid.as_ref()
     }
 
     pub fn terrain_rect(&self) -> Option<(f32, f32, f32, f32)> {
-        self.terrain_grid
-            .as_ref()
+        self.terrain_grid()
             .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height))
     }
 
@@ -1608,7 +1612,7 @@ pub struct MatchHudTrees {
     chrome_paint: ChromePaint,
     sidebar_huds: SidebarHuds,
     cached_cell_body_instances: Vec<SpriteInstance>,
-    cached_terrain_instances: Vec<SpriteInstance>,
+    cached_terrain_instances: TerrainInstances,
 }
 
 impl MatchHudTrees {
@@ -1624,7 +1628,7 @@ impl MatchHudTrees {
             chrome_paint: Default::default(),
             sidebar_huds: Default::default(),
             cached_cell_body_instances: Vec::new(),
-            cached_terrain_instances: Vec::new(),
+            cached_terrain_instances: TerrainInstances::default(),
         }
     }
 
@@ -1702,11 +1706,11 @@ impl MatchHudTrees {
         self.cached_cell_body_instances = instances;
     }
 
-    pub(crate) fn take_terrain_scratch(&mut self) -> Vec<SpriteInstance> {
+    pub(crate) fn take_terrain_scratch(&mut self) -> TerrainInstances {
         std::mem::take(&mut self.cached_terrain_instances)
     }
 
-    pub(crate) fn return_terrain_scratch(&mut self, instances: Vec<SpriteInstance>) {
+    pub(crate) fn return_terrain_scratch(&mut self, instances: TerrainInstances) {
         self.cached_terrain_instances = instances;
     }
 }

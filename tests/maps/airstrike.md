@@ -102,11 +102,11 @@ These are observed failures, not guesses.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `tools.scale_map --size 32 --starts 2` refuses to build | the two starts are closer than `MIN_PITCH=52` | use `--size 80 --starts 2` |
-| client starts with "cannot read config.toml" and prints the game-file path | `Start-Process -WorkingDirectory` did not make the process find the checkout's `config.toml` | start through `cmd.exe /c "cd /d <checkout> && <exe>"`, or copy `config.toml` beside the exe |
+| client starts with "cannot read VERA.INI" and prints the game-file path | `Start-Process -WorkingDirectory` did not make the process find the checkout's `VERA.INI` | start through `cmd.exe /c "cd /d <checkout> && <exe>"`, or copy `VERA.INI` beside the exe |
 | map Boris and E1 are both missing | owner was the start-slot name `Americans` | use `<human player>` |
 | "你失败了" appears immediately | the human had no building or MCV | add the player `AMCV` |
 | opening screen is black and the camera is off-map | no `HomeCell`, so the default camera is outside the diamond | set `[Basic] HomeCell=0` and put waypoint 0 on the player |
-| `map_observation` reports `configured input delay differs from observation profile` | `config.toml` has `input_delay_ticks=15`, the profile had 2 | set the profile to 15 |
+| `map_observation` reports `configured input delay differs from observation profile` | `VERA.INI` has `[VERA] InputDelayTicks=15`, the profile had 2 | set the profile to 15 |
 | a "您获胜了" banner covers the line during capture | an empty AI opponent was auto-defeated | set `ai_player_count=0` when observing |
 | the line disappears with `AirstrikeLineZAdjust=200` | the extreme value pushes the line behind occlusion; it is a depth control, not the normal setting | keep `-8` in the committed map |
 | startup says `VERARULES.INI 已不再读取` | a stale `VERARULES.INI` in the user directory; unrelated to the map | confirm and continue |

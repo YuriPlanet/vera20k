@@ -33,14 +33,17 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
             .spawn_object("MTNK", "Americans", x, 2, 0, &rules)
             .unwrap();
         actors.push(id);
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor
-            .attack_target
+        let (actor, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(id)
+            .unwrap();
+        hot.attack_target_mut()
             .set_for_test(Some(TargetKind::Cell(6, 6)));
         actor
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 7, ry: 7 }));
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Move),
             suspended: MissionId::NONE,
             queued: MissionId::NONE,
@@ -89,17 +92,20 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
         .is_ok()
     );
     for id in actors {
-        let actor = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(actor.attack_target.target(), Some(TargetKind::Cell(6, 6)));
+        let (actor, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+        assert_eq!(
+            hot.attack_target().target(),
+            Some(TargetKind::Cell(6, 6))
+        );
         assert_eq!(
             actor.navigation.nav_com(),
             Some(NavTargetRef::Cell { rx: 7, ry: 7 })
         );
         assert_eq!(
-            actor.mission.current(),
+            hot.mission().current(),
             MissionId::from_known(MissionType::Move)
         );
-        assert_eq!(actor.mission.suspended(), MissionId::NONE);
+        assert_eq!(hot.mission().suspended(), MissionId::NONE);
         assert_eq!(
             actor.seldom.weapon_burst.index(),
             1,
@@ -215,10 +221,12 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         let mut listener = GameEntity::test_default(id, "E1", "Receiver", 2, 2);
         listener.set_owner_for_test(receiver);
         listener.set_type_ref_for_test(sim.interner.intern("E1"));
-        listener
-            .attack_target
-            .set_for_test(Some(TargetKind::Cell(target.0, target.1)));
         sim.substrate.entities.insert(listener);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Cell(target.0, target.1)));
     }
     let hash_before_sale = sim.state_hash();
     super::world_commands::clear_wall_sell_zone_repair_test_trace();
@@ -270,22 +278,9 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         5,
         "sale publishes each first-unique cleanup radar call before recompute; the sold-cell tail is a duplicate"
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(10)
-            .unwrap()
-            .attack_target
-            .target()
-            .is_none()
-    );
+    assert!(sim.substrate.entities.attack_target_of(10).is_none());
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(20)
-            .unwrap()
-            .attack_target
-            .target(),
+        sim.substrate.entities.attack_target_of(20),
         Some(TargetKind::Cell(4, 3)),
         "sale sweeps its source Cell; recursive cleanup does not sweep the neighbor"
     );

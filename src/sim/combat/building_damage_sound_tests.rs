@@ -211,16 +211,20 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
         "ordinary source Unlimbo coordinate"
     );
     world.resolve_type_handles(rules);
-    let target = world.substrate.entities.get_mut(target_id).unwrap();
+    let (target, target_health) = world
+        .substrate
+        .entities
+        .get_mut_with_health(target_id)
+        .unwrap();
     assert_eq!(
-        target.health.current(),
+        target_health.current(),
         history["building_constructor"]["health"].as_i64().unwrap() as i32
     );
     assert_eq!(
         crate::sim::movement::ground_pose::position_world_coord(&target.position),
         location
     );
-    target.sample_building_health_for_power();
+    target.sample_building_health_for_power(*target_health);
     // Use the production MTNK/weapon readers rather than supplying an armor
     // kernel. The oracle declares the original stock AP receiver argument.
     assert_eq!(history["input"]["warhead"], "original stock AP");
@@ -241,9 +245,9 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
         world
             .session
             .set_binary_frame_for_test(row["before"]["frame"].as_u64().unwrap() as u32);
-        let target = world.entities().get(target_id).unwrap();
+        let (target, target_core) = world.entities().get_with_core(target_id).unwrap();
         assert_eq!(
-            target.health.current(),
+            target_core.health().current(),
             row["before"]["building"]["health"].as_i64().unwrap() as i32,
             "{label}: naturally retained health"
         );
@@ -356,9 +360,9 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
             expected_draws,
             "{label}: receiver raw RNG order"
         );
-        let target = world.entities().get(target_id).unwrap();
+        let (target, target_core) = world.entities().get_with_core(target_id).unwrap();
         assert_eq!(
-            target.health.current(),
+            target_core.health().current(),
             row["after_receiver"]["building"]["health"]
                 .as_i64()
                 .unwrap() as i32,
@@ -445,8 +449,12 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
             target_id,
             rules,
         );
-        let target = world.substrate.entities.get_mut(target_id).unwrap();
-        target.sample_building_health_for_power();
+        let (target, target_health) = world
+            .substrate
+            .entities
+            .get_mut_with_health(target_id)
+            .unwrap();
+        target.sample_building_health_for_power(*target_health);
         assert_eq!(
             target.building_power_health_sample().unwrap(),
             row["after_sample"]["building"]["sampled_health"]

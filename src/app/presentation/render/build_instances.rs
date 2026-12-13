@@ -31,6 +31,8 @@ use crate::render::batch::SpriteInstance;
 use crate::render::surface_line::SurfaceStroke;
 use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
+#[path = "build_area_lines.rs"]
+mod build_area_lines;
 #[path = "ferry_lines.rs"]
 mod ferry_lines;
 #[path = "guard_zone_lines.rs"]
@@ -74,7 +76,12 @@ pub(super) struct WorldInstances {
     /// performance panel's Most CPU row (`RenderPhases::terrain`,
     /// `RenderPhases::objects`).
     pub spans: WorldSpans,
-    /// Per-frame particle presentation build counters (populated in `perf` builds).
+    /// Number of parents added by the visible object pass.
+    #[cfg(feature = "perf")]
+    pub object_plans: usize,
+    #[cfg(feature = "perf")]
+    pub display_effects: Duration,
+    /// Particle preparation is included in display_effects.
     #[cfg(feature = "perf")]
     pub particle_build: instances::ParticleBuildStats,
 }
@@ -117,6 +124,8 @@ pub(super) struct UiInstances {
     /// Phobos plays.
     pub placement_ghost: Vec<SpriteInstance>,
     pub target_line: Vec<SurfaceStroke>,
+    /// The static perimeter shares the late line pass but needs no redraw clock.
+    pub target_line_animated: bool,
     pub tactical_line_calls: Vec<crate::app::presentation::airstrike_lines::TacticalLineCall>,
     pub factory_rally_first: Vec<SurfaceStroke>,
     pub factory_rally_second: Vec<SurfaceStroke>,
@@ -264,7 +273,7 @@ pub(super) fn build_world_instances(
     } else {
         None
     };
-    let terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_grid() {
+    let terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_draw_grid() {
         // Terrain draws regardless of shroud — the native tile walk has no
         // explored gate (`CellOverlay_TileDraw @ 0x00480350`); the flat shroud
         // curtain blacks out unexplored ground in the multiply pass.
@@ -283,10 +292,7 @@ pub(super) fn build_world_instances(
             terrain_buffer,
         )
     } else {
-        crate::render::terrain_instances::TerrainInstances {
-            normal: terrain_buffer,
-            walk: Vec::new(),
-        }
+        Default::default()
     };
     let terrain_span = terrain_started.elapsed();
 
@@ -367,6 +373,8 @@ pub(super) fn build_world_instances(
     let smudge_cuts = smudges.cuts(&terrain.walk);
     let smudge = smudges.instances;
 
+    #[cfg(feature = "perf")]
+    let before_objects = planned_objects.iter().len();
     let objects_started = Instant::now();
     {
         let images = match_state.match_presentation.voxel_images();
@@ -506,6 +514,8 @@ pub(super) fn build_world_instances(
             }
         }
     }
+    #[cfg(feature = "perf")]
+    let object_plans = planned_objects.iter().len().saturating_sub(before_objects);
     let objects_span = objects_started.elapsed();
     let mut particle_draws = crate::app::diagnostics::state::diagnostic_presentation_ms(
         diag,
@@ -558,6 +568,8 @@ pub(super) fn build_world_instances(
             }
         });
     #[cfg(feature = "perf")]
+    let display_started = Instant::now();
+    #[cfg(feature = "perf")]
     let mut particle_build = instances::ParticleBuildStats::default();
     if let Some(input) = display_inputs.as_ref() {
         // Prepare slot binding/light pieces without querying the shared FPS
@@ -595,6 +607,9 @@ pub(super) fn build_world_instances(
             stats,
         );
     }
+
+    #[cfg(feature = "perf")]
+    let display_effects = display_started.elapsed();
 
     // Every dynamic pose consumer, including Bullet46B0C0, has now populated
     // the shared pages; the draw passes encode them before the main pass.
@@ -1062,6 +1077,10 @@ pub(super) fn build_world_instances(
             objects: objects_span,
         },
         #[cfg(feature = "perf")]
+        object_plans,
+        #[cfg(feature = "perf")]
+        display_effects,
+        #[cfg(feature = "perf")]
         particle_build,
     }
 }
@@ -1109,8 +1128,7 @@ fn build_pixel_fx_sparkle_instances(
 
     // gamemd-derived: the `DAT_00A8EB78 != 0` PixelFX gate is the process
     // `[Options] DetailLevel` field (`OptionsClass + 0x18`). The in-game state
-    // is the live projection of that retained profile value, so config.toml is
-    // not a second interactive authority for the same retail option.
+    // reflects the retained detail level, including changes made during play.
     // `DrawPixelFXSparkles @ 0x006D7840` first asks `Game__GetMinFrameRate
     // @ 0x0055AF60` (`0x006D7847`, the latch Anim and LaserDraw share) and
     // draws nothing while the published rate is below it (`0x006D784C`).
@@ -1533,6 +1551,12 @@ pub(super) fn build_ui_instances(
             tactical_line_calls.push(TacticalLineCall::Designation { id, coords, style });
         }
     };
+    let build_area_line = build_area_lines::build(
+        match_state.as_view(),
+        active_rules,
+        settings.effective_build_perimeter(),
+        view,
+    );
     let mut ground_strokes = ferry_lines::build_rings(match_state.as_view(), view);
     ground_strokes.extend(guard_zone_lines::build_rings(match_state.as_view(), view));
     let (mut target_line, planning_highlights) = planning_lines::build(
@@ -1568,6 +1592,12 @@ pub(super) fn build_ui_instances(
     );
     target_line.extend(action_lines);
     target_line.extend(planning_highlights);
+    let target_line_animated = !target_line.is_empty();
+    // Unlike ground markings, the build-area perimeter must stay readable on
+    // the near/lower side of buildings: those objects draw after ground
+    // strokes and would otherwise cover it. The late tactical line pass draws
+    // after objects, alongside the action lines.
+    target_line.extend(build_area_line);
     let [factory_rally_first, factory_rally_second] =
         crate::app::presentation::target_lines::build_factory_rally_line_strokes(
             match_state
@@ -1595,6 +1625,7 @@ pub(super) fn build_ui_instances(
         placement: placement_preview.cells,
         placement_ghost: placement_preview.ghost,
         target_line,
+        target_line_animated,
         tactical_line_calls,
         factory_rally_first,
         factory_rally_second,

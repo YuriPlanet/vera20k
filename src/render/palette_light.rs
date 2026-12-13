@@ -6,7 +6,7 @@
 //! Palette ownership (cell versus ColorScheme), scalar brightness and the
 //! per-index mask remain separate. Zero/default means precomposed RGBA/UI.
 
-use crate::map::lighting::CellLightGrid;
+use crate::map::lighting::{CellLight, CellLightGrid};
 
 /// House50B840/500DF7 initializes +56F9 from ColorScheme+330 (index16),
 /// Convert+174 (the middle N53 row), then unpacks the RGB565 word. Raw house
@@ -94,20 +94,39 @@ impl PaletteLight {
 
     /// CellClass owns its normalized hue-profile and row count (0x00544E70).
     pub fn cell(grid: &CellLightGrid, cell: (u16, u16), top: bool) -> Self {
-        let (rgb, rows, brightness) =
-            grid.cell_light_at(cell)
-                .map_or(([1000; 3], 53, 1000), |light| {
-                    (
-                        grid.palette_rgb(light.profile_id),
-                        grid.palette_rows(light.profile_id),
-                        if top {
-                            light.top_scalar
-                        } else {
-                            light.common_scalar
-                        },
-                    )
-                });
-        Self::new(rgb, rows, brightness, false)
+        Self::from_cell_light(grid, grid.cell_light_at(cell), |light| {
+            if top {
+                light.top_scalar
+            } else {
+                light.common_scalar
+            }
+        })
+    }
+
+    /// Sample once for both the common tint and the draw's palette brightness.
+    pub fn cell_with_tint(
+        grid: &CellLightGrid,
+        cell: (u16, u16),
+        brightness: impl FnOnce(&CellLight) -> i32,
+    ) -> ([f32; 3], Self) {
+        let (light, tint) = grid.light_and_tint_at(cell);
+        (tint, Self::from_cell_light(grid, light, brightness))
+    }
+
+    fn from_cell_light(
+        grid: &CellLightGrid,
+        light: Option<&CellLight>,
+        brightness: impl FnOnce(&CellLight) -> i32,
+    ) -> Self {
+        let Some(light) = light else {
+            return Self::new([1000; 3], 53, 1000, false);
+        };
+        Self::new(
+            grid.palette_rgb(light.profile_id),
+            grid.palette_rows(light.profile_id),
+            brightness(light),
+            false,
+        )
     }
 
     /// The selected house Convert uses 53 rows even on a cell with 27 rows

@@ -306,7 +306,7 @@ fn phobos_discard_facts(
     rules: &crate::rules::ruleset::RuleSet,
     needs_range: bool,
 ) -> DiscardFacts {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return DiscardFacts::default();
     };
     use crate::map::entities::EntityCategory;
@@ -318,10 +318,12 @@ fn phobos_discard_facts(
     let is_building = category == EntityCategory::Structure;
     let frame = session.binary_frame();
     let (is_moving, is_really_moving) = if is_foot {
+        let body_facing = hot.body_facing();
         (
             crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false),
             crate::sim::movement::motion_query::is_really_moving_now(
                 entity,
+                body_facing,
                 crate::sim::movement::SpeedRules::new(rules, interner, houses),
                 frame,
             ),
@@ -340,7 +342,7 @@ fn phobos_discard_facts(
         })
         .flatten();
     let target = if needs_range {
-        entity.attack_target.target().and_then(|target| {
+        entities.attack_target_of(id).and_then(|target| {
             let target_coords = match target {
                 crate::sim::combat::TargetKind::Entity(id) => {
                     let target = entities.get(id)?;
@@ -375,7 +377,7 @@ fn phobos_discard_facts(
                 rules,
                 entity,
                 object,
-                &crate::sim::combat::combat_weapon::attacker_facts(entity, object),
+                &crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object),
                 Some(&target),
                 entities,
                 terrain_objects,
@@ -404,7 +406,7 @@ fn phobos_discard_facts(
             .cell(entity.position.rx(), entity.position.ry())
             .and_then(|cell| crate::rules::terrain_rules::LandType::from_index(cell.land_type))
     });
-    let mission = entity.mission.current().known();
+    let mission = hot.mission().current().known();
     let harvesting = is_foot
         && (miners.get(id).is_some_and(|miner| miner.is_harvesting())
             || entity.animation.as_ref().is_some_and(|animation| {
@@ -417,7 +419,7 @@ fn phobos_discard_facts(
     let strength = interner
         .object_type(entity.type_ref(), rules)
         .map_or(0, |object| object.strength);
-    let health = entity.health.current();
+    let health = hot.health().current();
     DiscardFacts {
         is_foot,
         is_building,
@@ -707,7 +709,7 @@ impl Simulation {
         if !rules.phobos() {
             return;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
             return;
         };
         if entity.phobos_attach_effects().is_empty() {
@@ -718,9 +720,9 @@ impl Simulation {
                 .interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.undeploys_into.is_some())
-                && entity.mission.current().known()
+                && hot.mission().current().known()
                     == Some(crate::rules::mission_data::MissionType::Selling)
-                && entity.mission.handler_state() == 2;
+                && hot.mission().handler_state() == 2;
             if undeploying {
                 return;
             }
@@ -846,13 +848,13 @@ impl Simulation {
         if !rules.phobos() {
             return;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
         // `InLimbo || IsImmobilized`: an object that cannot act keeps its
         // effects untouched. Chrono warp and transport interior stand in for
         // the native immobilised states VERA models.
-        if entity.lifecycle.in_limbo()
+        if status.in_limbo()
             || entity.chrono_warp_latch()
             || entity.passenger_role().inside_transport_id().is_some()
             || entity.phobos_attach_effects().is_empty()
@@ -860,7 +862,7 @@ impl Simulation {
             return;
         }
         // `OnlineCheck`: Deactivated, EMP, and a building's power-online latch.
-        let owner_active = !entity.deactivated.is_offline()
+        let owner_active = !status.is_offline()
             && entity.emp_remaining() <= 0
             && (entity.category() != crate::map::entities::EntityCategory::Structure
                 || entity.building_online());
@@ -1004,15 +1006,12 @@ impl Simulation {
             if effect.rof_multiplier <= 0.0 || !effect.rof_multiplier_apply_on_current_timer {
                 continue;
             }
-            let Some(entity) = self.substrate.entities.get_mut(id) else {
+            let Some(rearm_timer) = self.substrate.entities.rearm_timer_mut(id) else {
                 continue;
             };
-            let remaining = entity.seldom.rearm_timer.remaining(frame);
+            let remaining = rearm_timer.remaining(frame);
             if remaining > 0 {
-                entity
-                    .seldom
-                    .rearm_timer
-                    .start(frame, scale_i32(remaining, effect.rof_multiplier));
+                rearm_timer.start(frame, scale_i32(remaining, effect.rof_multiplier));
             }
         }
         // `HasExpired || (IsActiveIgnorePowered && ShouldBeDiscardedNow)`:
@@ -1326,13 +1325,13 @@ pub(crate) fn update_phobos_attach_effects_temporal(
     if !rules.phobos() {
         return;
     }
-    let Some(entity) = owners.substrate.entities.get(id) else {
+    let Some((entity, status)) = owners.substrate.entities.get_with_status(id) else {
         return;
     };
     if entity.phobos_attach_effects().is_empty() {
         return;
     }
-    let owner_active = !entity.deactivated.is_offline()
+    let owner_active = !status.is_offline()
         && entity.emp_remaining() <= 0
         && (entity.category() != crate::map::entities::EntityCategory::Structure
             || entity.building_online());

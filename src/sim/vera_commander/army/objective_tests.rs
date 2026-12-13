@@ -1,0 +1,523 @@
+//! Decisions from one set of sightings. These tests issue orders without
+//! advancing the simulation.
+use super::tests::{engineer_at, huts_view};
+use super::*;
+use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+struct Field {
+    rules: RuleSet,
+    sim: Simulation,
+    profiles: Profiles,
+    tuning: BrainTuning,
+}
+
+impl Field {
+    fn new() -> Self {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+             [Flak]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=AA\n[AA]\nAA=yes\nAG=no\n\
+             [Arty]\nDamage=90\nROF=100\nRange=12\nWarhead=AP\nProjectile=SHELL\n\
+             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n\
+             [SCHP]\nStrength=300\nCost=1100\nSpeed=12\nConsideredAircraft=yes\nIsSimpleDeployer=yes\nDeployFire=yes\nPrimary=Gun\nSecondary=Arty\n\
+             [TANK]\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
+             [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
+             [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
+             [InfantryTypes]\n0=RIFLE\n[RIFLE]\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
+             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n\
+             [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
+             [FACTORY]\nFactory=UnitType\nCost=2000\nStrength=1000\n\
+             [PLANT]\nStrength=600\nCost=600\nPower=100\n\
+             [TOWER]\nIsBaseDefense=yes\nPowered=yes\nPower=-80\nCost=1000\nStrength=500\nPrimary=Gun\n\
+             [SHED]\nCost=100\nStrength=200\n",
+        )).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 83, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let tuning = BrainTuning {
+            next_gen: true,
+            multi_tactics: true,
+            group_forces: true,
+            power_targets: true,
+            step_cells: 8,
+            ..Default::default()
+        };
+        Self {
+            rules,
+            sim,
+            profiles,
+            tuning,
+        }
+    }
+
+    fn key(&self, name: &str) -> InternedId {
+        self.sim.interner().get(name).unwrap()
+    }
+
+    fn tank(&self, id: u64) -> Own {
+        Own {
+            type_id: self.key("TANK"),
+            category: crate::map::entities::EntityCategory::Unit,
+            kind: Kind::Vehicle,
+            hp: 300,
+            ..engineer_at(id, (10, 10))
+        }
+    }
+
+    fn enemy(&self, id: u64, name: &str, cell: (u16, u16), hp: i32) -> Seen {
+        let type_id = self.key(name);
+        Seen {
+            id,
+            owner: self.key("Russians"),
+            type_id,
+            kind: self.profiles.get(type_id).unwrap().kind,
+            cell,
+            hp,
+            on_bridge: false,
+            cargo: Vec::new(),
+            invulnerable: false,
+        }
+    }
+
+    fn memory(&self, seen: &[Seen]) -> Memory {
+        let mut view = huts_view(1000, Vec::new(), Vec::new());
+        view.seen = seen.to_vec();
+        view.enemies = seen.iter().map(|e| e.owner).collect();
+        let mut memory = Memory::default();
+        view.remember(
+            &self.sim,
+            &self.profiles,
+            &mut memory,
+            9000,
+            &mut Vec::new(),
+        );
+        memory
+    }
+
+    fn pick(&self, memory: &Memory, ids: &[u64], lean: u32) -> Target {
+        let sites: Vec<_> = ids
+            .iter()
+            .map(|&id| {
+                let o = &memory.objects[&id];
+                (id, o.cell, o.type_id)
+            })
+            .collect();
+        let tank = self.tank(1);
+        let bands = bands(&self.sim, &self.profiles, &[&tank]);
+        choose_target(
+            &self.sim,
+            &self.rules,
+            memory,
+            &self.profiles,
+            &self.tuning,
+            Approach::Develop,
+            &sites,
+            &bands,
+            &[],
+            900,
+            &[],
+            &[],
+            &[],
+            1000,
+            lean,
+        )
+        .unwrap()
+    }
+
+    /// The first sighting is the objective. Run the entire advance decision,
+    /// including the movement orders that could override individual attacks.
+    fn advance(&self, seen: Vec<Seen>) -> ArmyState {
+        let (view, mut state) = self.wave(seen);
+        self.decide(&view, &mut state);
+        state
+    }
+
+    fn wave(&self, seen: Vec<Seen>) -> (View, ArmyState) {
+        let mut view = huts_view(1000, (1..=6).map(|id| self.tank(id)).collect(), Vec::new());
+        let target = &seen[0];
+        let state = ArmyState {
+            mode: Mode::Advance,
+            mode_frame: 800,
+            step: (15, 10),
+            step_frame: 990,
+            rally: (8, 10),
+            wave: (1..=6).collect(),
+            target: Some(target.id),
+            target_cell: target.cell,
+            progress_frame: 990,
+            progress_distance: 6,
+            ..Default::default()
+        };
+        view.owner = self.key("Americans");
+        view.enemies = vec![target.owner];
+        view.seen = seen;
+        (view, state)
+    }
+
+    fn decide(&self, view: &View, state: &mut ArmyState) -> Orders<'static> {
+        let target = &view.seen[0];
+        let sites = [(target.id, target.cell, target.type_id)];
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        let units: Vec<_> = view.own.iter().collect();
+        let bands = bands(&self.sim, &self.profiles, &units);
+        advance(
+            &self.sim,
+            &self.rules,
+            view,
+            &self.memory(&view.seen),
+            &self.profiles,
+            &self.tuning,
+            state,
+            &mut orders,
+            &units,
+            &bands,
+            &[],
+            &sites,
+            &[],
+            None,
+            &mut Vec::new(),
+        );
+        assert_eq!(state.mode, Mode::Advance);
+        orders
+    }
+}
+
+fn shots(state: &ArmyState, id: u64) -> usize {
+    state
+        .orders
+        .values()
+        .filter(|o| o.kind == ATTACK && o.target == id)
+        .count()
+}
+
+#[test]
+fn next_gen_switches_off_bait_but_keeps_an_equally_good_target() {
+    let f = Field::new();
+    let mut tank = f.tank(1);
+    tank.mission = Some(MissionType::Attack);
+    let mut state = ArmyState::default();
+    let mut contacts = [
+        f.enemy(11, "SCOUT", (11, 10), 300),
+        f.enemy(12, "TANK", (14, 10), 300),
+    ];
+    assert_eq!(contacts[0].kind, Kind::Vehicle);
+    state.orders.insert(
+        1,
+        LastOrder {
+            kind: ATTACK,
+            target: 11,
+            frame: 950,
+        },
+    );
+    let mut orders = Orders::new(f.key("Americans"), 1000, 1000);
+    objective::engage(
+        &f.sim,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &[&tank],
+        contacts.iter(),
+    );
+    assert_eq!(state.orders[&1].target, 12);
+    contacts[0] = f.enemy(11, "TANK", (11, 10), 300);
+    let mut orders = Orders::new(f.key("Americans"), 1045, 1045);
+    objective::engage(
+        &f.sim,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &[&tank],
+        contacts.iter(),
+    );
+    assert_eq!(state.orders[&1].target, 12);
+    assert!(orders.groups.is_empty(), "keep the existing order");
+}
+
+#[test]
+fn next_gen_finishes_the_refinery_and_fights_its_defenders_in_the_same_decision() {
+    let f = Field::new();
+    let state = f.advance(vec![
+        f.enemy(11, "REF", (14, 10), 1),
+        f.enemy(12, "TANK", (12, 10), 300),
+        f.enemy(13, "TANK", (13, 10), 300),
+    ]);
+    assert_eq!(shots(&state, 11), 1);
+    assert_eq!(shots(&state, 12) + shots(&state, 13), 5);
+}
+
+#[test]
+fn next_gen_final_group_orders_respect_damage_already_assigned() {
+    let f = Field::new();
+    let factory = f.enemy(11, "FACTORY", (14, 10), 1000);
+    let tower = f.enemy(12, "TOWER", (12, 10), 1);
+    // Cover both primary and secondary targets, including a turret that
+    // would otherwise be chosen again by the nearest-building fallback.
+    for seen in [vec![factory.clone(), tower.clone()], vec![tower, factory]] {
+        let state = f.advance(seen);
+        assert_eq!(shots(&state, 12), 1);
+        assert_eq!(shots(&state, 11), 5);
+    }
+}
+
+#[test]
+fn next_gen_ends_a_pursuit_when_the_leader_waits_for_the_column() {
+    let f = Field::new();
+    for x in [21, 33] {
+        let (mut view, mut state) = f.wave(vec![
+            f.enemy(11, "FACTORY", (50, 10), 1000),
+            f.enemy(12, "MINER", (x + 5, 10), 700),
+        ]);
+        state.step = (20, 10);
+        view.own[0].cell = (x, 10);
+        f.decide(&view, &mut state);
+        assert_eq!(state.orders[&1].target, 12);
+        // Same unit, new sighting. The other five have yet to catch up.
+        view.frame += 30;
+        view.own[0].mission = Some(MissionType::Attack);
+        view.seen[1].cell.0 += 1;
+        let orders = f.decide(&view, &mut state);
+        assert_eq!(state.step, (20, 10));
+        assert!(
+            orders
+                .groups
+                .iter()
+                .flatten()
+                .any(|e| matches!(e.payload, Command::Stop { entity_id: 1 }))
+        );
+        assert!(!state.orders.contains_key(&1));
+    }
+}
+
+#[test]
+fn next_gen_siege_choppers_ignore_shielded_targets_and_share_fire() {
+    let f = Field::new();
+    let mut view = huts_view(
+        1000,
+        vec![Own {
+            type_id: f.key("SCHP"),
+            kind: Kind::Air,
+            ..f.tank(1)
+        }],
+        Vec::new(),
+    );
+    view.owner = f.key("Americans");
+    let mut shielded = f.enemy(11, "TOWER", (18, 10), 1);
+    shielded.invulnerable = true;
+    view.seen.push(shielded);
+    let mut state = ArmyState {
+        mode: Mode::Advance,
+        ..Default::default()
+    };
+    let mut orders = Orders::new(view.owner, 1000, 1000);
+    tactics::manage_siege_choppers(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &f.tuning,
+        &mut state,
+        &mut orders,
+        &mut Vec::new(),
+    );
+    assert!(
+        orders.groups.is_empty(),
+        "a shield alone cannot trigger deployment"
+    );
+    view.own[0].deployed = true;
+    view.own.push(Own {
+        id: 2,
+        ..view.own[0].clone()
+    });
+    view.seen.push(f.enemy(12, "TOWER", (20, 10), 1));
+    view.seen.push(f.enemy(13, "FACTORY", (21, 10), 1000));
+    let mut orders = Orders::new(view.owner, 1030, 1030);
+    view.frame = 1030;
+    tactics::manage_siege_choppers(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &f.tuning,
+        &mut state,
+        &mut orders,
+        &mut Vec::new(),
+    );
+    assert_eq!(state.orders[&1].target, 12);
+    assert_eq!(state.orders[&2].target, 13);
+    assert!(orders.held(1) && orders.held(2));
+}
+
+#[test]
+fn next_gen_leaves_legacy_commander_orders_unchanged() {
+    let mut f = Field::new();
+    f.tuning.next_gen = false;
+    let state = f.advance(vec![
+        f.enemy(11, "REF", (14, 10), 1),
+        f.enemy(12, "TANK", (12, 10), 300),
+    ]);
+    assert_eq!(state.orders.len(), 6);
+    assert!(state.orders.values().all(|order| order.kind == ATTACK_MOVE));
+}
+
+#[test]
+fn next_gen_seizes_a_quick_factory_kill_without_redirecting_the_army() {
+    let f = Field::new();
+    let mut shielded = f.enemy(15, "FACTORY", (11, 10), 1);
+    shielded.invulnerable = true;
+    let state = f.advance(vec![
+        f.enemy(11, "REF", (14, 10), 1000),
+        f.enemy(12, "FACTORY", (13, 10), 1),
+        f.enemy(13, "TANK", (12, 10), 300),
+        f.enemy(14, "FACTORY", (16, 10), 1),
+        shielded,
+    ]);
+    assert_eq!(state.target, Some(11));
+    assert_eq!(shots(&state, 12), 1);
+    assert_eq!(shots(&state, 13), 5);
+}
+
+#[test]
+fn next_gen_a_shield_does_not_send_the_wave_across_the_map() {
+    let f = Field::new();
+    let mut target = f.enemy(11, "FACTORY", (14, 10), 1000);
+    target.invulnerable = true;
+    let state = f.advance(vec![target, f.enemy(12, "FACTORY", (42, 40), 1)]);
+    assert_eq!(state.target, Some(11));
+    assert_eq!(state.orders.len(), 6);
+    assert!(state.orders.values().all(|order| order.kind == ATTACK_MOVE));
+}
+
+#[test]
+fn next_gen_does_not_split_a_losing_fight_for_an_unfinished_building() {
+    let f = Field::new();
+    let site = f.enemy(11, "REF", (14, 10), 300);
+    let mut state = ArmyState {
+        target: Some(11),
+        ..Default::default()
+    };
+    let mut orders = Orders::new(f.key("Americans"), 1000, 1000);
+    let tanks: Vec<_> = (1..=6).map(|id| f.tank(id)).collect();
+    let group: Vec<_> = tanks.iter().collect();
+    assert_eq!(
+        objective::press(
+            &f.sim,
+            &[site],
+            &f.profiles,
+            &mut state,
+            &mut orders,
+            &group,
+            90,
+            true
+        ),
+        None
+    );
+    assert!(orders.groups.is_empty());
+    assert!(group.iter().all(|u| !orders.held(u.id)));
+}
+
+#[test]
+fn next_gen_harmless_scout_and_protected_defense_do_not_derail_a_factory_attack() {
+    let f = Field::new();
+    let mut tower = f.enemy(13, "TOWER", (12, 10), 500);
+    tower.invulnerable = true;
+    let state = f.advance(vec![
+        f.enemy(11, "FACTORY", (14, 10), 1000),
+        f.enemy(12, "SCOUT", (11, 10), 1),
+        tower,
+    ]);
+    assert_eq!(shots(&state, 11), 6);
+}
+
+#[test]
+fn next_gen_takes_an_exposed_miner_in_range_without_chasing_it() {
+    let f = Field::new();
+    let factory = f.enemy(11, "FACTORY", (32, 10), 1000);
+    let state = f.advance(vec![factory.clone(), f.enemy(12, "MINER", (15, 10), 1)]);
+    assert_eq!(shots(&state, 12), 1);
+    let state = f.advance(vec![factory.clone(), f.enemy(12, "MINER", (15, 10), 700)]);
+    assert_eq!(shots(&state, 12), 2);
+    assert_eq!(
+        state
+            .orders
+            .values()
+            .filter(|o| o.kind == ATTACK_MOVE)
+            .count(),
+        4
+    );
+    let state = f.advance(vec![factory, f.enemy(12, "MINER", (16, 10), 1)]);
+    assert_eq!(shots(&state, 12), 0);
+    assert!(state.orders.values().all(|order| order.kind == ATTACK_MOVE));
+}
+
+#[test]
+fn next_gen_infantry_can_screen_without_overwriting_other_assignments() {
+    let f = Field::new();
+    let rifle = Own {
+        kind: Kind::Infantry,
+        type_id: f.key("RIFLE"),
+        ..engineer_at(1, (10, 10))
+    };
+    let mut orders = Orders::new(f.key("Americans"), 1000, 1000);
+    let mut state = ArmyState::default();
+    orders.hold(2);
+    let contacts = [f.enemy(11, "TOWER", (13, 10), 500)];
+    objective::engage(
+        &f.sim,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &[
+            &rifle,
+            &f.tank(2),
+            &Own {
+                docked: true,
+                ..f.tank(3)
+            },
+        ],
+        contacts.iter(),
+    );
+    assert_eq!(state.orders[&1].target, 11);
+    assert_eq!(state.orders.len(), 1);
+}
+
+#[test]
+fn next_gen_picks_the_factory_over_a_cheap_neighbor_across_leans() {
+    let f = Field::new();
+    let memory = f.memory(&[
+        f.enemy(11, "SHED", (10, 14), 200),
+        f.enemy(12, "FACTORY", (14, 10), 1000),
+    ]);
+    for lean in 0..16 {
+        assert_eq!(f.pick(&memory, &[11, 12], lean).id, 12);
+    }
+}
+
+#[test]
+fn next_gen_estimates_loss_of_power_per_opponent_and_per_plant() {
+    let mut f = Field::new();
+    let mut sites = [
+        f.enemy(11, "PLANT", (14, 10), 600),
+        f.enemy(12, "TOWER", (15, 10), 500),
+        f.enemy(13, "SHED", (14, 11), 200),
+        f.enemy(14, "PLANT", (48, 40), 600),
+    ];
+    // The second network is outside the list of reachable objectives.
+    sites[3].owner = f.sim.intern("Germans");
+    assert_ne!(sites[0].owner, sites[3].owner);
+    assert_eq!(sites[1].kind, Kind::Defense);
+    assert!(f.profiles.get(sites[1].type_id).unwrap().powered);
+    let memory = f.memory(&sites);
+    assert!(f.pick(&memory, &[11], 0).unpowers > 0);
+    assert_eq!(f.pick(&memory, &[13], 0).unpowers, 0);
+    // Taking out a second plant when the network is already short has
+    // no additional effect on these two towers.
+    let mut short = sites.to_vec();
+    short.push(f.enemy(15, "TOWER", (15, 11), 500));
+    assert_eq!(f.pick(&f.memory(&short), &[11], 0).unpowers, 0);
+    sites[3].owner = sites[0].owner;
+    let mut memory = f.memory(&sites);
+    assert_eq!(f.pick(&memory, &[11], 0).unpowers, 0);
+    memory.objects.get_mut(&14).unwrap().lost = true;
+    assert!(f.pick(&memory, &[11], 0).unpowers > 0);
+}

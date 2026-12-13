@@ -6,10 +6,10 @@
 //! wherever the player opened it. A launch from either therefore works in the
 //! app's data folder, `~/Library/Application Support/VERA20k` on macOS and
 //! `~/.local/share/VERA20k` on Linux, the way the Windows shortcuts start the
-//! game in its install folder: config.toml, VERA.INI, logs, saves and replays
+//! game in its install folder: VERA.INI, logs, saves and replays
 //! all live there.
 //!
-//! Until config.toml names a Yuri's Revenge folder, each launch sets one up
+//! Until VERA.INI names a Yuri's Revenge folder, each launch sets one up
 //! ([`ensure_game_folder`]). A game the player copied into the data folder's
 //! own game folder ([`own_game_folder`]) is used at once. Otherwise it looks
 //! where players keep the game, and offers the folder it finds in one
@@ -48,7 +48,11 @@ pub fn enter_data_folder() -> bool {
 /// its folder. Only for a launch that entered the data folder
 /// ([`enter_data_folder`]); None where this process runs from neither.
 pub fn own_game_folder() -> Option<PathBuf> {
-    data_folder().map(|folder| folder.join(OWN_GAME_FOLDER))
+    data_folder().map(|folder| {
+        crate::util::config::requested_settings_dir()
+            .unwrap_or(&folder)
+            .join(OWN_GAME_FOLDER)
+    })
 }
 
 /// The app's data folder, when this process runs from the app bundle or the
@@ -142,11 +146,8 @@ mod first_launch {
     use objc2::MainThreadMarker;
 
     use crate::assets::asset_manager::holds_master_archives;
-    use crate::util::config::{GameConfig, set_paths_key};
+    use crate::util::config::{GameConfig, select_game_folder};
 
-    /// A first launch starts config.toml from this, so the file documents
-    /// every setting.
-    const CONFIG_TEMPLATE: &str = include_str!("../../config.toml.example");
     /// How deep below a Wine prefix's `drive_c` the search looks. Yuri's
     /// Revenge sits five folders down in The First Decade and Steam installs.
     const SEARCH_DEPTH: usize = 6;
@@ -198,12 +199,17 @@ mod first_launch {
         fn can_choose(&self) -> bool;
     }
 
-    /// Make sure config.toml in the data folder names a Yuri's Revenge
+    /// Make sure VERA.INI in the data folder names a Yuri's Revenge
     /// folder, asking until it does. Returns false when the player quits.
     /// Call it on the main thread from the event loop.
     pub fn ensure_game_folder() -> bool {
         let asked = (|| -> Result<bool> {
-            let data_folder = std::env::current_dir()?;
+            if std::env::var_os("VERA20K_GAME_DIR").is_some_and(|p| !p.is_empty()) {
+                return Ok(true);
+            }
+            let data_folder = crate::util::config::requested_settings_dir()
+                .map(Path::to_owned)
+                .unwrap_or(std::env::current_dir()?);
             let executable = std::env::current_exe()?;
             let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
             let mut dialogs = SystemDialogs::new()?;
@@ -230,24 +236,28 @@ mod first_launch {
         find: impl FnOnce() -> Vec<PathBuf>,
         player: &mut impl Player,
     ) -> Result<bool> {
-        // A config.toml that does not load is left to the startup error
+        // A VERA.INI that does not load is left to the startup error
         // screen, which names its problem.
-        let config = match GameConfig::load_from(data_folder, executable) {
-            Ok(config) if !holds_master_archives(&config.paths.ra2_dir) => config,
-            _ => return Ok(true),
-        };
+        let config =
+            match GameConfig::load_in(data_folder, executable.parent().unwrap_or(executable)) {
+                Ok(config) if !holds_master_archives(&config.paths.ra2_dir) => config,
+                _ => return Ok(true),
+            };
         // The player copied the game into the own game folder, as the
         // startup error screen asks: nothing to ask.
         let own = data_folder.join(super::OWN_GAME_FOLDER);
         if let Some(copy) = own_game_copy(&own) {
-            write_game_folder(data_folder, &copy)?;
+            select_game_folder(data_folder, &copy)?;
             return Ok(true);
         }
         // Unasked, a folder found replaces only the own game folder or no
         // folder: one the player named may be on a drive that is away, and a
         // copy found elsewhere may hold a mod's files.
-        if !player.can_choose() && names_another_folder(data_folder, &config.paths.ra2_dir, &own)? {
-            prepare_own_game_folder(data_folder, &own)?;
+        if !player.can_choose()
+            && config.paths.has_saved_game_dir()
+            && !config.paths.ra2_dir.starts_with(&own)
+        {
+            prepare_own_game_folder(&own)?;
             return Ok(true);
         }
         let found = find();
@@ -265,7 +275,10 @@ mod first_launch {
             // Nothing can ask: the startup error screen asks the player to
             // copy the game into the own game folder and start again.
             None if !player.can_choose() => {
-                prepare_own_game_folder(data_folder, &own)?;
+                prepare_own_game_folder(&own)?;
+                if !config.paths.has_saved_game_dir() {
+                    select_game_folder(data_folder, &own)?;
+                }
                 return Ok(true);
             }
             None => {
@@ -285,7 +298,7 @@ mod first_launch {
             }
         };
 
-        write_game_folder(data_folder, &folder)?;
+        select_game_folder(data_folder, &folder)?;
         Ok(true)
     }
 
@@ -301,61 +314,11 @@ mod first_launch {
             .min()
     }
 
-    /// Whether the data folder's config.toml names `ra2_dir`, a game folder
-    /// outside the own game folder `own`: the player's choice.
-    fn names_another_folder(data_folder: &Path, ra2_dir: &Path, own: &Path) -> Result<bool> {
-        let path = data_folder.join("config.toml");
-        match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error).with_context(|| format!("Failed to read {}", path.display())),
-            Ok(_) => Ok(!ra2_dir.starts_with(own)),
-        }
-    }
-
-    /// Name `folder` as the game folder in the data folder's config.toml,
-    /// starting the file from the template when there is none.
-    fn write_game_folder(data_folder: &Path, folder: &Path) -> Result<()> {
-        let ra2_dir = folder
-            .to_str()
-            .context("The game folder's path is not valid UTF-8")?;
-        let path = data_folder.join("config.toml");
-        let config = match std::fs::read_to_string(&path) {
-            Ok(config) => set_paths_key(&config, "ra2_dir", ra2_dir),
-            // VERA.INI goes beside config.toml rather than into the game folder.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => set_paths_key(
-                &set_paths_key(CONFIG_TEMPLATE, "ra2_dir", ra2_dir),
-                "settings_dir",
-                ".",
-            ),
-            Err(error) => {
-                return Err(error).with_context(|| format!("Failed to read {}", path.display()));
-            }
-        };
-        std::fs::write(&path, config)
-            .with_context(|| format!("Failed to write {}", path.display()))?;
-        log::info!("Game folder {ra2_dir} written to {}", path.display());
-        Ok(())
-    }
-
-    /// Make the own game folder `own` for the player to copy the game into,
-    /// and a first config.toml naming it, so the files the startup error
-    /// screen names exist. A config.toml that names another folder keeps it:
-    /// that folder may be on a drive that is away.
-    fn prepare_own_game_folder(data_folder: &Path, own: &Path) -> Result<()> {
+    /// Never change a saved selection just because its drive is unavailable.
+    fn prepare_own_game_folder(own: &Path) -> Result<()> {
         std::fs::create_dir_all(own)
             .with_context(|| format!("Failed to create {}", own.display()))?;
-        log::info!(
-            "Nothing can ask for the game folder; the player can copy the game into {}",
-            own.display()
-        );
-        let path = data_folder.join("config.toml");
-        match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                write_game_folder(data_folder, own)
-            }
-            Err(error) => Err(error).with_context(|| format!("Failed to read {}", path.display())),
-            Ok(_) => Ok(()),
-        }
+        Ok(())
     }
 
     /// Yuri's Revenge folders inside the Wine prefixes Mac players use:
@@ -967,7 +930,7 @@ mod tests {
         }
 
         #[test]
-        fn without_a_chooser_config_toml_names_the_own_folder_to_copy_the_game_into() {
+        fn without_a_chooser_the_profile_names_the_own_folder_to_copy_the_game_into() {
             let fixture = Fixture::new();
             let mut player = Script {
                 no_chooser: true,
@@ -1009,8 +972,8 @@ mod tests {
             // The folder may be on a drive that is away: a copy found
             // elsewhere does not replace it unasked.
             let fixture = Fixture::new();
-            let config = fixture.data.join("config.toml");
-            let text = "[paths]\nra2_dir = 'away'\n";
+            let config = fixture.data.join("VERA.INI");
+            let text = "[Paths]\nGameDir=away\n";
             std::fs::write(&config, text).unwrap();
             let mut player = Script {
                 no_chooser: true,
@@ -1020,6 +983,29 @@ mod tests {
             assert!(player.asked.is_empty(), "{:?}", player.asked);
             assert!(fixture.data.join("ra2").is_dir());
             assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+        }
+
+        #[test]
+        fn unattended_setup_distinguishes_an_unavailable_install_from_options_only() {
+            let fixture = Fixture::new();
+            let legacy = fixture.data.join("config.toml");
+            std::fs::write(&legacy, "[paths]\nra2_dir='offline'\n").unwrap();
+            let mut player = Script {
+                no_chooser: true,
+                ..Default::default()
+            };
+            assert!(fixture.ensure(&[fixture.game.as_path()], &mut player));
+            assert!(!fixture.data.join("VERA.INI").exists());
+            std::fs::remove_file(legacy).unwrap();
+            let file = fixture.data.join("VERA.INI");
+            std::fs::write(&file, b"[Audio]\nSoundVolume=0.25\n").unwrap();
+            assert!(fixture.ensure(&[], &mut player));
+            assert_eq!(fixture.load().paths.ra2_dir, fixture.data.join("ra2"));
+            assert!(
+                std::fs::read(file)
+                    .unwrap()
+                    .starts_with(b"[Audio]\nSoundVolume=0.25")
+            );
         }
 
         #[test]
@@ -1100,7 +1086,7 @@ mod tests {
         #[test]
         fn quitting_or_cancelling_writes_nothing() {
             let fixture = Fixture::new();
-            let config = fixture.data.join("config.toml");
+            let config = fixture.data.join("VERA.INI");
             let mut quits = Script {
                 offers: vec![Offer::Quit],
                 ..Script::default()
@@ -1119,8 +1105,8 @@ mod tests {
         fn a_moved_game_folder_is_set_up_again_keeping_other_settings() {
             let fixture = Fixture::new();
             std::fs::write(
-                fixture.data.join("config.toml"),
-                "[paths]\nra2_dir = 'moved away'\nsettings_dir = '.'\n[profile]\nname = '指挥官'\n",
+                fixture.data.join("VERA.INI"),
+                "[Paths]\nGameDir=moved away\n[VERA]\nPlayerName=指挥官\n",
             )
             .unwrap();
             let mut player = Script {
@@ -1137,12 +1123,15 @@ mod tests {
         #[test]
         fn a_broken_config_is_left_to_the_error_screen() {
             let fixture = Fixture::new();
-            let config = fixture.data.join("config.toml");
-            std::fs::write(&config, "[broken").unwrap();
+            let config = fixture.data.join("VERA.INI");
+            std::fs::write(&config, "[VERA]\nInputDelayTicks=broken").unwrap();
             let mut player = Script::default();
             assert!(fixture.ensure(&[fixture.game.as_path()], &mut player));
             assert!(player.asked.is_empty());
-            assert_eq!(std::fs::read_to_string(&config).unwrap(), "[broken");
+            assert_eq!(
+                std::fs::read_to_string(&config).unwrap(),
+                "[VERA]\nInputDelayTicks=broken"
+            );
         }
 
         #[test]

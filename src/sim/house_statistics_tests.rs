@@ -96,12 +96,14 @@ fn native_null_record_kill_books_each_live_callback_immediately() {
         victim.set_type_ref_for_test(sim.interner.intern("GAPOWR"));
         victim.set_category_for_test(EntityCategory::Structure);
         victim
-            .health
-            .set_for_test(i32::try_from(row["before"]["health"].as_i64().unwrap()).unwrap());
-        victim
             .tracking_facts_mut_for_test()
             .set_dont_score_for_test(dont_score);
         sim.substrate.entities.insert(victim);
+        sim.substrate
+            .entities
+            .health_mut_for_test(1)
+            .unwrap()
+            .set_for_test(i32::try_from(row["before"]["health"].as_i64().unwrap()).unwrap());
         let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
             row["observation"]["rng_before"], row["observation"]["rng_after"],
@@ -125,10 +127,10 @@ fn native_null_record_kill_books_each_live_callback_immediately() {
                 capture_totals(after),
                 "{name}"
             );
-            let victim = sim.substrate.entities.get(1).unwrap();
+            let (victim, victim_core) = sim.substrate.entities.get_with_core(1).unwrap();
             assert_eq!(victim.owner(), owner, "{name}: old owner still installed");
             assert_eq!(
-                i64::from(victim.health.current()),
+                i64::from(victim_core.health().current()),
                 after["health"].as_i64().unwrap(),
                 "{name}"
             );
@@ -395,8 +397,12 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
         hull.set_type_ref_for_test(sim.interner.intern("AEGIS"));
         hull.set_owner_for_test(owner);
         hull.set_category_for_test(crate::map::entities::EntityCategory::Unit);
-        hull.health.set_for_test(1);
         sim.substrate.entities.insert(hull);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(1);
         let bytes = GameSnapshot::save_validated(&sim, 1, 2, "native House state", 3);
         let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, "HOUSE-STATS.MAP")
             .unwrap()

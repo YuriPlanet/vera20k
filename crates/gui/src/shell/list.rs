@@ -245,14 +245,7 @@ impl ShellListGeometry {
         metrics: ListMetrics,
     ) -> (RectPx, Option<RectPx>) {
         let bar_w = if scrolls { metrics.scrollbar_w } else { 0 };
-        let scrollbar = scrolls.then(|| {
-            RectPx::new(
-                outer.x + outer.w - metrics.scrollbar_w - inset,
-                outer.y,
-                metrics.scrollbar_w,
-                outer.h,
-            )
-        });
+        let scrollbar = scrolls.then(|| Self::scrollbar_rect(outer, metrics, inset));
         let content = RectPx::new(
             outer.x + inset,
             outer.y + inset,
@@ -260,6 +253,17 @@ impl ShellListGeometry {
             (outer.h - 2 * inset).max(0),
         );
         (content, scrollbar)
+    }
+    /// The scrollbar child rectangle for a framed list. Kept public so a
+    /// paint-only empty track can use the exact same scaled geometry as a
+    /// live scrollbar without making the list interactive.
+    pub fn scrollbar_rect(outer: RectPx, metrics: ListMetrics, inset: i32) -> RectPx {
+        RectPx::new(
+            outer.x + outer.w - metrics.scrollbar_w - inset,
+            outer.y,
+            metrics.scrollbar_w,
+            outer.h,
+        )
     }
     pub fn row(&self, visible: usize) -> RectPx {
         RectPx::new(
@@ -315,7 +319,13 @@ impl ShellListGeometry {
 /// which `visible` show. A view that showed the last row (`top` none: never
 /// scrolled) follows to the new last row; any other keeps showing the same
 /// rows, its top up by `dropped`, within the scroll range.
-pub fn log_top(old: usize, top: Option<usize>, visible: usize, rows: usize, dropped: usize) -> usize {
+pub fn log_top(
+    old: usize,
+    top: Option<usize>,
+    visible: usize,
+    rows: usize,
+    dropped: usize,
+) -> usize {
     let max_top = rows.saturating_sub(visible);
     match top {
         Some(top) if old.saturating_sub(top) > visible => top.saturating_sub(dropped).min(max_top),
@@ -535,19 +545,10 @@ mod tests {
         assert_eq!(top, 11);
         assert_eq!(interaction.pressed_part(), Some(ListScrollPart::Down));
         for (elapsed, expected) in [(499, 11), (500, 12), (524, 12), (525, 13), (900, 14)] {
-            interaction.poll(
-                geometry,
-                &mut top,
-                x,
-                y,
-                now + elapsed,
-            );
+            interaction.poll(geometry, &mut top, x, y, now + elapsed);
             assert_eq!(top, expected, "at {elapsed}ms");
         }
-        assert_eq!(
-            interaction.repeat_at(),
-            Some(now + 925)
-        );
+        assert_eq!(interaction.repeat_at(), Some(now + 925));
     }
     #[test]
     fn leaving_arrow_keeps_timer_cadence_and_capture_until_release_or_focus_loss() {
@@ -563,10 +564,7 @@ mod tests {
         assert_eq!(interaction.pressed_part(), None);
         interaction.poll(geometry, &mut top, 0, 0, now + 500);
         assert_eq!(top, 11);
-        assert_eq!(
-            interaction.repeat_at(),
-            Some(now + 525)
-        );
+        assert_eq!(interaction.repeat_at(), Some(now + 525));
         interaction.pointer_moved(geometry, &mut top, x, y);
         assert_eq!(interaction.pressed_part(), Some(ListScrollPart::Down));
         interaction.poll(geometry, &mut top, x, y, now + 510);
@@ -591,23 +589,11 @@ mod tests {
         let mut top = 0;
         interaction.press(ListScrollPart::Up, geometry, &mut top, bar.y + 10, now);
         assert_eq!(top, 0);
-        interaction.poll(
-            geometry,
-            &mut top,
-            x,
-            bar.y + bar.h - 10,
-            now + 500,
-        );
+        interaction.poll(geometry, &mut top, x, bar.y + bar.h - 10, now + 500);
         assert_eq!(top, 1);
         assert_eq!(interaction.pressed_part(), Some(ListScrollPart::Down));
         top = geometry.max_top;
-        interaction.poll(
-            geometry,
-            &mut top,
-            x,
-            bar.y + bar.h - 10,
-            now + 525,
-        );
+        interaction.poll(geometry, &mut top, x, bar.y + bar.h - 10, now + 525);
         assert_eq!(top, geometry.max_top);
     }
     #[test]

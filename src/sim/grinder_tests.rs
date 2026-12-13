@@ -54,9 +54,8 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, x: u16,
 fn mission(sim: &mut Simulation, id: u64, current: MissionType, queued: MissionId) {
     sim.substrate
         .entities
-        .get_mut(id)
+        .mission_mut_for_test(id)
         .unwrap()
-        .mission
         .apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(current),
             queued,
@@ -152,21 +151,13 @@ fn eaten_idles_when_its_grinder_expires_without_falling_back_to_hunt() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(civ)
+            .mission(civ)
             .unwrap()
-            .mission
             .queued()
             .known(),
         Some(MissionType::Guard)
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(civ)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(sim.substrate.entities.is_object_alive(civ));
     let owner = sim.interner.get("Russians").unwrap();
     assert_eq!(sim.houses[&owner].economy().credits(), 0);
 }

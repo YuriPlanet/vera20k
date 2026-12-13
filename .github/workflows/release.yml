@@ -1,4 +1,8 @@
 name: Release
+# Run details do not reliably expose dispatch inputs. Recovery only recognizes
+# standard candidates and never guesses a mode from a tag or from logs.
+run-name: >-
+  Release ${{ inputs.promote && 'promotion' || inputs.tag && 'custom' || inputs.publish || 'draft' }}${{ inputs.test_shell_sha && format(' shell {0}', inputs.test_shell_sha) || '' }}${{ inputs.recovery && format(' after {0}', inputs.recovery) || '' }}
 
 # Downloadable builds of the game for players who do not compile it: one
 # installer per platform (a Windows setup program, a macOS disk image each for
@@ -49,13 +53,13 @@ name: Release
 # `toolchain: stable` in place of its @stable branch. Refresh the pins about
 # once a year, to releases that have been out for a few weeks.
 #
-# Each native runner instruments the shipping game and sim-bench, trains on headless
+# Each native runner instruments the game, trains it on headless
 # retail gameplay and uses its own merged Rust LLVM profile to rebuild the game before
 # packaging (.github/release/pgo.py). Stable promotion keeps those exact bytes.
 #
 # Each installer holds the game program, its license (LICENSE-GPL), the
 # third-party notices (THIRD_PARTY_LICENSES.html) and a README.txt made from
-# .github/release/README.txt.in; the Windows one also config.toml.example. Each
+# .github/release/README.txt.in; the Windows one also VERA.INI.example. Each
 # also holds every language but English, and the fonts behind them
 # (.github/release/languages.sh). The installer README credits the app icon
 # (.github/release/icon.png) and the bundled terrain artwork. Players supply
@@ -68,6 +72,14 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      test_shell_sha:
+        description: 'Shell commit for a coordinated Android test. Leave blank for desktop only.'
+        type: string
+        required: false
+      recovery:
+        description: 'Automatic candidate recovery only. Leave blank for a new build.'
+        type: string
+        required: false
       promote:
         description: 'Release: the dev build tag to promote. Empty = build a new dev build.'
         type: string
@@ -125,6 +137,7 @@ jobs:
           # Inputs arrive through env, never interpolated into the script, so a
           # crafted dispatch cannot inject shell syntax.
           INPUT_TAG: ${{ inputs.tag }}
+          RECOVERY: ${{ inputs.recovery }}
           INPUT_PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
@@ -132,6 +145,12 @@ jobs:
           # not spend a build on a ref that cannot produce a signed installer.
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo '::error::Dev builds must run from main to use the protected macOS signing environment.'
+            exit 1
+          fi
+          # main can advance between checking the repair and GitHub selecting
+          # the dispatch revision. Never sign or publish a different commit.
+          if [ -n "$RECOVERY" ] && ! [[ "$RECOVERY" =~ ^[1-9][0-9]*@"$GITHUB_SHA"$ ]]; then
+            echo '::error::Release recovery expected a different revision. Recheck the repair.'
             exit 1
           fi
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
@@ -225,11 +244,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Use ThinLTO on Windows and both Macs to parallelize both
+          # the instrumented and optimized game links.
           - os: windows-latest
             target: windows-x64
             rust-target: x86_64-pc-windows-msvc
             program: vera20k.exe
-            lto: fat
+            lto: thin
           # Built in Ubuntu 22.04, so the game needs no glibc newer than its
           # 2.35 and runs on Ubuntu 22.04, Debian 12 and other distributions
           # with a glibc older than the runner's. GitHub retires its 22.04
@@ -261,12 +282,10 @@ jobs:
             target: macos-arm64
             rust-target: aarch64-apple-darwin
             program: vera20k
-            lto: fat
+            lto: thin
           # Intel Macs, built and started on GitHub's last Intel image, which
-          # it supports until about August 2027. Use thin LTO (with
-          # codegen-units = 1 and full PGO, matching linux-arm64) so the three
-          # PGO links parallelize instead of pushing the build to ~3 hours on
-          # the slower Intel hosted runner.
+          # it supports until about August 2027. Fat LTO took nearly three
+          # hours here on v0.4.9.
           - os: macos-15-intel
             target: macos-x64
             rust-target: x86_64-apple-darwin
@@ -357,7 +376,7 @@ jobs:
           mkdir -p "dist/$name/Maps" "dist/$name/Terrain"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           # The files the platform's installer takes from this folder.
-          cp "dist/pgo-optimized/${{ matrix.program }}" config.toml.example LICENSE-GPL \
+          cp "dist/pgo-optimized/${{ matrix.program }}" VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html "dist/$name/"
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map "dist/$name/Maps/"
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini "dist/$name/Terrain/"
@@ -379,7 +398,7 @@ jobs:
           sed -e "s/@VERSION@/${VERSION}/" -e "s/@BUILD@/${STAMP}/" -e "s/@COMMIT@/${SHA7}/" \
             .github/release/README.txt.in > "dist/$name/README.txt"
       # Windows gets an installer of those files: it finds the Yuri's Revenge
-      # folder and writes config.toml (.github/release/windows).
+      # folder and writes VERA.INI (.github/release/windows).
       - name: Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -466,14 +485,14 @@ jobs:
             Copy-Item '.github\release\windows\test-game\*' $Dir -Exclude README.md
             return $Dir
           }
-          function Read-Config { Get-Content (Join-Path $app 'config.toml') -Raw -Encoding utf8 }
-          function Ra2Dir([string]$Dir) { 'ra2_dir = "' + ($Dir -replace '\\', '/') + '"' }
+          function Read-Config { Get-Content (Join-Path $app 'VERA.INI') -Raw -Encoding utf8 }
+          function Ra2Dir([string]$Dir) { 'GameDir=' + $Dir }
           # A setup that found the wrong folder shows where it looked (its log).
           function Assert-Found([string]$Dir) {
             $config = Read-Config
             if (-not $config.Contains((Ra2Dir $Dir))) {
               Get-Content $log -Encoding utf8 | Select-String 'Steam|Yuri'
-              $config -split "`n" | Select-String '^ra2_dir'
+              $config -split "`n" | Select-String '^GameDir'
               throw "setup did not find $Dir"
             }
           }
@@ -500,7 +519,7 @@ jobs:
             throw 'setup did not name the missing required archive'
           }
 
-          # A fresh install writes config.toml from the example.
+          # A fresh install records the game folder for the first run.
           $first = New-Game 'game one'
           $code = Install $first
           if ($code -ne 0) { Get-Content $log; throw "setup failed with exit code $code" }
@@ -508,7 +527,7 @@ jobs:
           if (-not $report.Contains('test-song.wav') -or -not $report.Contains('Optional content')) {
             throw 'setup did not warn about optional music'
           }
-          foreach ($f in 'vera20k.exe', 'config.toml', 'config.toml.example', 'README.txt',
+          foreach ($f in 'vera20k.exe', 'VERA.INI', 'VERA.INI.example', 'README.txt',
                          'LICENSE-GPL', 'THIRD_PARTY_LICENSES.html', 'dxcompiler.dll',
                          'LICENSE-DXC.txt', 'languages\vera20k.vi.ini',
                          'languages\NotoSansThai-VF.ttf') {
@@ -531,8 +550,9 @@ jobs:
             throw 'setup did not install the release skirmish map'
           }
           $config = Read-Config
-          if (-not $config.Contains((Ra2Dir $first))) { throw "config.toml lacks $(Ra2Dir $first)" }
-          if ($config -notmatch '(?m)^settings_dir = "\."\r?$') { throw 'config.toml lacks settings_dir = "."' }
+          if (-not $config.Contains((Ra2Dir $first))) { throw "VERA.INI lacks $(Ra2Dir $first)" }
+          if ($config -notmatch '(?m)^ImportSettings=yes\r?$') { throw 'VERA.INI lacks the first-run import marker' }
+          if (Test-Path (Join-Path $app 'config.toml')) { throw 'installer created the retired config.toml' }
           # The program carries its icon and version details (build.rs).
           $exe = Join-Path $app 'vera20k.exe'
           Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
@@ -545,8 +565,8 @@ jobs:
             throw "vera20k.exe names itself $($details.ProductName) $($details.ProductVersion)"
           }
 
-          # An upgrade moves ra2_dir only, keeping the player's own settings.
-          [IO.File]::AppendAllText((Join-Path $app 'config.toml'),
+          # An upgrade moves GameDir only, keeping the player's own settings.
+          [IO.File]::AppendAllText((Join-Path $app 'VERA.INI'),
             "`n[profile]`nname = `"$commander`"`n", [Text.UTF8Encoding]::new($false))
           $droppedLanguage = Join-Path $app 'languages\vera20k.xx.ini'
           Set-Content $droppedLanguage 'A language a newer release no longer has.'
@@ -563,10 +583,10 @@ jobs:
           if (Test-Path $droppedLanguage) { throw 'upgrade kept a language the release dropped' }
           $config = Read-Config
           if (-not $config.Contains((Ra2Dir $second))) { throw "upgrade did not write $(Ra2Dir $second)" }
-          if ([regex]::Matches($config, '(?m)^ra2_dir =').Count -ne 1) { throw 'config.toml repeats ra2_dir' }
+          if ([regex]::Matches($config, '(?m)^GameDir=').Count -ne 1) { throw 'VERA.INI repeats GameDir' }
           if (-not $config.Contains("name = `"$commander`"")) { throw 'upgrade lost the [profile] name' }
-          if ([IO.File]::ReadAllBytes((Join-Path $app 'config.toml'))[0] -eq 0xEF) {
-            throw 'config.toml starts with a byte order mark'
+          if ([IO.File]::ReadAllBytes((Join-Path $app 'VERA.INI'))[0] -eq 0xEF) {
+            throw 'VERA.INI starts with a byte order mark'
           }
 
           # Uninstalling removes the program and keeps what the player made.
@@ -585,7 +605,7 @@ jobs:
           if ((Get-Content $map) -ne 'player edits') { throw 'uninstall removed an edited map' }
           if (Test-Path (Join-Path $app 'languages')) { throw 'uninstall left the languages behind' }
           if (Test-Path (Join-Path $app 'Terrain')) { throw 'uninstall left the release terrain behind' }
-          if (-not (Test-Path (Join-Path $app 'config.toml'))) { throw 'uninstall removed config.toml' }
+          if (-not (Test-Path (Join-Path $app 'VERA.INI'))) { throw 'uninstall removed VERA.INI' }
 
           # With nothing from before, setup finds the game: in a Steam library
           # before the EA app's default folder. Steam records its folder with
@@ -803,7 +823,9 @@ jobs:
   # run short of Apple Silicon Macs (the build matrix).
   macos-sign:
     name: sign and notarize (${{ matrix.target }})
-    needs: [prepare, build, launcher]
+    # A failed test or updater build must reach recovery without asking
+    # the maintainer to sign an already broken candidate.
+    needs: [prepare, build, launcher, test, update-programs]
     if: inputs.promote == '' && github.ref == 'refs/heads/main'
     runs-on: macos-15-intel
     # Apple's two-hour wait (notarize.py) plus signing, upload and stapling.
@@ -860,9 +882,8 @@ jobs:
 
   # The update test's two older programs (the update test below): this commit
   # built as 0.0.1, and the newest release built from its tag. They need the
-  # source, not the installers, so they compile while the Mac images are
-  # signed and notarized rather than after, and the update test only installs
-  # and starts them. They start after the library tests, not with the builds:
+  # source alone and compile before we ask for signing approval. The update
+  # test only installs and starts them. They start after the library tests:
   # GitHub's free plan runs five macOS jobs at once, and the builds, tests and
   # the launcher's Mac build hold all five until then. Not needing the builds,
   # they keep a run whose build failed going until they finish.

@@ -305,7 +305,7 @@ fn render_original_body_pixels(
     let owner = sim.intern("PreparedHouse");
     let type_id = sim.intern("E1");
     let actor = &shared["actor"];
-    let mut gi = GameEntity::new_at_frame_zero_for_test(
+    let (mut gi, mut hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         20,
@@ -324,14 +324,17 @@ fn render_original_body_pixels(
         y: int(&actor["xyz"][1]),
         z: int(&actor["xyz"][2]),
     });
-    gi.lifecycle
-        .set_in_limbo_for_test(actor["limbo"].as_bool().unwrap());
-    gi.lifecycle
-        .set_object_alive_for_test(actor["alive"].as_bool().unwrap());
     gi.mission_leaf
         .set_infantry_doing_verified(int(&actor["doing"]))
         .unwrap();
-    sim.entities_mut_for_test().insert(gi);
+    let status = hot.status_mut_for_test();
+    status
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(actor["limbo"].as_bool().unwrap());
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(actor["alive"].as_bool().unwrap());
+    sim.entities_mut_for_test().insert_pair((gi, hot));
     sim.submit_object_display_for_test(1, DisplayLayer::GROUND);
     let order = NativeDisplayOrder::from_world(&sim, None);
     let resources = SimResources::new(rules);
@@ -490,7 +493,11 @@ fn render_original_body_pixels(
             let gi = runtime.simulation.entity_mut_for_test(1).unwrap();
             gi.berserk
                 .set_active_for_test(input["berserk"].as_bool().unwrap());
-            gi.body_facing = FacingClass::new(int(&input["facing"]) as u16, 0);
+            *runtime
+                .simulation
+                .entities_mut_for_test()
+                .body_facing_mut_for_test(1)
+                .unwrap() = FacingClass::new(int(&input["facing"]) as u16, 0);
             let sim = &runtime.simulation;
             let gi = sim.entities().get(1).unwrap();
             let presented = crate::app::presentation::frame::PresentationFrame::capture(
@@ -509,7 +516,9 @@ fn render_original_body_pixels(
                 .unwrap();
             let frame = u16::try_from(animation::resolve_shp_frame(
                 record,
-                gi.body_facing_byte(sim.session().binary_frame()),
+                sim.entities()
+                    .body_facing_byte(1, sim.session().binary_frame())
+                    .unwrap(),
                 int(&actor["stage"]),
             ))
             .unwrap();

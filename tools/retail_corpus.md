@@ -13,7 +13,7 @@ This selects the retail corpus namespace only. Do not run global `--ignored`:
 other ignored tests need different fixtures, a GPU, private evidence or an
 explicit performance run; some record intentional divergences. The corpus suite
 requires no game window, GPU, emulator or `gamemd.exe`. Supply `RA2_DIR` (or a
-valid checkout `config.toml`) pointing to the retail archive install. Selected
+valid checkout `VERA.INI`) pointing to the retail archive install. Selected
 checks fail when prerequisites are absent. `VERA20K_REQUIRE_RETAIL_INI` controls
 a different extracted-INI requirement and does not enable this suite.
 

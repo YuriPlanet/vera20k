@@ -51,6 +51,8 @@ Phobos 关闭时，`Drive`、`Hover` 和 `Ship` 仍产生 `[General] Wake`；`Wa
 
 Phobos 开启时，四个 `[AudioVisual]` 开关按上面的默认值读取，因此原版数据仍保持 Drive/Hover/Ship 的尾迹，也不会新增 Walk 尾迹。按类型的键只覆盖当前 Locomotor 原本的行为。
 
+在《尤里的复仇》1.001 中，巨型乌贼也能缠住水面上没有设置 `Naval=yes` 的目标。缠绕动画使用原版的 `SQDG` 素材和乌贼所属玩家的颜色。乌贼发动攻击离开地图时，`SQDG_N` 等按方向选取的开火动画随即结束。`Wake.Grapple` 调整目标周围的水波。
+
 ## 原生位置
 
 - Drive：`0x4B079D` 读取 `MakesWake`，`0x4B0828` 是不产生尾迹的分支，`0x4B0814` 读取尾迹动画。

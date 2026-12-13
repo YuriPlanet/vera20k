@@ -83,7 +83,7 @@ fn run(cli: Cli) -> Result<(), RunError> {
         root::resolve_ra2_dir(cli.ra2_dir.as_deref()).map_err(|error| ErrorReport {
             error,
             hint: Some(
-                "pass --ra2-dir <PATH>, set RA2_DIR, or put a config.toml with [paths] ra2_dir \
+                "pass --ra2-dir <PATH>, set RA2_DIR, or put a VERA.INI with [Paths] GameDir \
                  next to the working directory"
                     .to_string(),
             ),

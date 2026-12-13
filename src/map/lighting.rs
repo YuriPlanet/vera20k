@@ -631,12 +631,19 @@ impl CellLightGrid {
     }
 
     pub fn tint_at(&self, cell: (u16, u16)) -> Option<[f32; 3]> {
-        let light = self.cells.get(&cell)?;
+        let light = self.cell_light_at(cell)?;
         Some(self.tint_for_light(light))
     }
 
+    /// Fetch the palette inputs and common tint together for a single draw.
+    pub fn light_and_tint_at(&self, cell: (u16, u16)) -> (Option<&CellLight>, [f32; 3]) {
+        let light = self.cell_light_at(cell);
+        let tint = light.map_or(DEFAULT_TINT, |light| self.tint_for_light(light));
+        (light, tint)
+    }
+
     pub fn tint_or_default(&self, cell: (u16, u16)) -> [f32; 3] {
-        self.tint_at(cell).unwrap_or(DEFAULT_TINT)
+        self.light_and_tint_at(cell).1
     }
 
     pub fn techno_tint_at(&self, cell: (u16, u16)) -> [f32; 3] {
@@ -667,12 +674,12 @@ impl CellLightGrid {
         if spawns_tiberium {
             self.tint_for_top_scalar_or_default(cell)
         } else {
-            self.tint_for_common_scalar_or_default(cell)
+            self.tint_or_default(cell)
         }
     }
 
     pub fn terrain_tile_tint_at(&self, cell: (u16, u16)) -> [f32; 3] {
-        self.tint_for_common_scalar_or_default(cell)
+        self.tint_or_default(cell)
     }
 
     /// Tint for an animation drawn on `cell`.
@@ -726,13 +733,6 @@ impl CellLightGrid {
             );
         };
         self.tint_for_light_scalar(light, extra_light_scalar(light.top_scalar, extra_light))
-    }
-
-    fn tint_for_common_scalar_or_default(&self, cell: (u16, u16)) -> [f32; 3] {
-        let Some(light) = self.cells.get(&cell) else {
-            return DEFAULT_TINT;
-        };
-        self.tint_for_light_scalar(light, light.common_scalar)
     }
 
     fn tint_for_light_scalar(&self, light: &CellLight, scalar: i32) -> [f32; 3] {

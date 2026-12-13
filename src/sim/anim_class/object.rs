@@ -667,9 +667,10 @@ impl std::hash::Hash for AnimObject {
 /// relative to.
 pub(super) fn anim_owner_world_coords(
     owner: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> AnimWorldCoord {
-    let centre = crate::sim::movement::ground_pose::object_get_coords(owner, terrain);
+    let centre = crate::sim::movement::ground_pose::object_get_coords(owner, on_bridge, terrain);
     AnimWorldCoord {
         x: centre.x,
         y: centre.y,
@@ -711,10 +712,11 @@ pub(crate) fn anim_world_coords(
     entities: &crate::sim::entity_store::EntityStore,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> AnimWorldCoord {
-    let Some(owner) = anim.owner_entity.and_then(|id| entities.get(id)) else {
+    let Some((owner, owner_status)) = anim.owner_entity.and_then(|id| entities.get_with_status(id))
+    else {
         return anim.world_coord;
     };
-    let owner = anim_owner_world_coords(owner, terrain);
+    let owner = anim_owner_world_coords(owner, owner_status.on_bridge(), terrain);
     AnimWorldCoord {
         x: anim.world_coord.x.wrapping_add(owner.x),
         y: anim.world_coord.y.wrapping_add(owner.y),

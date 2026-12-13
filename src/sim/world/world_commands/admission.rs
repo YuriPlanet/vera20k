@@ -587,6 +587,7 @@ fn resolve_command_subject<'a>(
             CommandSubject::House(owner, FullControl)
         }),
         Command::QueueProduction { .. }
+        | Command::CameoAtFactory { .. }
         | Command::QueueProductionAtFactory { .. }
         | Command::SuspendProduction { .. }
         | Command::SuspendProductionAtFactory { .. }
@@ -670,6 +671,12 @@ fn resolve_native_command_subject(
                     Some(CommandSubject::Trench(u64::try_from(id).ok()?, event))
                 })
                 .unwrap_or(CommandSubject::Local)
+        }
+        crate::sim::command::MoveTogetherRecord::OPCODE => {
+            crate::sim::command::MoveTogetherRecord::decode(record)
+                .map_or(CommandSubject::Refused, |event| {
+                    CommandSubject::Actor(u64::from(event.actor), Tactical)
+                })
         }
         crate::sim::command::MEGAMISSION_OPCODE => MegaMissionRecord::decode(record)
             .and_then(|event| u64::try_from(event.source_id).ok())

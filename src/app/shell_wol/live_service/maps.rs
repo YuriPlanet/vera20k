@@ -1395,7 +1395,9 @@ mod tests {
         use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
         use crate::sim::campaign_carry_over::StageCarryOver;
         let fixture = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
-        let launch = serde_json::from_value(fixture["launch"].clone()).unwrap();
+        let mut launch: crate::skirmish_launch::SkirmishLaunchSession =
+            serde_json::from_value(fixture["launch"].clone()).unwrap();
+        launch.selected_map_file = Some("RandMap.Sed".into());
         let mut session = MatchSession::default();
         session.enter_network(NetworkReturnContext::Wol);
         session
@@ -1404,7 +1406,12 @@ mod tests {
         let room = serde_json::from_value(serde_json::json!({"series":"Test","stage":"First","manifest_sha256":"a".repeat(64),
             "map_sha256":"b".repeat(64),"effective_map_digest":"c".repeat(64),"attempt":1,"player_limit":2,"difficulty":1,
             "playing_sources":[{"player":"Guest","role":"A"},{"player":"Host","role":"B"}],"carry_over":StageCarryOver::default()})).unwrap();
+        assert!(shared_maps::generated_selection(&session));
         session.accept_campaign_room(Some(room), 2).unwrap();
+        assert!(!shared_maps::generated_selection(&session));
+        let mut runtime = MultiplayerShellRuntime::new_for_test_with_lan_ini(b"");
+        shared_maps::accept_generated_manifest(&mut runtime, &mut session, None, None).unwrap();
+        assert!(shared_maps::staging_digest(&runtime, &session).is_empty());
         let battle = crate::skirmish_launch::SkirmishLaunchMode::stock(1).unwrap();
         session.apply_published_mode(&battle).unwrap();
         let pin: crate::rules::room_inis::OfficialRuleset = serde_json::from_value(
@@ -1419,6 +1426,8 @@ mod tests {
             ("b".repeat(64).as_str(), 0, "c".repeat(64).as_str())
         );
         assert!(session.verified_room_inis().is_none());
+        session.accept_campaign_room(None, 2).unwrap();
+        assert!(shared_maps::generated_selection(&session));
     }
 
     #[test]

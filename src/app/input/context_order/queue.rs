@@ -852,11 +852,18 @@ fn queue_context_order(
             (_, Some(id)) => TargetKind::Entity(id),
             _ => TargetKind::Cell(target_rx, target_ry),
         };
-        let enemy_object = hover.as_ref().is_some_and(|target| {
-            matches!(
-                target.kind,
-                HoverTargetKind::EnemyUnit | HoverTargetKind::EnemyStructure
-            )
+        let enemy_object = hover.as_ref().is_some_and(|target| match target.kind {
+            HoverTargetKind::EnemyUnit => true,
+            // A campaign can give control without an outgoing alliance. Let
+            // the selected building answer its own click before its garrison
+            // can consume the click as an attack on itself.
+            HoverTargetKind::EnemyStructure => {
+                current_objects.as_ref() != [target.stable_id]
+                    || !sim.entities().get(target.stable_id).is_some_and(|entity| {
+                        super::super::transport_orders::controlled_garrison(&control, entity)
+                    })
+            }
+            _ => false,
         });
         let cell_shot = force_fire && matches!(attack_target, TargetKind::Cell(..));
         let attack_dispatch = if force_fire

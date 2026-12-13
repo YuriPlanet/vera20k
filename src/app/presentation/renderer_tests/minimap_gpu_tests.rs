@@ -48,7 +48,7 @@ fn one_owned(scene: &HeadlessScenario, name: &str) -> u64 {
         .filter_map(|(id, entity)| {
             (entity.owner() == owner
                 && scene.sim().interner().resolve(entity.type_ref()) == name
-                && !entity.lifecycle.in_limbo())
+                && !scene.sim().entities().in_limbo(id))
             .then_some(id)
         })
         .collect();

@@ -18,8 +18,15 @@ impl Health {
     }
 
     /// The signed actual health.
+    #[inline]
     pub const fn current(self) -> i32 {
         self.current
+    }
+
+    /// Whether this health represents a living object (`current > 0`).
+    #[inline]
+    pub const fn is_alive(self) -> bool {
+        self.current > 0
     }
 
     /// Store `value` directly (for kill, post-mortem, repair, conversion, or

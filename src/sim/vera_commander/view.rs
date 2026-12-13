@@ -322,14 +322,17 @@ impl View {
         for object in entities.live_slots() {
             let ent_owner = object.owner();
             if ent_owner != owner {
-                if !fog_of_war && object.category() == EntityCategory::Structure {
+                if !fog_of_war
+                    && object.category() == EntityCategory::Structure
+                    && !object.status().in_limbo()
+                {
+                    if !object.hot().is_alive() {
+                        continue;
+                    }
                     let Some(entity) = object.entity() else {
                         continue;
                     };
-                    if !entity.is_alive()
-                        || entity.in_limbo()
-                        || profiles.get(entity.type_ref()).is_none()
-                    {
+                    if profiles.get(entity.type_ref()).is_none() {
                         continue;
                     }
                     if let Some(gap) =
@@ -340,12 +343,17 @@ impl View {
                 }
                 continue;
             }
+            let status = object.status();
+            if status.in_limbo() {
+                continue;
+            }
+            let hot = object.hot();
+            if !hot.is_alive() {
+                continue;
+            }
             let Some(entity) = object.entity() else {
                 continue;
             };
-            if !entity.is_alive() || entity.in_limbo() {
-                continue;
-            }
             let Some(profile) = profiles.get(entity.type_ref()) else {
                 continue;
             };
@@ -364,8 +372,8 @@ impl View {
                     profile.kind
                 },
                 cell,
-                hp: entity.health.current(),
-                mission: entity.mission.effective().known(),
+                hp: hot.health().current(),
+                mission: hot.mission().effective().known(),
                 in_team: crate::sim::commander_bridge::in_team(sim, entity.stable_id()),
                 category: entity.category(),
                 ammo_full: entity
@@ -374,10 +382,10 @@ impl View {
                 airborne: profile.flies
                     && cells.as_ref().is_some_and(|cells| {
                         crate::sim::movement::air_movement::is_high_flying_in_query(
-                            entity, cells, None,
+                            entity, status, cells, None,
                         )
                     }),
-                on_bridge: entity.on_bridge(),
+                on_bridge: status.on_bridge(),
                 passengers: entity.passenger_role().passenger_count(),
                 cargo: if profile.open_topped || profile.gunner {
                     // The hold lists the last aboard first.
@@ -453,10 +461,15 @@ impl View {
             if ent_owner == owner {
                 return None;
             }
-            let entity = object.entity()?;
-            if !entity.is_alive() || entity.in_limbo() {
+            let status = object.status();
+            if status.in_limbo() {
                 return None;
             }
+            let hot = object.hot();
+            if !hot.is_alive() {
+                return None;
+            }
+            let entity = object.entity()?;
             let cell = (entity.position.rx(), entity.position.ry());
             let allied = relations.allied(ent_owner);
             let in_sight = sight.sees(cell);
@@ -517,8 +530,8 @@ impl View {
                 type_id: entity.type_ref(),
                 kind: profile.kind,
                 cell,
-                hp: entity.health.current(),
-                on_bridge: entity.on_bridge(),
+                hp: hot.health().current(),
+                on_bridge: status.on_bridge(),
                 cargo: if profile.occupy_fire
                     && garrisons
                     && interner
@@ -578,7 +591,11 @@ impl View {
                 seen.push(s);
             }
         }
-        let starts = start_places(sim);
+        let coordinated = house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen);
+        let starts = start_places(sim, owner, coordinated);
         // RA2 Mode keeps cell (0,0) as a house's centre when no passable
         // cell lies near its buildings, as game.exe does; the commander
         // reads that as no centre, as Yuri's Revenge's projection gives.
@@ -756,9 +773,9 @@ impl View {
             // unit was captured or mind-controlled into our own/visible-allied
             // force, drop the stale enemy sighting without crediting a
             // permanent kill (temporary mind control can revert).
-            if let Some(entity) = sim.entities().get(id)
-                && entity.is_alive()
-                && !entity.in_limbo()
+            if let Some((entity, core)) = sim.entities().get_with_core(id)
+                && core.is_alive()
+                && !core.status().in_limbo()
                 && (entity.owner() == self.owner
                     || (sim.house_alliances().is_allied(
                         sim.interner(),
@@ -807,8 +824,28 @@ impl View {
     }
 }
 
-/// The map's start places: waypoints 0 to 7 that are set.
-fn start_places(sim: &Simulation) -> Vec<(u16, u16)> {
+/// Use the public map markers, including extended maps. A mutual teammate
+/// can announce its own start. Never narrow the search to occupied enemy slots.
+fn start_places(sim: &Simulation, owner: InternedId, coordinated: bool) -> Vec<(u16, u16)> {
+    let session = sim.session();
+    if coordinated && !session.mp_start_waypoints().is_empty() {
+        return session
+            .mp_start_waypoints()
+            .iter()
+            .filter_map(|(slot, &cell)| {
+                let friendly = session.start_slot_houses().get(slot).is_some_and(|&other| {
+                    other != owner
+                        && sim
+                            .house_alliances()
+                            .is_allied(sim.interner(), owner, other)
+                        && sim
+                            .house_alliances()
+                            .is_allied(sim.interner(), other, owner)
+                });
+                (!friendly && cell.0 != 0 && cell.1 != 0).then_some(cell)
+            })
+            .collect();
+    }
     (0..8)
         .filter_map(|index| sim.session().waypoint_cell(index))
         .filter(|&(x, y)| x > 0 && y > 0)

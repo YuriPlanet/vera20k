@@ -21,8 +21,10 @@ fn home_action_uses_current_player_and_preserves_no_target_success() {
          [Tags]\nHOMETAG=2,Home,HOME\n",
     );
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+    let (local_entity, local_status) = sim.substrate.entities.get_with_status(local).unwrap();
     let point = crate::sim::movement::ground_pose::object_get_coords(
-        sim.substrate.entities.get(local).unwrap(),
+        local_entity,
+        local_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     sim.session.set_binary_frame_for_test(8);

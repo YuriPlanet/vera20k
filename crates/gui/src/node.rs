@@ -132,8 +132,8 @@ pub enum Prop {
     Align,
     /// Trackbar: the value plaque at the right end (default on).
     ShowValue,
-    /// Combo: a press anywhere on the face opens the list, not only on the
-    /// arrow.
+    /// Combo: the whole face opens the list by default. Set to false for
+    /// the classic arrow-only hit area.
     OpenAnywhere,
     /// Combo: the drop-down rises to end at or above this y, but not above
     /// the window top (a list kept above its box's footer).

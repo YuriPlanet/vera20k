@@ -60,7 +60,7 @@ fn insert(
         EntityCategory::Structure
     };
     let ty = sim.interner.intern(name);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
         id,
         x,
         y,
@@ -74,9 +74,6 @@ fn insert(
         3,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(false);
-    entity.set_in_playfield(true);
     if name == "SIGHT" {
         let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
         loco.set_layer_for_test(MovementLayer::Air);
@@ -91,7 +88,15 @@ fn insert(
         entity.locomotor = Some(loco);
     }
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(id + 1));
-    sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(entity, entity_hot);
+    {
+        let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.lifecycle_mut_for_test().set_cell_marked_for_test(false);
+        status.set_in_playfield_for_test(true);
+    }
     // Building Unlimbo's House+0x68 append, which the SpySat scan walks.
     if kind == EntityCategory::Structure {
         append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
@@ -372,12 +377,10 @@ fn gap_operational_original_gate_and_native_order_corpus() {
         {
             continue;
         }
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .health
+        let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+        hot.health_mut()
             .set_for_test(i32::try_from(v["health"].as_i64().unwrap()).unwrap());
-        entity
-            .mission
+        hot.mission_mut()
             .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                 current: crate::sim::mission::MissionId::from_raw(
                     v["current_mission"].as_i64().unwrap() as i32,
@@ -461,7 +464,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
     );
     refresh(&mut sim, &rules); // real return, not a raw counter assignment
     damage(&mut sim, &rules, 40, 75);
-    assert_eq!(sim.substrate.entities.get(40).unwrap().health.current(), 25);
+    assert_eq!(sim.substrate.entities.health(40).unwrap().current(), 25);
     power(&mut sim, &rules);
     sim.visit_building_operational_for_test(
         20,

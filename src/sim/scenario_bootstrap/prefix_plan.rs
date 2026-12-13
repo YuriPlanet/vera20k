@@ -126,12 +126,16 @@ pub enum FreshScenarioPrefixError {
 }
 
 /// Deterministic startup facts for the authored House construction path.
-/// Source indices are the order of the roles in the manifest.
+/// Each source has a role, or all sources control the map's player House.
 #[derive(Debug, Clone, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthoredCampaignStart {
     pub(crate) rule_policy: RulePolicy,
     pub(crate) roles: Vec<CampaignRole>,
+    /// Actual players sharing [Basic] Player. Older role-free replays have
+    /// one source. A stage's maximum may exceed the number who joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shared_players: Option<u8>,
     pub(crate) grants: Vec<CampaignGrant>,
     pub(crate) difficulty: i32,
     pub(crate) mission_counter: i32,
@@ -153,19 +157,51 @@ impl AuthoredCampaignStart {
         difficulty: i32,
         carry_over: StageCarryOver,
     ) -> anyhow::Result<Self> {
+        Self::for_players(
+            stage,
+            stage_index,
+            difficulty,
+            carry_over,
+            stage.roles.len().max(1),
+        )
+    }
+
+    /// A room supplies its admitted roster size after assigning any named roles.
+    pub fn for_players(
+        stage: &CampaignStage,
+        stage_index: usize,
+        difficulty: i32,
+        carry_over: StageCarryOver,
+        players: usize,
+    ) -> anyhow::Result<Self> {
         let mission_counter = i32::try_from(stage_index)?
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("campaign stage index is too large"))?;
+        let shared_players = if stage.roles.is_empty() && players > 1 {
+            Some(u8::try_from(players)?)
+        } else {
+            None
+        };
         let start = Self {
             rule_policy: stage.rule_policy,
             roles: stage.roles.clone(),
+            shared_players,
             grants: stage.grants.clone(),
             difficulty,
             mission_counter,
             carry_over,
         };
         start.validate()?;
+        anyhow::ensure!(
+            start.player_count() == players,
+            "campaign player count does not match the roster"
+        );
         Ok(start)
+    }
+
+    pub fn player_count(&self) -> usize {
+        self.shared_players
+            .map_or_else(|| self.roles.len().max(1), usize::from)
     }
 
     pub const fn difficulty(&self) -> i32 {
@@ -204,6 +240,12 @@ impl AuthoredCampaignStart {
             self.roles.len() <= usize::from(MAX_CAMPAIGN_PLAYERS),
             "too many campaign roles"
         );
+        if let Some(count) = self.shared_players {
+            anyhow::ensure!(
+                self.roles.is_empty() && (2..=MAX_CAMPAIGN_PLAYERS).contains(&count),
+                "invalid shared campaign player count"
+            );
+        }
         let mut roles = std::collections::BTreeMap::new();
         for role in &self.roles {
             anyhow::ensure!(
@@ -211,8 +253,8 @@ impl AuthoredCampaignStart {
                     && !role.house.is_empty()
                     && roles
                         .insert(role.name.to_ascii_lowercase(), &role.house)
-                        .is_none(),
-                "invalid or duplicate campaign role '{}'",
+                        .is_none_or(|house| house.eq_ignore_ascii_case(&role.house)),
+                "invalid or conflicting campaign role '{}'",
                 role.name
             );
         }
@@ -279,7 +321,7 @@ impl AuthoredCampaignStart {
                 &requested,
             )
             .unwrap_or(0);
-            return Ok(vec![u8::try_from(fallback)?]);
+            return Ok(vec![u8::try_from(fallback)?; self.player_count()]);
         }
         self.roles
             .iter()
@@ -293,25 +335,25 @@ impl AuthoredCampaignStart {
         ini: &crate::rules::ini_parser::IniFile,
     ) -> anyhow::Result<(Vec<u8>, Vec<ControlGrant>)> {
         let sources = self.primary_houses(roster, ini)?;
-        let grants = self
-            .grants
-            .iter()
-            .map(|grant| {
-                let source = self
-                    .roles
-                    .iter()
-                    .position(|role| role.name.eq_ignore_ascii_case(&grant.role))
-                    .ok_or_else(|| anyhow::anyhow!("unknown campaign role '{}'", grant.role))?;
-                Ok(ControlGrant {
+        let mut grants = Vec::new();
+        for grant in &self.grants {
+            let house = Self::authored_house_index(roster, &grant.house)?;
+            // Grants follow the assigned role, even when two distinct roles
+            // happen to control the same primary House.
+            for (source, role) in self.roles.iter().enumerate() {
+                if !role.name.eq_ignore_ascii_case(&grant.role) {
+                    continue;
+                }
+                grants.push(ControlGrant {
                     source: i8::try_from(source)?,
-                    house: Self::authored_house_index(roster, &grant.house)?,
+                    house,
                     level: match grant.scope {
                         ManifestControlScope::FullControl => ControlGrantLevel::FullControl,
                         ManifestControlScope::UnitsOnly => ControlGrantLevel::UnitsOnly,
                     },
-                })
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?;
+                });
+            }
+        }
         Ok((sources, grants))
     }
 }

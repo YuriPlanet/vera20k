@@ -175,13 +175,13 @@ fn exercise(scene: &mut HeadlessScenario, ticks: u64, tick_ms: u32) -> Result<Va
             .map_err(|error| format!("frame {frame}: {error}"))?;
         frames.push(json!([frame, scene.sim().state_hash(), checksum]));
     }
-    let actor = scene
+    let (actor, actor_hot) = scene
         .sim()
         .entities()
-        .get(id)
+        .get_with_hot(id)
         .ok_or("fixture MTNK disappeared")?;
     Ok(
         json!({"commands":commands,"frames":frames,"final":snapshot(scene),
-        "actor":{"id":id,"origin":origin,"position":actor.position,"mission":actor.mission.current().raw()}}),
+        "actor":{"id":id,"origin":origin,"position":actor.position,"mission":actor_hot.mission().current().raw()}}),
     )
 }

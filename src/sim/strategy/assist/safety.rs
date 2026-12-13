@@ -3385,7 +3385,10 @@ mod tests {
                 "three ready short-range tanks must not override a stronger battery");
             assert!(!supported_ready_fire(&brain,&rules,&obs,unit,Goal::AttackMove {cell:(19,20)}));
         }
-        sim.substrate.entities.get_mut(tank).unwrap().health.set_for_test(40);
+        sim.entities_mut_for_test()
+            .health_mut_for_test(tank)
+            .unwrap()
+            .set_for_test(40);
         let obs=Observation::new(&sim,owner);
         brain.rebuild_census(&rules,&obs);
         let unit=brain.census.units.iter().find(|u|u.entity_id==tank).unwrap();
@@ -3569,7 +3572,10 @@ mod tests {
         let owner=sim.interner.intern("Americans");
         let arty=sim.spawn_object("ARTY","Americans",8,20,255,&rules).unwrap();
         let target=sim.spawn_object("PRIZE","Russians",26,20,255,&rules).unwrap();
-        sim.substrate.entities.get_mut(arty).unwrap().health.set_for_test(20);
+        sim.entities_mut_for_test()
+            .health_mut_for_test(arty)
+            .unwrap()
+            .set_for_test(20);
         let mut brain=AssistBrain::new(0xA436);
         {
             let obs=Observation::new(&sim,owner);
@@ -3584,7 +3590,10 @@ mod tests {
             assert!(!out.orders.iter().any(|o| o.actor==arty));
         }
         // Partial healing above the entry floor is not sufficient.
-        sim.substrate.entities.get_mut(arty).unwrap().health.set_for_test(45);
+        sim.entities_mut_for_test()
+            .health_mut_for_test(arty)
+            .unwrap()
+            .set_for_test(45);
         {
             let obs=Observation::new(&sim,owner);
             brain.rebuild_census(&rules,&obs);
@@ -3601,7 +3610,10 @@ mod tests {
             recover(&mut brain,&rules,&obs,2,&mut out);
             assert!(out.orders.iter().any(|o| o.actor==arty && o.goal==(Goal::Enter {target:depot})));
         }
-        sim.substrate.entities.get_mut(arty).unwrap().health.set_for_test(70);
+        sim.entities_mut_for_test()
+            .health_mut_for_test(arty)
+            .unwrap()
+            .set_for_test(70);
         let obs=Observation::new(&sim,owner);
         brain.rebuild_census(&rules,&obs);
         let mut out=Outbox::default();

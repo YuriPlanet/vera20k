@@ -170,10 +170,14 @@ mod phobos_reinforcement_spawn_tests;
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;
 #[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_extended_aircraft_tests.rs"]
+mod phobos_extended_aircraft_tests;
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_wet_secondary_fire_tests.rs"]
 mod phobos_wet_secondary_fire_tests;
 pub mod phobos_airburst;
 pub mod phobos_damaged_speed;
+pub mod phobos_aircraft_curley_shuffle;
 pub mod phobos_firing_force_scatter;
 pub mod phobos_fly_wobble;
 pub mod phobos_globals;

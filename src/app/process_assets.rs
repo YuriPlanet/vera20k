@@ -510,6 +510,13 @@ impl ProcessAssets {
         }
     }
 
+    pub fn set_retail_pathfinding(&mut self, on: bool) {
+        self.personal_rules.set_retail_pathfinding(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_retail_pathfinding(on);
+        }
+    }
+
     /// Experimental per-factory independent production queues: the next
     /// offline scenario's rules read it.
     pub fn set_per_factory_queues(&mut self, on: bool) {
@@ -972,7 +979,7 @@ impl ProcessAssets {
         }
         // VERA: RA2 mode (docs/en/ra2-mode.md) also plays RA2's rules in the
         // simulation (`util::ra2_launch`), which its INI roots alone do not
-        // show: config.toml can name the same roots without it. Off adds
+        // show: VERA.INI can name the same roots without it. Off adds
         // nothing, so a game without it keeps its digest.
         if crate::util::ra2_launch::enabled() {
             bytes.extend_from_slice(b"ra2 mode\0");
@@ -1211,6 +1218,7 @@ impl ProcessAssets {
             building_production_queue: rules.personal_rules().building_production_queue(),
             original_ai: rules.personal_rules().original_ai(),
             fix_original_bugs: rules.personal_rules().fix_original_bugs(),
+            retail_pathfinding: rules.personal_rules().retail_pathfinding(),
             per_factory_queues: rules.personal_rules().per_factory_queues(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),

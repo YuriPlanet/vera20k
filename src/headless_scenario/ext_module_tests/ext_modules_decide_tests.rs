@@ -99,12 +99,11 @@ pub(super) fn module(kind: i32, key: i32, target: i64) -> Vec<u8> {
 
 /// The map's first object on the map with more than 100 Strength left.
 fn sturdy_object(scene: &HeadlessScenario) -> u64 {
-    scene
-        .sim()
-        .entities()
-        .iter_sorted()
-        .find(|(_, e)| e.health.current() > 100 && !e.lifecycle.in_limbo())
-        .map(|(id, _)| id)
+    let entities = scene.sim().entities();
+    entities
+        .iter_with_hot()
+        .find(|&(_, _, hot)| hot.health().current() > 100 && !hot.status().in_limbo())
+        .map(|(id, _, _)| id)
         .expect("the map has a sturdy object")
 }
 
@@ -114,13 +113,14 @@ pub(super) fn ground_unit(scene: &HeadlessScenario) -> (u64, String) {
     let sim = scene.sim();
     sim.entities()
         .iter_sorted()
-        .find(|(_, e)| {
+        .find(|&(id, e)| {
             matches!(
                 e.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
-            ) && e.lifecycle.object_alive()
-                && e.lifecycle.cell_marked()
-                && !e.lifecycle.in_limbo()
+            ) && sim
+                .entities()
+                .status(id)
+                .is_some_and(|s| s.is_object_alive() && s.cell_marked() && !s.in_limbo())
         })
         .map(|(id, e)| (id, sim.interner().resolve(e.owner()).to_string()))
         .expect("the map has a placed ground unit")
@@ -171,9 +171,8 @@ fn health(scene: &HeadlessScenario, id: u64) -> i32 {
     scene
         .sim()
         .entities()
-        .get(id)
+        .health(id)
         .expect("victim lives")
-        .health
         .current()
 }
 

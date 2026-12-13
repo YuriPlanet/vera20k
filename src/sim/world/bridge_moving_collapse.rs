@@ -163,13 +163,13 @@ impl CollapseVictimWalk {
                 member,
             );
             if let CellObjectMember::Entity(id) = member
-                && let Some(entity) = entities.get(id)
+                && let Some((entity, core)) = entities.get_with_core(id)
                 && entity.category().is_foot()
                 && AtCoordQuery::from_entity(entity).is_some_and(|q| q.matches(self.probe))
             {
                 return Some(CollapseVictim {
                     id,
-                    damage: entity.health.current(),
+                    damage: core.health().current(),
                 });
             }
         }

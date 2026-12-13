@@ -32,13 +32,15 @@ import {
   theaterFallbackArt,
 } from '../ui/mapPreviews';
 import { getColorLabel } from '../ui/rosterAndLobbyFormat';
-import type { OnlineAuthTab } from './modals/authAndPlayerModals';
+import { openColorPickerMenu } from '../features/colorPicker';
+import { persistConfig } from '../state/persistence';
+import { playText } from '../features/playText';
+import { gameFilesReady } from '../features/preflight';
 
 export interface QuickMatchViewContext {
   renderAll: () => void;
   isQuickMatchQueued: () => boolean;
   toggleQuickMatch: () => void;
-  openOnlineAuthModal: (tab?: OnlineAuthTab, prefill?: string) => void;
   openLaunchMatchModal: (custom?: { title: string; subtitle: string }) => void;
   openMapLightbox: (mapId: string, interactive?: boolean) => void;
   openLocalMapLightbox: (entry: LocalMapEntry | null, mapPath: string, preview: HdMapPreview | null) => void;
@@ -95,10 +97,17 @@ export function getQuickMatchShowcasePool(): {
   });
 }
 
+// The lobby reports the running season even when the standings are being
+// refreshed or the player has selected a past season on the leaderboard.
+function quickMatchSeason(): number | null {
+  const { leaderboard, selectedSeason, ladderSeason } = state.online;
+  if (!leaderboard) return ladderSeason;
+  return selectedSeason === null ? leaderboard.season : leaderboard.running;
+}
+
 function formatQmSearchingHeading(pool: number | null): string {
   const t = tr().quickMatch;
-  const activeSeason =
-    isLiveOnline() && state.online.selectedSeason == null ? state.online.leaderboard?.season : null;
+  const activeSeason = isLiveOnline() ? quickMatchSeason() : null;
   if (activeSeason != null) {
     return pool != null
       ? L(
@@ -217,7 +226,6 @@ function renderQmPoolShowcaseInnerHtml(
   poolData: ReturnType<typeof getQuickMatchShowcasePool>,
   activeIdx: number
 ): string {
-  const t = tr().quickMatch;
   const items = poolData.items;
   const active = items[activeIdx] || items[0];
   if (!active) return '';
@@ -244,7 +252,7 @@ function renderQmPoolShowcaseInnerHtml(
   return `
     <div class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#7cc4ff] truncate">${esc(t.poolTitle)}</span>
+        <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#7cc4ff] truncate">${esc(playText(poolData.source === 'local' ? 'localPool' : 'featuredPool'))}</span>
         <span class="px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono bg-[#081c38]/90 border border-[#52a0f2]/35 text-[#a6d4ff] shrink-0">${esc(poolBadge)}</span>
       </div>
       ${
@@ -257,66 +265,48 @@ function renderQmPoolShowcaseInnerHtml(
           : ''
       }
     </div>
-    <div class="map-art-frame relative aspect-[16/10] rounded-[3px] overflow-hidden bg-[#040a14] border border-[#52a0f2]/28 group">
-      <button type="button" id="qm-pool-preview-btn" class="relative w-full h-full block text-left cursor-pointer" title="${esc(inspectLabel)}">
-        ${
-          active.previewSrc
-            ? (() => {
-                const animateQmFade = active.previewSrc !== previewRuntime.lastQmShowcaseImgSrc;
-                previewRuntime.lastQmShowcaseImgSrc = active.previewSrc;
-                return `<img src="${esc(active.previewSrc)}" alt="${esc(active.name)}" decoding="sync" class="w-full h-full object-cover ${animateQmFade ? 'map-fade' : ''} transition-transform duration-500 group-hover:scale-[1.02]" />`;
-              })()
-            : (() => {
-                previewRuntime.lastQmShowcaseImgSrc = '';
-                return `<div class="w-full h-full bg-[#040c1a] flex items-center justify-center font-mono text-xs text-[#6f96c0]">${active.maxPlayers}P · ${esc(theaterLabel)}</div>`;
-              })()
-        }
-        ${active.spawns
-          .map((sp) =>
-            renderRa2SpawnPinHtml({
-              n: sp.n,
-              x: sp.x,
-              y: sp.y,
-              size: 'sm',
-            })
-          )
-          .join('')}
-        <div class="absolute inset-0 bg-gradient-to-t from-[#030915]/92 via-[#030915]/18 to-transparent pointer-events-none"></div>
+    <div class="map-art-frame relative rounded-[3px] overflow-hidden bg-[#040a14] border border-[#52a0f2]/28">
+      <button type="button" id="qm-pool-preview-btn" class="flex items-center justify-center cursor-pointer" title="${esc(inspectLabel)}">
+        <span class="relative inline-flex">
+          ${
+            active.previewSrc
+              ? (() => {
+                  const animateQmFade = active.previewSrc !== previewRuntime.lastQmShowcaseImgSrc;
+                  previewRuntime.lastQmShowcaseImgSrc = active.previewSrc;
+                  return `<img src="${esc(active.previewSrc)}" alt="${esc(active.name)}" decoding="sync" class="block w-auto h-auto max-w-[100cqw] max-h-[100cqh] ${animateQmFade ? 'map-fade' : ''}" />`;
+                })()
+              : (() => {
+                  previewRuntime.lastQmShowcaseImgSrc = '';
+                  return `<span class="font-mono text-xs text-[#97b9dd]">${active.maxPlayers}P · ${esc(theaterLabel)}</span>`;
+                })()
+          }
+          ${active.spawns
+            .map((sp) =>
+              renderRa2SpawnPinHtml({
+                n: sp.n,
+                x: sp.x,
+                y: sp.y,
+                size: 'sm',
+              })
+            )
+            .join('')}
+        </span>
       </button>
-      <div class="absolute top-2.5 left-2.5 pointer-events-none flex items-center gap-1.5">
-        <span class="px-2 py-0.5 rounded-[2px] text-[10px] font-mono font-semibold bg-[#061326]/88 border border-[#5cb4ff]/45 text-[#d4ecff]">${esc(capacityBadge)}</span>
+    </div>
+    <div class="pool-caption">
+      <div class="min-w-0">
+        <div id="qm-pool-active-name" class="font-bold text-white truncate" title="${esc(active.name)}">${esc(active.name)}</div>
+        <div class="font-mono text-[#8ec0ee] truncate" title="${esc(active.subtitle)}">${esc(capacityBadge)} · ${esc(active.subtitle)}</div>
       </div>
-      <button type="button" id="qm-pool-inspect" class="absolute top-2.5 right-2.5 w-7 h-7 rounded-[2px] bg-[#061326]/88 hover:bg-[#11315e]/95 border border-[#62b8ff]/50 text-[#d8eeff] hover:text-white text-xs font-mono flex items-center justify-center cursor-pointer transition-colors" title="${esc(inspectLabel)}" aria-label="${esc(inspectLabel)}">⤢</button>
-      <div class="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2 pointer-events-none">
-        <div class="min-w-0">
-          <div id="qm-pool-active-name" class="text-sm font-bold text-white truncate drop-shadow">${esc(active.name)}</div>
-          <div class="text-[11px] font-mono text-[#8ec0ee] truncate">${esc(active.subtitle)}</div>
-        </div>
-        ${
-          items.length > 1
-            ? `<div class="flex items-center gap-1 pointer-events-auto pb-0.5">
-                ${items
-                  .map(
-                    (it, idx) =>
-                      `<button type="button" data-qm-pool-dot="${idx}" aria-label="${esc(it.name)}" class="h-1.5 rounded-full transition-all cursor-pointer ${
-                        idx === activeIdx
-                          ? 'w-4 bg-[#6ec6ff] shadow-[0_0_8px_rgba(110,198,255,0.85)]'
-                          : 'w-1.5 bg-[#5282b8]/55 hover:bg-[#8ec8ff]'
-                      }"></button>`
-                  )
-                  .join('')}
-              </div>`
-            : ''
-        }
-      </div>
+      <button type="button" id="qm-pool-inspect" class="shrink-0 w-7 h-7 rounded-[2px] bg-[#061326]/88 hover:bg-[#11315e]/95 border border-[#62b8ff]/50 text-[#d8eeff] hover:text-white text-xs font-mono flex items-center justify-center cursor-pointer transition-colors" title="${esc(inspectLabel)}" aria-label="${esc(inspectLabel)}">⤢</button>
     </div>
     ${
       items.length > 1
-        ? `<div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+        ? `<div class="pool-choices flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
             ${items
               .map(
                 (it, idx) =>
-                  `<button type="button" data-qm-pool-idx="${idx}" class="shrink-0 max-w-[148px] px-2 py-1 rounded-[2px] border text-[11px] font-semibold truncate cursor-pointer transition-colors ${
+                  `<button type="button" data-qm-pool-idx="${idx}" aria-pressed="${idx === activeIdx}" class="max-w-[148px] px-2 py-1 rounded-[2px] border text-[11px] font-semibold truncate cursor-pointer transition-colors ${
                     idx === activeIdx
                       ? 'bg-[#154586]/90 border-[#72c6ff]/75 text-white shadow-[0_0_10px_rgba(68,162,255,0.24)]'
                       : 'bg-[#061224]/75 border-[#52a0f2]/22 text-[#96bee6] hover:text-white hover:bg-[#0e2648]/85'
@@ -391,11 +381,6 @@ function ensureQmPoolShowcaseDelegation(host: HTMLElement): void {
         patchQmPoolShowcaseDom();
         return;
       }
-      const dotBtn = target.closest<HTMLButtonElement>('[data-qm-pool-dot]');
-      if (dotBtn?.dataset.qmPoolDot !== undefined) {
-        state.qm.poolIndex = wrapPoolIndex(Number(dotBtn.dataset.qmPoolDot) || 0, poolData.items.length);
-        patchQmPoolShowcaseDom();
-      }
     });
   });
 }
@@ -424,15 +409,13 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
   activeQmViewCtx = ctx;
   cleanupQuickMatchObservers();
   const t = tr().quickMatch;
-  const ou = tr().onlineUi;
   const qm = state.qm;
   const activeQm = ctx.isQuickMatchQueued();
   const col = PLAYER_COLORS[qm.colorIdx] || PLAYER_COLORS[2];
   const timerStr = formatElapsedMmSs(qm.elapsed);
   const phaseStr = formatQmSearchWindowLabel(qm.elapsed, state.lang);
   const pct = Math.min(100, 26 + qm.elapsed * 1.2);
-  const activeSeason =
-    state.online.selectedSeason == null ? state.online.leaderboard?.season : null;
+  const activeSeason = quickMatchSeason();
   const seasonBadgeText = isLiveOnline()
     ? activeSeason != null
       ? L(
@@ -446,7 +429,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
     : t.seasonBadge;
   const inTauri = isTauriRuntime();
   const installCheckReady = inTauri
-    ? Boolean(state.engine.veraBin && state.engine.ra2Dir && state.engine.ra2Valid)
+    ? Boolean(state.engine.veraBin && gameFilesReady(state.engine))
     : true;
   const installCheckText = inTauri
     ? installCheckReady
@@ -466,9 +449,9 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
     <div class="shrink-0 mb-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
     </div>
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      <div class="lg:col-span-7 floating-glass rounded-[4px] p-5 space-y-5">
-        <div class="flex items-start justify-between gap-4 border-b border-[#52a0f2]/25 pb-4">
+    <div class="quick-match-grid grid grid-cols-1 lg:grid-cols-12">
+      <div class="match-card lg:col-span-7 floating-glass rounded-[4px] p-5">
+        <div class="match-rating flex items-start justify-between gap-4 border-b border-[#52a0f2]/25 pb-4">
           <div>
             <span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#2b1e08]/85 border border-[#f59e0b]/55 text-[#fbbf24]">${esc(seasonBadgeText)}</span>
             <h2 class="text-lg font-bold text-white mt-2">${esc(t.osHeading)}</h2>
@@ -495,7 +478,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
             </div>
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-3 text-xs">
+        <div class="match-preferences grid grid-cols-2 gap-3 text-xs">
           <div class="space-y-1 text-[#96bce6]">
             <label for="qm-country-sel" class="block">${esc(t.preferredCountry)}</label>
             <div class="flex items-center gap-2">
@@ -510,7 +493,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
           </div>
           <div class="space-y-1 text-[#96bce6]">
             <span>${esc(t.preferredColor)}</span>
-            <button id="qm-color-btn" class="sc-input w-full h-9 px-3 rounded-[2px] text-xs flex items-center justify-between cursor-pointer">
+            <button id="qm-color-btn" aria-haspopup="listbox" class="sc-input w-full h-9 px-3 rounded-[2px] text-xs flex items-center justify-between cursor-pointer">
               <span class="flex items-center gap-2"><span class="w-3.5 h-3.5 rounded-[2px]" style="background:${col.hex}; box-shadow:0 0 8px ${col.hex};"></span><span class="text-white">${esc(getColorLabel(col))}</span></span>
               <span class="text-[#7ab6f2]">${esc(t.change)}</span>
             </button>
@@ -559,18 +542,17 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
           </div>
         `
             : `<div class="pt-1 flex items-center gap-3">
-                <button id="qm-start-btn" class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(t.findMatch)}</button>
-                ${isLiveOnline() && !state.online.connected ? `<button id="qm-signin-btn" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
+                <button id="qm-start-btn" class="btn-amber h-11 px-10 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(isLiveOnline() && !state.online.connected ? tr().onlineUi.signInBtn + ' · ' + tr().subNav.quickmatch : t.findMatch)}</button>
               </div>`
         }
       </div>
-      <div class="lg:col-span-5 floating-glass rounded-[4px] p-4 space-y-3.5">
+      <div class="match-card lg:col-span-5 floating-glass rounded-[4px] p-4">
         <div id="qm-pool-showcase" class="space-y-2.5">${showcaseInit.html}</div>
-        <div class="recessed-panel rounded-[2px] p-3.5 space-y-2 text-xs text-[#a4c6ec]">
-          <div class="flex justify-between"><span>${esc(t.installCheck)}</span><span id="qm-install-check" class="${installCheckClass} font-mono">${esc(installCheckText)}</span></div>
-          <div class="flex justify-between"><span>${esc(t.inQueue)}</span><span id="qm-in-queue-count" class="text-white font-mono">${esc(formatQmQueueCountText(qm.pool))}</span></div>
-          <div class="flex justify-between"><span>${esc(t.streamDelay)}</span><span class="text-white font-mono">${esc(t.delayRanked)}</span></div>
-        </div>
+      </div>
+      <div class="match-status floating-glass lg:col-span-12 rounded-[4px]">
+        <div><span>${esc(t.installCheck)}</span><span id="qm-install-check" class="${installCheckClass} font-mono">${esc(installCheckText)}</span></div>
+        <div><span>${esc(t.inQueue)}</span><span id="qm-in-queue-count" class="text-white font-mono">${esc(formatQmQueueCountText(qm.pool))}</span></div>
+        <div><span>${esc(t.streamDelay)}</span><span class="text-white font-mono">${esc(t.delayRanked)}</span></div>
       </div>
     </div>
   `
@@ -620,21 +602,27 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
     onChange: (_e, target) => {
       if (target.id === 'qm-country-sel') {
         state.qm.country = (target as HTMLSelectElement).value;
+        void persistConfig();
         ctx.renderAll();
       }
     },
     onClick: (_e, target) => {
-      if (target.closest('#qm-color-btn')) {
-        state.qm.colorIdx = (state.qm.colorIdx + 1) % PLAYER_COLORS.length;
-        ctx.renderAll();
+      const colorButton = target.closest<HTMLButtonElement>('#qm-color-btn');
+      if (colorButton) {
+        openColorPickerMenu({
+          anchor: colorButton,
+          colors: PLAYER_COLORS.map((color, index) => ({ index, label: getColorLabel(color), hex: color.hex })),
+          selectedIndex: state.qm.colorIdx,
+          onSelectColor: (index) => {
+            state.qm.colorIdx = index;
+            void persistConfig();
+            ctx.renderAll();
+          },
+        });
         return;
       }
       if (target.closest('#qm-start-btn') || target.closest('#qm-cancel-btn')) {
         ctx.toggleQuickMatch();
-        return;
-      }
-      if (target.closest('#qm-signin-btn')) {
-        ctx.openOnlineAuthModal();
         return;
       }
       if (target.closest('#qm-sim-btn')) {
@@ -647,7 +635,7 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
             'พบคู่ต่อสู้จับคู่ด่วน — จัดอันดับ 1v1',
             'ĐÃ TÌM THẤY TRẬN — XẾP HẠNG 1v1'
           ),
-          subtitle: `vs Kironix (OS 38.2) · ${mapText('tourneyb').name}`,
+          subtitle: `vs Kironix · ${mapText('tourneyb').name}`,
         });
       }
     },

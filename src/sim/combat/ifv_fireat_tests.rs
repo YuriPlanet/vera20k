@@ -99,14 +99,20 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             .position
             .set_sub_y_for_test(SimFixed::from_num(origin.y % 256));
         firer.position.set_exact_z_leptons_for_test(Some(origin.z));
-        firer.body_facing = FacingClass::new(input["body_heading"].as_u64().unwrap() as u16, 0);
         firer.barrel_facing = Some(FacingClass::new(
             input["source_heading"].as_u64().unwrap() as u16,
             0,
         ));
-        firer
-            .seldom
-            .rearm_timer
+        *world
+            .substrate
+            .entities
+            .body_facing_mut_for_test(firer_id)
+            .unwrap() = FacingClass::new(input["body_heading"].as_u64().unwrap() as u16, 0);
+        world
+            .substrate
+            .entities
+            .rearm_timer_mut_for_test(firer_id)
+            .unwrap()
             .set_for_test(crate::sim::timer::CdTimer::started(0, 0));
     }
     // Adopt the oracle's declared boundary after source setup, not a claim
@@ -127,8 +133,22 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             firer.seldom.weapon_burst.index(),
             row["launch"]["burst_before"].as_i64().unwrap() as i32
         );
-        assert!(firer.seldom.rearm_timer.timer().expired(frame as i32));
-        let snapshot = build_attacker_snapshot(firer, target, None);
+        assert!(
+            world
+                .substrate
+                .entities
+                .rearm_timer(firer_id)
+                .unwrap()
+                .timer()
+                .expired(frame as i32)
+        );
+        let snapshot = build_attacker_snapshot(
+            firer,
+            world.substrate.entities.body_facing(firer_id).unwrap(),
+            world.substrate.entities.mission(firer_id).unwrap(),
+            target,
+            None,
+        );
         assert_eq!(
             world.scenario_rng.native_state_hex(),
             row["rng_before"].as_str().unwrap(),
@@ -147,7 +167,11 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             &rules,
             firer,
             fv_type,
-            &super::combat_weapon::attacker_facts(firer, fv_type),
+            &super::combat_weapon::attacker_facts(
+                firer,
+                world.substrate.entities.mission(firer_id).unwrap(),
+                fv_type,
+            ),
             Some(&super::combat_weapon::cell_target_facts(
                 target_cell[0].as_u64().unwrap() as u16,
                 target_cell[1].as_u64().unwrap() as u16,
@@ -212,11 +236,9 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             "the Bullet receipt is the only native ID in this shot"
         );
         let firer = world.substrate.entities.get(firer_id).unwrap();
+        let rearm = world.substrate.entities.rearm_timer(firer_id).unwrap();
         assert_eq!(
-            [
-                firer.seldom.rearm_timer.start_frame(),
-                firer.seldom.rearm_timer.duration()
-            ],
+            [rearm.start_frame(), rearm.duration()],
             [
                 row["launch"]["rearm"][0].as_i64().unwrap() as i32,
                 row["launch"]["rearm"][1].as_i64().unwrap() as i32,

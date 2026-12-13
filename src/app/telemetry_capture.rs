@@ -557,7 +557,7 @@ fn capture_debug(
 
     let mut entities_at_cursor: Vec<EntityDesc> = Vec::new();
     let mut footprint: Option<String> = None;
-    for entity in sim.entities().values() {
+    for (_, entity, core) in sim.entities().iter_with_core() {
         if entity.position.rx() != cursor_rx || entity.position.ry() != cursor_ry {
             continue;
         }
@@ -574,7 +574,7 @@ fn capture_debug(
                 sim.interner().resolve(entity.owner()),
                 TELEMETRY_MAX_NAME_BYTES,
             ),
-            hp: entity.health.current(),
+            hp: core.health().current(),
             max_hp: entity_max_hp(rules, sim, entity),
         });
     }
@@ -783,12 +783,16 @@ fn capture_selected(
 
     let miner = sim.miner(entity.stable_id()).map(|miner| {
         let stage = sim.entities().stage(entity.stable_id()).unwrap_or_default();
+        let mission = sim
+            .entities()
+            .mission(entity.stable_id())
+            .unwrap_or_default();
         MinerDebug {
             kind: format!("{:?}", miner.kind()),
             state: format!(
                 "{:?}",
                 entity
-                    .miner_state(Some(miner))
+                    .miner_state(Some(miner), mission)
                     .unwrap_or(crate::sim::miner::MinerState::SearchOre)
             ),
             cargo: miner.cargo().len() as u32,

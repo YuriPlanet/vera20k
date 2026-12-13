@@ -961,11 +961,7 @@ impl Simulation {
                     let receiver = match receiver_object {
                         CellObject::Entity(id)
                             if Some(id) != firer
-                                && self
-                                    .substrate
-                                    .entities
-                                    .get(id)
-                                    .is_some_and(|actor| actor.is_live_on_map()) =>
+                                && self.substrate.entities.is_live_on_map(id) =>
                         {
                             let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
                                 id,
@@ -1385,7 +1381,7 @@ pub fn receive_own_health_c4(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(health) = entities.get(id).map(|e| e.health.current()) else {
+    let Some(health) = entities.health(id).map(|h| h.current()) else {
         return;
     };
     let warhead = interner.intern(&rules.bridge_warheads.c4_name);
@@ -1745,10 +1741,14 @@ impl Simulation {
         use crate::sim::combat::fire_error::FireError;
         use crate::sim::combat::fire_error_world::FireSubject;
         let sim = &*self;
-        let ready = sim.substrate.entities.get(id).is_some_and(|firer| {
-            firer.lifecycle.object_alive()
-                && !firer.lifecycle.in_limbo()
-                && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
+        let ready = sim
+            .substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(firer, status)| {
+                status.is_object_alive()
+                    && !status.in_limbo()
+                    && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
                     FireSubject {
                         occupancy: &sim.substrate.occupancy,
                         entities: &sim.substrate.entities,

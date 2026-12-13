@@ -43,6 +43,7 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 与 `MissileSpawnAttackCell`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
+- [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
 
 其余部分尚未移植，因此没有构建包含它。它的代码仍位于 `cfg(feature = "phobos")` 之后，而它已不再是 Cargo 特性；每个部分在移植时都会进入所有构建，并位于 Phobos 开关之后。该开关沿用 NPatch 的三层：上面的键、游戏数据总开关，以及启动设置。
 
@@ -74,8 +75,10 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [自定义空降任务](phobos-paradrop-missions.md)（步兵与载具的 `ParadropMission`、`AIParadropMission`）
+- [空投投放间隔](phobos-paradrop-delays.md)（空投飞机两次投放之间的 `ParadropDelay`、`ParadropEndDelay`）
 - [矿石阶段动画隐藏](phobos-hide-if-no-ore-threshold.md)
 - [矿场多运行动画](phobos-refinery-active-anims.md)（`Refinery.UseNormalActiveAnim` 改用普通建筑的动画槽）
+- [建筑建造中的 ZShapePointMove](phobos-zshape-point-move-buildup.md)（`ZShapePointMove.OnBuildup` 让建筑在建造或出售时保留 Z 形偏移）
 - [泰伯利亚藤蔓与藤蔓洞](phobos-veins-weeds.md)（`Weeder=` 采集与储存、侧边栏藤蔓总量、`UseWeeds` 超武，以及 TS 藤蔓洞的生长、收缩、嘴部状态、喷气与攻击动画）
 - [RevealToAll 半径](phobos-reveal-to-all-radius.md)（`RevealToAll.Radius` 指定揭示的半径）
 - [吊运拾起语音](phobos-voice-pickup.md)（`VoicePickup` 替换吊运载具时的 VoiceMove）
@@ -90,7 +93,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [固定载具](phobos-fixed-vehicles.md)（`Speed=0` 让载具类型拒绝移动和车体转向）
 - [无炮塔载具冷却时转向目标](phobos-no-turret-track-target.md)（`NoTurret.TrackTarget` 在武器冷却期间转动无炮塔车体）
 - [Fly wobble switch](phobos-fly-no-wobbles.md)（`FlyNoWobbles` 对于 `Locomotor=Fly`，每种类型和全局）
-- [增援飞机生成设置](phobos-reinforcement-aircraft-spawn.md)（`SpawnDistanceFromTarget` 与 `SpawnHeight` 用于侦察机、伞兵和空袭）
+- [增援飞机生成设置](phobos-reinforcement-aircraft-spawn.md)（`SpawnFromEdge`、`RetreatToEdge`、`SpawnDistanceFromTarget` 与 `SpawnHeight` 用于侦察机、伞兵和空袭）
 - [沉船规则](phobos-sinking.md)（`Sinkable`、`SinkSpeed` 与 `Sinkable.SquidGrab` 控制水面载具的沉没）
 - [载具摧毁动画选择](phobos-destroy-anim-random.md)（`DestroyAnim.Random` 决定被毁载具的死亡动画按朝向选择，还是抽一次 Scenario 随机数）
 - [维修费用精度](phobos-fix-repair-step-cost.md)（`FixRepairStepCost` 把一步维修费用摊在 `Strength / RepairStep` 的小数步数上）
@@ -106,6 +109,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)（`TeamMember.ConsideredAs` 让地图上已有的单位在 AI 与“创建作战小队”招募时顶替列表类型的 TaskForce 条目）
 - [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload` 控制矿车的警戒、卸矿与采矿）
 - [部署方向与动画](phobos-deploy-direction.md)（`DeployDir`、`DeployingAnims`、`DeployingAnim.*` 与 `IsSimpleDeployer.*` 控制载具部署）
+- [自定义着陆朝向](phobos-landing-direction.md)（每架飞机的 `LandingDir` 与每个停靠位的 `AircraftDockingDirN`，默认使用 `PoseDir` / `PoseDir.Field`）
+- [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）
 - [部分原版与 Ares 语句的全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter=` 与 `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` 作为每类型键的默认值）
 - [钻地移动高度与速度](phobos-subterranean.md)（全局与每类型 `SubterraneanHeight`、`SubterraneanSpeed`）
@@ -115,12 +120,14 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Prone movement speed](phobos-prone-speed.md)（`ProneSpeed` 用于爬行和非爬行俯卧步兵）
 - [仅陆地副武器开火序列](phobos-wet-secondary-fire.md)（`SecondaryFireSequenceLandOnly` 让水上步兵不再播放 `SecondaryFire`／`SecondaryProne`）
 - [Type select for buildings](phobos-building-type-selectable.md)（`BuildingTypeSelectable` 适用于每种建筑类型）
+- [扩展的战机任务](phobos-extended-aircraft-missions.md)（路径点、水上目的地、Guard／AreaGuard／Attack Move、闭环巡逻、FastScramble 与 `ExtendedAircraftMissions.*` 全套键）
 - [Timer blink colour](phobos-timer-blink-color.md)（`[AudioVisual] TimerBlinkColorScheme=` 命名 `[Colors]` 条目）
 - [Missing cameo](phobos-missing-cameo.md)（`[AudioVisual] MissingCameo=` 适用于没有图标艺术的类型）
 - [Power plant enhancers](phobos-power-plant-enhancer.md)（`PowerPlantEnhancer.*`输出增强、`PowerPlant.DamageFactor`和放置范围环）
 - [Warhead self-damage](phobos-allow-damage-on-self.md)（`AllowDamageOnSelf`每个弹头和全球，以及机载`DamageSelf`修复）
 - [Projectile gravity](phobos-projectile-gravity.md)（`[Projectiles]` 条目中的 `Gravity=`）
 - [自定义殉爆](phobos-explodes-customization.md)（`Explodes.KillPassengers` 与 `Explodes.DuringBuildup`，支持全局和每类型）
+- [建筑物视为载具](phobos-considered-vehicle.md)（BuildingType 的 `ConsideredVehicle` 覆盖原版 `IsVehicle` 判定，影响选择、单位计数及被攻击/占领 EVA）
 - [寄生单位水中解除](phobos-parasite-water-exit.md)（`Parasite.AllowWaterExit`，支持全局和每类型）
 - [碾压倾斜与减速](phobos-crush-tilt.md)（`TiltsWhenCrushes.*`、`CrushForwardTiltPerFrame`、`CrushOverlayExtraForwardTilt`、`CrushSlowdownMultiplier` 与 `SkipCrushSlowdown`）
 - [空爆、分裂与碎片](phobos-airburst-splits.md)（`Splits.*`、`Airburst.*`、`ClusterScatter.*`、`BallisticScatter.*` 与 `Shrapnel.*`）
@@ -135,6 +142,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [建筑提供的自愈](phobos-self-heal.md)（上限、玩家控制/盟友共享、`SelfHealGainType` 和自定义 `Pips.SelfHeal.*` 帧/偏移）
 - [按所属方雷达隐形](phobos-radar-invisible-to-house.md)（`RadarInvisibleToHouse` 把原版 `RadarInvisible` 的隐藏像素限制到指定的所属方组合）
 - [建筑的初始朝向](phobos-building-start-facing.md)（全局 `BuildingStartFacing`/`BuildingStartFacing.Random`，按建筑类型 `StartFacing`/`StartFacing.Random`）
+- [飞机出厂与野外降落朝向](phobos-pose-dir-split.md)（`[AudioVisual] PoseDir.Production` 与 `PoseDir.Field` 分别决定出厂与野外降落的默认朝向）
 - [箱子改进](phobos-crate-improvements.md)（`CrateOnlyOnLand`、`UnitCrateVehicleCap`、`FreeMCV.CreditsThreshold`，以及载具类型的 `CrateGoodie.RerollChance`）
 - [目标选择过度优化开关](phobos-disable-targeting-overoptimization.md)（`DisableOveroptimizationInTargeting` 让环形扫描走完每一环，而不是在 `radius/4` 或 `radius/2` 停下）
 - [接近目标时直接追击](phobos-approach-target-pursuit.md)（`ApproachTarget.PursuitTarget` 把目标本身设为目的地，`ApproachTarget.StopWhenInRange` 在射程内立即停下，含旧别名）

@@ -61,9 +61,8 @@ fn scene_with(
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(1);
     let frame = sim.session.binary_frame();
     sim.substrate
@@ -128,9 +127,8 @@ fn retail_ai_engineer_refuses_a_friendly_building_above_condition_red() {
     let strength = rules.object("GAPOWR").unwrap().strength;
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(strength / 2);
     assert!(rules.general.condition_red < 0.5);
     let pick = greatest_threat_represented(
@@ -176,9 +174,8 @@ fn all_retail_engineers_obey_the_condition_red_boundary() {
         for health in [99, 100, 101, 200, 400] {
             sim.substrate
                 .entities
-                .get_mut(building)
+                .health_mut_for_test(building)
                 .unwrap()
-                .health
                 .set_for_test(health);
             assert_eq!(
                 greatest_threat_represented(
@@ -281,9 +278,8 @@ fn enemy_buildings_bypass_engineer_allied_health_and_cost_gates() {
     };
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(rules.object("GAPOWR").unwrap().strength);
     assert_eq!(
         greatest_threat_represented(
@@ -332,9 +328,8 @@ fn engineer_gate_applies_to_other_allied_houses_too() {
     for health in [100, 101] {
         sim.substrate
             .entities
-            .get_mut(building)
+            .health_mut_for_test(building)
             .unwrap()
-            .health
             .set_for_test(health);
         assert_eq!(
             greatest_threat_represented(
@@ -392,26 +387,20 @@ fn retail_ai_engineer_hunt_acquires_enters_repairs_and_is_consumed() {
         if sim
             .substrate
             .entities
-            .get(building)
+            .health(building)
             .unwrap()
-            .health
             .current()
             == full
         {
-            assert!(
-                sim.substrate
-                    .entities
-                    .get(engineer)
-                    .is_none_or(|e| !e.lifecycle.object_alive())
-            );
+            assert!(!sim.substrate.entities.is_object_alive(engineer));
             return;
         }
     }
-    let actor = sim.substrate.entities.get(engineer).unwrap();
+    let (actor, actor_hot) = sim.substrate.entities.get_with_hot(engineer).unwrap();
     panic!(
         "Engineer did not repair: mission={:?}, target={:?}, nav={:?}, position=({}, {})",
-        actor.mission.current(),
-        actor.attack_target.target(),
+        actor_hot.mission().current(),
+        actor_hot.attack_target().target(),
         actor.navigation.nav_com(),
         actor.position.rx(),
         actor.position.ry()

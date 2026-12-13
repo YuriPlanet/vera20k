@@ -158,7 +158,7 @@ pub(crate) fn unit_update_visceroid(
                 continue;
             }
             if other_entity.navigation.nav_com().is_some()
-                || other_entity.attack_target.target().is_some()
+                || entities.attack_target_of(other).is_some()
             {
                 return;
             }
@@ -185,7 +185,7 @@ pub(crate) fn unit_update_visceroid(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if entity.navigation.nav_com().is_some() || entity.attack_target.target().is_some() {
+    if entity.navigation.nav_com().is_some() || entities.attack_target_of(id).is_some() {
         return;
     }
     let kept = entity.seldom.idle_wander.direction;
@@ -290,7 +290,8 @@ fn wander_cell_admits(
     direction: i32,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(terrain), Some(entity)) = (resolved_terrain, entities.get(id)) else {
+    let (Some(terrain), Some((entity, status))) = (resolved_terrain, entities.get_with_status(id))
+    else {
         return false;
     };
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -301,7 +302,7 @@ fn wander_cell_admits(
         height: crate::sim::movement::ground_pose::query_object_cell_height(
             &cells,
             coord,
-            entity.on_bridge(),
+            status.on_bridge(),
         ),
         previous_cell: Some(cells.lookup(narrow(cell))),
     };
@@ -378,18 +379,25 @@ pub(crate) fn ares_visceroid_merge(
     };
     let terrain = resolved_terrain;
     let cell = |id: u64| {
-        substrate.entities.get(id).map(|entity| {
-            let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-            (coord.x >> 8, coord.y >> 8)
-        })
+        substrate
+            .entities
+            .get_with_status(id)
+            .map(|(entity, status)| {
+                let coord = crate::sim::movement::ground_pose::object_get_coords(
+                    entity,
+                    status.on_bridge(),
+                    terrain,
+                );
+                (coord.x >> 8, coord.y >> 8)
+            })
     };
     if cell(id) != cell(other) {
         return false;
     }
     store_techno_type(&mut substrate.entities, &mut *interner, other, large, rules);
     // Health at the new type's Strength (`+0x6C`).
-    if let Some(entity) = substrate.entities.get_mut(other) {
-        entity.health.set(large.strength);
+    if let Some(health) = substrate.entities.health_mut(other) {
+        health.set(large.strength);
     }
     refresh_spatial_threat(
         &mut *substrate,

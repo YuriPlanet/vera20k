@@ -107,8 +107,8 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
         .unwrap()
             <= scene.runtime.resources.rules.general.stray
     );
-    let actor = sim.entities().get(member).unwrap();
-    assert!(actor.lifecycle.object_alive());
+    let (actor, actor_status) = sim.entities().get_with_status(member).unwrap();
+    assert!(actor_status.is_object_alive());
     assert!(actor.navigation.nav_com().is_none());
 }
 
@@ -152,15 +152,7 @@ fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw()
     );
     frame(&mut scene);
     assert!(scene.sim().team_script_vm().vm().team(team).is_none());
-    assert!(
-        scene
-            .sim()
-            .entities()
-            .get(member)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(scene.sim().entities().is_object_alive(member));
 }
 
 #[test]
@@ -306,13 +298,5 @@ fn campaign_startup_runs_an_authored_scout_through_its_timed_trigger() {
             .team_for_member(member)
             .is_none()
     );
-    assert!(
-        runtime
-            .simulation
-            .entities()
-            .get(member)
-            .unwrap()
-            .lifecycle
-            .object_alive()
-    );
+    assert!(runtime.simulation.entities().is_object_alive(member));
 }

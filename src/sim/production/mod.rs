@@ -74,13 +74,15 @@ pub use self::per_factory::{
     player_factory_slots_for_owner, queue_demand,
 };
 pub(crate) use self::per_factory::{
-    deliver_completed_per_factory_mobiles, publish_completed_per_factory_buildings,
-    pull_waiting_demands, suspend_at_factory,
+    cancel_object_demand, deliver_completed_per_factory_mobiles,
+    publish_completed_per_factory_buildings, pull_waiting_demands, queue_object_demand,
+    suspend_at_factory,
 };
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{
-    build_area_reach_cells, is_within_build_area, placement_preview_for_owner_with_overlays,
+    build_area_foundation_cells, build_area_origin_cells_from_providers, build_area_reach_cells,
+    is_within_build_area, placement_preview_for_owner_with_overlays,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;

@@ -163,9 +163,8 @@ fn building_navigation_capture_command_preserves_the_native_dock_coordinate() {
         .type_facts
         .set_foundation_for_test(rules.object("BUILDING").unwrap().foundation.clone().into());
     *building.seldom.radio_contacts = contacts(input);
-    building.lifecycle.set_in_limbo_for_test(false);
     position(&mut building, coord(&input["current"]));
-    let mut engineer = GameEntity::new_at_frame_zero_for_test(
+    let (mut engineer, engineer_hot) = GameEntity::new_at_frame_zero_for_test(
         1,
         10,
         10,
@@ -179,7 +178,6 @@ fn building_navigation_capture_command_preserves_the_native_dock_coordinate() {
         5,
         true,
     );
-    engineer.lifecycle.set_in_limbo_for_test(false);
     engineer.locomotor = Some(
         crate::sim::movement::locomotor::LocomotorState::from_object_type(
             rules.object("ENGI").unwrap(),
@@ -187,8 +185,24 @@ fn building_navigation_capture_command_preserves_the_native_dock_coordinate() {
         ),
     );
     position(&mut engineer, coord(&input["requester"]));
+    let building_id = building.stable_id();
+    let engineer_id = engineer.stable_id();
     sim.substrate.entities.insert(building);
-    sim.substrate.entities.insert(engineer);
+    sim.substrate
+        .entities
+        .status_mut_for_test(building_id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    sim.substrate
+        .entities
+        .insert_pair((engineer, engineer_hot));
+    sim.substrate
+        .entities
+        .status_mut_for_test(engineer_id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     sim.interner = test_interner();
     let accepted = sim.apply_command(
         "Americans",

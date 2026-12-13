@@ -160,7 +160,7 @@ fn native_stage(state: &Value) -> StageClass {
 }
 
 fn assert_native_state(sim: &Simulation, id: u64, expected: &Value, context: &str) {
-    let entity = sim.substrate.entities.get(id).unwrap();
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     let leaf = entity.mission_leaf.as_unit().unwrap();
     assert_eq!(
         json!([
@@ -182,17 +182,17 @@ fn assert_native_state(sim: &Simulation, id: u64, expected: &Value, context: &st
         "{context}: retained Anim"
     );
     assert_eq!(
-        sim.substrate.entities.stage(id).unwrap(),
+        hot.stage(),
         native_stage(expected),
         "{context}: shared StageClass"
     );
     assert_eq!(
-        entity.mission.current().raw(),
+        hot.mission().current().raw(),
         expected["mission"].as_i64().unwrap() as i32,
         "{context}: current mission"
     );
     assert_eq!(
-        entity.mission.queued().raw(),
+        hot.mission().queued().raw(),
         expected["queued"].as_i64().unwrap() as i32,
         "{context}: queued mission"
     );
@@ -482,8 +482,10 @@ fn advance_until(
 }
 
 fn altitude(sim: &Simulation, id: u64) -> i32 {
+    let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
     crate::sim::movement::air_movement::current_fly_height(
-        sim.substrate.entities.get(id).unwrap(),
+        entity,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     )
 }
@@ -981,7 +983,11 @@ fn explicit_deploy_dir_turns_a_simple_deployer_without_animation() {
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(!entity.unit_deploying());
     assert!(entity.deploy_anim().is_none());
-    let facing = entity.body_facing_current(sim.session.binary_frame());
+    let facing = sim
+        .substrate
+        .entities
+        .body_facing_current(id, sim.session.binary_frame())
+        .unwrap();
     assert_eq!((((facing >> 12) + 1) >> 1) & 7, 2);
 }
 

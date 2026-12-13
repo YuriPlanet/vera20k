@@ -57,20 +57,20 @@ impl ObjectView {
         let entity = sim.entities().get(entity_id)?;
         let ty = sim.object_type(entity.type_ref(), rules)?;
         let (range_leptons, _) = gun_range(rules, ty);
+        let core = sim.entities().core_of(entity_id)?;
         Some(Self {
             entity_id,
             type_id: entity.type_ref(),
             cell: (entity.position.rx(), entity.position.ry()),
-            health: entity.health.current(),
+            health: core.health().current(),
             max_health: ty.strength,
-            mission: entity.mission.effective(),
-            attack_target: match entity.attack_target.target() {
+            mission: sim.entities().mission(entity_id).map_or(MissionId::NONE, |m| m.effective()),
+            attack_target: match core.attack_target().target() {
                 Some(TargetKind::Entity(id)) => Some(id),
                 _ => None,
             },
-            rearm_frames_left: entity
-                .seldom
-                .rearm_timer
+            rearm_frames_left: core
+                .rearm_timer()
                 .remaining(sim.session().binary_frame() as i32),
             weapon_range_cells: cells_of_leptons(range_leptons),
             ammo_limit: (ty.ammo >= 0).then_some(ty.ammo),
@@ -201,7 +201,11 @@ impl<'a> ThreatView<'a> {
         let houses = self.sim.houses();
         self.sim.entities().values().filter_map(move |entity| {
             let owner = entity.owner();
-            if owner == house || !is_live_target(entity) {
+            let id = entity.stable_id();
+            let live = self.sim.entities().is_object_alive(id)
+                && !self.sim.entities().in_limbo(id)
+                && self.sim.entities().health(id).is_some_and(|h| h.current() > 0);
+            if owner == house || !live {
                 return None;
             }
             let target = houses.get(&owner)?;
@@ -226,10 +230,4 @@ impl<'a> ThreatView<'a> {
     pub fn count_within(&self, from: (u16, u16), radius: i32) -> usize {
         self.within(from, radius).count()
     }
-}
-
-/// Alive, out of limbo, above zero strength: the same predicate the order gate
-/// uses for actors.
-fn is_live_target(entity: &GameEntity) -> bool {
-    entity.is_object_alive() && !entity.lifecycle.in_limbo() && entity.health.current() > 0
 }

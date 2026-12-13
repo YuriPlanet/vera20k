@@ -854,6 +854,11 @@ pub(crate) fn pump_audio_service<R>(
     let paused = match_state.presentation_paused(frontend.chrome.screen());
     let assets =
         crate::app::loading::pump::audio_service_asset_manager(process_assets, loading_assets);
+    // VERA: Original YR Style leaves the appended RA2 songs out of the
+    // playlist; read each pass, so ticking the option takes effect at once.
+    audio
+        .theme
+        .set_edition_songs_only(settings.plays_yr_original_style());
     let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
@@ -2324,6 +2329,11 @@ fn advance_one_simulation_frame(
             .effects_mut()
             .electric_bolts_mut()
             .capture_owner_sources(&state.match_state.sim_runtime);
+        state.match_state.match_presentation.capture_build_area(
+            &state.match_state.sim_runtime,
+            &state.match_state.input,
+            &state.settings,
+        );
         state.match_state.match_presentation.capture_planning(
             &state.match_state.sim_runtime,
             state.match_state.input.planning().active(),

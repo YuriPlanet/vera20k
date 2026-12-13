@@ -86,7 +86,7 @@ pub struct Viewer {
     pub sees_whole_map: bool,
 }
 
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntityStore, HotStatus};
 use crate::sim::world::object_seen_by;
 /// Name kinds the glue routes elsewhere (appendix 8.1): `Notify` to the
 /// simulation's declared notify table, `Hotkey` to the module's own.
@@ -337,14 +337,14 @@ enum Sight {
 
 /// How this player sees `entity`, an object of another house (or any
 /// object, for a spectator).
-fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
+fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight {
     let sim = view.sim();
     let rules = &view.runtime.resources.rules;
     let Some(viewer) = view.me().id else {
         let shown = view.viewer.spectator
             && view.viewer.sees_whole_map
-            && entity.lifecycle.object_alive()
-            && !entity.lifecycle.in_limbo();
+            && status.is_object_alive()
+            && !status.in_limbo();
         return if shown {
             Sight::AsItself
         } else {
@@ -354,11 +354,13 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
     if !object_seen_by(
         sim.interner(),
         sim.session(),
+        sim.houses(),
         sim.fog(),
         sim.house_alliances(),
         sim.resolved_terrain(),
         rules,
         entity,
+        status,
         viewer,
     ) {
         return Sight::Unseen;
@@ -395,8 +397,8 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
 }
 
 /// Whether `entity` exists for this player: its own, or seen now.
-fn object_exists(view: &ClientView<'_>, entity: &GameEntity) -> bool {
-    view.me().id == Some(entity.owner()) || sight(view, entity) != Sight::Unseen
+fn object_exists(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> bool {
+    view.me().id == Some(entity.owner()) || sight(view, entity, status) != Sight::Unseen
 }
 
 /// The house a projectile belongs to: its source object's owner.
@@ -432,8 +434,8 @@ pub fn sees_object(view: &ClientView<'_>, handle: i64) -> bool {
         return false;
     };
     let sim = view.sim();
-    match sim.entities().get(id) {
-        Some(entity) => object_exists(view, entity),
+    match sim.entities().get_with_status(id) {
+        Some((entity, status)) => object_exists(view, entity, status),
         None => sim
             .projectiles()
             .get(id)
@@ -463,8 +465,8 @@ fn read_gated(
     let me = view.me();
     Ok(match target {
         Ref::Object(id) => {
-            if let Some(entity) = sim.entities().get(id) {
-                return object_read(view, entity, reference, prop, name, at);
+            if let Some((entity, status)) = sim.entities().get_with_status(id) {
+                return object_read(view, entity, status, reference, prop, name, at);
             }
             if let Some(projectile) = sim.projectiles().get(id) {
                 let own = me.id.is_some() && projectile_owner(sim.entities(), projectile) == me.id;
@@ -513,6 +515,7 @@ fn read_gated(
 fn object_read(
     view: &ClientView<'_>,
     entity: &GameEntity,
+    status: HotStatus,
     reference: i64,
     prop: i32,
     name: &str,
@@ -523,7 +526,7 @@ fn object_read(
     let seen = if own {
         Sight::AsItself
     } else {
-        sight(view, entity)
+        sight(view, entity, status)
     };
     if seen == Sight::Unseen {
         return Ok((0, Status::Gone));
@@ -546,11 +549,14 @@ fn object_read(
     }
     let reader = view.reader();
     if name == "NearbyEnemyCount" {
-        let count = reader.nearby_enemy_count(entity, |other| match sight(view, other) {
-            Sight::Unseen => None,
-            Sight::AsItself => Some(other.owner()),
-            Sight::Disguised { house, .. } => view.sim().houses().order().get(house).copied(),
-        });
+        let count =
+            reader.nearby_enemy_count(entity, |other, other_status| {
+                match sight(view, other, other_status) {
+                    Sight::Unseen => None,
+                    Sight::AsItself => Some(other.owner()),
+                    Sight::Disguised { house, .. } => view.sim().houses().order().get(house).copied(),
+                }
+            });
         return Ok((count, Status::Ok));
     }
     let Sight::Disguised { worn, house } = seen else {
@@ -750,10 +756,10 @@ pub fn var_get(view: &ClientView<'_>, scope: i64, var: i32) -> Result<(i64, Stat
             .get(index)
             .is_some_and(|&house| shared(house)),
         Some(Ref::Object(id)) => {
-            let Some(entity) = sim.entities().get(id) else {
+            let Some((entity, status)) = sim.entities().get_with_status(id) else {
                 return Ok((0, Status::Gone));
             };
-            if !object_exists(view, entity) {
+            if !object_exists(view, entity, status) {
                 return Ok((0, Status::Gone));
             }
             shared(entity.owner()) || visibility == Visibility::InSight

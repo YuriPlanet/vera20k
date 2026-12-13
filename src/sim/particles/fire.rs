@@ -144,18 +144,19 @@ impl FireWorld for LiveFire<'_> {
         // 0x0062F9F8..0x0062FA0C: As_Techno on +0xE0. A VoxelAnim owner
         // (AttachedSystem=) is no Techno, so the caller ends spawning
         // (vt+0xF8, 0x0062FBC9) as for no owner.
-        let entity = entities.get(owner?)?;
-        let alive = entity.is_object_alive();
+        let owner_id = owner?;
+        let (entity, status) = entities.get_with_status(owner_id)?;
+        let body_facing = entities.body_facing(owner_id)?;
+        let attack_target = entities.attack_target_of(owner_id);
+        let alive = status.is_object_alive();
         let frame = binary_frame;
         let terrain = resolved_terrain;
         // 0x0062FA20 tests +0x2B4, which the killing hit already cleared.
-        let sweep = entity
-            .attack_target
-            .target()
+        let sweep = attack_target
             .filter(|&target| {
                 alive
                     && crate::sim::combat::target_present(Some(target), entities, terrain_objects)
-                    && entity.body_facing.is_rotating(frame)
+                    && body_facing.is_rotating(frame)
             })
             .and_then(|target| {
                 let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -166,7 +167,7 @@ impl FireWorld for LiveFire<'_> {
                     terrain_objects,
                     cells.as_ref(),
                 )?;
-                let location = object_location(entity, terrain);
+                let location = object_location(entity, status.on_bridge(), terrain);
                 let flh = fire_coordinate(
                     entities,
                     interner,
@@ -174,7 +175,7 @@ impl FireWorld for LiveFire<'_> {
                     resolved_terrain,
                     binary_frame,
                     rules,
-                    &FireSource::of_entity(entity),
+                    &FireSource::of_entity(entity, body_facing, attack_target),
                     interner.object_type(entity.type_ref(), rules)?,
                     0,
                     entity.seldom.weapon_burst.index(),
@@ -184,7 +185,7 @@ impl FireWorld for LiveFire<'_> {
                 Some(OwnerSweep {
                     target: IVec3::new(target.x, target.y, target.z),
                     location: IVec3::new(location.x, location.y, location.z),
-                    facing: entity.body_facing.current(frame),
+                    facing: body_facing.current(frame),
                     flh: IVec3::new(flh.x, flh.y, flh.z),
                 })
             });
@@ -626,13 +627,19 @@ fn damage_cell(
     while let Some(member) = current {
         let terrain = sim.map.resolved_terrain.as_ref();
         let receiver = match member {
-            CellObjectMember::Entity(id) => sim.substrate.entities.get(id).map(|entity| {
-                let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
-                (
-                    [location.x, location.y, location.z],
-                    entity.health.current() > 0 && entity.is_object_alive() && Some(id) != owner,
-                )
-            }),
+            CellObjectMember::Entity(id) => {
+                sim.substrate.entities.get_with_core(id).map(|(entity, core)| {
+                    let location = crate::sim::movement::ground_pose::object_location(
+                        entity,
+                        core.status().on_bridge(),
+                        terrain,
+                    );
+                    (
+                        [location.x, location.y, location.z],
+                        core.is_alive() && core.status().is_object_alive() && Some(id) != owner,
+                    )
+                })
+            }
             CellObjectMember::Terrain(id) => sim.terrain_objects.objects().get(&id).map(|object| {
                 let location = object.world_coord();
                 (

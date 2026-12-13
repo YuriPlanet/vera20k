@@ -81,10 +81,11 @@ fn actual_scorer_consumes_live_signed_strength_and_masked_zero_division() {
         entities.insert(scorer);
         let mut candidate = GameEntity::test_default(2, "CANDIDATE", "Soviet", 2, 2);
         candidate.set_type_ref_for_test(interner.intern("CANDIDATE"));
-        candidate
-            .health
-            .set_for_test(row["current"].as_i64().unwrap() as i32);
         entities.insert(candidate);
+        entities
+            .health_mut_for_test(2)
+            .unwrap()
+            .set_for_test(row["current"].as_i64().unwrap() as i32);
         let result = calculate_threat_score(
             &entities,
             1,

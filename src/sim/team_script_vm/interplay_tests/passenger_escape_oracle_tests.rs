@@ -214,7 +214,10 @@ fn scene(input: &Value) -> Scene {
     let height = input["height"].as_i64().unwrap_or(0) as i32;
     let facing = input["facing"].as_u64().unwrap_or(0xC000) as u16;
     {
-        let unit = sim.entities_mut_for_test().get_mut(transport).unwrap();
+        let (unit, status) = sim
+            .entities_mut_for_test()
+            .get_mut_with_status_for_test(transport)
+            .unwrap();
         if input["dropped"] == true {
             unit.begin_bomb_fall();
         }
@@ -226,17 +229,19 @@ fn scene(input: &Value) -> Scene {
             z: floor + if on_bridge { 416 } else { 0 } + height,
         });
         unit.position.set_z_for_test(if on_bridge { 4 } else { 0 });
-        unit.set_on_bridge(on_bridge);
-        // The Unit's FacingClass (`+0x388`), settled on the row's facing.
-        let mut body = crate::sim::movement::FacingClass::new(facing, 0);
-        body.snap(facing, frame);
-        unit.body_facing = body;
+        status.set_on_bridge_for_test(on_bridge);
         if input["gunner"] == true {
             unit.set_gunner_selection_for_test(0, -1);
         }
         if unit.passenger_role().cargo().is_none() {
             unit.set_passenger_role_for_test(PassengerRole::transport(PassengerCargo::new(5, 0.0)));
         }
+        // Settle the unit's body facing on the row's facing.
+        let mut body = crate::sim::movement::FacingClass::new(facing, 0);
+        body.snap(facing, frame);
+        *sim.entities_mut_for_test()
+            .body_facing_mut_for_test(transport)
+            .unwrap() = body;
     }
     let attacker = sim
         .spawn_object("APC", "Foreign", 28, 28, 0, &rules)
@@ -288,18 +293,25 @@ fn scene(input: &Value) -> Scene {
                 Some(TargetKind::Entity(attacker)),
                 None,
             );
+            let mission = sim.entities().mission(id).unwrap();
+            let mut attack_target = sim.entities().attack_target(id).unwrap();
             let (entity, passive_scan) = sim
                 .entities_mut_for_test()
                 .get_mut_with_passive_scan_for_test(id)
                 .unwrap();
             crate::sim::test_hooks::represented_assign_target_admitted_for_test(
                 entity,
+                mission,
+                &mut attack_target,
                 passive_scan,
                 Some(TargetKind::Entity(attacker)),
                 stored,
                 rules.ares_form(),
                 rules.npatch_fixes(),
             );
+            *sim.entities_mut_for_test()
+                .attack_target_mut_for_test(id)
+                .unwrap() = attack_target;
         }
     }
 
@@ -481,9 +493,9 @@ fn compare(row: &Value) {
             );
             continue;
         }
-        let entity = sim.entities().get(id).unwrap();
+        let (entity, status) = sim.entities().get_with_status(id).unwrap();
         assert_eq!(
-            u64::from(entity.lifecycle.in_limbo()),
+            u64::from(status.in_limbo()),
             expected["limbo"].as_u64().unwrap(),
             "{context}: limbo"
         );
@@ -527,17 +539,28 @@ fn compare(row: &Value) {
             "{context}: coordinate"
         );
         assert_eq!(
-            u64::from(entity.on_bridge()),
+            u64::from(status.on_bridge()),
             expected["on_bridge"].as_u64().unwrap(),
             "{context}: OnBridge"
         );
         let unlimbo = of("unlimbo").expect("an escapee Unlimboes");
         assert_eq!(
-            u64::from(entity.body_facing.destination() >> 8),
+            u64::from(
+                sim.entities()
+                    .body_facing(entity.stable_id())
+                    .unwrap()
+                    .destination()
+                    >> 8
+            ),
             unlimbo[3].as_u64().unwrap(),
             "{context}: Unlimbo facing"
         );
-        let queued = entity.mission.queued().raw() as i64;
+        let queued = sim
+            .entities()
+            .mission(entity.stable_id())
+            .unwrap()
+            .queued()
+            .raw() as i64;
         let queued = if queued == MISSION_HUNT { queued } else { -1 };
         assert_eq!(
             queued,
@@ -557,7 +580,9 @@ fn compare(row: &Value) {
         );
         if input["open_topped"] == true {
             assert_eq!(
-                entity.attack_target.target().is_none(),
+                sim.entities()
+                    .attack_target_of(entity.stable_id())
+                    .is_none(),
                 of("assign_target").is_some(),
                 "{context}: target"
             );
@@ -658,8 +683,8 @@ fn a_grounded_crashable_transport_lets_its_passengers_out_with(npatch: bool, fix
     }
     assert_eq!(cargo, 0, "both passengers left the cargo");
     for id in passengers {
-        let entity = sim.entities().get(id).unwrap();
-        assert!(!entity.lifecycle.in_limbo(), "passenger {id} is on the map");
+        let (entity, status) = sim.entities().get_with_status(id).unwrap();
+        assert!(!status.in_limbo(), "passenger {id} is on the map");
         assert_eq!(entity.passenger_role().transporter(), None);
         assert!(!sim.pending_delete().contains_object(&id));
     }

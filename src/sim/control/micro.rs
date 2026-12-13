@@ -150,9 +150,9 @@ impl MicroTable {
             let reason =
                 if entry.owner() != owner {
                     Some(FallbackReason::Gone)
-                } else if !entry.is_object_alive()
-                    || entry.lifecycle.in_limbo()
-                    || entry.health.current() <= 0
+                } else if !sim.entities().is_object_alive(entity)
+                    || sim.entities().in_limbo(entity)
+                    || !sim.entities().health(entity).is_some_and(|h| h.current() > 0)
                 {
                     Some(FallbackReason::Gone)
                 } else if entry.passenger_role().inside_transport().is_some()

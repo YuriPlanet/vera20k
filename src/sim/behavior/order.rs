@@ -106,10 +106,10 @@ impl<'a> Funnel<'a> {
         // target/navigation the native receiver still owns. All other
         // Stop and non-queued commands keep the original readiness gate.
         let cancel_capture=matches!(&command,Command::Stop{..})
-            && entity.mission.effective().known()
-                ==Some(crate::sim::mission::MissionType::Capture)
+            && self.sim.entities().mission(actor).is_some_and(|m| m.effective().known()
+                ==Some(crate::sim::mission::MissionType::Capture))
             && (entity.navigation.nav_com().is_some()
-                || entity.attack_target.target().is_some());
+                || self.sim.entities().core_of(actor).and_then(|c| c.attack_target().target()).is_some());
         // The readiness answer is about *writing* the mission now. The
         // MEGAMISSION family does not write it: `EventClass::Execute`'s arm
         // ends in `Queue_Mission` with `commence_now = 0` (`0x004C73B9`), so an

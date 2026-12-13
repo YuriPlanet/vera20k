@@ -70,13 +70,14 @@ fn infantry_deployed_raw_damage(
 /// Retail's two InfDeath 9 warheads are the Genetic Mutator's.
 fn infantry_spared_mutation(
     target: &GameEntity,
+    on_bridge: bool,
     warhead: &WarheadType,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> bool {
     const MUTATE_INF_DEATH: i32 = 9;
     target.category() == EntityCategory::Infantry
         && warhead.inf_death == MUTATE_INF_DEATH
-        && crate::sim::movement::air_movement::current_fly_height(target, terrain) > 0
+        && crate::sim::movement::air_movement::current_fly_height(target, on_bridge, terrain) > 0
 }
 
 /// GetRelativeDamage's victim kind (installed 10051C50): a Unit whose live
@@ -159,9 +160,10 @@ pub(super) struct ResolvedReceiveDamage {
 
 fn receiver_effect_coord(
     target: &GameEntity,
+    on_bridge: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> ProjectileCoord {
-    let location = crate::sim::movement::ground_pose::object_location(target, terrain);
+    let location = crate::sim::movement::ground_pose::object_location(target, on_bridge, terrain);
     ProjectileCoord::new(location.x, location.y, location.z)
 }
 
@@ -257,10 +259,11 @@ pub(super) fn prepare_infantry_receiver(
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> EntityDamageEvent {
     let mut prepared = *event;
-    if let Some(target) = entities.get(event.target_id)
+    if let Some((target, target_status)) = entities.get_with_status(event.target_id)
         && let Some(warhead) = interner.warhead_type(event.warhead_ref, rules)
     {
-        prepared.damage = if infantry_spared_mutation(target, warhead, terrain) {
+        prepared.damage =
+            if infantry_spared_mutation(target, target_status.on_bridge(), warhead, terrain) {
             0
         } else if let Some(damage) = infantry_deployed_raw_damage(
             target,
@@ -373,7 +376,9 @@ pub(super) fn resolve_receive_damage_with_input(
 ) -> Option<ResolvedReceiveDamage> {
     let distance_leptons = event.distance_leptons;
     let receiver_flags = event.receiver_flags;
-    let target = entities.get(event.target_id)?;
+    let (target, target_core) = entities.get_with_core(event.target_id)?;
+    let target_status = target_core.status();
+    let target_health = target_core.health().current();
     let target_type = interner.object_type(target.type_ref(), rules);
     let target_is_building = target.category() == EntityCategory::Structure;
     if target_is_building && building_type_gate_returns_zero(target_type, receiver_flags) {
@@ -382,7 +387,7 @@ pub(super) fn resolve_receive_damage_with_input(
     // Building442230 returns before Techno for Health0, after its wrapper
     // response (already executed by commit_entities). Infantry/Unit instead
     // delegate and can re-enter Techno's fatal tail at zero Health.
-    if target_is_building && target.health.current() == 0 {
+    if target_is_building && target_health == 0 {
         return None;
     }
     // A native null WarheadType is the empty name. Techno701BF6 skips its
@@ -446,7 +451,7 @@ pub(super) fn resolve_receive_damage_with_input(
     };
 
     let target_view = damage::TargetDamageView {
-        current_hp: target.health.current(),
+        current_hp: target_health,
         object_immune: target_type.is_some_and(|object| object.immune),
         relative_damage: if rules.ares() {
             warhead
@@ -454,7 +459,7 @@ pub(super) fn resolve_receive_damage_with_input(
                 .and_then(|combat| {
                     combat.relative_damage(
                         relative_damage_kind(target, target_type),
-                        target.health.current(),
+                        target_health,
                         target_type.map(|object| object.strength),
                     )
                 })
@@ -514,7 +519,7 @@ pub(super) fn resolve_receive_damage_with_input(
             && active_invulnerability.is_some(),
         // `+0x270` (vtable `+0x1D4`, `0x00701AB1`): a Chrono teleport's
         // warp-out or a Temporal warp.
-        warping_out: !receiver_flags.ignore_defenses && target.is_warped_out(),
+        warping_out: !receiver_flags.ignore_defenses && target_status.is_warped_out(),
         bunker_blocked,
         // A module's `ImmunityFlags` replaces each gate's native immunity.
         radiation_immune: warhead.is_some_and(|warhead| warhead.radiation)
@@ -603,7 +608,7 @@ pub(super) fn resolve_receive_damage_with_input(
                 target_id: Some(target.stable_id()),
                 damage,
                 warhead_ref: event.warhead_ref,
-                coord: receiver_effect_coord(target, terrain),
+                coord: receiver_effect_coord(target, target_status.on_bridge(), terrain),
                 force_create: true,
                 flags,
             }

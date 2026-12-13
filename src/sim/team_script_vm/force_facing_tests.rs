@@ -51,16 +51,8 @@ fn script42_and_class_turns_match_original_controls() {
                 };
                 let mut entity =
                     GameEntity::test_default_of_category(id, "MEMBER", "OWNER", 10, 10, category);
-                entity
-                    .lifecycle
-                    .set_object_alive_for_test(input["active"].as_bool().unwrap());
-                entity
-                    .lifecycle
-                    .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-                entity
-                    .health
-                    .set_for_test(input["health"].as_i64().unwrap() as i32);
-                entity.body_facing = serde_json::from_value(input["body"].clone()).unwrap();
+                let body_facing: crate::sim::movement::FacingClass =
+                    serde_json::from_value(input["body"].clone()).unwrap();
                 entity.barrel_facing =
                     Some(serde_json::from_value(input["secondary"].clone()).unwrap());
                 let mut loco = LocomotorState::for_test_kind(family);
@@ -87,6 +79,23 @@ fn script42_and_class_turns_match_original_controls() {
                     "fixture {row}"
                 );
                 sim.entities_mut_for_test().insert(entity);
+                sim.entities_mut_for_test()
+                    .health_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(input["health"].as_i64().unwrap() as i32);
+                let status = sim
+                    .entities_mut_for_test()
+                    .status_mut_for_test(id)
+                    .unwrap();
+                status
+                    .lifecycle_mut_for_test()
+                    .set_object_alive_for_test(input["active"].as_bool().unwrap());
+                status
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
+                *sim.entities_mut_for_test()
+                    .body_facing_mut_for_test(id)
+                    .unwrap() = body_facing;
                 id
             })
             .collect();
@@ -158,7 +167,7 @@ fn script42_and_class_turns_match_original_controls() {
         for (id, output) in ids.iter().zip(row["output"].as_array().unwrap()) {
             let entity = sim.entities().get(*id).unwrap();
             assert_eq!(
-                serde_json::to_value(entity.body_facing).unwrap(),
+                serde_json::to_value(sim.entities().body_facing(*id).unwrap()).unwrap(),
                 output["body"],
                 "{row}"
             );
@@ -173,7 +182,7 @@ fn script42_and_class_turns_match_original_controls() {
             for (id, pair) in ids.iter().zip(sample["values"].as_array().unwrap()) {
                 let entity = sim.entities().get(*id).unwrap();
                 assert_eq!(
-                    u64::from(entity.body_facing_current(frame)),
+                    u64::from(sim.entities().body_facing_current(*id, frame).unwrap()),
                     pair[0].as_u64().unwrap(),
                     "{row}"
                 );
@@ -212,13 +221,17 @@ fn class_turn_dispatches_the_active_piggyback_instance() {
         10,
         EntityCategory::Infantry,
     );
-    actor.body_facing = serde_json::from_value(native["members"][0]["body"].clone()).unwrap();
+    let mut body_facing: crate::sim::movement::FacingClass =
+        serde_json::from_value(native["members"][0]["body"].clone()).unwrap();
     let mut loco = LocomotorState::for_test_kind(LocomotorKind::Walk);
     assert!(loco.begin_piggyback(LocomotorKind::Teleport, frame));
     assert_eq!(loco.active_kind(), LocomotorKind::Teleport);
     actor.locomotor = Some(loco);
     assert!(crate::sim::movement::locomotor_do_turn_for_test(
-        &mut actor, desired, frame
+        &mut actor,
+        &mut body_facing,
+        desired,
+        frame
     ));
     let sample = native["samples"]
         .as_array()
@@ -227,16 +240,16 @@ fn class_turn_dispatches_the_active_piggyback_instance() {
         .find(|sample| sample["frame"] == native["frame"])
         .unwrap();
     assert_eq!(
-        u64::from(actor.body_facing_current(frame)),
+        u64::from(body_facing.current(frame)),
         sample["values"][0][0].as_u64().unwrap(),
         "active Teleport uses Set, while suspended Walk uses SetCurrent"
     );
     assert_eq!(
-        serde_json::to_value(actor.body_facing).unwrap(),
+        serde_json::to_value(body_facing).unwrap(),
         native["output"][0]["body"]
     );
-    assert_eq!(actor.body_facing.destination(), desired);
-    assert!(actor.body_facing.is_rotating(frame));
+    assert_eq!(body_facing.destination(), desired);
+    assert!(body_facing.is_rotating(frame));
 }
 
 #[test]

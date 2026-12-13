@@ -17,8 +17,11 @@ fn score_stats_credit_the_killer_and_charge_the_victim_once() {
     sim.houses
         .register(HouseState::new(killer_owner, 1, None, false, 0, 10));
     insert_entity(&mut sim, 1, EntityCategory::Unit);
-    let victim = sim.substrate.entities.get_mut(1).unwrap();
-    victim.health.set_for_test(0);
+    sim.substrate
+        .entities
+        .health_mut_for_test(1)
+        .unwrap()
+        .set_for_test(0);
     sim.record_the_kill(
         1,
         crate::sim::combat::KillSource::House(Some(killer_owner)),
@@ -61,8 +64,11 @@ fn score_stats_come_from_the_kill_record_captured_at_destruction() {
     sim.houses
         .register(HouseState::new(killer_owner, 1, None, false, 0, 10));
     insert_entity(&mut sim, 1, EntityCategory::Infantry);
-    let victim = sim.substrate.entities.get_mut(1).unwrap();
-    victim.health.set_for_test(0);
+    sim.substrate
+        .entities
+        .health_mut_for_test(1)
+        .unwrap()
+        .set_for_test(0);
     sim.record_the_kill(
         1,
         crate::sim::combat::KillSource::House(Some(killer_owner)),
@@ -90,9 +96,8 @@ fn score_stats_ignore_a_removal_that_was_not_a_destruction() {
     insert_entity(&mut sim, 1, EntityCategory::Structure);
     sim.substrate
         .entities
-        .get_mut(1)
+        .health_mut_for_test(1)
         .unwrap()
-        .health
         .set_for_test(400);
 
     sim.uninit(1);
@@ -116,9 +121,8 @@ fn score_stats_count_a_self_inflicted_kill_but_award_no_points() {
     insert_entity(&mut sim, 1, EntityCategory::Structure);
     sim.substrate
         .entities
-        .get_mut(1)
+        .health_mut_for_test(1)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.record_the_kill(
         1,
@@ -166,9 +170,8 @@ fn score_stats_count_a_house_twenty_victim_as_a_kill_not_a_loss() {
     insert_entity(&mut sim, 1, EntityCategory::Unit);
     sim.substrate
         .entities
-        .get_mut(1)
+        .health_mut_for_test(1)
         .unwrap()
-        .health
         .set_for_test(0);
     sim.record_the_kill(
         1,
@@ -202,8 +205,8 @@ fn dont_score_victims_book_no_kill_no_loss_and_no_points() {
     sim.houses
         .register(HouseState::new(killer_owner, 1, None, false, 0, 10));
     insert_entity(&mut sim, 1, EntityCategory::Infantry);
-    let victim = sim.substrate.entities.get_mut(1).unwrap();
-    victim.health.set_for_test(0);
+    let (victim, health) = sim.substrate.entities.get_mut_with_health(1).unwrap();
+    health.set_for_test(0);
     victim
         .tracking_facts_mut_for_test()
         .set_dont_score_for_test(true);

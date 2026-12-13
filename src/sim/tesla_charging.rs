@@ -174,11 +174,7 @@ impl Simulation {
                 .building
                 .tesla_charge
                 .chargers[index];
-            if !substrate
-                .entities
-                .get(charger)
-                .is_some_and(|entity| entity.attack_target.target() == Some(TargetKind::Entity(id)))
-            {
+            if substrate.entities.attack_target_of(charger) != Some(TargetKind::Entity(id)) {
                 substrate
                     .entities
                     .get_mut(id)
@@ -237,7 +233,7 @@ pub fn acquire_adjacent_tesla_coil(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.attack_target.target().is_some()
+    if entities.attack_target_of(id).is_some()
         || !crate::sim::world::weapon_at_index(entities, interner, rules, id, 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault)
@@ -248,7 +244,8 @@ pub fn acquire_adjacent_tesla_coil(
     for (dx, dy) in DIRECTION_DELTAS {
         // 41BEA0 packs signed, truncating Location / 256, then the
         // direction offsets wrap as words before Map5657A0.
-        let location = ground_pose::object_location(entities.get(id).unwrap(), resolved_terrain);
+        let (entity, status) = entities.get_with_status(id).unwrap();
+        let location = ground_pose::object_location(entity, status.on_bridge(), resolved_terrain);
         let x = crate::util::lepton::lepton_to_cell_packed(location.x).wrapping_add(dx as i16);
         let y = crate::util::lepton::lepton_to_cell_packed(location.y).wrapping_add(dy as i16);
         let building = if let Some(terrain) = resolved_terrain {

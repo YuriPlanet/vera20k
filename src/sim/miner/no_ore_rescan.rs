@@ -51,7 +51,9 @@ use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::Simulation;
 
-use super::ore_scan::{HarvesterKey, cell_is_tiberium_land, harvester_value, scan_cells};
+use super::ore_scan::{
+    HarvesterKey, cell_is_structural_bridge, cell_is_tiberium_land, harvester_value, scan_cells,
+};
 
 /// Frames between two rescans of one house: ore that comes in reach is
 /// found within 450 frames, a short wait next to a match, while a house whose
@@ -66,7 +68,7 @@ pub(crate) const RESCAN_FRAMES: u32 = 450;
 /// improvements apply to. Original AI, human, campaign and map houses keep
 /// the original game's latch.
 pub(crate) fn vera_ai_computer(house: &HouseState) -> bool {
-    !house.is_human() && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+    !house.is_human() && house.ai_profile() != crate::rules::vera_ai::AiProfile::Original
 }
 
 /// Whether the house at position `index` of the house array rescans in
@@ -122,23 +124,24 @@ impl OreReach<'_> {
             self.rules
                 .country_owner_mask(self.interner.resolve(house.house_type_id())),
         );
-        let live = |entity: &crate::sim::game_entity::GameEntity| {
-            !entity.lifecycle.in_limbo() && !entity.death.is_dying() && entity.health.current() > 0
+        let live = |core: crate::sim::entity_store::HotCore| {
+            let status = core.status();
+            !status.in_limbo() && !status.is_dying() && core.is_alive()
         };
         let refineries = house_harvester.into_iter().flat_map(|harvester| {
             house
                 .base_projection()
                 .buildings()
                 .iter()
-                .filter_map(|&id| self.entities.get(id))
-                .filter(|&building| {
-                    live(building)
+                .filter_map(|&id| self.entities.get_with_core(id))
+                .filter(|&(building, core)| {
+                    live(core)
                         && self
                             .interner
                             .object_type(building.type_ref(), self.rules)
                             .is_some_and(|kind| kind.refinery)
                 })
-                .map(move |building| {
+                .map(move |(building, _)| {
                     // The cell of `BuildingClass::GetCoords @ 0x00447AC0`, the
                     // foundation centre the dock scanner's zone gate reaches for.
                     let [x, y] = crate::sim::movement::ground_pose::object_center_xy(building);
@@ -152,8 +155,11 @@ impl OreReach<'_> {
                     }
                 })
         });
-        let harvesters = self.entities.values().filter_map(|unit| {
-            if unit.owner() != owner || unit.category() != EntityCategory::Unit || !live(unit) {
+        let harvesters = self.entities.iter_with_core().filter_map(|(_, unit, core)| {
+            if unit.owner() != owner
+                || unit.category() != EntityCategory::Unit
+                || !live(core)
+            {
                 return None;
             }
             let kind = self
@@ -162,7 +168,7 @@ impl OreReach<'_> {
                 .filter(|kind| kind.harvester)?;
             Some(Centre {
                 cell: (unit.position.rx(), unit.position.ry()),
-                on_bridge: unit.on_bridge(),
+                on_bridge: core.status().on_bridge(),
                 harvester: kind,
             })
         });
@@ -208,7 +214,13 @@ impl OreReach<'_> {
         for y in (cy - reach).max(0)..=(cy + reach).min(height - 1) {
             for x in (cx - reach).max(0)..=(cx + reach).min(width - 1) {
                 let cell = (x as u16, y as u16);
-                if !cell_is_tiberium_land(Some(terrain), self.overlays, self.overlay_registry, cell)
+                if cell_is_structural_bridge(Some(terrain), cell)
+                    || !cell_is_tiberium_land(
+                        Some(terrain),
+                        self.overlays,
+                        self.overlay_registry,
+                        cell,
+                    )
                     || self.blocked(cell)
                     || !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
                         (x, y),

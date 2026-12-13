@@ -411,8 +411,11 @@ pub(crate) fn locomotor_occupation_cleared(
 
 /// Techno70C5B0/70C5C0 expose the represented warp bytes to Walk/Fly: the
 /// teleport's warp-out and warp-in and a Temporal warp.
-pub(crate) fn owner_is_warping(entity: &GameEntity) -> bool {
-    entity.is_warping_in() || entity.is_warped_out()
+pub(crate) fn owner_is_warping(
+    entity: &GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
+    entity.is_warping_in() || status.is_warped_out()
 }
 
 #[cfg(all(test, tests_sim_movement))]

@@ -69,11 +69,12 @@ fn retail_lifted_team_member_commences_guard_at_once() {
         &mut FrameEffects::default(),
     );
     let lifted = entity(&sim, tank);
+    let lifted_mission = sim.entities().mission(tank).unwrap();
     assert!(lifted.lift.swap_active());
     assert_eq!(sim.team_script_vm().team_for_member(tank), None);
     assert_eq!(
-        lifted.mission.current(),
+        lifted_mission.current(),
         MissionId::from_known(MissionType::Guard)
     );
-    assert_eq!(lifted.mission.queued(), MissionId::NONE);
+    assert_eq!(lifted_mission.queued(), MissionId::NONE);
 }

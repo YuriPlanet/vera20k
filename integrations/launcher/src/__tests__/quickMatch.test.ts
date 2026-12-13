@@ -93,7 +93,7 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     expect(liveRoomSubTab).not.toBeNull();
     expect(liveRoomSubTab.querySelector('.live-dot, span')).toBeNull();
     app.setTopSection('campaign');
-    expect(document.getElementById('live-activity-hud')!.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('live-activity-hud')!.classList.contains('hidden')).toBe(true);
     // Disconnect clears live room state, hides HUD pill, and returns from room view to lobbies
     app.setTopSection('multiplayer', 'room');
     app.applyLobbyStatus({
@@ -692,6 +692,7 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     app.setTopSection('campaign', 'campaign');
     const campStage = document.getElementById('main-stage')!;
     expect(campStage.textContent).toContain('1 / 7 Cleared');
+    expect(campStage.querySelector('[data-campaign-faction-banner]')!.textContent).toContain('1 / 7 Cleared');
     expect(campStage.textContent).toContain('Brutal');
     expect(campStage.textContent).toContain('San Francisco');
     expect(campStage.textContent).not.toContain('ALL01UMD.MAP');
@@ -791,9 +792,9 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
       mocks.runVeraProbe.mockResolvedValue(sampleProbe());
     }
 
-    // Skirmish speed option renders localized Chinese label (`60 FPS（快速）`)
+    // Offline speed zero is Unlimited. The synchronized room setting is 60.
     app.setTopSection('skirmish', 'skirmish');
-    expect(document.getElementById('sk-speed')?.textContent).toContain('60 FPS（快速）');
+    expect(document.getElementById('sk-speed')?.textContent).toContain('无限制');
 
     // Localized `--probe --lang zh-CN` country labels preserve canonical Online Room sync, dropdown match, and bans
     app.state.engine.liveProbeJson = {
@@ -1026,32 +1027,24 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('renders Floating Active Room / Queue Live HUD Pill and Quick Match Tactical Radar & 1v1 Map-Pool Showcase', async () => {
+  it('keeps the footer clear for rooms and shows Quick Match queue actions, radar and map pool', async () => {
     const hud = document.getElementById('live-activity-hud')!;
     expect(hud).not.toBeNull();
 
-    // 1. Offline demo room: hidden while on Room Studio, visible with ALL READY emerald glow when browsing Collection
-    app.openActiveRoom();
+    // Room navigation lives in Multiplayer, including when everyone is ready.
+    app.state.selectedRoomId = app.state.activeRoom.id;
+    app.setTopSection('multiplayer', 'lobbies');
     expect(hud.classList.contains('hidden')).toBe(true);
+    expect(hud.childElementCount).toBe(0);
+    expect(document.getElementById('cta-primary-lobby')?.textContent?.trim().toUpperCase()).toBe('RETURN TO LOBBY');
+    document.querySelector<HTMLButtonElement>('#sub-nav [data-sub="room"]')!.click();
+    expect(app.state.subTab).toBe('room');
 
     app.setTopSection('library', 'maps');
-    expect(hud.classList.contains('hidden')).toBe(false);
-    expect(hud.dataset.hudKind).toBe('room');
-    expect(hud.dataset.hudTone).toBe('ready');
-    expect(hud.textContent).toContain('ALL READY');
-    assertNoDuplicateIds('live-hud-room-ready');
-
-    // Un-ready one seat -> switches tone to 'room' and shows 5/6 Ready
+    expect(hud.classList.contains('hidden')).toBe(true);
     app.state.activeRoom.seats[1].ready = false;
     app.renderLiveActivityHud();
-    expect(hud.dataset.hudTone).toBe('room');
-    expect(hud.textContent).toContain('5/6 Ready');
-
-    // Clicking HUD pill jumps directly back to Active Room and hides pill
-    document.getElementById('hud-pill-jump-btn')!.click();
-    expect(app.state.topSection).toBe('multiplayer');
-    expect(app.state.subTab).toBe('room');
-    expect(hud.classList.contains('hidden')).toBe(true);
+    expect(hud.childElementCount).toBe(0);
 
     // 2. Quick Match 1v1 Map-Pool Showcase & Tactical Radar Sweep
     app.state.activeRoom.joined = false;
@@ -1059,6 +1052,9 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     const showcase = document.getElementById('qm-pool-showcase')!;
     expect(showcase).not.toBeNull();
     assertNoDuplicateIds('quickmatch-showcase-idle');
+    const mapSurface = document.querySelector('#qm-pool-preview-btn img')!.parentElement!;
+    expect(mapSurface.querySelectorAll('.spawn-pin')).toHaveLength(2);
+    expect(mapSurface.querySelector('#qm-pool-active-name')).toBeNull();
     expect(document.getElementById('qm-pool-active-name')!.textContent).toBe('Official Tournament Map B');
 
     // Next / Prev / Chip navigation updates showcase in place
@@ -1066,6 +1062,10 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     expect(document.getElementById('qm-pool-active-name')!.textContent).toBe('Tour of Egypt');
     document.querySelector<HTMLButtonElement>('[data-qm-pool-idx="2"]')!.click();
     expect(document.getElementById('qm-pool-active-name')!.textContent).toBe('Country Swing');
+
+    const currentMaps = showcase.querySelectorAll<HTMLElement>('[data-qm-pool-idx][aria-pressed=true]');
+    expect(currentMaps).toHaveLength(1);
+    expect(currentMaps[0].textContent?.trim()).toBe('Country Swing');
 
     // Inspect button opens full map lightbox without leaving Quick Match
     document.getElementById('qm-pool-inspect')!.click();
@@ -1103,7 +1103,7 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     cancelBtnNode.click();
     expect(app.state.qm.searching).toBe(false);
     expect(app.state.subTab).toBe('replays');
-    expect(hud.classList.contains('hidden')).toBe(true); // Wait: demo room is still joined in offline mode! Let's verify live Tauri mode isolation next:
+    expect(hud.classList.contains('hidden')).toBe(true);
 
     // 4. Live Tauri mode: does NOT show demo room pill when not in a live room; showcases local 2P maps; cleans up QM on sign-out
     mocks.isTauriRuntime.mockReturnValue(true);
@@ -1181,7 +1181,7 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     expect(app.state.qm.searching).toBe(false);
     expect(hud.classList.contains('hidden')).toBe(true);
 
-    //    c) Entering a live room (chKind=41) while queued clears QM timer & transitions HUD pill cleanly to Room
+    //    c) Entering a live room while queued clears the timer and the footer
     app.applyLobbyEvents({
       cursor: 504,
       events: [{ sequence: 504, kind: 'joined', payload: { channel: { name: 'Lob_40_0', kind: 40 }, members: [] } }],
@@ -1202,7 +1202,8 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     expect(app.state.online.qm.inQueue).toBe(false);
     expect(app.state.qm.searching).toBe(false);
     app.setTopSection('library', 'maps');
-    expect(hud.dataset.hudKind).toBe('room');
+    expect(hud.classList.contains('hidden')).toBe(true);
+    expect(hud.childElementCount).toBe(0);
 
     //    d) Orbit View (`togglePlanetView`) uses matching top-bar btn-steel chrome, keeps stable aria-label + aria-pressed, and hides HUD
     const pvBtn = document.getElementById('planet-view-btn')!;
@@ -1228,8 +1229,8 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     expect(pvBtn.title).toBe('Orbit View');
     expect(pvBtn.getAttribute('aria-pressed')).toBe('false');
     expect(pvBtn.classList.contains('drawer-toggle-active')).toBe(false);
-    expect(hud.classList.contains('hidden')).toBe(false);
-    expect(hud.dataset.hudKind).toBe('room');
+    expect(hud.classList.contains('hidden')).toBe(true);
+    expect(hud.childElementCount).toBe(0);
 
     //    e) Featured 1v1 Map Pool Showcase omits 8P team maps (Bay of Pigs / Heck)
     app.state.localMaps = [];
@@ -1336,7 +1337,7 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
     let resolveSignOutSave!: () => void;
     mocks.saveConfig.mockReturnValueOnce(new Promise<void>((r) => { resolveSignOutSave = r; }));
     const signOutBtn = document.getElementById('prof-signout-btn') as HTMLButtonElement | null;
-    expect(signOutBtn).not.toBeNull();
+    expect(signOutBtn?.textContent?.trim()).toBe('Log Out');
     signOutBtn!.click();
     signOutBtn!.click();
     expect(mocks.saveConfig).toHaveBeenCalledTimes(1);

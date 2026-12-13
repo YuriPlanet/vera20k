@@ -394,12 +394,19 @@ pub async fn lobby_upload_room_map(
 #[tauri::command]
 pub async fn lobby_download_room_map(
     lobby: State<'_, LobbyManager>,
+    webview: tauri::Webview,
     vera_bin: Option<String>,
     sha256: String,
     file_name: String,
+    on_transfer: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<RoomMapDownloadResult, String> {
+    let transfer = on_transfer.map(|id| id.channel_on::<_, ()>(webview));
     lobby
-        .download_room_map(vera_bin.as_deref(), &sha256, &file_name)
+        .download_room_map(vera_bin.as_deref(), &sha256, &file_name, || {
+            if let Some(channel) = transfer {
+                let _ = channel.send(());
+            }
+        })
         .await
 }
 

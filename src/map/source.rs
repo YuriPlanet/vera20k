@@ -1109,6 +1109,92 @@ pub fn kept_map_file_name(host_file: &str) -> Result<String> {
     Ok(format!("{stem}.map"))
 }
 
+/// Pack files follow the existing top-level rows. Walk only inside the
+/// player's Maps directory, using the same relative name for discovery,
+/// lookup and reuse of identical downloads on every platform.
+pub(super) fn nested_map_entries(entries: &[PathBuf], higher: &[&Path]) -> Vec<(PathBuf, String)> {
+    use crate::util::case_insensitive_path::native_listing;
+    let mut files = Vec::new();
+    let mut pending = std::collections::VecDeque::new();
+    for path in entries {
+        if let Some((name, true)) = pack_member(path, "") {
+            pending.push_back((path.clone(), name));
+        }
+    }
+    while let Some((dir, prefix)) = pending.pop_front() {
+        let paths = match native_listing(&dir) {
+            Ok(paths) => paths,
+            Err(error) => {
+                log::warn!("Could not list {}: {error}", dir.display());
+                continue;
+            }
+        };
+        let Some(shadowed) = pack_overrides(higher, &prefix) else {
+            continue;
+        };
+        for path in paths {
+            let Some((name, directory)) = pack_member(&path, &prefix) else {
+                continue;
+            };
+            if directory {
+                pending.push_back((path, name));
+            } else if is_custom_map_name(&path) && !shadowed.contains(&name.to_ascii_lowercase()) {
+                files.push((path, name));
+            }
+        }
+    }
+    files
+}
+
+/// Return a portable relative name and whether to descend into this entry.
+/// In particular, never follow a directory symlink or a Windows junction.
+fn pack_member(path: &Path, prefix: &str) -> Option<(String, bool)> {
+    use crate::util::file_system as fs;
+    let leaf = path.file_name()?.to_str()?;
+    if leaf.starts_with('.') || leaf.contains('\\') {
+        return None;
+    }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let meta = fs::symlink_metadata(path)
+        .ok()
+        .filter(|m| !fs::is_link(m))?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_dir() && (prefix.is_empty() || !meta.is_file()) {
+        return None;
+    }
+    let name = if prefix.is_empty() {
+        leaf.to_owned()
+    } else {
+        format!("{prefix}/{leaf}")
+    };
+    is_logical_name(&name).then_some((name, meta.is_dir()))
+}
+
+/// Lookup checks the same relative name (then appended map extensions)
+/// under the mod and game roots before trying the player's Maps folder.
+fn pack_overrides(higher: &[&Path], prefix: &str) -> Option<HashSet<String>> {
+    let mut names = HashSet::new();
+    for root in higher {
+        let dir = root.join(prefix);
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if std::fs::symlink_metadata(&dir).is_ok_and(|m| crate::util::file_system::is_link(&m)) {
+            return None;
+        }
+        for path in crate::util::case_insensitive_path::native_listing(&dir).unwrap_or_default() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                names.insert(format!("{prefix}/{name}").to_ascii_lowercase());
+            }
+            if is_loose_map_name(&path)
+                && let Some(stem) = path.file_stem().and_then(|n| n.to_str())
+            {
+                names.insert(format!("{prefix}/{stem}").to_ascii_lowercase());
+            }
+        }
+    }
+    Some(names)
+}
+
 /// File types that can hold an ordinary custom map in VERA's Maps folder.
 pub fn is_custom_map_name(path: &Path) -> bool {
     path.extension()
@@ -1157,22 +1243,34 @@ pub struct KeptMapFiles {
 }
 
 struct MapCopy {
+    name: String,
     path: PathBuf,
     digest: std::cell::OnceCell<Option<String>>,
 }
 
 impl KeptMapFiles {
+    /// The last folder is the writable Maps tree. Earlier roots are flat.
     pub fn scan(folders: &[&Path]) -> Self {
         let mut files = Self::default();
-        for folder in folders {
+        let Some((_, higher)) = folders.split_last() else {
+            return files;
+        };
+        for (i, folder) in folders.iter().enumerate() {
             let mut stems = Vec::new();
-            for path in
-                crate::util::case_insensitive_path::native_listing(folder).unwrap_or_default()
-            {
-                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                if is_loose_map_name(&path)
+            let paths =
+                crate::util::case_insensitive_path::native_listing(folder).unwrap_or_default();
+            let packs = if i == higher.len() {
+                nested_map_entries(&paths, higher)
+            } else {
+                Vec::new()
+            };
+            let flat = paths.into_iter().filter_map(|path| {
+                let name = path.file_name()?.to_str()?.to_owned();
+                Some((path, name))
+            });
+            for (path, name) in flat.chain(packs) {
+                if !name.contains('/')
+                    && is_loose_map_name(&path)
                     && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
                 {
                     stems.push(stem.to_lowercase());
@@ -1180,7 +1278,7 @@ impl KeptMapFiles {
                 if files.names.insert(name.to_lowercase())
                     && is_custom_map_name(&path)
                     && !name.contains('\\')
-                    && kept_map_file_name(name).is_ok()
+                    && kept_map_file_name(&name).is_ok()
                     && let Ok(meta) = crate::util::file_system::metadata(&path)
                     && meta.is_file()
                 {
@@ -1190,6 +1288,7 @@ impl KeptMapFiles {
                         .or_default()
                         .push(MapCopy {
                             path,
+                            name,
                             digest: std::cell::OnceCell::new(),
                         });
                 }
@@ -1221,7 +1320,7 @@ impl KeptMapFiles {
             }
             Some(KeptMap {
                 path: copy.path.clone(),
-                name: copy.path.file_name()?.to_str()?.to_owned(),
+                name: copy.name.clone(),
             })
         })
     }
@@ -1393,6 +1492,20 @@ pub mod test_support {
 mod tests {
     use super::test_support::{TestDirectory, make_new_format_mix_bytes};
 
+    #[cfg(all(unix, not(target_os = "horizon")))]
+    #[test]
+    fn map_readers_reject_symlinks_for_regular_files() {
+        let dir = TestDirectory::new("regular-file");
+        dir.write("real.map", b"map");
+        let file = dir.path().join("real.map");
+        let link = dir.path().join("link.map");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(super::cache::open_regular(&file, false, false).is_ok());
+        assert!(crate::util::file_system::regular_file(&file).is_ok());
+        assert!(super::cache::open_regular(&link, false, false).is_err());
+        assert!(crate::util::file_system::regular_file(&link).is_err());
+    }
+
     #[test]
     fn replay_finds_recorded_bytes_behind_a_mods_same_named_map() {
         let retail = TestDirectory::new("retail-recorded-scenario");
@@ -1488,6 +1601,28 @@ mod tests {
     // its parsed or normalized representation.
     const SOURCE_TEST_MAP_SHA256: &str =
         "889a91e6c8652968c930f40cfe998f2c0f4152d3f4b10b6af1a8c8e9a7c6e814";
+
+    #[test]
+    fn nested_map_lookup_loads_and_reuses_the_selected_pack_copy() {
+        let game = TestDirectory::new("pack-game");
+        let maps = TestDirectory::new("pack-maps");
+        let name = "Pack A/雪/Arena.YRM";
+        std::fs::create_dir_all(maps.path().join("Pack A/雪")).unwrap();
+        maps.write("Arena.YRM", b"unrelated root copy");
+        maps.write(name, SOURCE_TEST_MAP);
+
+        let path = local_map_path_in(None, game.path(), Some(maps.path()), name).unwrap();
+        let loaded = decode_map(read_loose_map_input(&path).unwrap()).unwrap();
+        assert_eq!(
+            loaded.source.physical_identity(),
+            Some((SOURCE_TEST_MAP.len(), SOURCE_TEST_MAP_SHA256))
+        );
+        let kept =
+            keep_received_map(maps.path(), game.path(), "renamed.map", SOURCE_TEST_MAP).unwrap();
+        assert_eq!(kept.name, name);
+        assert_eq!(kept.path, path);
+        assert!(!maps.path().join("renamed.map").exists());
+    }
 
     #[test]
     fn transferred_named_retail_wrappers_keep_description_alignment_and_checksum() {

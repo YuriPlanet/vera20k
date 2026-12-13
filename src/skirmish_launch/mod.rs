@@ -512,13 +512,35 @@ pub enum AiDifficulty {
     #[default]
     Easy,
     Normal,
+    /// Westwood Brutal, using the match's original Hard rules.
     Hard,
+    /// Adaptive VERA commander. Its native difficulty index remains Hard.
+    Vera,
 }
 
 impl AiDifficulty {
+    /// Room and launcher identifiers. Keep the three original codes stable.
+    pub const fn seat_code(self) -> i32 {
+        match self {
+            Self::Vera => 3,
+            _ => self.as_i32(),
+        }
+    }
+
+    pub const fn from_seat_code(code: i32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Hard),
+            1 => Some(Self::Normal),
+            2 => Some(Self::Easy),
+            3 => Some(Self::Vera),
+            _ => None,
+        }
+    }
+
+    /// The native difficulty tables still have only three entries.
     pub const fn as_i32(self) -> i32 {
         match self {
-            Self::Hard => 0,
+            Self::Hard | Self::Vera => 0,
             Self::Normal => 1,
             Self::Easy => 2,
         }
@@ -620,6 +642,9 @@ pub struct HostRules {
     /// options that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fix_original_bugs: bool,
+    /// The room host can opt into original movement for this match.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retail_pathfinding: bool,
     /// The host's `[VERA] WasmBudget=`, 0 while unset. Left out while unset.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub wasm_budget: u32,
@@ -641,6 +666,7 @@ impl HostRules {
             && self.superweapon_limit == 0
             && !self.building_production_queue
             && !self.fix_original_bugs
+            && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
     }
@@ -656,6 +682,9 @@ impl HostRules {
             superweapon_limit: own.superweapon_limit(),
             building_production_queue: own.building_production_queue(),
             fix_original_bugs: own.fix_original_bugs(),
+            // Every room starts on VERA20K, independent of the host's
+            // last skirmish. Retail makes an online game unranked.
+            retail_pathfinding: false,
             wasm_budget: own.wasm_budget(),
             automation_allowed: own.automation_allowed(),
             retired_personal_rules: None,
@@ -668,7 +697,7 @@ impl HostRules {
         if self.retired_personal_rules.is_some() {
             return Err("the host shares VERARULES.INI, which this version no longer plays".into());
         }
-        let mut rules = PersonalRules::default();
+        let mut rules = PersonalRules::for_room(self.retail_pathfinding);
         rules.set_terrain_deformation(self.terrain_deformation);
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
         rules.set_building_production_queue(self.building_production_queue);
@@ -1141,13 +1170,12 @@ pub struct SkirmishLaunchSession {
     /// controller; otherwise the native AI plays it. Left out while empty,
     /// so a launch without such seats serializes as before.
     pub mod_ai_slots: Vec<u8>,
-    /// VERA AI: the computer seats (their `raw_slot_index`) that play
-    /// Original AI whatever the match's `[General] VeraAI=` says
-    /// (docs/en/vera-ai.md). No room offers it yet; sim-bench seats one AI
-    /// against the other with it. Left out while empty, so a launch without
-    /// such seats serializes as before. A replay rebuilds its seats without
-    /// it, as it does the mod AI seats.
+    /// Explicit Original AI overrides for comparisons and recorded seats.
+    /// New Brutal seats already use Original AI without an override.
     pub original_ai_slots: Vec<u8>,
+    /// Historical Hard seats played by the earlier VERA commander. Only
+    /// replays and controlled comparisons request this profile.
+    pub legacy_commander_slots: Vec<u8>,
     /// VERA seats that use the pre-commander team AI. Historical replays
     /// and benchmark matches set this before the houses generate their bases.
     pub previous_vera_slots: Vec<u8>,
@@ -1184,6 +1212,8 @@ struct LaunchSessionView<'a> {
     mod_ai_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_seats")]
     original_ai_slots: &'a [u8],
+    #[serde(skip_serializing_if = "no_seats")]
+    legacy_commander_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_seats")]
     previous_vera_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_bots")]
@@ -1242,6 +1272,8 @@ struct SkirmishLaunchSessionInput {
     mod_ai_slots: Vec<u8>,
     #[serde(default)]
     original_ai_slots: Vec<u8>,
+    #[serde(default)]
+    legacy_commander_slots: Vec<u8>,
     #[serde(default)]
     previous_vera_slots: Vec<u8>,
     #[serde(default)]
@@ -1309,6 +1341,7 @@ impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
         session.retain_recorded_house_roster(input.pre_fill_house_roster);
         session.mod_ai_slots = input.mod_ai_slots;
         session.original_ai_slots = input.original_ai_slots;
+        session.legacy_commander_slots = input.legacy_commander_slots;
         session.previous_vera_slots = input.previous_vera_slots;
         session.set_bot_seats(input.bot_seats)?;
         Ok(session)
@@ -1475,8 +1508,27 @@ impl SkirmishLaunchSession {
             options,
             mod_ai_slots: Vec::new(),
             original_ai_slots: Vec::new(),
+            legacy_commander_slots: Vec::new(),
             previous_vera_slots: Vec::new(),
             bot_seats: Vec::new(),
+        }
+    }
+
+    /// The selected controller, before applying campaign or match-wide
+    /// restrictions. Both Brutal and VERA AI index the Hard difficulty row.
+    pub fn computer_profile(&self, opponent: &SkirmishAiSlot) -> crate::rules::vera_ai::AiProfile {
+        use crate::rules::vera_ai::AiProfile;
+        let slot = opponent.raw_slot_index;
+        if self.original_ai_slots.contains(&slot) {
+            return AiProfile::Original;
+        }
+        if self.previous_vera_slots.contains(&slot) || self.legacy_commander_slots.contains(&slot) {
+            return AiProfile::Vera;
+        }
+        match opponent.difficulty {
+            AiDifficulty::Hard => AiProfile::Original,
+            AiDifficulty::Vera => AiProfile::Adaptive,
+            AiDifficulty::Normal | AiDifficulty::Easy => AiProfile::Vera,
         }
     }
 
@@ -1570,6 +1622,7 @@ impl SkirmishLaunchSession {
             options: &self.options,
             mod_ai_slots: &self.mod_ai_slots,
             original_ai_slots: &self.original_ai_slots,
+            legacy_commander_slots: &self.legacy_commander_slots,
             previous_vera_slots: &self.previous_vera_slots,
             bot_seats: &self.bot_seats,
         }
@@ -1697,6 +1750,17 @@ impl SkirmishLaunchSession {
     /// A seated player's explicit start can be shared when the mode policy allows it.
     pub fn shares_start(&self, human: &SkirmishHumanSlot) -> bool {
         self.shared_start(human).is_some()
+    }
+
+    /// One playing human per occupied start, except in Cooperative where
+    /// the mission still reserves both partners' scripted positions.
+    pub fn human_start_owners(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
+        let cooperative = self.mode.class.uses_cooperative_setup();
+        self.humans_with_house_leaders()
+            .filter(move |(index, human, leader)| {
+                !human.is_observer() && (cooperative || index == leader)
+            })
+            .map(|(_, human, _)| human)
     }
 
     /// VERA: whether players share bases, as a network room with Teams set
@@ -1995,6 +2059,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pathfinding_is_a_room_choice_independent_of_previous_skirmishes() {
+        let mut own = PersonalRules::default();
+        own.set_retail_pathfinding(true);
+        let mut room = HostRules::from_own(&own);
+        assert!(room.is_empty());
+        assert!(!room.personal_rules().unwrap().retail_pathfinding());
+        assert_eq!(room.personal_rules().unwrap(), PersonalRules::for_room(false));
+        assert_eq!(serde_json::to_value(&room).unwrap(), serde_json::json!({}));
+        room.retail_pathfinding = true;
+        assert!(!room.is_empty());
+        let wire = serde_json::to_value(&room).unwrap();
+        assert_eq!(wire, serde_json::json!({"retail_pathfinding": true}));
+        let received: HostRules = serde_json::from_value(wire).unwrap();
+        assert!(received.personal_rules().unwrap().retail_pathfinding());
+    }
+
     /// A room carries its host's Fix Original Gameplay Bugs and every player
     /// plays it, digesting as the host does; a room from before the setting
     /// reads as off.
@@ -2265,6 +2346,31 @@ mod tests {
             ],
             SkirmishLaunchOptions::default(),
         )
+    }
+
+    #[test]
+    fn vera_seat_has_its_own_launch_identity_and_a_native_hard_handicap() {
+        let mut session = random_test_session();
+        session.opponents[0].difficulty = AiDifficulty::Hard;
+        session.opponents[1].difficulty = AiDifficulty::Vera;
+        let json = serde_json::to_value(&session).unwrap();
+        assert_eq!(json["opponents"][0]["difficulty"], "Hard");
+        assert_eq!(json["opponents"][1]["difficulty"], "Vera");
+        let restored: SkirmishLaunchSession = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.opponents, session.opponents);
+        assert_eq!(AiDifficulty::Vera.as_i32(), AiDifficulty::Hard.as_i32());
+        for (code, ai) in [
+            AiDifficulty::Hard,
+            AiDifficulty::Normal,
+            AiDifficulty::Easy,
+            AiDifficulty::Vera,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(ai.seat_code(), code as i32);
+            assert_eq!(AiDifficulty::from_seat_code(code as i32), Some(ai));
+        }
     }
 
     #[test]

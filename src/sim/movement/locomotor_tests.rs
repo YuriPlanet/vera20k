@@ -66,6 +66,7 @@ fn walk_destination_and_cell_producer_match_original_startup_conversion() {
         );
         crate::sim::movement::set_walk_destination_coord(
             &mut entity,
+            crate::sim::entity_store::HotStatus::default(),
             crate::sim::animation::UnitDeathCounter::default(),
             coord,
             Some(&terrain),

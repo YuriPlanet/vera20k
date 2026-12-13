@@ -155,12 +155,14 @@ pub struct AttackerFacts {
 pub(crate) enum TargetFlight<'a> {
     Live {
         entity: &'a GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         terrain: Option<&'a ResolvedTerrainGrid>,
         rules: &'a RuleSet,
         interner: &'a StringInterner,
     },
     InQuery {
         entity: &'a GameEntity,
+        status: crate::sim::entity_store::HotStatus,
         cells: &'a NativeCellQuery<'a>,
         rules: &'a RuleSet,
         interner: &'a StringInterner,
@@ -174,21 +176,25 @@ impl TargetFlight<'_> {
         match self {
             Self::Live {
                 entity,
+                status,
                 terrain,
                 rules,
                 interner,
             } => crate::sim::movement::air_movement::is_high_flying(
                 entity,
+                status,
                 terrain,
                 Some((rules, interner)),
             ),
             Self::InQuery {
                 entity,
+                status,
                 cells,
                 rules,
                 interner,
             } => crate::sim::movement::air_movement::is_high_flying_in_query(
                 entity,
+                status,
                 cells,
                 Some((rules, interner)),
             ),
@@ -261,6 +267,8 @@ impl ParasiteVictimFacts {
     /// `tools/spatial_oracle/parasite_water_gate.json`.
     pub(crate) fn of(
         target: &GameEntity,
+        status: crate::sim::entity_store::HotStatus,
+        health: super::Health,
         target_obj: &ObjectType,
         terrain: Option<&ResolvedTerrainGrid>,
     ) -> Self {
@@ -275,9 +283,9 @@ impl ParasiteVictimFacts {
             infectable: matches!(
                 target.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            ) && !target.lifecycle.in_limbo()
-                && target.lifecycle.object_alive()
-                && target.health.current() != 0
+            ) && !status.in_limbo()
+                && status.is_object_alive()
+                && health.current() != 0
                 && target.parasite.eater().is_none()
                 && target_obj.parasiteable
                 && target.bunker.link().installed_in().is_none(),
@@ -378,7 +386,7 @@ pub fn weapon_damage_value(
     super::fire_error::weapon_damage_value(
         obj.turret_count,
         obj.is_gattling,
-        attacker_facts(entity, obj).current_weapon_number,
+        entity.current_weapon_number(),
         |slot| {
             get_weapon(entity, obj, slot, entities, rules, interner)
                 .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
@@ -641,15 +649,6 @@ pub(crate) fn open_topped_cargo_range(
     shortest
 }
 
-fn current_weapon_index(obj: &ObjectType, facts: AttackerFacts) -> i32 {
-    // GetCurrentWeapon70E1A0 reads CurrentWeaponNumber only with HasTurrets.
-    if obj.turret_count > 0 {
-        facts.current_weapon_number
-    } else {
-        0
-    }
-}
-
 /// `TechnoClass::GetCurrentWeapon @ 0x0070E1A0` (vt+0x3F4): GetWeapon
 /// (vt+0x3F8, [`get_weapon`]) of the gunner slot of a `TurretCount>0` type,
 /// slot 0 otherwise, so an occupied building answers its firing occupant's
@@ -661,7 +660,11 @@ pub fn current_weapon<'r>(
     rules: &'r RuleSet,
     interner: &StringInterner,
 ) -> Option<&'r WeaponType> {
-    let index = current_weapon_index(obj, attacker_facts(entity, obj));
+    let index = if obj.turret_count > 0 {
+        entity.current_weapon_number()
+    } else {
+        0
+    };
     get_weapon(entity, obj, index, entities, rules, interner)
 }
 
@@ -1155,7 +1158,7 @@ pub fn resolve_weapon_index<'a>(
         index,
         entities,
         interner,
-        entity.attack_target.target(),
+        entities.attack_target_of(entity.stable_id()),
     )
 }
 
@@ -1218,7 +1221,21 @@ fn open_transport_weapon(in_open_transport: bool, obj: &ObjectType) -> Option<i3
 ///   `MissileSpawn=` child (`0x0054E47D`; any other child crashes). Dormant:
 ///   arms C/D return 0 first for a type without both weapons, as every retail
 ///   `MissileSpawn=` type is.
-pub fn attacker_facts(entity: &GameEntity, obj: &ObjectType) -> AttackerFacts {
+pub fn attacker_facts(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    obj: &ObjectType,
+) -> AttackerFacts {
+    attacker_facts_with_effective_mission(entity, mission.effective(), obj)
+}
+
+/// Build [`AttackerFacts`] when the caller already carries the attacker's
+/// effective mission selector without a full [`MissionCom`] copy.
+pub(crate) fn attacker_facts_with_effective_mission(
+    entity: &GameEntity,
+    effective_mission: crate::sim::mission::MissionId,
+    obj: &ObjectType,
+) -> AttackerFacts {
     let kind = TechnoKind::from_category(entity.category());
     let deploy_fire_active = match kind {
         // Infantry5218F3..52190B reads Doing27..30, as predicate522510. The
@@ -1241,7 +1258,7 @@ pub fn attacker_facts(entity: &GameEntity, obj: &ObjectType) -> AttackerFacts {
         // `TechnoClass+0x1CC DrainTarget`, the live drain link (GSI-09.01).
         drain_target_active: entity.drain.target().is_some(),
         // `MissionClass::GetCurrentMission @ 0x005B3040`: current, else queued.
-        mission_is_unload: entity.mission.effective().known() == Some(MissionType::Unload),
+        mission_is_unload: effective_mission.known() == Some(MissionType::Unload),
         is_overpowered_building: entity.building.tesla_charge.is_overpowered(),
         aircraft_spawn_collision: false,
         ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),
@@ -1252,6 +1269,7 @@ pub fn attacker_facts(entity: &GameEntity, obj: &ObjectType) -> AttackerFacts {
 /// (headless fixtures) reads the occupied cell as clear land.
 pub(crate) fn techno_target_facts<'a>(
     target: &'a GameEntity,
+    target_status: crate::sim::entity_store::HotStatus,
     target_obj: &'a ObjectType,
     terrain: Option<&'a ResolvedTerrainGrid>,
     is_ally: bool,
@@ -1268,11 +1286,12 @@ pub(crate) fn techno_target_facts<'a>(
         kind: TechnoKind::from_category(target.category()),
         flight: TargetFlight::Live {
             entity: target,
+            status: target_status,
             terrain,
             rules,
             interner,
         },
-        on_bridge: target.on_bridge(),
+        on_bridge: target_status.on_bridge(),
         cell_land_type,
         submerged: target.cloak().is_some_and(|cloak| cloak.state() != 0),
         is_ally,
@@ -1543,8 +1562,10 @@ fn select_weapon_index_against_in_query_resolved(
                     attacker_entity.owner(),
                     target_entity.owner(),
                 );
+                let target_status = entities.status(target_id).unwrap_or_default();
                 let mut facts = techno_target_facts(
                     target_entity,
+                    target_status,
                     target_obj,
                     terrain,
                     is_ally,
@@ -1557,6 +1578,7 @@ fn select_weapon_index_against_in_query_resolved(
                 {
                     *flight = TargetFlight::InQuery {
                         entity: target_entity,
+                        status: target_status,
                         cells,
                         rules,
                         interner,
@@ -1921,7 +1943,7 @@ pub(crate) fn get_weapon_record<'r>(
         entities,
         rules,
         interner,
-        entity.attack_target.target(),
+        entities.attack_target_of(entity.stable_id()),
     )
 }
 
@@ -2085,7 +2107,11 @@ mod tests {
             &rules,
             host,
             obj,
-            &attacker_facts(host, obj),
+            &attacker_facts(
+                host,
+                world.substrate.entities.mission(1).unwrap_or_default(),
+                obj,
+            ),
             Some(&TargetFacts::Cell {
                 land_type: 0,
                 tile_in_water_set: false,
@@ -2229,7 +2255,7 @@ mod tests {
         let obj = rules.object("TURRET").unwrap();
         let mut entity = GameEntity::test_default(1, "TURRET", "Americans", 0, 0);
         entity.set_category_for_test(EntityCategory::Unit);
-        let mut attacker = attacker_facts(&entity, obj);
+        let mut attacker = attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj);
         attacker.current_weapon_number = 1;
         let sim = Simulation::new();
         let interner = crate::sim::intern::test_interner();

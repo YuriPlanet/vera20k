@@ -455,8 +455,9 @@ fn arm_full_ore_return(sim: &mut Simulation, miner: u64, rules: &crate::rules::r
         .collect();
     sim.substrate
         .update_miner(miner, |record| record.cargo = bales);
-    let entity = sim.substrate.entities.get_mut(miner).expect("miner");
-    entity
-        .mission
+    sim.substrate
+        .entities
+        .mission_mut_for_test(miner)
+        .expect("miner")
         .set_handler_state(MinerState::ReturnToRefinery.cursor());
 }

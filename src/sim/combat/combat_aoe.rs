@@ -888,10 +888,12 @@ impl AoECollector {
             return finalize_receiver_isolation_metadata(self.result, warhead);
         }
 
-        for entity in entities.values() {
-            if entity.lifecycle.in_limbo()
+        for (_, entity, core) in entities.iter_with_core() {
+            let status = core.status();
+            if status.in_limbo()
                 || crate::sim::occupancy::cell_list_layer_for_entity(
                     entity,
+                    status,
                     context.terrain.as_deref(),
                 )
                 .is_none()
@@ -901,7 +903,7 @@ impl AoECollector {
             // Dying corpses (uninit'd this tick, awaiting the end-of-tick drain)
             // are off the live object list — exclude them. A sold/captured corpse
             // keeps health>0, so gate on `dying`, not just health.
-            if entity.health.current() == 0 || entity.death.is_dying() {
+            if core.health().current() == 0 || status.is_dying() {
                 continue;
             }
 
@@ -1233,21 +1235,26 @@ fn push_airborne_aoe_damage(
     if entity_id == source_id && !source_self_admitted {
         return;
     }
-    let Some(entity) = entities.get(entity_id) else {
+    let Some((entity, core)) = entities.get_with_core(entity_id) else {
         return;
     };
+    let status = core.status();
     // `0x004893F2..0x00489410`: the member must be alive (`+0x90`), marked
     // (`+0x74`) and have Health left; its layer and height are not read.
     // VERA-only: the dying mark stands in for the IsAlive that
     // `ObjectClass::UnInit` (`0x005F65F0`) clears at once in gamemd.
-    if !entity.lifecycle.object_alive()
-        || !entity.lifecycle.cell_marked()
-        || entity.health.current() == 0
-        || entity.death.is_dying()
+    if !status.is_object_alive()
+        || !status.cell_marked()
+        || core.health().current() == 0
+        || status.is_dying()
     {
         return;
     }
-    let target = crate::sim::movement::ground_pose::object_location(entity, Some(terrain));
+    let target = crate::sim::movement::ground_pose::object_location(
+        entity,
+        status.on_bridge(),
+        Some(terrain),
+    );
     let impact_point = impact.world_point(impact_rx, impact_ry);
     let (impact_x, impact_y) = (impact_point.x, impact_point.y);
     let raw_distance_leptons = distance_3d_leptons(
@@ -1273,6 +1280,7 @@ fn push_airborne_aoe_damage(
     let distance_leptons = if entity.category() == EntityCategory::Aircraft
         && crate::sim::movement::air_movement::is_high_flying(
             entity,
+            status,
             Some(terrain),
             Some((rules, interner)),
         ) {
@@ -1322,10 +1330,11 @@ fn push_entity_aoe_damage(
     if entity_id == source_id && !source_self_admitted {
         return;
     }
-    let Some(entity) = entities.get(entity_id) else {
+    let Some((entity, core)) = entities.get_with_core(entity_id) else {
         return;
     };
-    if entity.health.current() == 0 || entity.death.is_dying() {
+    let status = core.status();
+    if core.health().current() == 0 || status.is_dying() {
         return;
     }
     // `0x00489710..0x00489759`: while ScenarioFlags bit 0x800 (HarvesterImmune,
@@ -1359,7 +1368,11 @@ fn push_entity_aoe_damage(
             });
         [x, y, z]
     } else {
-        let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         [location.x, location.y, location.z]
     };
     let distance_leptons = if entity.category() == EntityCategory::Structure && center_cell {

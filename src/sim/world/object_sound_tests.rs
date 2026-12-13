@@ -93,7 +93,7 @@ fn insert_structure(sim: &mut Simulation, id: u64, type_name: &str, cell: (u16, 
         false,
     );
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(id + 1));
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(entity);
     sim.add_entity_occupancy(id);
 }
 

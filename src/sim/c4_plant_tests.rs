@@ -193,9 +193,8 @@ fn mission_attacks_c4_arm_sends_a_demolition_man_to_sabotage() {
         let actor = spawn(&mut sim, &rules, kind, owner, 10, 10);
         sim.substrate
             .entities
-            .get_mut(actor)
+            .attack_target_mut_for_test(actor)
             .unwrap()
-            .attack_target
             .set_for_test(Some(TargetKind::Entity(target)));
         let now = sim.session.binary_frame();
         sim.substrate
@@ -204,7 +203,8 @@ fn mission_attacks_c4_arm_sends_a_demolition_man_to_sabotage() {
 
         sim.object_ai_visit_one(actor, Some(&rules), &mut ObjectAiCtx::default());
 
-        let entity = sim.substrate.entities.get(actor).unwrap();
+        let (entity, hot) = sim.substrate.entities.get_with_hot(actor).unwrap();
+        let mission = hot.mission();
         let case = format!("{owner} {kind} on {building}");
         if takes {
             assert_eq!(
@@ -212,10 +212,10 @@ fn mission_attacks_c4_arm_sends_a_demolition_man_to_sabotage() {
                 Some(NavTargetRef::object(target)),
                 "{case}"
             );
-            assert_eq!(entity.mission.queued(), SABOTAGE, "{case}");
-            assert_eq!(entity.mission.dispatch_timer().delay(), 1, "{case}");
+            assert_eq!(mission.queued(), SABOTAGE, "{case}");
+            assert_eq!(mission.dispatch_timer().delay(), 1, "{case}");
         } else {
-            assert_ne!(entity.mission.queued(), SABOTAGE, "{case}");
+            assert_ne!(mission.queued(), SABOTAGE, "{case}");
         }
     }
 }
@@ -238,7 +238,7 @@ fn a_hunting_demolition_man_whose_scan_finds_a_building_sabotages_it() {
     let entity = sim.substrate.entities.get(actor).unwrap();
     assert!(
         matches!(
-            entity.attack_target.target(),
+            sim.substrate.entities.attack_target_of(actor),
             Some(crate::sim::combat::TargetKind::Entity(id)) if id == target
         ),
         "the scan holds the building"
@@ -251,10 +251,11 @@ fn a_hunting_demolition_man_whose_scan_finds_a_building_sabotages_it() {
         "{:?}",
         entity.navigation.nav_com()
     );
+    let mission = sim.substrate.entities.mission(entity.stable_id()).unwrap();
     assert!(
-        entity.mission.current() == SABOTAGE || entity.mission.queued() == SABOTAGE,
+        mission.current() == SABOTAGE || mission.queued() == SABOTAGE,
         "{:?}",
-        entity.mission
+        mission
     );
 }
 
@@ -325,11 +326,9 @@ fn a_second_planter_leaves_the_first_charge_alone() {
         "no second flash"
     );
     let planter = sim.substrate.entities.get(second).unwrap();
+    let rearm = sim.substrate.entities.rearm_timer(second).unwrap();
     assert_eq!(
-        (
-            planter.seldom.rearm_timer.start_frame(),
-            planter.seldom.rearm_timer.duration()
-        ),
+        (rearm.start_frame(), rearm.duration()),
         (sim.session.binary_frame() as i32, rof)
     );
     assert_ne!(
@@ -381,8 +380,7 @@ fn a_sold_or_curtained_building_takes_no_charge() {
             0,
             "curtained {curtained}"
         );
-        let planter = sim.substrate.entities.get(tanya).unwrap();
-        assert_eq!(planter.seldom.rearm_timer.duration(), rof);
+        assert_eq!(sim.substrate.entities.rearm_timer(tanya).unwrap().duration(), rof);
         assert_eq!(sim.scenario_rng.logical_state(), after);
     }
 }
@@ -507,9 +505,9 @@ fn the_sourceless_blasts_kill_a_c4_infantryman_standing_in_its_cell() {
             .iter()
             .all(|visit| visit.2 == 1000 && visit.3 == "SA")
     );
-    let tanya = sim.substrate.entities.get(tanya).unwrap();
-    assert_eq!(tanya.health.current(), 0);
-    assert!(tanya.lifecycle.object_alive());
+    let (_, tanya_core) = sim.substrate.entities.get_with_core(tanya).unwrap();
+    assert_eq!(tanya_core.health().current(), 0);
+    assert!(tanya_core.status().is_object_alive());
 }
 
 /// NPatch (NPExt item 30, #2973): a demolition infantryman does not plant a

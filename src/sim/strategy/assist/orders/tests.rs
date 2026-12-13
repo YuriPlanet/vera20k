@@ -487,11 +487,9 @@ fn a_hurt_vehicle_is_sent_into_the_depot() {
         .spawn_object("TANK", "Americans", 6, 20, 64, &rules)
         .expect("a tank");
     // A fifth of its strength: under the line the retreat is called at.
-    sim.substrate
-        .entities
-        .get_mut(tank)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(tank)
         .expect("the tank")
-        .health
         .set_for_test(20);
     let depot = sim
         .spawn_object("DEPOT", "Americans", 20, 20, 255, &rules)
@@ -531,11 +529,9 @@ fn a_hurt_unit_without_depot_remains_held_even_in_a_won_fight() {
     let tank = sim
         .spawn_object("TANK", "Americans", 6, 20, 64, &rules)
         .expect("a tank");
-    sim.substrate
-        .entities
-        .get_mut(tank)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(tank)
         .expect("the tank")
-        .health
         .set_for_test(20);
     // Two more of ours, whole, and one of theirs across the field.
     sim.spawn_object("TANK", "Americans", 9, 20, 64, &rules)
@@ -612,7 +608,7 @@ fn a_capture_order_walks_the_rifleman_into_the_building() {
             let unit = sim.substrate.entities.get(gi).expect("the rifleman");
             log::debug!(
                 "frame {frame}: mission {:?} nav {:?}",
-                unit.mission.effective(),
+                sim.entities().mission(unit.stable_id()).map(|m| m.effective()),
                 unit.navigation.nav_com()
             );
         }
@@ -884,11 +880,9 @@ fn the_wrench_is_clicked_once_per_wound() {
     let hurt = sim
         .spawn_object("GAPOWR", "Americans", 16, 16, 255, &rules)
         .expect("a power plant");
-    sim.substrate
-        .entities
-        .get_mut(hurt)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(hurt)
         .expect("the plant")
-        .health
         .set(300);
 
     let mut brain = AssistBrain::new(0xA17);
@@ -951,20 +945,16 @@ fn a_hero_pulls_out_well_before_the_ordinary_line() {
     let boris = sim
         .spawn_object("BORIS", "Russians", 14, 14, 255, &rules)
         .expect("Boris");
-    sim.substrate
-        .entities
-        .get_mut(boris)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(boris)
         .expect("Boris")
-        .health
         .set(150);
     let gi = sim
         .spawn_object("E1", "Russians", 12, 14, 255, &rules)
         .expect("a conscript");
-    sim.substrate
-        .entities
-        .get_mut(gi)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(gi)
         .expect("the conscript")
-        .health
         .set(93);
 
     let mut brain = AssistBrain::new(0xA17);
@@ -1811,11 +1801,9 @@ fn a_hurt_unit_walks_to_the_nearest_repair_bay() {
     let tank = sim
         .spawn_object("TANK", "Americans", 6, 20, 64, &rules)
         .expect("a tank");
-    sim.substrate
-        .entities
-        .get_mut(tank)
+    sim.entities_mut_for_test()
+        .health_mut_for_test(tank)
         .expect("the tank")
-        .health
         .set_for_test(20);
     let near = sim
         .spawn_object("DEPOT", "Americans", 8, 20, 255, &rules)

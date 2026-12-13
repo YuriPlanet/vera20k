@@ -99,7 +99,7 @@ fn spawn(
 ) -> u64 {
     let id = sim.next_stable_object_id();
     let type_ref = sim.interner.intern(type_id);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let entity = GameEntity::new_at_frame_zero_for_test(
         id,
         10,
         10,
@@ -113,9 +113,10 @@ fn spawn(
         5,
         false,
     );
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.lifecycle.set_cell_marked_for_test(true);
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_pair(entity);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, id + 1);
     id
 }
@@ -131,16 +132,17 @@ fn spawn_building(
     let id = spawn(sim, owner, type_id, EntityCategory::Structure, health);
     sim.substrate
         .entities
-        .get_mut(id)
+        .status_mut_for_test(id)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(limbo);
     append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     id
 }
 
 fn selling(sim: &Simulation, id: u64) -> bool {
-    sim.substrate.entities.get(id).unwrap().building_down()
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    entity.building_down(hot.mission())
 }
 
 /// A computer house past the attack-suppression window, with one live
@@ -1351,7 +1353,7 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         let kind = sim.interner.intern(name);
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 rx,
                 ry,
@@ -1367,9 +1369,9 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
             ));
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
     }
 
@@ -1377,7 +1379,7 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
     // `ConYards` holds no units, so this must not count or become the centre.
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             3,
             5,
             5,
@@ -1393,9 +1395,9 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         ));
     sim.substrate
         .entities
-        .get_mut(3)
+        .status_mut_for_test(3)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
 
     bias_base_center_to_spawn(&mut sim, &rules, owner);
@@ -1405,4 +1407,26 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         Some((22, 22)),
         "the living yard takes the centre, not the nearer zero-health yard or unit"
     );
+}
+
+#[test]
+fn next_gen_holds_off_the_native_fire_sale_while_assessing_a_setback() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let (mut sim, rules, owner, building) = last_legs_fixture("VeraAI=yes");
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    assert!(house.plays_commander());
+    sim.session.set_binary_frame_for_test(4000);
+    building_strategy(
+        &mut sim,
+        &rules,
+        owner,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(!selling(&sim, building));
+    assert!(!sim.houses[&owner].strategy_emergency().all_to_hunt_bias());
 }

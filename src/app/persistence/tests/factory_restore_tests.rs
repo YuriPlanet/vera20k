@@ -122,7 +122,7 @@ fn wallet_survives_prepared_load_and_active_cancellation_body() {
     // placement uses the same raw fixture boundary as production replay tests.
     let producer_id = saved.substrate_mut_for_test().allocate_stable_id();
     let producer_type = saved.interner().get("OTHER").unwrap();
-    let mut producer = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+    let (mut producer, mut producer_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
         producer_id,
         0,
         0,
@@ -136,10 +136,13 @@ fn wallet_survives_prepared_load_and_active_cancellation_body() {
         5,
         false,
     );
-    producer.lifecycle.set_in_limbo_for_test(false);
-    producer.set_in_playfield(true);
     producer.building_art.set_actually_placed_for_test(true);
-    saved.entities_mut_for_test().insert(producer);
+    let status = producer_hot.status_mut_for_test();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status.set_in_playfield_for_test(true);
+    saved
+        .entities_mut_for_test()
+        .insert_pair((producer, producer_hot));
     saved
         .entities_mut_for_test()
         .finish_building_construction_for_test(producer_id);
@@ -293,14 +296,7 @@ fn factory_restore_admits_a_transferred_held_techno() {
         .expect("valid transferred head survives the resource-aware admission path");
     let restored = &prepared.simulation;
     assert_eq!(restored.entities().get(parent).unwrap().owner(), target);
-    assert!(
-        restored
-            .entities()
-            .get(parent)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(restored.entities().status(parent).unwrap().in_limbo());
     assert_eq!(
         restored
             .production()
@@ -386,9 +382,10 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
             }
             "retained-playfield" => {
                 saved
-                    .entity_mut_for_test(parent)
+                    .entities_mut_for_test()
+                    .status_mut_for_test(parent)
                     .unwrap()
-                    .set_in_playfield(true);
+                    .set_in_playfield_for_test(true);
             }
             "absent-house" => {
                 saved.houses_mut_for_test().remove_for_test(&owner);
@@ -428,16 +425,17 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
         });
         let identities: Vec<_> = saved
             .entities()
-            .values()
-            .map(|entity| {
+            .iter_with_core()
+            .map(|(id, entity, core)| {
+                let status = core.status();
                 (
-                    entity.stable_id(),
+                    id,
                     entity.type_ref(),
                     entity.owner(),
-                    entity.health.current(),
-                    entity.death.is_dying(),
-                    entity.lifecycle,
-                    entity.in_playfield(),
+                    core.health().current(),
+                    status.is_dying(),
+                    status.lifecycle(),
+                    status.in_playfield(),
                     entity.techno_ctor_random_word(),
                     entity.seldom.spawn_owner_id,
                     entity.spawn_manager().map(|manager| {
@@ -494,27 +492,30 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
         assert_eq!(
             restored
                 .entities()
-                .values()
-                .map(|entity| (
-                    entity.stable_id(),
-                    entity.type_ref(),
-                    entity.owner(),
-                    entity.health.current(),
-                    entity.death.is_dying(),
-                    entity.lifecycle,
-                    entity.in_playfield(),
-                    entity.techno_ctor_random_word(),
-                    entity.seldom.spawn_owner_id,
-                    entity.spawn_manager().map(|manager| manager
-                        .slots()
-                        .iter()
-                        .map(|slot| slot.spawn())
-                        .collect::<Vec<_>>()),
-                    entity.seldom.slave.owner(),
-                    restored
-                        .slave_manager_record_for_test(entity.stable_id())
-                        .cloned(),
-                ))
+                .iter_with_core()
+                .map(|(id, entity, core)| {
+                    let status = core.status();
+                    (
+                        id,
+                        entity.type_ref(),
+                        entity.owner(),
+                        core.health().current(),
+                        status.is_dying(),
+                        status.lifecycle(),
+                        status.in_playfield(),
+                        entity.techno_ctor_random_word(),
+                        entity.seldom.spawn_owner_id,
+                        entity.spawn_manager().map(|manager| manager
+                            .slots()
+                            .iter()
+                            .map(|slot| slot.spawn())
+                            .collect::<Vec<_>>()),
+                        entity.seldom.slave.owner(),
+                        restored
+                            .slave_manager_record_for_test(entity.stable_id())
+                            .cloned(),
+                    )
+                })
                 .collect::<Vec<_>>(),
             identities,
             "{label}"
@@ -607,13 +608,18 @@ fn factory_restore_rejects_inconsistent_roots() {
                     .entity_id = Some(parent);
             }
             "revealed-root" => saved
-                .entity_mut_for_test(parent)
+                .entities_mut_for_test()
+                .status_mut_for_test(parent)
                 .unwrap()
-                .lifecycle
+                .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(false),
             "marked-root" => {
-                let entity = saved.entity_mut_for_test(parent).unwrap();
-                entity.lifecycle.set_cell_marked_for_test(true);
+                saved
+                    .entities_mut_for_test()
+                    .status_mut_for_test(parent)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_cell_marked_for_test(true);
             }
             "logic-root" => saved.set_logic_order_for_test(vec![parent]),
             "missing-entity" => {

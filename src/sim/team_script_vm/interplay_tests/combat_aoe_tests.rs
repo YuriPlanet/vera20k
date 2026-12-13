@@ -119,9 +119,9 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             .set_infantry_doing_verified(fixture.doing)
             .unwrap();
         victim.animation = fixture.animation.map(crate::sim::animation::Animation::new);
-        victim.health.set_for_test(health);
         victim.set_sub_cell_for_test(Some(2));
-        victim.set_on_bridge(
+        let mut victim_status = crate::sim::entity_store::HotStatus::default();
+        victim_status.set_on_bridge_for_test(
             fixture
                 .entry_case
                 .as_ref()
@@ -147,16 +147,10 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                 .unwrap()
                 .set_step_head_for_test(Some(head));
         }
-        victim.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(mission),
-            suspended: MissionId::NONE,
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
+        let snap_live_setter_facing = fixture
+            .entry_case
+            .as_ref()
+            .is_some_and(|c| c["live_setter"] == true);
         if let Some(case) = fixture
             .entry_case
             .as_ref()
@@ -164,7 +158,6 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         {
             use crate::sim::components::{DriveCoord, FootPathQueue};
             use crate::sim::timer::CdTimer;
-            victim.body_facing.snap(0x4000, 0);
             victim
                 .infantry_mut_for_test()
                 .unwrap()
@@ -212,6 +205,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             // head, WarpingIn (`+0x271`) through the teleport's warp-in.
             if case["warp_out"] == true {
                 victim.set_temporal_for_test(
+                    &mut victim_status,
                     crate::sim::temporal::TemporalState::warped_by_for_test(99),
                 );
             }
@@ -230,7 +224,32 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                 );
             }
         }
+        let victim_id = victim.stable_id();
         entities.insert(victim);
+        *entities.status_mut_for_test(victim_id).unwrap() = victim_status;
+        entities
+            .health_mut_for_test(victim_id)
+            .unwrap()
+            .set_for_test(health);
+        entities
+            .mission_mut_for_test(victim_id)
+            .unwrap()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_known(mission),
+                suspended: MissionId::NONE,
+                queued: MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 0,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::at_frame(0),
+            });
+        if snap_live_setter_facing {
+            entities
+                .body_facing_mut_for_test(victim_id)
+                .unwrap()
+                .snap(0x4000, 0);
+        }
 
         let mut occupancy = OccupancyGrid::new();
         occupancy.add(
@@ -366,9 +385,12 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             None,
             &mut Vec::new(),
         );
-        let victim = world.entities().get(2).expect("victim remains represented");
+        let (victim, victim_hot) = world
+            .entities()
+            .get_with_hot(2)
+            .expect("victim remains represented");
         Outcome {
-            health: victim.health.current(),
+            health: victim_hot.health().current(),
             fear: victim
                 .infantry_for_test()
                 .as_ref()
@@ -378,7 +400,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                 .locomotor
                 .as_ref()
                 .and_then(|l| l.walk_destination_cell()),
-            queued_mission: victim.mission.queued(),
+            queued_mission: victim_hot.mission().queued(),
             rng_changed: world.scenario_rng().state() != before_rng,
             rng_indices: {
                 let state = world.scenario_rng().logical_state();
@@ -399,8 +421,14 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                     "destination": coord(loco.walk_destination()), "head": coord(loco.step_head()),
                     "queue": victim.navigation.path_replay().directions().iter().map(|&v| if v == 255 { -1 } else { i32::from(v) }).collect::<Vec<_>>(),
                     "reference": victim.navigation.path_replay().reference_cell(),
-                    "queued_mission": victim.mission.queued().raw(),
-                    "facing": u32::from(victim.body_facing.destination()) * 65537,
+                    "queued_mission": victim_hot.mission().queued().raw(),
+                    "facing": u32::from(
+                        world
+                            .entities()
+                            .body_facing(victim.stable_id())
+                            .unwrap()
+                            .destination()
+                    ) * 65537,
                     "moving": u8::from(loco.walk_is_moving().unwrap()), "powered": u8::from(loco.is_powered()),
                     "blocked": u8::from(path.path_blocked()),
                     "movement_timer": [path.movement_timer().start_frame(), path.movement_timer().duration()],

@@ -143,6 +143,8 @@ pub(crate) fn dispatch_launcher_preview_event(
         // Baked into a battle's colour tables when it loads, like the sprite
         // atlas that reads them.
         E::HouseColorStrengthChanged(strength) => settings.choose_house_color_strength(strength),
+        #[cfg(target_os = "android")]
+        E::PlacementOffsetChanged(offset) => settings.choose_placement_offset(offset),
         E::ScorePreview(volume) => {
             apply_volume(audio, &mut sounds, settings, AudioVolume::Score, volume)
         }
@@ -178,6 +180,9 @@ fn apply_box(
     id: C,
     on: bool,
 ) {
+    let zoom_option = id == C::MouseWheelZoom;
+    #[cfg(target_os = "android")]
+    let zoom_option = zoom_option || id == C::PinchZoom;
     match id {
         C::FullScreen => App::set_full_screen(platform, settings, on),
         C::OriginalShape => App::sync_zoom_pass(platform, renderer, settings),
@@ -189,7 +194,7 @@ fn apply_box(
             let _ =
                 crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
-        C::MouseWheelZoom if !on && !crate::app::input::camera::player_zooms(settings) => {
+        _ if zoom_option && !on && !crate::app::input::camera::player_zooms(settings) => {
             crate::app::input::camera::reset_view_distance(
                 platform,
                 renderer,
@@ -198,6 +203,11 @@ fn apply_box(
                 match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             )
+        }
+        #[cfg(target_os = "android")]
+        C::ShiftQueue if !on => {
+            // The drawer can no longer show the repeat toggle.
+            *match_state.input.build_repeat_mut() = Default::default();
         }
         C::LockCursor => platform.choose_cursor_lock(on),
         C::VeraIcon => show_vera_icon(platform, config, settings, on),

@@ -11,6 +11,9 @@
 //! (`vera20k-sim-commander`), of the team scripts (`vera20k-sim-teams`) and
 //! of the module host.
 
+// Authored campaigns can start team scripts on their first frame.
+#[cfg(all(test, tests_vera_ai))]
+mod campaign_tests;
 // The simulation modules' tests, which load scenarios with their drivers.
 #[cfg(all(test, tests_sim_ext_modules))]
 mod ext_module_tests;

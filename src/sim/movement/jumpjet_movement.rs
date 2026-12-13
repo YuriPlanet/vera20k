@@ -39,8 +39,8 @@ use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
 use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
 
-pub(crate) fn owner_mission_is_enter(owner: &crate::sim::game_entity::GameEntity) -> bool {
-    owner.mission.queued().raw() == 7 || owner.mission.effective().raw() == 7
+pub(crate) fn owner_mission_is_enter(mission: crate::sim::mission::MissionCom) -> bool {
+    mission.queued().raw() == 7 || mission.effective().raw() == 7
 }
 
 /// Publish `runtime`, the in-progress instance, before an owner call; after
@@ -228,7 +228,12 @@ impl JumpjetOrderHost for WorldOrderHost<'_> {
         self.owner().locomotor.as_ref().unwrap().balloon_hover()
     }
     fn mission_is_enter(&self) -> bool {
-        owner_mission_is_enter(self.owner())
+        owner_mission_is_enter(
+            self.substrate
+                .entities
+                .mission(self.id)
+                .unwrap_or_default(),
+        )
     }
     /// The owner's Location (`+0x9C`).
     fn location(&self) -> DriveCoord {
@@ -333,10 +338,10 @@ pub(crate) fn release_jumpjet_occupation_before_foot_limbo(
     id: u64,
     ares: bool,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return;
     };
-    if entity.lifecycle.in_limbo() {
+    if status.in_limbo() {
         return;
     }
     let eligible = entity.locomotor.as_ref().is_some_and(|locomotor| {
@@ -488,8 +493,8 @@ fn jumpjet_lift_ends_unload(
     rules: &crate::rules::ruleset::RuleSet,
 ) {
     use crate::sim::mission::authority::LiveReadyInputProvider;
-    let unloading = entities.get(id).is_some_and(|entity| {
-        entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Unload)
+    let unloading = entities.mission(id).is_some_and(|mission| {
+        mission.effective().known() == Some(crate::sim::mission::MissionType::Unload)
     });
     if !unloading {
         return;
@@ -599,7 +604,7 @@ fn jumpjet_failed_stop(
     call_follow_ups: &mut CallFollowUps,
     id: u64,
 ) {
-    let Some(health) = entities.get(id).map(|e| e.health.current()) else {
+    let Some(health) = entities.health(id).map(|h| h.current()) else {
         return;
     };
     if health <= 0 {

@@ -97,9 +97,8 @@ fn an_open_topped_abductor_puts_only_an_allied_rider_on_guard() {
     for id in [ally, enemy] {
         sim.substrate
             .entities
-            .get_mut(id)
+            .health_mut_for_test(id)
             .unwrap()
-            .health
             .set_for_test(10);
         assert!(sim.ares_conduct_abduction(
             catcher,
@@ -113,9 +112,8 @@ fn an_open_topped_abductor_puts_only_an_allied_rider_on_guard() {
     let mission = |id| {
         sim.substrate
             .entities
-            .get(id)
+            .mission(id)
             .unwrap()
-            .mission
             .current()
             .known()
     };

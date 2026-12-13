@@ -330,9 +330,9 @@ pub(crate) fn infantry_stop_driver(
     id: u64,
     rules: &RuleSet,
 ) -> Result<(), String> {
-    let actor = substrate
+    let (actor, status) = substrate
         .entities
-        .get(id)
+        .get_with_status(id)
         .ok_or("retired failed-path receiver")?;
     let facts = super::infantry_action::DoActionType::of(&*interner, actor.type_ref(), rules)
         .ok_or("failed-path receiver requires the Infantry type")?;
@@ -345,12 +345,15 @@ pub(crate) fn infantry_stop_driver(
         .infantry
         .as_ref()
         .is_some_and(|infantry| infantry.is_prone());
-    let on_bridge = actor.on_bridge();
+    let on_bridge = status.on_bridge();
     let coord = ground_pose::position_world_coord(&actor.position);
     //0x51DB68..0x51DB7A: the 16-bit facing (+388) becomes an octant through
     //`((facing >> 12) + 1) >> 1 & 7`.
     let direction = i32::from(crate::util::direction_tables::dir_from_facing16(
-        actor.body_facing_current(session.binary_frame()),
+        substrate
+            .entities
+            .body_facing_current(id, session.binary_frame())
+            .unwrap_or(0),
     ));
     let requested = failed_path_requested_action(doing, prone);
     apply_infantry_do_action(
@@ -1002,16 +1005,16 @@ fn finish_exhausted_walk_retry(
         .navigation
         .path_runtime_mut()
         .clear_scold_latch(); //75B0A9, even when the guard was zero.
-    let actor = substrate
+    let (actor, status) = substrate
         .entities
-        .get(id)
+        .get_with_status(id)
         .ok_or("retired exhausted Walk actor")?;
     let destination = actor
         .locomotor
         .as_ref()
         .and_then(|loco| loco.walk_destination())
         .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-    if actor.in_playfield()
+    if status.in_playfield()
         && !foot_can_reach_navigation_cell(
             playfield_bounds,
             playfield_size_height,
@@ -1058,10 +1061,7 @@ fn finish_exhausted_walk_retry(
     // setter's notes apply after the target checks below (0x0075B18A..); in
     // retail only a Wasm `DeployAllowed` deploy is among them.
     //75B18A asks a nonnull target's+4C even when3D5 will then be false.
-    let target = substrate
-        .entities
-        .get(id)
-        .and_then(|e| e.attack_target.target());
+    let target = substrate.entities.attack_target_of(id);
     if let Some(target) = target {
         let coordinate = super::navcom::nav_target_coordinate(
             target.into(),
@@ -1072,12 +1072,12 @@ fn finish_exhausted_walk_retry(
             map.resolved_terrain.as_ref(),
             Some((rules, &*interner)),
         )?;
-        let actor = substrate
+        let status = substrate
             .entities
-            .get(id)
+            .status(id)
             .ok_or("retired exhausted Walk actor")?;
-        if actor.in_playfield()
-            && actor.attack_target.target().is_some()
+        if status.in_playfield()
+            && substrate.entities.attack_target_of(id).is_some()
             && !foot_can_reach_navigation_cell(
                 playfield_bounds,
                 playfield_size_height,

@@ -54,6 +54,7 @@ pub fn native_in_game_shell_active(
         && matches!(
             menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
+                | crate::ui::pause_menu::InGameMenuState::GameControls
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
                 | crate::ui::pause_menu::InGameMenuState::Sound
                 | crate::ui::pause_menu::InGameMenuState::Keyboard
@@ -64,6 +65,7 @@ pub fn native_in_game_shell_active(
         && (matches!(
             menus.in_game_menu(),
             crate::ui::pause_menu::InGameMenuState::Menu
+                | crate::ui::pause_menu::InGameMenuState::GameControls
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
         ) || shell_art.skirmish_chrome().is_some())
         && crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(

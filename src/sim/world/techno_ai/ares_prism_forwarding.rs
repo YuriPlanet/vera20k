@@ -192,7 +192,8 @@ fn weapon0_flh(
     rules: &RuleSet,
     id: u64,
 ) -> Option<ProjectileCoord> {
-    let entity = entities.get(id)?;
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let hot = entities.hot_at(slot);
     let object = interner.object_type(entity.type_ref(), rules)?;
     Some(
         fire_coord::fire_coordinate(
@@ -202,7 +203,11 @@ fn weapon0_flh(
             terrain,
             binary_frame,
             rules,
-            &fire_coord::FireSource::of_entity(entity),
+            &fire_coord::FireSource::of_entity(
+                entity,
+                hot.body_facing(),
+                hot.attack_target().target(),
+            ),
             object,
             0,
             entity.seldom.weapon_burst.index(),
@@ -766,10 +771,10 @@ fn validate_support_tower(
     slave: u64,
 ) -> bool {
     let entities = entity_store;
-    let Some(entity) = entities.get(slave) else {
+    let Some((entity, status)) = entities.get_with_status(slave) else {
         return false;
     };
-    if !entity.lifecycle.object_alive() {
+    if !status.is_object_alive() {
         return false;
     }
     let Some((object, prism)) = tower_type(entity_store, interner, rules, slave) else {
@@ -779,7 +784,7 @@ fn validate_support_tower(
         return false;
     }
     let now = binary_frame as i32;
-    let mission = entity.mission.effective();
+    let mission = entity_store.mission(slave).unwrap_or_default().effective();
     let busy = [
         MissionType::Attack,
         MissionType::Construction,
@@ -796,7 +801,7 @@ fn validate_support_tower(
         || slave == target
         || entity.building.pending_building_fire.remaining_ticks() >= 1
         || entity.drain.draining_me().is_some()
-        || entity.is_warped_out()
+        || status.is_warped_out()
         || busy
         || !ares_is_powered(entity_store, interner, houses, slave, rules)
         || !ares_is_operated(entity_store, interner, slave, rules)
@@ -1164,15 +1169,21 @@ fn start_charge_anim(
         id,
         ACTIVE_ANIM_SLOT,
     );
-    let Some((entity, object)) = substrate
+    let Some((entity, health, object)) = substrate
         .entities
-        .get(id)
-        .and_then(|entity| Some((entity, interner.object_type(entity.type_ref(), rules)?)))
+        .get_with_core(id)
+        .and_then(|(entity, core)| {
+            Some((
+                entity,
+                core.health(),
+                interner.object_type(entity.type_ref(), rules)?,
+            ))
+        })
     else {
         return;
     };
     let damaged = requested_damage_state(
-        entity.health,
+        health,
         object.strength,
         rules.general.condition_yellow,
     );
@@ -1323,11 +1334,7 @@ pub(super) fn update_prism(
         }
         DelayedFire::Weapon(slot) => {
             let weapon = slot.index();
-            if let Some(target) = sim
-                .substrate
-                .entities
-                .get(id)
-                .and_then(|entity| entity.attack_target.target())
+            if let Some(target) = sim.substrate.entities.attack_target_of(id)
                 && fire_error_at(
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,

@@ -1086,7 +1086,10 @@ fn buildings(sim: &Simulation, owner: crate::sim::intern::InternedId) -> usize {
         .filter(|entity| {
             entity.owner() == owner
                 && entity.category() == crate::map::entities::EntityCategory::Structure
-                && !entity.lifecycle.in_limbo()
+                && sim
+                    .entities()
+                    .status(entity.stable_id())
+                    .is_none_or(|status| !status.lifecycle().in_limbo())
         })
         .count()
 }
@@ -1097,7 +1100,12 @@ fn stands(sim: &Simulation, owner: crate::sim::intern::InternedId, name: &str) -
         return false;
     };
     sim.entities().values().any(|entity| {
-        entity.owner() == owner && entity.type_ref() == type_id && !entity.lifecycle.in_limbo()
+        entity.owner() == owner
+            && entity.type_ref() == type_id
+            && sim
+                .entities()
+                .status(entity.stable_id())
+                .is_none_or(|status| !status.lifecycle().in_limbo())
     })
 }
 

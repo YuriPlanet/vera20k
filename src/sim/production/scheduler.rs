@@ -1161,9 +1161,13 @@ mod tests {
         ));
         assert_eq!(production.demands()[0].scope(), &[10, 20]);
         assert_eq!(
-            production
-                .demand_mut()
-                .cancel_matching(owner, ty, &[10], false),
+            production.demand_mut().cancel_matching(
+                owner,
+                ProductionCategory::Vehicle,
+                ty,
+                &[10],
+                false
+            ),
             1
         );
         assert_eq!(production.demands().len(), 1);

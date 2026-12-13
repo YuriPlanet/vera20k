@@ -205,7 +205,7 @@ pub(crate) fn stock_strike_damage_on_building(
     {return None;}
     let entity=sim.entities().get(target)?;
     if entity.category()!=crate::map::entities::EntityCategory::Structure
-        || entity.health.current()<=0 || entity.lifecycle.in_limbo()
+        || !sim.entities().is_alive(target) || sim.entities().in_limbo(target)
     {return None;}
     let id=sim.interner.get(warhead)?;
     let event=EntityDamageEvent::area(target,damage,0,RAD_NO_ATTACKER,None,id);
@@ -478,12 +478,12 @@ pub(crate) fn affected_veterancy_allows(
 /// `AffectsBelowPercent=` pair, and an unset pair leaves every target in.
 pub(crate) fn warhead_health_in_threshold(
     warhead: &crate::rules::warhead_type::WarheadType,
-    target: &crate::sim::game_entity::GameEntity,
+    health: Health,
     object: &crate::rules::object_type::ObjectType,
 ) -> bool {
     !warhead.health_check()
         || health_in_threshold(
-            target.health.current(),
+            health.current(),
             object.strength,
             warhead.affects_above_percent,
             warhead.affects_below_percent,
@@ -532,6 +532,7 @@ pub(crate) fn warhead_invoker_allows(
 pub(crate) fn warhead_triggers_allow(
     warhead: &crate::rules::warhead_type::WarheadType,
     target: &crate::sim::game_entity::GameEntity,
+    target_health: Health,
     object: Option<&crate::rules::object_type::ObjectType>,
     invoker: Option<u64>,
     global_ignore_invoker_state: bool,
@@ -540,7 +541,7 @@ pub(crate) fn warhead_triggers_allow(
         let Some(object) = object else {
             return false;
         };
-        if !warhead_health_in_threshold(warhead, target, object) {
+        if !warhead_health_in_threshold(warhead, target_health, object) {
             return false;
         }
     }

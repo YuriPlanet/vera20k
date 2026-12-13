@@ -91,6 +91,8 @@ pub struct SavedSeed {
     pub description: super::SeedDescription,
     /// Windows FILETIME ticks (100 ns since 1601), from the enumeration record.
     pub last_write_time: u64,
+    pub dimensions: Option<[u16; 2]>,
+    pub players: i32,
 }
 
 impl SavedSeed {
@@ -130,7 +132,28 @@ fn list_folder(dir: &Path, folder: SeedFolder) -> Vec<SavedSeed> {
                 .map_or(crate::rules::ini_parser::IniSection::empty(), |ini| {
                     ini.section_or_empty("RandomMap")
                 });
+            let players = section.read_int("NumPlayers", 0);
+            let dimensions = ini.as_ref().and_then(|_| {
+                let options = RmgOptions {
+                    num_players: players,
+                    width: section.read_int("Width", -1),
+                    height: section.read_int("Height", -1),
+                    map_type: section.read_int("MapType", -1),
+                    ..Default::default()
+                };
+                if !(2..=super::MAX_PLAYERS).contains(&players)
+                    || !(0..=super::MAX_SIZE_OPTION).contains(&options.width)
+                    || !(0..=super::MAX_SIZE_OPTION).contains(&options.height)
+                    || options.map_type < 0
+                {
+                    return None;
+                }
+                let (w, h) = super::MapGeometry::from_options(&options).map_size();
+                Some([w as u16, h as u16])
+            });
             Some(SavedSeed {
+                players,
+                dimensions,
                 // Read using the full enumeration name; actions use the bounded
                 // copy at 0x00597E96, even if the boundary splits an ANSI character.
                 file_name: SavedSeedFile {
@@ -394,6 +417,9 @@ mod tests {
         let listed = list_saved_seeds(&dir);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].description, "Desert Duel");
+        assert_eq!(listed[0].players, 6);
+        let (w, h) = super::super::MapGeometry::from_options(&options).map_size();
+        assert_eq!(listed[0].dimensions, Some([w as u16, h as u16]));
 
         let loaded =
             load_saved_seed(&path, &RmgOptions::default(), "Random Map", false).expect("load");

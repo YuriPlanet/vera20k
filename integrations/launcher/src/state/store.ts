@@ -1,5 +1,8 @@
+import { readView } from '../features/mapBrowser';
+import { DEFAULT_SKIRMISH_RULES } from '../features/presets';
 import type { BackdropMode } from '../earth/spinningEarth';
 import type { LastLaunchMeta } from '../features/postMatch';
+import type { MatchDefaults } from '../backend/gameOptions';
 import { DEFAULT_MENU_MUSIC_VOLUME } from '../features/menuMusic';
 import type { UpdatesUiState } from '../features/updateModal';
 import { DEFAULT_UI_LANG, I18N, detectSystemUiLang, pickLang, type UiLang } from '../i18n/translations';
@@ -40,7 +43,7 @@ import {
   type AchievementCategory,
   type AchievementRecord,
 } from '../features/achievementBadges';
-import type { RmgHistoryEntry } from '../features/rmgAndChat';
+import { ONLINE_MAP_CATEGORIES, type RmgHistoryEntry } from '../features/rmgAndChat';
 import {
   getStockRoomModeById,
   getStockRoomModeByName,
@@ -63,6 +66,8 @@ import {
 } from './catalog';
 
 export interface LauncherEngineState {
+  matchDefaults: (MatchDefaults & { target: string; revision: string }) | null;
+  savingSkirmishRules: boolean;
   veraBin: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
@@ -109,7 +114,8 @@ export interface LauncherDiscordState {
 
 export interface LauncherMapFilterState {
   onlyFavorites: boolean;
-  players: 'all' | '2' | '4' | '6' | '8' | '8+';
+  players: string;
+  size: string;
   theater: string;
   source: string;
   sort: MapSortMode;
@@ -133,6 +139,7 @@ export interface LauncherOnlineRoomState {
   members: OnlineRoomMember[];
   readyMap: Record<string, boolean>;
   allReadyNotifiedKey: string | null;
+  rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
   localMapPath: string | null;
@@ -142,7 +149,8 @@ export interface LauncherOnlineRoomState {
   officialRuleset: Record<string, unknown> | null;
   roomEdition: 'yr' | 'ra2';
   roomProbe: { key: string; result: RoomMapProbeResult | null; error: string } | null;
-  mapDownloading: boolean;
+  localSync: 'syncing' | 'downloading' | 'mapNeeded' | 'checkFailed' | 'syncFailed' | 'mapMismatch' | null;
+  compatibility: Map<string, 'versionMismatch' | 'rulesMismatch'>;
   mapUploading: boolean;
   activeMatchId: string | null;
   startPending: boolean;
@@ -186,7 +194,8 @@ export interface LauncherOnlineState {
   liveChannels: LobbyChannelSummary[];
   liveMatches: LobbyMatchSummary[];
   liveRunning: LobbyMatchSummary[];
-  leaderboard: LobbyLeaderboardResponse | null;
+  // undefined while waiting for the first response, null if it failed.
+  leaderboard: LobbyLeaderboardResponse | null | undefined;
   selectedSeason: number | null;
   catalog: OnlineMapCatalogResponse | null;
   catalogLoading: boolean;
@@ -208,7 +217,10 @@ export interface LauncherOnlineState {
 export interface LauncherCampaignState {
   selectedCampaignId: string;
   selectedScenario: string;
-  difficulty: number;
+  /** An unset choice is initialized once from the installed game. */
+  difficulty: number | null;
+  gameSpeed: number | null;
+  cheats: boolean | null;
   search: string;
   medals: CampaignMedalsMap;
 }
@@ -222,12 +234,11 @@ export interface LauncherAchievementsState {
 
 export interface LauncherSkirmishState {
   mapPath: string;
-  mapSearch: string;
-  onlyFavorites: boolean;
   mapSort: MapSortMode;
   teamsCount: number;
   gameMode: number;
-  gameSpeed: number;
+  gameSpeed: number | null;
+  cheats: boolean | null;
   credits: number;
   unitCount: number;
   techLevel: number;
@@ -307,6 +318,38 @@ export interface ActiveRoomOptions {
   bans: ActiveRoomBans;
 }
 
+export function freshRoomOptions(): ActiveRoomOptions {
+  return {
+    speed: '60 FPS (Fast)',
+    credits: 10000,
+    unitCount: 10,
+    techLevel: 10,
+    shortGame: true,
+    superweapons: false,
+    superweaponLimit: 0,
+    mcvRepacks: true,
+    bases: true,
+    crates: false,
+    upgradeCrateLimit: 0,
+    extraUpgradeCrates: false,
+    fogOfWar: false,
+    buildOffAlly: true,
+    multiEngineer: false,
+    harvesterTruce: false,
+    bridgesDestroyable: true,
+    allyChangeAllowed: true,
+    noHarvesterAutoAttack: true,
+    terrainDeformation: true,
+    buildingQueue: false,
+    bans: {
+      yuri: false,
+      france: false,
+      spy: false,
+      stolenTech: false,
+    },
+  };
+}
+
 export interface ActiveRoomState {
   joined: boolean;
   id: string;
@@ -332,6 +375,8 @@ export interface ActiveRoomState {
   spectatorQueue: string[];
 }
 
+type SocialPanel = 'chat' | 'players' | null;
+
 export interface LauncherState {
   lang: UiLang;
   /** Explicitly persisted UI language from config.json or user choice (`null` = follow OS locale). */
@@ -340,13 +385,14 @@ export interface LauncherState {
   subTab: string;
   inspectorTab: 'map' | 'mod';
   showSpawnOverlay: boolean;
+  showLargeMapStarts: boolean;
   planetView: boolean;
-  chatOpen: boolean;
-  playersOpen: boolean;
+  socialPanels: { multiplayer: SocialPanel; other: SocialPanel };
+  lobbyPreviewEnded: boolean;
+  readonly chatOpen: boolean;
+  readonly playersOpen: boolean;
   chatChannel: 'lobby' | 'room';
   chatUnread: { lobby: boolean; room: boolean };
-  chatHeightPx: number;
-  playersHeightPx: number;
   translateLang: string;
   lastPagerName: string | null;
   pendingLocateName: string | null;
@@ -371,7 +417,8 @@ export interface LauncherState {
   onlineMapVisibleLimit: number;
   mapLibView: 'local' | 'online' | 'featured';
   onlineMapCategory: string;
-  onlineMapPlayers: 'all' | '2' | '4' | '6' | '8' | '8+';
+  onlineMapPlayers: string;
+  onlineMapSize: string;
   onlineMapHideInstalled: boolean;
   onlineMapSort: MapSortMode;
   roomMapSort: MapSortMode;
@@ -379,6 +426,8 @@ export interface LauncherState {
   mapFilter: LauncherMapFilterState;
   replayFilter: LauncherReplayFilterState;
   skirmishPresets: SkirmishPreset[];
+  hostRules: ActiveRoomOptions;
+  lastPage: string | null;
   favoriteMaps: string[];
   recentMaps: string[];
   favoriteReplays: string[];
@@ -403,7 +452,15 @@ export interface LauncherState {
   replays: DemoReplayEntry[];
 }
 
+// A connected lobby and its room share one column. Opening or collapsing
+// that column must not change the player's drawers on other screens.
+export function socialPanelGroup(s: LauncherState): keyof LauncherState['socialPanels'] {
+  const lobby = s.topSection === 'multiplayer' && (s.subTab === 'lobbies' || s.subTab === 'room');
+  return lobby && (!isLiveOnline() || s.online.connected) ? 'multiplayer' : 'other';
+}
+
 export function createInitialLauncherState(): LauncherState {
+  const previousCategory = readView('online');
   return {
     lang: detectSystemUiLang(),
     savedUiLang: null,
@@ -411,18 +468,21 @@ export function createInitialLauncherState(): LauncherState {
     subTab: 'lobbies',
     inspectorTab: 'map',
     showSpawnOverlay: true,
+    showLargeMapStarts: false,
     planetView: false,
-    chatOpen: false,
-    playersOpen: false,
+    socialPanels: { multiplayer: 'chat', other: null },
+    lobbyPreviewEnded: false,
+    get chatOpen() { return this.socialPanels[socialPanelGroup(this)] === 'chat'; },
+    get playersOpen() { return this.socialPanels[socialPanelGroup(this)] === 'players'; },
     chatChannel: 'lobby',
     chatUnread: { lobby: false, room: false },
-    chatHeightPx: 312,
-    playersHeightPx: 312,
     translateLang: 'en',
     lastPagerName: null,
     pendingLocateName: null,
     lastMapId: 'heck',
     engine: {
+      matchDefaults: null,
+      savingSkirmishRules: false,
       veraBin: null,
       ra2Dir: null,
       ra2Valid: false,
@@ -493,15 +553,17 @@ export function createInitialLauncherState(): LauncherState {
     mapLibVisibleLimit: 60,
     onlineMapVisibleLimit: 60,
     mapLibView: 'local',
-    onlineMapCategory: 'all',
+    onlineMapCategory: ONLINE_MAP_CATEGORIES.find(cat => cat.id === previousCategory)?.id ?? 'choice',
+    onlineMapSize: 'all',
     onlineMapPlayers: 'all',
     onlineMapHideInstalled: false,
-    onlineMapSort: 'name',
-    roomMapSort: 'name',
+    onlineMapSort: 'players',
+    roomMapSort: 'players',
     onlinePreviewFailed: new Set<string>(),
     mapFilter: {
       onlyFavorites: false,
       players: 'all',
+      size: 'all',
       theater: 'all',
       source: 'all',
       sort: 'name',
@@ -512,6 +574,8 @@ export function createInitialLauncherState(): LauncherState {
       onlyFavorites: false,
     },
     skirmishPresets: [],
+    hostRules: freshRoomOptions(),
+    lastPage: null,
     favoriteMaps: [],
     recentMaps: loadLocalRecentMaps(),
     favoriteReplays: [],
@@ -542,7 +606,7 @@ export function createInitialLauncherState(): LauncherState {
       liveChannels: [],
       liveMatches: [],
       liveRunning: [],
-      leaderboard: null,
+      leaderboard: undefined,
       selectedSeason: null,
       catalog: null,
       catalogLoading: false,
@@ -569,6 +633,7 @@ export function createInitialLauncherState(): LauncherState {
         members: [],
         readyMap: {},
         allReadyNotifiedKey: null,
+        rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
         localMapPath: null,
@@ -578,7 +643,8 @@ export function createInitialLauncherState(): LauncherState {
         officialRuleset: null,
         roomEdition: 'yr',
         roomProbe: null,
-        mapDownloading: false,
+        localSync: null,
+        compatibility: new Map(),
         mapUploading: false,
         activeMatchId: null,
         startPending: false,
@@ -599,7 +665,9 @@ export function createInitialLauncherState(): LauncherState {
     campaign: {
       selectedCampaignId: 'ALL1',
       selectedScenario: 'ALL01UMD.MAP',
-      difficulty: 1,
+      difficulty: null,
+      gameSpeed: null,
+      cheats: null,
       search: '',
       medals: loadCampaignMedals(),
     },
@@ -611,26 +679,11 @@ export function createInitialLauncherState(): LauncherState {
     },
     skirmish: {
       mapPath: '',
-      mapSearch: '',
-      onlyFavorites: false,
-      mapSort: 'name',
+      mapSort: 'players',
       teamsCount: 2,
-      gameMode: 1,
-      gameSpeed: 0,
-      credits: 10000,
-      unitCount: 10,
-      techLevel: 10,
-      shortGame: true,
-      superweapons: false,
-      mcvRepacks: true,
-      bases: true,
-      crates: false,
-      bridgeDestroy: true,
-      buildOffAlly: false,
-      fogOfWar: false,
-      multiEngineer: false,
-      harvesterTruce: false,
-      alliesAllowed: true,
+      ...DEFAULT_SKIRMISH_RULES,
+      gameSpeed: null,
+      cheats: null,
       seats: [
         { id: 'sk-human', name: 'Commander', isAi: false, sideIndex: 0, colorIndex: 2, team: 0, start: 0, aiDifficulty: 1 },
         { id: 'sk-ai-1', name: 'VERA AI #1', isAi: true, sideIndex: -1, colorIndex: 1, team: 1, start: 0, aiDifficulty: 1 },
@@ -666,9 +719,9 @@ export function createInitialLauncherState(): LauncherState {
         id: 'room-friday-4v4',
         status: 'open',
         mapId: 'heck',
-        name: 'Friday Night 4v4 — Balanced by OS!',
-        nameZh: '周五夜晚 4v4 — 按 OS 自动平衡！',
-        nameDe: 'Freitagabend-4v4 — Auto-Balance nach OS!',
+        name: 'Friday Night 4v4',
+        nameZh: '周五夜晚 4v4',
+        nameDe: 'Freitagabend-4v4',
         host: 'Commander',
         format: '4v4',
         mode: 'Battle',
@@ -771,9 +824,9 @@ export function createInitialLauncherState(): LauncherState {
         id: 'room-pro-1v1',
         status: 'open',
         mapId: 'tourneyb',
-        name: 'Pro 1v1 Bo3 — No Yuri — OS 25+',
-        nameZh: '高手 1v1 三局两胜 — 禁尤里 · OS 25+',
-        nameDe: 'Profi-1v1 Bo3 — Ohne Yuri — OS 25+',
+        name: 'Pro 1v1 Bo3 — No Yuri',
+        nameZh: '高手 1v1 三局两胜 — 禁尤里',
+        nameDe: 'Profi-1v1 Bo3 — Ohne Yuri',
         host: 'Kironix',
         format: '1v1',
         mode: 'Battle',
@@ -1102,9 +1155,9 @@ export function createInitialLauncherState(): LauncherState {
     activeRoom: {
       joined: true,
       id: 'room-friday-4v4',
-      name: 'Friday Night 4v4 — Balanced by OS!',
-      nameZh: '周五夜晚 4v4 — 按 OS 自动平衡！',
-      nameDe: 'Freitagabend-4v4 — Auto-Balance nach OS!',
+      name: 'Friday Night 4v4',
+      nameZh: '周五夜晚 4v4',
+      nameDe: 'Freitagabend-4v4',
       mode: 'Battle',
       gameModeId: 1,
       modeId: 1,
@@ -1117,35 +1170,7 @@ export function createInitialLauncherState(): LauncherState {
       ranked: true,
       watching: 'delayed',
       revision: 14,
-      options: {
-        speed: '60 FPS (Fast)',
-        credits: 10000,
-        unitCount: 10,
-        techLevel: 10,
-        shortGame: true,
-        superweapons: false,
-        superweaponLimit: 0,
-        mcvRepacks: true,
-        bases: true,
-        crates: false,
-        upgradeCrateLimit: 0,
-        extraUpgradeCrates: false,
-        fogOfWar: false,
-        buildOffAlly: true,
-        multiEngineer: false,
-        harvesterTruce: false,
-        bridgesDestroyable: true,
-        allyChangeAllowed: true,
-        noHarvesterAutoAttack: true,
-        terrainDeformation: true,
-        buildingQueue: false,
-        bans: {
-          yuri: false,
-          france: false,
-          spy: false,
-          stolenTech: false,
-        },
-      },
+      options: freshRoomOptions(),
       seats: [
         { id: 's1', name: 'Commander', isHost: true, isMe: true, isAi: false, os: 34.8, badge: 'Colonel', team: 0, country: 'America', colorIdx: 2, start: 1, ready: true },
         { id: 's2', name: 'Kironix', isHost: false, isMe: false, isAi: false, os: 47.2, badge: 'Commander in Chief', team: 0, country: 'Korea', colorIdx: 5, start: 2, ready: true },
@@ -1175,16 +1200,13 @@ export function createInitialLauncherState(): LauncherState {
     ],
     chat: {
       lobby: [
-        { time: '05:06', from: 'VERA20k', system: true, text: 'Connected to VERA20K Online (Protocol v4). Official gameplay INIs verified.' },
         { time: '05:08', from: '风雨声', text: '北极圈30人房还差几个位置，速来！', translated: 'Arctic Circle 30-player room still has a few open seats, join fast!' },
         { time: '05:09', from: 'VERA20k', system: true, text: 'Kironix is looking for a Quick Match. Press Quick Match to play them.' },
         { time: '05:11', from: 'SovTactics', text: 'Кто пойдет 4х4 на Heck Freezes Over?', translated: 'Who wants to play 4v4 on Heck Freezes Over?' },
-        { time: '05:13', from: 'libi', text: 'Need 2 more for Friday Night 4v4 — auto-balanced by OS!' },
+        { time: '05:13', from: 'libi', text: 'Need 2 more for Friday Night 4v4!' },
       ],
       room: [
-        { time: '05:08', from: 'VERA20k', system: true, text: 'Room created with Official YR 1.001 ruleset (pin 2026.12).' },
-        { time: '05:10', from: 'Kironix', text: 'Map verified. Ready whenever we fill 4v4 or start 3v3.' },
-        { time: '05:12', from: 'VERA20k', system: true, text: 'Team 1 49%, Team 2 51%. Ranked.' },
+        { time: '05:10', from: 'Kironix', text: 'Ready for 3v3, or should we wait for two more?' },
       ],
     },
     mods: [
@@ -1274,7 +1296,7 @@ export function mapText(id: string) {
 }
 
 export function isLiveOnline(): boolean {
-  return isTauriRuntime() && !isSimulatedLobby();
+  return isTauriRuntime() && (!isSimulatedLobby() || state.lobbyPreviewEnded);
 }
 
 export function hasActiveRoom(): boolean {

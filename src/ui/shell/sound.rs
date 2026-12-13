@@ -124,6 +124,8 @@ impl SoundState {
         let row = |row: Option<usize>| Value::Int(row.map_or(-1, |row| row as i32));
         let controls = SoundControl::ALL.map(|control| {
             let node = match control {
+                SoundControl::Button(SoundButton::Play) => NodeSpec::new(NodeKind::Button)
+                    .with(Prop::Enabled, Value::Bool(selected.is_some())),
                 SoundControl::Button(_) => NodeSpec::new(NodeKind::Button),
                 SoundControl::Slider(slider) => trackbar(slider, positions, true),
                 // The proc toggles the box on the press of its icon.
@@ -527,6 +529,17 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn play_is_disabled_when_there_are_no_available_themes() {
+        let state = SoundState::new([5; 3], Vec::new(), -1);
+        assert_eq!(state.selected_theme(), None);
+        let play = SoundControl::Button(SoundButton::Play).id();
+        assert_eq!(
+            super::super::page::get(state.ui.gui(), state.root().unwrap(), play, Prop::Enabled),
+            Some(&Value::Bool(false))
+        );
+    }
+
     #[test]
     fn song_selection_keeps_catalog_identity_and_changed_slider_notification() {
         let rows = vec![

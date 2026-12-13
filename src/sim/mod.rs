@@ -82,6 +82,7 @@ pub(crate) mod crew_survival; // building SpawnSurvivors and vehicle crew escape
 pub mod debug_event_log;
 pub mod economy; // per-house wallet/storage/statistics value-type (production+economy substrate)
 pub mod entity_store;
+pub mod paged_index;
 pub(crate) mod factory_owners;
 pub(crate) mod flashing;
 pub mod frame_profile;

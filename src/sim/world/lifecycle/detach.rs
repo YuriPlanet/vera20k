@@ -309,30 +309,42 @@ impl Simulation {
         let mut death_effects = crate::sim::combat::DeathEffects::default();
         let mut under_attack_events = Vec::new();
         // `0x00442532`/`0x00442543`: both ends are GetCoords (vt+0x48).
-        let Some((centre, helipad)) = self.substrate.entities.get(building_id).and_then(|b| {
-            let object = self.object_type(b.type_ref(), rules)?;
-            let centre = crate::sim::movement::ground_pose::object_get_coords(
-                b,
-                self.map.resolved_terrain.as_ref(),
-            );
-            Some((
-                [
-                    i64::from(centre.x),
-                    i64::from(centre.y),
-                    i64::from(centre.z),
-                ],
-                object.helipad,
-            ))
-        }) else {
+        let Some((centre, helipad)) =
+            self.substrate
+                .entities
+                .get_with_status(building_id)
+                .and_then(|(b, b_status)| {
+                    let object = self.object_type(b.type_ref(), rules)?;
+                    let centre = crate::sim::movement::ground_pose::object_get_coords(
+                        b,
+                        b_status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    );
+                    Some((
+                        [
+                            i64::from(centre.x),
+                            i64::from(centre.y),
+                            i64::from(centre.z),
+                        ],
+                        object.helipad,
+                    ))
+                })
+        else {
             return (death_effects, under_attack_events);
         };
         for &contact in contacts {
-            let Some(at) = self.substrate.entities.get(contact).map(|c| {
-                crate::sim::movement::ground_pose::object_get_coords(
-                    c,
-                    self.map.resolved_terrain.as_ref(),
-                )
-            }) else {
+            let Some(at) = self
+                .substrate
+                .entities
+                .get_with_status(contact)
+                .map(|(c, c_status)| {
+                    crate::sim::movement::ground_pose::object_get_coords(
+                        c,
+                        c_status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    )
+                })
+            else {
                 continue;
             };
             let d = [
@@ -362,9 +374,45 @@ impl Simulation {
                 );
                 if let Some(unit) = self.substrate.entities.get_mut(contact) {
                     // `0x004425AA`, after RUN_AWAY returns.
-                    unit.pending_entry.clear();
+                    unit.clear_pending_entry();
                 }
             } else {
+                // Phobos `BuildingClass_ReceiveDamage_NoDestroyLink` (`0x4425B6`):
+                // a Helipad's aircraft contact with effective `FastScramble` takes
+                // off instead of the Strength*10 C4 that 4425BA..4425EE applies.
+                if helipad
+                    && self
+                        .substrate
+                        .entities
+                        .get(contact)
+                        .is_some_and(|aircraft| {
+                            aircraft.category() == EntityCategory::Aircraft
+                                && self.object_type(aircraft.type_ref(), rules).is_some_and(
+                                    |object| {
+                                        object.extended_aircraft_fast_scramble(
+                                            object.extended_aircraft_missions(
+                                                rules.general.extended_aircraft_missions,
+                                            ),
+                                        )
+                                    },
+                                )
+                        })
+                {
+                    // The hook resumes at 44259D: RUN_AWAY then clear +0x500.
+                    crate::sim::radio::transmit(
+                        self,
+                        building_id,
+                        contact,
+                        crate::sim::radio::RadioMessage::RunAway,
+                        crate::sim::radio::RadioPayload::default(),
+                        rules,
+                        run.effects(),
+                    );
+                    if let Some(aircraft) = self.substrate.entities.get_mut(contact) {
+                        aircraft.clear_pending_entry();
+                    }
+                    continue;
+                }
                 //4425BA gets the contact's type, not its current Health.
                 //LEA/SHL at4425CC..4425D4 are wrapping i32 arithmetic.
                 let Some(damage) = self.substrate.entities.get(contact).and_then(|entity| {
@@ -563,16 +611,29 @@ impl Simulation {
                 &mut FrameEffects::default(),
             );
         } else {
-            let target_changed = self
+            let (target_changed, mission) = self
                 .substrate
                 .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.attack_target.target() != None);
-            if let Some((entity, passive_scan)) =
-                self.substrate.entities.get_mut_with_passive_scan(stable_id)
+                .slot_of(stable_id)
+                .map_or((false, crate::sim::mission::MissionCom::default()), |slot| {
+                    (
+                        self.substrate
+                            .entities
+                            .attack_target_at(slot)
+                            .target()
+                            .is_some(),
+                        self.substrate.entities.mission_at(slot),
+                    )
+                });
+            if let Some((entity, attack_target, passive_scan)) = self
+                .substrate
+                .entities
+                .get_mut_with_target_and_passive_scan(stable_id)
             {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
+                    mission,
+                    attack_target,
                     passive_scan,
                     None,
                     context.rules.ares_form(),

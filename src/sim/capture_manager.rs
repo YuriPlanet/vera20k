@@ -605,6 +605,10 @@ fn capture_link_coordinates_inner(
     let Some(controller) = entities.get(id) else {
         return Vec::new();
     };
+    let Some(controller_body_facing) = entities.body_facing(id) else {
+        return Vec::new();
+    };
+    let controller_attack_target = entities.attack_target_of(id);
     let Some(manager) = controller.capture_manager() else {
         return Vec::new();
     };
@@ -649,7 +653,12 @@ fn capture_link_coordinates_inner(
                     terrain,
                     binary_frame,
                     rules,
-                    &FireSource::of_entity_at(controller, origin_entity),
+                    &FireSource::of_entity_at(
+                        controller,
+                        origin_entity,
+                        controller_body_facing,
+                        controller_attack_target,
+                    ),
                     object,
                     -1 - (index % 5) as i32,
                     controller.seldom.weapon_burst.index(),
@@ -823,7 +832,13 @@ pub(crate) struct CaptureVictimFacts {
 impl CaptureVictimFacts {
     /// `frame` evaluates gate 7 (vt+0x160, an active Iron Curtain or Force
     /// Shield). `ares` is the game's `RuleSet::ares_form`.
-    pub(crate) fn of(target: &GameEntity, target_obj: &ObjectType, frame: u32, ares: bool) -> Self {
+    pub(crate) fn of(
+        target: &GameEntity,
+        target_mission: crate::sim::mission::MissionCom,
+        target_obj: &ObjectType,
+        frame: u32,
+        ares: bool,
+    ) -> Self {
         // 3: `ImmuneToPsionics=` (`+0xD35`); 4: a Unit in a tank bunker
         // (`+0x2E4`); 5: already controlled; 6: a trigger transfer (+0x2CC,
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction. A
@@ -841,7 +856,7 @@ impl CaptureVictimFacts {
             // Techno. A queued Construction is still capturable until it
             // commences; GetFireError repeats this gate at discharge.
             || matches!(
-                target.mission.current().known(),
+                target_mission.current().known(),
                 Some(MissionType::Construction | MissionType::Selling)
             );
         // Ares CanCapture10048FB8 refuses a killed driver for every consumer.
@@ -1282,7 +1297,7 @@ pub(crate) fn can_capture(
     let Some(controller) = entities.get(controller_id) else {
         return false;
     };
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, target_hot)) = entities.get_with_hot(target_id) else {
         return false;
     };
     let Some(target_obj) = interner.object_type(target.type_ref(), rules) else {
@@ -1297,7 +1312,13 @@ pub(crate) fn can_capture(
     };
     can_capture_facts(
         controller,
-        CaptureVictimFacts::of(target, target_obj, binary_frame, rules.ares_form()),
+        CaptureVictimFacts::of(
+            target,
+            target_hot.mission(),
+            target_obj,
+            binary_frame,
+            rules.ares_form(),
+        ),
     )
 }
 
@@ -1613,7 +1634,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(object) = entities.get(id) else {
+    let Some((object, status)) = entities.get_with_status(id) else {
         return false;
     };
     // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
@@ -1634,6 +1655,7 @@ pub(crate) fn can_be_perma_mind_controlled(
         && !object_type.balloon_hover
         && !crate::sim::movement::air_movement::is_high_flying(
             object,
+            status,
             terrain,
             Some((rules, interner)),
         )
@@ -1729,14 +1751,19 @@ impl Simulation {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
         self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
-        let ring = self.substrate.entities.get_mut(id).and_then(|object| {
-            object.seldom.mind_control.permanent = true;
-            crate::sim::mission::authority::queue_entity_mission_deferred(
-                object,
-                MissionId::from_known(MissionType::Guard),
-            );
-            object.seldom.mind_control.ring_anim.take()
-        });
+        let ring = self
+            .substrate
+            .entities
+            .get_mut_with_mission(id)
+            .and_then(|(object, mission)| {
+                object.seldom.mind_control.permanent = true;
+                crate::sim::mission::authority::queue_entity_mission_deferred(
+                    object,
+                    mission,
+                    MissionId::from_known(MissionType::Guard),
+                );
+                object.seldom.mind_control.ring_anim.take()
+            });
         if let Some(ring) = ring {
             destroy_anim(
                 self.object_placement_scope_depth(),
@@ -1978,9 +2005,9 @@ impl Simulation {
             ProjectileTarget::Entity(id) => self
                 .substrate
                 .entities
-                .get(id)
-                .map_or((None, None), |target| {
-                    (Some((id, target.is_object_alive())), Some(target.owner()))
+                .get_with_status(id)
+                .map_or((None, None), |(target, status)| {
+                    (Some((id, status.is_object_alive())), Some(target.owner()))
                 }),
             ProjectileTarget::Terrain(id) => (
                 self.terrain_objects
@@ -2060,17 +2087,22 @@ impl Simulation {
             return;
         };
         let location = match initial.target {
-            ProjectileTarget::Entity(id) => self.substrate.entities.get(id).map(|target| {
-                let location = crate::sim::movement::ground_pose::object_location(
-                    target,
-                    self.map.resolved_terrain.as_ref(),
-                );
-                AnimWorldCoord {
-                    x: location.x,
-                    y: location.y,
-                    z: location.z,
-                }
-            }),
+            ProjectileTarget::Entity(id) => self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .map(|(target, status)| {
+                    let location = crate::sim::movement::ground_pose::object_location(
+                        target,
+                        status.on_bridge(),
+                        self.map.resolved_terrain.as_ref(),
+                    );
+                    AnimWorldCoord {
+                        x: location.x,
+                        y: location.y,
+                        z: location.z,
+                    }
+                }),
             ProjectileTarget::Terrain(id) => {
                 self.terrain_objects.objects().get(&id).map(|target| {
                     let location = target.world_coord();
@@ -2111,15 +2143,16 @@ fn reset_captured_orders(
     target_id: u64,
     rules: &RuleSet,
 ) {
-    let Some(target) = entities.get(target_id) else {
+    let Some((target, target_hot)) = entities.get_with_hot(target_id) else {
         return;
     };
+    let target_mission = target_hot.mission();
     let simple_deployer_unloading = target.category() == EntityCategory::Unit
-        && target.mission.current().known() == Some(MissionType::Unload)
+        && target_mission.current().known() == Some(MissionType::Unload)
         && interner
             .object_type(target.type_ref(), rules)
             .is_some_and(|object| object.is_simple_deployer);
-    if simple_deployer_unloading || target.constructing_or_selling() {
+    if simple_deployer_unloading || target_mission.is_constructing_or_selling() {
         return;
     }
     // Left for the world caller ([`CallFollowUp::GuardOrders`]), which
@@ -2836,10 +2869,10 @@ pub(crate) fn decide_unit_fate_tail(
         None,
         rules,
     );
-    let Some(unit) = substrate.entities.get(unit_id) else {
+    let Some((unit, unit_core)) = substrate.entities.get_with_core(unit_id) else {
         return;
     };
-    let (unit_owner, health) = (unit.owner(), unit.health);
+    let (unit_owner, health) = (unit.owner(), unit_core.health());
     // 0x0047242A: an object of a human house keeps its orders; no draw.
     if houses.get(&unit_owner).is_none_or(|house| house.is_human()) {
         return;
@@ -3229,10 +3262,7 @@ pub(crate) fn capture_overload_aftermath(
     // with FCHS for draws below 50, not an ApplyRocker impulse. The common
     // Techno rocking slot already ran, so integration waits for its next
     // visit; preserve both angles and the forward rate here.
-    let alive = substrate
-        .entities
-        .get(controller_id)
-        .is_some_and(|controller| controller.lifecycle.object_alive());
+    let alive = substrate.entities.is_object_alive(controller_id);
     if index > 0 && alive {
         let lean_left = rng.next_range_i32_inclusive(0, 100) < 50;
         let magnitude = if index == 1 { 0x3c75_c28f } else { 0x3cf5_c28f };

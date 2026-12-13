@@ -1,4 +1,5 @@
-import { fetchLobbyLeaderboard } from '../backend/tauriBridge';
+import type { LobbyLeaderboardResponse } from '../backend/tauriBridge';
+import { playText } from '../features/playText';
 import { rankBadgeLabel, renderRankBadgeSvg } from '../features/rankBadges';
 import { currentAvatarUrl } from '../state/persistence';
 import { L, esc, isLiveOnline, state, tr } from '../state/store';
@@ -8,19 +9,42 @@ import type { OnlineAuthTab } from './modals/authAndPlayerModals';
 
 export interface LeaderboardViewContext {
   renderAll: () => void;
+  loadLeaderboard: (season: number | null) => Promise<boolean | undefined>;
   setSubTab: (id: string) => void;
   openOnlineAuthModal: (tab?: OnlineAuthTab, prefill?: string) => void;
   openPlayerCard: (name: string) => void;
+}
+
+function emptyLeaderboard(board: LobbyLeaderboardResponse | null | undefined, reset: string): string {
+  const { leaderboard: t, onlineUi } = tr();
+  let title: string;
+  let hint = '';
+  if (board === undefined) title = t.loading;
+  else if (!board || !Array.isArray(board.players)) title = t.unavailable;
+  else if (board.season === null) title = onlineUi.noActiveSeason;
+  else if (board.players.length) {
+    title = L('No matching commanders', '未找到匹配的指挥官', 'Keine passenden Kommandanten', 'ไม่พบผู้บัญชาการที่ตรงกัน', 'Không tìm thấy chỉ huy phù hợp');
+  } else if (board.season === board.running) {
+    title = t.seasonLive(board.season);
+    hint = t.firstMatch;
+  } else title = t.emptyArchive;
+
+  return `<div role="status" class="h-full flex flex-col items-center justify-center text-center gap-3 p-8 text-xs text-[#92b8e2]">
+    <div class="text-sm font-semibold text-white">${esc(title)}</div>
+    ${hint ? `<p class="max-w-md">${esc(hint)}</p>` : ''}
+    ${reset}
+  </div>`;
 }
 
 export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContext): void {
   const t = tr().leaderboard;
   const ou = tr().onlineUi;
   const q = state.leaderboardSearch.trim().toLowerCase();
+  const reset = `<button id="lb-clear-search" class="btn-steel mode-presets">${esc(playText('clearFilters'))}</button>`;
 
   if (isLiveOnline()) {
     const lb = state.online.leaderboard;
-    const rawPlayers = lb?.players || [];
+    const rawPlayers = Array.isArray(lb?.players) ? lb.players : [];
     const players = rawPlayers
       .filter((p) => !q || p.name.toLowerCase().includes(q))
       .sort((a, b) => a.rank - b.rank);
@@ -43,13 +67,13 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
             `ซีซัน ${lb.season} · ผู้บัญชาการจัดอันดับ ${lb.total} คน`,
             `Mùa ${lb.season} · ${lb.total} chỉ huy xếp hạng`
           )
-        : ou.noActiveSeason;
+        : '';
 
     stage.innerHTML = `
       <div class="shrink-0 mb-3 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(headingTitle)}</h1>
-          <p class="text-xs text-[#9ec4ea] mt-1">${esc(seasonLabel)} · ${esc(lobbyHostLabel())}</p>
+          <p class="text-xs text-[#9ec4ea] mt-1">${esc([seasonLabel, lobbyHostLabel()].filter(Boolean).join(' · '))}</p>
         </div>
         <div class="flex items-center gap-2">
           ${
@@ -68,7 +92,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
               : ''
           }
           <button id="lb-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>
-          <input id="lb-search" value="${esc(state.leaderboardSearch)}" placeholder="${esc(t.searchPlaceholder)}" class="sc-input h-8 px-3 rounded-[2px] text-xs w-48 backdrop-blur-md" />
+          <input type="search" id="lb-search" value="${esc(state.leaderboardSearch)}" placeholder="${esc(t.searchPlaceholder)}" class="sc-input h-8 px-3 rounded-[2px] text-xs w-48 backdrop-blur-md" />
         </div>
       </div>
       <div class="floating-glass rounded-[4px] flex-1 min-h-[340px] lg:min-h-0 lg:max-h-[860px] flex flex-col overflow-hidden">
@@ -124,18 +148,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
         <div class="flex-1 min-h-0 overflow-y-auto">
           ${
             players.length === 0
-              ? `<div class="h-full flex flex-col items-center justify-center text-center gap-3 p-8 text-xs text-[#92b8e2]">
-                  <div class="text-sm font-semibold text-white">${esc(q ? L('No matching commanders', '未找到匹配的指挥官', 'Keine passenden Kommandanten', 'ไม่พบผู้บัญชาการที่ตรงกัน', 'Không tìm thấy chỉ huy phù hợp') : ou.noActiveSeason)}</div>
-                  <p class="max-w-md">${esc(
-                    L(
-                      'The live leaderboard from lobby.vera20k.org currently has no active ranked season entries. Select an archived season above if available, or refresh later.',
-                      '当前从 lobby.vera20k.org 获取的排位榜单为空（暂无进行中的排位赛季）。可切换历史赛季或稍后刷新。',
-                      'Die Live-Rangliste von lobby.vera20k.org enthält derzeit keine Einträge der laufenden Saison. Wähle oben ggf. eine frühere Saison oder aktualisiere später.',
-                      'ตารางอันดับสดจาก lobby.vera20k.org ยังไม่มีข้อมูลซีซันปัจจุบัน คุณสามารถเลือกดูซีซันก่อนหน้าด้านบนหรือรีเฟรชอีกครั้งภายหลัง',
-                      'Bảng xếp hạng trực tiếp từ lobby.vera20k.org hiện chưa có dữ liệu mùa giải đang chạy. Hãy chọn mùa giải cũ phía trên hoặc làm mới sau.'
-                    )
-                  )}</p>
-                </div>`
+              ? emptyLeaderboard(lb, q ? reset : '')
               : players
                   .map((p) => {
                     const total = p.wins + p.losses;
@@ -144,7 +157,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
                     return `
                     <div data-player-card="${esc(p.name)}" class="lobby-row grid grid-cols-12 gap-2 px-4 py-2.5 items-center text-xs cursor-pointer">
                       <div class="col-span-1 font-mono text-[#96bce6]">#${p.rank}</div>
-                      <div class="col-span-5 flex items-center gap-2">${rankChevronSvg(badge, 20)}<span class="font-semibold text-white text-sm">${esc(p.name)}</span><span class="text-[#84a8d0]">${esc(rankBadgeLabel(badge, state.lang))}</span></div>
+                      <div class="col-span-5 flex items-center gap-2">${rankChevronSvg(badge, 20)}<span class="player-name font-semibold text-white text-sm truncate" title="${esc(p.name)}">${esc(p.name)}</span><span class="text-[#84a8d0]">${esc(rankBadgeLabel(badge, state.lang))}</span></div>
                       <div class="col-span-2 text-right font-mono font-bold text-[#80c8ff]">${p.os.toFixed(2)}</div>
                       <div class="col-span-2 text-right font-mono text-[#a6c6ec]">${p.wins}–${p.losses}</div>
                       <div class="col-span-2 text-right font-mono ${wr >= 60 ? 'text-[#5ef0a2]' : 'text-[#d8ecff]'}">${wr}%</div>
@@ -166,7 +179,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
     stage.innerHTML = `
       <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-        <input id="lb-search" value="${esc(state.leaderboardSearch)}" placeholder="${esc(t.searchPlaceholder)}" class="sc-input h-8 px-3 rounded-[2px] text-xs w-52 backdrop-blur-md" />
+        <input type="search" id="lb-search" value="${esc(state.leaderboardSearch)}" placeholder="${esc(t.searchPlaceholder)}" class="sc-input h-8 px-3 rounded-[2px] text-xs w-52 backdrop-blur-md" />
       </div>
       <div class="floating-glass rounded-[4px] flex-1 min-h-[340px] lg:min-h-0 lg:max-h-[860px] flex flex-col overflow-hidden">
         <div class="shrink-0 p-3.5 border-b border-[#52a0f2]/30 bg-[#08172e]/65 flex flex-wrap items-center justify-between gap-4">
@@ -195,13 +208,14 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
           <div class="col-span-1">${esc(t.colRank)}</div><div class="col-span-5">${esc(t.colCommander)}</div><div class="col-span-2 text-right">${esc(t.colOs)}</div><div class="col-span-2 text-right">${esc(t.colWl)}</div><div class="col-span-2 text-right">${esc(t.colWinPct)}</div>
         </div>
         <div class="flex-1 min-h-0 overflow-y-auto">
+          ${players.length ? '' : `<div class="filter-empty">${esc(playText('noResults'))} ${reset}</div>`}
           ${players
             .map((p) => {
               const wr = Math.round((p.wins / (p.wins + p.losses)) * 100);
               return `
               <div data-player-card="${esc(p.name)}" class="lobby-row grid grid-cols-12 gap-2 px-4 py-2.5 items-center text-xs cursor-pointer">
                 <div class="col-span-1 font-mono text-[#96bce6]">#${p.rank}</div>
-                <div class="col-span-5 flex items-center gap-2">${rankChevronSvg(p.badge, 20)}<span class="font-semibold text-white text-sm">${esc(p.name)}</span><span class="text-[#84a8d0]">${esc(rankBadgeLabel(p.badge, state.lang))}</span></div>
+                <div class="col-span-5 flex items-center gap-2">${rankChevronSvg(p.badge, 20)}<span class="player-name font-semibold text-white text-sm truncate" title="${esc(p.name)}">${esc(p.name)}</span><span class="text-[#84a8d0]">${esc(rankBadgeLabel(p.badge, state.lang))}</span></div>
                 <div class="col-span-2 text-right font-mono font-bold text-[#80c8ff]">${p.os.toFixed(2)}</div>
                 <div class="col-span-2 text-right font-mono text-[#a6c6ec]">${p.wins}–${p.losses}</div>
                 <div class="col-span-2 text-right font-mono ${wr >= 60 ? 'text-[#5ef0a2]' : 'text-[#d8ecff]'}">${wr}%</div>
@@ -214,17 +228,28 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
     `;
   }
 
+  async function reload(season: number | null, notify: boolean): Promise<void> {
+    const loaded = await ctx.loadLeaderboard(season);
+    if (loaded === undefined) return;
+    ctx.renderAll();
+    if (!loaded) showToast(tr().leaderboard.unavailable, 'warning');
+    else if (notify) {
+      showToast(
+        L('Leaderboard refreshed', '天梯排行榜已刷新', 'Rangliste aktualisiert', 'รีเฟรชอันดับผู้นำแล้ว', 'Đã làm mới bảng xếp hạng'),
+        'success'
+      );
+    }
+  }
+
   setStageDelegation(stage, {
     onClick: (_e, target) => {
+      if (target.closest('#lb-clear-search')) {
+        state.leaderboardSearch = '';
+        ctx.renderAll();
+        return;
+      }
       if (target.closest('#lb-refresh-btn')) {
-        void fetchLobbyLeaderboard(state.online.lobbyUrl, state.online.selectedSeason).then((res) => {
-          if (res) state.online.leaderboard = res;
-          ctx.renderAll();
-          showToast(
-            L('Leaderboard refreshed', '天梯排行榜已刷新', 'Rangliste aktualisiert', 'รีเฟรชอันดับผู้นำแล้ว', 'Đã làm mới bảng xếp hạng'),
-            'success'
-          );
-        });
+        void reload(state.online.selectedSeason, true);
         return;
       }
       if (target.closest('#lb-signin-btn')) {
@@ -248,11 +273,7 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
     onChange: (_e, target) => {
       if (target.id === 'lb-season-select') {
         const val = (target as HTMLSelectElement).value;
-        state.online.selectedSeason = val ? Number(val) : null;
-        void fetchLobbyLeaderboard(state.online.lobbyUrl, state.online.selectedSeason).then((res) => {
-          if (res) state.online.leaderboard = res;
-          ctx.renderAll();
-        });
+        void reload(val ? Number(val) : null, false);
       }
     },
     onInput: (_e, target) => {

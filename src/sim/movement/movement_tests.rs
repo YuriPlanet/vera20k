@@ -51,8 +51,12 @@ fn test_drive_arrival_clears_navcom_same_tick() {
                     })
             ))
     );
-    e.lifecycle.set_in_limbo_for_test(false);
     entities.insert(e);
+    entities
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
     entities
         .mover_facts_mut_for_test(1)
         .unwrap()
@@ -680,7 +684,7 @@ fn sharp_turn_preserves_path_node_count() {
         "E->SW must be a null table entry for this test to exercise the substitute"
     );
 
-    let entity = gsi_06_13_fixture_mover(
+    let (entity, hot) = gsi_06_13_fixture_mover(
         (10, 10),
         0x40,
         vec![(10, 10), (11, 10), (10, 11)],
@@ -688,7 +692,7 @@ fn sharp_turn_preserves_path_node_count() {
     );
     let mut sim = crate::sim::world::Simulation::new();
     sim.interner = test_interner();
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_with_hot_for_test(entity, hot);
     // The fresh arm reads the map cells.
     sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(20));
     let grid = PathGrid::new(20, 20);
@@ -731,11 +735,11 @@ fn sharp_turn_preserves_path_node_count() {
 /// octant selects nothing, consumes nothing, and is commanded to turn.
 #[test]
 fn off_octant_hull_turns_before_any_curve_is_selected() {
-    let entity =
+    let (entity, hot) =
         gsi_06_13_fixture_mover((10, 10), 0, vec![(10, 10), (11, 11), (12, 12)], vec![3, 3]);
     let mut sim = crate::sim::world::Simulation::new();
     sim.interner = test_interner();
-    sim.substrate.entities.insert(entity);
+    sim.substrate.entities.insert_with_hot_for_test(entity, hot);
     // The fresh arm reads the map cells.
     sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(20));
     let grid = PathGrid::new(20, 20);
@@ -755,7 +759,7 @@ fn off_octant_hull_turns_before_any_curve_is_selected() {
         "no curve while the hull is off-octant"
     );
     assert_eq!(
-        entity.body_facing.destination(),
+        sim.substrate.entities.body_facing(1).unwrap().destination(),
         0x6000,
         "the commanded turn lands on the head node's exact octant (SE)"
     );
@@ -773,12 +777,17 @@ fn gsi_06_13_fixture_mover(
     facing: u8,
     path: Vec<(u16, u16)>,
     directions: Vec<u8>,
-) -> GameEntity {
+) -> (GameEntity, crate::sim::entity_store::HotRow) {
     let mut e = GameEntity::test_default(1, "HTNK", "Americans", start.0, start.1);
     e.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    e.body_facing.snap(u16::from(facing) << 8, 0);
-    e.lifecycle.set_in_limbo_for_test(false);
-    e.lifecycle.set_cell_marked_for_test(true);
+    let mut hot = crate::sim::entity_store::HotRow::default();
+    hot.body_facing_mut().snap(u16::from(facing) << 8, 0);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    hot.status_mut_for_test()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     let goal = *path.last().expect("non-empty path");
     e.navigation
         .set_path_replay_for_test(crate::sim::components::FootPathQueue::for_test(
@@ -799,7 +808,7 @@ fn gsi_06_13_fixture_mover(
     // A seeded path is only Foot+5E0. Native terminal +504 checks NavCom
     // independently; install the real destination before executing it.
     super::navcom::set_destination_internal_cell(&mut e, goal, None, 0);
-    e
+    (e, hot)
 }
 
 // Clock regression for the still-existing deferred crossing corridor. This

@@ -34,12 +34,16 @@ fn gsi_04_12_common_raw_occupation_building_foundation_is_ground_only() {
     let mut sim = Simulation::new();
     insert_entity(&mut sim, 1, EntityCategory::Structure);
     {
-        let building = sim.substrate.entities.get_mut(1).expect("building");
+        let (building, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(1)
+            .expect("building");
         building
             .seldom
             .type_facts
             .set_foundation_for_test("2x2".to_string().into());
-        building.set_on_bridge(true);
+        status.set_on_bridge_for_test(true);
     }
 
     let _ = sim.try_reveal_entity(1, common_raw_request(3, 4, 9, 128, 128));
@@ -105,15 +109,16 @@ fn gsi_04_12_object_raw_occupation_production_fly_tick_unmarks_takeoff_and_marks
     )
     .unwrap();
 
-    let aircraft = sim.substrate.entities.get(1).unwrap();
+    let (aircraft, status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert!(
         crate::sim::movement::air_movement::current_fly_height(
             aircraft,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref()
         ) > 0
     );
     assert!(
-        aircraft.lifecycle.cell_marked(),
+        status.cell_marked(),
         "the post-process Mark transaction completed"
     );
     assert!(!sim.substrate.occupancy.contains_entity(3, 4, 1));
@@ -146,15 +151,16 @@ fn gsi_04_12_object_raw_occupation_production_fly_tick_unmarks_takeoff_and_marks
     )
     .unwrap();
 
-    let aircraft = sim.substrate.entities.get(1).unwrap();
+    let (aircraft, status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert_eq!(
         crate::sim::movement::air_movement::current_fly_height(
             aircraft,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref()
         ),
         0
     );
-    assert!(aircraft.lifecycle.cell_marked());
+    assert!(status.cell_marked());
     assert_eq!(
         sim.substrate
             .occupancy
@@ -192,9 +198,10 @@ fn gsi_05_05_fly_takeoff_commits_absolute_z_after_remove_process() {
     )
     .unwrap();
 
-    let aircraft = sim.substrate.entities.get(1).unwrap();
+    let (aircraft, status) = sim.substrate.entities.get_with_status(1).unwrap();
     let altitude = crate::sim::movement::air_movement::current_fly_height(
         aircraft,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     assert!(altitude > 0);
@@ -218,9 +225,9 @@ fn gsi_05_05_object_raw_occupation_uses_exact_sloped_ground_z_for_put_and_remove
     install_fly_aircraft(&mut sim, 1, SimFixed::from_num(0));
     sim.substrate
         .entities
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .set_on_bridge(true);
+        .set_on_bridge_for_test(true);
     let _ = sim.try_reveal_entity(1, common_raw_request(3, 4, 0, 64, 192));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0x40);
     sim.remove_entity_occupancy(1);
@@ -261,9 +268,9 @@ fn gsi_05_05_mapless_fly_uses_dummy_ground_then_bridge_height() {
     install_fly_aircraft(&mut sim, 1, SimFixed::from_num(100));
     sim.substrate
         .entities
-        .get_mut(1)
+        .status_mut_for_test(1)
         .unwrap()
-        .set_on_bridge(true);
+        .set_on_bridge_for_test(true);
     let _ = sim.try_reveal_entity(1, common_raw_request(3, 4, 2, 128, 128));
     // A mapless reveal keeps no exact Z; SetHeight writes one over the Dummy
     // cell's ground zero and the OnBridge deck.

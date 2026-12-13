@@ -495,8 +495,8 @@ impl MatchState {
             )
             || self
                 .match_presentation
-                .radar_anim
-                .as_ref()
+                .radar()
+                .radar_anim()
                 .is_some_and(|radar| radar.movie_pause())
             || (self.menus.is_open() && !self.session_mode().is_network())
     }

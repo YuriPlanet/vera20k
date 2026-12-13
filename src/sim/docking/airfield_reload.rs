@@ -307,11 +307,11 @@ impl ReloadHost for WorldReload<'_> {
         self.sim
             .substrate
             .entities
-            .get(contact)
-            .is_some_and(|entity| {
+            .get_with_core(contact)
+            .is_some_and(|(entity, core)| {
                 self.sim
                     .object_type(entity.type_ref(), self.rules)
-                    .is_some_and(|object| entity.health.current() == object.strength)
+                    .is_some_and(|object| core.health().current() == object.strength)
             })
     }
 
@@ -319,14 +319,15 @@ impl ReloadHost for WorldReload<'_> {
         self.sim
             .substrate
             .entities
-            .get(contact)
-            .map_or(MissionId::NONE, |entity| entity.mission.effective())
+            .mission(contact)
+            .map_or(MissionId::NONE, |mission| mission.effective())
     }
 
     fn queue_sleep(&mut self, contact: u64) {
-        if let Some(entity) = self.sim.substrate.entities.get_mut(contact) {
+        if let Some((entity, mission)) = self.sim.substrate.entities.get_mut_with_mission(contact) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                mission,
                 MissionId::from_known(MissionType::Sleep),
             );
         }
@@ -346,12 +347,34 @@ impl ReloadHost for WorldReload<'_> {
             MissionId::from_known(MissionType::Guard),
             now,
         );
+        // Phobos extended missions: a released aircraft with a queued
+        // planning path resumes it instead of leaving the loop at the pad.
+        if self
+            .sim
+            .substrate
+            .entities
+            .get(contact)
+            .is_some_and(|entity| {
+                entity.category() == crate::map::entities::EntityCategory::Aircraft
+                    && self
+                        .sim
+                        .object_type(entity.type_ref(), self.rules)
+                        .is_some_and(|object| {
+                            object.extended_aircraft_missions(
+                                self.rules.general.extended_aircraft_missions,
+                            )
+                        })
+            })
+        {
+            self.sim.planning_start_actor(contact, self.rules);
+        }
     }
 
     fn queue_guard(&mut self) {
-        if let Some(building) = self.sim.substrate.entities.get_mut(self.dock) {
+        if let Some((building, mission)) = self.sim.substrate.entities.get_mut_with_mission(self.dock) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 building,
+                mission,
                 MissionId::from_known(MissionType::Guard),
             );
         }

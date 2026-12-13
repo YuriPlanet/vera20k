@@ -583,15 +583,15 @@ pub(crate) fn debug_assert_lifecycle_consistent(
     pending_delete: &DeferredDeleteQueue,
     terrain: Option<&ResolvedTerrainGrid>,
 ) {
-    for entity in entities.values() {
-        if !entity.lifecycle.object_alive() {
+    for (entity, status) in entities.values_with_status() {
+        if !status.is_object_alive() {
             debug_assert!(
-                entity.lifecycle.in_limbo(),
+                status.in_limbo(),
                 "dead entity {} must have completed Conceal before alive clear",
                 entity.stable_id()
             );
             debug_assert!(
-                !entity.lifecycle.cell_marked(),
+                !status.cell_marked(),
                 "dead entity {} must be unmarked before alive clear",
                 entity.stable_id()
             );
@@ -611,7 +611,7 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                 entity.stable_id()
             );
         }
-        if !entity.lifecycle.cell_marked()
+        if !status.cell_marked()
             || entity.passenger_role().is_inside_transport()
             // A Jumpjet's hold and cruise (states 2 and 3) move it with
             // no Mark pair (0x0054D0FF..0x0054D134), so one flown onto a
@@ -627,7 +627,8 @@ pub(crate) fn debug_assert_lifecycle_consistent(
         // A marked Foot sits where its Mark put it: the Mark owner's own
         // list decision, which the Ground answer makes rules-independent.
         let listed = if entity.category() == EntityCategory::Structure {
-            if crate::sim::occupancy::cell_list_layer_for_entity(entity, terrain).is_some() {
+            if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain).is_some()
+            {
                 crate::sim::occupancy::entity_occupancy_cells(entity)
             } else {
                 Vec::new()

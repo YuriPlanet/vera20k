@@ -178,31 +178,31 @@ pub(crate) use vera20k_app_frontend::app::shell_menu;
     target_os = "linux",
     target_os = "android"
 ))]
-mod shell_mod_import;
-mod shell_mods;
-mod shell_movies_credits;
-pub(crate) mod shell_network_setup;
-mod shell_random_map;
-pub(crate) mod shell_route;
+pub(crate) use vera20k_app_frontend::app::shell_mod_import;
+pub(crate) use vera20k_app_frontend::app::shell_mods;
+pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
+pub(crate) use vera20k_app_online::app::shell_network_setup;
+pub(crate) use vera20k_app_frontend::app::shell_random_map;
+pub(crate) use vera20k_app_leaf::app::shell_route;
+pub(crate) use vera20k_app_leaf::app::shell_rules;
+pub(crate) use vera20k_app_menus::app::shell_saved_games;
+pub(crate) use vera20k_app_frontend::app::shell_saved_seeds;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish_setups;
+pub(crate) use vera20k_app_frontend::app::shell_skirmish_team_menus;
+pub(crate) use vera20k_app_online::app::shell_wol;
+pub(crate) mod shell_wol_driver;
+pub(crate) use vera20k_app_presentation::app::sidebar_projection;
+// Autoplay fork tests: the cameo mirror is a live spec; the older projection
+// suite still describes the strip but predates the current API and stays gated
+// off until its call sites are updated.
 #[cfg(all(test, tests_app))]
 mod cameo_mirror_tests;
-pub(crate) mod shell_rules;
-mod shell_saved_games;
-mod shell_saved_seeds;
-mod shell_skirmish;
-mod shell_skirmish_setups;
-mod shell_skirmish_team_menus;
-mod shell_wol;
-pub(crate) mod sidebar_projection;
-// Stale: these 25 tests were written against an older `SidebarProjectionState`
-// API and no longer compile — `reconcile_cameos` and `apply_lifecycle_output`
-// gained an `ares` flag, `apply_cameo_draw_state` gained a `&PresentationFrame`.
-// They are kept (they are a good spec of the cameo strip) and excluded here so
-// the lib test target builds; re-enable when the call sites are updated.
 #[cfg(all(test, tests_app, any()))]
 mod sidebar_projection_tests;
-pub(crate) mod spawn_frame_cost;
+pub(crate) use vera20k_app_leaf::app::spawn_frame_cost;
 pub(crate) mod spawn_probe;
+pub(crate) mod start_probe;
 pub(crate) use vera20k_app_services::app::spawn_room;
 use vera20k_app_leaf::app::startup;
 mod state;
@@ -282,9 +282,9 @@ pub struct App {
     spawn_rules_mismatch: Option<crate::app::rules_parts::RulesParts>,
     replay_request: Option<crate::app::frontend::launch::ReplayLaunchRequest>,
     startup_failure: Option<String>,
-    /// `--mod <folder>` or `--no-mod`, in place of config.toml's choice.
+    /// `--mod <folder>` or `--no-mod`, in place of VERA.INI's choice.
     mod_switch: Option<mods::ModSwitch>,
-    /// Make sure config.toml names a game folder before the window opens
+    /// Make sure VERA.INI names a game folder before the window opens
     /// ([`app_bundle`]).
     ask_for_game_folder: bool,
     /// Set while `window_event` re-dispatches the mouse events a touch meant
@@ -466,7 +466,7 @@ impl App {
     }
 
     /// Before the window opens, ask for the Yuri's Revenge folder until
-    /// config.toml names one: a launch from the macOS app bundle or the Linux
+    /// VERA.INI names one: a launch from the macOS app bundle or the Linux
     /// AppImage.
     pub fn ask_for_game_folder_first(&mut self) {
         self.ask_for_game_folder = true;

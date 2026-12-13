@@ -111,7 +111,7 @@ EXTENSION_FIELDS = frozenset(('commands', 'gestures', 'observe_owners', 'observe
                               'observe_super_weapons', 'observe_diplomacy', 'observe_sidebar_steps',
                               'presentation'))
 ASCII_UPPER = str.maketrans('abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')
-COPIES = {'profile': 'profile.json', 'config': 'config.toml', 'contract': 'contract.json'}
+COPIES = {'profile': 'profile.json', 'config': 'VERA.INI', 'contract': 'contract.json'}
 # Process Main RNG reads (native global 0x886B88): `rng.main` and every
 # `main_rng_cursor`. The wall-time audio service draws Main for SFX and Theme,
 # so runs from identical inputs may differ there; compare reports them apart.
@@ -3371,7 +3371,7 @@ def capture(*, profile_path: Path, contract_path: Path, output: Path,
     cwd = require_directory(working_directory, 'working directory')
     executable = vera20k_executable(executable, build_label, build_profile)
     snapshots = {'profile': profile_snapshot, 'contract': contract.snapshot,
-                 'config': require_regular_file(cwd / 'config.toml', 'config'),
+                 'config': require_regular_file(cwd / 'VERA.INI', 'config'),
                  'executable': require_regular_file(executable, 'executable')}
     run = create_directory_exclusive(output, 'observation output')
     for name, filename in COPIES.items():
@@ -3490,7 +3490,7 @@ def _load_run(directory: Path, allow_legacy_inputs: bool,
     cwd = require_string(report.get('working_directory'), 'run.working_directory')
     if not Path(cwd).is_absolute():
         raise ValidationError('run.working_directory must be absolute')
-    require_value(identities['config']['path'], str(Path(cwd) / 'config.toml'),
+    require_value(identities['config']['path'], str(Path(cwd) / 'VERA.INI'),
                   'run.inputs.config.path')
     expected_command = [identities['executable']['path'], '--tactical-capture', 'map-observe-v1',
                         '--profile', identities['profile']['path'],

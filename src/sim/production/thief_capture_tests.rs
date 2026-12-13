@@ -74,12 +74,16 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
         .position
         .set_sub_x_for_test(SimFixed::from_num(64));
     approach(&mut sim, &rules, actor, target);
+    let (actor_entity, actor_status) = sim.substrate.entities.get_with_status(actor).unwrap();
     let from = crate::sim::movement::ground_pose::object_get_coords(
-        sim.substrate.entities.get(actor).unwrap(),
+        actor_entity,
+        actor_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
+    let (target_entity, target_status) = sim.substrate.entities.get_with_status(target).unwrap();
     let to = crate::sim::movement::ground_pose::object_get_coords(
-        sim.substrate.entities.get(target).unwrap(),
+        target_entity,
+        target_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     assert_eq!([to.x - from.x, to.y - from.y, to.z - from.z], [70, 0, 0]);
@@ -88,9 +92,9 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     sim.infantry_action_turn(actor, &rules, None, &mut FrameEffects::default())
         .unwrap();
 
-    let car = sim.substrate.entities.get(target).unwrap();
+    let (car, car_core) = sim.substrate.entities.get_with_core(target).unwrap();
     assert_eq!(sim.interner.resolve(car.owner()), "Americans");
-    assert_eq!(car.health.current(), 300);
+    assert_eq!(car_core.health().current(), 300);
     assert_eq!(
         car.seldom.capture_infantry_type_index.get(),
         rules
@@ -263,8 +267,10 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
         .position
         .set_sub_x_for_test(SimFixed::from_num(122)); // Exactly 128 away.
     approach(&mut sim, &rules, actor, target);
+    let (target_entity, target_status) = sim.substrate.entities.get_with_status(target).unwrap();
     let to = crate::sim::movement::ground_pose::object_get_coords(
-        sim.substrate.entities.get(target).unwrap(),
+        target_entity,
+        target_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     let retained = DriveCoord {
@@ -312,11 +318,12 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
         ),
     );
     let actor_id = actor;
-    let actor = sim.substrate.entities.get(actor_id).unwrap();
+    let (actor, actor_status) = sim.substrate.entities.get_with_status(actor_id).unwrap();
     assert_eq!(
         crate::sim::movement::motion_query::destination(actor),
         Some(crate::sim::movement::ground_pose::object_get_coords(
             actor,
+            actor_status.on_bridge(),
             sim.map.resolved_terrain.as_ref()
         ),),
         "a stopped Teleport destination is Location, not NullCoord"

@@ -226,7 +226,7 @@ fn whole_unit_fixture(
         let id = fixture.id(&inherited["setup"][role]).unwrap();
         assert_eq!(actors[role]["pointer"], roles[role]);
         pointers.insert(roles[role].as_str().unwrap().to_owned(), id);
-        let entity = fixture.sim.substrate.entities.get(id).unwrap();
+        let (entity, entity_core) = fixture.sim.substrate.entities.get_with_core(id).unwrap();
         assert_eq!(
             fixture.sim.interner.resolve(entity.type_ref()),
             actors[role]["type_name"]
@@ -236,7 +236,7 @@ fn whole_unit_fixture(
             json!([position.x, position.y, position.z]),
             actors[role]["xyz"]
         );
-        assert_eq!(json!(entity.health.current()), actors[role]["health"]);
+        assert_eq!(json!(entity_core.health().current()), actors[role]["health"]);
         if actors[role]["limbo"] != 0 {
             assert_eq!(
                 role, "candidate",
@@ -294,7 +294,7 @@ fn whole_unit_fixture(
             enemy
         };
         let type_ref = fixture.sim.interner.intern(&object.id);
-        let mut entity = GameEntity::new_at_frame_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
             id,
             (x / 256) as u16,
             (y / 256) as u16,
@@ -320,20 +320,24 @@ fn whole_unit_fixture(
             .position
             .set_sub_y_for_test(SimFixed::from_num(y % 256));
         entity.position.set_exact_z_leptons_for_test(Some(z));
-        entity.lifecycle.set_in_limbo_for_test(before["limbo"] != 0);
-        entity
-            .lifecycle
+        hot.configure_body_facing_rot(entity.category(), object.turret_rot);
+        let status = hot.status_mut_for_test();
+        status
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(before["limbo"] != 0);
+        status
+            .lifecycle_mut_for_test()
             .set_object_alive_for_test(before["alive"] != 0);
-        entity
-            .lifecycle
+        status
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(before["limbo"] == 0);
-        entity.set_in_playfield(before["limbo"] == 0);
+        status.set_in_playfield_for_test(before["limbo"] == 0);
         entity.locomotor = Some(LocomotorState::from_object_type(object, frame));
-        entity.set_body_facing_rot(object.turret_rot);
         if role == "mirage" {
             fixture.actor = id;
             let foot = &first["foot_before"];
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            hot.mission_mut_for_test()
+                .apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(signed(&foot["mission"])),
                 suspended: MissionId::NONE,
                 queued: MissionId::from_raw(signed(&foot["queued"])),
@@ -346,8 +350,9 @@ fn whole_unit_fixture(
                     signed(&foot["dispatch"][1]),
                 ),
             });
-            entity.set_on_bridge(foot["on_bridge"] != 0);
-            entity.body_facing.snap(
+            hot.status_mut_for_test()
+                .set_on_bridge_for_test(foot["on_bridge"] != 0);
+            hot.body_facing_mut().snap(
                 signed(&foot["body_facing_words"][0]) as u16,
                 signed(&foot["body_facing_words"][2]) as u32,
             );
@@ -367,7 +372,7 @@ fn whole_unit_fixture(
             assert_eq!(before["limbo"], 1);
             entity.infantry = Some(InfantryRuntime::new());
         }
-        fixture.sim.substrate.entities.insert(entity);
+        fixture.sim.substrate.entities.insert_with_hot_for_test(entity, hot);
         if before["limbo"] == 0 {
             let foot = &first["before"];
             fixture
@@ -438,14 +443,14 @@ fn whole_unit_fixture(
     );
     for (role, before) in actors.as_object().unwrap() {
         let id = pointers[roles[role].as_str().unwrap()];
-        let entity = fixture.sim.substrate.entities.get(id).unwrap();
+        let (entity, status) = fixture.sim.substrate.entities.get_with_status(id).unwrap();
         assert_eq!(
-            entity.lifecycle.object_alive(),
+            status.is_object_alive(),
             before["alive"] != 0,
             "{role}: alive"
         );
         assert_eq!(
-            entity.lifecycle.in_limbo(),
+            status.in_limbo(),
             before["limbo"] != 0,
             "{role}: Limbo"
         );
@@ -496,19 +501,25 @@ fn assert_whole_unit_state(
         &row[boundary],
         name,
     );
-    let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
+    let (actor, actor_core) = fixture
+        .sim
+        .substrate
+        .entities
+        .get_with_core(fixture.actor)
+        .unwrap();
+    let status = actor_core.status();
     assert_eq!(
-        json!(actor.health.current()),
+        json!(actor_core.health().current()),
         row[boundary]["health"],
         "{name}: HP"
     );
     assert_eq!(
-        actor.lifecycle.object_alive(),
+        status.is_object_alive(),
         row[boundary]["alive"] != 0,
         "{name}: alive"
     );
     assert_eq!(
-        actor.lifecycle.in_limbo(),
+        status.in_limbo(),
         row[boundary]["limbo"] != 0,
         "{name}: Limbo"
     );
@@ -534,17 +545,23 @@ fn assert_whole_unit_state(
             "{name}: retained Drive {field}"
         );
     }
+    let body_facing = fixture
+        .sim
+        .substrate
+        .entities
+        .body_facing(fixture.actor)
+        .unwrap();
     assert_eq!(
-        actor.body_facing_current(fixture.sim.session.binary_frame()),
+        body_facing.current(fixture.sim.session.binary_frame()),
         signed(&foot["body_facing_words"][0]) as u16,
         "{name}: standing facing"
     );
     assert_eq!(
         json!([
-            actor.body_facing.destination(),
-            actor.body_facing.start_word(),
-            actor.body_facing.timer_duration(),
-            actor.body_facing.rot_per_frame(),
+            body_facing.destination(),
+            body_facing.start_word(),
+            body_facing.timer_duration(),
+            body_facing.rot_per_frame(),
         ]),
         json!([
             foot["body_facing_words"][0],

@@ -61,13 +61,12 @@
 //! replays every row through [`enter_idle_mode`].
 //!
 //! Mission_Attack's state 10 clears `+0x6D5` around its call
-//! ([`enter_idle_mode_after_attack`]). Its one reader, Aircraft vt+0x430
+//! ([`IdleEntry::AfterAttack`]). Its one reader, Aircraft vt+0x430
 //! (`0x0041B9E0`), gates TechnoClass::Enter_Idle_Mode's planning-path
 //! arrival (`0x00709A6B` -> `0x006385C0`).
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::airfield::aircraft_find_docking_bay;
-use crate::sim::aircraft::airfield::aircraft_nearest_friendly_airfield_cell;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
@@ -347,31 +346,36 @@ pub(crate) fn enter_idle_mode_for(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    enter_idle_mode_with(sim, id, rules, frame_effects, true)
+    enter_idle_mode_with(sim, id, rules, frame_effects, IdleEntry::Ordinary)
 }
 
-/// Mission_Attack state 10's Enter_Idle_Mode (`0x00418CFA`): the state clears
-/// Aircraft `+0x6D5` before it (`0x00418C9B`) and sets it again after
-/// (`0x00418D00`). The constructor writes 1 (`0x00413D81`) and no other code
-/// clears it, so this call alone sees it clear: its planning-path arrival
-/// (Aircraft vt+0x430 `0x0041B9E0`, [`Simulation::planning_enter_idle`])
-/// starts no node.
-pub(crate) fn enter_idle_mode_after_attack(
+/// Only the idle transition after an attack skips planning-path arrival.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdleEntry {
+    Ordinary,
+    AfterAttack,
+}
+
+/// An aircraft can sleep at its dock or without a destination. Otherwise
+/// return it to idle immediately so it can choose its next mission.
+pub(super) fn aircraft_mission_sleep(
+    destination: Option<NavTargetRef>,
+    dock: Option<u64>,
+    enter_idle: impl FnOnce(),
+) -> i32 {
+    if destination.is_none() || destination == dock.map(NavTargetRef::object) {
+        return 450;
+    }
+    enter_idle();
+    1
+}
+
+pub(crate) fn enter_idle_mode_with(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
-) {
-    enter_idle_mode_with(sim, id, rules, frame_effects, false);
-}
-
-/// `planning_arrival` is Aircraft `+0x6D5` for this call.
-fn enter_idle_mode_with(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
-    planning_arrival: bool,
+    entry: IdleEntry,
 ) -> bool {
     #[cfg(any(test, feature = "test-support"))]
     if RECORDED_CALLS
@@ -380,12 +384,66 @@ fn enter_idle_mode_with(
     {
         return false;
     }
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return false;
     };
     let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
         return false;
     };
+    // Phobos `0x4179F7`/`0x417B82` (`EnterIdleMode_NoCrash`): with a non-negative
+    // `ExtendedAircraftMissions.UnlandDamage`, an Aircraft that would enter idle
+    // without a dock does not crash. It keeps circling a friendly airfield cell
+    // under Area Guard instead; the original body is skipped whole.
+    let no_crash = !entity.airstrike_link().is_some()
+        && !entity.is_mission_only()
+        && object.extended_aircraft_unland_damage(
+            rules.general.extended_aircraft_missions_unland_damage,
+        ) >= 0;
+    if no_crash {
+        let team = sim.team_script_vm.team_of(id).is_some();
+        let area_guard = sim
+            .substrate
+            .entities
+            .mission(id)
+            .is_some_and(|mission| mission.current().known() == Some(MissionType::AreaGuard));
+        let needs_archive = !team && (!area_guard || entity.archive_target().is_none());
+        let needs_destination = entity.navigation.nav_com().is_none();
+        if needs_archive || needs_destination {
+            let cell = sim.aircraft_nearest_friendly_airfield_cell(id, rules);
+            if needs_archive {
+                if let NavTargetRef::Cell { rx, ry } = cell
+                    && let Some(entity) = sim.substrate.entities.get_mut(id)
+                {
+                    entity.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(rx, ry)));
+                }
+            }
+            sim.assign_aircraft_destination(id, Some(cell), rules, frame_effects);
+            if needs_archive {
+                let now = sim.session.binary_frame();
+                crate::sim::mission::authority::queue_mission(
+                    &mut sim.substrate.entities,
+                    id,
+                    MissionType::AreaGuard,
+                );
+                if mission_ready_to_commence(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.miners,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    now,
+                    id,
+                    rules,
+                ) {
+                    sim.substrate
+                        .mission_commence_exact(id, now)
+                        .expect("no-crash idle aircraft");
+                }
+            }
+        }
+        return false;
+    }
     let landing = super::landing_base::landing_base(
         entity,
         &sim.substrate.entities,
@@ -400,11 +458,16 @@ fn enter_idle_mode_with(
     ) == Some(DisplayLayer::GROUND)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         ) <= landing
         || object.missile_spawn;
     let facts = IdleFacts {
-        suspended: entity.mission.suspended() != MissionId::NONE,
+        suspended: sim
+            .substrate
+            .entities
+            .mission(id)
+            .is_some_and(|m| m.suspended() != MissionId::NONE),
         airstrike: entity.airstrike_link().is_some(),
         mission_only: entity.is_mission_only(),
         passengers: entity
@@ -428,7 +491,7 @@ fn enter_idle_mode_with(
         type_ammo: object.ammo,
         docks: !object.dock.is_empty(),
         airport_bound: object.airport_bound,
-        in_playfield: entity.in_playfield(),
+        in_playfield: status.in_playfield(),
         landed,
     };
     enter_idle_mode(
@@ -438,7 +501,7 @@ fn enter_idle_mode_with(
             id,
             rules,
             frame_effects: frame_effects.reborrow(),
-            planning_arrival,
+            planning_arrival: entry == IdleEntry::Ordinary,
         },
     )
 }
@@ -448,7 +511,7 @@ struct WorldIdle<'a> {
     id: u64,
     rules: &'a RuleSet,
     frame_effects: FrameEffects<'a>,
-    /// Aircraft `+0x6D5` ([`enter_idle_mode_after_attack`]).
+    /// Aircraft `+0x6D5` ([`IdleEntry::AfterAttack`]).
     planning_arrival: bool,
 }
 
@@ -473,11 +536,21 @@ impl WorldIdle<'_> {
 
 impl IdleHost for WorldIdle<'_> {
     fn current(&mut self) -> MissionId {
-        self.entity().mission.current()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .current()
     }
 
     fn queued(&mut self) -> MissionId {
-        self.entity().mission.queued()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .queued()
     }
 
     fn restore(&mut self) -> MissionId {
@@ -492,11 +565,22 @@ impl IdleHost for WorldIdle<'_> {
                 self.id
             );
         }
-        self.entity().mission.current()
+        self.sim
+            .substrate
+            .entities
+            .mission(self.id)
+            .expect("idle-mode aircraft")
+            .current()
     }
 
     fn restart_patrol(&mut self) {
-        super::restart_patrol(self.sim.substrate.entities.get_mut(self.id).unwrap());
+        let (entity, mission) = self
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_mission(self.id)
+            .unwrap();
+        super::restart_patrol(entity, mission);
     }
 
     fn commence(&mut self) {
@@ -551,7 +635,7 @@ impl IdleHost for WorldIdle<'_> {
 
     fn target(&mut self) -> bool {
         crate::sim::combat::target_present(
-            self.entity().attack_target.target(),
+            self.sim.substrate.entities.attack_target_of(self.id),
             &self.sim.substrate.entities,
             &self.sim.terrain_objects,
         )
@@ -562,8 +646,15 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn in_air(&mut self) -> bool {
+        let (entity, status) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_status(self.id)
+            .expect("idle-mode aircraft");
         crate::sim::movement::air_movement::is_high_flying(
-            self.entity(),
+            entity,
+            status,
             self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
@@ -623,23 +714,9 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn assign_airfield(&mut self) {
-        let airfield = aircraft_nearest_friendly_airfield_cell(
-            self.sim.playfield_bounds(),
-            self.sim.playfield_size_height(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities,
-            &self.sim.interner,
-            &self.sim.terrain_objects,
-            &self.sim.houses,
-            self.sim.map.zone_grid.as_ref(),
-            self.sim.map.path_grid.as_deref(),
-            self.sim.map.resolved_terrain.as_ref(),
-            self.sim.map.overlay_grid.as_ref(),
-            self.sim.session.binary_frame(),
-            self.id,
-            self.rules,
-        );
+        let airfield = self
+            .sim
+            .aircraft_nearest_friendly_airfield_cell(self.id, self.rules);
         self.assign_destination(Some(airfield));
     }
 

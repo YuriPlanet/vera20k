@@ -120,13 +120,15 @@ Terrain 也走同一分支：它没有 Techno，所以房屋、类别、生命�
 `AffectsAbovePercent`/`AffectsBelowPercent`、`AffectsVeterancy`、中立和
 `AffectsInvokerOnly` 条件；不通过时跳到落点附加效果（`0x469AA4`）。
 
-## 残留
+## 行为与数值策略
 
 - 碎片的随机单元格阶段选择的是单元格而不是对象，因此即使
   `Shrapnel.IgnoreHitBuildings=yes`，占据该格的建筑仍可能吃到落点伤害。
-  Phobos 的回退也没有对象过滤，这是原版/Phobos 的既有行为，不是额外漏掉的筛选。
-- `Splits.UseWeaponTargeting` 在武器自身过滤之后应用子抛射体的
-  `AA`/`AAOnly`；碎片分支只读子武器。
+  Phobos 的回退也没有对象过滤，这是原版/Phobos 的既有行为，VERA 保持该行为。
+- `SplitsProjectileCheck` 在 `IsAllowedSplitsTarget` 之前运行，与 Phobos
+  一致；碎片分支只读子武器。两者都是纯 `&&` 门槛。
 - 经 binary32 转换后为无穷大的 `Gravity=`（例如 `1e39`）会按作者值读入并参与
-  配置哈希，但 VERA 的有限 x87 子集在运行时拒绝它并回退到
-  `[AudioVisual] Gravity=`；Phobos 会把该无穷大带入发射计算。
+  配置哈希。VERA 在有限 x87 路径中把它钳制为 `i32::MAX`
+  （`2147483647`，binary64 `0x41df_ffff_ffc0_0000`），而不是回退到
+  `[AudioVisual] Gravity=`；Phobos 会把该无穷大带入发射计算，钳制则让作者值
+  保持有限且确定。

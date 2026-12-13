@@ -204,12 +204,13 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
                 .then_some(id)
         })
         .expect("original XInvasion structure record1025810");
-    let target = runtime.simulation.entities().get(building).unwrap();
+    let (target, target_core) = runtime.simulation.entities().get_with_core(building).unwrap();
+    let target_status = target_core.status();
     let neutral = target.owner();
     assert_eq!(runtime.simulation.resolve(neutral), "Neutral");
     assert!(runtime.simulation.houses()[&neutral].multiplay_passive());
-    assert_eq!(target.health.current(), 1000);
-    assert!(target.is_object_alive() && !target.in_limbo());
+    assert_eq!(target_core.health().current(), 1000);
+    assert!(target_status.is_object_alive() && !target_status.in_limbo());
     let normal_slot = target.building_art.anim_slots()[3].unwrap();
     assert_eq!(
         runtime
@@ -231,8 +232,8 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
         .spawn_object_with_map_overlays("ENGINEER", &owner_name, 32, 61, 0, rules)
         .unwrap();
     for (id, cell) in [(tank, (31, 60)), (engineer, (32, 61))] {
-        let entity = runtime.simulation.entities().get(id).unwrap();
-        assert!(entity.is_object_alive() && !entity.in_limbo());
+        let (entity, status) = runtime.simulation.entities().get_with_status(id).unwrap();
+        assert!(status.is_object_alive() && !status.in_limbo());
         assert_eq!((entity.position.rx(), entity.position.ry()), cell);
     }
     assert_retail_anim_advances(runtime, normal_slot);
@@ -252,12 +253,17 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
     let mut crossed_yellow = false;
     for _ in 0..1200 {
         advance_retail_frame(runtime);
-        let target = runtime.simulation.entities().get(building).unwrap();
+        let target_hp = runtime
+            .simulation
+            .entities()
+            .health(building)
+            .unwrap()
+            .current();
         assert!(
-            target.health.current() > 0,
+            target_hp > 0,
             "stop fire before destroying the building"
         );
-        if target.health.current() <= 500 {
+        if target_hp <= 500 {
             crossed_yellow = true;
             break;
         }
@@ -278,9 +284,8 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
             && runtime
                 .simulation
                 .entities()
-                .get(tank)
+                .attack_target(tank)
                 .unwrap()
-                .attack_target
                 .target()
                 .is_none()
         {
@@ -292,8 +297,8 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
         quiescent,
         "Stop must clear the attack and launched projectiles"
     );
-    let target = runtime.simulation.entities().get(building).unwrap();
-    let damaged_hp = target.health.current();
+    let (target, target_core) = runtime.simulation.entities().get_with_core(building).unwrap();
+    let damaged_hp = target_core.health().current();
     assert!(damaged_hp > 0 && damaged_hp <= 500);
     assert!(target.building_art.damage_state_active());
     let damaged_slot =
@@ -311,9 +316,8 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
         runtime
             .simulation
             .entities()
-            .get(building)
+            .health(building)
             .unwrap()
-            .health
             .current(),
         damaged_hp
     );
@@ -358,13 +362,13 @@ fn retail_camov02_alias_binds_damaged_art_and_engineer_repair_restores_normal() 
         "repair retires Engineer"
     );
     assert_eq!(repaired_sound, 1);
-    let target = runtime.simulation.entities().get(building).unwrap();
+    let (target, target_core) = runtime.simulation.entities().get_with_core(building).unwrap();
     assert_eq!(
         target.owner(),
         neutral,
         "passive occupation repair is not capture"
     );
-    assert_eq!(target.health.current(), 1000);
+    assert_eq!(target_core.health().current(), 1000);
     assert_eq!(
         runtime
             .simulation
@@ -441,11 +445,19 @@ fn retail_building_repair_input_walk_art_sound_house_and_retirement() {
         Some(runtime.resources.rules.overlay_registry()),
         &mut crate::sim::world::FrameEffects::default(),
     );
-    let plant_entity = runtime.simulation.entity_mut_for_test(plant).unwrap();
-    plant_entity
-        .health
-        .set_for_test(before["actual_hp"].as_i64().unwrap() as i32);
-    plant_entity.sample_building_health_for_power();
+    let plant_hp = before["actual_hp"].as_i64().unwrap() as i32;
+    runtime
+        .simulation
+        .entities_mut_for_test()
+        .health_mut_for_test(plant)
+        .unwrap()
+        .set_for_test(plant_hp);
+    let plant_health = runtime.simulation.entities().health(plant).unwrap();
+    runtime
+        .simulation
+        .entity_mut_for_test(plant)
+        .unwrap()
+        .sample_building_health_for_power(plant_health);
     runtime
         .simulation
         .entities_mut_for_test()
@@ -509,7 +521,8 @@ fn retail_building_repair_input_walk_art_sound_house_and_retirement() {
                 repaired_sound += 1;
             }
         }
-        let plant_entity = runtime.simulation.entities().get(plant).unwrap();
+        let (plant_entity, plant_core) =
+            runtime.simulation.entities().get_with_core(plant).unwrap();
         if trace_path.is_some() {
             trace.push(json!({
                 "frame": runtime.simulation.session().binary_frame(),
@@ -518,7 +531,7 @@ fn retail_building_repair_input_walk_art_sound_house_and_retirement() {
                 "power": runtime.simulation.power_states().get(&owner),
             }));
         }
-        if plant_entity.health.current() == after["actual_hp"].as_i64().unwrap() as i32 {
+        if plant_core.health().current() == after["actual_hp"].as_i64().unwrap() as i32 {
             healed_frame.get_or_insert(runtime.simulation.session().binary_frame());
         }
         if healed_frame.is_some() && !runtime.simulation.entities().contains(engineer) {

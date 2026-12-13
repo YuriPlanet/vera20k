@@ -93,6 +93,8 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
         let shot = super::world_fire::AdmittedFire {
             snap: super::build_attacker_snapshot(
                 building,
+                world.substrate.entities.body_facing(1).unwrap(),
+                world.substrate.entities.mission(1).unwrap(),
                 super::TargetKind::Cell(14, 10),
                 Some(super::GarrisonSnapshot {
                     fire_index: 0,
@@ -137,9 +139,10 @@ fn a_shot_before_an_unarmed_occupant_rearms_without_an_rng_draw() {
             )
             .is_none()
         );
-        assert_eq!(building.seldom.rearm_timer.start_frame(), 17);
+        let rearm = world.substrate.entities.rearm_timer(1).unwrap();
+        assert_eq!(rearm.start_frame(), 17);
         assert_eq!(
-            i64::from(building.seldom.rearm_timer.duration()),
+            i64::from(rearm.duration()),
             golden["output"].as_i64().unwrap(),
             "missing weapon at occupant rank {rank}"
         );

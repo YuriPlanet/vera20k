@@ -88,7 +88,7 @@ impl Simulation {
         // leaves the House's Building vector while it is walked.
         let buildings = house.base_projection().buildings().to_vec();
         for id in buildings {
-            let Some(building) = self.substrate.entities.get(id) else {
+            let Some((building, core)) = self.substrate.entities.get_with_core(id) else {
                 continue;
             };
             let Some(object) = self.object_type(building.type_ref(), rules) else {
@@ -104,7 +104,7 @@ impl Simulation {
             });
             let percentage = ext.degrade_percentage.unwrap_or(default_percentage);
             let ratio = X87Chop53::div(
-                X87Chop53::load_i32(building.health.current()),
+                X87Chop53::load_i32(core.health().current()),
                 X87Chop53::load_i32(object.strength),
             );
             let above = match (X87Chop53::load_f64(percentage), ratio) {

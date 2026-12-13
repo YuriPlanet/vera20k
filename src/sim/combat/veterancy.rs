@@ -144,6 +144,7 @@ pub fn holds_self_heal(entity: &GameEntity, object: &ObjectType) -> bool {
 /// VERA carries on: such a period never pulses.
 pub fn self_heal_eligible(
     entity: &GameEntity,
+    health: super::Health,
     object: &ObjectType,
     frame: u32,
     interval_frames: i32,
@@ -154,7 +155,7 @@ pub fn self_heal_eligible(
     if (frame as i32).checked_rem(interval_frames) != Some(0) {
         return false;
     }
-    let health = entity.health.current();
+    let health = health.current();
     health != object.strength && health != 0
 }
 
@@ -174,6 +175,7 @@ pub fn self_heal_eligible(
 /// Both conversions are the CRT `_ftol2` (100772B0), INT_MIN out of range.
 pub fn ares_self_heal_amount(
     entity: &GameEntity,
+    health: super::Health,
     object: &ObjectType,
     frame: i32,
     repair_rate_minutes: f64,
@@ -202,7 +204,7 @@ pub fn ares_self_heal_amount(
     let strength = object.strength;
     let cap = X::fistp_i32_masked(X::mul(X::load_i32(strength), X::load_f64(max))).wrapping_add(1);
     let cap = if cap < 1 { 1 } else { cap.min(strength) };
-    let health = entity.health.current();
+    let health = health.current();
     if health == 0 || health >= cap || amount < 0 {
         return 0;
     }
@@ -250,6 +252,7 @@ mod tests {
             5,
             true,
         )
+        .0
     }
 
     /// Every `veterancy_add.json` row: the original `0x0074FF50` under the

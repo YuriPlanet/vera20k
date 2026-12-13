@@ -125,7 +125,7 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
             } else {
                 EntityCategory::Unit
             };
-            let mut actor = GameEntity::new_at_frame_zero_for_test(
+            let (mut actor, hot) = GameEntity::new_at_frame_zero_for_test(
                 id,
                 5,
                 5,
@@ -143,7 +143,7 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 actor.mission_leaf.set_infantry_doing_verified(-1).unwrap();
             }
             let actor_id = actor.stable_id();
-            sim.entities_mut_for_test().insert(actor);
+            sim.entities_mut_for_test().insert_pair((actor, hot));
             sim.entities_mut_for_test()
                 .passive_scan_mut_for_test(actor_id)
                 .unwrap()
@@ -203,9 +203,9 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
             "{name}"
         );
         for (label, state) in row["final"].as_object().unwrap() {
-            let actor = sim.entities().get(ids[label.as_str()]).unwrap();
+            let (actor, actor_hot) = sim.entities().get_with_hot(ids[label.as_str()]).unwrap();
             assert_eq!(
-                actor.mission.queued().raw(),
+                actor_hot.mission().queued().raw(),
                 signed(&state["queue"]),
                 "{name}:{label}"
             );
@@ -218,7 +218,7 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 "{name}:{label}"
             );
             assert_eq!(
-                actor.attack_target.target(),
+                sim.entities().attack_target_of(actor.stable_id()),
                 target(&state["target"]),
                 "{name}:{label}"
             );

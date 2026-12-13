@@ -46,10 +46,6 @@ pub enum ImportStep {
 #[derive(Debug, Default)]
 pub struct AssetImport {
     step: ImportStep,
-    /// Where the finished copy landed. The running process still holds the
-    /// config it read at start-up, so this is the only way the card can name the
-    /// folder the next launch will use.
-    imported: Option<String>,
 }
 
 impl AssetImport {
@@ -91,10 +87,8 @@ impl AssetImport {
         }
     }
 
-    /// The copy finished, at [path]: the card names that folder from here on,
-    /// because the running process still holds the config it read at start-up.
-    pub fn finish_copy(&mut self, path: impl Into<String>) {
-        self.imported = Some(path.into());
+    /// The copy finished; the engine needs a restart to read the new folder.
+    pub fn finish_copy(&mut self) {
         self.step = ImportStep::Done;
     }
 
@@ -110,9 +104,8 @@ impl AssetImport {
     pub fn body(&self, game_files: &str, config: &str) -> String {
         use crate::i18n::{tr, tr_fill};
         const MB: u64 = 1024 * 1024;
-        let mut text = tr("VERA:ImportExplain");
-        text.push_str("\n\n");
         let step = match &self.step {
+            ImportStep::Done => return tr("VERA:ImportCopied"),
             ImportStep::Closed | ImportStep::Choose => None,
             ImportStep::Copying {
                 done,
@@ -124,19 +117,16 @@ impl AssetImport {
             ImportStep::Copying { done, total: None } => {
                 Some(tr_fill("VERA:ImportCopying", &[("done", &(done / MB))]))
             }
-            ImportStep::Done => Some(tr("VERA:ImportCopied")),
             ImportStep::Cancelling => Some(tr("VERA:ImportCancelling")),
             ImportStep::Failed(why) => Some(tr_fill("VERA:ImportFailed", &[("reason", why)])),
         };
+        let mut text = tr("VERA:ImportExplain");
+        text.push_str("\n\n");
         if let Some(step) = step {
             text.push_str(&step);
             text.push_str("\n\n");
         }
-        // Once the copy exists, name it: the caller's `game_files` still holds
-        // the folder this process started with, which is exactly the stale value
-        // the copy just replaced.
-        let shown = self.imported.as_deref().unwrap_or(game_files);
-        text.push_str(&tr_fill("VERA:ImportGameFilesAt", &[("path", &shown)]));
+        text.push_str(&tr_fill("VERA:ImportGameFilesAt", &[("path", &game_files)]));
         if !config.is_empty() {
             text.push('\n');
             text.push_str(&tr_fill("VERA:ImportConfigAt", &[("path", &config)]));

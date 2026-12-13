@@ -29,7 +29,12 @@ fn waiter_scene(golden: &Value, case: &Value, control: &Value) -> Scene {
 }
 
 fn compare_foot(scene: &Scene, expected: &Value) {
-    let actor = scene.sim.substrate.entities.get(scene.tank).unwrap();
+    let (actor, actor_status) = scene
+        .sim
+        .substrate
+        .entities
+        .get_with_status(scene.tank)
+        .unwrap();
     let path = actor.navigation.path_runtime();
     let drive = actor
         .locomotor
@@ -55,7 +60,7 @@ fn compare_foot(scene: &Scene, expected: &Value) {
             "retries_left": path.retries_left(), "path_blocked": path.path_blocked(),
             "nav_queue_count": actor.navigation.nav_queue().len(), "path": words,
             "head": [head.x, head.y, head.z], "selector": drive.track().turn_index(),
-            "valid": u8::from(drive.track_valid()), "in_playfield": actor.in_playfield(),
+            "valid": u8::from(drive.track_valid()), "in_playfield": actor_status.in_playfield(),
             "mission_only": actor.is_mission_only()
         }),
         *expected,
@@ -259,9 +264,8 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                     .sim
                     .substrate
                     .entities
-                    .get(scene.tank)
+                    .mission(scene.tank)
                     .unwrap()
-                    .mission
                     .dispatch_timer();
                 assert_eq!(
                     json!([timer.start_frame(), timer.delay()]),
@@ -338,7 +342,12 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
     );
     {
         // Exact pre-Process native route/facing priors; no prior travel claim.
-        let actor = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
+        let (actor, body_facing) = scene
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_body_facing(scene.tank)
+            .unwrap();
         actor.navigation.set_path_replay_for_test({
             let mut value = FootPathQueue::default();
             value.set_directions_for_test(
@@ -351,7 +360,7 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
             );
             value
         });
-        actor.body_facing = crate::sim::movement::FacingClass::new(0x8000, 0);
+        *body_facing = crate::sim::movement::FacingClass::new(0x8000, 0);
     }
     compare_foot(&scene, &native["foot_before"]);
     scene.compare(&native["before"], "blocked-goal prepared prestate");

@@ -198,6 +198,7 @@ pub(super) fn controls(
             combo(&mut row, Combo::LeftSupportPowerLayout, x, next_y + 28);
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
             check_with_width(&mut row, Check::LeftSupportPowerNumbers, x, next_y + 90, 420);
+            check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
         }
         Category::Extensions => {
             let upper = 50;
@@ -232,23 +233,44 @@ pub(super) fn controls(
                 Check::OriginalAi,
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
+                #[cfg(target_os = "android")]
+                Check::TouchCameraStick,
+                #[cfg(target_os = "android")]
+                Check::PinchZoom,
             ];
+            let pitch = if cfg!(target_os = "android") { 20 } else { 24 };
             for (i, id) in vera_checks.into_iter().enumerate() {
                 check_with_width(
                     &mut row,
                     id,
                     right - 7,
-                    lower + 28 + i as i32 * 24,
+                    lower + 28 + i as i32 * pitch,
                     OPTIONS_COMBO_W,
                 );
             }
             // VERA's HD art switch (`render::hd_switch`).
-            combo(
-                &mut row,
-                Combo::HdLook,
-                right,
-                lower + 34 + vera_checks.len() as i32 * 24,
-            );
+            let hd_y = lower + 34 + vera_checks.len() as i32 * pitch;
+            combo(&mut row, Combo::HdLook, right, hd_y);
+            #[cfg(target_os = "android")]
+            {
+                // Leave the HD Art dropdown two full rows and keep the
+                // checkbox hit area clear of the reset button.
+                let reset_x = right + 50;
+                let reset_y = hd_y + 98;
+                check_with_width(
+                    &mut row,
+                    Check::ClassicTouch,
+                    x - 7,
+                    reset_y + 4,
+                    reset_x - x - 8,
+                );
+                row(
+                    Control::Button(LauncherButton::ResetPlacementOffset),
+                    RectPx::new(reset_x, reset_y, 130, 24),
+                );
+                slider(&mut row, Slider::PlacementOffsetX, x, reset_y + 31, 181);
+                slider(&mut row, Slider::PlacementOffsetY, right, reset_y + 31, 181);
+            }
         }
         _ => unreachable!(),
     }

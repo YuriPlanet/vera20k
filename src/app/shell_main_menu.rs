@@ -110,7 +110,7 @@ pub fn shell_error_card(
     use crate::i18n::{tr, tr_fill};
 
     let config = files.config_file.as_deref().map_or_else(
-        || "config.toml".to_owned(),
+        || "VERA.INI".to_owned(),
         |path| path.display().to_string(),
     );
     let log = log_file.map_or_else(
@@ -588,7 +588,9 @@ fn refresh_single_player_load_state(
     single_player_shell_state: &mut SinglePlayerShellState,
     repository: &SaveRepository,
 ) {
-    single_player_shell_state.load_saved_game_enabled = repository.has_browser_entry();
+    // Replay history is reachable here even when the player has never saved a game.
+    single_player_shell_state.load_saved_game_enabled =
+        crate::app::recent_replays::AVAILABLE || repository.has_browser_entry();
 }
 
 pub fn open_single_player_shell(
@@ -1231,8 +1233,8 @@ mod status_error_tests {
         let launch = root.join("launch");
         std::fs::create_dir_all(&launch).unwrap();
         std::fs::create_dir_all(root.join("app")).unwrap();
-        let config = launch.join("config.toml");
-        std::fs::write(&config, b"[paths]\nra2_dir = 'C:/Gr\xfcn'\n").unwrap();
+        let config = launch.join("VERA.INI");
+        std::fs::write(&config, b"[Paths]\nGameDir=C:/Gr\xfcn\n").unwrap();
         let executable = root.join("app/vera20k");
         let error = crate::util::config::GameConfig::load_from(&launch, &executable).unwrap_err();
         let files = StartupFiles {
@@ -1243,9 +1245,9 @@ mod status_error_tests {
         let _ = std::fs::remove_dir_all(&root);
         let details = format!("{error:#}");
         let (title, text) = shell_error_card(false, &files, false, None, None, &details);
-        assert_eq!(title, "config.toml could not be read");
+        assert_eq!(title, "VERA.INI could not be read");
         assert!(text.contains(config.to_str().unwrap()), "{text}");
-        assert!(text.contains("not UTF-8 text"), "{text}");
+        assert!(text.contains("must be UTF-8"), "{text}");
 
         let files = StartupFiles {
             config_file: None,
@@ -1267,7 +1269,7 @@ mod status_error_tests {
     #[test]
     fn the_game_files_card_gives_this_platforms_advice_and_real_paths() {
         let mut files = StartupFiles {
-            config_file: Some("~/.local/share/VERA20k/config.toml".into()),
+            config_file: Some("~/.local/share/VERA20k/VERA.INI".into()),
             problem: None,
             own_game_folder: None,
         };
@@ -1276,7 +1278,7 @@ mod status_error_tests {
         assert_eq!(title, "Game files not found");
         assert!(!text.contains("vera20k.exe"), "{text}");
         assert!(!text.contains("Try Again"), "{text}");
-        assert!(text.contains("VERA20k/config.toml"), "{text}");
+        assert!(text.contains("VERA20k/VERA.INI"), "{text}");
         assert!(text.contains("VERA20k/logs/ra2.log"), "{text}");
 
         let (_, text) = shell_error_card(true, &files, false, None, Some(log), "missing");
@@ -1289,20 +1291,20 @@ mod status_error_tests {
             text.contains("press Try Again:\n~/.local/share/VERA20k/ra2"),
             "{text}"
         );
-        assert!(text.contains("VERA20k/config.toml"), "{text}");
+        assert!(text.contains("VERA20k/VERA.INI"), "{text}");
     }
 
     #[test]
     fn paths_and_details_in_any_script_reach_the_card_whole() {
         let files = StartupFiles {
-            config_file: Some("C:/\u{6e38}\u{620f}/config.toml".into()),
+            config_file: Some("C:/\u{6e38}\u{620f}/VERA.INI".into()),
             problem: None,
             own_game_folder: None,
         };
         let details = "Could not load the game archives: IO error reading asset file: \
 \u{7cfb}\u{7edf}\u{627e}\u{4e0d}\u{5230}\u{6307}\u{5b9a}\u{7684}\u{8def}\u{5f84}\u{3002} (os error 3)";
         let (_, text) = shell_error_card(true, &files, false, None, None, details);
-        assert!(text.contains("C:/\u{6e38}\u{620f}/config.toml"), "{text}");
+        assert!(text.contains("C:/\u{6e38}\u{620f}/VERA.INI"), "{text}");
         assert!(text.ends_with(&format!("Details: {details}")), "{text}");
         assert!(!text.contains("boxes"), "{text}");
     }

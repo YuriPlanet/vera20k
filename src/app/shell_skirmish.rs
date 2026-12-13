@@ -4,7 +4,7 @@ use crate::app::PlatformState;
 use crate::app::frontend::frontend_owners::{MainMenuOwner, SkirmishAuxOwner};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
-use crate::app::frontend::shell_layout::{choose_map_layout, skirmish_layout};
+use crate::app::frontend::shell_layout::{choose_map_layout, shell_box_parts_at, skirmish_layout};
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::input::state::MatchInputState;
 use crate::app::maps::Maps;
@@ -528,6 +528,7 @@ fn open_skirmish_game_options(
         superweapon_limit: options_profile.superweapon_limit(),
         terrain_deformation: options_profile.terrain_deformation(),
         fix_original_bugs: options_profile.fix_original_bugs(),
+        retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
@@ -558,22 +559,26 @@ pub fn close_skirmish_game_options(
         settings.superweapon_limit(),
         settings.terrain_deformation(),
         settings.fix_original_bugs(),
+        settings.retail_pathfinding(),
     ) != (
         rules.superweapon_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
+        rules.retail_pathfinding,
     );
     let changed = shared_rules_changed || settings.skirmish_cheats() != rules.skirmish_cheats;
     settings.keep_skirmish_rules(
         rules.superweapon_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
+        rules.retail_pathfinding,
         rules.skirmish_cheats,
     );
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
         process_assets.set_fix_original_bugs(rules.fix_original_bugs);
+        process_assets.set_retail_pathfinding(rules.retail_pathfinding);
     }
     if changed {
         crate::app::persistence::options::persist_options_profile(config, settings);
@@ -889,6 +894,18 @@ pub fn open_choose_map_from_skirmish(
     );
 }
 
+fn map_view_path(
+    config: &crate::app::config::Config,
+    route: ShellRoute,
+) -> Option<std::path::PathBuf> {
+    let name = if route == ShellRoute::NetworkSetup {
+        "RoomMapView.txt"
+    } else {
+        "SkirmishMapView.txt"
+    };
+    Some(config.game_config()?.paths.settings_dir().join(name))
+}
+
 /// Opens the shared chooser on the caller's current mode and map.
 #[cfg_attr(not(feature = "verax"), allow(unused_variables, reason = "process_assets is only used for VeraX map rescan"))]
 pub fn open_choose_map_modal(
@@ -954,7 +971,12 @@ pub fn open_choose_map_modal(
             modal.add_online_maps_row();
             modal.set_online_categories(maps.library().folders());
         }
+        let previous = map_view_path(config, chrome.shell_route())
+            .and_then(|path| crate::util::file_system::read(path).ok())
+            .and_then(|bytes| std::str::from_utf8(&bytes).ok()?.trim().parse().ok());
+        modal.open_collections(previous, maps.modes(), maps.catalog().records(), &layout);
     }
+    refresh_saved_random_maps(config.game_config(), renderer, chrome, skirmish_shell);
     list_cooperative_campaigns(
         renderer,
         chrome,
@@ -1241,6 +1263,12 @@ pub fn choose_map_pointer(
     skirmish_aux.set_choose_map_last_mode_row(last_mode_row);
     sounds.extend(pointer_out.cues.into_iter().map(UiSound::from));
     if pointer_out.rebuilt {
+        if let Some(path) = map_view_path(config, chrome.shell_route())
+            && let Err(error) =
+                crate::util::file_system::write(path, modal.selected_mode.id.to_string().as_bytes())
+        {
+            log::warn!("Could not remember the map view: {error}");
+        }
         refresh_saved_random_maps(config.game_config(), renderer, chrome, skirmish_shell);
         list_cooperative_campaigns(
             renderer,
@@ -1266,6 +1294,22 @@ pub fn choose_map_pointer(
         session,
         button,
     )
+}
+
+/// The wheel on Choose Map's lists; whether a list moved.
+pub fn handle_choose_map_wheel(
+    renderer: &RendererState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
+    dialogs: &mut DialogController,
+    cursor: (i32, i32),
+    lines: f32,
+) -> bool {
+    let layout = choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
+    let Some(modal) = skirmish_shell.choose_map_modal_mut() else {
+        return false;
+    };
+    crate::ui::skirmish_shell::choose_map_page::wheel(dialogs, modal, &layout, lines, cursor)
 }
 
 /// Scrollbar arrow auto-repeat on Choose Map's lists; returns the next wake deadline.
@@ -1449,16 +1493,13 @@ fn sync_choose_map_prompt(
 ) -> Option<(
     crate::ui::skirmish_shell::ChooseMapPrompt,
     crate::ui::shell::modal::ShellBox,
+    crate::ui::shell::modal::BoxParts,
 )> {
     use crate::ui::shell::modal::control::CANCEL;
     use vera20k_gui::{Prop, Value};
     let prompt = chooser(skirmish_shell)?.message_box?;
     let shell_box = prompt.shell_box(String::new(), String::new(), String::new());
-    let (w, h) = (
-        renderer.render_width(chrome.screen()) as i32,
-        renderer.render_height(chrome.screen()) as i32,
-    );
-    let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
+    let parts = shell_box_parts_at(renderer.window_chrome_size(chrome.screen()), &shell_box);
     raise_choose_map_prompt(dialogs, shell_box.dialog);
     crate::ui::shell::menu_page::sync_nodes(
         dialogs,
@@ -1473,7 +1514,7 @@ fn sync_choose_map_prompt(
         let cancel = Value::Bool(b.id == CANCEL);
         dialogs.set_prop(shell_box.dialog, b.id, Prop::Cancel, cancel);
     }
-    Some((prompt, shell_box))
+    Some((prompt, shell_box, parts))
 }
 
 /// Push Use Map's box `dialog` to the top of the controller stack.
@@ -1513,12 +1554,8 @@ pub fn choose_map_prompt_pointer_hit(
     crate::ui::shell::descriptor::DialogResourceId,
     Option<u16>,
 )> {
-    let (prompt, shell_box) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
-    let (w, h) = (
-        renderer.render_width(chrome.screen()) as i32,
-        renderer.render_height(chrome.screen()) as i32,
-    );
-    let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
+    let (prompt, shell_box, parts) =
+        sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
     let pressed = super::shell_main_menu::shell_box_pointer(
         main_menu, dialogs, input, sounds, &shell_box, &parts, down,
     );
@@ -1642,7 +1679,7 @@ pub fn choose_map_prompt_key_hit(
     Option<u16>,
 )> {
     use vera20k_gui::{InputEvent, Key};
-    let (prompt, shell_box) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
+    let (prompt, shell_box, _) = sync_choose_map_prompt(renderer, chrome, skirmish_shell, dialogs)?;
     let key = if enter { Key::Enter } else { Key::Escape };
     dialogs.on_input(InputEvent::Key(key));
     let raw = dialogs.drain_events();
@@ -1828,11 +1865,7 @@ pub fn route_validation_modal_key(
     let Some(key) = crate::ui::shell::controller::gui_key(code, false) else {
         return false;
     };
-    let (w, h) = (
-        renderer.render_width(chrome.screen()) as i32,
-        renderer.render_height(chrome.screen()) as i32,
-    );
-    let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
+    let parts = shell_box_parts_at(renderer.window_chrome_size(chrome.screen()), &shell_box);
     dialogs.ensure_active(VALIDATION_BOX);
     let event = vera20k_gui::InputEvent::Key(key);
     if super::shell_main_menu::shell_box_input(main_menu, dialogs, sounds, &shell_box, &parts, event)
@@ -1860,11 +1893,7 @@ pub fn route_validation_modal_mouse(
     let Some(shell_box) = skirmish_shell.validation_modal().clone() else {
         return false;
     };
-    let (w, h) = (
-        renderer.render_width(chrome.screen()) as i32,
-        renderer.render_height(chrome.screen()) as i32,
-    );
-    let parts = shell_box.parts(w, h, crate::ui::shell::geom::RETAIL_SCALE);
+    let parts = shell_box_parts_at(renderer.window_chrome_size(chrome.screen()), &shell_box);
     dialogs.ensure_active(shell_box.dialog);
     if super::shell_main_menu::shell_box_pointer(
         main_menu,
@@ -1993,13 +2022,16 @@ pub fn handle_skirmish_shell_mouse_wheel(
     maps: &Maps,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
+    cursor: (i32, i32),
     lines: f32,
 ) -> bool {
+    if skirmish_shell.choose_map_modal().is_some() {
+        return handle_choose_map_wheel(renderer, chrome, skirmish_shell, dialogs, cursor, lines);
+    }
     if skirmish_shell.saved_seed_browser().is_some()
         || skirmish_shell.setups_browser().is_some()
         || skirmish_shell.validation_modal().is_some()
         || skirmish_shell.game_options().is_some()
-        || skirmish_shell.choose_map_modal().is_some()
     {
         return true;
     }

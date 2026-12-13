@@ -48,9 +48,12 @@ use crate::rules::combat_capability::{FireEstimate,WeaponMatch};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::Health;
+use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseDifficulty;
 use crate::sim::intern::InternedId;
-use crate::sim::mission::MissionId;
+use crate::sim::mission::{MissionCom, MissionId};
+use crate::sim::world::{ObjectLifecycle, TerminalLifetime};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::production::ProductionCategory;
 use crate::sim::production::{CanBuild, can_build};
@@ -690,7 +693,9 @@ impl InitialMapIntel {
             .collect();
         for entity in sim.entities().values() {
             if entity.category()!=EntityCategory::Structure
-                || entity.lifecycle.in_limbo() || entity.health.current()<=0 {continue;}
+                || sim.entities().in_limbo(entity.stable_id())
+                || sim.entities().health(entity.stable_id()).is_none_or(|h| h.current()<=0)
+            {continue;}
             let cell=(entity.position.rx(),entity.position.ry());
             let Some(ty)=sim.object_type(entity.type_ref(),rules) else{continue;};
             if !authored.contains(&(cell,ty.id.to_ascii_uppercase())) {continue;}
@@ -758,6 +763,42 @@ pub struct Billet {
 }
 
 impl<'a> Observation<'a> {
+    // Upstream moved health/mission/lifecycle/death/warp state out of
+    // `GameEntity` into dense per-frame columns; these helpers read the same
+    // values back by stable id so the read-only queries below keep their shape.
+    // A missing slot reads as the conservative default (limbo, no health):
+    // every caller starts from an entity it just looked up, so this is only a
+    // safe answer for a raced removal, never an order-relevant lie.
+    #[inline]
+    fn eh(&self, e: &GameEntity) -> Health {
+        self.sim.entities().health(e.stable_id()).unwrap_or_default()
+    }
+    #[inline]
+    fn el(&self, e: &GameEntity) -> ObjectLifecycle {
+        self.sim
+            .entities()
+            .status(e.stable_id())
+            .map_or_else(ObjectLifecycle::default, |s| s.lifecycle())
+    }
+    #[inline]
+    fn em(&self, e: &GameEntity) -> MissionCom {
+        self.sim
+            .entities()
+            .mission(e.stable_id())
+            .unwrap_or_else(|| MissionCom::at_frame(0))
+    }
+    #[inline]
+    fn ed(&self, e: &GameEntity) -> TerminalLifetime {
+        self.sim
+            .entities()
+            .status(e.stable_id())
+            .map_or_else(TerminalLifetime::default, |s| s.death())
+    }
+    #[inline]
+    fn ew(&self, e: &GameEntity) -> bool {
+        self.sim.entities().is_warped_out(e.stable_id())
+    }
+
     pub fn new(sim: &'a Simulation, house: InternedId) -> Self {
         Self {
             sim,
@@ -1214,7 +1255,7 @@ impl<'a> Observation<'a> {
     fn scan_enemy_building_operational(&self,rules:&RuleSet,entity_id:u64)->bool {
         let Some(entity) = self.sim.entities().get(entity_id) else { return false; };
         if entity.category() != EntityCategory::Structure
-            || entity.lifecycle.in_limbo() || entity.health.current() <= 0
+            || self.el(entity).in_limbo() || self.eh(entity).current() <= 0
             || !self.is_cell_visible(entity.position.rx(), entity.position.ry())
             || !self.is_hostile(entity_id)
         { return false; }
@@ -1359,8 +1400,8 @@ impl<'a> Observation<'a> {
                 entity_id: entity.stable_id(),
                 type_id: entity.type_ref(),
                 cell: (entity.position.rx(), entity.position.ry()),
-                health: entity.health.current(),
-                mission: entity.mission.effective(),
+                health: self.eh(entity).current(),
+                mission: self.em(entity).effective(),
                 // Bound miner slaves are a parent-driven lifecycle, not player
                 // infantry. A slave becomes independent once the master is
                 // destroyed; only then may the assistant command it.
@@ -1457,7 +1498,7 @@ impl<'a> Observation<'a> {
     /// Actual own rank, not a type-level estimate or an enemy fog query.
     pub(crate) fn own_combat_experience(&self,actor:u64)->Option<i32> {
         let e=self.sim.entities().get(actor)?;
-        if e.owner()!=self.house || e.health.current()<=0 {return None;}
+        if e.owner()!=self.house || self.eh(e).current()<=0 {return None;}
         let value=f32::from_bits(e.veterancy.raw().bits());
         value.is_finite().then_some((value.clamp(0.0,20.0)*1000.0) as i32)
     }
@@ -1688,7 +1729,7 @@ impl<'a> Observation<'a> {
         if unit.owner() != self.house { return false; }
         let Some(controller) = unit.seldom.mind_control.controller() else { return false; };
         self.sim.entities().get(controller).is_some_and(|entity|
-            entity.owner() == self.house && entity.health.current() > 0)
+            entity.owner() == self.house && self.eh(entity).current() > 0)
     }
 
     /// Native player click admission for entering an owned grinder; unlike a
@@ -1731,8 +1772,8 @@ impl<'a> Observation<'a> {
         self.sim
             .entities()
             .get(entity_id)
-            .filter(|entity| entity.health.current() > 0)
-            .map(|entity| entity.health.current())
+            .filter(|entity| self.eh(entity).current() > 0)
+            .map(|entity| self.eh(entity).current())
     }
 
     /// Finished buildings waiting to be placed on the map.
@@ -1860,8 +1901,8 @@ impl<'a> Observation<'a> {
         let actor = held.entity_id?;
         let entity = self.sim.entities().get(actor)?;
         if entity.owner() != self.house || entity.type_ref() != held.type_id
-            || !entity.lifecycle.in_limbo() || entity.health.current() <= 0
-            || entity.death.is_dying() {
+            || !self.el(entity).in_limbo() || self.eh(entity).current() <= 0
+            || self.ed(entity).is_dying() {
             return None;
         }
         Some((held.type_id, actor))
@@ -1897,12 +1938,13 @@ impl<'a> Observation<'a> {
 
     /// Remaining native building-wrench costs, including player-started work.
     pub(crate) fn repair_commitment(&self, rules: &RuleSet) -> i32 {
-        self.sim.entities().values().filter(|e| e.owner() == self.house && e.is_alive()
+        self.sim.entities().values().filter(|e| e.owner() == self.house
+                && self.sim.entities().is_alive(e.stable_id())
                 && e.building.repairing.is_on())
             .filter_map(|e| {
                 let ty = self.object_type(rules, e.type_ref())?;
                 (ty.category == ObjectCategory::Building).then_some(())?;
-                crate::sim::production::repair_remaining(e, ty, rules, self.tick() as u32)
+                crate::sim::production::repair_remaining(e, self.eh(e), ty, rules, self.tick() as u32)
                     .map(|(_, cost)| cost.max(0))
             }).fold(0i32, i32::saturating_add)
     }
@@ -1910,11 +1952,12 @@ impl<'a> Observation<'a> {
     /// Price of a possible new repair; never toggle an already-running repair.
     pub(crate) fn own_repair_quote(&self, rules: &RuleSet, id: u64) -> Option<(bool, i32)> {
         let e = self.sim.entities().get(id)?;
-        if e.owner() != self.house || !e.is_alive() || e.constructing_or_selling() { return None; }
+        if e.owner() != self.house || !self.sim.entities().is_alive(e.stable_id())
+            || GameEntity::constructing_or_selling(self.em(e)) { return None; }
         let ty = self.object_type(rules, e.type_ref())?;
         if ty.category != ObjectCategory::Building || !ty.repairable { return None; }
         let step = rules.general.repair_step;
-        let missing = ty.strength.saturating_sub(e.health.current());
+        let missing = ty.strength.saturating_sub(self.eh(e).current());
         if step <= 0 || missing <= 0 { return None; }
         let cost = ((missing - 1) / step + 1)
             .saturating_mul(crate::sim::production::repair_step_cost(rules,ty));
@@ -1969,7 +2012,7 @@ impl<'a> Observation<'a> {
         );
         self.sim.entities().values().filter_map(move |entity| {
             let owner = entity.owner();
-            if owner == house || entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+            if owner == house || self.el(entity).in_limbo() || self.eh(entity).current() <= 0 {
                 return None;
             }
             if visible_only&&!self.is_cell_visible(entity.position.rx(),entity.position.ry()){
@@ -2004,8 +2047,8 @@ impl<'a> Observation<'a> {
         }
         self.attack_target(id).is_some_and(|victim| {
             self.sim.entities().get(victim).is_some_and(|own| {
-                own.owner() == self.house && !own.lifecycle.in_limbo()
-                    && own.health.current() > 0
+                own.owner() == self.house && !self.el(own).in_limbo()
+                    && self.eh(own).current() > 0
             })
         })
     }
@@ -2019,8 +2062,8 @@ impl<'a> Observation<'a> {
         rules: &'r RuleSet,
     ) -> impl Iterator<Item = EnemyEntity> + 'r {
         self.sim.entities().values().filter_map(move |entity| {
-            if entity.owner() == self.house || entity.lifecycle.in_limbo()
-                || entity.health.current() <= 0
+            if entity.owner() == self.house || self.el(entity).in_limbo()
+                || self.eh(entity).current() <= 0
                 || !self.is_cell_visible(entity.position.rx(), entity.position.ry())
                 || !self.sim.houses().get(&entity.owner())
                     .is_some_and(|house| house.multiplay_passive())
@@ -2209,7 +2252,7 @@ impl<'a> Observation<'a> {
     pub(crate) fn visible_passive_structure(&self,id:u64)->bool {
         let Some(e)=self.sim.entities().get(id) else{return false;};
         e.owner()!=self.house && e.category()==EntityCategory::Structure
-            && e.health.current()>0 && !e.lifecycle.in_limbo()
+            && self.eh(e).current()>0 && !self.el(e).in_limbo()
             && self.is_cell_visible(e.position.rx(),e.position.ry())
             && self.sim.houses().get(&e.owner()).is_some_and(|h|h.multiplay_passive())
     }
@@ -2224,7 +2267,7 @@ impl<'a> Observation<'a> {
     fn scan_visible_map_structures(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
         self.sim.entities().values().filter_map(move |entity|{
             if entity.category()!=EntityCategory::Structure
-                || entity.lifecycle.in_limbo() || entity.health.current()<=0 {return None;}
+                || self.el(entity).in_limbo() || self.eh(entity).current()<=0 {return None;}
             let cell=(entity.position.rx(),entity.position.ry());
             if !self.is_cell_visible(cell.0,cell.1) {return None;}
             Some(EnemyEntity{entity_id:entity.stable_id(),type_id:entity.type_ref(),cell})
@@ -2239,8 +2282,8 @@ impl<'a> Observation<'a> {
     fn scan_neutral_structures(&self) -> impl Iterator<Item = EnemyEntity> + '_ {
         let houses = self.sim.houses();
         self.sim.entities().values().filter_map(move |entity| {
-            if entity.lifecycle.in_limbo()
-                || entity.health.current() <= 0
+            if self.el(entity).in_limbo()
+                || self.eh(entity).current() <= 0
                 || entity.category() != EntityCategory::Structure
             {
                 return None;
@@ -2272,7 +2315,7 @@ impl<'a> Observation<'a> {
     pub fn ground_object_cells(&self, rules: &RuleSet) -> std::collections::BTreeSet<(u16, u16)> {
         let mut cells = std::collections::BTreeSet::new();
         for entity in self.sim.entities().values() {
-            if entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+            if self.el(entity).in_limbo() || self.eh(entity).current() <= 0 {
                 continue;
             }
             let (rx, ry) = (entity.position.rx(), entity.position.ry());
@@ -2405,7 +2448,7 @@ impl<'a> Observation<'a> {
         let Some(entity) = self.sim.entities().get(entity_id) else {
             return false;
         };
-        if entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+        if self.el(entity).in_limbo() || self.eh(entity).current() <= 0 {
             return false;
         }
         let owner = entity.owner();
@@ -2462,7 +2505,7 @@ impl<'a> Observation<'a> {
     /// enemy: the object can change hands under the order, and
     /// [`Self::is_hostile`] is the second half of the question.
     pub fn attack_target(&self, entity_id: u64) -> Option<u64> {
-        match self.sim.entities().get(entity_id)?.attack_target.target() {
+        match self.sim.entities().core_of(entity_id).and_then(|c| c.attack_target().target()) {
             Some(crate::sim::combat::TargetKind::Entity(id)) => Some(id),
             _ => None,
         }
@@ -2475,7 +2518,7 @@ impl<'a> Observation<'a> {
     pub(crate) fn attack_cell_target(&self, actor: u64) -> Option<(u16,u16)> {
         let entity=self.sim.entities().get(actor)?;
         if entity.owner()!=self.house {return None;}
-        match entity.attack_target.target()? {
+        match self.sim.entities().core_of(actor).and_then(|c| c.attack_target().target())? {
             crate::sim::combat::TargetKind::Cell(x,y) => Some((x,y)),
             _ => None,
         }
@@ -2499,7 +2542,7 @@ impl<'a> Observation<'a> {
     /// observed route prefix, NOT the full path to the destination.
     pub(crate) fn own_route_prefix(&self,actor:u64)->Vec<(u16,u16)>{
         let Some(e)=self.sim.entities().get(actor)else{return Vec::new();};
-        if e.owner()!=self.house||e.lifecycle.in_limbo()||e.health.current()<=0
+        if e.owner()!=self.house||self.el(e).in_limbo()||self.eh(e).current()<=0
             ||e.navigation.nav_com().is_none(){return Vec::new();}
         e.navigation.path_replay().remaining_cells_from(
             (e.position.rx() as i16,e.position.ry() as i16)).into_iter().take(24)
@@ -2524,15 +2567,15 @@ impl<'a> Observation<'a> {
     pub(crate) fn own_air_sortie_dock(&self,rules:&RuleSet,actor:u64)
         ->Option<(u64,(u16,u16))> {
         let plane=self.sim.entities().get(actor)?;
-        if plane.owner()!=self.house || plane.lifecycle.in_limbo() {return None;}
+        if plane.owner()!=self.house || self.el(plane).in_limbo() {return None;}
         let ty=self.sim.object_type(plane.type_ref(),rules)?;
         if ty.category!=ObjectCategory::Aircraft || ty.dock.is_empty(){return None;}
         let usable=|dock:u64|{
             let e=self.sim.entities().get(dock)?;
             let kind=self.sim.object_type(e.type_ref(),rules)?;
-            if e.owner()!=self.house || e.lifecycle.in_limbo() || e.health.current()<=0
+            if e.owner()!=self.house || self.el(e).in_limbo() || self.eh(e).current()<=0
                 || kind.category!=ObjectCategory::Building || e.in_construction_bstate()
-                || e.mission.effective().known()==Some(crate::sim::mission::MissionType::Selling)
+                || self.em(e).effective().known()==Some(crate::sim::mission::MissionType::Selling)
                 || !ty.dock.iter().any(|id|id.eq_ignore_ascii_case(&kind.id))
             {return None;}
             Some((dock,(e.position.rx(),e.position.ry())))
@@ -2550,7 +2593,7 @@ impl<'a> Observation<'a> {
     pub fn observed_object_cell(&self, actor: u64) -> Option<(u16,u16)> {
         let e = self.sim.entities().get(actor)?;
         let cell = (e.position.rx(), e.position.ry());
-        if e.lifecycle.in_limbo() || e.health.current() <= 0 { return None; }
+        if self.el(e).in_limbo() || self.eh(e).current() <= 0 { return None; }
         (e.owner() == self.house || self.is_cell_visible(cell.0,cell.1)).then_some(cell)
     }
 
@@ -2576,10 +2619,10 @@ impl<'a> Observation<'a> {
     /// passenger seat or a temporary repair contact.
     pub(crate) fn own_tank_bunker(&self,actor:u64)->Option<u64> {
         let u=self.sim.entities().get(actor)?;
-        if u.owner()!=self.house||u.health.current()<=0{return None;}
+        if u.owner()!=self.house||self.eh(u).current()<=0{return None;}
         let id=u.bunker.link().installed_in()?;
         let b=self.sim.entities().get(id)?;
-        (b.owner()==self.house&&b.health.current()>0&&b.bunker.occupant()==Some(actor))
+        (b.owner()==self.house&&self.eh(b).current()>0&&b.bunker.occupant()==Some(actor))
             .then_some(id)
     }
 
@@ -2588,14 +2631,14 @@ impl<'a> Observation<'a> {
             && self.sim.entities().get(actor).is_some_and(|u|
                 u.seldom.radio_contacts.slot(0)==Some(site))
             && self.sim.entities().get(site).is_some_and(|b|
-                b.health.current()>0&&b.seldom.radio_contacts.slot(0)==Some(actor))
+                self.eh(b).current()>0&&b.seldom.radio_contacts.slot(0)==Some(actor))
     }
 
     pub(crate) fn can_enter_own_bunker(&self,rules:&RuleSet,actor:u64,site:u64)->bool {
         self.owns_object(actor)&&self.owns_object(site)
             && self.sim.order_actor_admits(actor)&&self.sim.order_actor_admits(site)
             && self.sim.entities().get(site).is_some_and(|b|
-                b.bunker.occupant().is_none()&&!b.building_up()&&!b.building_down()
+                b.bunker.occupant().is_none()&&!b.building_up(self.em(b))&&!b.building_down(self.em(b))
                 && self.sim.object_type(b.type_ref(),rules).is_some_and(|ty|ty.bunker))
             && crate::sim::world::autoplay_compat::can_load_query_sim(self.sim,site,actor,rules)
                 ==crate::sim::radio::RadioResponse::Roger
@@ -2605,10 +2648,10 @@ impl<'a> Observation<'a> {
     /// receiver still decides whether the actual Enter command can dock.
     pub fn own_repair_bay_available(&self, rules: &RuleSet, actor: u64, bay: u64) -> bool {
         let Some(e) = self.sim.entities().get(bay) else { return false; };
-        e.owner() == self.house && !e.lifecycle.in_limbo() && e.health.current()>0
+        e.owner() == self.house && !self.el(e).in_limbo() && self.eh(e).current()>0
             && self.sim.object_type(e.type_ref(),rules).is_some_and(|ty| ty.unit_repair)
             && !e.in_construction_bstate()
-            && e.mission.effective().known() != Some(crate::sim::mission::MissionType::Selling)
+            && self.em(e).effective().known() != Some(crate::sim::mission::MissionType::Selling)
             && e.seldom.radio_contacts.slot(0).is_none_or(|id| id == actor)
     }
 
@@ -2627,7 +2670,7 @@ impl<'a> Observation<'a> {
     pub(crate) fn own_repair_contact(&self, rules:&RuleSet, actor:u64, bay:u64)->bool {
         self.own_repair_bay_available(rules,actor,bay)
             && self.sim.entities().get(actor).is_some_and(|e|
-                e.owner()==self.house && e.health.current()>0
+                e.owner()==self.house && self.eh(e).current()>0
                     && e.seldom.radio_contacts.slot(0)==Some(bay))
             && self.sim.entities().get(bay).is_some_and(|b|
                 b.seldom.radio_contacts.slot(0)==Some(actor))
@@ -2640,10 +2683,10 @@ impl<'a> Observation<'a> {
         let Some(e)=self.sim.entities().get(actor) else {return false;};
         let Some(bay)=e.seldom.radio_contacts.slot(0) else {return false;};
         self.own_repair_contact(rules,actor,bay)
-            && (matches!(e.mission.effective().known(),
+            && (matches!(self.em(e).effective().known(),
                 Some(MissionType::Sleep | MissionType::Repair))
                 || self.sim.entities().get(bay).is_some_and(|b|
-                    b.mission.effective().known()==Some(MissionType::Repair)))
+                    self.em(b).effective().known()==Some(MissionType::Repair)))
     }
 
     /// Whether `entity_id`'s weapon may fire this frame: the rearm timer has
@@ -2656,8 +2699,8 @@ impl<'a> Observation<'a> {
         let frame = self.sim.session().binary_frame() as i32;
         self.sim
             .entities()
-            .get(entity_id)
-            .is_some_and(|entity| entity.seldom.rearm_timer.remaining(frame) <= 0)
+            .core_of(entity_id)
+            .is_some_and(|core| core.rearm_timer().remaining(frame) <= 0)
     }
 
     /// Whether `entity_id` has emptied its rack: it carries an ammo count and
@@ -2678,7 +2721,8 @@ impl<'a> Observation<'a> {
     /// re-crediting an unchanged countdown on every AI review.
     pub(crate) fn own_rearm_start(&self,entity_id:u64)->Option<i32>{
         self.sim.entities().get(entity_id).filter(|e|e.owner()==self.house)
-            .map(|e|e.seldom.rearm_timer.start_frame())
+            .and_then(|_| self.sim.entities().core_of(entity_id))
+            .map(|core|core.rearm_timer().start_frame())
     }
 
     /// Native ammunition of an actually owned actor. A decrement is a
@@ -2726,7 +2770,7 @@ impl<'a> Observation<'a> {
         );
         self.sim.entities().values().filter_map(move |entity| {
             let owner = entity.owner();
-            if owner == house || entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+            if owner == house || self.el(entity).in_limbo() || self.eh(entity).current() <= 0 {
                 return None;
             }
             if allied(self.sim.interner().resolve(owner)) {
@@ -2756,9 +2800,9 @@ impl<'a> Observation<'a> {
         let visible_hostiles:std::collections::BTreeSet<_>=self.visible_enemy_entities()
             .map(|e|e.entity_id).collect();
         self.sim.entities().values().filter_map(move |entity| {
-            if entity.lifecycle.in_limbo()
-                || entity.health.current() <= 0 || entity.category() != EntityCategory::Structure
-                || entity.is_warped_out() || entity.building_up() || entity.building_down()
+            if self.el(entity).in_limbo()
+                || self.eh(entity).current() <= 0 || entity.category() != EntityCategory::Structure
+                || self.ew(entity) || entity.building_up(self.em(entity)) || entity.building_down(self.em(entity))
             { return None; }
             let cell=(entity.position.rx(),entity.position.ry());
             if !self.is_cell_visible(cell.0,cell.1) { return None; }
@@ -2775,7 +2819,7 @@ impl<'a> Observation<'a> {
             if ty.can_be_occupied && (owner==self.house || passive) {
                 // Repair badly damaged houses; never consume an engineer
                 // on an intact passive house that can already be garrisoned.
-                let hp=f64::from(entity.health.current());
+                let hp=f64::from(self.eh(entity).current());
                 let full=f64::from(ty.strength);
                 let red=f64::from(rules.general.condition_red);
                 return (ty.strength>0 && hp<full && hp<=full*red)
@@ -2826,14 +2870,14 @@ impl<'a> Observation<'a> {
         let Some(e)=self.sim.entities().get(building) else{return false;};
         let Some(ty)=self.sim.object_type(e.type_ref(),rules) else{return false;};
         if !ty.capturable || ty.category!=ObjectCategory::Building
-            || e.health.current()<=0 || e.lifecycle.in_limbo()
-            || e.is_warped_out() || e.building_up() || e.building_down()
+            || self.eh(e).current()<=0 || self.el(e).in_limbo()
+            || self.ew(e) || e.building_up(self.em(e)) || e.building_down(self.em(e))
             || ty.is_1x1_with_undeploy() || ty.bridge_repair_hut
             || (ty.can_be_occupied && self.visible_passive_structure(building))
         {return false;}
         if rules.ares(){return false;}
         ty.repairable && ty.strength>0 &&
-            (e.health.current() as f64)/(ty.strength as f64)
+            (self.eh(e).current() as f64)/(ty.strength as f64)
                 <= f64::from(f32::from_bits(rules.general.engineer_capture_level.bits()))
     }
 
@@ -2908,7 +2952,7 @@ impl<'a> Observation<'a> {
         );
         self.sim.entities().values().filter_map(move |entity| {
             let owner = entity.owner();
-            if owner == house || entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+            if owner == house || self.el(entity).in_limbo() || self.eh(entity).current() <= 0 {
                 return None;
             }
             let target = houses.get(&owner)?;
@@ -2939,8 +2983,8 @@ impl<'a> Observation<'a> {
     ) -> impl Iterator<Item = Billet> + 'r {
         self.sim.entities().values().filter_map(move |entity| {
             if entity.category() != EntityCategory::Structure
-                || entity.lifecycle.in_limbo()
-                || entity.health.current() <= 0
+                || self.el(entity).in_limbo()
+                || self.eh(entity).current() <= 0
             {
                 return None;
             }
@@ -2978,7 +3022,7 @@ impl<'a> Observation<'a> {
         rules: &'r RuleSet,
     ) -> impl Iterator<Item = Billet> + 'r {
         self.sim.entities().values().filter_map(move |entity| {
-            if entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+            if self.el(entity).in_limbo() || self.eh(entity).current() <= 0 {
                 return None;
             }
             let ty = self.sim.object_type(entity.type_ref(), rules)?;
@@ -3793,7 +3837,7 @@ impl<'a> Observation<'a> {
     /// A fully cloaked enemy requires this house's actual sensor coverage.
     fn super_actor_observable(&self,rules:&RuleSet,id:u64)->bool {
         let Some(e)=self.sim.entities().get(id) else{return false;};
-        if e.lifecycle.in_limbo() || e.health.current()<=0 {return false;}
+        if self.el(e).in_limbo() || self.eh(e).current()<=0 {return false;}
         if e.owner()==self.house{return true;}
         let (x,y)=(e.position.rx(),e.position.ry());
         if !self.is_cell_visible(x,y){return false;}
@@ -3821,9 +3865,10 @@ impl<'a> Observation<'a> {
             if !self.super_actor_observable(rules,id){return None;}
             Some(SuperAreaActor{
                 id,type_id:e.type_ref(),cell:(e.position.rx(),e.position.ry()),
-                hp:e.health.current(),own:e.owner()==self.house,hostile:self.is_hostile(id),
+                hp:self.eh(e).current(),own:e.owner()==self.house,hostile:self.is_hostile(id),
                 ground:!crate::sim::movement::air_movement::is_high_flying(
-                    e,self.sim.resolved_terrain(),Some((rules,self.sim.interner()))),
+                    e, self.sim.entities().status(e.stable_id()).unwrap_or_default(),
+                    self.sim.resolved_terrain(),Some((rules,self.sim.interner()))),
                 invulnerable:crate::sim::superweapon::invulnerability::is_invulnerable(
                     e.invulnerability.as_ref(),self.sim.session().binary_frame()),
                 orderable:self.sim.order_actor_admits(id)&&e.seldom.slave.owner().is_none(),
@@ -3862,7 +3907,9 @@ impl<'a> Observation<'a> {
         let Some(meta)=rules.super_weapon_metadata(&sw.id) else{return false;};
         let targeting=meta.targeting();
         targeting.affects_house().intersects(self.sim.ares_house_relation(self.house,e.owner()))
-            && crate::sim::superweapon::techno_affected(self.sim.resolved_terrain(),e,targeting.affects_target())
+            && crate::sim::superweapon::techno_affected(self.sim.resolved_terrain(),e,
+                self.sim.entities().status(e.stable_id()).is_some_and(|s| s.on_bridge()),
+                targeting.affects_target())
     }
 
     /// Real remaining native Iron Curtain/Force Shield time, never a
@@ -3877,7 +3924,7 @@ impl<'a> Observation<'a> {
 
     pub(crate) fn own_warp_in_progress(&self,id:u64)->bool {
         self.sim.entities().get(id).is_some_and(|e|e.owner()==self.house
-            && (e.chrono_warp_latch()||e.is_warped_out()||e.is_warping_in()))
+            && (e.chrono_warp_latch()||self.ew(e)||e.is_warping_in()))
     }
 
     pub(crate) fn own_chrono_eligible(&self,rules:&RuleSet,
@@ -4181,7 +4228,7 @@ impl<'a> Observation<'a> {
     /// about the one cell in front of it, not for a sweep.
     pub fn structure_at(&self, rules: &RuleSet, cell: (u16, u16)) -> Option<(u64, bool)> {
         for entity in self.sim.entities().values() {
-            if entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+            if self.el(entity).in_limbo() || self.eh(entity).current() <= 0 {
                 continue;
             }
             let Some(ty) = self.sim.object_type(entity.type_ref(), rules) else {
@@ -4283,7 +4330,11 @@ mod u6_decision_tests {
             factory.set_progress_for_test(PRODUCTION_STEPS/2);
         }
         assert_eq!(Observation::new(&sim,owner).running_ground_product(category),None);
-        sim.entities_mut_for_test().get_mut(actor).unwrap().lifecycle.set_in_limbo_for_test(true);
+        sim.entities_mut_for_test()
+            .status_mut_for_test(actor)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(true);
         assert_eq!(Observation::new(&sim,owner).running_ground_product(category),Some((ty,actor)));
         assert_eq!(Observation::new(&sim,other).running_ground_product(category),None);
         assert_eq!(Observation::new(&sim,owner).running_ground_product(ProductionCategory::Ship),None);
@@ -5117,7 +5168,9 @@ mod v22_observation_regressions {
         let peaceful = Observation::new(&sim, owner);
         assert!(!peaceful.is_hostile(civilian),
             "idle civilians remain peaceful even when standing near our unit");
-        sim.entities_mut_for_test().get_mut(civilian).unwrap().attack_target
+        sim.entities_mut_for_test()
+            .attack_target_mut_for_test(civilian)
+            .unwrap()
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(own)));
         let attacking = Observation::new(&sim, owner);
         assert!(attacking.is_hostile(civilian),

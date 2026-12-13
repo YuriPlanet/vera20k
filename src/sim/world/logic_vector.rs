@@ -426,6 +426,55 @@ impl LogicVector {
         self.slots.first.get(&id).map(|first| first.number)
     }
 
+    /// Map a sparse list of path timer changes back to the dense
+    /// pre-movement pages before the first removal in this pass.
+    pub(super) fn collect_positions(&self, id: u64, out: &mut Vec<usize>) {
+        debug_assert_eq!(self.slots.tombstones, 0);
+        let Some(number) = self.first_append_number(id) else {
+            return;
+        };
+        let Ok(first) = self.slots.appended.binary_search(&number) else {
+            return;
+        };
+        debug_assert_eq!(self.order[first], id);
+        out.push(first);
+        if self.slots.repeats != 0 {
+            out.extend((first + 1..self.order.len()).filter(|&i| self.order[i] == id));
+        }
+    }
+
+    /// Revalidate a snapshot position without hashing every object after the
+    /// first deletion. Tombstones preserve positions during the pass. On a
+    /// compacted or repeated entry use the first registration still present.
+    #[inline]
+    pub(super) fn survives_at(&self, index: usize, id: u64, before: u64) -> bool {
+        (self.order.get(index) == Some(&id)
+            && self.slots.kinds[index] != SlotKind::Tombstone
+            && self.slots.appended[index] < before)
+            || self.first_append_number(id).is_some_and(|n| n < before)
+    }
+
+    /// Cached generational handle for speculative prefetch. Compaction may
+    /// have moved the id away since the snapshot.
+    #[inline]
+    pub(super) fn hint_at(&self, index: usize, id: u64) -> Option<EntitySlot> {
+        (self.order.get(index) == Some(&id))
+            .then(|| self.slots.entity_slots[index])
+            .flatten()
+    }
+
+    /// Only a live registration can direct a phase. An unresolved slot falls
+    /// back to the stores, just as it does immediately after loading.
+    #[inline]
+    pub(super) fn kind_at(&self, index: usize, id: u64) -> Option<ObjectKind> {
+        if self.order.get(index) == Some(&id)
+            && let SlotKind::Live(kind) = self.slots.kinds[index]
+        {
+            return Some(kind);
+        }
+        self.kind_of(id)
+    }
+
     /// Monotonic removal counter for skipping membership probes when no
     /// object was removed since a snapshot of [`Self::as_slice`].
     #[inline]
@@ -434,19 +483,33 @@ impl LogicVector {
     }
 
     /// Monotonic watermark of the next append slot number (`SlotIndex::next`).
-    /// Passing it to [`Self::next_appended_since`] walks objects appended after
+    /// Passing it to [`Self::next_appended_at`] walks objects appended after
     /// this point in exact append order, even as earlier slots are removed.
     #[inline]
     pub(crate) fn append_watermark(&self) -> u64 {
         self.slots.next
     }
 
-    /// Next surviving id whose append number is at least `*mark`, advancing
-    /// `*mark` past it.
+    /// Next surviving id whose append number is at least `*mark`.
+    #[cfg(test)]
     pub(crate) fn next_appended_since(&self, mark: &mut u64) -> Option<u64> {
-        let mut index = self.slots.appended.partition_point(|&num| num < *mark);
+        self.next_appended_at(mark, &mut 0)
+    }
+
+    /// A removal may compact slots between visits. The cursor is still the
+    /// lower bound exactly when its two neighbors bracket the watermark.
+    pub(super) fn next_appended_at(&self, mark: &mut u64, cursor: &mut usize) -> Option<u64> {
+        let numbers = &self.slots.appended;
+        let mut index = *cursor;
+        if index > numbers.len()
+            || (index != 0 && numbers[index - 1] >= *mark)
+            || (index < numbers.len() && numbers[index] < *mark)
+        {
+            index = numbers.partition_point(|&num| num < *mark);
+        }
         while let Some(&num) = self.slots.appended.get(index) {
             *mark = num.wrapping_add(1);
+            *cursor = index + 1;
             if self.slots.kinds[index] != SlotKind::Tombstone {
                 return Some(self.order[index]);
             }
@@ -540,6 +603,36 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_and_append_cursor_handle_replacement_compaction_and_repeats() {
+        let mut v = LogicVector::new();
+        for id in [1, 2, 3, 3, 4] {
+            v.try_push(id, ObjectKind::Entity).unwrap();
+        }
+        let start = v.append_watermark();
+        let mut mark = start;
+        let mut cursor = v.len();
+        v.begin_deferred_removals();
+        assert!(v.remove_first(2));
+        assert!(v.remove_first(3));
+        v.try_push(2, ObjectKind::Projectile).unwrap();
+        v.try_push(5, ObjectKind::Anim).unwrap();
+        v.try_push(6, ObjectKind::Wave).unwrap();
+        assert!(v.survives_at(2, 3, start));
+        assert!(!v.survives_at(1, 2, start));
+        assert_eq!(v.next_appended_at(&mut mark, &mut cursor), Some(2));
+        assert!(v.remove_first(5));
+        v.compact_deferred();
+        assert!(v.survives_at(4, 4, start));
+        assert!(!v.survives_at(1, 2, start));
+        assert_eq!(v.kind_at(4, 4), Some(ObjectKind::Entity));
+        assert_eq!(v.next_appended_at(&mut mark, &mut cursor), Some(6));
+        assert_eq!(v.next_appended_at(&mut mark, &mut cursor), None);
+        v.try_push(7, ObjectKind::Anim).unwrap();
+        assert_eq!(v.next_appended_at(&mut mark, &mut cursor), Some(7));
+        v.flush_deferred_removals();
+    }
+
+    #[test]
     fn unregister_removes_only_first_matching_slot() {
         let mut v = LogicVector::new();
         v.set_order_for_test(vec![10, 20, 20, 30]);
@@ -570,6 +663,17 @@ mod tests {
         loaded.try_push(7, ObjectKind::Entity).unwrap();
         assert!(loaded.remove_first(7));
         assert_eq!(loaded.snapshot(), [2, 7]);
+    }
+
+    #[test]
+    fn path_receipts_find_live_and_repeated_positions_across_a_removal() {
+        let mut live: LogicVector = serde_json::from_str("[7, 2, 7, 3, 7]").unwrap();
+        assert!(live.remove_first(2));
+        let mut slots = Vec::new();
+        live.collect_positions(7, &mut slots);
+        live.collect_positions(2, &mut slots);
+        live.collect_positions(3, &mut slots);
+        assert_eq!(slots, [0, 1, 3, 2]);
     }
 
     #[test]

@@ -24,9 +24,8 @@ fn health(scene: &HeadlessScenario, id: u64) -> i32 {
     scene
         .sim()
         .entities()
-        .get(id)
+        .health(id)
         .expect("object lives")
-        .health
         .current()
 }
 

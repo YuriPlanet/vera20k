@@ -239,8 +239,8 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
         .unwrap()
             <= scene.runtime.resources.rules.general.stray
     );
-    let member = sim.entities().get(member).unwrap();
-    assert!(member.lifecycle.object_alive());
+    let (member, member_status) = sim.entities().get_with_status(member).unwrap();
+    assert!(member_status.is_object_alive());
     assert_ne!(
         (member.position.rx(), member.position.ry()),
         (origin.rx(), origin.ry())
@@ -301,7 +301,7 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
     let changed_token = canonical_team_cell(sim.resolved_terrain(), (-2, 0));
     sim.team_assign_mission_target(team, Some(changed_token.target_kind()), rules);
     assert_eq!(
-        sim.entities().get(member).unwrap().attack_target.target(),
+        sim.entities().attack_target_of(member),
         Some(TargetKind::Cell(u16::MAX, 0)),
         "same Dummy pointer must not clear the member's target (6E905C)"
     );

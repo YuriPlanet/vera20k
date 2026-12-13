@@ -108,14 +108,19 @@ art `Image=` 占位必须在它开始命名文件前删除或改写。
   `render/unit_atlas_tests.rs` 覆盖载具 VXL 名；
   `rules/extension_switch_tests.rs` 覆盖 Phobos 开关和关闭情形。
 
-## 差异与残留
+## 与 Phobos 的差异
 
-- Phobos 只从 `RULESMD.INI` 读一次 `ArtImageSwap`。VERA20K 会读取每个到达
-  的规则层，然后读取模式和地图层，因此只有后续层设置的键也能改变视觉，
-  而 Phobos 会保留较早的答案。这是 VERA20K 分层规则模型的结果。
-- VERA20K 把 rules `Image=` 和视觉交换名保存在两个字段里，而不是在
-  `LoadVoxel` 前后临时改写 `ImageFile`。最终图像、标志和存档身份一致；
-  读取保留 rules 图像的代码仍看到类型自己的图像。
-- 非 voxel 飞机保留 rules 图像，与 `ReplaceImageAircraft` 一致。这是有意
-  的，即使步兵或载具可以使用 SHP 交换。
-- 超过 24 个字符的值会被截断，与原生 `char[25]` 读取一致。
+Phobos 只从 `RULESMD.INI` 读一次 `ArtImageSwap`。VERA20K 会读取每个到达
+的规则层，然后读取模式和地图层，因此只有后续层设置的键也能改变视觉，
+而 Phobos 会保留较早的答案。这是 VERA20K 分层规则模型的结果。
+
+## 实现方式与适用范围
+
+VERA20K 把 rules `Image=` 和视觉交换名保存在两个字段里，而不是在
+`LoadVoxel` 前后临时改写 `ImageFile`。最终图像、标志和存档身份一致；
+读取保留 rules 图像的代码仍看到类型自己的图像。
+
+非 voxel 飞机保留 rules 图像，与 `ReplaceImageAircraft` 一致。这是有意
+的，即使步兵或载具可以使用 SHP 交换。
+
+超过 24 个字符的值会被截断，与原生 `char[25]` 读取一致。

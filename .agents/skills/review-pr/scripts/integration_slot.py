@@ -87,7 +87,7 @@ def registered(main: Path, path: Path) -> bool:
 
 
 def dirt(path: Path) -> str:
-    """Tracked changes and untracked files; ignored files (ini/, config.toml) are the slot's."""
+    """Tracked changes and untracked files; ignored files (ini/, VERA.INI) are the slot's."""
     return git(path, 'status', '--porcelain', '--untracked-files=normal')
 
 

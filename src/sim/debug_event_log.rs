@@ -123,12 +123,13 @@ pub(crate) struct DebugObservation {
 impl DebugObservation {
     pub(crate) fn capture(
         entity: &crate::sim::game_entity::GameEntity,
+        mission: crate::sim::mission::MissionCom,
         has_miner: bool,
     ) -> Option<Self> {
         entity.seldom.debug_log.as_ref()?;
         Some(Self {
-            mission: entity.mission.effective().raw(),
-            handler: entity.mission.handler_state(),
+            mission: mission.effective().raw(),
+            handler: mission.handler_state(),
             miner: has_miner,
             moving: crate::sim::movement::motion_query::is_moving(entity) == Some(true),
             blocked: entity.navigation.path_runtime().path_blocked(),
@@ -147,10 +148,11 @@ impl DebugObservation {
     pub(crate) fn record(
         self,
         entity: &mut crate::sim::game_entity::GameEntity,
+        mission: crate::sim::mission::MissionCom,
         tick: u32,
         has_miner: bool,
     ) {
-        let Some(after) = Self::capture(entity, has_miner) else {
+        let Some(after) = Self::capture(entity, mission, has_miner) else {
             return;
         };
         if self.mission != after.mission {

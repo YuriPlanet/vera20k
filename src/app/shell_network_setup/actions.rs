@@ -547,11 +547,7 @@ pub fn apply_action(
     outcome
 }
 
-fn refused_action_notice(
-    action: &SetupAction,
-    host: bool,
-    unlocked: bool,
-) -> Option<&'static str> {
+fn refused_action_notice(action: &SetupAction, host: bool, unlocked: bool) -> Option<&'static str> {
     (host && unlocked && matches!(action, SetupAction::Start)).then_some("VERA:StartRefusedSetup")
 }
 
@@ -644,6 +640,10 @@ fn toggle(
         crate::ui::multiplayer_setup::FIX_ORIGINAL_BUGS => {
             let rules = &mut options.host_rules;
             rules.fix_original_bugs = !rules.fix_original_bugs;
+        }
+        VERA_PATHFINDING => {
+            let rules = &mut options.host_rules;
+            rules.retail_pathfinding = !rules.retail_pathfinding;
         }
         _ => anyhow::bail!("unknown setup checkbox"),
     }
@@ -971,6 +971,7 @@ fn select(
             4 => NetworkRowKind::Ai(AiDifficulty::Easy),
             5 => NetworkRowKind::Ai(AiDifficulty::Normal),
             6 => NetworkRowKind::Ai(AiDifficulty::Hard),
+            8 => NetworkRowKind::Ai(AiDifficulty::Vera),
             7 => NetworkRowKind::OpenObserver,
             _ => anyhow::bail!("unknown setup row type"),
         };
@@ -1362,6 +1363,7 @@ fn add_ai(
         4 => AiDifficulty::Easy,
         5 => AiDifficulty::Normal,
         6 => AiDifficulty::Hard,
+        8 => AiDifficulty::Vera,
         _ => anyhow::bail!("unknown AI difficulty"),
     };
     anyhow::ensure!(
@@ -1446,9 +1448,7 @@ fn validate_commit_countries(
     // Always flush any pending room-INI install or clear before validating or
     // persisting preferences: no-op when `room_countries_changed` is false.
     process_assets.refresh_room_countries(true, shell_rules, skirmish, multiplayer);
-    if !is_campaign
-        && let Some(launch) = session.network_setup()
-    {
+    if !is_campaign && let Some(launch) = session.network_setup() {
         multiplayer
             .validate_network_countries(launch)
             .context("network country identity")?;
@@ -1756,9 +1756,18 @@ mod tests {
             refused_action_notice(&SetupAction::Start, true, true),
             Some("VERA:StartRefusedSetup")
         );
-        assert_eq!(refused_action_notice(&SetupAction::Start, false, true), None);
-        assert_eq!(refused_action_notice(&SetupAction::Start, true, false), None);
-        assert_eq!(refused_action_notice(&SetupAction::Accept, true, true), None);
+        assert_eq!(
+            refused_action_notice(&SetupAction::Start, false, true),
+            None
+        );
+        assert_eq!(
+            refused_action_notice(&SetupAction::Start, true, false),
+            None
+        );
+        assert_eq!(
+            refused_action_notice(&SetupAction::Accept, true, true),
+            None
+        );
         assert_eq!(refused_action_notice(&SetupAction::Back, true, true), None);
         assert_eq!(
             refused_action_notice(

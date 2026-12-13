@@ -330,8 +330,9 @@ impl<'a> SparkCollisionWorld<'a> {
     }
 
     /// The cell's first Building (`CellClass::GetBuilding @ 0x0047C520`):
-    /// its id, `LaserFence=` and its IsStrange answer (vt+0x80: a 1x1 type
-    /// that undeploys into a known type).
+    /// its id, `LaserFence=` and its IsStrange answer (vt+0x80:
+    /// [`crate::rules::object_type::ObjectType::is_1x1_with_undeploy`],
+    /// including Phobos `ConsideredVehicle=`).
     fn first_building(&self, rx: u16, ry: u16) -> Result<Option<CellBuilding>, SparkWorldError> {
         let Some(sid) = self
             .occupancy
@@ -349,16 +350,24 @@ impl<'a> SparkCollisionWorld<'a> {
             .interner
             .object_type(entity.type_ref(), self.rules)
             .ok_or(SparkWorldError::MissingObjectType(entity.stable_id()))?;
-        let undeploys_from_one_by_one = object
-            .undeploys_into
-            .as_deref()
-            .and_then(|target| self.rules.object(target))
-            .is_some()
-            && object.foundation.dimensions() == (1, 1);
+        // `IsStrange` (vt+0x80) is `0x00457620 -> 0x00465D40`; Phobos'
+        // `ConsideredVehicle=` replaces that answer at the same address.
+        // Without the key, keep the stock target-resolution check.
+        let strange = match object.phobos_considered_vehicle() {
+            Some(considered_vehicle) => considered_vehicle,
+            None => {
+                object.is_1x1_with_undeploy()
+                    && object
+                        .undeploys_into
+                        .as_deref()
+                        .and_then(|target| self.rules.object(target))
+                        .is_some()
+            }
+        };
         Ok(Some(CellBuilding {
             id: entity.stable_id(),
             laser_fence: object.laser_fence,
-            strange: undeploys_from_one_by_one,
+            strange,
         }))
     }
 }
@@ -485,6 +494,81 @@ pub(super) mod tests {
 
     fn empty_rules() -> RuleSet {
         RuleSet::from_ini(&IniFile::from_str("")).unwrap()
+    }
+
+    fn considered_vehicle_rules() -> RuleSet {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [BuildingTypes]\n0=YESBLD\n1=NOBLD\n\
+             [VehicleTypes]\n0=TANK\n\
+             [YESBLD]\nStrength=750\nConsideredVehicle=yes\n\
+             [NOBLD]\nStrength=750\nUndeploysInto=TANK\nConsideredVehicle=no\n\
+             [TANK]\nStrength=100\n",
+        );
+        let art = IniFile::from_str("[YESBLD]\nFoundation=2x2\n[NOBLD]\nFoundation=1x1\n");
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap()
+    }
+
+    fn insert_building(sim: &mut Simulation, id: u64, type_id: &str) {
+        let owner = sim.intern("me");
+        let mut entity = crate::sim::game_entity::GameEntity::test_default_of_category(
+            id,
+            type_id,
+            "me",
+            0,
+            0,
+            crate::map::entities::EntityCategory::Structure,
+        );
+        entity.set_owner_for_test(owner);
+        entity.set_type_ref_for_test(sim.intern(type_id));
+        sim.substrate.entities.insert(entity);
+        sim.substrate.occupancy.add(
+            0,
+            0,
+            id,
+            MovementLayer::Ground,
+            None,
+            crate::sim::occupancy::CellListInsertion::AppendBuilding,
+        );
+    }
+
+    /// Ares spark collision reads `IsStrange` (`0x00457620 -> 0x00465D40`);
+    /// `ConsideredVehicle=` must replace that answer in both directions.
+    #[test]
+    fn considered_vehicle_controls_spark_building_collision() {
+        let rules = considered_vehicle_rules();
+
+        let mut yes = one_cell_sim(terrain_cell(0, 0));
+        insert_building(&mut yes, 1, "YESBLD");
+        let world = SparkCollisionWorld::new(
+            &yes.substrate.occupancy,
+            &yes.substrate.entities,
+            &yes.interner,
+            yes.map.resolved_terrain.as_ref(),
+            yes.map.overlay_grid.as_ref(),
+            &rules,
+        )
+        .unwrap();
+        assert!(
+            world.first_building(0, 0).unwrap().unwrap().strange,
+            "a 2x2 ConsideredVehicle=yes building is strange to a spark"
+        );
+
+        let mut no = one_cell_sim(terrain_cell(0, 0));
+        insert_building(&mut no, 1, "NOBLD");
+        let world = SparkCollisionWorld::new(
+            &no.substrate.occupancy,
+            &no.substrate.entities,
+            &no.interner,
+            no.map.resolved_terrain.as_ref(),
+            no.map.overlay_grid.as_ref(),
+            &rules,
+        )
+        .unwrap();
+        assert!(
+            !world.first_building(0, 0).unwrap().unwrap().strange,
+            "ConsideredVehicle=no restores the stock non-vehicle answer"
+        );
     }
 
     #[test]

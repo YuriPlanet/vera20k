@@ -130,14 +130,19 @@ impl Encounter {
                 .unwrap_or_else(|| panic!("ordinary retail {name} Unlimbo on Water"));
             if let Some(initial) = native {
                 let prior = &initial["actor_admissions"][index];
-                let entity = sim.substrate.entities.get(actor).unwrap();
+                let (entity, core) = sim.substrate.entities.get_with_core(actor).unwrap();
                 assert_eq!(
                     serde_json::json!(entity.native_unique_id()),
                     prior["native_id"]
                 );
-                assert_eq!(serde_json::json!(entity.health.current()), prior["health"]);
+                assert_eq!(serde_json::json!(core.health().current()), prior["health"]);
                 assert_eq!(
-                    serde_json::json!(entity.body_facing_current(sim.session.binary_frame())),
+                    serde_json::json!(
+                        sim.substrate
+                            .entities
+                            .body_facing_current(actor, sim.session.binary_frame())
+                            .unwrap()
+                    ),
                     prior["primary_current_raw"]
                 );
                 let coord = position_world_coord(&entity.position);
@@ -236,14 +241,18 @@ impl Encounter {
                 );
                 assert_eq!(shot.weapon_slot, WeaponSlot::Primary);
                 assert_eq!(shot.target, TargetKind::Entity(self.ship));
-                let source = self.sim.substrate.entities.get(self.squid).unwrap();
-                let target = self.sim.substrate.entities.get(self.ship).unwrap();
-                assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-                assert!(target.lifecycle.object_alive() && target.health.current() > 0);
+                let source_core = self.sim.substrate.entities.core_of(self.squid).unwrap();
+                let target_core = self.sim.substrate.entities.core_of(self.ship).unwrap();
+                assert!(
+                    source_core.status().is_object_alive() && source_core.health().current() > 0
+                );
+                assert!(
+                    target_core.status().is_object_alive() && target_core.health().current() > 0
+                );
                 // Meaningful first red: the actual admitted shot and live actors
                 // above must be established before testing missing attachment.
                 assert!(
-                    source.lifecycle.in_limbo(),
+                    source_core.status().in_limbo(),
                     "stock SquidGrab must LimboLaunch before returning"
                 );
                 // Inviso places the actual guided SQDJUMP on its target;
@@ -294,14 +303,30 @@ impl Encounter {
                         crate::sim::projectile::ProjectileTarget::Entity(self.ship)
                     );
                     self.step();
-                    let source = self.sim.substrate.entities.get(self.squid).unwrap();
-                    let target = self.sim.substrate.entities.get(self.ship).unwrap();
-                    assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-                    assert!(source.lifecycle.in_limbo());
-                    assert!(target.lifecycle.object_alive() && target.health.current() > 0);
+                    let source_core = self.sim.substrate.entities.core_of(self.squid).unwrap();
+                    let target_core = self.sim.substrate.entities.core_of(self.ship).unwrap();
+                    assert!(
+                        source_core.status().is_object_alive()
+                            && source_core.health().current() > 0
+                    );
+                    assert!(source_core.status().in_limbo());
+                    assert!(
+                        target_core.status().is_object_alive()
+                            && target_core.health().current() > 0
+                    );
                 }
-                let source = self.sim.substrate.entities.get(self.squid).unwrap();
-                let target = self.sim.substrate.entities.get(self.ship).unwrap();
+                let (source, source_status) = self
+                    .sim
+                    .substrate
+                    .entities
+                    .get_with_status(self.squid)
+                    .unwrap();
+                let (target, target_status) = self
+                    .sim
+                    .substrate
+                    .entities
+                    .get_with_status(self.ship)
+                    .unwrap();
                 assert_eq!(
                     source.parasite.class().unwrap().victim(),
                     Some(self.ship),
@@ -309,9 +334,9 @@ impl Encounter {
                     self.sim.session.binary_frame(),
                     self.sim.substrate.logic.snapshot(),
                     self.sim.projectiles.iter().collect::<Vec<_>>(),
-                    source.lifecycle,
+                    source_status.lifecycle(),
                     source.parasite,
-                    target.lifecycle,
+                    target_status.lifecycle(),
                     target.parasite,
                     parasite_can_infect(&self.sim.substrate.entities, &self.sim.interner, self.sim.map.resolved_terrain.as_ref(), self.squid, Some(self.ship), &self.rules),
                     self.sim.map.resolved_terrain.as_ref().map(|terrain| terrain.projectile_water_set_base()),
@@ -366,14 +391,14 @@ impl Encounter {
     }
 
     fn assert_released(&self, old_anim: u64) {
-        let source = self
+        let (source, source_core) = self
             .sim
             .substrate
             .entities
-            .get(self.squid)
+            .get_with_core(self.squid)
             .expect("released squid survives");
-        assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-        assert!(!source.lifecycle.in_limbo());
+        assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
+        assert!(!source_core.status().in_limbo());
         let state = source.parasite.class().unwrap();
         assert_eq!(state.victim(), None);
         assert_eq!(state.grapple_anim(), None);
@@ -442,14 +467,24 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
             shots.iter().all(|shot| shot.attacker_id != scene.squid),
             "curtained host must refuse the actual stock Squid shot"
         );
-        let source = scene.sim.substrate.entities.get(scene.squid).unwrap();
-        let target = scene.sim.substrate.entities.get(scene.ship).unwrap();
-        assert!(source.lifecycle.object_alive() && source.health.current() > 0);
-        assert!(target.lifecycle.object_alive());
-        assert!(!source.lifecycle.in_limbo());
+        let (source, source_core) = scene
+            .sim
+            .substrate
+            .entities
+            .get_with_core(scene.squid)
+            .unwrap();
+        let (target, target_core) = scene
+            .sim
+            .substrate
+            .entities
+            .get_with_core(scene.ship)
+            .unwrap();
+        assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
+        assert!(target_core.status().is_object_alive());
+        assert!(!source_core.status().in_limbo());
         assert_eq!(source.parasite.class().unwrap().victim(), None);
         assert_eq!(source.parasite.class().unwrap().grapple_anim(), None);
-        assert_eq!(target.health.current(), 600);
+        assert_eq!(target_core.health().current(), 600);
         assert_eq!(target.parasite.eater(), None);
         assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
             target.invulnerability.as_ref(),
@@ -461,13 +496,70 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
             .sim
             .substrate
             .entities
-            .get(scene.squid)
-            .unwrap()
-            .attack_target
-            .target()
+            .attack_target_of(scene.squid)
             .is_none(),
         "native FIRE_ILLEGAL gives up the refused Attack"
     );
+}
+
+#[test]
+fn stock_squid_launch_art_disappears_before_the_victim_rolls() {
+    for elite in [false, true] {
+        let Some(mut scene) = Encounter::retail(elite) else {
+            return;
+        };
+        let weapon = if elite { "SquidGrabE" } else { "SquidGrab" };
+        let directions = &scene.rules.weapon(weapon).unwrap().anim;
+        assert!(!directions.is_empty());
+        assert!(directions.iter().all(|name| name.starts_with("SQDG_")));
+        let no_launch_art = |scene: &Encounter| {
+            assert!(scene.sim.presentation_anims().all(|(id, _)| {
+                let name = scene
+                    .sim
+                    .interner
+                    .resolve(scene.sim.anim(id).unwrap().type_id());
+                !name.starts_with("SQDG_")
+            }));
+        };
+        scene.sim.present_effect_anims();
+        // An invisible projectile can already have resolved on this frame
+        // when the launch animation does not take a shared logic turn.
+        let shot = (0..240)
+            .find_map(|_| {
+                scene
+                    .step()
+                    .into_iter()
+                    .find(|shot| shot.attacker_id == scene.squid)
+            })
+            .expect("SQD fired at the ship");
+        assert_eq!(scene.sim.interner.resolve(shot.weapon_id), weapon);
+        assert_eq!(shot.target, TargetKind::Entity(scene.ship));
+        assert!(
+            scene
+                .sim
+                .entities()
+                .status(scene.squid)
+                .unwrap()
+                .in_limbo()
+        );
+        no_launch_art(&scene);
+        let grapple = scene.wait_for_roll();
+        assert_eq!(
+            scene
+                .sim
+                .entities()
+                .get(scene.ship)
+                .unwrap()
+                .parasite
+                .eater(),
+            Some(scene.squid),
+        );
+        assert_eq!(
+            scene.sim.anim(grapple).unwrap().owner_entity(),
+            Some(scene.ship)
+        );
+        no_launch_art(&scene);
+    }
 }
 
 #[test]
@@ -573,14 +665,14 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
     // Center DEST runs ExitUnit; the revealed Organic SQD is now in one of
     // those later cells. FootIronCurtain4DEAEE applies Strength as C4 to it,
     // so release does not imply this owner survives the remainder of launch.
-    let source = scene
+    let (source, source_core) = scene
         .sim
         .substrate
         .entities
-        .get(scene.squid)
+        .get_with_core(scene.squid)
         .expect("released organic owner remains until the pending-delete drain");
     assert_eq!(
-        source.health.current(),
+        source_core.health().current(),
         0,
         "IC's later cell visit must kill the revealed Organic SQD: source={source:?}"
     );
@@ -591,7 +683,7 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
             .pending_delete
             .contains_object(&scene.squid),
         "source lifecycle={:?}, parasite={:?}, cell=({}, {})",
-        source.lifecycle,
+        source_core.status().lifecycle(),
         source.parasite,
         source.position.rx(),
         source.position.ry()
@@ -629,14 +721,19 @@ fn stock_squid_third_party_victim_death_uninits_suppressed_owner_and_owned_anim(
     scene.attach_after_actual_shot();
     let anim = scene.wait_for_roll();
     scene.receive(scene.ship, "Super", 100_000);
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
+    let (host, host_core) = scene
+        .sim
+        .substrate
+        .entities
+        .get_with_core(scene.ship)
+        .unwrap();
     // The fatal receiver records the loss before Unit737E43..737E58
     // restores Health1/Alive and retains the hull for sinking, not UnInit.
     assert!(host.seldom.kill_record.is_recorded());
     assert!(host.sinking.is_active());
-    assert!(host.lifecycle.object_alive());
+    assert!(host_core.status().is_object_alive());
     assert_eq!(
-        host.health.current(),
+        host_core.health().current(),
         1,
         "actual fatal receiver must retain the recorded sinking hull"
     );
@@ -812,17 +909,15 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
             loaded
                 .substrate
                 .entities
-                .get(scene.ship)
+                .health(scene.ship)
                 .unwrap()
-                .health
                 .current(),
             scene
                 .sim
                 .substrate
                 .entities
-                .get(scene.ship)
+                .health(scene.ship)
                 .unwrap()
-                .health
                 .current()
         );
         assert_eq!(
@@ -857,16 +952,20 @@ fn stock_squid_cull_thresholds_include_red_and_elite_yellow_boundaries() {
             .sim
             .substrate
             .entities
-            .get_mut(scene.ship)
+            .health_mut_for_test(scene.ship)
             .unwrap()
-            .health
             .set_for_test(health);
         scene.attach_after_actual_shot();
         let mut reached = false;
         for _ in 0..180 {
             scene.step();
-            let target = scene.sim.substrate.entities.get(scene.ship).unwrap();
-            if target.sinking.is_active() || target.health.current() != health {
+            let (target, target_core) = scene
+                .sim
+                .substrate
+                .entities
+                .get_with_core(scene.ship)
+                .unwrap();
+            if target.sinking.is_active() || target_core.health().current() != health {
                 assert_eq!(
                     target.sinking.is_active(),
                     should_cull,
@@ -874,13 +973,16 @@ fn stock_squid_cull_thresholds_include_red_and_elite_yellow_boundaries() {
                 );
                 if should_cull {
                     assert_eq!(
-                        target.health.current(),
+                        target_core.health().current(),
                         health,
                         "cull is not a fatal damage substitute"
                     );
-                    assert!(target.lifecycle.object_alive());
+                    assert!(target_core.status().is_object_alive());
                 } else {
-                    assert!(target.health.current() < health && target.health.current() > 0);
+                    assert!(
+                        target_core.health().current() < health
+                            && target_core.health().current() > 0
+                    );
                     assert_eq!(target.parasite.eater(), Some(scene.squid));
                 }
                 reached = true;
@@ -911,33 +1013,45 @@ fn phobos_squid_grab_replaces_the_living_sink_with_fatal_c4_damage() {
         .sim
         .substrate
         .entities
-        .get_mut(scene.ship)
+        .health_mut_for_test(scene.ship)
         .unwrap()
-        .health
         .set_for_test(150);
     scene.attach_after_actual_shot();
-    let mut killed = false;
+    let victim = scene
+        .sim
+        .substrate
+        .entities
+        .get(scene.ship)
+        .unwrap()
+        .owner();
+    let attacker = scene
+        .sim
+        .substrate
+        .entities
+        .get(scene.squid)
+        .unwrap()
+        .owner();
+    let losses = scene.sim.houses[&victim].stats().losses();
+    let kills = scene.sim.houses[&attacker].stats().kills();
     for _ in 0..180 {
         scene.step();
-        let target = scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.ship)
-            .expect("the victim remains represented until the delete drain");
-        if target.health.current() == 0 {
+        // An ordinary frame may drain the dead ship before returning. A
+        // living sink would retain a hull and a removal alone scores no kill.
+        if let Some((target, core)) = scene.sim.substrate.entities.get_with_core(scene.ship) {
             assert!(
                 !target.sinking.is_active(),
                 "fatal C4 follows Sinkable=no instead of forcing the living sink"
             );
-            killed = true;
-            break;
+            if core.health().current() > 0 {
+                continue;
+            }
+            assert_eq!(core.health().current(), 0);
         }
+        assert_eq!(scene.sim.houses[&victim].stats().losses(), losses + 1);
+        assert_eq!(scene.sim.houses[&attacker].stats().kills(), kills + 1);
+        return;
     }
-    assert!(
-        killed,
-        "Sinkable.SquidGrab=no must let the cull's fatal C4 damage kill the ship"
-    );
+    panic!("Sinkable.SquidGrab=no must let the cull's fatal C4 damage kill the ship");
 }
 
 #[test]
@@ -993,14 +1107,14 @@ fn stock_squid_owner_receiver_death_destroys_owned_anim_without_unparalyzing_hos
             .sim
             .substrate
             .entities
-            .get(scene.squid)
-            .is_none_or(|source| source.health.current() == 0
+            .core_of(scene.squid)
+            .is_none_or(|core| core.health().current() == 0
                 && (scene
                     .sim
                     .substrate
                     .pending_delete
                     .contains_object(&scene.squid)
-                    || !source.lifecycle.object_alive())),
+                    || !core.status().is_object_alive())),
         "direct receiver must actually kill the limbo owner before testing its destruction"
     );
     let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
@@ -1109,8 +1223,18 @@ fn compare_native_anim(scene: &Encounter, id: u64, expected: &serde_json::Value,
 
 fn compare_native_grapple_state(scene: &Encounter, expected: &serde_json::Value) {
     use serde_json::json;
-    let source = scene.sim.substrate.entities.get(scene.squid).unwrap();
-    let victim = scene.sim.substrate.entities.get(scene.ship).unwrap();
+    let (source, source_core) = scene
+        .sim
+        .substrate
+        .entities
+        .get_with_core(scene.squid)
+        .unwrap();
+    let (victim, victim_core) = scene
+        .sim
+        .substrate
+        .entities
+        .get_with_core(scene.ship)
+        .unwrap();
     let manager = source.parasite.class().unwrap();
     assert_eq!(manager.victim(), Some(scene.ship));
     assert_eq!(victim.parasite.eater(), Some(scene.squid));
@@ -1149,23 +1273,33 @@ fn compare_native_grapple_state(scene: &Encounter, expected: &serde_json::Value)
         }
         None => assert!(expected["manager"]["anim_native_id"].is_null()),
     }
-    for (entity, key) in [(source, "source"), (victim, "victim")] {
+    for ((entity, core), key) in [
+        ((source, source_core), "source"),
+        ((victim, victim_core), "victim"),
+    ] {
         let native = &expected[key];
         let coord = position_world_coord(&entity.position);
         assert_eq!(json!(entity.native_unique_id()), native["native_id"]);
-        assert_eq!(json!(entity.health.current()), native["health"]);
+        assert_eq!(json!(core.health().current()), native["health"]);
         assert_eq!(
-            json!(u8::from(entity.lifecycle.object_alive())),
+            json!(u8::from(core.status().is_object_alive())),
             native["alive"]
         );
         assert_eq!(
-            json!(u8::from(entity.lifecycle.in_limbo())),
+            json!(u8::from(core.status().in_limbo())),
             native["limbo"]
         );
         assert_eq!(json!([coord.x, coord.y, coord.z]), native["location"]);
         if let Some(facing) = native.get("primary_current_raw") {
             assert_eq!(
-                json!(entity.body_facing_current(scene.sim.session.binary_frame())),
+                json!(
+                    scene
+                        .sim
+                        .substrate
+                        .entities
+                        .body_facing_current(entity.stable_id(), scene.sim.session.binary_frame())
+                        .unwrap()
+                ),
                 *facing
             );
         }

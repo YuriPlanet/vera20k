@@ -170,7 +170,7 @@ GLOBAL OPTIONS
   --ini-profile <yr|auto|ra2|custom>  ini-roots/get/type: overrides [ini] as a unit.
   --rules-ini <NAME> --art-ini <NAME> --ai-ini <NAME>
                        Custom profile requires all three plain INI basenames.
-  --ra2-dir <PATH>     Retail install root. Overrides $RA2_DIR and config.toml.
+  --ra2-dir <PATH>     Retail install root. Overrides $RA2_DIR and VERA.INI.
   --mod-dir <PATH>     Overlay a mod directory using its mod.ini loading rules.
   --all-mixes          Also mount archives the game's startup path skips.
                        Tooling-only: hits found this way are not what the game

@@ -122,9 +122,8 @@ impl Simulation {
         let state = self
             .substrate
             .entities
-            .get(id)
+            .mission(id)
             .unwrap()
-            .mission
             .handler_state();
         let (next, delay) = patrol_visit(
             state,
@@ -136,9 +135,9 @@ impl Simulation {
             },
         );
         if let Some(next) = next
-            && let Some(entity) = self.substrate.entities.get_mut(id)
+            && let Some(mission) = self.substrate.entities.mission_mut(id)
         {
-            entity.mission.set_handler_state(next);
+            mission.set_handler_state(next);
         }
         delay
     }

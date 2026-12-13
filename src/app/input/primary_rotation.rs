@@ -169,8 +169,8 @@ fn factory_kind(
     id: u64,
     owner: InternedId,
 ) -> Option<Kind> {
-    let entity = sim.entities().get(id)?;
-    if !entity.is_alive()
+    let (entity, core) = sim.entities().get_with_core(id)?;
+    if !core.is_alive()
         || !control.can_manage_primary_house(entity.owner(), owner)
         || entity.category() != EntityCategory::Structure
     {

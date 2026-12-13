@@ -197,11 +197,25 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("water action constructor");
-    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
-    assert_eq!(actor.mission_leaf.as_infantry().unwrap().water_state(), 2);
+    let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
     // Synthetic rows supply +74=false; physical rows retain the constructor
     // in limbo. Neither premise claims wet/deck Unlimbo or occupation.
-    actor.lifecycle.set_cell_marked_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
+    status.set_on_bridge_for_test(input["bridge"].as_bool().unwrap_or(false));
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(
+            row["before"]["health"]
+                .as_i64()
+                .or_else(|| input["health"].as_i64())
+                .unwrap_or(100) as i32,
+        );
+    let (actor, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
+    assert_eq!(actor.mission_leaf.as_infantry().unwrap().water_state(), 2);
     // These action controls supply Location after construction. Constructor
     // arguments do not place the fresh Object at this native cell/pose.
     actor.position.put_location(DriveCoord {
@@ -209,13 +223,6 @@ fn fixture(row: &Value, rules: &RuleSet, type_name: &str) -> (Simulation, u64) {
         y: xyz[1],
         z: xyz[2],
     });
-    actor.set_on_bridge(input["bridge"].as_bool().unwrap_or(false));
-    actor.health.set_for_test(
-        row["before"]["health"]
-            .as_i64()
-            .or_else(|| input["health"].as_i64())
-            .unwrap_or(100) as i32,
-    );
     actor
         .mission_leaf
         .set_infantry_doing_verified(input["current"].as_i64().unwrap_or(-1) as i32)
@@ -477,12 +484,7 @@ fn native_physical_ghost_tanya_wet_death_uses_raw_doing_and_stage() {
             &rules,
             &mut crate::sim::world::FrameEffects::default()
         ));
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .is_none_or(|actor| !actor.lifecycle.object_alive())
-        );
+        assert!(!sim.substrate.entities.is_object_alive(id));
         count += 1;
     }
     assert_eq!(count, 4);
@@ -536,7 +538,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
         let mut progressed = false;
         for _ in 0..frames + 2 {
             sim.advance_tick(&[], Some(&rules), None, None, 67);
-            let Some(actor) = sim.substrate.entities.get(id) else {
+            let Some((actor, hot)) = sim.substrate.entities.get_with_hot(id) else {
                 break;
             };
             assert_eq!(
@@ -545,7 +547,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 "{name}: wet death retained"
             );
             assert_eq!(
-                actor.health.current(),
+                hot.health().current(),
                 0,
                 "{name}: retained native death Health0"
             );
@@ -553,7 +555,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
                 actor.animation.is_none(),
                 "{name}: the sole Stage drives Infantry"
             );
-            progressed |= sim.substrate.entities.stage(id).unwrap().value() > 0;
+            progressed |= hot.stage().value() > 0;
         }
         assert!(
             progressed,

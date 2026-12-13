@@ -260,13 +260,18 @@ impl Simulation {
     /// into the slot. Natively that revisit never ends while one of its
     /// Triggers keeps occurring, and it can first spring a sibling Trigger
     /// that Rust drops.
+    ///
+    /// Reports whether any action fired or the world applied follow-ups.
+    /// Registering an event alone can update trigger state but cannot move
+    /// a team member, change a cell or affect recruiting.
     pub fn raise_team_left_map_tags(
         &mut self,
         order: TeamTagOrder,
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> bool {
+        let mut fired = false;
         let mut ordinal = match order {
             TeamTagOrder::Forward => Some(0),
             TeamTagOrder::Reverse => self.trigger_runtime.logic_tags.len().checked_sub(1),
@@ -288,6 +293,7 @@ impl Simulation {
                     registry,
                     frame_effects,
                 );
+                fired |= raised;
                 if raised && self.trigger_runtime.logic_tags.is_empty() {
                     break;
                 }
@@ -318,7 +324,9 @@ impl Simulation {
             None,
             super::StockInput::NONE,
         );
+        let follow_ups = self.has_call_follow_ups();
         self.apply_call_follow_ups(rules, frame_effects);
+        fired || follow_ups
     }
 
     /// Original Tag6E53A0 attached-object ingress. `subject` chooses the
@@ -443,7 +451,7 @@ pub(crate) fn dispatch_airborne_cell_tag_event(
         return;
     }
     let (tag, cell) = {
-        let Some(entity) = entities.get(actor) else {
+        let Some((entity, status)) = entities.get_with_status(actor) else {
             return;
         };
         if !entity.category().is_foot() {
@@ -455,6 +463,7 @@ pub(crate) fn dispatch_airborne_cell_tag_event(
         let cells = NativeCellQuery::canonical(terrain);
         if !crate::sim::movement::air_movement::is_high_flying_in_query(
             entity,
+            status,
             &cells,
             Some((context.rules(), interner)),
         ) {
@@ -561,7 +570,7 @@ impl Simulation {
         actor: u64,
         mut context: crate::sim::world::UninitContext<'_>,
     ) {
-        let Some(entity) = self.substrate.entities.get(actor) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(actor) else {
             return;
         };
         let cell = crate::sim::movement::coord_cell(
@@ -571,7 +580,7 @@ impl Simulation {
             return;
         };
         let mut identity = NativeCellQuery::canonical(terrain).lookup(cell);
-        let direct_tag = (terrain.native_cell_flags(identity) & 0x500 == 0 || entity.on_bridge())
+        let direct_tag = (terrain.native_cell_flags(identity) & 0x500 == 0 || status.on_bridge())
             .then(|| self.trigger_runtime.cell_tags.get(&identity).copied())
             .flatten();
         let mut effects = Vec::new();
@@ -732,7 +741,7 @@ impl Simulation {
                         )
                         .ok()?,
                     );
-                    let entity = self.substrate.entities.get(actor)?;
+                    let (entity, status) = self.substrate.entities.get_with_status(actor)?;
                     let current =
                         crate::sim::movement::ground_pose::position_world_coord(&entity.position);
                     let in_tube = entity.active_tube().is_some();
@@ -753,7 +762,7 @@ impl Simulation {
                             &cells,
                             head,
                             current,
-                            entity.on_bridge(),
+                            status.on_bridge(),
                             in_tube,
                         )
                         .ok()?;

@@ -166,13 +166,14 @@ impl SimTeamPhobosAttack for Simulation {
         let mut pacifist = true;
         let mut aircraft_without_ammo = false;
         for member in members {
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, core)) = self.entities().get_with_core(member) else {
                 continue;
             };
+            let status = core.status();
             let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            if !entity.is_live_on_map() || entity.in_limbo() {
+            if !status.is_live_on_map(core.is_alive()) || status.in_limbo() {
                 continue;
             }
             if object.category == crate::rules::object_type::ObjectCategory::Infantry
@@ -440,12 +441,15 @@ impl SimTeamPhobosAttack for Simulation {
         let Some(TeamTarget::Object(id)) = target else {
             return true;
         };
-        self.entities().get(id).is_some_and(|entity| {
-            entity.is_live_on_map()
-                && !entity.in_limbo()
-                && entity.health.current() > 0
-                && entity.passenger_role().transporter().is_none()
-        })
+        self.entities()
+            .get_with_core(id)
+            .is_some_and(|(entity, core)| {
+                let status = core.status();
+                status.is_live_on_map(core.is_alive())
+                    && !status.in_limbo()
+                    && core.health().current() > 0
+                    && entity.passenger_role().transporter().is_none()
+            })
     }
 
     /// `Mission_Attack` 333–450: a retained focus must still be a live,
@@ -464,16 +468,17 @@ impl SimTeamPhobosAttack for Simulation {
         let TeamTarget::Object(id) = target else {
             return true;
         };
-        let Some(entity) = self.entities().get(id) else {
+        let Some((entity, core)) = self.entities().get_with_core(id) else {
             return false;
         };
+        let status = core.status();
         let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
             return false;
         };
         let (agent_mode, _, _) = self.phobos_team_flags(team_id, rules);
-        if !entity.is_live_on_map()
-            || entity.in_limbo()
-            || entity.health.current() <= 0
+        if !status.is_live_on_map(core.is_alive())
+            || status.in_limbo()
+            || core.health().current() <= 0
             || entity.passenger_role().transporter().is_some()
             || object.immune
         {
@@ -524,9 +529,11 @@ impl SimTeamPhobosAttack for Simulation {
         let Some(leader_obj) = self.interner().object_type(leader_entity.type_ref(), rules) else {
             return false;
         };
-        let target_in_air =
-            crate::sim::movement::air_movement::current_fly_height(entity, self.resolved_terrain())
-                > 0;
+        let target_in_air = crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            self.resolved_terrain(),
+        ) > 0;
         if agent_mode && !target_in_air {
             return true;
         }
@@ -617,13 +624,14 @@ impl SimTeamPhobosAttack for Simulation {
         });
         let mut force_next = false;
         for member in members {
-            let Some(entity) = self.entities().get(member) else {
+            let Some((entity, core)) = self.entities().get_with_core(member) else {
                 continue;
             };
+            let status = core.status();
             let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            if !entity.is_live_on_map() || entity.in_limbo() {
+            if !status.is_live_on_map(core.is_alive()) || status.in_limbo() {
                 continue;
             }
             let target = TeamTarget::Object(target_id);
@@ -792,10 +800,11 @@ impl SimTeamPhobosAttack for Simulation {
     ) -> Option<usize> {
         let list = rules.ai_target_types().get(list_index)?;
         let mut valid = Vec::new();
-        for candidate in self.entities().values_sorted() {
-            if !candidate.is_live_on_map()
-                || candidate.health.current() <= 0
-                || candidate.in_limbo()
+        for (_, candidate, core) in self.entities().iter_with_core() {
+            let status = core.status();
+            if !status.is_live_on_map(core.is_alive())
+                || core.health().current() <= 0
+                || status.in_limbo()
                 || candidate.passenger_role().transporter().is_some()
                 || candidate.owner() == owner
             {

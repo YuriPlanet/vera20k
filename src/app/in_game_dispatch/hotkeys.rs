@@ -956,34 +956,28 @@ pub(crate) fn dispatch_retail_hotkey(
         }
         // VERA's own: auto play is on while a host is installed; the second key
         // flips only the forces half.
-        HotkeyCommand::ToggleAutoPlay => crate::app::input::dispatch::toggle_auto_play(
-            platform, renderer, diag, frontend, match_state, persistence, rules_source, shell_rules,
-            settings,
+        HotkeyCommand::ToggleAutoPlay => super::autoplay_controls::toggle_auto_play(
+            platform, renderer, diag, frontend, match_state, rules_source, shell_rules, settings,
         ),
-        HotkeyCommand::AutoPlayBuild => crate::app::input::dispatch::toggle_auto_play_switch(
-            platform, renderer, diag, frontend, match_state, persistence, rules_source, shell_rules,
-            settings,
-            crate::app::input::dispatch::AutoPlaySwitch::Production,
+        HotkeyCommand::AutoPlayBuild => super::autoplay_controls::toggle_auto_play_switch(
+            platform, renderer, diag, frontend, match_state, rules_source, shell_rules, settings,
+            super::autoplay_controls::AutoPlaySwitch::Production,
         ),
-        HotkeyCommand::ToggleAutoPlayForces => crate::app::input::dispatch::toggle_auto_play_switch(
-            platform, renderer, diag, frontend, match_state, persistence, rules_source, shell_rules,
-            settings,
-            crate::app::input::dispatch::AutoPlaySwitch::Forces,
+        HotkeyCommand::ToggleAutoPlayForces => super::autoplay_controls::toggle_auto_play_switch(
+            platform, renderer, diag, frontend, match_state, rules_source, shell_rules, settings,
+            super::autoplay_controls::AutoPlaySwitch::Forces,
         ),
-        HotkeyCommand::AutoPlayAbilities => crate::app::input::dispatch::toggle_auto_play_switch(
-            platform, renderer, diag, frontend, match_state, persistence, rules_source, shell_rules,
-            settings,
-            crate::app::input::dispatch::AutoPlaySwitch::Abilities,
+        HotkeyCommand::AutoPlayAbilities => super::autoplay_controls::toggle_auto_play_switch(
+            platform, renderer, diag, frontend, match_state, rules_source, shell_rules, settings,
+            super::autoplay_controls::AutoPlaySwitch::Abilities,
         ),
-        HotkeyCommand::ToggleAutoPlaySquads => crate::app::input::dispatch::toggle_auto_play_switch(
-            platform, renderer, diag, frontend, match_state, persistence, rules_source, shell_rules,
-            settings,
-            crate::app::input::dispatch::AutoPlaySwitch::GroupScope,
+        HotkeyCommand::ToggleAutoPlaySquads => super::autoplay_controls::toggle_auto_play_switch(
+            platform, renderer, diag, frontend, match_state, rules_source, shell_rules, settings,
+            super::autoplay_controls::AutoPlaySwitch::GroupScope,
         ),
         HotkeyCommand::ToggleAutoPlayManualSelection => {
-            crate::app::input::dispatch::toggle_auto_play_manual_selection(
-                platform, renderer, diag, frontend, match_state, persistence, rules_source,
-                shell_rules, settings,
+            super::autoplay_controls::toggle_auto_play_manual_selection(
+                platform, renderer, diag, frontend, match_state, rules_source, shell_rules, settings,
             )
         }
         HotkeyCommand::ScatterObject => {
@@ -1258,7 +1252,7 @@ pub(crate) fn dispatch_retail_hotkey(
             );
         }
         // A held key: `input_driver::in_game_key_edge` tracks it.
-        HotkeyCommand::FormationLine => {}
+        HotkeyCommand::FormationLine | HotkeyCommand::MoveTogether => {}
         HotkeyCommand::FormationLock => {
             let mut sounds = UiSounds::default();
             let (input, _, mut bus) = match_state.input_command_bus(

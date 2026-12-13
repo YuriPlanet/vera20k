@@ -15,8 +15,8 @@ use std::sync::Arc;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{
-    BuildOption, FactoryView, ProductionCategory, ProductionFactoryVisit, QueueItemView,
-    ReadyBuildingView,
+    BuildOption, BuildTypeId, FactoryView, ProductionCategory, ProductionFactoryVisit,
+    QueueItemView, ReadyBuildingView,
 };
 use crate::sim::superweapon::SuperWeaponView;
 use crate::sim::world::{LifecycleOutput, Simulation};
@@ -64,12 +64,12 @@ pub struct SidebarModel {
     /// Ordered AddCameo attempts captured by the House pass, rather than
     /// recomputed from later-frame readiness or retention. Cleared on the
     /// membership pass, seed/reset and save restoration.
-    pending_cameo_additions: Vec<InternedId>,
+    pending_cameo_additions: Vec<BuildTypeId>,
     /// Foreign Factory references belonging to retained strip entries. The
     /// simulation registry owns Factory lifetime/state; only original local
     /// Begin/House abandonment facts and validated save restoration write these
     /// foreign handles.
-    factory_links: HashMap<InternedId, CameoFactoryLink>,
+    factory_links: HashMap<BuildTypeId, CameoFactoryLink>,
     /// Emitted Factory links whose strip entry the House pass had not inserted
     /// yet, installed by [`SidebarProjectionState::apply_pending_factory_links`].
     ///
@@ -81,7 +81,7 @@ pub struct SidebarModel {
     /// `SidebarClass::LinkFactory6A6140` always finds its entry; an agent's
     /// order is one pass early. The emitted association waits here — it is
     /// never a retry of a refused link and never inferred from a queue head.
-    pending_factory_links: Vec<(InternedId, CameoFactoryLink)>,
+    pending_factory_links: Vec<(BuildTypeId, CameoFactoryLink)>,
     /// House5005B0/500700/5007A0 gate repeated local prediction, independently
     /// of each entry's retained request. Begin clears this before FindFactory,
     /// including refusal. These are presentation gates, never Factory state.
@@ -93,7 +93,7 @@ pub struct SidebarModel {
     /// after the order. The option waits here until that pass has run, and is
     /// then answered through the press path, so an agent's build draws the
     /// same clock as a player's.
-    auto_play_orders: Vec<InternedId>,
+    auto_play_orders: Vec<BuildTypeId>,
     /// Local734250/734270 history, read by7342A0/B0 for tab commands.
     /// These references are independent of Factory completion and the one
     /// current/saved placement transaction. They are not serialized.
@@ -178,7 +178,7 @@ impl PartialEq for SidebarViewInputs {
 struct ViewBasis {
     inputs: SidebarViewInputs,
     cameos: Option<(InternedId, CameoStrips)>,
-    factory_links: HashMap<InternedId, CameoFactoryLink>,
+    factory_links: HashMap<BuildTypeId, CameoFactoryLink>,
 }
 
 /// What one projection refresh reads from the simulation for the local owner,
@@ -203,7 +203,7 @@ pub(crate) struct SidebarSimInputs {
     /// or waiting-demand type under `[General] PerFactoryQueues=yes`, captured
     /// from the live world so the bottom bar's hover marker and `NEXT FREE`
     /// badge never touch detached entities or trigger state.
-    pub(crate) factories_able_to_take: std::collections::HashMap<InternedId, Vec<u64>>,
+    pub(crate) factories_able_to_take: std::collections::HashMap<BuildTypeId, Vec<u64>>,
     /// The observer strip's Houses while the local player is an observer
     /// ([`crate::app::presentation::observer_strip::observer_houses`]).
     pub(crate) observers: Option<Vec<crate::app::presentation::observer_strip::ObserverHouse>>,
@@ -229,13 +229,10 @@ impl SidebarSimInputs {
                         .demands()
                         .iter()
                         .filter(|demand| Some(demand.owner()) == owner_id)
-                        .map(|demand| demand.type_id()),
+                        .map(|demand| demand.category().build_type(demand.type_id())),
                 ) {
-                    let Some(type_name) = sim.interner().try_resolve(type_id) else {
-                        continue;
-                    };
                     able.entry(type_id).or_insert_with(|| {
-                        production::factories_able_to_take(sim, rules, owner, type_name)
+                        production::factories_able_to_take(sim, rules, owner, type_id)
                     });
                 }
                 able.retain(|_, factories| !factories.is_empty());
@@ -276,10 +273,10 @@ impl SidebarSimInputs {
 /// other: `StripClass::Recalculate @ 0x006AA600` and `StripClass::Draw @
 /// 0x006A9540` walk the strip's entries, and AddCameo asks its candidate.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SidebarTypes(Arc<[InternedId]>);
+pub struct SidebarTypes(Arc<[BuildTypeId]>);
 
 impl SidebarTypes {
-    pub(crate) fn of(types: impl IntoIterator<Item = InternedId>) -> Self {
+    pub(crate) fn of(types: impl IntoIterator<Item = BuildTypeId>) -> Self {
         let mut types: Vec<_> = types.into_iter().collect();
         types.sort_unstable();
         types.dedup();
@@ -290,20 +287,22 @@ impl SidebarTypes {
     /// to ask for its own.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn every_rules_type(sim: &Simulation, rules: &RuleSet) -> Self {
+        use crate::rules::object_type::ObjectCategory::*;
         Self::of(
-            [
-                &rules.building_ids,
-                &rules.infantry_ids,
-                &rules.vehicle_ids,
-                &rules.aircraft_ids,
-            ]
-            .into_iter()
-            .flatten()
-            .filter_map(|id| sim.interner().get(id)),
+            [Building, Infantry, Vehicle, Aircraft]
+                .into_iter()
+                .flat_map(|category| {
+                    rules
+                        .type_array_ids(category)
+                        .iter()
+                        .filter_map(move |name| {
+                            Some(BuildTypeId::new(sim.interner().get(name)?, category))
+                        })
+                }),
         )
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = InternedId> + '_ {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = BuildTypeId> + '_ {
         self.0.iter().copied()
     }
 
@@ -341,7 +340,7 @@ struct CameoFactoryLink {
 pub struct PreparedSidebarOrder {
     owner: InternedId,
     strips: CameoStrips,
-    factory_links: HashMap<InternedId, CameoFactoryLink>,
+    factory_links: HashMap<BuildTypeId, CameoFactoryLink>,
     prediction_categories: HashSet<ProductionCategory>,
     active_tab: SidebarTab,
     pub sw_sidebar_expanded: bool,
@@ -583,7 +582,7 @@ impl SidebarModel {
         owner: InternedId,
         current: &[Cameo],
         visible_rows: usize,
-        seed_additions: &[InternedId],
+        seed_additions: &[BuildTypeId],
         ares: bool,
     ) -> crate::ui::sidebar::cameo_order::CameoReconcile {
         let initialized = self
@@ -637,7 +636,7 @@ impl SidebarModel {
     /// The object types the next membership pass and draw read
     /// ([`SidebarTypes`]): every object cameo the strips hold, the AddCameo
     /// attempts waiting for the pass, and a new scenario's `seed`.
-    pub fn asked_types(&self, seed: &[InternedId]) -> SidebarTypes {
+    pub fn asked_types(&self, seed: &[BuildTypeId]) -> SidebarTypes {
         let held = self.cameos.iter().flat_map(|(_, strips)| {
             crate::ui::sidebar::SidebarTab::all()
                 .into_iter()
@@ -677,7 +676,7 @@ impl SidebarModel {
                             self.factory_links
                                 .get(&type_id)
                                 .map(|link| ProductionFactoryVisit {
-                                    type_id,
+                                    type_id: type_id.id,
                                     category: link.category,
                                     construction_order: link.construction_order,
                                 })
@@ -686,12 +685,15 @@ impl SidebarModel {
                     })
                     .collect()
             });
-            crate::sim::snapshot::SavedSidebarOrder::new(*owner, identities)
-                .with_flash(deadlines, redraw_until)
-                .with_requests(strips.saved_requests())
-                .with_factory_links(factory_links)
-                .with_prediction_categories(prediction_categories)
-                .with_sw_sidebar_expanded(self.sw_sidebar_expanded())
+            crate::sim::snapshot::SavedSidebarOrder::new(
+                *owner,
+                identities.map(|strip| strip.into_iter().map(Into::into).collect()),
+            )
+            .with_flash(deadlines, redraw_until)
+            .with_requests(strips.saved_requests())
+            .with_factory_links(factory_links)
+            .with_prediction_categories(prediction_categories)
+            .with_sw_sidebar_expanded(self.sw_sidebar_expanded())
         })
     }
 
@@ -776,6 +778,7 @@ impl SidebarModel {
                 category,
                 construction_order,
             } if local_house == Some(owner) => {
+                let type_id = category.build_type(type_id);
                 let link = CameoFactoryLink {
                     owner,
                     category,
@@ -886,7 +889,7 @@ impl SidebarModel {
         owner: InternedId,
         armed_building: Option<InternedId>,
     ) {
-        let linked: Vec<InternedId> = self
+        let linked: Vec<BuildTypeId> = self
             .factory_links
             .keys()
             .copied()
@@ -968,7 +971,7 @@ impl SidebarModel {
             .iter()
             .any(|item| item.is_superweapon)
             .then(|| crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner));
-        let per_factory_linked = |type_id: InternedId| -> bool {
+        let per_factory_linked = |type_id: BuildTypeId| -> bool {
             rules.general.per_factory_queues
                 && statuses.iter().any(|status| status.type_id == type_id)
         };
@@ -994,10 +997,11 @@ impl SidebarModel {
             }
             let (Some(type_id), Some(object)) = (
                 sim.interner().get(&item.type_id),
-                rules.object(&item.type_id),
+                rules.object_in_category(item.queue_category.object_category(), &item.type_id),
             ) else {
                 continue;
             };
+            let type_id = item.queue_category.build_type(type_id);
             let tab = crate::ui::sidebar::SidebarTab::for_category(
                 crate::sim::production::category_for_object(object),
             );
@@ -1017,7 +1021,8 @@ impl SidebarModel {
                         .iter()
                         .find(|status| status.type_id == type_id)
                         .copied(),
-                    armed: armed_building == Some(type_id),
+                    armed: type_id.category == crate::rules::object_type::ObjectCategory::Building
+                        && armed_building == Some(type_id.id),
                     primary_holds_type: if rules.general.per_factory_queues {
                         statuses.iter().any(|status| status.type_id == type_id)
                     } else {
@@ -1028,7 +1033,7 @@ impl SidebarModel {
                                 crate::sim::production::primary_factory_category(object),
                             )
                             .and_then(|factory| factory.object)
-                            .is_some_and(|held| held.type_id == type_id)
+                            .is_some_and(|held| held.type_id == type_id.id)
                     },
                 },
             );
@@ -1133,7 +1138,7 @@ impl SidebarModel {
                 self.cameo_factory(sim, *owner, type_id)?;
                 let link = self.factory_links.get(&type_id)?;
                 Some(ProductionFactoryVisit {
-                    type_id,
+                    type_id: type_id.id,
                     category: link.category,
                     construction_order: link.construction_order,
                 })
@@ -1143,7 +1148,7 @@ impl SidebarModel {
 
     /// StripAI6A8F42 clears the reached mobile cameo's request even when
     /// OutList admission failed. This is the same retained owner as input/save.
-    pub fn clear_production_request(&mut self, type_id: InternedId) {
+    pub fn clear_production_request(&mut self, type_id: BuildTypeId) {
         if let Some((_, strips)) = self.cameos.as_mut() {
             strips.clear_request(CameoId::Object(type_id));
         }
@@ -1155,7 +1160,7 @@ impl SidebarModel {
         &self,
         sim: &'a crate::sim::world::Simulation,
         owner: InternedId,
-        type_id: InternedId,
+        type_id: BuildTypeId,
     ) -> Option<FactoryView<'a>> {
         let link = self
             .factory_links
@@ -1210,8 +1215,8 @@ impl SidebarModel {
             .next()
             .is_some();
         if let Some(held) = self.ready_buildings[slot]
-            && let Some(entity) = sim.entities().get(held)
-            && (!per_factory || entity.lifecycle.in_limbo())
+            && let Some((entity, status)) = sim.entities().get_with_status(held)
+            && (!per_factory || status.in_limbo())
         {
             return Some((entity.type_ref(), held));
         }
@@ -1318,39 +1323,41 @@ impl SidebarModel {
                     return None;
                 };
                 let factory = if rules.general.per_factory_queues {
-                    sim.interner().object_type(type_id, rules).and_then(|obj| {
-                        let cat = crate::sim::production::category_for_object(obj);
-                        let scope = self
-                            .factory_scope
-                            .iter()
-                            .find(|(category, _)| *category == cat)
-                            .map_or(&[][..], |(_, scope)| scope.as_slice());
-                        let mut best: Option<(FactoryView<'_>, u16)> = None;
-                        for (building, f) in sim
-                            .production()
-                            .factories()
-                            .player_building_factories(owner, cat)
-                        {
-                            if !scope.is_empty() && scope.binary_search(&building).is_err() {
-                                continue;
+                    sim.interner()
+                        .object_type_in_category(type_id.id, type_id.category, rules)
+                        .and_then(|obj| {
+                            let cat = crate::sim::production::category_for_object(obj);
+                            let scope = self
+                                .factory_scope
+                                .iter()
+                                .find(|(category, _)| *category == cat)
+                                .map_or(&[][..], |(_, scope)| scope.as_slice());
+                            let mut best: Option<(FactoryView<'_>, u16)> = None;
+                            for (building, f) in sim
+                                .production()
+                                .factories()
+                                .player_building_factories(owner, cat)
+                            {
+                                if !scope.is_empty() && scope.binary_search(&building).is_err() {
+                                    continue;
+                                }
+                                let view = f.view();
+                                if view.object.is_none_or(|o| o.type_id != type_id.id) {
+                                    continue;
+                                }
+                                let rank = if view.complete_object().is_some() {
+                                    10_000
+                                } else if view.is_running() {
+                                    5_000 + view.progress
+                                } else {
+                                    view.progress
+                                };
+                                if best.as_ref().is_none_or(|(_, r)| rank > *r) {
+                                    best = Some((view, rank));
+                                }
                             }
-                            let view = f.view();
-                            if view.object.is_none_or(|o| o.type_id != type_id) {
-                                continue;
-                            }
-                            let rank = if view.complete_object().is_some() {
-                                10_000
-                            } else if view.is_running() {
-                                5_000 + view.progress
-                            } else {
-                                view.progress
-                            };
-                            if best.as_ref().is_none_or(|(_, r)| rank > *r) {
-                                best = Some((view, rank));
-                            }
-                        }
-                        best.map(|(v, _)| v)
-                    })
+                            best.map(|(v, _)| v)
+                        })
                 } else {
                     self.cameo_factory(sim, owner, type_id)
                 };
@@ -1403,7 +1410,7 @@ impl SidebarModel {
             .collect()
     }
 
-    pub fn cameo_request(&self, type_id: InternedId) -> Option<CameoRequestState> {
+    pub fn cameo_request(&self, type_id: BuildTypeId) -> Option<CameoRequestState> {
         self.cameos
             .as_ref()?
             .1
@@ -1418,7 +1425,7 @@ impl SidebarModel {
         sim: &crate::sim::world::Simulation,
         rules: &crate::rules::ruleset::RuleSet,
         owner: InternedId,
-        type_id: InternedId,
+        type_id: BuildTypeId,
         click: crate::app::input::sidebar_eva::CameoClick,
     ) {
         self.record_click(sim, rules, owner, type_id, click, true);
@@ -1446,7 +1453,7 @@ impl SidebarModel {
     /// The pairing this owns is the one the player would notice: an order with a
     /// visible half must show it, and an order without one must not invent one.
     /// Auto play goes through here and nowhere else.
-    pub(crate) fn mirror_auto_play(
+    pub fn mirror_auto_play(
         &mut self,
         sim: &crate::sim::world::Simulation,
         rules: &crate::rules::ruleset::RuleSet,
@@ -1469,6 +1476,13 @@ impl SidebarModel {
         type_id: InternedId,
     ) {
         use crate::app::input::sidebar_eva::{CameoClick, CameoOrder};
+        // Upstream keys every cameo by (InternedId, ObjectCategory), so a bare
+        // type id is not enough any more: resolve the category the same way the
+        // save loader does before touching any strip.
+        let Some(object) = sim.interner().object_type(type_id, rules) else {
+            return;
+        };
+        let type_id = BuildTypeId::new(type_id, object.category);
         if self.cameo_request(type_id).is_some() {
             return;
         }
@@ -1528,7 +1542,7 @@ impl SidebarModel {
         sim: &crate::sim::world::Simulation,
         rules: &crate::rules::ruleset::RuleSet,
         owner: InternedId,
-        type_id: InternedId,
+        type_id: BuildTypeId,
         click: crate::app::input::sidebar_eva::CameoClick,
         retained_only: bool,
     ) {
@@ -1539,7 +1553,10 @@ impl SidebarModel {
         if *local != owner {
             return;
         }
-        let Some(object) = sim.interner().object_type(type_id, rules) else {
+        let Some(object) =
+            sim.interner()
+                .object_type_in_category(type_id.id, type_id.category, rules)
+        else {
             return;
         };
         let category = crate::sim::production::category_for_object(object);
@@ -1779,9 +1796,7 @@ impl SidebarModel {
         let index_of = |id| {
             match id {
                 CameoId::Object(id) => {
-                    let name = interner.try_resolve(id)?;
-                    let object = rules.object(name)?;
-                    rules.type_array_index(object.category, name)
+                    rules.type_array_index(id.category, interner.try_resolve(id.id)?)
                 }
                 // The native index-only search also admits a SuperWeapon
                 // entry already retained on the Defense strip.
@@ -1934,7 +1949,7 @@ pub fn cameo_candidates(
                 rules,
                 csf,
                 owner,
-                item.type_id,
+                item.build_type(),
                 item.visible_in_sidebar(),
                 item.cost,
             )
@@ -1957,13 +1972,15 @@ fn object_cameo(
     rules: &crate::rules::ruleset::RuleSet,
     csf: Option<&crate::assets::csf_file::CsfFile>,
     owner: InternedId,
-    id: InternedId,
+    id: BuildTypeId,
     available: bool,
     cost: i32,
 ) -> Option<Cameo> {
     use crate::rules::object_type::ObjectCategory;
     use crate::ui::sidebar::SidebarTab;
-    let object = rules.object(sim.interner().try_resolve(id)?)?;
+    let object = sim
+        .interner()
+        .object_type_in_category(id.id, id.category, rules)?;
     let side = sim
         .houses()
         .get(&owner)
@@ -2088,7 +2105,20 @@ pub fn prepare_saved_order(
                 "saved sidebar strip {index} exceeds native admission capacity"
             ));
         }
-        for (slot, id) in identities.into_iter().enumerate() {
+        for (slot, saved) in identities.into_iter().enumerate() {
+            use crate::sim::snapshot::SavedCameoId;
+            let id = match saved {
+                SavedCameoId::SuperWeapon(name) => CameoId::SuperWeapon(name),
+                SavedCameoId::ClassifiedObject(key) => CameoId::Object(key),
+                SavedCameoId::Object(name) => {
+                    // Older saves stored the result of the broad name lookup.
+                    let kind = sim
+                        .interner()
+                        .object_type(name, rules)
+                        .ok_or_else(|| format!("unknown saved sidebar object {name:?}"))?;
+                    CameoId::Object(BuildTypeId::new(name, kind.category))
+                }
+            };
             if matches!(id, CameoId::SuperWeapon(_)) && request_states[index][slot] != 0 {
                 return Err("saved SuperWeapon cameo has a production request".into());
             }
@@ -2098,8 +2128,7 @@ pub fn prepare_saved_order(
             let item = match id {
                 CameoId::Object(type_id) => sim
                     .interner()
-                    .try_resolve(type_id)
-                    .and_then(|name| rules.object(name))
+                    .object_type_in_category(type_id.id, type_id.category, rules)
                     .and_then(|kind| {
                         object_cameo(
                             sim,
@@ -2123,10 +2152,11 @@ pub fn prepare_saved_order(
                 let CameoId::Object(type_id) = id else {
                     return Err("saved SuperWeapon cameo has a Factory link".into());
                 };
-                let kind = rules
-                    .object(sim.interner().resolve(type_id))
+                let kind = sim
+                    .interner()
+                    .object_type_in_category(type_id.id, type_id.category, rules)
                     .expect("saved object identity validated above");
-                if visit.type_id != type_id
+                if visit.type_id != type_id.id
                     || visit.category != crate::sim::production::category_for_object(kind)
                     || crate::ui::sidebar::SidebarTab::for_category(visit.category).tab_index()
                         != index
@@ -2261,7 +2291,10 @@ mod tests {
                     &rules,
                     None,
                     owner,
-                    sim.interner().get(name).unwrap(),
+                    BuildTypeId::new(
+                        sim.interner().get(name).unwrap(),
+                        rules.object(name).unwrap().category,
+                    ),
                     true,
                     rules.object(name).unwrap().cost,
                 )
@@ -2313,7 +2346,7 @@ mod tests {
                 visits[0].construction_order, visits[1].construction_order,
                 "an old E1 cameo still reaches the Infantry Factory now holding E2"
             );
-            let e1 = visits[0].type_id;
+            let e1 = visits[0].category.build_type(visits[0].type_id);
             projection
                 .model
                 .cameos
@@ -2366,7 +2399,7 @@ mod tests {
             ));
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(owner));
-        let e2 = sim.interner().get("E2").unwrap();
+        let e2 = ProductionCategory::Infantry.build_type(sim.interner().get("E2").unwrap());
         let mut projection = SidebarProjectionState::default();
         let cameo = Cameo {
             id: CameoId::Object(e2),
@@ -2554,9 +2587,9 @@ mod tests {
             ));
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(owner));
-        let e2 = sim.interner().get("E2").unwrap();
+        let e2 = ProductionCategory::Infantry.build_type(sim.interner().get("E2").unwrap());
         let factories = sim.production_mut_for_test().factories_mut_for_test();
-        assert!(factories.test_enqueue_kernel(owner, ProductionCategory::Infantry, e2, 0, 100));
+        assert!(factories.test_enqueue_kernel(owner, ProductionCategory::Infantry, e2.id, 0, 100));
         let factory = factories
             .test_factory_mut(owner, ProductionCategory::Infantry)
             .unwrap();
@@ -2632,8 +2665,8 @@ mod tests {
                         SidebarTab::Defense
                     };
                     entries.as_array().unwrap().iter().map(move |entry| Cameo {
-                        id: CameoId::Object(crate::sim::intern::test_intern(
-                            entry["type"].as_str().unwrap(),
+                        id: CameoId::Object(ProductionCategory::Building.build_type(
+                            crate::sim::intern::test_intern(entry["type"].as_str().unwrap()),
                         )),
                         tab,
                         available: true,
@@ -2700,7 +2733,7 @@ mod tests {
                     let actual = projection
                         .model
                         .factory_links
-                        .get(&type_id)
+                        .get(&ProductionCategory::Building.build_type(type_id))
                         .map(|link| &registry[link.construction_order as usize]["id"]);
                     assert_eq!(
                         actual,

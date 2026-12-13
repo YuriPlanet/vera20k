@@ -180,7 +180,7 @@ pub(crate) fn update(
     entity: &mut GameEntity,
     object_type: &ObjectType,
     fallback: SimFixed,
-    frame: u32,
+    body_facing: u16,
 ) -> bool {
     // Native inline fields start at zero even before the first impulse.
     //70B5AE's sinking branch writes forwards from that zero state; sparse
@@ -198,7 +198,7 @@ pub(crate) fn update(
         sinking: entity.sinking.is_active(),
         crashing: entity.crash.is_crashing(),
         balloon_hover: object_type.balloon_hover,
-        body_facing: entity.body_facing_current(frame),
+        body_facing,
         fallback: NativeF32Bits::from_bits(fallback.to_num::<f32>().to_bits()),
     };
     entity

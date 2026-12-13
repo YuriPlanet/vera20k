@@ -134,16 +134,17 @@ applies the warhead's
 `AffectsInvokerOnly` conditions to a Techno impact before the shake draws and
 the warhead body; failing them jumps to the impact extras (`0x469AA4`).
 
-## Residuals
+## Behavior and numeric policy
 
 - The random-cell phase picks a cell, not an object, so a building occupying
   that cell can still take the impact even with
   `Shrapnel.IgnoreHitBuildings=yes`. Phobos' fallback has no object filter
-  either, so this is the native/Phobos behavior rather than an extra gate.
-- `Splits.UseWeaponTargeting` applies the child projectile's `AA`/`AAOnly`
-  after the weapon's own filters, as Phobos does; the shrapnel arm reads only
-  the child weapon.
+  either, so this is native/Phobos behavior; VERA keeps it.
+- `SplitsProjectileCheck` runs before `IsAllowedSplitsTarget`, as in Phobos;
+  the shrapnel arm reads only the child weapon. Both are pure `&&` gates.
 - A `Gravity=` whose binary32 cast is infinite (for example `1e39`) is accepted
-  and hashed as authored data, but VERA's finite x87 subset refuses it at run
-  time and falls back to `[AudioVisual] Gravity=`. Phobos would carry the infinity
-  into its launch arithmetic.
+  and hashed as authored data. VERA clamps it to `i32::MAX`
+  (`2147483647`, binary64 `0x41df_ffff_ffc0_0000`) for the finite x87 paths
+  instead of falling back to `[AudioVisual] Gravity=`. Phobos would carry the
+  infinity into its launch arithmetic; the clamp keeps the authored extreme
+  finite and deterministic.

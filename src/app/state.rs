@@ -19,7 +19,7 @@ pub(crate) use vera20k_app_leaf::app::state::{
 /// pub(crate) so the app presentation/render paths can access fields.
 pub(crate) struct AppState {
     pub(crate) platform: PlatformState,
-    /// VERA's `config.toml` as this launch read it: the game and settings
+    /// VERA's `VERA.INI` as this launch read it: the game and settings
     /// folders, the INI roots and the graphics, gameplay and profile
     /// options. Read-only after start-up.
     pub(crate) config: crate::app::config::Config,

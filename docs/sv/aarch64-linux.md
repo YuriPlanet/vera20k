@@ -12,7 +12,7 @@ VERA20K byggs och körs på 64-bitars ARM Linux-värdar, inklusive ARM-baserade 
 
 ```sh
 sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config
-cp config.toml.example config.toml    # ange ra2_dir före start
+cp VERA.INI.example VERA.INI    # ange GameDir före start
 cargo build --release --bin vera20k
 ```
 
