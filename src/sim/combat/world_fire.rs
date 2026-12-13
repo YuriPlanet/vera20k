@@ -2274,9 +2274,12 @@ fn snapshot_get_rof_for_occupant(
                 rules.garrison_rules.occupy_rof_multiplier
             },
             bunker_rof_multiplier: if rules.phobos() {
+                // Phobos divides only by a positive value. The stock
+                // bunker calculation accepts any nonzero divisor.
                 bunker
                     .and_then(ObjectType::bunker_rof_multiplier)
                     .unwrap_or(rules.garrison_rules.bunker_rof_multiplier)
+                    .max(0.0)
             } else {
                 rules.garrison_rules.bunker_rof_multiplier
             },

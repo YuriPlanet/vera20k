@@ -13,10 +13,15 @@ use crate::sim::world::Simulation;
 use crate::util::native_x87::NativeF64Bits;
 
 fn scene(damage: i32, firepower: u64) -> (Simulation, RuleSet) {
-    scene_with_general("", damage, firepower)
+    scene_with_options("", damage, firepower, 5)
 }
 
-fn scene_with_general(general: &str, damage: i32, firepower: u64) -> (Simulation, RuleSet) {
+fn scene_with_options(
+    general: &str,
+    damage: i32,
+    firepower: u64,
+    bunker_rof: i32,
+) -> (Simulation, RuleSet) {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[General]\n{general}VeteranCombat=1\nVeteranArmor=1\n\
          [CombatDamage]\nMaxDamage=2147483647\n\
@@ -28,7 +33,7 @@ fn scene_with_general(general: &str, damage: i32, firepower: u64) -> (Simulation
          [E1]\nStrength=100\nArmor=plate\nVeteranAbilities=STRONGER\n\
          [GARR]\nStrength=100\nCanBeOccupied=yes\nCanOccupyFire=yes\n\
          MaxNumberOccupants=5\nOccupyDamageMultiplier=3\nOccupyROFMultiplier=2\n\
-         [BUNK]\nStrength=100\nBunkerDamageMultiplier=5\nBunkerROFMultMultiplier=5\n\
+         [BUNK]\nStrength=100\nBunkerDamageMultiplier=5\nBunkerROFMultMultiplier={bunker_rof}\n\
          [Gun]\nDamage={damage}\nROF=100\nBurst=0\nWarhead=WH\nProjectile=P\n\
          [P]\nInviso=yes\n\
          [WH]\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
@@ -240,9 +245,8 @@ fn per_type_bunker_damage_multiplier_replaces_the_global_stage() {
     assert_eq!(actual, 500);
 }
 
-#[test]
-fn per_type_bunker_rof_multiplier_replaces_the_global_stage() {
-    let (mut sim, rules) = scene(100, 1f64.to_bits());
+fn bunker_reload_with_multiplier(multiplier: i32) -> i32 {
+    let (mut sim, rules) = scene_with_options("", 100, 1f64.to_bits(), multiplier);
     let owner = sim.interner.intern("Americans");
     let type_id = sim.interner.intern("BUNK");
     sim.substrate
@@ -274,7 +278,7 @@ fn per_type_bunker_rof_multiplier_replaces_the_global_stage() {
         super::super::TargetKind::Entity(2),
         None,
     );
-    let rof = super::snapshot_get_rof(
+    super::snapshot_get_rof(
         &mut sim.scenario_rng,
         &sim.substrate,
         &sim.interner,
@@ -285,10 +289,24 @@ fn per_type_bunker_rof_multiplier_replaces_the_global_stage() {
         rules.weapon("Gun"),
         Default::default(),
         0,
-    );
+    )
+}
+
+#[test]
+fn per_type_bunker_rof_multiplier_replaces_the_global_stage() {
+    let rof = bunker_reload_with_multiplier(5);
     // BUNK's BunkerROFMultMultiplier=5 overrides [CombatDamage]'s 1.0; the
     // fixed seed contributes the same small jitter the existing ROF test sees.
     assert!((20..=22).contains(&rof), "BUNK ROF override: {rof}");
+}
+
+#[test]
+fn per_type_bunker_rof_skips_nonpositive_divisors() {
+    let unchanged = bunker_reload_with_multiplier(1);
+    assert!((100..=104).contains(&unchanged));
+    for divisor in [0, -2] {
+        assert_eq!(bunker_reload_with_multiplier(divisor), unchanged);
+    }
 }
 
 #[test]
@@ -323,7 +341,7 @@ fn per_type_occupy_rof_multiplier_replaces_the_global_stage() {
 
 #[test]
 fn per_type_occupancy_overrides_require_the_phobos_switch() {
-    let (mut sim, rules) = scene_with_general("Phobos=no\n", 100, 1f64.to_bits());
+    let (mut sim, rules) = scene_with_options("Phobos=no\n", 100, 1f64.to_bits(), 5);
     assert!(!rules.phobos());
     let mut snap = super::super::build_attacker_snapshot(
         sim.substrate.entities.get(1).unwrap(),
