@@ -1269,6 +1269,12 @@ fn roster_random_marker(column: SetupColumn, choice: &SetupChoice) -> bool {
 /// its statics' words: the column labels, the roster's page line, its
 /// headers' captions and Joins, the team bar's captions, a cooperative
 /// map's description.
+/// VERA's Start button while the host's countdown runs: its face reads Abort,
+/// in place of the page's CSF caption.
+fn start_face(view: &SetupView, id: u16) -> Option<String> {
+    (id == START).then(|| view.start_label.clone()).flatten()
+}
+
 fn widget_text(
     skirmish_shell_state: &SkirmishShellState,
     strings: &Strings,
@@ -1317,6 +1323,9 @@ fn widget_text(
                 .text
                 .clone(),
         );
+    }
+    if let Some(label) = start_face(view, id) {
+        return Some(label);
     }
     if let Some(spec) = view.page().button(id) {
         let key = spec.csf_key;
@@ -1534,6 +1543,13 @@ mod tests {
         ai.ai = true;
         ai.ping_ms = Some(400);
         assert!(room_picture(&ai_ping, i32::from(ROW_PING)).is_none());
+        let counting = SetupView {
+            start_label: Some("Abort".into()),
+            ..view(Some(2))
+        };
+        assert_eq!(start_face(&counting, START).as_deref(), Some("Abort"));
+        assert_eq!(start_face(&counting, CHOOSE_MAP), None);
+        assert_eq!(start_face(&view(Some(2)), START), None);
         assert!(matches!(
             room_picture(&known, i32::from(BADGE)),
             Some(Picture::Badge("badge-12"))
