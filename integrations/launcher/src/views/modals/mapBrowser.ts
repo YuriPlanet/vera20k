@@ -19,7 +19,8 @@ export function createMapBrowser(context: 'skirmish' | 'room') {
   let view: View = views.find(id => id === previous) ?? 'choice';
   if (!hasChoices && view === 'choice') view = 'all';
   const selector = context === 'room' ? '#mp-local-search' : '#sk-map-search';
-  let limit = 120;
+  const pageSize = 120;
+  let limit = pageSize;
 
   function tabs() {
     return `<div class="picker-collections">${views.map(id =>
@@ -32,7 +33,7 @@ export function createMapBrowser(context: 'skirmish' | 'room') {
     return filterSelect(state.lang, 'picker-size', 'size') + filterSelect(state.lang, 'picker-players', 'capacity');
   }
 
-  function bind(root: HTMLElement, render: () => void) {
+  function bind(root: HTMLElement, currentPath: string, render: () => void) {
     const search = root.querySelector<HTMLInputElement>(selector)!;
     const size = root.querySelector<HTMLSelectElement>('#picker-size')!;
     const players = root.querySelector<HTMLSelectElement>('#picker-players')!;
@@ -46,7 +47,7 @@ export function createMapBrowser(context: 'skirmish' | 'room') {
       if (next !== view) rememberView(context, next);
       view = next;
       buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mapView === view)));
-      limit = 120;
+      limit = pageSize;
       list.scrollTop = 0;
       render();
     }
@@ -59,7 +60,7 @@ export function createMapBrowser(context: 'skirmish' | 'room') {
         change('all', true);
         search.focus();
       } else if (event.target.closest('[data-more-maps]')) {
-        limit += 120;
+        limit += pageSize;
         render();
       }
     });
@@ -77,10 +78,14 @@ export function createMapBrowser(context: 'skirmish' | 'room') {
         );
       };
       const maps = sortLocalMaps(state.localMaps.filter(matches), sort, state.recentMaps);
+      // A map beyond page one must not lose its preview to the first result.
+      // Keep that one row stable across pagination, even while hovering others.
+      const current = maps.findIndex(m => m.path === currentPath);
+      if (current >= pageSize) maps.unshift(...maps.splice(current, 1));
       const recent = root.querySelector<HTMLElement>('#skmp-recent-strip, #mp-recent-strip')!;
       recent.hidden = view !== 'all' || !!q || size.value !== 'all' || players.value !== 'all';
       const more = maps.length > limit
-        ? `<button type="button" data-more-maps class="btn-steel w-full py-2">+ ${Math.min(120, maps.length-limit)} · ${limit} / ${maps.length}</button>`
+        ? `<button type="button" data-more-maps class="btn-steel w-full py-2">+ ${Math.min(pageSize, maps.length - limit)} · ${limit} / ${maps.length}</button>`
         : '';
       return { maps: maps.slice(0, limit), more };
     };

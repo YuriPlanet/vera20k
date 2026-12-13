@@ -506,17 +506,23 @@ describe('Independent mode preferences', () => {
     choose('picker-players', '4');
     expect(rows()[0].textContent).toContain('Wide');
     tab('all').click();
+    app.closeModal();
+    app.state.skirmish.mapPath = app.state.online.room.localMapPath = 'Wide.map';
+    open();
     expect(rows()).toHaveLength(120);
+    const selected = () => [...rows()].filter(row => row.classList.contains('selected')).map(row => row.textContent);
+    expect(selected()).toEqual([expect.stringContaining('Wide')]);
     document.querySelector<HTMLButtonElement>('[data-more-maps]')!.click();
     expect(rows()).toHaveLength(124);
+    expect(selected()).toEqual([expect.stringContaining('Wide')]);
     tab('random').click();
     expect(rows()).toHaveLength(1);
     expect(rows()[0].textContent).toContain('My seed');
     app.closeModal();
     open();
     expect(tab('random').getAttribute('aria-pressed')).toBe('true');
-    expect(app.state.skirmish.mapPath).toBe(file);
-    expect(app.state.online.room.localMapPath).toBe(file);
+    expect(app.state.skirmish.mapPath).toBe('Wide.map');
+    expect(app.state.online.room.localMapPath).toBe('Wide.map');
     app.closeModal();
   });
 

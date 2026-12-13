@@ -43,7 +43,7 @@ import {
   type AchievementCategory,
   type AchievementRecord,
 } from '../features/achievementBadges';
-import type { RmgHistoryEntry } from '../features/rmgAndChat';
+import { ONLINE_MAP_CATEGORIES, type RmgHistoryEntry } from '../features/rmgAndChat';
 import {
   getStockRoomModeById,
   getStockRoomModeByName,
@@ -460,6 +460,7 @@ export function socialPanelGroup(s: LauncherState): keyof LauncherState['socialP
 }
 
 export function createInitialLauncherState(): LauncherState {
+  const previousCategory = readView('online');
   return {
     lang: detectSystemUiLang(),
     savedUiLang: null,
@@ -552,7 +553,7 @@ export function createInitialLauncherState(): LauncherState {
     mapLibVisibleLimit: 60,
     onlineMapVisibleLimit: 60,
     mapLibView: 'local',
-    onlineMapCategory: readView('online') === 'all' ? 'all' : 'choice',
+    onlineMapCategory: ONLINE_MAP_CATEGORIES.find(cat => cat.id === previousCategory)?.id ?? 'choice',
     onlineMapSize: 'all',
     onlineMapPlayers: 'all',
     onlineMapHideInstalled: false,
