@@ -100,6 +100,7 @@ pub(crate) fn start_report(
         process.manager().context("retail assets are unavailable")?,
     )?;
     let request = request.admit_loaded_modes(&modes)?;
+    request.check_country_limits(process.reads_ares_way())?;
     let SpawnGame::Network(network) = request.game else {
         bail!("only a multiplayer launch has a match start to probe");
     };

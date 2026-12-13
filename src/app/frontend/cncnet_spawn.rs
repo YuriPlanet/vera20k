@@ -390,7 +390,7 @@ impl CampaignSpawn {
 
 impl SpawnRequest {
     pub fn read(path: &Path) -> Result<Self> {
-        Self::read_with(path, transport)
+        Self::read_with(path, false)
     }
 
     /// *(VERA)* [`Self::read`] for a start probe (docs/en/spawn.md "Start
@@ -399,10 +399,10 @@ impl SpawnRequest {
     /// a relay. A multiplayer launch reads as a network one whatever its
     /// transport; it cannot play a `[Relay] Room`.
     pub fn read_preview(path: &Path) -> Result<Self> {
-        Self::read_with(path, preview_transport)
+        Self::read_with(path, true)
     }
 
-    fn read_with(path: &Path, read_transport: TransportReader) -> Result<Self> {
+    fn read_with(path: &Path, preview: bool) -> Result<Self> {
         // The client writes UTF-8 and the Spawner explicitly decodes player
         // names as UTF-8. Retail IniFile::from_bytes instead widens bytes.
         let text = crate::util::file_system::read_to_string(path)
@@ -416,7 +416,12 @@ impl SpawnRequest {
             std::path::absolute(path)?
         };
         let directory = absolute.parent().context("launch file has no directory")?;
-        let ra2_room = peek_ra2_room(&text, directory);
+        // A preview rejects room launches without opening their room file.
+        let (ra2_room, read_transport): (bool, TransportReader) = if preview {
+            (false, preview_transport)
+        } else {
+            (peek_ra2_room(&text, directory), transport)
+        };
         let mut request = Self::parse_for_edition(&text, ra2_room, read_transport)
             .with_context(|| format!("invalid CnCNet launch file {}", path.display()))?;
         if let Some(file) = request.room_file.take() {
