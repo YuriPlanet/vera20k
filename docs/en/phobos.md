@@ -142,6 +142,7 @@ Supported extensions:
 - [Timer blink colour](phobos-timer-blink-color.md) (`[AudioVisual] TimerBlinkColorScheme=` names a `[Colors]` entry)
 - [Missing cameo](phobos-missing-cameo.md) (`[AudioVisual] MissingCameo=` for types with no cameo art)
 - [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` output boosts, `PowerPlant.DamageFactor` and placement range rings)
+- [Building damage sound gate](phobos-disable-damage-sound.md) (a BuildingType's `DisableDamageSound` mutes its own and the global struck cue)
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` per warhead and globally, and the airborne `DamageSelf` fix)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in a `[Projectiles]` entry)
 - [Custom explosion behaviour](phobos-explodes-customization.md) (`Explodes.KillPassengers` and `Explodes.DuringBuildup`, globally and per type)
@@ -211,6 +212,7 @@ The features ported here originate with:
 - Power plant enhancers - **secsome**, **NetsuNegi** (range), **Ollerus**
   (`MaxCount`), **Trsdy** (EMP).
 - Power plant damage factor - **Otamaa**, **Ollerus**.
+- Disable damage sound for buildings - **Otamaa**.
 - Building production queue - **CrimRecya**.
 - INI `$Include` / `$Inherits` - **Morton**.
 - Skirmish AI dehardcoding (last-legs sale/hunt, MCV deploy regroup) -
@@ -263,8 +265,8 @@ the merged pull requests that carried each chain:
   explosion behaviour, the airstrike flare colours, AttachEffect with the
   critical-hit chain, the building-provided self-heal chain, the team-member
   considered-as chain, the global default-value chain, the target
-  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, and
-  the `$Include`/`$Inherits` native hooks.
+  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, the
+  building damage-sound gate, and the `$Include`/`$Inherits` native hooks.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
 - **CCDawn** — the Phobos build description drawn at the tactical view's
   top right.

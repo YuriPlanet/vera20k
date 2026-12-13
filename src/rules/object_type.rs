@@ -1284,6 +1284,13 @@ pub struct ObjectType {
     /// Missing, empty and unregistered names retain the prior resolved ID in
     /// the existing processed-rules reader, starting at the native -1 default.
     damage_sound: Option<String>,
+    /// Phobos `BuildingTypeExt::DisableDamageSound` (`Ext/BuildingType/Body.h:95`,
+    /// `Valueable<bool>` seeded false, read at `Ext/BuildingType/Body.cpp:245`):
+    /// the building plays neither its own [`Self::damage_sound`] nor the global
+    /// `[AudioVisual] BuildingDamageSound=` cue. The three hooks
+    /// (`Ext/BuildingType/Hooks.cpp:389-411`, `0x4426DB`, `0x70272E`,
+    /// `0x702777`) skip the whole request, not just a branch of it.
+    disable_damage_sound: bool,
     /// Installed Ares TypeExt+504/+508 and+50C/+510 (ctor1003CE14..2E).
     /// Unset, explicit silence and a resolved Voc ID remain distinct.
     promotion_sounds: [Option<Option<String>>; 2],

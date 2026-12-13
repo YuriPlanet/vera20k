@@ -153,12 +153,13 @@ fn a_struck_building_sounds_the_global_damage_cue_only_on_a_state_crossing() {
 [InfantryTypes]\n0=E1\n\n\
 [VehicleTypes]\n0=MTNK\n\n\
 [AircraftTypes]\n\n\
-[BuildingTypes]\n0=GAPOWR\n1=GAWEAP\n2=CABAD\n\n\
+[BuildingTypes]\n0=GAPOWR\n1=GAWEAP\n2=CABAD\n3=CADIS\n\n\
 [E1]\nStrength=100\nArmor=none\n\n\
 [MTNK]\nStrength=300\nArmor=none\nSpeed=6\nPrimary=Plain\n\n\
 [GAPOWR]\nStrength=100\nArmor=none\n\n\
 [GAWEAP]\nStrength=100\nArmor=none\nDamageSound=BuildingMetalDamaged\n\n\
 [CABAD]\nStrength=100\nArmor=none\nDamageSound=UnknownDamage\n\n\
+[CADIS]\nStrength=100\nArmor=none\nDamageSound=BuildingMetalDamaged\nDisableDamageSound=yes\n\n\
 [Plain]\nDamage=10\nROF=20\nRange=6\nWarhead=PlainWH\n\n\
 [PlainWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
     );
@@ -316,6 +317,17 @@ fn a_struck_building_sounds_the_global_damage_cue_only_on_a_state_crossing() {
     let (sounds, hp) = hit("CABAD", EntityCategory::Structure, 60, false);
     assert_eq!(hp, 40);
     assert_eq!(damage_cues(&sounds), [coordinate]);
+
+    // Phobos `DisableDamageSound`: a crossing hit skips the global cue, and a
+    // result-1 hit skips the type's own two requests as well.
+    let (sounds, hp) = hit("CADIS", EntityCategory::Structure, 60, false);
+    assert_eq!(hp, 40);
+    assert!(damage_cues(&sounds).is_empty());
+    assert!(type_cues(&sounds).is_empty());
+    let (sounds, hp) = hit("CADIS", EntityCategory::Structure, 20, false);
+    assert_eq!(hp, 80);
+    assert!(type_cues(&sounds).is_empty());
+    assert!(damage_cues(&sounds).is_empty());
 
     // Original7019D8 raises defended zero to1 before Object's Verses kernel.
     // The executed retail AP/concrete control reduces that1 back to0; this
