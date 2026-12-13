@@ -37,7 +37,9 @@ BuildingRadioLink.SyncOwner=      ; boolean, default to [General]
 returns to `0x4486C8` when a linked unit answers `ROGER`: that contact is
 neither taken along nor sent away, and the loop continues with the next
 contact. Contacts that did not answer `ROGER`, or that are not `Foot` objects,
-were already sent away before this point. The building then changes owner alone.
+are sent away through the native null-target path (`0x4485AA` → `0x65A970`),
+which resolves to the first contact slot; with several contacts this can
+include an earlier skipped contact. The building then changes owner alone.
 
 Known side effects with `false`, matching Phobos: changing a shipyard's owner
 while it repairs a ship can leave the repair animation playing; the repaired

@@ -618,7 +618,8 @@ fn disabling_building_radio_link_sync_owner_continues_with_the_next_contact() {
     s.rules.set_phobos_for_test(true);
     // The first contact answers ROGER and is skipped by the Phobos hook. A
     // moving second contact answers NEGATORY: the native loop tail must still
-    // send it away; stopping the loop here would leave it linked.
+    // read it, and its send-away targets the first contact slot. Stopping the
+    // loop here would leave both contacts linked.
     let second = spawn_returning_miner(&mut s, (28, 20));
     s.sim
         .substrate
@@ -665,14 +666,55 @@ fn disabling_building_radio_link_sync_owner_continues_with_the_next_contact() {
     let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
     assert_eq!(
         refinery.seldom.radio_contacts.slot(0),
-        Some(s.miner),
-        "the skipped ROGER contact stays linked"
+        None,
+        "the next contact's native send-away targets the first contact slot"
     );
     assert_eq!(
         refinery.seldom.radio_contacts.slot(1),
-        None,
+        Some(second),
         "the loop continues to the next contact after the skipped one"
     );
+}
+
+#[test]
+fn weapons_factory_contacts_follow_building_radio_link_sync_owner() {
+    for sync_owner in [true, false] {
+        let mut s = returning_scene();
+        let second = spawn_returning_miner(&mut s, (28, 20));
+        // Use GAREFN only as the radio-link carrier for the WeaponsFactory
+        // branch; the contact is off its dock coordinate.
+        s.rules
+            .object_mut_for_test("GAREFN")
+            .expect("GAREFN")
+            .weapons_factory = true;
+        s.rules
+            .set_phobos_for_test(true);
+        if !sync_owner {
+            s.rules.general.phobos_building_radio_link_sync_owner = false;
+        }
+        let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
+        *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(1);
+        refinery.seldom.radio_contacts.insert(second).unwrap();
+        let old_owner = s.sim.substrate.entities.get(second).unwrap().owner();
+        let russians = s.sim.interner.intern("Russians");
+        s.sim
+            .houses
+            .register(crate::sim::house_state::HouseState::new(
+                russians, 1, None, false, 0, 10,
+            ));
+        s.sim.change_owner_with_rules(
+            s.refinery,
+            russians,
+            &s.rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(
+            s.sim.substrate.entities.get(second).unwrap().owner(),
+            if sync_owner { russians } else { old_owner },
+            "a WeaponsFactory contact follows BuildingRadioLink.SyncOwner"
+        );
+    }
 }
 
 #[test]

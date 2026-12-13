@@ -1978,15 +1978,13 @@ impl Simulation {
                 self.change_owner_impl(contact, new_owner, rules, registry, effects, false);
                 taken.push((contact, tethered));
             } else {
+                // Native `0x4485AA` sends through `0x65A970` with a null
+                // target; that function resolves null to Contacts[0], not the
+                // current slot. Keep the first-contact helper for both the
+                // non-ROGER and non-docked paths.
                 for message in [RadioMessage::RunAway, RadioMessage::Break] {
-                    transmit(
-                        self,
-                        building,
-                        contact,
-                        message,
-                        RadioPayload::default(),
-                        rules,
-                        effects,
+                    crate::sim::radio::transmit_to_contact(
+                        self, building, message, rules, effects,
                     );
                 }
             }
