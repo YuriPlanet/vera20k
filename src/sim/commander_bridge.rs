@@ -152,13 +152,13 @@ pub fn commander_drops_paradrops(
 /// Ares aims by its own AI targeting, stays the House AI's.
 pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     use crate::rules::superweapon_type::SuperWeaponKind;
-    let ares = rules.ares_form();
+    let ext = rules.ares_form() || rules.phobos();
     rules.super_weapon(name).is_some_and(|sw| {
         matches!(
             sw.kind,
             SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop
         ) && !sw.use_charge_drain
-            && !(ares && (sw.money_amount != 0 || rules.super_weapon_uses_ai_targeting(name)))
+            && !(ext && (sw.money_amount != 0 || rules.super_weapon_uses_ai_targeting(name)))
     })
 }
 

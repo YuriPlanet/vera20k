@@ -89,7 +89,13 @@ fn leads_raiders(tuning: &BrainTuning) -> bool {
 /// Hands its paratroopers that landed in the enemy's base to the raiders,
 /// each for the enemy building it knows nearest it, before the army's
 /// think gives them any order.
-pub(crate) fn land(view: &View, memory: &Memory, tuning: &BrainTuning, army: &mut ArmyState) {
+pub(crate) fn land(
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    army: &mut ArmyState,
+) {
     if !tuning.para_drops || !leads_raiders(tuning) {
         return;
     }
@@ -105,6 +111,9 @@ pub(crate) fn land(view: &View, memory: &Memory, tuning: &BrainTuning, army: &mu
         {
             continue;
         }
+        let Some(unit_profile) = profiles.get(unit.type_id) else {
+            continue;
+        };
         let target = memory
             .objects
             .iter()
@@ -113,6 +122,9 @@ pub(crate) fn land(view: &View, memory: &Memory, tuning: &BrainTuning, army: &mu
                     && !object.lost
                     && view.enemies.contains(&object.owner)
                     && distance_sq(object.cell, unit.cell) <= LANDING_CELLS * LANDING_CELLS
+                    && profiles
+                        .get(object.type_id)
+                        .is_some_and(|b| !b.naval && unit_profile.rate_vs(b) > 0)
             })
             .min_by_key(|(id, object)| (distance_sq(object.cell, unit.cell), **id))
             .map(|(&id, _)| id);
@@ -212,7 +224,10 @@ fn enemy_target(
                 }
                 if other.building
                     && profile.kind == Kind::Defense
-                    && d <= (profile.ground_range + 1).pow(2)
+                    && i64::from(d)
+                        <= i64::from(profile.ground_range.max(0))
+                            .saturating_add(1)
+                            .saturating_pow(2)
                 {
                     return false;
                 }

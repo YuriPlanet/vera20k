@@ -417,7 +417,7 @@ fn think(
         ));
     // A paradrop that is ready and its own to drop (`ParaDrops=`).
     let paradrop = if controls_forces {
-        paradrop::land(&view, &state.memory, tuning, &mut state.army);
+        paradrop::land(&view, &state.memory, profiles, tuning, &mut state.army);
         paradrop::ready_drop(
             sim.interner(),
             sim.houses(),
