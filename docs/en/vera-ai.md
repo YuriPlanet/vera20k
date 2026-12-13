@@ -263,7 +263,16 @@ fall between two of those think together on the next one.
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
-  battle lab. An engineer goes for a tech building near its base, and mends
+  battle lab. VERA AI (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
+  historical commanders keep it off) puts a new refinery by the ore: at the
+  site off the ore, its middle within 20 cells across and down of the middle
+  of one of its construction yards and within 10 of one of its buildings,
+  where it may build, with the most ore within 7 cells of its middle that no
+  refinery of it already serves (ore within 6 cells of a refinery's middle);
+  the ore's worth as it lies now and each ore mine or gem drill there counted
+  as 2000. With no site worth 1500, the original search places it. Yuri's
+  slave miners deploy where they dig, as before. An engineer goes for a tech
+  building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
   bridge may be a shorter way in (`MendWays=`). An engineer that comes no
@@ -658,7 +667,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   its first team check and `RepairDelay` from VERA AI's values.
 - The consumers: team creation (`ai_team_creation.rs`), base plans
   (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
-  `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
+  `ai_base_building.rs`), refinery sites by the ore (`refinery_ore_site` in
+  `ai_base_building.rs`, with `ai_ore_sites.rs`), superweapon defense
+  (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
   (`techno_ai/mission_handlers.rs`), the VERA AI commander's virtual ore purifier
   (`effective_purifier_count` in `miner/miner_system.rs`), the war factory
