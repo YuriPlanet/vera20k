@@ -255,6 +255,8 @@ the previous choice in place. All four keys follow `[General] Phobos=`.
 - Presentation: the tint block feeds the existing damage-tint lane; a
   carrier's `ForceDecloak` runs through the stock cloak transitions.
 
+With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control apply effects before their main action. A positive `CellSpread` checks each nearby ground or airborne target once.
+
 ## Residuals
 
 - `LaserTrail.Type` is retained as the raw key text: VERA20K has no
@@ -279,7 +281,3 @@ the previous choice in place. All four keys follow `[General] Phobos=`.
   is drawn per applicable effect with a warhead and source house, is still not
   modeled. The duration firepower factor now folds the occupied-building,
   bunker and per-type open-topped/transport stages over their globals.
-- The per-target pass runs only in the ordinary-damage arm of bullet
-  detonation and `DamageArea`; a warhead on a special arm (Ivan bomb, mind
-  control, temporal, locomotor, ...) skips its per-target effects and
-  prefix draws.

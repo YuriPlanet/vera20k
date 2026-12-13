@@ -22,7 +22,7 @@ Crit.AnimOnAffectedTargets=no       ; 改为在每个受影响目标上播放
 Crit.ActiveChanceAnims=             ; 几率待命期间显示的动画
 Crit.ApplyChancePerTarget=no        ; [CombatDamage]
 Crit.SuppressWhenIntercepted=no     ; [CombatDamage]
-ApplyPerTargetEffectsOnDetonate=no  ; [CombatDamage]
+ApplyPerTargetEffectsOnDetonate=yes  ; [CombatDamage]
 
 [TANK]
 ImmuneToCrit=no                     ; 科技对象永不承受暴击
@@ -43,8 +43,9 @@ AttachEffectType 自身的 `Crit.Multiplier`、`Crit.ExtraChance`、`Crit.AllowW
 - `sim/combat/crit.rs`：`GetCritChance`/`ApplyCrit`（`Detonate.cpp:525..608, 735..778`），位于由 `BulletClass_Detonate 0x46920B` 与 `MapClass_DamageArea 0x489286` 调用的逐目标弹头处理中。该处理先于原生范围伤害运行，因此它杀掉的目标在主弹头分派时已不存在。
 - `rules/object_type.rs`：`ImmuneToCrit`。
 
+开启 `ApplyPerTargetEffectsOnDetonate=yes` 后，精神控制等特殊弹头会先逐个施加效果，再执行主要作用。`CellSpread` 大于零时，范围内的每个地面和空中目标只检查一次。
+
 ## 残留
 
-- 逐目标处理只在子弹引爆的普通伤害分支和 `DamageArea` 中运行；Phobos 在整个子弹分支之前运行它，因此走特殊分支的弹头（伊万炸弹、精神控制、超时空、移动器……）会跳过暴击掷点与前缀抽取。
 - `PossibleCellSpreadDetonate` 的成员中，VERA 只读取 AttachEffect 列表；若弹头只设了未读取的成员，就会跳过原生每次引爆所做的两次缓冲抽取，从而改变场景的 RNG 流。
-- 逐目标列表复用了范围受击者的收集，而不是 Phobos 的 `getCellSpreadItemsExt` 遍历，因此成员与顺序可能不同（没有空中阶段，格子过滤也不同）。
+- 普通伤害仍沿用原有的受击目标列表，处理顺序和空中目标的覆盖范围可能有所不同。

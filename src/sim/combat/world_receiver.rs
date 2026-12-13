@@ -590,7 +590,7 @@ pub(crate) fn apply_area_damage_in_run(
             origin.1,
             impact,
             area_target,
-            &area.aoe.receivers,
+            Some(&area.aoe.receivers),
             &mut effects,
         )
     } else {
@@ -4125,7 +4125,7 @@ fn emit_detonation_receivers<'r>(
                     ProjectileTarget::Entity(id) => Some(id),
                     _ => None,
                 },
-                &area.aoe.receivers,
+                Some(&area.aoe.receivers),
                 &mut out.effects,
             );
             out.damage_events.extend(area.aoe.receivers);
@@ -4133,15 +4133,72 @@ fn emit_detonation_receivers<'r>(
             (Some(area.continuation), crit_active)
         }
         claimed => {
+            let mut current = *detonation;
+            let mut crit_active = false;
+            if rules.phobos() && super::crit::at_impact(rules, warhead) {
+                // Special actions skip ordinary damage. Their effects run
+                // against the live target or the objects around the impact.
+                current = world.projectiles.current_detonation(current);
+                // Immediate effect shots have no projectile listening for
+                // expiry. Only clear references retired during this pass.
+                let immediate = world.projectiles.get(current.projectile_id).is_none();
+                // A destroyed building can keep its object until the
+                // explosion finishes, even though its health reached zero.
+                let live = |entities: &EntityStore, id| {
+                    entities
+                        .get_with_core(id)
+                        .is_some_and(|(_, core)| core.status().is_object_alive() && core.is_alive())
+                };
+                let source_live = immediate && live(&world.substrate.entities, current.source_id);
+                let target_live = immediate
+                    && matches!(current.target, ProjectileTarget::Entity(id) if live(&world.substrate.entities, id));
+                let source_house = detonation_source_house(
+                    &world.substrate.entities,
+                    &world.projectiles,
+                    &current,
+                    true,
+                );
+                crit_active = super::crit::detonate(
+                    world,
+                    run,
+                    rules,
+                    overlay_registry,
+                    warhead,
+                    current.payload.warhead,
+                    current.source_id,
+                    source_house,
+                    current.impact,
+                    match current.target {
+                        ProjectileTarget::Entity(id) => Some(id),
+                        _ => None,
+                    },
+                    None,
+                    &mut out.effects,
+                );
+                if immediate {
+                    if source_live && !live(&world.substrate.entities, current.source_id) {
+                        current.source_id = RAD_NO_ATTACKER;
+                    }
+                    if target_live
+                        && let ProjectileTarget::Entity(id) = current.target
+                        && !live(&world.substrate.entities, id)
+                    {
+                        current.target = ProjectileTarget::None;
+                    }
+                } else {
+                    // Stored projectiles may now point to a replacement cell.
+                    current = world.projectiles.current_detonation(current);
+                }
+            }
             run_special_detonation_arm(
                 world,
                 rules,
                 claimed,
-                detonation,
+                &current,
                 overlay_registry,
                 run.effects(),
             );
-            (None, false)
+            (None, crit_active)
         }
     }
 }
