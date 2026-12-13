@@ -3,6 +3,7 @@
 
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
+use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::phobos_switch::phobos_read;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_random::unit_draw_threshold;
@@ -537,6 +538,14 @@ pub struct GeneralRules {
     /// -1): damage an airborne `AirportBound=` aircraft takes every four
     /// frames while it has no dock. Negative values crash it immediately.
     pub extended_aircraft_missions_unland_damage: i32,
+    /// Phobos `[General] AircraftSpawnFromEdge=` (`owner|closest|random`,
+    /// default owner): the edge reinforcement aircraft enter from when the
+    /// type authors no `SpawnFromEdge`.
+    pub aircraft_spawn_from_edge: AircraftEdgeMode,
+    /// Phobos `[General] AircraftRetreatToEdge=` (`owner|closest|random`,
+    /// default owner): the edge an aircraft heads for in Mission_Retreat when
+    /// its type authors no `RetreatToEdge`.
+    pub aircraft_retreat_to_edge: AircraftEdgeMode,
     /// `[General] AttackingAircraftSightRange=` (`Rules+0x18`, ReadInt at
     /// `0x00670F2E` over the constructor's 5, `0x00665682`): the radius
     /// `AircraftClass::Fire_At` reveals around the current player's shooting
@@ -2324,6 +2333,17 @@ pub(crate) fn dump_gate_frames(rate_minutes: f64) -> u16 {
     (rate_minutes * 900.0).clamp(0.0, u16::MAX as f64).ceil() as u16
 }
 
+/// Phobos `Valueable<EdgeType>`: `detail::read<EdgeType>` accepts only
+/// `owner`, `closest` and `random`; every other token, including `none`,
+/// `<none>` and `<default>`, is a rejected read that keeps the earlier
+/// layer's value. Unlike the type-level `Nullable<EdgeType>` keys, a global
+/// token never clears the field.
+fn read_phobos_edge_value(general: &IniSection, key: &str) -> AircraftEdgeMode {
+    general.read_string_with(key, 2048, AircraftEdgeMode::Owner, |current, raw| {
+        AircraftEdgeMode::parse(raw).unwrap_or(current)
+    })
+}
+
 impl Default for GeneralRules {
     fn default() -> Self {
         let (ambient_change_rate_nonzero, ambient_change_interval_frames, ambient_change_step) =
@@ -2455,6 +2475,8 @@ impl Default for GeneralRules {
             flight_level: 500,
             extended_aircraft_missions: false,
             extended_aircraft_missions_unland_damage: -1,
+            aircraft_spawn_from_edge: AircraftEdgeMode::Owner,
+            aircraft_retreat_to_edge: AircraftEdgeMode::Owner,
             attacking_aircraft_sight_range: 5,
             display_cruise_height: 400, // Rules constructor665C3A
             jumpjet_defaults: JumpjetDefaults::default(),
@@ -3773,6 +3795,12 @@ impl GeneralRules {
             }),
             extended_aircraft_missions_unland_damage: phobos_read(|| {
                 general.read_int("ExtendedAircraftMissions.UnlandDamage", -1)
+            }),
+            aircraft_spawn_from_edge: phobos_read(|| {
+                read_phobos_edge_value(general, "AircraftSpawnFromEdge")
+            }),
+            aircraft_retreat_to_edge: phobos_read(|| {
+                read_phobos_edge_value(general, "AircraftRetreatToEdge")
             }),
             attacking_aircraft_sight_range: general.read_int(
                 "AttackingAircraftSightRange",

@@ -305,6 +305,8 @@ pub(crate) fn dispatch_mission(
                 &mut sim.substrate.call_follow_ups,
                 &mut sim.scenario_rng,
                 &sim.houses,
+                rules,
+                &sim.interner,
                 &sim.map,
                 id,
             );

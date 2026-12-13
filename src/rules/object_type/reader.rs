@@ -16,7 +16,10 @@ use crate::util::native_x87::NativeF64Bits;
 
 use super::PhobosOreGathering;
 use super::SelfHealGainType;
-use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
+use super::{
+    AbilityFlags, AircraftEdgeMode, BarrelVoxelOffsets, BuildCategory,
+    BuildingHiddenOccupancyProfile,
+};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
 use super::{DEFAULT_MAX_GUARD_RANGE_LEPTONS, InfantryPips, ObjectCategory, ObjectType};
 use super::{
@@ -523,6 +526,28 @@ impl ObjectType {
             spawn_height: phobos_read(|| {
                 if category == ObjectCategory::Aircraft {
                     section.read_phobos_nullable_int("SpawnHeight", None)
+                } else {
+                    None
+                }
+            }),
+            spawn_from_edge: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_with(
+                        "SpawnFromEdge",
+                        None,
+                        AircraftEdgeMode::parse,
+                    )
+                } else {
+                    None
+                }
+            }),
+            retreat_to_edge: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_with(
+                        "RetreatToEdge",
+                        None,
+                        AircraftEdgeMode::parse,
+                    )
                 } else {
                     None
                 }

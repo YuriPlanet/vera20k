@@ -9,6 +9,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::drop_payload::{OBSERVED, Observed, drop_payload};
 use crate::sim::combat::TargetKind;
@@ -17,9 +18,9 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord};
 use crate::sim::superweapon::chronosphere_tests::charge_super;
 use crate::sim::superweapon::spy_plane_tests::{
-    edge, events, expected_pick, flag, int, oracle, rows, world,
+    edge, events, expected_pick, flag, install_campaign_edge, int, oracle, rows, world,
 };
-use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::edge_cell::{Edge, find_aircraft_edge_cell};
 use crate::sim::world::{PlacementEvidence, SimSoundEvent, Simulation};
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
@@ -141,6 +142,30 @@ fn planes(sim: &Simulation) -> Vec<u64> {
         .collect();
     planes.sort_unstable();
     planes
+}
+
+/// The cell `send_planes` picks after its one constructor draw, for the
+/// requested mode. `PDPLANE`'s constructor spends one Scenario word before
+/// the edge pick (`send_paradrop_planes_matches_native`).
+fn expected_reinforcement_edge_cell(
+    sim: &Simulation,
+    owner: InternedId,
+    mode: AircraftEdgeMode,
+    target: (u16, u16),
+) -> (u16, u16) {
+    let mut rng = sim.scenario_rng.clone();
+    rng.next_u32();
+    let house = sim.houses.get(&owner).expect("owner house");
+    let edge = Edge::authored_or_waypoint(house.authored_edge(), house.waypoint_edge());
+    find_aircraft_edge_cell(
+        sim.playfield_bounds(),
+        sim.map.resolved_terrain.as_ref(),
+        edge,
+        mode,
+        Some((target.0 as i16, target.1 as i16)),
+        &mut rng,
+    )
+    .expect("edge cell")
 }
 
 /// The plane's passengers, head first.
@@ -465,6 +490,122 @@ fn a_water_click_sends_the_plane_to_land_beside_it() {
 /// Unlimbos at the picked cell's centre facing North in the bracket again,
 /// takes its passengers (each at the cargo's head, so the last built drops
 /// first) and starts its mission.
+#[test]
+fn send_planes_applies_the_closest_spawn_edge() {
+    let (mut rules, mut sim, americans) = paradrop_world(retail_list_rules(1024));
+    let (mut stock_rules, mut stock_sim, stock_americans) = paradrop_world(retail_list_rules(1024));
+    rules.set_phobos_for_test(true);
+    stock_rules.set_phobos_for_test(true);
+    let plane_type = rules
+        .object_list
+        .iter_mut()
+        .find(|object| object.id.eq_ignore_ascii_case("PDPLANE"))
+        .expect("PDPLANE");
+    plane_type.spawn_from_edge = Some(AircraftEdgeMode::Closest);
+    // Stock would leave from the house edge; closest must ignore it and pick
+    // the side nearest the target at (5, 5).
+    install_campaign_edge(&mut sim, americans, 1);
+    install_campaign_edge(&mut stock_sim, stock_americans, 1);
+    let expected =
+        expected_reinforcement_edge_cell(&sim, americans, AircraftEdgeMode::Closest, (5, 5));
+    assert!(send_planes(
+        &mut sim,
+        &rules,
+        americans,
+        "PDPLANE",
+        MissionType::ParadropApproach,
+        (5, 5),
+        Payload::Infantry("E1", 1),
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(send_planes(
+        &mut stock_sim,
+        &stock_rules,
+        stock_americans,
+        "PDPLANE",
+        MissionType::ParadropApproach,
+        (5, 5),
+        Payload::Infantry("E1", 1),
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    let featured = sim
+        .substrate
+        .entities
+        .get(planes(&sim)[0])
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    let stock = stock_sim
+        .substrate
+        .entities
+        .get(planes(&stock_sim)[0])
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    assert_eq!(
+        featured,
+        Some(expected),
+        "closest must place the plane on its exact scattered closest-side cell"
+    );
+    assert_ne!(
+        featured, stock,
+        "closest must choose a different edge from the house's east edge"
+    );
+}
+
+#[test]
+fn send_planes_applies_a_random_spawn_edge() {
+    let (mut rules, mut sim, americans) = paradrop_world(retail_list_rules(1024));
+    let (mut stock_rules, mut stock_sim, stock_americans) = paradrop_world(retail_list_rules(1024));
+    rules.set_phobos_for_test(true);
+    stock_rules.set_phobos_for_test(true);
+    let plane_type = rules
+        .object_list
+        .iter_mut()
+        .find(|object| object.id.eq_ignore_ascii_case("PDPLANE"))
+        .expect("PDPLANE");
+    plane_type.spawn_from_edge = Some(AircraftEdgeMode::Random);
+    install_campaign_edge(&mut sim, americans, 1);
+    install_campaign_edge(&mut stock_sim, stock_americans, 1);
+    let expected =
+        expected_reinforcement_edge_cell(&sim, americans, AircraftEdgeMode::Random, (40, 40));
+    assert!(send_planes(
+        &mut sim,
+        &rules,
+        americans,
+        "PDPLANE",
+        MissionType::ParadropApproach,
+        (40, 40),
+        Payload::Infantry("E1", 1),
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(send_planes(
+        &mut stock_sim,
+        &stock_rules,
+        stock_americans,
+        "PDPLANE",
+        MissionType::ParadropApproach,
+        (40, 40),
+        Payload::Infantry("E1", 1),
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    let featured = sim
+        .substrate
+        .entities
+        .get(planes(&sim)[0])
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    let stock = stock_sim
+        .substrate
+        .entities
+        .get(planes(&stock_sim)[0])
+        .map(|entity| (entity.position.rx(), entity.position.ry()));
+    assert_eq!(
+        featured,
+        Some(expected),
+        "random must place the plane on the exact picked random-side cell"
+    );
+    assert_ne!(
+        featured, stock,
+        "random must consume the side-index draw before the stock scan"
+    );
+}
+
 #[test]
 fn send_paradrop_planes_matches_native() {
     let oracle = oracle();
