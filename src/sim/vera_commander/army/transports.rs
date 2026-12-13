@@ -115,6 +115,32 @@ pub(super) fn ferry(
     }
     let Some(&(_, target_id, _)) = targets.first() else {
         // Nothing over the water: trips not yet under way end at home.
+        if tuning.finish_crossings {
+            // Those under way land where they were going and come home
+            // (`FinishCrossings=`): the land army reaches the enemy now (a
+            // bridge was mended behind them), but their passengers are out
+            // on the water.
+            for trip in &state.trips {
+                if matches!(trip.leg, Leg::Boarding | Leg::Ready)
+                    && own(trip.transport).is_some_and(|transport| transport.passengers > 0)
+                {
+                    orders.unload(trip.transport);
+                }
+            }
+            state
+                .trips
+                .retain(|trip| !matches!(trip.leg, Leg::Boarding | Leg::Ready));
+            if let Some(landing) = state.landing
+                && !state.trips.is_empty()
+            {
+                sail(view, state, orders, landing, frame);
+            }
+            if state.trips.is_empty() {
+                state.landing = None;
+                state.landing_target = None;
+            }
+            return Vec::new();
+        }
         for trip in &mut state.trips {
             if matches!(trip.leg, Leg::Boarding | Leg::Ready) {
                 if own(trip.transport).is_some_and(|transport| transport.passengers > 0) {
@@ -168,11 +194,13 @@ pub(super) fn ferry(
             }
             state.landing = Some(landing);
             state.landing_target = Some(id);
-        } else if !targets
-            .iter()
-            .any(|&(_, id, _)| Some(id) == state.landing_target)
+        } else if !(tuning.finish_crossings && under_way)
+            && !targets
+                .iter()
+                .any(|&(_, id, _)| Some(id) == state.landing_target)
         {
             // The old target is gone or seen, and no new one has a landing.
+            // A trip under way keeps its landing (`FinishCrossings=`).
             state.landing = None;
             state.landing_target = None;
         }
@@ -328,7 +356,19 @@ pub(super) fn ferry(
             state.trips[index].frame = frame;
         }
     }
-    // Crossing, landing and coming home.
+    sail(view, state, orders, landing, frame);
+    boarding
+}
+
+/// Crossing to `landing`, landing and coming home; trips home again end.
+fn sail(
+    view: &View,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    landing: (u16, u16),
+    frame: u32,
+) {
+    let own = |id: u64| view.own.iter().find(|object| object.id == id);
     for index in 0..state.trips.len() {
         let trip = state.trips[index].clone();
         let Some(transport) = own(trip.transport) else {
@@ -381,7 +421,6 @@ pub(super) fn ferry(
                     && frame.saturating_sub(trip.frame) < 3000
             })
     });
-    boarding
 }
 
 /// Where transports land for `target`: land that reaches the target, that

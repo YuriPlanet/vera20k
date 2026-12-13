@@ -162,6 +162,11 @@ pub struct BrainTuning {
     /// Its transports cross only with a landing force that outweighs the
     /// enemy it knows near the landing by `attack_percent`.
     pub ferry_odds: bool,
+    /// Transports already under way when nothing is left over the water go
+    /// on to their landing and unload, and a trip under way keeps its landing
+    /// place. Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub finish_crossings: bool,
     /// Infantry boards its carriers that fire with it aboard (a Battle
     /// Fortress, an IFV) where that adds to the army's edge, and it builds
     /// and weighs those carriers with the infantry they would carry.
@@ -305,6 +310,7 @@ impl Default for BrainTuning {
             radar_frames: 4500,
             lab_frames: 9000,
             ferry_odds: true,
+            finish_crossings: false,
             fill_carriers: true,
             air_drops: false,
             drop_lessons: true,
@@ -380,6 +386,7 @@ impl BrainTuning {
             radar_frames: int("RadarFrames", default.radar_frames).max(0),
             lab_frames: int("LabFrames", default.lab_frames).max(0),
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
+            finish_crossings: section.read_bool("FinishCrossings", default.finish_crossings),
             fill_carriers: section.read_bool("FillCarriers", default.fill_carriers),
             air_drops: section.read_bool("AirDrops", default.air_drops),
             drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
@@ -679,6 +686,20 @@ impl<'a> AiRules<'a> {
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
+
+    /// Finishing the crossings under way is VERA AI's: the historical
+    /// commanders keep their ferries as they were, so their replays and saves
+    /// stay as they were.
+    #[test]
+    fn finish_crossings_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().finish_crossings);
+        assert!(!VeraAiRules::built_in().brain_tuning().finish_crossings);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .finish_crossings
+        );
+    }
 
     #[test]
     fn vera_seat_respects_the_complete_benchmark_override() {
