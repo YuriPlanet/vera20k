@@ -251,6 +251,10 @@ impl Simulation {
         height
     }
 
+    /// Put a landed Fly on its pad and spawn its landing animation. Phobos
+    /// `GetLandingAnim` (`Ext/Techno/Hooks.cpp:2187-2237`, hooks at original
+    /// `0x4CEB59`, `0x4CEB7E` and `0x4CEC31`) chooses the name; the retail
+    /// callback reaches the same spawn with `DROPLAND`/`CARYLAND`.
     pub(super) fn apply_fly_landing_callback(
         &mut self,
         id: u64,
@@ -1025,14 +1029,23 @@ mod tests {
     use crate::util::fixed_math::SimFixed;
 
     fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
+        fixture_with(row, "")
+    }
+
+    fn fixture_with(row: &serde_json::Value, tail: &str) -> (Simulation, RuleSet) {
         let input = &row["input"];
         let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[General]\nFlightLevel=1500\n[AircraftTypes]\n0=TEST\n[TEST]\nLandable=yes\nStrength=100\nSpeed=10\nFlightLevel={}\nLocomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\nIsDropship={}\nAirportBound={}\n",
+            "[General]\nFlightLevel=1500\n[AircraftTypes]\n0=TEST\n[TEST]\nLandable=yes\nStrength=100\nSpeed=10\nFlightLevel={}\nLocomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\nIsDropship={}\nAirportBound={}\n{tail}",
             input["flight_level"].as_i64().unwrap_or(-1),
             input["dropship"].as_bool().unwrap_or(false),
             input["airport_bound"].as_bool().unwrap_or(false),
         ))).unwrap();
         let mut rules = rules;
+        // Synthesize constructor-only anim configs so a landing anim named by
+        // these tests can construct without an ART body.
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(
+            &IniFile::from_str("[Animations]\n"),
+        ));
         rules.general.blockage_path_delay_ticks = 11;
         let mut sim = Simulation::with_seed(31);
         sim.session.set_map_width_for_test(128);
@@ -1578,6 +1591,30 @@ mod tests {
         let fly = aircraft.locomotor.as_ref().unwrap().fly_runtime().unwrap();
         assert!(!fly.landing());
         assert_eq!(aircraft.position.exact_z_leptons(), Some(deck_z));
+    }
+
+    /// Phobos `GetLandingAnim` (`Ext/Techno/Hooks.cpp:2187-2237`) reaches the
+    /// landing effect with the type's resolved name; an unknown name would
+    /// otherwise suppress the stock fallback.
+    #[test]
+    fn phobos_landing_animation_reaches_the_landing_effect() {
+        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
+            "tools/spatial_oracle/fly_landing_phase.json",
+        ))
+        .unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row["before"]["phase"][1] == 1 && row["before"]["phase"][2] == 0)
+            .unwrap();
+        let (mut sim, rules) =
+            fixture_with(row, "LandingAnim=LAND\n[Animations]\n0=LAND\n[LAND]\n");
+        assert!(rules.phobos());
+        sim.apply_fly_landing_callback(1, &rules, &mut FrameEffects::default());
+        let names: Vec<String> = sim
+            .anims()
+            .map(|(_, anim)| sim.interner.resolve(anim.type_id()).to_owned())
+            .collect();
+        assert_eq!(names, ["LAND"]);
     }
 
     #[test]

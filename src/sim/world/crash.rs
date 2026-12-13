@@ -39,7 +39,7 @@ use crate::sim::rocking::RockingState;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use crate::util::fixed_math::SimFixed;
-use crate::util::native_x87::{NativeF64Bits, X87Chop53};
+use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
 
 use super::{Simulation, UninitContext};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -85,8 +85,30 @@ const SIDEWAYS_SPREAD: NativeF64Bits = NativeF64Bits::from_bits(0x3fc3_3333_3333
 const SPIN_TENTH: NativeF64Bits = NativeF64Bits::from_bits(0x3fb9_9999_9999_999a);
 
 /// The spin rates Crash stores as f32 (`fstp dword`, chop): `r / 0x7FFFFFFE`
-/// (`0x007E3570`) times the spread, plus the floor.
-fn spin_rate(draw: i32, spread: NativeF64Bits, floor: Option<NativeF64Bits>) -> SimFixed {
+/// (`0x007E3570`) times the spread, plus the floor. Phobos
+/// `CrashSpin.Multiplier` (hook `0x4DECBB`, `Ext/Techno/Hooks.Misc.cpp:980-997`)
+/// scales the whole double product before this store chop, so the multiplier
+/// is folded here rather than into the fixed-point result.
+fn spin_rate(
+    draw: i32,
+    spread: NativeF64Bits,
+    floor: Option<NativeF64Bits>,
+    multiplier: Option<NativeF64Bits>,
+) -> SimFixed {
+    SimFixed::from_num(f32::from_bits(
+        spin_rate_bits(draw, spread, floor, multiplier).bits(),
+    ))
+}
+
+/// [`spin_rate`]'s f32 store value, exposed to its sibling test module: the
+/// fixed-point conversion quantizes, so a doubled stored value is not a
+/// reliable check of where the multiplier was applied.
+pub(super) fn spin_rate_bits(
+    draw: i32,
+    spread: NativeF64Bits,
+    floor: Option<NativeF64Bits>,
+    multiplier: Option<NativeF64Bits>,
+) -> NativeF32Bits {
     let unit = X87Chop53::mul(
         X87Chop53::load_i32(draw),
         X87Chop53::load_f64(crate::util::native_random::RANDOM_RANGED_UNIT_SCALE)
@@ -102,8 +124,13 @@ fn spin_rate(draw: i32, spread: NativeF64Bits, floor: Option<NativeF64Bits>) -> 
             X87Chop53::load_f64(floor).expect("the spin floor is a finite constant"),
         );
     }
-    let stored = X87Chop53::store_f32(value).expect("a spin rate is a finite f32");
-    SimFixed::from_num(f32::from_bits(stored.bits()))
+    if let Some(multiplier) = multiplier {
+        value = X87Chop53::mul(
+            value,
+            X87Chop53::load_f64(multiplier).expect("a spin multiplier is a finite constant"),
+        );
+    }
+    X87Chop53::store_f32(value).expect("a spin rate is a finite f32")
 }
 
 /// `FootClass+0x425`, the crash latch, and `+0x426`, the latch as the
@@ -165,7 +192,8 @@ impl Simulation {
     /// Then, for every crash: the latch (`+0x425`), OVER_OUT to contact 0
     /// (vtable `+0x274(3)`), the Stun (vtable `+0x3A0`), KillPassengers
     /// (`0x00707CB0`), the three Scenario spin draws unless the object is
-    /// Infantry or `Unsorted::IKnowWhatImDoing` (`[0x00A8E7AC]`) is raised,
+    /// Infantry, `Unsorted::IKnowWhatImDoing` (`[0x00A8E7AC]`) is raised, or
+    /// a Phobos `CrashSpin.Multiplier <= 0` replaces the whole spin block,
     /// and `Detach_All(false)`'s announcement (`0x007258D0`, `dl = 0`).
     ///
     /// Original instructions `0x004DEBD3..0x004DEC5F` raise38 with an
@@ -277,6 +305,12 @@ impl Simulation {
         } else {
             true
         };
+        // Phobos `CrashSpin.Multiplier` (hook 0x4DECBB,
+        // `Ext/Techno/Hooks.Misc.cpp:978-999`): both rates scale by the
+        // multiplier and `<= 0` replaces the whole block with SkipGameCode,
+        // so the three draws do not happen either. Only a positive, finite
+        // value enters; an invalid value leaves the retail answer rather than
+        // panicking in the x87 store.
         let crash_spin_multiplier = self
             .substrate
             .entities
@@ -294,30 +328,26 @@ impl Simulation {
                 }
             })
             .unwrap_or(1.0);
+        let spin_multiplier = (crash_spin_multiplier.is_finite() && crash_spin_multiplier > 0.0)
+            .then(|| NativeF64Bits::from_bits(f64::from(crash_spin_multiplier).to_bits()));
         if self
             .substrate
             .entities
             .get(id)
             .is_some_and(|entity| entity.category() != EntityCategory::Infantry)
             && crash_spin
+            && spin_multiplier.is_some()
             && !object_placement_scope_active(self.object_placement_scope.depth())
         {
             let sideways = self.scenario_rng.next_range_i32_inclusive(0, 0x7FFF_FFFE);
             let sign = self.scenario_rng.next_range_i32_inclusive(0, 1);
             let forwards = self.scenario_rng.next_range_i32_inclusive(0, 0x7FFF_FFFE);
-            let mut vel_sideways = spin_rate(sideways, SIDEWAYS_SPREAD, Some(SPIN_TENTH));
+            let mut vel_sideways =
+                spin_rate(sideways, SIDEWAYS_SPREAD, Some(SPIN_TENTH), spin_multiplier);
             if sign == 0 {
                 vel_sideways = -vel_sideways;
             }
-            let mut vel_forwards = spin_rate(forwards, SPIN_TENTH, None);
-            // Phobos `CrashSpin.Multiplier` scales only the visual rates; the
-            // three Scenario draws above and the fall are untouched.
-            let multiplier = crash_spin_multiplier.clamp(0.0, 4.0);
-            if multiplier.is_finite() && multiplier != 1.0 {
-                let multiplier = SimFixed::from_num(multiplier);
-                vel_sideways = vel_sideways * multiplier;
-                vel_forwards = vel_forwards * multiplier;
-            }
+            let vel_forwards = spin_rate(forwards, SPIN_TENTH, None, spin_multiplier);
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 RockingState::spin_for_crash(&mut entity.rocking, vel_sideways, vel_forwards);
             }

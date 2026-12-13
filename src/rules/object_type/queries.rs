@@ -1156,13 +1156,14 @@ impl ObjectType {
         self.is_dropship
     }
 
-    /// Phobos `TechnoTypeExt::LandingAnim`, unset when the key is absent or
-    /// empty.
+    /// Phobos `AircraftTypeExt::LandingAnim`, unset when the key is absent or
+    /// cleared by `<default>`/`none`.
     pub fn landing_anim(&self) -> Option<&str> {
         self.landing_anim.as_deref()
     }
 
-    /// Phobos `TechnoTypeExt::CrashSpin.Multiplier`; 1.0 keeps retail.
+    /// Phobos `TechnoTypeExt::CrashSpin.Multiplier` (hook `0x4DECBB`); 1.0
+    /// keeps retail and a non-positive value skips the crash spin block.
     pub const fn crash_spin_multiplier(&self) -> f32 {
         self.crash_spin_multiplier
     }

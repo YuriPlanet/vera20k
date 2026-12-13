@@ -78,7 +78,11 @@
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
 //! overrides), the paradrop drop delays (`[General] ParadropDelay`/
-//! `ParadropEndDelay` and an AircraftType's same nullable overrides), the
+//! `ParadropEndDelay` and an AircraftType's same nullable overrides), the Fly
+//! landing animation (`[AudioVisual] DefaultLandingAnim`,
+//! `DefaultLandingAnim.Dropship`, `DefaultLandingAnim.Carryall` and an
+//! AircraftType's `LandingAnim`), the crash spin multiplier (a non-building
+//! TechnoType's `CrashSpin.Multiplier`), the
 //! ApproachTarget pursuit and in-range stop (`[General]
 //! ApproachTarget.StopWhenInRange` and a TechnoType's
 //! `ApproachTarget.PursuitTarget`/`ApproachTarget.StopWhenInRange`), the
