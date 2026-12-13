@@ -472,7 +472,8 @@ pub(crate) fn should_retaliate(
     }
     // `0x00708A5A..0x00708AA8`: a computer house keeps a current object
     // target (the `+0x14` Object flag, `0x00708A73`) whose raw float10 threat
-    // score is strictly greater.
+    // score is strictly greater; under
+    // [`RuleSet::retaliation_keeps_equal_threat_target`], one as great too.
     let victim_enemy = houses
         .get(&victim.owner())
         .and_then(|house| house.enemy_house());
@@ -502,7 +503,11 @@ pub(crate) fn should_retaliate(
                 session.binary_frame() as i32,
             ),
         )
-        && retaliation_score_refuses(current_score, source_score)
+        && retaliation_score_refuses(
+            current_score,
+            source_score,
+            rules.retaliation_keeps_equal_threat_target(),
+        )
     {
         return false;
     }
@@ -891,13 +896,24 @@ pub(crate) fn mark_slave_miner_return_fire_acquired(
     }
 }
 
-/// Original708A8E stores the old score;708A9F..A8 refuses on C0.
-pub(super) fn retaliation_score_refuses(current: MaskedX87Value, attacker: MaskedX87Value) -> bool {
+/// Original708A8E stores the old score;708A9F..A8 refuses on C0: the
+/// attacker must score below the current target, so of several attackers
+/// that score the same the unit turns on each one that hits it. With
+/// `refuse_equal` (Fix Original Gameplay Bugs, as Phobos's
+/// `TechnoClass_CanRetaliate_CheckThreat`, hook `0x708A81`) an equal score
+/// refuses too, as the threat scan keeps its best on a strictly greater
+/// score only (`TechnoClass::Greatest_Threat @ 0x006F8DF0`).
+pub(super) fn retaliation_score_refuses(
+    current: MaskedX87Value,
+    attacker: MaskedX87Value,
+    refuse_equal: bool,
+) -> bool {
     let current = X87Chop53::load_f64(X87Chop53::store_f64_masked_chop(current));
-    matches!(
-        X87Chop53::compare(attacker, current),
-        X87Ordering::Less | X87Ordering::Unordered
-    )
+    match X87Chop53::compare(attacker, current) {
+        X87Ordering::Less | X87Ordering::Unordered => true,
+        X87Ordering::Equal => refuse_equal,
+        X87Ordering::Greater => false,
+    }
 }
 
 /// Build the per-attacker fire snapshot from current entity state. PURE READ —

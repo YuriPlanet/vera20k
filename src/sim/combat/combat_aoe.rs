@@ -531,6 +531,9 @@ pub(crate) struct AoESpreadCell {
     target: WallPointerTarget,
     initial_overlay_present: bool,
     center: bool,
+    /// Every real wall cell this cell's DestroyOverlay call removed: the
+    /// cell itself, cardinal chain victims and isolated cleanup removals.
+    wall_destroyed_cells: Vec<(u16, u16)>,
 }
 
 impl AoESpreadCell {
@@ -542,6 +545,23 @@ impl AoESpreadCell {
             // restamping its mutable coordinate. The sweep compares allocation
             // identities; a real alias uses the retained canonical coordinate.
             .then_some(self.real_coord.unwrap_or(self.requested))
+    }
+
+    /// The walls this cell's wall damage destroyed beyond
+    /// [`Self::detached_cell`], which native AreaDamage never sweeps:
+    /// cardinal chain victims and isolated cleanup removals (Fix Original
+    /// Gameplay Bugs, `RuleSet::detaches_destroyed_wall_targets`). They are
+    /// swept after the whole wall call, where Phobos sweeps each as it goes.
+    /// RESIDUAL: a shared-Dummy wall removed by the chain or the cleanup is
+    /// not listed in `destroyed_cells`, so it is not swept.
+    pub fn destroyed_walls_beyond(
+        &self,
+        detached: Option<(u16, u16)>,
+    ) -> impl Iterator<Item = (u16, u16)> + '_ {
+        self.wall_destroyed_cells
+            .iter()
+            .copied()
+            .filter(move |&cell| Some(cell) != detached)
     }
 }
 
@@ -770,7 +790,7 @@ impl AoECollector {
                 layer_context.occupancy,
             );
         }
-        route_wall_before_cell_objects(
+        let wall_destroyed_cells = route_wall_before_cell_objects(
             target,
             initial_wall,
             self.base_damage,
@@ -788,6 +808,7 @@ impl AoECollector {
             target,
             initial_overlay_present: initial_overlay.is_some(),
             center: dx == 0 && dy == 0,
+            wall_destroyed_cells,
         }
     }
 
@@ -1078,16 +1099,16 @@ fn route_wall_before_cell_objects(
     context: &mut AoELayerContext<'_>,
     cell_prelude: &mut Option<&mut dyn AoECellPrelude>,
     _result: &mut AoEDamageResult,
-) {
+) -> Vec<(u16, u16)> {
     let (Some(grid), Some(registry), Some(rng)) = (
         context.overlay_grid.as_deref_mut(),
         context.overlay_registry,
         context.scenario_rng.as_deref_mut(),
     ) else {
-        return;
+        return Vec::new();
     };
     let Some((true, armor_is_wood)) = initial_wall else {
-        return;
+        return Vec::new();
     };
 
     // Active-YR routing precedence: WAD forces literal -1; ordinary Wall and
@@ -1097,10 +1118,10 @@ fn route_wall_before_cell_objects(
     } else if warhead.wall || (warhead.wood && armor_is_wood) {
         raw_damage
     } else {
-        return;
+        return Vec::new();
     };
 
-    let _wall_result = {
+    let wall_result = {
         let mut host = AoEWallDamageHost {
             buildings,
             prelude: cell_prelude,
@@ -1117,7 +1138,8 @@ fn route_wall_before_cell_objects(
         )
     };
     #[cfg(any(test, feature = "test-support"))]
-    _result.wall_mutations.extend(_wall_result.mutations);
+    _result.wall_mutations.extend(wall_result.mutations);
+    wall_result.destroyed_cells
 }
 
 pub(super) fn warhead_damages_wall(
