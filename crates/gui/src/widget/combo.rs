@@ -2,8 +2,8 @@
 //! and its drop-down window (`ComboDropWin @ 0x0060D540`), on the shell
 //! substrate in [`crate::shell::combobox`].
 //!
-//! Any press on an enabled face plays the open cue; only the arrow zone opens
-//! the list ([`combo_arrow_hit_rect`]). The open list is the dialog's popup and
+//! An enabled combo opens from the whole face. Classic dialogs can restrict
+//! opening to the arrow with [`Prop::OpenAnywhere`] set to false. The popup
 //! takes every pointer input: its scrollbar takes a press silently, a row or
 //! anywhere else closes it with the close cue.
 //!
@@ -176,7 +176,7 @@ pub(crate) fn press(ctx: &mut Ctx<'_>, node: NodeId, x: i32, y: i32) -> Capture 
         return Capture::No;
     };
     let selected = n.selected();
-    let anywhere = n.bool_prop(Prop::OpenAnywhere, false);
+    let anywhere = n.bool_prop(Prop::OpenAnywhere, true);
     let can_open = popup_at(ctx.tree, node, ctx.scale, 0).is_some();
     let scale = ctx.scale;
     let Some(st) = state_mut(ctx.tree, node) else {
@@ -461,8 +461,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_arrow_zone_opens_and_a_row_pick_closes_and_selects() {
+    fn classic_combo_only_opens_from_the_arrow_and_a_row_pick_closes_and_selects() {
         let (mut g, c) = page_with_combo(3, 0);
+        g.set(c, Prop::OpenAnywhere, Value::Bool(false)).unwrap();
         // 0x006184CD: `x > right - 0x14` with `right` = 130 exclusive.
         assert_eq!(
             click(&mut g, 130 - 0x14, 25),
@@ -551,9 +552,8 @@ mod tests {
     }
 
     #[test]
-    fn open_anywhere_opens_from_the_face_and_popup_bottom_raises_the_list() {
+    fn the_face_opens_by_default_and_popup_bottom_raises_the_list() {
         let (mut g, c) = page_with_combo(3, 0);
-        g.set(c, Prop::OpenAnywhere, Value::Bool(true)).unwrap();
         g.set(c, Prop::PopupBottom, Value::Int(100)).unwrap();
         assert_eq!(click(&mut g, 12, 25), vec![UiEvent::ComboOpened { node: c }]);
         let list = g.combo_drop_down(c).unwrap().popup.rect;

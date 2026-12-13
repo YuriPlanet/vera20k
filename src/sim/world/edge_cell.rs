@@ -10,6 +10,7 @@ use super::{ObjectSubstrate, WorldMap};
 use crate::map::playfield::{PlayfieldBounds, cell_to_local_point, local_to_packed_cell};
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::object_type::AircraftEdgeMode;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::{
     CellPassabilityArgs, CellRef, cell_is_in_playfield_height_aware, cell_passability_map,
@@ -79,6 +80,69 @@ impl Edge {
 /// vector. Original rows: `tools/spatial_oracle/aircraft_states.py`
 /// (`state10`, `state10_seeds`: all four edges over a flat map).
 pub fn find_paradrop_edge_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    edge: Edge,
+    scenario_rng: &mut SimRng,
+) -> Option<(u16, u16)> {
+    pick_on_edge_without_reference(playfield_bounds, resolved_terrain, edge, scenario_rng)
+}
+
+/// Phobos `AircraftExt::PickEdgeCellForPlane`: the stock `PickCellOnEdge`
+/// result with `SpawnFromEdge` / `RetreatToEdge` applied first.
+///
+/// `Owner` is exactly [`find_paradrop_edge_cell`] and spends no extra draw.
+/// `Closest` scatters the target cell by two `RandomRanged(-5, 5)` draws and
+/// lets `PickCellOnEdge` choose the nearest side from that reference.
+/// `Random` draws an edge index 0..=3, then runs the stock scan on it.
+pub(crate) fn find_aircraft_edge_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    edge: Edge,
+    mode: AircraftEdgeMode,
+    target_cell: Option<(i16, i16)>,
+    scenario_rng: &mut SimRng,
+) -> Option<(u16, u16)> {
+    let bounds = playfield_bounds?;
+    match mode {
+        AircraftEdgeMode::Owner => {
+            pick_on_edge_without_reference(Some(bounds), resolved_terrain, edge, scenario_rng)
+        }
+        AircraftEdgeMode::Closest => {
+            let Some(target) = target_cell.filter(|&cell| cell != (0, 0)) else {
+                return pick_on_edge_without_reference(
+                    Some(bounds),
+                    resolved_terrain,
+                    edge,
+                    scenario_rng,
+                );
+            };
+            // Phobos scatters so several planes sent at one target do not
+            // always overlap; `CellStruct +=` is a short add.
+            let random_x = scenario_rng.next_range_i32_inclusive(-5, 5) as i16;
+            let random_y = scenario_rng.next_range_i32_inclusive(-5, 5) as i16;
+            let reference = (
+                target.0.wrapping_add(random_x),
+                target.1.wrapping_add(random_y),
+            );
+            Some(pick_on_edge(
+                bounds,
+                resolved_terrain,
+                edge,
+                Some(reference),
+                scenario_rng,
+                |_, _| true,
+            ))
+        }
+        AircraftEdgeMode::Random => {
+            let index = scenario_rng.next_range_i32_inclusive(0, 3) as u8;
+            let edge = Edge::from_index(index).unwrap_or(edge);
+            pick_on_edge_without_reference(Some(bounds), resolved_terrain, edge, scenario_rng)
+        }
+    }
+}
+
+fn pick_on_edge_without_reference(
     playfield_bounds: Option<PlayfieldBounds>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     edge: Edge,
@@ -323,6 +387,99 @@ mod tests {
             Some(expected)
         );
         assert_eq!(actual_rng.logical_state(), expected_rng.logical_state());
+    }
+
+    #[test]
+    fn aircraft_edge_owner_mode_is_the_stock_scan() {
+        let bounds = square_bounds();
+        let mut expected = SimRng::new(0xED6E_0001);
+        let expected_cell = find_paradrop_edge_cell(Some(bounds), None, Edge::South, &mut expected);
+        let mut actual = SimRng::new(0xED6E_0001);
+        assert_eq!(
+            find_aircraft_edge_cell(
+                Some(bounds),
+                None,
+                Edge::South,
+                AircraftEdgeMode::Owner,
+                Some((50, 50)),
+                &mut actual,
+            ),
+            expected_cell
+        );
+        assert_eq!(actual.logical_state(), expected.logical_state());
+    }
+
+    #[test]
+    fn aircraft_edge_closest_scatters_then_chooses_the_nearest_side() {
+        let bounds = square_bounds();
+        let target: (i16, i16) = (50, 50);
+        let mut expected = SimRng::new(0xED6E_0002);
+        let dx = expected.next_range_i32_inclusive(-5, 5) as i16;
+        let dy = expected.next_range_i32_inclusive(-5, 5) as i16;
+        let reference = (target.0.wrapping_add(dx), target.1.wrapping_add(dy));
+        let expected_cell = pick_on_edge(
+            bounds,
+            None,
+            Edge::North,
+            Some(reference),
+            &mut expected,
+            |_, _| true,
+        );
+        let mut actual = SimRng::new(0xED6E_0002);
+        assert_eq!(
+            find_aircraft_edge_cell(
+                Some(bounds),
+                None,
+                Edge::North,
+                AircraftEdgeMode::Closest,
+                Some(target),
+                &mut actual,
+            ),
+            Some(expected_cell)
+        );
+        assert_eq!(actual.logical_state(), expected.logical_state());
+    }
+
+    #[test]
+    fn aircraft_edge_random_draws_the_side_then_runs_the_stock_scan() {
+        let bounds = square_bounds();
+        let mut expected = SimRng::new(0xED6E_0003);
+        let index = expected.next_range_i32_inclusive(0, 3) as u8;
+        let edge = Edge::from_index(index).unwrap();
+        let expected_cell = find_paradrop_edge_cell(Some(bounds), None, edge, &mut expected);
+        let mut actual = SimRng::new(0xED6E_0003);
+        assert_eq!(
+            find_aircraft_edge_cell(
+                Some(bounds),
+                None,
+                Edge::North,
+                AircraftEdgeMode::Random,
+                Some((50, 50)),
+                &mut actual,
+            ),
+            expected_cell
+        );
+        assert_eq!(actual.logical_state(), expected.logical_state());
+    }
+
+    #[test]
+    fn aircraft_edge_closest_without_a_reference_is_the_stock_scan() {
+        let bounds = square_bounds();
+        let mut expected = SimRng::new(0xED6E_0004);
+        let expected_cell = find_paradrop_edge_cell(Some(bounds), None, Edge::East, &mut expected);
+        let mut actual = SimRng::new(0xED6E_0004);
+        assert_eq!(
+            find_aircraft_edge_cell(
+                Some(bounds),
+                None,
+                Edge::East,
+                AircraftEdgeMode::Closest,
+                None,
+                &mut actual,
+            ),
+            expected_cell
+        );
+        assert_eq!(actual.logical_state(), expected.logical_state());
     }
 
     #[test]
