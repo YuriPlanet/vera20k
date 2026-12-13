@@ -395,8 +395,8 @@ under any of them. The [bot tutorial](bot-tutorial.md) builds one step by step.
   not hide what your house cannot see; a fair bot limits itself with `Visible` and `Revealed`.
 - **Limits.** Each bot gets 500,000 operations a frame and 32 MiB of memory, the same for every
   bot. A bot cannot export `on_rules` or declare variables (`vera.vars`). If it traps or runs over
-  its budget, it stops on every machine; its house stands idle and everyone is told which bot
-  stopped and why.
+  its budget, it stops on every machine; everyone is told which bot stopped and why, and the
+  game's AI plays its house from then on.
 - **Online.** Every player needs the same file: the launch names its SHA-256, and a game whose
   file differs refuses the match.
 

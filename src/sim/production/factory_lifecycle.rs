@@ -660,6 +660,44 @@ pub(crate) fn abandon_house_factories(
     }
 }
 
+/// VERA (RFC 0001 6j): house `owner`'s own queues (`FactoryHolder::House`)
+/// whose product its VERA AI commander did not order are abandoned and
+/// deleted, as [`abandon_house_factories`] does: each product is refunded as
+/// a cancel refunds it and the builds queued behind it go. A queue led by a
+/// product the commander ordered stays, with whatever waits behind it. A bot
+/// that stopped leaves its builds there; the commander delivers only what it
+/// ordered (`PendingObject::commander_order`), so it would wait behind them,
+/// and any other native AI builds at its own factory buildings and would
+/// leave their cost tied up in them. Returns whether a queue went.
+pub fn abandon_uncommanded_house_queues(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let factories = sim.production.factories();
+    let holders: Vec<FactoryHolder> = factories
+        .owner_holders_last_first(owner)
+        .into_iter()
+        .filter(|&holder| {
+            matches!(holder, FactoryHolder::House(..))
+                && factories
+                    .factory(holder)
+                    .is_some_and(|factory| !factory.object().is_some_and(|o| o.commander_order))
+        })
+        .collect();
+    for &holder in &holders {
+        abandon_production(
+            &mut sim.substrate.call_follow_ups,
+            &sim.production,
+            holder,
+            owner,
+        );
+        sim.apply_call_follow_ups(rules, effects);
+    }
+    !holders.is_empty()
+}
+
 /// `FactoryClass::AbandonProduction @ 0x004C9FF0` and the delete (`vt+0x20`)
 /// of `holder`'s factory, whose house (`+0x6C`) is `owner`: the object it
 /// holds is settled ([`settle_abandoned`]), then the factory is deleted, as

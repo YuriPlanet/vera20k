@@ -786,8 +786,9 @@ AI.
 
 **When a bot stops.** A trap, a call over budget or an invalid call stops that bot alone,
 on every machine at the same frame. Every player is told the bot's file, its seat and the
-reason. Its house keeps all four domains and stands idle: its units still defend
-themselves, but the game's AI does not take over.
+reason. Its queued production is cancelled and refunded, then the game's AI takes over
+its house and plays it to the end of the match; the house stays the bot's seat, so no
+other module can claim it.
 
 **Logs.** A bot's lines in the chat list name it: `ts-bot.wasm (seat 3): ...`.
 

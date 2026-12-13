@@ -150,6 +150,7 @@ pub(in crate::sim) use self::factory_lifecycle::construct_active_factory_fixture
 pub(in crate::sim) use self::factory_lifecycle::release_delivered_mobile;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
+pub use self::factory_lifecycle::abandon_uncommanded_house_queues;
 pub use self::factory_lifecycle::step_factories;
 pub(in crate::sim) use self::factory_lifecycle::{
     abandon_house_factories, cancel_production_notes, delete_building_factory,

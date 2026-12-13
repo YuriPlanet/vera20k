@@ -407,9 +407,12 @@ from 0).
 with a small `Line` helper instead of `format!`.
 
 When a bot traps or runs out of budget, it stops on every machine at the same frame.
-Everyone is told which bot stopped, on which seat, and why. Its house keeps all four
-domains and stands idle. Its units still defend themselves, but the game's AI does not
-take over, so the result counts against the bot.
+Everyone is told which bot stopped, on which seat, and why. The game's AI then takes
+over its house, with the base, units and money the bot left, and plays it to the end of
+the match, so a match between bots always finishes. What the bot had queued is cancelled
+and refunded. The house stays the bot's seat: no
+other module can claim it. A tournament that counts a stop as a loss reads it from that
+notice.
 
 ## 13. Test it: headless and from `spawn.ini`
 
