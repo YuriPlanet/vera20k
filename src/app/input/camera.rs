@@ -173,16 +173,9 @@ pub fn restore_tactical_view(
     input.set_camera_position(point.0, point.1);
 }
 
-/// Whether the player zooms the camera: by the wheel (`MouseWheelZoom=`), or
-/// by Android's touch pinch ([`apply_touch_pinch`]) under Touch Controls,
-/// which zooms whether or not that is on. With neither, the view keeps the
-/// stock scale: turning the wheel off and loading a save both reset it.
+/// Keep the saved view distance while any available zoom control is enabled.
 pub fn player_zooms(settings: &RetailOptionsProfile) -> bool {
-    #[cfg(target_os = "android")]
-    if crate::touch_hud::active() {
-        return true;
-    }
-    settings.mouse_wheel_zoom()
+    settings.mouse_wheel_zoom() || (cfg!(target_os = "android") && settings.pinch_zoom())
 }
 
 /// Restore the local camera transaction before the map-specific clamp. The
@@ -1934,10 +1927,8 @@ pub fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
 /// The map point under the fingers' previous centroid lands under the new
 /// one at the zoom times the spread's change, so both fingers stay on the
 /// map points they put down on until a zoom limit or the map edge stops the
-/// view. Continuous, unlike the wheel's notches. The spread zooms only on
-/// Android and only where the player zooms ([`player_zooms`]: Touch Controls
-/// or the wheel setting); elsewhere the two fingers pan, since a load or the
-/// wheel setting would reset a zoom made here.
+/// view. Android's pinch setting applies with either sidebar. Other
+/// touchscreens keep two-finger panning.
 // Its caller is the touch handler, which Linux builds without.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn apply_touch_pinch(
@@ -1969,7 +1960,7 @@ pub fn apply_touch_pinch(
     {
         return;
     }
-    let pinch = if cfg!(target_os = "android") && player_zooms(settings) {
+    let pinch = if cfg!(target_os = "android") && settings.pinch_zoom() {
         pinch
     } else {
         crate::app::input::touch::Pinch {

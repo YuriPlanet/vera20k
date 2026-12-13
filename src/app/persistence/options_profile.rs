@@ -201,6 +201,8 @@ pub struct RetailOptionsProfile {
     /// applies from the next battle. On by default; no other build attaches
     /// that overlay, so elsewhere it does nothing.
     touch_controls: bool,
+    touch_camera_stick: bool,
+    pinch_zoom: bool,
     /// `[VERA] RightClickOrders=`: left selects, right issues context orders,
     /// and a double-click on an object selects its type on screen (the T key's
     /// screen pass, done without the key). VERA-only input preference; off by
@@ -587,6 +589,8 @@ impl Default for RetailOptionsProfile {
             mouse_wheel_zoom: false,
             scroll_wheel_queue: false,
             touch_controls: true,
+            touch_camera_stick: true,
+            pinch_zoom: true,
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
@@ -668,7 +672,7 @@ pub struct FormattedProfileSections {
     pub audio: [(&'static str, String); 7],
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub vera: [(&'static str, String); 73],
+    pub vera: [(&'static str, String); 75],
 }
 
 impl RetailOptionsLoad {
@@ -916,6 +920,8 @@ impl RetailOptionsProfile {
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
             self.scroll_wheel_queue = vera.read_bool("ScrollWheelQueue", self.scroll_wheel_queue);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
+            self.touch_camera_stick = vera.read_bool("TouchCameraStick", self.touch_camera_stick);
+            self.pinch_zoom = vera.read_bool("PinchZoom", self.pinch_zoom);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             // A `LockCursor=yes` from before the lock held only during a match
             // was the player's choice; its `no` was what every save wrote.
@@ -1212,6 +1218,11 @@ impl RetailOptionsProfile {
                     "TouchControls",
                     format_bool(self.touch_controls).to_string(),
                 ),
+                (
+                    "TouchCameraStick",
+                    format_bool(self.touch_camera_stick).to_string(),
+                ),
+                ("PinchZoom", format_bool(self.pinch_zoom).to_string()),
                 (
                     "RightClickOrders",
                     format_bool(self.right_click_orders).to_string(),
@@ -1621,6 +1632,13 @@ impl RetailOptionsProfile {
     pub fn touch_controls(&self) -> bool {
         self.touch_controls
     }
+    #[cfg(target_os = "android")]
+    pub fn touch_camera_stick(&self) -> bool {
+        self.touch_camera_stick
+    }
+    pub fn pinch_zoom(&self) -> bool {
+        self.pinch_zoom
+    }
     pub fn right_click_orders(&self) -> bool {
         self.right_click_orders
     }
@@ -1933,6 +1951,10 @@ macro_rules! stored_box {
             C::ScrollWheelQueue => $($borrow)+ $profile.scroll_wheel_queue,
             #[cfg(target_os = "android")]
             C::TouchControls => $($borrow)+ $profile.touch_controls,
+            #[cfg(target_os = "android")]
+            C::TouchCameraStick => $($borrow)+ $profile.touch_camera_stick,
+            #[cfg(target_os = "android")]
+            C::PinchZoom => $($borrow)+ $profile.pinch_zoom,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
             C::MinimapBeacons => $($borrow)+ $profile.minimap_beacons,
             C::LockCursor => $($borrow)+ $profile.lock_cursor,
@@ -3038,6 +3060,23 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .retained_profile
                 .touch_controls
         );
+    }
+
+    #[test]
+    fn touch_camera_preferences_are_independent_of_sidebar_and_wheel() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"[VERA]\nTouchControls=no\nMouseWheelZoom=no\n")
+            .retained_profile;
+        assert!(profile.touch_camera_stick && profile.pinch_zoom());
+        profile.touch_camera_stick = false;
+        profile.mouse_wheel_zoom = true;
+        for pinch in [true, false] {
+            profile.pinch_zoom = pinch;
+            let written = profile.transform_settings(b"[VERA]\n");
+            let saved = load_snapshot(&startup, &written).retained_profile;
+            assert_eq!(saved.pinch_zoom(), pinch);
+            assert!(!saved.touch_camera_stick && !saved.touch_controls && saved.mouse_wheel_zoom());
+        }
     }
 
     #[test]
