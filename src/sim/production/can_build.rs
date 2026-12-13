@@ -584,7 +584,7 @@ pub(crate) fn ares_can_be_built_at(
 /// generic definitions, then Specific100082B0 for each direct/member building
 /// and CountOwnedNow100032F0 for runtime alternates. Saved executable controls:
 /// `tools/rules_oracle/ares_prerequisites.json`.
-fn prerequisite_on_map(
+pub fn prerequisite_on_map(
     entities: &EntityStore,
     interner: &StringInterner,
     rules: &RuleSet,

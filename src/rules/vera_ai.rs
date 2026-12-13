@@ -265,6 +265,11 @@ pub struct BrainTuning {
     /// puts it. Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub refinery_at_ore: bool,
+    /// When it wants an MCV its player may not build yet, it builds the
+    /// building the MCV's `Prerequisite=` lacks first (a service depot in
+    /// the retail rules). Off in the stable profile; on for the selectable
+    /// VERA AI (`vera_ai_adaptive.ini`).
+    pub mcv_prerequisites: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -356,6 +361,7 @@ impl Default for BrainTuning {
             smart_macro: true,
             expand_bases: true,
             refinery_at_ore: false,
+            mcv_prerequisites: false,
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
@@ -435,6 +441,7 @@ impl BrainTuning {
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
+            mcv_prerequisites: section.read_bool("McvPrerequisites", default.mcv_prerequisites),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
@@ -722,6 +729,20 @@ mod tests {
         assert!(!tuned.brain_tuning().next_gen);
         assert_eq!(tuned.brain_tuning().rally_distance, 23);
         assert!(VeraAiRules::adaptive_settings(None).brain_tuning().next_gen);
+    }
+
+    /// Building an MCV's missing prerequisite is VERA AI's: the historical
+    /// commanders keep their base plans, so their replays and saves stay as
+    /// they were.
+    #[test]
+    fn mcv_prerequisites_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().mcv_prerequisites);
+        assert!(!VeraAiRules::built_in().brain_tuning().mcv_prerequisites);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .mcv_prerequisites
+        );
     }
 
     /// Each key the built-in file sets reads as a list for the three
