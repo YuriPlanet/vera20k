@@ -1322,6 +1322,9 @@ impl Simulation {
         self.substrate
             .particle_systems
             .expire_gas_cloud_system(expired_id);
+        // A muzzle flash on a LimboLaunch firer ends before its
+        // projectile reaches the victim, including the squid's grab.
+        self.substrate.anims.presented_pointer_expired(expired_id);
         // VERA-only: the presentation particle systems that name the object,
         // which the listener index leaves out, run the same callback a shared
         // one's entry does. Nothing in the simulation reads them.

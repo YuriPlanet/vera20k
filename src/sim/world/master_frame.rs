@@ -891,9 +891,8 @@ impl Simulation {
                     };
                     cursor = Some(last);
                     for &id in &stretch[..count] {
-                        // No expiry reaches a presentation anim, which nothing
-                        // lists: it ends with its owner's UnInit instead
-                        // (`AnimConstructorInput::Presentation`).
+                        // Owner expiry already concealed an attached flash.
+                        // Retire it here before another animation step.
                         if presentation_anim_orphaned(
                             &self.substrate.entities,
                             &self.substrate.anims,
