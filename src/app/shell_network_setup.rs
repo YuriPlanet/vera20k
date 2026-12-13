@@ -93,6 +93,10 @@ pub struct NetworkSetupProtocol {
     /// OnGameStart until the negotiation ends.
     wol_verify: Option<crate::ui::wol_verify::WolVerifyDialog>,
     start_requested: bool,
+    /// VERA's online host: its final settings are published and the guests
+    /// accept them while the start countdown runs, but the lobby's `start`
+    /// waits until the countdown is over ([`Self::hold_start`]).
+    start_held: bool,
     accept_eligible: bool,
     /// LAN5DD5E5/5DD690/5DD950: send admission, drain and reply phases.
     lan_go: Option<LanGoWait>,
@@ -308,6 +312,7 @@ impl NetworkSetupProtocol {
             wol_host: None,
             wol_verify: None,
             start_requested: false,
+            start_held: false,
             accept_eligible: false,
             lan_go: None,
             transfer_progress: None,
@@ -354,6 +359,24 @@ impl NetworkSetupProtocol {
 
     pub fn set_start_phase(&mut self, phase: StartPhase) {
         self.start_phase = phase;
+    }
+
+    /// The host aborts its countdown: the start preparation ends and the
+    /// lobby's `start` is never sent.
+    pub fn abort_start(&mut self) {
+        self.start_held = false;
+        self.set_start_phase(StartPhase::Idle);
+        self.requests.push(NetworkSetupRequest::CancelStart);
+    }
+
+    /// Holds the lobby's `start` while the host's countdown runs, or lets it go.
+    pub fn hold_start(&mut self, held: bool) {
+        self.start_held = held;
+    }
+
+    /// Whether the lobby's `start` waits for the countdown.
+    pub fn start_held(&self) -> bool {
+        self.start_held
     }
 
     /// The host's StartGame with every channel user (C2's `0x790BB9`, Quick

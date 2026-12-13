@@ -483,6 +483,17 @@ pub(super) fn poll_start_preparation(
         )?)? == start.options,
         "prepared options changed"
     );
+    // The settings are agreed and the map is ready; the host's countdown
+    // still runs, so the `start` waits for it.
+    if state
+        .frontend
+        .network_setup_protocol
+        .as_ref()
+        .is_some_and(|protocol| protocol.start_held())
+    {
+        service.set_start_preparation(Some(start));
+        return Ok(());
+    }
     let mut payload = local_agreement(
         &state.frontend.multiplayer_shell_runtime,
         state.config.game_config(),
@@ -696,6 +707,7 @@ pub(super) fn request_setup(
                 );
             }
         }
+        NetworkSetupRequest::CancelStart => service.set_start_preparation(None),
         NetworkSetupRequest::Leave => {
             end_room(
                 &mut state.frontend,
