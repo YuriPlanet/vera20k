@@ -95,7 +95,8 @@
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
 //! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
-//! parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
+//! building considered-vehicle override (a BuildingType's `ConsideredVehicle`),
+//! the parasite water-exit override (`[General] Parasite.AllowWaterExit` and a
 //! TechnoType's same key), the crush tilt and slowdown keys (`[General]
 //! CrushSlowdownMultiplier`/`SkipCrushSlowdown` and a VehicleType's
 //! `TiltsWhenCrushes.Vehicles`/`TiltsWhenCrushes.Overlays`,

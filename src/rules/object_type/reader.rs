@@ -709,6 +709,11 @@ impl ObjectType {
             } else {
                 None
             },
+            phobos_considered_vehicle: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("ConsideredVehicle", None))
+            } else {
+                None
+            },
             phobos_parasite_allow_water_exit: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
             }),

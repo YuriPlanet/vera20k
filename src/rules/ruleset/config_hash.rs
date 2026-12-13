@@ -843,6 +843,25 @@ impl RuleSet {
                 self.aircraft_firing_force_scatter.hash(&mut hasher);
                 scatter_values.hash(&mut hasher);
             }
+            // ConsideredVehicle replaces the stock `IsVehicle` answer for a
+            // BuildingType, changing EVA, selection and unit-count decisions.
+            // Hash authored values only; absent values keep the earlier digest.
+            let considered_vehicle_values: BTreeMap<String, bool> = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Building
+                })
+                .filter_map(|object| {
+                    object
+                        .phobos_considered_vehicle()
+                        .map(|value| (object.id.to_ascii_uppercase(), value))
+                })
+                .collect();
+            if !considered_vehicle_values.is_empty() {
+                b"phobos-building-considered-vehicle-v1".hash(&mut hasher);
+                considered_vehicle_values.hash(&mut hasher);
+            }
             // IsALoaner replaces the stock Selectable/Landable/camera
             // determination for an AircraftType, so authored values change
             // multiplayer compatibility. Absent values keep the earlier digest.

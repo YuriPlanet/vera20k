@@ -2911,7 +2911,10 @@ fn announce_bridge_repair(
 /// (`0x007F0A38`: dedup 8, blink 100, unique 0) has no uniqueness
 /// dedupe, so on stock data the radar accepts every capture. The type's
 /// `CaptureEvaEvent=` (`Type+0x1554`, `0x00448443..0x00448459`) rides
-/// along for the app's local-new-owner branch.
+/// along for the app's local-new-owner branch. Phobos' ChangeOwner wrapper
+/// clears the whole announce block when the type's `IsVehicle`/`IsStrange`
+/// answer holds, so a considered vehicle publishes neither the radar request
+/// nor the capture EVA event.
 pub(crate) fn announce_building_capture(
     entities: &EntityStore,
     interner: &mut StringInterner,
@@ -2940,10 +2943,25 @@ pub(crate) fn announce_building_capture(
     {
         return;
     }
-    let (tech_building, capture_eva_event) = interner
+    let (tech_building, capture_eva_event, considered_vehicle) = interner
         .object_type(type_ref, rules)
-        .map(|obj| (obj.needs_engineer, obj.capture_eva_event.clone()))
-        .unwrap_or((false, None));
+        .map(|obj| {
+            (
+                obj.needs_engineer,
+                obj.capture_eva_event.clone(),
+                obj.is_1x1_with_undeploy(),
+            )
+        })
+        .unwrap_or((false, None, false));
+    // Phobos `BuildingClass_SetOwningHouse_Wrapper` (VTABLE 0x7E4290) clears
+    // ChangeOwner's announce argument when `IsStrange` (the same
+    // BuildingClass +0x80 -> 0x465D40 answer) holds. The wrapper's capture
+    // EVA fix therefore suppresses the whole announce block for a considered
+    // vehicle; `BuildingTypeExt::ConsideredVehicle` can make that true even
+    // without a 1x1 foundation or `UndeploysInto`.
+    if rules.phobos() && considered_vehicle {
+        return;
+    }
     let capture_eva_event = capture_eva_event.map(|name| interner.intern(&name));
     // Ares 3.0 10013E40 (hook 0x0044840B): the tech block's LostEvaEvent
     // and Message.Lost/Message.Capture labels.

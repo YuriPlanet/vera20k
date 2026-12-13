@@ -52,7 +52,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 
-use super::production_sell::{SellOrder, leave_sell_back, undeploys};
+use super::production_sell::{SellOrder, leave_sell_back};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::building_art::refresh_building_damage_state;
@@ -289,6 +289,8 @@ pub(crate) fn engineer_repair(
 /// The wrench's type permission. `BuildingClass::Can_Repair @ 0x00452630`
 /// tests ClickRepairable (+0x157A) and the one-cell undeploy restriction
 /// (0x00465D40); its TechnoClass base (0x00701140) tests Repairable (+0xCCC).
+/// Phobos `ConsideredVehicle=` replaces the `0x00465D40` answer, so the
+/// restriction reads [`ObjectType::is_1x1_with_undeploy`].
 fn wrench_admits(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -308,7 +310,7 @@ fn wrench_admits(
     object.click_repairable
         && object.repairable
         && (!require_damage || entity.health.current() != object.strength)
-        && !(object.foundation.dimensions() == (1, 1) && undeploys(rules, object))
+        && !object.is_1x1_with_undeploy()
 }
 
 /// VERA checks the wrench's static permission at the REPAIR receiver. The
@@ -1081,5 +1083,64 @@ mod invalid_rule_tests {
         assert_eq!(entity.health.current(), 50);
         assert!(!entity.building.repairing.is_on());
         assert_eq!(available_money(&sim.houses, owner), money);
+    }
+}
+
+#[cfg(all(test, tests_sim_production))]
+mod considered_vehicle_repair_tests {
+    use super::player_repair_type_admits;
+    use crate::map::entities::EntityCategory;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::world::Simulation;
+
+    fn rules() -> RuleSet {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [BuildingTypes]\n0=YESBLD\n1=NOBLD\n\
+             [VehicleTypes]\n0=TANK\n\
+             [YESBLD]\nStrength=750\nClickRepairable=yes\nRepairable=yes\n\
+             ConsideredVehicle=yes\n\
+             [NOBLD]\nStrength=750\nClickRepairable=yes\nRepairable=yes\n\
+             UndeploysInto=TANK\nConsideredVehicle=no\n\
+             [TANK]\nStrength=100\n",
+        );
+        let art = IniFile::from_str("[YESBLD]\nFoundation=2x2\n[NOBLD]\nFoundation=1x1\n");
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("rules read")
+    }
+
+    fn insert(sim: &mut Simulation, id: u64, type_id: &str) {
+        let owner = sim.intern("me");
+        let mut entity = GameEntity::test_default_of_category(
+            id,
+            type_id,
+            "me",
+            10,
+            10,
+            EntityCategory::Structure,
+        );
+        entity.set_owner_for_test(owner);
+        entity.set_type_ref_for_test(sim.intern(type_id));
+        sim.substrate.entities.insert(entity);
+    }
+
+    /// `BuildingClass::Can_Repair @ 0x00452630` asks `0x00465D40`; Phobos'
+    /// `ConsideredVehicle=` must decide both directions through that one query.
+    #[test]
+    fn considered_vehicle_controls_the_wrench() {
+        let rules = rules();
+        let mut sim = Simulation::new();
+        insert(&mut sim, 1, "YESBLD");
+        insert(&mut sim, 2, "NOBLD");
+
+        assert!(
+            !player_repair_type_admits(&sim.substrate.entities, &sim.interner, &rules, 1),
+            "a 2x2 ConsideredVehicle=yes building is a vehicle for the wrench"
+        );
+        assert!(
+            player_repair_type_admits(&sim.substrate.entities, &sim.interner, &rules, 2),
+            "ConsideredVehicle=no restores the stock 1x1 UndeploysInto answer"
+        );
     }
 }
