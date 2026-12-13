@@ -180,21 +180,26 @@ pub(super) fn overfly(
         // Phobos hooks this visit's return (`0x00415A00`, the `MOV EAX,5`
         // after `Drop_Payload`): the type's or the global delay, and the end
         // delay once this drop emptied the cargo, `INT32_MAX` when negative.
-        return drop_delay_frames(sim, id, rules);
+        return drop_delay_frames(&sim.substrate.entities, &sim.interner, id, rules);
     }
     OVERFLY_FRAMES
 }
 
 /// Phobos `AircraftClass__Mission_ParadropOverfly`: the frames this Overfly
 /// visit returns, read after its drop.
-fn drop_delay_frames(sim: &Simulation, id: u64, rules: &RuleSet) -> i32 {
+fn drop_delay_frames(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
     if !rules.phobos() {
         return OVERFLY_FRAMES;
     }
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return OVERFLY_FRAMES;
     };
-    let object = sim.interner.object_type(entity.type_ref(), rules);
+    let object = interner.object_type(entity.type_ref(), rules);
     let carrying = entity
         .passenger_role()
         .cargo()
