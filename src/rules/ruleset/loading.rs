@@ -2439,16 +2439,22 @@ fn project_country_side_registry<'a>(
             u16::try_from(country_ids.len())
                 .expect("COUNTRY_LIMIT keeps the Country registry within u16"),
         );
-        country_ids.push(id.to_owned());
-        country_indices
-            .entry(id.to_ascii_uppercase())
-            .or_insert(index);
+        // A full name can allocate a new country even when its first 24
+        // characters are already stored. The first slot owns name lookup.
+        // A house constructed with a later slot keeps that slot's defaults.
+        let key = if country_indices.contains_key(&id.to_ascii_uppercase()) {
+            format!("{id}\0{}", index.0)
+        } else {
+            id.to_owned()
+        };
+        country_indices.insert(key.to_ascii_uppercase(), index);
+        country_ids.push(key.clone());
         country_sides.push((side >= 0).then(|| {
             let index = usize::try_from(side).expect("nonnegative Side index");
             assert!(index < side_ids.len(), "retained Country Side exists");
             SideIdx(u8::try_from(side).expect("SIDE_LIMIT keeps the Side registry within u8"))
         }));
-        let fields = rules.entry(id.to_owned()).or_insert_with(|| {
+        let fields = rules.entry(key.clone()).or_insert_with(|| {
             let mut fields = CountryRules::from_ini_section(section);
             fields.color_scheme = color;
             fields.parent_country = parent.to_owned();
@@ -2464,7 +2470,7 @@ fn project_country_side_registry<'a>(
         // identity matches, so an earlier Country keeps a name a later one
         // repeats. The alias is the one the scan reads for this identity
         // (`RuleSet::country_lookup_members`).
-        for name in fields.name.as_deref().into_iter().chain([id]) {
+        for name in fields.name.as_deref().into_iter().chain([key.as_str()]) {
             country_name_indices
                 .entry(name.to_ascii_uppercase())
                 .or_insert(index);
