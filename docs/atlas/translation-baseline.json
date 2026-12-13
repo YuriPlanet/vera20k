@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-12",
+  "generated": "2026-12-13",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -519,8 +519,8 @@
     },
     "de/phobos-ai-dehardcode.md": {
       "source": "en/phobos-ai-dehardcode.md",
-      "sourceHash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
-      "translationHash": "1185ab27095cf96913ada06846839f80487170e9e88bcf4e59a3fc85f861c5be"
+      "sourceHash": "4bdd8d9540008b6a074e9e849e0d956d2d83ff9a2b3640dd2c422b9a159aab1e",
+      "translationHash": "52ec80239e491230264d9fd2ee71a5b0a1fbf89a669869e590fa7e3162dc827b"
     },
     "de/phobos-airstrike-flare.md": {
       "source": "en/phobos-airstrike-flare.md",
@@ -1529,8 +1529,8 @@
     },
     "zh-CN/phobos-ai-dehardcode.md": {
       "source": "en/phobos-ai-dehardcode.md",
-      "sourceHash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
-      "translationHash": "9bbfee276a3d8dce3b0aaf42d93caccf6a8816fbf3bf6ff287a678d4a79d0e7b"
+      "sourceHash": "4bdd8d9540008b6a074e9e849e0d956d2d83ff9a2b3640dd2c422b9a159aab1e",
+      "translationHash": "654052cc1b6a820d6d66d2b1056982c10023db4d886b837d53a269c538027a13"
     },
     "zh-CN/phobos-airstrike-flare.md": {
       "source": "en/phobos-airstrike-flare.md",

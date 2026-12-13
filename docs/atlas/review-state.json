@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-12",
+  "generated": "2026-12-13",
   "files": {
     "en/phobos-firing-force-scatter.md": {
       "status": "ok",
@@ -269,9 +269,9 @@
     },
     "en/phobos-ai-dehardcode.md": {
       "status": "ok",
-      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
-      "hash": "87e8eef23f637e6d201c411a87030400a4545c4ab605283fa58033da3ff7efe9",
-      "updated": "2026-12-11T16:04:22Z",
+      "note": "AI review after splitting the deliberate difference from residuals: verified the four [General] gates and the deploy-regroup claim skip; front matter and difference metadata added",
+      "hash": "4bdd8d9540008b6a074e9e849e0d956d2d83ff9a2b3640dd2c422b9a159aab1e",
+      "updated": "2026-12-13T04:36:45Z",
       "ai": true,
       "human": false
     },
@@ -877,17 +877,17 @@
     },
     "zh-CN/phobos-ai-dehardcode.md": {
       "status": "ok",
-      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
-      "hash": "9bbfee276a3d8dce3b0aaf42d93caccf6a8816fbf3bf6ff287a678d4a79d0e7b",
-      "updated": "2026-12-11T16:04:22Z",
+      "note": "AI review after splitting the deliberate difference from residuals: verified the four [General] gates and the deploy-regroup claim skip; Chinese scope/difference sections refreshed",
+      "hash": "654052cc1b6a820d6d66d2b1056982c10023db4d886b837d53a269c538027a13",
+      "updated": "2026-12-13T04:36:45Z",
       "ai": true,
       "human": false
     },
     "de/phobos-ai-dehardcode.md": {
       "status": "ok",
-      "note": "AI review after the Forces-claim residual: verified the four [General] gates, the deploy-regroup claim skip, and the translated residual; refreshed from the current source",
-      "hash": "1185ab27095cf96913ada06846839f80487170e9e88bcf4e59a3fc85f861c5be",
-      "updated": "2026-12-11T16:04:22Z",
+      "note": "AI review after splitting the deliberate difference from residuals: verified the four [General] gates and the deploy-regroup claim skip; German scope/difference sections refreshed",
+      "hash": "52ec80239e491230264d9fd2ee71a5b0a1fbf89a669869e590fa7e3162dc827b",
+      "updated": "2026-12-13T04:36:45Z",
       "ai": true,
       "human": false
     },

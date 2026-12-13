@@ -151,6 +151,55 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("class=\"chip-group\"", html)
             self.assertEqual(data["drift"]["items"], [])
 
+    def test_difference_metadata_is_shared_and_kept_out_of_residuals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "zh-CN").mkdir()
+            (docs / "en" / "feature.md").write_text(
+                "---\n"
+                "title: Feature\n"
+                "support:\n"
+                "  - extension: Phobos\n"
+                "    state: implemented\n"
+                "differences:\n"
+                "  - A `Forces` claim takes over the regroup.\n"
+                "    It is deliberate.\n"
+                "---\n\n"
+                "# Feature\n\nText.\n\n## Residuals\n\nUnported work.\n",
+                encoding="utf-8",
+            )
+            (docs / "zh-CN" / "feature.md").write_text(
+                "# 功能\n\n译文。\n", encoding="utf-8"
+            )
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            atlas = docs / "atlas"
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
+            canonical = next(d for d in data["docs"] if d["path"] == "en/feature.md")
+            translation = next(d for d in data["docs"] if d["path"] == "zh-CN/feature.md")
+            expected = ["A Forces claim takes over the regroup. It is deliberate."]
+            self.assertEqual(canonical["differences"], expected)
+            self.assertEqual(translation["differences"], expected)
+            self.assertEqual(canonical["residuals"], ["Residuals"])
+            self.assertEqual(translation["residuals"], ["Residuals"])
+            records = {r["path"]: r for r in data["files"]}
+            self.assertEqual(records["en/feature.md"]["differences"], expected)
+            self.assertEqual(records["zh-CN/feature.md"]["differences"], expected)
+            html = (atlas / "index.html").read_text(encoding="utf-8")
+            self.assertIn("function differenceTag", html)
+            self.assertIn("rv-tag difference", html)
+            self.assertIn("差异", html)
+
     def test_residual_sections_are_shared_with_translations(self):
         with tempfile.TemporaryDirectory() as tmp:
             docs = Path(tmp) / "docs"

@@ -286,6 +286,43 @@ def support_scalar(value: str) -> str:
     return value
 
 
+def front_list(text: str, key: str) -> list[str]:
+    """Read an optional top-level block list from a page's front matter.
+
+    The Atlas deliberately avoids a YAML dependency, so ``differences:`` uses
+    the same shape as ``support:``:
+
+        differences:
+          - A deliberate divergence from the extension.
+          - Another one, which may continue on an indented line.
+
+    A quoted scalar or an inline empty list is accepted too. Entries are plain
+    text for tooltips, so Markdown emphasis and links are removed.
+    """
+    fm = front_matter(text)
+    if not fm:
+        return []
+    items = []
+    in_list = False
+    for raw in fm.splitlines():
+        if not in_list:
+            if re.match(rf"^{re.escape(key)}:\s*\[\s*\]\s*$", raw):
+                return []
+            if re.match(rf"^{re.escape(key)}:\s*$", raw):
+                in_list = True
+            continue
+        if not raw.strip():
+            continue
+        if not raw[0].isspace():
+            break
+        match = re.match(r"^\s*-\s+(.*?)\s*$", raw)
+        if match:
+            items.append(support_scalar(match.group(1)))
+        elif items:
+            items[-1] = f"{items[-1]} {raw.strip()}"
+    return [clean_inline(value) for value in items if clean_inline(value)]
+
+
 def parse_support(text):
     """Read the optional ``support:`` list from a page's front matter.
 
@@ -600,6 +637,7 @@ def analyse(path: Path):
         "updated": updated,
         "support": parse_support(text),
         "residuals": residual_headings(body),
+        "differences": front_list(text, "differences"),
     }
 
 
@@ -677,6 +715,7 @@ def main():
     by_rel = {}
     support_by_base = {}
     residual_by_base = {}
+    difference_by_base = {}
     for rel, p in canon:
         meta = analyse(p)
         target, pillar = target_of(rel)
@@ -709,6 +748,9 @@ def main():
         residuals = meta["residuals"]
         if residuals:
             residual_by_base[base] = residuals
+        differences = meta["differences"]
+        if differences:
+            difference_by_base[base] = differences
         doc = {
             "id": len(docs),
             "path": rel,
@@ -730,6 +772,7 @@ def main():
             "defaultLang": src_lang,
             "support": support,
             "residuals": residuals,
+            "differences": differences,
         }
         docs.append(doc)
         by_rel[rel] = doc
@@ -788,6 +831,7 @@ def main():
             "inbound": 0, "inboundFrom": [], "langs": family, "defaultLang": lang,
             "support": support,
             "residuals": residual_by_base.get(base, []),
+            "differences": difference_by_base.get(base, []),
         })
         by_rel[rel] = docs[-1]
 
@@ -845,6 +889,7 @@ def main():
         base = info[1] if info else (rel[3:] if rel.startswith("en/") else rel)
         support = meta["support"] or support_by_base.get(base, [])
         residuals = residual_by_base.get(base, [])
+        differences = difference_by_base.get(base, [])
         stale = False
         if entry and src_path:
             src_file = ROOT / "en" / src_path
@@ -878,6 +923,7 @@ def main():
             # canonical page keeps following the UI language as before.
             "docLang": lang if lang != "en" else None,
             "support": support,
+            "differences": differences,
             "health": {
                 "fm": meta["fm"],
                 "h1": bool(meta["title"]) and meta["title"] != p.stem,
