@@ -1504,6 +1504,14 @@ impl ObjectType {
             exit_coord: section
                 .read_coord3_value("ExitCoord")
                 .map(|[x, y, z]| (x, y, z)),
+            // Phobos `BuildingTypeExt::BarracksExitCell` (`Body.cpp:713`), a
+            // `Nullable<Point2D>` read only from a building section. `<default>`
+            // and `none` clear it; a two-token read sets the cell offset.
+            phobos_barracks_exit_cell: phobos_read(|| {
+                (category == ObjectCategory::Building)
+                    .then(|| section.read_phobos_nullable_int_pair("BarracksExitCell", None))
+                    .flatten()
+            }),
 
             // Cursor / interaction capability flags. An InfantryType's
             // Engineer, C4, Infiltrate and Agent start at the constructor's

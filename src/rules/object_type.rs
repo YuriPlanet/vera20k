@@ -2367,6 +2367,14 @@ pub struct ObjectType {
     /// Parsed from `ExitCoord=X,Y,Z` in rules.ini. 256 leptons = 1 cell.
     /// Used by spawn logic to place newly built units near the correct factory exit.
     pub exit_coord: Option<(i32, i32, i32)>,
+    /// Phobos `BuildingTypeExt::BarracksExitCell=` (`Ext/BuildingType/Body.cpp`
+    /// line 713): a building-map-cell offset for `BuildingClass::FindExitCell`
+    /// (`0x0044EFD8`), replacing the stock `GDIBarracks`/`NODBarracks`/
+    /// `YuriBarracks` preferred cells. `None` keeps every stock branch. Once
+    /// set, `BuildingClass::ExitObject` (`0x444B83`) applies `ExitCoord` to any
+    /// selected dock, and Jumpjet State 1 (`0x54BC99`) treats the building as a
+    /// factory even without the stock factory flags.
+    pub phobos_barracks_exit_cell: Option<[i32; 2]>,
 
     // -- Cursor / interaction capability flags --
     // These drive which cursor is shown when hovering this unit/building.

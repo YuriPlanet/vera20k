@@ -781,6 +781,116 @@ fn ready_infantry_prefix_world(
     (sim, owner, future)
 }
 
+fn phobos_barracks_exit_cell_rules(exit_cell: &str) -> RuleSet {
+    let ini = format!(
+        "[Countries]\n0=Americans\n[InfantryTypes]\n0=E1\n\
+         [VehicleTypes]\n0=MTNK\n[AircraftTypes]\n[BuildingTypes]\n0=GAPILE\n\
+         [E1]\nCost=200\nStrength=100\nSpeed=4\nTechLevel=1\nOwner=Americans\n\
+         [MTNK]\nCost=700\nStrength=300\nSpeed=6\nTechLevel=1\nOwner=Americans\n\
+         [GAPILE]\nOwner=Americans\nFactory=InfantryType\nGDIBarracks=yes\n\
+         BarracksExitCell={exit_cell}\n"
+    );
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&ini),
+        &IniFile::from_str("[GAPILE]\nFoundation=1x1\n"),
+    )
+    .expect("barracks exit cell rules")
+}
+
+fn dock_cell_for_infantry(
+    sim: &Simulation,
+    rules: &RuleSet,
+    product: u64,
+    offered: (i16, i16),
+) -> Option<(u16, u16)> {
+    crate::sim::docking::building_dock::building_dock_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        1,
+        product,
+        offered,
+        rules,
+    )
+}
+
+#[test]
+fn phobos_barracks_exit_cell_replaces_the_stock_preferred_cells() {
+    let rules = phobos_barracks_exit_cell_rules("1,0");
+    let (sim, _, _) = ready_infantry_prefix_world(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    let product = super::factory_lifecycle::active_entity_id(
+        &sim.substrate.entities,
+        &sim.production,
+        owner,
+        ProductionCategory::Infantry,
+    )
+    .expect("the armed E1");
+    assert_eq!(
+        dock_cell_for_infantry(&sim, &rules, product, (0, 0)),
+        Some((15, 14)),
+        "BarracksExitCell=1,0 selects nw + (1,0), not the GDIBarracks (1,2) cell"
+    );
+}
+
+#[test]
+fn refused_phobos_barracks_exit_cell_skips_the_stock_flag_cells() {
+    // The building occupies its own cell, so the authored (0,0) offset is
+    // refused. The stock GDIBarracks cell (15,16) is clear, but Phobos'
+    // hook resumes after all three flag tests; the offered cell wins.
+    let rules = phobos_barracks_exit_cell_rules("0,0");
+    let (sim, _, _) = ready_infantry_prefix_world(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    let product = super::factory_lifecycle::active_entity_id(
+        &sim.substrate.entities,
+        &sim.production,
+        owner,
+        ProductionCategory::Infantry,
+    )
+    .expect("the armed E1");
+    assert_eq!(
+        dock_cell_for_infantry(&sim, &rules, product, (14, 16)),
+        Some((14, 16)),
+        "a refused custom cell must not fall back to GDIBarracks"
+    );
+}
+
+#[test]
+fn phobos_off_keeps_the_stock_flag_cells() {
+    let mut rules = phobos_barracks_exit_cell_rules("1,0");
+    rules.set_phobos_for_test(false);
+    assert!(!rules.phobos());
+    let (sim, _, _) = ready_infantry_prefix_world(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    let product = super::factory_lifecycle::active_entity_id(
+        &sim.substrate.entities,
+        &sim.production,
+        owner,
+        ProductionCategory::Infantry,
+    )
+    .expect("the armed E1");
+    assert_eq!(
+        dock_cell_for_infantry(&sim, &rules, product, (0, 0)),
+        Some((15, 16)),
+        "with Phobos off the GDIBarracks cell still wins over BarracksExitCell"
+    );
+}
+
 #[test]
 fn full_local_outlist_drops_strip_place_and_replay_keeps_it_dropped() {
     use crate::sim::command::{Command, CommandEnvelope};
@@ -1307,7 +1417,8 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
+            &sim.substrate.entities,
+            &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,

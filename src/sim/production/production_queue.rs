@@ -943,6 +943,7 @@ fn exit_at_dock(
         sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         rules,
+        arm,
         producer_id,
         stable_id,
         offered,

@@ -752,7 +752,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     }
     fn factory_contact_notify(&mut self, runtime: &mut JumpjetRuntime) {
         //54BC59 reads Contacts[0];54BC6D..54BCA1 wants a Building of one of
-        // the four factory classes before the owner's Notify at54BCB3.
+        // the four factory classes, or with `BarracksExitCell` set, before
+        // the owner's Notify at54BCA3.
         let rules = self.rules;
         let factory_contact = self
             .owner()
@@ -762,12 +763,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             .and_then(|contact| self.sim.substrate.entities.get(contact))
             .filter(|contact| contact.category() == EntityCategory::Structure)
             .and_then(|contact| self.sim.interner.object_type(contact.type_ref(), rules))
-            .is_some_and(|contact| {
-                contact.weapons_factory
-                    || contact.gdi_barracks()
-                    || contact.nod_barracks()
-                    || contact.yuri_barracks()
-            });
+            .is_some_and(|contact| factory_contact_notifies(rules, contact));
         if !factory_contact {
             return;
         }
@@ -1179,6 +1175,21 @@ fn jumpjet_discovery_due(
                 && !crate::sim::vision::point_is_shrouded(fog, &cells, player, location)
         })
         .collect()
+}
+
+/// The class test at `0x54BC59..0x54BCB3`: any `WeaponsFactory=`,
+/// `GDIBarracks=`, `NODBarracks=` or `YuriBarracks=` BuildingType reaches the
+/// notify at `0x54BCA3`. Phobos' `0x54BC99` hook jumps there as well whenever
+/// `BarracksExitCell` is set, before the stock `YuriBarracks` byte is tested.
+fn factory_contact_notifies(
+    rules: &RuleSet,
+    contact: &crate::rules::object_type::ObjectType,
+) -> bool {
+    (rules.phobos() && contact.phobos_barracks_exit_cell.is_some())
+        || contact.weapons_factory
+        || contact.gdi_barracks()
+        || contact.nod_barracks()
+        || contact.yuri_barracks()
 }
 
 impl Simulation {
@@ -1745,6 +1756,44 @@ mod tests {
         let jumpjet = sim.substrate.entities.get(1).expect("jumpjet");
         assert_eq!((jumpjet.position.rx(), jumpjet.position.ry()), (11, 10));
         assert_eq!(jumpjet.air_tracker_cell(), (10, 10));
+    }
+
+    /// `0x54BC99` replaces the stock `YuriBarracks` test: a contact type with
+    /// Phobos <code>BarracksExitCell=</code> reaches the factory notify even
+    /// without any of the four stock factory flags.
+    #[test]
+    fn phobos_barracks_exit_cell_counts_as_a_factory_contact() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[BuildingTypes]\n0=BARR\n[BARR]\nBarracksExitCell=1,0\n",
+            ))
+            .expect("custom barracks contact");
+        assert!(factory_contact_notifies(
+            &rules,
+            rules.object("BARR").unwrap()
+        ));
+
+        let mut disabled =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[BuildingTypes]\n0=BARR\n[BARR]\nBarracksExitCell=1,0\n",
+            ))
+            .expect("custom barracks contact");
+        disabled.set_phobos_for_test(false);
+        assert!(!disabled.phobos());
+        assert!(
+            !factory_contact_notifies(&disabled, disabled.object("BARR").unwrap()),
+            "with Phobos off BarracksExitCell is not a factory contact"
+        );
+
+        let stock =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[BuildingTypes]\n0=BARR\n[BARR]\nWeaponsFactory=no\n",
+            ))
+            .expect("stock contact");
+        assert!(
+            !factory_contact_notifies(&stock, stock.object("BARR").unwrap()),
+            "no key and no factory flag keeps the stock refusal"
+        );
     }
 
     /// `g_HeightFactor`, read from the native startup chain, is the multiplier
