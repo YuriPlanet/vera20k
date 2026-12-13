@@ -44,12 +44,16 @@ impl LiveLanCapture {
                 combo.visible && combo.enabled,
                 "host campaign picker disabled"
             );
+            let value = setup::campaign_room::installed_campaign_choice(
+                owners.frontend.network_setup_protocol.context("LAN setup")?,
+                "ALL01UMD.MAP",
+            )
+            .context("first installed Allied mission")?;
             let choice = combo
                 .choices
                 .iter()
-                .find(|c| c.value > 0 && c.text.to_lowercase().contains("allied"))
-                .or_else(|| combo.choices.iter().find(|c| c.value > 0))
-                .context("installed campaign")?;
+                .find(|c| c.value == value)
+                .context("installed campaign choice")?;
             eprintln!("LAN campaign choice {}: {}", choice.value, choice.text);
             self.setup_catalog = Some(json!({"campaign":choice.text,"value":choice.value}));
             choice.value

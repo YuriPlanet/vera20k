@@ -543,7 +543,13 @@ impl LanCapture {
             // Only the extended diagnostic opening gets more wall time;
             // network and production deadlines remain their ordinary owners.
             return Duration::from_secs(
-                if matches!(self.target, LanTarget::BattleHost | LanTarget::BattleGuest) {
+                if matches!(
+                    self.target,
+                    LanTarget::BattleHost
+                        | LanTarget::BattleGuest
+                        | LanTarget::LiveCampaignHost
+                        | LanTarget::LiveCampaignGuest
+                ) {
                     300
                 } else {
                     180
