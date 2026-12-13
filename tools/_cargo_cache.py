@@ -9,6 +9,7 @@ debug objects disposable: Mach-O executables commonly refer to them by pathname.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -906,7 +907,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
     and explicitly selected old variants of incremental sessions.
     Still inspect every live binary, including those outside the sweep.
     """
-    from tools.cargo_run import build_processes
+    from tools.cargo_run import build_processes, file_lock
     if old_variants and idle_roots is None:
         raise ValueError('Old variants require a restricted background sweep')
     old_variants = old_variants or set()
@@ -916,6 +917,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
     devices = {}
     receipt['degraded_debug_inputs'] = {}
     receipt['inspection_cache'] = {'hits': 0, 'misses': 0, 'failure_hits': 0}
+    checkout_guards = ExitStack()
     try:
         abandoned = _abandoned_roots(root, store)
         if idle_roots is not None:
@@ -931,6 +933,9 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
                     receipt['notes'].append(f'Removed the latest record of abandoned cache {cache}')
         (store / 'inspections').mkdir(parents=True, exist_ok=True)
         _plain(store / 'inspections')
+        if not dry_run:
+            (store / 'checkouts').mkdir(exist_ok=True)
+            _plain(store / 'checkouts')
         revision = _inspection_revision()
         store_directories = {path: _directory_identity(path) for path in (
             store, store / 'artifacts', store / 'latest') if path.exists()}
@@ -1203,6 +1208,25 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
             for path, identity in directory_states.items():
                 if _directory_identity(path) != identity:
                     raise ValueError(f'Cache/build discovery directory changed: {path}')
+            # A request takes its checkout lock before queuing for the build
+            # lock we hold. Recheck every possible working set (including
+            # fallbacks) after inspection and keep it reserved through deletion.
+            # Never wait in this lock order. A queued build wins immediately.
+            profiles_at_risk = {g.profile for g in groups if g.kind == WORKING_SET}
+            namespaces = {next(root.name for root in roots if profile.is_relative_to(root))
+                          for profile in profiles_at_risk}
+            for namespace in sorted(namespaces):
+                if dry_run:
+                    if _checkout_running(store, namespace):
+                        raise ValueError('A build requested an idle cache during inspection; no deletion')
+                    continue
+                lock = store / 'checkouts' / f'{namespace}.lock'
+                if os.path.lexists(lock):
+                    _regular(lock)
+                try:
+                    checkout_guards.enter_context(file_lock(lock, time.monotonic()))
+                except TimeoutError as error:
+                    raise ValueError('A build requested an idle cache during inspection; no deletion') from error
             if not dry_run:
                 receipt['selected_files'], receipt['evicted_profiles'] = [], []
                 remaining_total, remaining_incremental, checked_at = total, incremental, 0.0
@@ -1318,6 +1342,8 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError) as error:
         receipt['state'] = 'partial' if receipt['removed_files'] else 'blocked'
         receipt['errors'].append(str(error))
+    finally:
+        checkout_guards.close()
     if devices:
         measured = {}
         for device, cache in devices.items():

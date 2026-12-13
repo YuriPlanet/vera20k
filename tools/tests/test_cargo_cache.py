@@ -3,7 +3,7 @@
 Synthetic binaries below exercise retention policy, not executable-format parity.
 Dependency inspector tests are separate and do not mock the parser being tested.
 """
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -547,6 +547,41 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(result['removed_files'], [])
         self.assertEqual(result['lock_protected_namespaces'], [self.namespace])
         self.assertTrue(all(path.exists() for path in kept))
+
+    def test_build_queuing_during_inspection_stops_cleanup_before_any_unlink(self):
+        kept = self.sessions(self.target, 'debug')
+        orphan = self.write('debug/deps/orphan.rcgu.o')
+        self.used('debug', 7200)
+        self.label()
+        lock = self.store / 'checkouts' / f'{self.namespace}.lock'
+        lock.parent.mkdir(exist_ok=True)
+        lock.touch()
+        for preview in (True, False):
+            with self.subTest(preview=preview), ExitStack() as queued:
+                def inspect(binary):
+                    queued.enter_context(cargo_run.file_lock(lock, time.monotonic()))
+                    return set()
+                with patch.object(cache, '_inspection_revision', return_value=str(preview)):
+                    result = self.trim(dry_run=preview, dependencies=inspect)
+                self.assert_blocked(result, orphan, *kept)
+                self.assertIn('requested an idle cache', result['errors'][0])
+        self.assertEqual(self.trim()['state'], 'trimmed')
+        self.assertFalse(any(path.exists() for path in [orphan, *kept]))
+
+    def test_checkout_reserved_through_working_set_deletion_and_released_afterward(self):
+        kept = self.sessions(self.target, 'debug')
+        self.used('debug', 7200)
+        unlink = Path.unlink
+        reserved = []
+        def verify_lock(path, *args, **kwargs):
+            if path in kept:
+                reserved.append(cache._checkout_running(self.store, self.namespace))
+            return unlink(path, *args, **kwargs)
+        with patch.object(Path, 'unlink', new=verify_lock):
+            result = self.trim()
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(reserved, [True, True])
+        self.assertFalse(cache._checkout_running(self.store, self.namespace))
 
     def test_short_reserve_clears_an_idle_profile(self):
         hour = cache.ACTIVE_PROFILE_SECONDS

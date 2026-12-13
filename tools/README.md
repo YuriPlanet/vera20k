@@ -499,7 +499,10 @@ registry records for that profile, or its cache's last run where none is
 recorded. A run registers when it starts and when Cargo ends. Neither a
 budget nor a short reserve can evict a working set until both the last
 use and all file writes are at least an hour old (`ACTIVE_PROFILE_SECONDS`).
-A held checkout lock protects its working sets as well. Outside a clear, working sessions and sessions
+A held checkout lock protects its working sets as well. Just before deletion,
+cleanup tries to acquire the affected checkout locks without waiting. If a
+build queued during inspection, cleanup stops before removing any files.
+Outside a clear, working sessions and sessions
 containing links or unknown files stay protected. Shared compiler objects are eligible only when every inode alias
 is accounted for in registered caches and required debug-reference paths survive.
 Unknown external hardlinks remain protected; the cleaner never unlinks a required
