@@ -268,7 +268,7 @@ pub(super) fn build_world_instances(
     } else {
         None
     };
-    let terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_grid() {
+    let terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_draw_grid() {
         // Terrain draws regardless of shroud — the native tile walk has no
         // explored gate (`CellOverlay_TileDraw @ 0x00480350`); the flat shroud
         // curtain blacks out unexplored ground in the multiply pass.
@@ -287,10 +287,7 @@ pub(super) fn build_world_instances(
             terrain_buffer,
         )
     } else {
-        crate::render::terrain_instances::TerrainInstances {
-            normal: terrain_buffer,
-            walk: Vec::new(),
-        }
+        Default::default()
     };
     let terrain_span = terrain_started.elapsed();
 
