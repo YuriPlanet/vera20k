@@ -1269,6 +1269,59 @@ mod tests {
         assert_eq!((modal.filters.size, modal.filters.players), (1, 1));
     }
 
+    /// The wheel over Choose Map's map list scrolls it three rows a notch, up
+    /// toward the first. The chooser used to swallow the wheel, so the list
+    /// could only be moved with its scrollbar.
+    #[test]
+    fn the_wheel_scrolls_the_map_list() {
+        use crate::ui::skirmish_shell::choose_map_page;
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let modes = stock_skirmish_modes();
+        let records: Vec<_> = (0..60)
+            .map(|index| record_for(&format!("Map {index:02}"), &["standard"]))
+            .collect();
+        let mut controller = crate::ui::shell::controller::DialogController::default();
+        let mut modal = ChooseMapModalState::open(
+            ChooseMapContext::Skirmish,
+            1,
+            None,
+            &modes,
+            &records,
+            &layout,
+        );
+        modal.select_mode(ALL, &modes, &records, &layout);
+        let over = (layout.map_list.x + 5, layout.map_list.y + 5);
+        assert_eq!(
+            modal.filtered_record_indices.len(),
+            60,
+            "every map is listed"
+        );
+        assert_eq!(modal.map_top_index, 0);
+        assert!(choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            -1.0,
+            over
+        ));
+        assert_eq!(modal.map_top_index, 3);
+        assert!(choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            1.0,
+            over
+        ));
+        assert_eq!(modal.map_top_index, 0);
+        assert!(!choose_map_page::wheel(
+            &mut controller,
+            &mut modal,
+            &layout,
+            1.0,
+            over
+        ));
+    }
+
     #[test]
     fn online_collection_matches_verified_identity_and_keeps_restrictions() {
         let modes = stock_skirmish_modes();

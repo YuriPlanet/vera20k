@@ -1296,6 +1296,22 @@ pub fn choose_map_pointer(
     )
 }
 
+/// The wheel on Choose Map's lists; whether a list moved.
+pub fn handle_choose_map_wheel(
+    renderer: &RendererState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
+    dialogs: &mut DialogController,
+    cursor: (i32, i32),
+    lines: f32,
+) -> bool {
+    let layout = choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
+    let Some(modal) = skirmish_shell.choose_map_modal_mut() else {
+        return false;
+    };
+    crate::ui::skirmish_shell::choose_map_page::wheel(dialogs, modal, &layout, lines, cursor)
+}
+
 /// Scrollbar arrow auto-repeat on Choose Map's lists; returns the next wake deadline.
 pub fn poll_choose_map_scroll(
     window: &crate::app::state::PlatformWindow,
@@ -2021,13 +2037,16 @@ pub fn handle_skirmish_shell_mouse_wheel(
     maps: &Maps,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
+    cursor: (i32, i32),
     lines: f32,
 ) -> bool {
+    if skirmish_shell.choose_map_modal().is_some() {
+        return handle_choose_map_wheel(renderer, chrome, skirmish_shell, dialogs, cursor, lines);
+    }
     if skirmish_shell.saved_seed_browser().is_some()
         || skirmish_shell.setups_browser().is_some()
         || skirmish_shell.validation_modal().is_some()
         || skirmish_shell.game_options().is_some()
-        || skirmish_shell.choose_map_modal().is_some()
     {
         return true;
     }

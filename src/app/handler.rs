@@ -2219,6 +2219,20 @@ impl App {
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::online_driver::setup::wheel(state, lines);
             }
+            // The room's Choose Map: its lists take the wheel too.
+            ScreenPage::NetworkSetup => {
+                crate::app::shell_skirmish::handle_choose_map_wheel(
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.dialogs,
+                    (
+                        state.match_state.input.cursor_x() as i32,
+                        state.match_state.input.cursor_y() as i32,
+                    ),
+                    lines,
+                );
+            }
             // A mission catalog's list. gamemd's list has no wheel case
             // (`0x00618D40`), so Ares's list does not scroll.
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
@@ -2272,6 +2286,10 @@ impl App {
                     &state.maps,
                     rules,
                     &state.strings,
+                    (
+                        state.match_state.input.cursor_x() as i32,
+                        state.match_state.input.cursor_y() as i32,
+                    ),
                     lines,
                 );
             }
