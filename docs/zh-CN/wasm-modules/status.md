@@ -245,11 +245,11 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 
 - 机器人有自己的槽位 `ModuleSource::Bot(seat)`，排在 mod 和地图之后；它有自己的随机数流（种子标记 2 + 座位）、固定的每帧 500,000 次运算预算（`BOT_FRAME_BUDGET`）和 32 MiB 内存（`Limits::BOT`）。`PreparedExtModules::add_bot` 拒绝导出 `on_rules` 或声明 `vera.vars` 的机器人。机器人在 `install_scenario_ext_modules` 之前才加入（应用和无界面加载器都是），所以随机地图提前的规则加载不需要启动信息。
 - 声明存储是机器人操控哪个阵营的唯一所有者：`HouseClaim::bot_seat` 和 `by_bot`，以及 `DomainClaims::bot_house`。`seat_bot_houses` 在开局时把四个位全部交给这个阵营；无法安排的座位会返回一条通知，开局时作为 `ExtModuleNotice` 发布。机器人只能认领自己的阵营，其他模块不能认领机器人的阵营。
-- 宿主里的权限：机器人可以读取一切；`order` 只能给自己的阵营；`set` 只允许自己阵营的 `ControlDomains`、自己对象的 `Mission` 和自己触发器的 `Enabled`；`trigger_create` 只允许不带决策键的 `Module` 动作；触发器相关调用只能用于自己的触发器；`action`、`modify`、`unmodify`、`var_set`、`rules_set`、`ini_register` 和 `send_notify` 返回 `Refused`。`order_mission` 拒绝其他模块给机器人对象设置任务；`queue_order` 拒绝其他模块给机器人的阵营下指令。
-- 停止的机器人保留它的声明（`disable_ext_module` 跳过释放），它的阵营闲置下来。停止原因和显示的日志行会标明它的文件和座位。
+- 宿主里的权限：机器人可以读取一切；`order` 只能给自己的阵营；`set` 只允许自己阵营的 `ControlDomains`、`IgnorePrerequisites` 和 `InstantProduction`，自己对象的 `Mission` 和自己触发器的 `Enabled`；`action` 只允许对自己阵营的 `AddMoney`；`trigger_create` 只允许不带决策键的 `Module` 动作；触发器相关调用只能用于自己的触发器；其他 `action`、`modify`、`unmodify`、`var_set`、`rules_set`、`ini_register` 和 `send_notify` 返回 `Refused`。`order_mission` 拒绝其他模块给机器人对象设置任务；`queue_order` 拒绝其他模块给机器人的阵营下指令。
+- 停止的机器人和其他模块一样释放它的声明（`ExtModules::retire_source`），原生 AI 在同一帧接管它的阵营：模块阶段在阵营和对象 AI 之前运行（RFC 0.5.3）。阵营保留 `HouseClaim::bot_seat`，所以其他模块不能认领它或给它下指令。每个模块阶段结束时，对没有模块认领 `Production` 的停止机器人的阵营，凡是产品不是指挥官订购的阵营队列都被放弃并退款（`clear_stopped_bot_house_queues`、`production::abandon_uncommanded_house_queues`）：VERA AI 指挥官只交付自己订单的产品（`PendingObject::commander_order`），否则会被它们卡住。停止原因和显示的日志行会标明它的文件和座位。
 - 状态哈希包含每个机器人的代码摘要（`Slot::code_digest`，由模块字节得出，不存档）；没有机器人的对局哈希与以前相同。存档保存 `SavedSlot::name` 和声明（存档布局 `0xDFF2CD6E`，带迁移和冻结存档 `bot-seats-05756bb86.sav`）。回放在蓝图里记录 `bot_seats`。
 - 启动：`SkirmishLaunchSession::bot_seats`（文件名和 SHA-256，只通过 `set_bot_seats` 写入，为空时不出现在 JSON 里）。`bot_files::read_verified` 读取设置文件夹的 `Bots`（浏览器中是 `import_bot_file` 填充的 `/bots`）并核对摘要。`spawn.ini` 的 `[HouseBots]` 与 `[HouseBotDigests]`（带 `[Relay] Room` 时按房间的 `bot_seats`，见 `SpawnRoom::apply`）；`--probe` 的 `house_bots` 和 `bots`；遭遇战的电脑行列出 `BotChoices`；`vera20k-play --bot`；`tools/spawn` 的 `BOTS=`。
-- 测试：`ext_modules_bot_tests.rs`（零售对战中两个机器人上座、各种拒绝、存档读档、陷入陷阱的机器人）、`house_bots_seat_a_bot_with_its_digest`（`cncnet_spawn_tests.rs`）、探测的键列表。文档：RFC 6j、[机器人教程](bot-tutorial.md)、两份 SDK 参考的“机器人”一节、`spawn.md`。
+- 测试：`ext_modules_bot_tests.rs`（零售对战中两个机器人上座、各种拒绝、存档读档、陷入陷阱的机器人；普通、冷酷和 VERA AI 座位上停止的机器人由原生 AI 接管）、`house_bots_seat_a_bot_with_its_digest`（`cncnet_spawn_tests.rs`）、探测的键列表。文档：RFC 6j、[机器人教程](bot-tutorial.md)、两份 SDK 参考的“机器人”一节、`spawn.md`。
 
 ## 残留
 

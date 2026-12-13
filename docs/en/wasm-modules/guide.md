@@ -386,14 +386,17 @@ under any of them. The [bot tutorial](bot-tutorial.md) builds one step by step.
   four `ControlDomains` bits held by the bot, so the game's own AI never runs for it. The bot may
   give a domain back to the game's AI by writing `ControlDomains` on its own house.
 - **What it may do.** It reads the whole game, gives orders to its own house, sets `Mission` on
-  its own units and makes triggers whose actions are all `Module` deliveries. Everything else that
-  would change the game refuses with `Refused`: actions, modifiers, variable writes, rules writes,
-  INI names, notifications, decisions, and orders or claims for any other house. The engine does
+  its own units and makes triggers whose actions are all `Module` deliveries. It may also help its
+  own house as the developer trainer helps a player: `AddMoney` on it, and its
+  `InstantProduction` and `IgnorePrerequisites`. Everything else that would change the game
+  refuses with `Refused`: other actions, modifiers, variable writes, rules writes, INI names,
+  notifications, decisions, and orders, claims, money or production controls for any other
+  house. The engine does
   not hide what your house cannot see; a fair bot limits itself with `Visible` and `Revealed`.
 - **Limits.** Each bot gets 500,000 operations a frame and 32 MiB of memory, the same for every
   bot. A bot cannot export `on_rules` or declare variables (`vera.vars`). If it traps or runs over
-  its budget, it stops on every machine; its house stands idle and everyone is told which bot
-  stopped and why.
+  its budget, it stops on every machine; everyone is told which bot stopped and why, and the
+  game's AI plays its house from then on.
 - **Online.** Every player needs the same file: the launch names its SHA-256, and a game whose
   file differs refuses the match.
 
