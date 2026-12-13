@@ -125,6 +125,19 @@ pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {
     building.refinery || rules.build_refinery_types.contains(&building.id)
 }
 
+/// `house`'s fire in percent of a house whose `Firepower=` and `ROF=` are 1:
+/// its damage (`HouseClass+0x188`) over the delay between its shots
+/// (`+0x1A8`), as its difficulty and country set them. 100 for a value
+/// that cannot scale a shot.
+pub fn house_fire_percent(house: &crate::sim::house_state::HouseState) -> i64 {
+    let firepower = f64::from_bits(house.firepower_bias().bits());
+    let rof = f64::from_bits(house.rof_bias().bits());
+    if !(firepower.is_finite() && rof.is_finite() && rof > 0.0 && firepower >= 0.0) {
+        return 100;
+    }
+    ((100.0 * firepower / rof).round() as i64).clamp(1, 10_000)
+}
+
 /// A player-rules commander needs an online producer and permission to start
 /// another copy. Historical commanders keep their recorded prerequisite and
 /// factory checks, including the sidebar's treatment of a type at its limit.
