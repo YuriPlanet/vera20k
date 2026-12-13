@@ -1,0 +1,20 @@
+[
+  {"file": "120_Heck_Freezes_Over_4x5.yrm", "sha256": "26b8a3734c0c32ce14797168cac892f0b450493bfbbff48a5398b1bedacff1ac", "players": 120},
+  {"file": "32_Defense_of_Summit.yrm", "sha256": "6140133295c086c4f0dcff15f640c4ff0c82c1d89abda61ff41853e52c73edc3", "players": 32},
+  {"file": "Huge_Ice_and_Snow.yrm", "sha256": "3072f1430515f045ee2c2637e5ac7823980a400c10ac9ce8fe676d4477229e9c", "players": 30},
+  {"file": "Arctic_Circle_16.yrm", "sha256": "9f07938aa9f4f0731302df16b704c81993fc7800bbeb0685982d150613210a26", "players": 30},
+  {"file": "30_Hold_the_Pass.yrm", "sha256": "44d0cb23eaa60f1d74736dfd345b748d158214c8aede0ab6e812e20de8e592a6", "players": 30},
+  {"file": "28_Highland_Defense.yrm", "sha256": "73af7353d10465de13534a7855ad1a55a66ba04392ca0dfe59a90d7e2d2d6fa8", "players": 28},
+  {"file": "21_High_Ice.yrm", "sha256": "ca6b7a18d167e1093ba369db96bead93fd9eb4c57c7bb594b1308fef10fb44e8", "players": 21},
+  {"file": "8_Oceania.yrm", "sha256": "436ad2ac1ad441061d53c6861d88db859947cadf8a877262785cfd117b60d045", "players": 8},
+  {"file": "8_Normandy_2054.yrm", "sha256": "8768b05891f002b5c9f3e33e339e251d3092964eb01052be5fd6daf676bf27b1", "players": 8},
+  {"file": "6_Country_Swing_(3v3).yrm", "sha256": "bcf97a627b1c0ff399df62fc7dc75c424e2361eab06c91e71316ba167c4262e7", "players": 6},
+  {"file": "4_Frostborne_Isles.yrm", "sha256": "56b51b38432d4e89870ed02cc2ec21f86cf4223d1c993b2ebafefbbeee0d0110", "players": 4},
+  {"file": "4_Hyperborea.yrm", "sha256": "c60973036675aa7bc74c637ded89c7b0ba48f205b61b865395d515db23668b03", "players": 4},
+  {"file": "2_Sandstorm.yrm", "sha256": "8a6c888c5035377291c0adc873a8677a59d222a3b6bff150fc7b5266bd769903", "players": 2},
+  {"file": "2_Operation_Welcome_to_Miami.yrm", "sha256": "c5dfcd848d8677fd6792fae8dd83ccb277390c2bd4b74c4a8c26e553c8b8a75b", "players": 3},
+  {"file": "Winter_Survival_Hard_Pro_Only_By_Randomdude.yrm", "sha256": "07d022c994d01a539cca8450521f14a550555e410a19c8124b15e0e08ccf8592", "players": 5},
+  {"file": "kecodons_Survival_(Evilneon_Edit).yrm", "sha256": "6ca6d6a3c21250127b0fcdd933093fc28c7eb9cad0c885b0371b3fd6011170cf", "players": 5},
+  {"file": "Arctic_Circle_16_Ice_Passages.map", "players": 30},
+  {"file": "vera-ice-lake.map", "players": 2}
+]

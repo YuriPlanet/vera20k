@@ -38,6 +38,62 @@ fn republished_limit_counts_open_rows_within_the_setup() {
 }
 
 #[test]
+fn shared_start_republishes_the_limit_when_an_opponent_seat_opens_or_closes() {
+    use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
+    use crate::app::match_runtime::session::{NetworkReturnContext, SeatPick};
+    use crate::app::scenario_catalog::ScenarioCatalog;
+    use crate::assets::asset_manager::MediaArchiveMode;
+    use crate::skirmish_launch::LaunchStartPosition::{Auto, Position};
+
+    let mut visit = WolVisit::open(false);
+    let mut runner = new_runner(Runner::Lobby, false, false, Instant::now(), true);
+    runner.current = Some(created_channel(
+        "Host",
+        false,
+        false,
+        1024,
+        0,
+        String::new(),
+    ));
+    visit.lobby = Some(runner);
+    let runtime = MultiplayerShellRuntime::new_for_test_with_lan_ini(b"");
+    let maps = Maps::new(ScenarioCatalog::from_records(Vec::new()), Vec::new());
+    let assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+    let setup =
+        &crate::test_fixture::json("tests/fixtures/lobby/options.json")["rooms"]["shared_campaign"];
+    let launch: crate::skirmish_launch::SkirmishLaunchSession =
+        serde_json::from_value(setup["launch"].clone()).unwrap();
+    let mode = launch.mode.clone();
+    let mut session = MatchSession::default();
+    session.enter_network(NetworkReturnContext::Wol);
+    session
+        .accept_network_setup(launch, true, Some(7), true)
+        .unwrap();
+    session
+        .select_network_map(mode, "Two.map".into(), 2)
+        .unwrap();
+    session.set_network_people_limit(4).unwrap();
+    session.set_network_spectators(false).unwrap();
+    for (pick, limit) in [(Auto, 2), (Position(0), 3), (Auto, 2)] {
+        session
+            .set_network_seat_picks(&[0, 1].map(|row| (row, SeatPick::Start(pick))))
+            .unwrap();
+        assert!(people_limit_changed(Some(&visit), &session));
+        let updated =
+            republish_channel(Some(&mut visit), &runtime, &maps, &session, &assets).unwrap();
+        assert_eq!(updated.max_users, limit);
+        assert!(!people_limit_changed(Some(&visit), &session));
+    }
+    session.set_network_spectators(true).unwrap();
+    assert_eq!(session.network_people_capacity(), Some(4));
+    let campaign = serde_json::from_value(setup["campaign"].clone()).unwrap();
+    session.accept_campaign_room(Some(campaign), 2).unwrap();
+    assert_eq!(session.network_people_capacity(), Some(2));
+    session.accept_campaign_room(None, 2).unwrap();
+    assert!(people_limit_changed(Some(&visit), &session));
+}
+
+#[test]
 fn online_admission_matches_only_its_current_request_and_bounds_the_wait() {
     let now = Instant::now();
     let mut step = Step::JoiningGame { request: None };

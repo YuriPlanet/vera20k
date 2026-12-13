@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
-use crate::rules::object_type::ObjectCategory;
+use crate::rules::object_type::{AircraftEdgeMode, ObjectCategory};
 use crate::util::native_x87::NativeF64Bits;
 
 use super::{RuleSet, default_fog_rate, default_shroud_rate};
@@ -19,6 +19,23 @@ impl RuleSet {
     /// it across platforms, so it folds with the portable
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
+        self.config_hash_with_pathfinder(
+            self.general.astar_corridor.then_some(b"astar-corridor-v19"),
+        )
+    }
+
+    /// The preceding save writer used the original routes unless the saved
+    /// rules explicitly enabled the corridor. Validate the entire old digest
+    /// before upgrading a player save. Live matches and replays use the current one.
+    pub fn matches_previous_pathfinder_save(&self, ini: &super::IniFile, saved: u64) -> bool {
+        let enabled = ini
+            .section_or_empty("General")
+            .read_bool("AStarCorridor", false);
+        self.general.astar_corridor
+            && self.config_hash_with_pathfinder(enabled.then_some(b"astar-corridor-v18")) == saved
+    }
+
+    fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
@@ -826,6 +843,44 @@ impl RuleSet {
                 self.aircraft_firing_force_scatter.hash(&mut hasher);
                 scatter_values.hash(&mut hasher);
             }
+            // IsALoaner replaces the stock Selectable/Landable/camera
+            // determination for an AircraftType, so authored values change
+            // multiplayer compatibility. Absent values keep the earlier digest.
+            let loaner_values: BTreeMap<String, bool> = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                })
+                .filter_map(|object| {
+                    object
+                        .phobos_is_a_loaner()
+                        .map(|value| (object.id.to_ascii_uppercase(), value))
+                })
+                .collect();
+            if !loaner_values.is_empty() {
+                b"phobos-aircraft-is-a-loaner-v1".hash(&mut hasher);
+                loaner_values.hash(&mut hasher);
+            }
+            // CurleyShuffle changes whether an aircraft moves between attack
+            // passes. The global alone already changes this, so hash only the
+            // AircraftTypes that author the per-type override.
+            let curley_shuffle_values: BTreeMap<String, bool> = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                })
+                .filter_map(|object| {
+                    object
+                        .curley_shuffle
+                        .map(|value| (object.id.to_ascii_uppercase(), value))
+                })
+                .collect();
+            if !curley_shuffle_values.is_empty() {
+                b"phobos-aircraft-curley-shuffle-v1".hash(&mut hasher);
+                curley_shuffle_values.hash(&mut hasher);
+            }
         }
         // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
         // deploy or undeploy; hash only authored non-zero values so a Phobos
@@ -898,6 +953,32 @@ impl RuleSet {
         if self.phobos && !reinforcement_aircraft.is_empty() {
             b"phobos-reinforcement-aircraft-spawn-v1".hash(&mut hasher);
             reinforcement_aircraft.hash(&mut hasher);
+        }
+        // Phobos `SpawnFromEdge` / `RetreatToEdge` select a different edge
+        // without changing distance or height. Keep their block separate so a
+        // game that authors only the older pair keeps its earlier digest.
+        let aircraft_edge_modes: BTreeMap<
+            String,
+            (Option<AircraftEdgeMode>, Option<AircraftEdgeMode>),
+        > = self
+            .object_list
+            .iter()
+            .filter(|object| object.category == ObjectCategory::Aircraft)
+            .filter(|object| object.spawn_from_edge.is_some() || object.retreat_to_edge.is_some())
+            .map(|object| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    (object.spawn_from_edge, object.retreat_to_edge),
+                )
+            })
+            .collect();
+        let non_default_globals = self.general.aircraft_spawn_from_edge != AircraftEdgeMode::Owner
+            || self.general.aircraft_retreat_to_edge != AircraftEdgeMode::Owner;
+        if self.phobos && (!aircraft_edge_modes.is_empty() || non_default_globals) {
+            b"phobos-reinforcement-aircraft-edge-v1".hash(&mut hasher);
+            self.general.aircraft_spawn_from_edge.hash(&mut hasher);
+            self.general.aircraft_retreat_to_edge.hash(&mut hasher);
+            aircraft_edge_modes.hash(&mut hasher);
         }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
@@ -990,6 +1071,18 @@ impl RuleSet {
                 })
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
+        }
+        // Phobos `[AudioVisual] PoseDir.Production` and `PoseDir.Field` decide
+        // the default direction of produced aircraft and field landings. Stock
+        // data sets neither, so it adds no tag; a key that only repeats the
+        // fallback still names the rule the match plays under.
+        if self.phobos
+            && (self.general.pose_dir_production_override.is_some()
+                || self.general.pose_dir_field_override.is_some())
+        {
+            b"phobos-pose-dir-split-v1".hash(&mut hasher);
+            self.general.pose_dir_production_override.hash(&mut hasher);
+            self.general.pose_dir_field_override.hash(&mut hasher);
         }
         if self.object_list.iter().any(|object| {
             object.health_bar_permanent()
@@ -2306,8 +2399,8 @@ impl RuleSet {
             b"per-factory-queues".hash(&mut hasher);
         }
         // Routes and the number of re-paths answered in a frame can change.
-        if self.general.astar_corridor {
-            b"astar-corridor-v18".hash(&mut hasher);
+        if let Some(tag) = pathfinder {
+            tag.hash(&mut hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock
         // rules keep their existing config hash while explicit `=no` differs.
@@ -2366,6 +2459,27 @@ impl RuleSet {
                 self.general.paradrop_mission.hash(&mut hasher);
                 self.general.ai_paradrop_mission.hash(&mut hasher);
                 paradrop_missions.hash(&mut hasher);
+            }
+            // The paradrop plane's drop spacing decides when units land, and a
+            // negative end delay decides whether it leaves the map at all. Both
+            // keys live in AircraftTypeExt, so only an AircraftType's authored
+            // value counts; default values add no tag, so a game with none
+            // keeps its identity.
+            let paradrop_delays = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                if object.category != crate::rules::object_type::ObjectCategory::Aircraft {
+                    return None;
+                }
+                let value = (object.paradrop_delay(), object.paradrop_end_delay());
+                (value.0.is_some() || value.1.is_some()).then_some((&object.id, value))
+            }));
+            if self.general.paradrop_delay != 5
+                || self.general.paradrop_end_delay != 5
+                || !paradrop_delays.is_empty()
+            {
+                b"phobos-paradrop-delay-v1".hash(&mut hasher);
+                self.general.paradrop_delay.hash(&mut hasher);
+                self.general.paradrop_end_delay.hash(&mut hasher);
+                paradrop_delays.hash(&mut hasher);
             }
             let guard_ranges = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 let value = (object.area_guard_range, object.max_guard_range);
@@ -2976,13 +3090,29 @@ impl RuleSet {
             .map(|object| (object.id.to_ascii_uppercase(), object))
             .collect::<BTreeMap<_, _>>();
         // Phobos `Refinery.UseNormalActiveAnim=` changes the opening slots and
-        // the storage update, and ART is not part of `source_ini_hash`. Present,
-        // it adds a tag; absent, nothing is added, so older saves keep theirs.
-        let plays_refinery_normal = buildings.values().any(|object| {
-            self.art_registry
-                .resolve_metadata_entry(&object.id, &object.image)
-                .is_some_and(|entry| entry.refinery_use_normal_active_anim)
-        });
+        // the storage update, and ART is not part of `source_ini_hash`. The
+        // key belongs to one BuildingType, so the digest names each building's
+        // flag; a single "some refinery" tag would collide when two ART files
+        // put it on different types. Absent from every building, nothing is
+        // added, so older saves keep their identity.
+        let refinery_normal = buildings
+            .iter()
+            .map(|(name, object)| {
+                (
+                    name.as_str(),
+                    object.refinery
+                        && self
+                            .art_registry
+                            .resolve_metadata_entry(&object.id, &object.image)
+                            .is_some_and(|entry| entry.refinery_use_normal_active_anim),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        if refinery_normal.values().any(|plays| *plays) {
+            b"phobos-refinery-normal-active-anim-v2".hash(hasher);
+            refinery_normal.hash(hasher);
+        }
+        drop(refinery_normal);
         for (name, object) in buildings {
             name.hash(hasher);
             object.powered.hash(hasher);
@@ -3017,8 +3147,22 @@ impl RuleSet {
             slots.sort_by_key(|config| config.native_slot);
             slots.hash(hasher);
         }
-        if self.phobos() && plays_refinery_normal {
-            b"phobos-refinery-normal-active-anim-v1".hash(hasher);
+        // Phobos `AircraftExt::GetLandingDir` changes every dock landing, even
+        // with no `LandingDir`/`AircraftDockingDir` authored: a building link
+        // defaults to PoseDir instead of the stock contact facing. Keep the
+        // resolved per-type overrides next to that switch; source text alone
+        // does not distinguish a game where Phobos is off.
+        if self.phobos() {
+            b"phobos-landing-direction-v1".hash(hasher);
+            for object in &self.object_list {
+                if object.phobos_landing_dir.is_some()
+                    || !object.phobos_aircraft_docking_dirs.is_empty()
+                {
+                    object.id.to_ascii_uppercase().hash(hasher);
+                    object.phobos_landing_dir.hash(hasher);
+                    object.phobos_aircraft_docking_dirs.hash(hasher);
+                }
+            }
         }
     }
 

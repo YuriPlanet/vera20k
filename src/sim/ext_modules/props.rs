@@ -587,6 +587,7 @@ impl Reader<'_> {
                 i64::from(object_seen_by(
                     self.interner,
                     self.session,
+                    self.houses,
                     self.fog,
                     self.alliances,
                     self.resolved_terrain,

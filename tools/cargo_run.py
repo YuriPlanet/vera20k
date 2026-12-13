@@ -872,7 +872,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                 'before retrying; protected files were preserved.')
         # A profile's first build in this cache starts from another cache's
         # dependency outputs; see tools/_cargo_seed.py.
-        if not session.joining and profile and not (target / profile).exists():
+        if not session.joining and profile and not (target / profile / '.fingerprint').exists():
             try:
                 if summary := seed(root, store, target, profile):
                     print(summary, file=sys.stderr, flush=True)

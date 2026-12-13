@@ -151,7 +151,7 @@ impl<'de, T: Copy + Deserialize<'de>> Deserialize<'de> for PagedIndex<T> {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
 

@@ -117,6 +117,49 @@ fn host_changes_preserve_peer_ready_until_service_update_and_removal_reindexes_l
     );
 }
 
+/// In a VERA room the host drags an AI to another team, then changes its
+/// difficulty: it stays on that team. The row change used to reset the
+/// team, so the AI jumped back to the first team box.
+#[test]
+fn a_vera_room_ai_keeps_its_team_when_its_difficulty_changes() {
+    use crate::skirmish_launch::{AiDifficulty, LaunchTeam};
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(network_fixture(), true, Some(7), true)
+        .unwrap();
+    session
+        .choose_network_row_kind(0, super::NetworkRowKind::Ai(AiDifficulty::Easy))
+        .unwrap();
+    let mut slot = session.network_row_choices(0).unwrap();
+    slot.team = LaunchTeam::Team(1);
+    session.set_network_row_choices(0, slot).unwrap();
+    session
+        .choose_network_row_kind(0, super::NetworkRowKind::Ai(AiDifficulty::Hard))
+        .unwrap();
+    assert_eq!(session.network_display_ai(0), Some(AiDifficulty::Hard));
+    assert_eq!(session.network_row_choices(0).unwrap().team, LaunchTeam::Team(1));
+}
+
+/// The room's "Players N/places" count: people seated to play and AI,
+/// against the map's seats in a room that does not share bases.
+#[test]
+fn a_vera_room_counts_its_players_and_ai_against_its_places() {
+    use crate::skirmish_launch::AiDifficulty;
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(network_fixture(), true, Some(7), true)
+        .unwrap();
+    let (people, places) = session.network_player_places().unwrap();
+    assert_eq!(places, usize::from(session.network_player_row_limit()));
+    let free = session.network_ai_seat().unwrap();
+    session
+        .choose_network_row_kind(free, super::NetworkRowKind::Ai(AiDifficulty::Easy))
+        .unwrap();
+    assert_eq!(session.network_player_places(), Some((people + 1, places)));
+}
+
 #[test]
 fn kick_unbinds_row_but_departure_owns_source_roster_compaction() {
     let mut session = MatchSession::default();
@@ -152,6 +195,129 @@ fn kick_unbinds_row_but_departure_owns_source_roster_compaction() {
     assert_eq!(setup.local_player_index, 0);
     assert_eq!(setup.required_start_count(), 2);
     assert!(setup.house_roster_is_consistent());
+}
+
+#[test]
+fn shared_start_rows_leave_a_second_start_for_an_opponent() {
+    use super::SeatPick;
+    use crate::app::match_protocol::network_setup::starts_needed;
+    use crate::skirmish_launch::LaunchStartPosition::{Auto, Position};
+    use crate::ui::multiplayer_setup::SetupFlavor;
+
+    let mut launch = network_fixture();
+    launch.local_player_index = 0;
+    let mode = launch.mode.clone();
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::Wol);
+    session
+        .accept_network_setup(launch, true, Some(7), true)
+        .unwrap();
+    session
+        .select_network_map(mode, "TWO.MAP".into(), 2)
+        .unwrap();
+    session.set_network_teams(None).unwrap();
+    session.set_network_people_limit(4).unwrap();
+    session.set_network_spectators(false).unwrap();
+    session
+        .set_network_seat_picks(&[0, 1].map(|row| (row, SeatPick::Start(Auto))))
+        .unwrap();
+    assert_eq!(session.network_join_row(false), None);
+    session
+        .set_network_seat_picks(&[0, 1].map(|row| (row, SeatPick::Start(Position(1)))))
+        .unwrap();
+    assert_eq!(session.network_join_row(false), Some((2, false)));
+    assert_eq!(session.network_ai_seat(), Some(2));
+    let mut third = session.network_setup().unwrap().humans[0].clone();
+    third.raw_slot_index = Some(2);
+    third.slot.start_position = Auto;
+    third.name = "Third".into();
+    session.add_network_participant(third).unwrap();
+    assert_eq!(session.network_join_row(false), None);
+    assert!(!session.network_over_capacity());
+    assert_eq!(session.network_people_capacity(), Some(3));
+    // The opponent stays in row 2. Losing one controller does not free
+    // either map start, even though row 1 is now open in the roster.
+    let mut departed = session.clone();
+    departed.remove_network_participant(1).unwrap();
+    assert_eq!(departed.network_people_capacity(), Some(2));
+    assert_eq!(departed.network_join_row(false), None);
+    assert_eq!(departed.network_ai_seat(), None);
+    departed.remove_network_participant(1).unwrap();
+    assert_eq!(departed.network_join_row(false), Some((1, false)));
+    for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
+        assert_eq!(
+            starts_needed(session.network_setup().unwrap(), false, flavor),
+            2
+        );
+    }
+
+    session
+        .set_network_seat_picks(&[(1, SeatPick::Start(Auto))])
+        .unwrap();
+    for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
+        assert_eq!(
+            starts_needed(session.network_setup().unwrap(), false, flavor),
+            3
+        );
+    }
+}
+
+#[test]
+fn shared_start_rows_survive_team_changes_and_smaller_maps_with_a_human_or_ai_opponent() {
+    use super::{NetworkRowKind, SeatPick};
+    use crate::skirmish_launch::{
+        AiDifficulty,
+        LaunchStartPosition::{Auto, Position},
+    };
+
+    for ai in [false, true] {
+        let mut launch = network_fixture();
+        launch.local_player_index = 0;
+        let mode = launch.mode.clone();
+        let mut session = MatchSession::default();
+        session.enter_network(super::NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(launch, true, Some(7), true)
+            .unwrap();
+        session
+            .select_network_map(mode.clone(), "Three.map".into(), 3)
+            .unwrap();
+        session
+            .set_network_seat_picks(&[0, 1].map(|row| (row, SeatPick::Start(Position(1)))))
+            .unwrap();
+        if ai {
+            session
+                .set_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        } else {
+            let mut third = session.network_setup().unwrap().humans[0].clone();
+            third.raw_slot_index = Some(2);
+            third.slot.start_position = Auto;
+            third.name = "Opponent".into();
+            session.add_network_participant(third).unwrap();
+        }
+        session
+            .select_network_map(mode.clone(), "Two.map".into(), 2)
+            .unwrap();
+        session.set_network_teams(Some(2)).unwrap();
+        session.set_network_teams(None).unwrap();
+        session
+            .select_network_map(mode, "Two.map".into(), 2)
+            .unwrap();
+        let launch = session.network_setup().unwrap();
+        assert!(launch.humans.iter().all(|human| !human.is_observer()));
+        assert_eq!(launch.humans.len() + launch.opponents.len(), 3);
+        assert_eq!(
+            launch.human_start_owners().count() + launch.opponents.len(),
+            2
+        );
+        assert_eq!(session.network_free_row(false), None);
+        assert_eq!(session.network_people_capacity(), Some(3));
+        if ai {
+            assert_eq!(session.free_network_seat_for_newcomer().unwrap(), Some(2));
+            assert_eq!(session.network_join_row(false), Some((2, false)));
+        }
+    }
 }
 
 #[test]

@@ -28,6 +28,7 @@ pub const WAITING: &str = "@Waiting@";
 pub const EASY_AI: &str = "@EasyAI@";
 pub const MEDIUM_AI: &str = "@MediumAI@";
 pub const HARD_AI: &str = "@HardAI@";
+pub const VERA_AI: &str = "@VeraAI@";
 pub const OPEN_OBSERVER: &str = "@OpenObserver@";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

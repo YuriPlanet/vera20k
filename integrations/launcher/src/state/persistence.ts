@@ -2,6 +2,7 @@ import { clampAudioVolume } from '../features/audioCues';
 import { resolveAvatarUrl } from '../features/avatars';
 import { recordRecentMapList, saveLocalRecentMaps } from '../features/mapLibraryTools';
 import { clampMenuMusicVolume } from '../features/menuMusic';
+import { wireNameToAiDifficulty } from '../features/teamTools';
 import {
   isTauriRuntime,
   saveConfig,
@@ -87,7 +88,7 @@ export function hydrateSkirmishSetup(saved: SavedSkirmishSetup): void {
       colorIndex: typeof s.colorIndex === 'number' && s.colorIndex >= 0 ? s.colorIndex : idx % 8,
       team: typeof s.team === 'number' && s.team >= -1 && s.team < 15 ? s.team : -1,
       start: typeof s.start === 'number' && s.start >= 0 ? s.start : 0,
-      aiDifficulty: s.aiDifficulty === 0 ? 0 : s.aiDifficulty === 2 ? 2 : 1,
+      aiDifficulty: wireNameToAiDifficulty(s.aiDifficulty),
     }));
     if (clean.some((s) => !s.isAi)) {
       sk.seats = clean;

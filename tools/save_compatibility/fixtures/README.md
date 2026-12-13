@@ -89,6 +89,8 @@ and executes the saved command before it accepts the fixture.
 | `move-together.sav` | `15140f9f7f` (Move Together orders) | `skirmish` |
 | `m2-epoch3-skirmish.sav` | First Milestone 2 epoch-3 save (live `APC` and `POST`) | `skirmish` |
 | `m2-epoch3-corridor.sav` | `f50478403a` (Milestone 2 with corridor orders, before group pacing) | `skirmish` |
+| `adaptive-commander.sav` | `529628ff6f` (selectable VERA AI) | `skirmish` |
+| `ai-building-queue.sav` | `c7645db23c` (AI building queue and runtime structure queue gates) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -292,6 +294,11 @@ both maps empty and keep their queued searches and turn order.
 The `move-together` writer stores active group pacing in `PathBatch`, layout
 `0xBDCF5E7F`. Existing saves resume with no synchronized orders. Any formation
 arrivals and vehicle files already in a save stay in effect.
+
+The `adaptive-commander` writer stores the VERA AI profile and its current
+strategy, layout `0xA4AA8C96`. Earlier commanders keep their existing
+profile and resume with the default strategy. The migration tests cover
+both an active search and an empty search in the binary format.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

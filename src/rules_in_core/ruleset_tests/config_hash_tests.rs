@@ -1477,3 +1477,113 @@ fn simulation_config_hash_covers_spawner_blackout_and_missile_cell() {
         "the non-default MissileSpawnAttackCell changes the Phobos digest"
     );
 }
+
+#[test]
+fn simulation_config_hash_covers_per_aircraft_curley_shuffle() {
+    let aircraft = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=100\n{key}"
+        )))
+        .unwrap()
+    };
+    let inherited = aircraft("");
+    assert_ne!(
+        inherited.simulation_config_hash(),
+        aircraft("CurleyShuffle=no\n").simulation_config_hash(),
+        "an authored per-type CurleyShuffle changes the Phobos digest"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_per_aircraft_is_a_loaner() {
+    let aircraft = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=100\n{key}"
+        )))
+        .unwrap()
+    };
+    let absent = aircraft("");
+    assert_ne!(
+        absent.simulation_config_hash(),
+        aircraft("IsALoaner=yes\n").simulation_config_hash(),
+        "an authored IsALoaner changes the Phobos digest"
+    );
+    assert_ne!(
+        aircraft("IsALoaner=yes\n").simulation_config_hash(),
+        aircraft("IsALoaner=no\n").simulation_config_hash(),
+        "the two authored IsALoaner values are distinct"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=100\nAirportBound=yes\n\
+             [BuildingTypes]\n0=GAAIRC\n[GAAIRC]\nStrength=1000\nNumberOfDocks=2\n",
+        ))
+        .expect("landing rules")
+    };
+    let base = make();
+    let mut aircraft = make();
+    aircraft
+        .object_mut_for_test("ORCA")
+        .expect("ORCA")
+        .phobos_landing_dir = Some(64);
+    assert_eq!(base.source_ini_hash(), aircraft.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        aircraft.simulation_config_hash(),
+        "LandingDir enters the Phobos identity"
+    );
+
+    let mut dock = make();
+    dock.object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dirs[1] = Some(96);
+    assert_eq!(base.source_ini_hash(), dock.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        dock.simulation_config_hash(),
+        "AircraftDockingDir1 enters the Phobos identity"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let off_hash = off.simulation_config_hash();
+    off.object_mut_for_test("ORCA")
+        .expect("ORCA")
+        .phobos_landing_dir = Some(64);
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the stock landing path ignores the key"
+    );
+}
+
+#[test]
+fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
+    let make = |art: &str| {
+        let ini = IniFile::from_str(
+            "[General]\n[BuildingTypes]\n0=A\n1=B\n[A]\nStrength=100\nRefinery=yes\n\
+             [B]\nStrength=100\nRefinery=yes\n",
+        );
+        let art = IniFile::from_str(art);
+        let mut rules = RuleSet::from_ini(&ini).expect("refinery rules");
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    let on_a = make(
+        "[A]\nRefinery.UseNormalActiveAnim=yes\n\
+         [B]\nRefinery.UseNormalActiveAnim=no\n",
+    );
+    let on_b = make(
+        "[A]\nRefinery.UseNormalActiveAnim=no\n\
+         [B]\nRefinery.UseNormalActiveAnim=yes\n",
+    );
+    assert_ne!(
+        on_a.simulation_config_hash(),
+        on_b.simulation_config_hash(),
+        "the digest names the building type, not just that some refinery has the key"
+    );
+}

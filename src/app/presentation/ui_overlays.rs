@@ -516,7 +516,7 @@ fn health_strip_widened(
         viewer,
         entity.position.rx(),
         entity.position.ry(),
-        sim.effective_fog_of_war(Some(viewer)),
+        sim.requires_local_sight(viewer),
         sim.resolved_terrain(),
     )
 }
@@ -744,7 +744,7 @@ pub(crate) fn module_status_anchor(
             viewer,
             entity.position.rx(),
             entity.position.ry(),
-            sim.effective_fog_of_war(Some(viewer)),
+            sim.requires_local_sight(viewer),
             sim.resolved_terrain(),
         ) {
             return None;

@@ -5,16 +5,16 @@ Revenge. You need your own copy of Yuri's Revenge 1.001, for example from
 The Ultimate Collection on Steam or the EA app.
 
 GETTING STARTED
-On Windows, the installer sets everything up: it wrote config.toml in the
+On Windows, the installer records the game folder in VERA.INI in the
 install folder, where VERA20k also keeps its settings, logs, saves and
 replays. To use another game folder, run the installer again.
 
 On macOS, drag VERA20k from the disk image into Applications and open it.
 It looks for Yuri's Revenge in Porting Kit,
 Wineskin and CrossOver installs and offers the one it finds, or asks you to
-choose the folder. It keeps config.toml, its settings, logs, saves and replays
+choose the folder. It keeps VERA.INI, logs, saves and replays
 in ~/Library/Application Support/VERA20k (in Finder, choose Go > Go to
-Folder). To use another game folder, change ra2_dir in that config.toml.
+Folder). To use another game folder, change [Paths] GameDir in that VERA.INI.
 
 On Linux, make the AppImage executable (chmod +x, or Properties in your file
 manager) and open it. It looks for Yuri's Revenge beside the AppImage, in
@@ -23,9 +23,9 @@ PlayOnLinux and CrossOver), and in folders you copied it to in your home
 folder or on a USB drive. It offers the one it finds, or asks you to choose
 the folder; it asks with zenity or kdialog, and without either it uses the
 one it finds. If it finds none, copy the game into
-~/.local/share/VERA20k/ra2 and press Try Again. It keeps config.toml, its
+~/.local/share/VERA20k/ra2 and press Try Again. It keeps VERA.INI, its
 settings, logs, saves and replays in ~/.local/share/VERA20k. To use another
-game folder, change ra2_dir in that config.toml.
+game folder, change [Paths] GameDir in that VERA.INI.
 
 SNOW MAPS
 Map makers can copy vera_ice.mix and vera_ice_tiles.ini from the Terrain

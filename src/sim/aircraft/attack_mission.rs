@@ -83,7 +83,9 @@ pub(crate) struct StrikeFacts {
     pub strafe: bool,
     /// IFlyControl `+0x1C` (`0x0041B840`): `Fighter=` (AircraftType `+0xE0E`).
     pub fighter: bool,
-    /// `[General] CurleyShuffle=` (Rules `+0x17E1`).
+    /// `AircraftTypeExt::CurleyShuffle.Get(RulesClass::Instance->CurleyShuffle)`
+    /// (the global is Rules `+0x17E1`; Phobos hooks `0x4183C3`, `0x418671`,
+    /// `0x418733`, `0x418782` read the type's nullable value first).
     pub curley_shuffle: bool,
     /// Weapon 0's `ROF=` (`+0xB0`) and `Range=` (`+0xB4`, leptons), read
     /// through GetWeapon(0) whatever slot fired.

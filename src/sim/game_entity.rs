@@ -38,7 +38,62 @@ mod emp;
 mod foot_air;
 mod pip_fill;
 mod type_conversion;
+/// The bomb an old `0xE033_4F41` save wrote in each entity's cache reaches
+/// the converter through this map, not through a field on [`GameEntity`].
+/// Decoding sets the entity id from the preceding `stable_id`, so the
+/// zero-sized wire slot can hand the record to the snapshot's store owner.
+mod legacy_bomb_wire;
+mod legacy_miner_wire;
+mod legacy_slave_wire;
+
+/// The five manager records that still have an entity read/save cache
+/// (miner, capture, spawn, cloak and bomb) belong to world-owned stores now.
+/// A current save omits them and restores them from `manager_stores`; an old
+/// save still carries them, so the historical codec reads and writes them.
+/// The slave manager dropped its cache in #5486 and uses
+/// [`legacy_slave_wire`].
+mod legacy_manager_cache {
+    use std::marker::PhantomData;
+
+    use serde::Deserialize;
+    use serde::de::{self, Visitor};
+
+    use crate::util::save_codec;
+
+    pub(super) fn absent<T>(_value: &T) -> bool {
+        !save_codec::historical_layout()
+    }
+
+    pub(super) fn deserialize<'de, D, T>(deserializer: D) -> Result<Option<Box<T>>, D::Error>
+    where
+        D: de::Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        if save_codec::historical_layout() {
+            Option::<Box<T>>::deserialize(deserializer)
+        } else {
+            deserializer.deserialize_unit_struct("ManagerCache", Absent(PhantomData))
+        }
+    }
+
+    struct Absent<T>(PhantomData<T>);
+
+    impl<'de, T> Visitor<'de> for Absent<T> {
+        type Value = Option<Box<T>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("no manager cache in this layout")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+    }
+}
+
 mod wire;
+mod save_order;
+pub use save_order::read_early_columns;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
@@ -786,6 +841,9 @@ pub struct Seldom {
     /// [`DeployVoiceSuppression`]: crate::sim::world::DeployVoiceSuppression
     #[serde(default)]
     pub suppress_deploy_voice: crate::sim::world::DeployVoiceSuppression,
+    // Preserve the released file position. Only the hot row owns a timer.
+    #[serde(default, rename = "rearm_timer")]
+    wire_rearm: save_order::RearmSlot,
     /// The radar combat flash countdown (`TechnoClass+0x174`). The
     /// constructor starts it at the current frame with no duration
     /// (`0x006F2C1C..0x006F2C28`); ReceiveDamage restarts it with
@@ -1111,6 +1169,40 @@ impl crate::util::sparse::SparseDefault for AresPart {
         static DEFAULT: std::sync::LazyLock<AresPart> = std::sync::LazyLock::new(AresPart::default);
         &DEFAULT
     }
+}
+
+/// Old layout bombs decoded off the entity records, keyed by carrier.
+pub(crate) fn take_legacy_bombs() -> std::collections::BTreeMap<u64, crate::sim::bomb::Bomb> {
+    legacy_bomb_wire::take_decoded()
+}
+
+/// Clear any old-layout bomb records before a new snapshot decode.
+pub fn clear_legacy_bomb_decode() {
+    legacy_bomb_wire::clear_decoded();
+    legacy_bomb_wire::clear_seeded();
+}
+
+/// Old layout slave managers decoded off the entity records, keyed by master.
+pub(crate) fn take_legacy_slave_managers()
+-> std::collections::BTreeMap<u64, crate::sim::slave_manager::SlaveManager> {
+    legacy_slave_wire::take_decoded()
+}
+
+/// Clear any old-layout slave-manager records before a new snapshot decode.
+pub fn clear_legacy_slave_manager_decode() {
+    legacy_slave_wire::clear_decoded();
+    legacy_slave_wire::clear_seeded();
+}
+
+/// Old layout miner records decoded off the entity records, keyed by owner.
+pub(crate) fn take_legacy_miners() -> std::collections::BTreeMap<u64, crate::sim::miner::Miner> {
+    legacy_miner_wire::take_decoded()
+}
+
+/// Clear any old-layout miner records before a new snapshot decode.
+pub fn clear_legacy_miner_decode() {
+    legacy_miner_wire::clear_decoded();
+    legacy_miner_wire::clear_seeded();
 }
 
 mod behind_indicator;
@@ -1812,6 +1904,7 @@ impl GameEntity {
 
     /// AircraftUnlimbo4143A8..4143F2, only after Foot placement succeeds.
     /// GetWeapon(0) uses the same tier/slot authority as production combat.
+    /// Phobos `IsALoaner` supplies the whole +3D4 answer when authored.
     pub(crate) fn retain_aircraft_unlimbo_control(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
@@ -1825,6 +1918,15 @@ impl GameEntity {
         else {
             return;
         };
+        // Phobos AircraftClass_UnLimbo_CargoPlane @ 0x4143A8: an authored
+        // IsALoaner writes +0x3D4 and skips the stock branches below;
+        // SkipGameCode 0x4143F2 resumes at the UnLimbo tail.
+        if rules.phobos()
+            && let Some(is_a_loaner) = object.phobos_is_a_loaner()
+        {
+            self.seldom.mission_only.apply_is_a_loaner(is_a_loaner);
+            return;
+        }
         let camera =
             crate::sim::combat::combat_weapon::primary_for_tier(object, self.veterancy.rank())
                 .and_then(|id| rules.weapon(id))
@@ -1991,6 +2093,30 @@ impl GameEntity {
     pub(crate) fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
         &mut self.attachments_mut().passenger_role
+    }
+
+    /// Fixtures install an old-layout bomb into the compatibility map the
+    /// historical writer emits; the live world never calls this.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn seed_legacy_bomb_for_test(&self, bomb: crate::sim::bomb::Bomb) {
+        legacy_bomb_wire::seed(self.stable_id, bomb);
+    }
+
+    /// Fixtures install an old-layout slave manager into the same compatibility
+    /// map; the historical writer and the converter read it back.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn seed_legacy_slave_for_test(
+        &self,
+        manager: crate::sim::slave_manager::SlaveManager,
+    ) {
+        legacy_slave_wire::seed(self.stable_id, manager);
+    }
+
+    /// Fixtures install an old-layout miner into the compatibility map the
+    /// historical writer emits; the live world never calls this.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn seed_legacy_miner_for_test(&self, miner: crate::sim::miner::Miner) {
+        legacy_miner_wire::seed(self.stable_id, miner);
     }
 
     /// The reversible mind-control manager owned by this controller, if any.
@@ -2487,6 +2613,7 @@ impl GameEntity {
                 local_control_group: None,
                 discovery: Default::default(),
                 suppress_deploy_voice: Default::default(),
+                wire_rearm: Default::default(),
                 barrel_elevation: crate::sim::movement::FacingClass::new(0, BARREL_ELEVATION_ROT),
                 unit_follower: None,
                 is_unit_follower: false,

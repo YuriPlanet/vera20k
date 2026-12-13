@@ -839,7 +839,13 @@ impl LoadingSession {
         // Phobos SkirmishUnlimitedColors is a rules-owned conversion the caller
         // stamps on the request; a test or a load without rules keeps vanilla.
         let skirmish_colors = request.skirmish_colors().unwrap_or_default();
-        let native = match request.skirmish_launch_session() {
+        // Network campaigns build the map's own Houses. Loading still
+        // tracks every connected player, including those sharing a House.
+        let players = match request.startup() {
+            LoadingStartup::Network(network) => Some(network.launch_session()),
+            _ => request.skirmish_launch_session(),
+        };
+        let native = match players {
             Some(skirmish_launch_session) => {
                 let variant = if skirmish_launch_session.local_player().is_observer() {
                     Some(LoadingArtVariant::Observer)
@@ -1184,6 +1190,11 @@ fn play_startup_personal_rules(
                 Default::default()
             }),
         LoadingStartup::AuthoredCampaignReplay { .. } => Default::default(),
+        LoadingStartup::Campaign(_) => {
+            let mut rules = process_assets.personal_rules().clone();
+            rules.set_retail_pathfinding(false);
+            rules
+        }
         LoadingStartup::Replay { launch, .. } => {
             launch.personal_rules().cloned().unwrap_or_default()
         }

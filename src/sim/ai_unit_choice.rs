@@ -227,24 +227,21 @@ pub(crate) fn choose(
         )
         .is_some()
     };
+    let last_stand = house.commander_last_stand();
     if current != -1
-        && (!player_rules
-            || rules
-                .type_array_at(kind.category(), current)
-                .is_some_and(|ty| {
-                    production
-                        .factories()
-                        .view(owner, crate::sim::production::category_for_object(ty))
-                        .is_some_and(|factory| factory.object.is_some())
-                        || available(ty)
-                }))
+        && ((!player_rules && !last_stand)
+            || rules.type_array_at(kind.category(), current).is_some_and(|ty| {
+                production.factories().view(owner, crate::sim::production::category_for_object(ty))
+                    .is_some_and(|factory| factory.object.is_some())
+                    || (!last_stand && available(ty))
+            }))
     {
         return;
     }
     let fill_earliest_percent =
         house.difficulty_value(&rules.general.fill_earliest_team_probability);
     let commander = house.plays_commander();
-    let choice = match matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::NavalUnit)
+    let choice = match (!last_stand && matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::NavalUnit))
         .then(|| harvester_choice(interner, type_tech_levels, session, &*houses, rules, owner))
         .flatten()
         .filter(|&index| {

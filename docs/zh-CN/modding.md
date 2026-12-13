@@ -67,7 +67,7 @@ VERA20k 使用两个文件夹：它自己的文件夹和游戏文件夹。mod �
 | 存放 `.yrm`、`.map` 或 `.mpr` 文件的 `Maps` 文件夹 | 把你的地图加入遭遇战。带自己客户端目录的 mod 使用该目录。文件夹不存在就新建。在线下载的地图也放这里。 |
 | `vera20k.<language>.ini` | 添加语言，或改动游戏文本。见[翻译](../../src/i18n/README.md)。 |
 
-`config.toml` 也在这里。它说明游戏文件夹的位置和要玩哪个 mod；Mods 菜单会替你写入 mod。其余内容由游戏自己写，例如 `VERA.INI`（你的选项和热键）、`saves`、`replays` 和 `logs`。
+这里的 `VERA.INI` 保存游戏文件夹、当前模组、选项和热键。Mods 菜单会自动保存你的选择。
 
 美术、声音和 `rulesmd.ini` 这类文件直接放在这个文件夹里不起作用。它们要放进 mod 的文件夹。不要把这个文件夹分享给别人，因为里面存着你的在线登录信息。
 
@@ -155,7 +155,7 @@ MoviePrefix=movies_example
 Ares=yes
 ```
 
-- `[Files]` 命名 INI 根和目录。该段一旦出现，就从原版默认值开始；省略的键保留这些默认值，而不是继承宿主自定义的文件名。没有该段时，mod 继承宿主的 `[ini]` 设置。
+- `[Files]` 命名 INI 根和目录。该段一旦出现，就从原版默认值开始；省略的键保留这些默认值，而不是继承宿主自定义的文件名。没有该段时，mod 继承宿主的 `[INI]` 设置。
 - `[Archives]` 替换现有启动槽中的名称，保留其顺序和回退规则。省略的键保留原版名称。它不会扫描其他档案。
 - `[Extensions] Kratos=yes` 让本次启动启用 Kratos，如同 mod 自带它一样。玩家的 Kratos 设置关闭时，VERA20k 会拒绝该 mod 并说明如何重新开启 Kratos。
 - `[Extensions] Ares=yes` 要求启动时就读取 Ares。玩家的 Ares 设置处于 Auto 时，它为本次启动启用该读取，而不改动已保存的设置。处于 Off 时，VERA20k 会拒绝该 mod 并告诉玩家如何启用。默认的 `Ares=no` 声明没有需求；它不会强制关闭 Ares。
@@ -178,15 +178,15 @@ mod 可以用 `ra2ts_l.bik` 或 `ra2ts_s.bik` 给主菜单和其他影片页面�
 
 此导入会用支持的地图和模式打开离线遭遇战。它应用普通模式 INI，并使用 VERA 的游戏选项。仅客户端可用的强制设置、随机地图、客户端专属战役，以及通过导入目录进行的多人游戏，都不在此路径内。`mod.ini` 中的显式加载段优先于客户端文件夹的文件。
 
-菜单把你的选择保存在 `config.toml` 的 `[paths]` 下，写为 `mod` 行；文件不存在时会在程序旁创建。你也可以自己写这一行：
+菜单把你的选择保存在 `VERA.INI` 的 `[Paths]` 下，写为 `mod` 行；文件不存在时会在程序旁创建。你也可以自己写这一行：
 
-```toml
-[paths]
-ra2_dir = "C:/Games/Red Alert 2"
-mod = "MyMod"
+```ini
+[Paths]
+GameDir=C:/Games/Red Alert 2
+Mod=MyMod
 ```
 
-程序名后的开关可以为一次启动选择 mod，无论 `config.toml` 怎么写。把它放到快捷方式上，就能一键启动 mod：
+程序名后的开关可以为一次启动选择 mod，无论 `VERA.INI` 怎么写。把它放到快捷方式上，就能一键启动 mod：
 
 | 开关 | 作用 |
 | --- | --- |
@@ -222,13 +222,14 @@ mod 可以附带文件列表 `mod-files.txt`。有它时，检查文件还会告
 <a id="the-game-folder"></a>
 ### 游戏文件夹
 
-这是你的《红色警戒 2：尤里的复仇》文件夹，里面有 `.mix` 文件。VERA20k 只读取它。`config.toml` 中的 `ra2_dir` 行说明它在哪里。那里要用正斜杠，即使在 Windows 上也是。用反斜杠时游戏读不了该文件：
+在 `VERA.INI` 的 `[Paths]` 下用 `GameDir` 指定含有 .mix 文件的游戏文件夹。Windows 路径可以直接使用反斜杠。
 
-```toml
-ra2_dir = "C:/Games/Red Alert 2"
+```ini
+[Paths]
+GameDir=C:/Games/Red Alert 2
 ```
 
-只要 `ra2_dir` 还没有指向游戏，macOS 应用和 Linux AppImage 启动时就会自己设置它。复制到 VERA20k 文件夹中的 `ra2` 文件夹（或其中的一个文件夹）里的游戏会直接使用，不再询问（在 Linux 上是 `~/.local/share/VERA20k/ra2`）。否则它们会寻找游戏，询问是否使用找到的第一个文件夹，或者打开文件夹选择窗口。在 Linux 上，这些询问需要 Zenity 或 KDialog。两者都没有时，AppImage 直接使用找到的第一个文件夹；但如果 `ra2_dir` 已经指向别的文件夹，就保留它。没有游戏时，错误画面会请你把游戏复制到这个 `ra2` 文件夹，并提供重新启动 VERA20k 和打开该文件夹的按钮。
+只要 `GameDir` 还没有指向游戏，macOS 应用和 Linux AppImage 启动时就会自己设置它。复制到 VERA20k 文件夹中的 `ra2` 文件夹（或其中的一个文件夹）里的游戏会直接使用，不再询问（在 Linux 上是 `~/.local/share/VERA20k/ra2`）。否则它们会寻找游戏，询问是否使用找到的第一个文件夹，或者打开文件夹选择窗口。在 Linux 上，这些询问需要 Zenity 或 KDialog。两者都没有时，AppImage 直接使用找到的第一个文件夹；但如果 `GameDir` 已经指向别的文件夹，就保留它。没有游戏时，错误画面会请你把游戏复制到这个 `ra2` 文件夹，并提供重新启动 VERA20k 和打开该文件夹的按钮。
 
 你不需要往这个文件夹里放任何东西。放进去的文件，如同在原版游戏中一样，会与每个 mod 一起使用，也会在不使用 mod 时使用。
 

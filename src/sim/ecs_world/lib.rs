@@ -215,6 +215,7 @@ pub mod sim {
     }
 
     pub mod snapshot {
+        pub mod retired_driver;
         pub mod saved_ids;
         pub mod static_sound;
     }

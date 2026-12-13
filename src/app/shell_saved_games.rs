@@ -40,6 +40,7 @@ pub enum SavedGameEffect {
     SetMainMenuTitle(String),
     RefreshMainMenuHover,
     LeaveMainMenuLoadPage,
+    OpenReplays,
     CloseInGameToMenu,
     WriteSaveGame {
         path: Option<PathBuf>,
@@ -786,6 +787,11 @@ fn apply_saved_game_outcome(
                     crate::i18n::tr("VERA:SaveFromOtherVersionText"),
                     false,
                 );
+            }
+        }
+        SavedSeedOutcome::OpenReplays => {
+            if *screen == GameScreen::MainMenu {
+                effects.push(SavedGameEffect::OpenReplays);
             }
         }
         SavedSeedOutcome::BeginConvert(source) => {

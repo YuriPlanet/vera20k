@@ -38,7 +38,7 @@ use crate::rules::ini_parser::IniFile;
 #[cfg(test)]
 use crate::rules::theme_ini::catalog_from_ini;
 pub use crate::rules::theme_ini::missing_install_music;
-use crate::rules::theme_ini::{ThemeCatalog, ThemeEntry};
+use crate::rules::theme_ini::{ThemeCatalog, ThemeEntry, theme_files};
 use crate::util::native_x87::X87Chop53;
 
 const MENU_THEME_SECTION: &str = "INTRO";
@@ -681,6 +681,15 @@ impl ThemeRuntime {
         }
     }
 
+    /// The Themes list uses the same bounds and eligibility as in-match
+    /// playback. Keep each song's actual index even when rows are filtered.
+    pub fn selectable_tracks(&self) -> impl Iterator<Item = (i32, &ThemeEntry)> {
+        let (lo, hi) = self.in_match_playlist();
+        (lo..hi)
+            .filter(|&index| self.is_allowed(index))
+            .filter_map(|index| self.entry(index).map(|entry| (index, entry)))
+    }
+
     fn next_song(&self, prev: i32, draw_main: &mut impl FnMut(i32, i32) -> i32) -> i32 {
         let (lo, hi) = self.in_match_playlist();
         self.next_song_in(prev, lo, hi, draw_main)
@@ -1147,7 +1156,7 @@ fn prepare_track(
     {
         return Some(track);
     }
-    for filename in [format!("{track_name}.wav"), format!("{track_name}.aud")] {
+    for filename in theme_files(track_name) {
         let Some(file) = assets.get_shared(&filename) else {
             continue;
         };
@@ -1161,12 +1170,16 @@ fn prepare_track(
     None
 }
 
-/// Whether a file's bytes decode through the same path the engine plays
-/// them with ([`prepare_file`]). `custom_music::load` calls this so only
-/// indexed, playable files enter the custom playlist; a non-audio file in
-/// `musics/` is silently skipped.
-pub fn track_bytes_loadable(bytes: &SharedBytes, opus: bool) -> bool {
-    prepare_file("", bytes, opus).is_some()
+/// Validate a custom track through the playback decoder and read its length
+/// once while indexing. AUD is already decoded to stereo at this point.
+pub(super) fn custom_track_duration(bytes: &SharedBytes, opus: bool) -> Option<u32> {
+    let track = prepare_file("", bytes, opus)?;
+    let seconds = match track.stream {
+        Some(TrackStream::Opus { .. }) => opus_file::duration_seconds(bytes),
+        Some(TrackStream::Wav(_)) => WavFile::parse(bytes)?.native_duration_seconds(),
+        None => u32::try_from((track.pcm.len() / 2).checked_div(track.sample_rate as usize)?).ok(),
+    };
+    Some(seconds.unwrap_or(0))
 }
 
 /// The first piece of a player's music file: Ogg Opus for a `.opus` file
@@ -1388,6 +1401,88 @@ mod tests {
         theme.initialize_catalog(&assets, gates(true));
         assert!(theme.entries().is_empty());
         std::fs::remove_dir_all(dir).expect("remove theme test assets");
+    }
+
+    #[test]
+    fn aud_only_themes_are_listed_selected_and_played() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new("theme-aud");
+        std::fs::write(
+            dir.path().join("thememd.ini"),
+            "[Themes]\n1=Missing\n2=Song\n3=Broken\n[Missing]\nSound=Absent\n\
+             [Song]\nSound=Track\n[Broken]\nSound=Bad\n",
+        )
+        .unwrap();
+        // Two seconds of mono 8 kHz IMA ADPCM in one chunk.
+        let mut aud = Vec::from(8000u16.to_le_bytes());
+        aud.extend(8008u32.to_le_bytes());
+        aud.extend(32000u32.to_le_bytes());
+        aud.extend([2, 99]);
+        aud.extend(8000u16.to_le_bytes());
+        aud.extend(32000u16.to_le_bytes());
+        aud.extend(0xDEAFu32.to_le_bytes());
+        std::fs::write(dir.path().join("bad.aud"), &aud).unwrap();
+        aud.resize(8020, 0);
+        std::fs::write(dir.path().join("track.aud"), aud).unwrap();
+
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let mut theme = ThemeRuntime::default();
+        theme.initialize_catalog(&assets, gates(true));
+        let listed: Vec<_> = theme
+            .selectable_tracks()
+            .map(|(index, track)| (index, track.duration_seconds))
+            .collect();
+        assert_eq!(listed, [(1, 2)]);
+        assert_eq!(theme.next_song(0, &mut |_, _| 1), 1);
+        assert_eq!(
+            missing_install_music(&assets),
+            [
+                "Absent.wav: music track unavailable",
+                "Bad.wav: music track unavailable"
+            ]
+        );
+        let track = prepare_track("Track", &assets, &theme.opus_sounds()).unwrap();
+        assert_eq!(track.sample_rate, 8000);
+        assert_eq!(track.count(), 32000, "two seconds upmixed to stereo");
+    }
+
+    #[test]
+    fn westwood_aud_themes_need_a_chunk_that_produces_samples() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new("theme-ws");
+        std::fs::write(
+            dir.path().join("thememd.ini"),
+            "[Themes]\n1=Empty\n2=Song\n[Empty]\nSound=NoOutput\n[Song]\nSound=Music\n",
+        )
+        .unwrap();
+        let write_song = |name: &str, chunks: &[u8]| {
+            let mut aud = Vec::from(8000u16.to_le_bytes());
+            aud.extend((9 * chunks.len() as u32).to_le_bytes());
+            aud.extend(1u32.to_le_bytes());
+            aud.extend([0, 1]);
+            for &command in chunks {
+                aud.extend(1u16.to_le_bytes());
+                aud.extend(1u16.to_le_bytes());
+                aud.extend(0xDEAFu32.to_le_bytes());
+                aud.push(command);
+            }
+            std::fs::write(dir.path().join(name), aud).unwrap();
+        };
+        write_song("nooutput.aud", &[0]);
+        write_song("music.aud", &[0, 0xC1]);
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let mut theme = ThemeRuntime::default();
+        theme.initialize_catalog(&assets, gates(true));
+        assert_eq!(theme.entries().len(), 2);
+        for (track, expected) in theme.entries().iter().zip([false, true]) {
+            assert_eq!(track.available, expected, "{}", track.sound);
+            assert_eq!(
+                prepare_track(&track.sound, &assets, &theme.opus_sounds()).is_some(),
+                expected
+            );
+        }
+        assert_eq!(
+            missing_install_music(&assets),
+            ["NoOutput.wav: music track unavailable"]
+        );
     }
 
     /// VERA: with no THEME.MIX, a theme's `<Sound>.opus` makes the entry

@@ -1031,7 +1031,8 @@ fn fly_landing_trigger(
 /// - Secondary (`0x004CF29A..0x004CF3CB`): within 0x100 with `may_slow`
 ///   and not HunterSeeker, toward the Target (DirectionToTarget
 ///   `0x005F3DB0`) when it has one and Ammo and does not strafe, else to
-///   the landing direction (IFlyControl `+0x10` shifted by 13, 0 for a
+///   the landing direction (stock IFlyControl `+0x10` shifted by 13, or the
+///   Phobos `LandingDir`/`AircraftDockingDir` 256-way heading, 0 for a
 ///   non-Aircraft); farther, toward `coord`. A latched Aircraft keeps it.
 /// - The height target (`0x004CF3D0..0x004CF4CF`): in cruise mode within
 ///   0x300, the destination's height above its ground; for IsDropship
@@ -1189,12 +1190,13 @@ fn fly_horizontal_step(
                         &*entities,
                         frame,
                         rules.general.pose_dir,
+                        rules,
+                        &*interner,
                     )
-                    .wrapping_shl(13)
                 } else {
                     0
                 };
-                (!locked).then_some(direction as u16)
+                (!locked).then_some(direction)
             }
         }
     } else {
@@ -1276,8 +1278,9 @@ fn fly_horizontal_step(
         &*entities,
         frame,
         rules.general.pose_dir,
-    )
-    .wrapping_shl(13) as u16;
+        rules,
+        &*interner,
+    );
     let landing_aligned =
         i32::from(landing_dir.wrapping_sub(core.body_facing().current(frame)) as i16).abs() < 16384;
     // Phobos `FlyLocomotionClass_StateUpdate_SpecialLanding` (`0x4CF190`):

@@ -38,7 +38,7 @@ pub fn checkout_root() -> &'static Path {
 }
 
 /// `GameConfig::load` as a process started in the checkout root sees it: the
-/// checkout's `config.toml`, else the retail directory beside the executable.
+/// checkout's `VERA.INI`, else the retail directory beside the executable.
 pub fn game_config() -> anyhow::Result<crate::util::config::GameConfig> {
     let executable = std::env::current_exe()?;
     crate::util::config::GameConfig::load_from(checkout_root(), &executable)

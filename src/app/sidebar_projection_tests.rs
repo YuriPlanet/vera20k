@@ -568,6 +568,7 @@ fn native_order_reaches_localized_views_scrolling_and_click_identity() {
                         type_id: item.type_id.clone(),
                         right: false,
                         shift: false,
+                        endless: false,
                         at_build_limit: item.at_build_limit,
                     },
                 );

@@ -370,8 +370,8 @@ pub fn passive_acquire_step(
 /// passive block, which keeps a loop-waypoint aircraft from searching at its
 /// airport.
 fn attack_move_paused(
-    interner: &crate::sim::intern::StringInterner,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
     on_bridge: bool,
     rules: &RuleSet,
@@ -389,8 +389,8 @@ fn attack_move_paused(
         return false;
     }
     let ammo = entity.ammo().map_or(0, |ammo| ammo.current());
-    let in_air =
-        crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) > 0;
+    // A height lookup off the map updates the shared fallback cell, even when empty.
+    let in_air = crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) > 0;
     ammo == 0 || !in_air
 }
 
@@ -2925,16 +2925,14 @@ mod tests {
                     .extended_aircraft_missions(rules.general.extended_aircraft_missions)),
             "the simulator interner resolves the extended type"
         );
+        let grid = crate::map::resolved_terrain::test_flat_ground_grid(4);
+        grid.stamp_dummy_cell_requested_coord(1, 1);
         assert!(
-            attack_move_paused(
-                &sim.interner,
-                sim.map.resolved_terrain.as_ref(),
-                entity,
-                false,
-                &rules
-            ),
+            attack_move_paused(&sim.interner, Some(&grid), entity, false, &rules),
             "empty"
         );
+        assert_eq!(grid.dummy_cell_requested_coord(), (10, 10));
+        let terrain = sim.map.resolved_terrain.as_ref();
 
         sim.substrate
             .entities
@@ -2945,13 +2943,7 @@ mod tests {
             .set_current_for_test(1);
         let entity = sim.substrate.entities.get(1).unwrap();
         assert!(
-            !attack_move_paused(
-                &sim.interner,
-                sim.map.resolved_terrain.as_ref(),
-                entity,
-                false,
-                &rules
-            ),
+            !attack_move_paused(&sim.interner, terrain, entity, false, &rules),
             "airborne with rounds"
         );
 
@@ -2963,13 +2955,7 @@ mod tests {
             .set_exact_z_leptons_for_test(Some(0));
         let entity = sim.substrate.entities.get(1).unwrap();
         assert!(
-            attack_move_paused(
-                &sim.interner,
-                sim.map.resolved_terrain.as_ref(),
-                entity,
-                false,
-                &rules
-            ),
+            attack_move_paused(&sim.interner, terrain, entity, false, &rules),
             "grounded"
         );
     }

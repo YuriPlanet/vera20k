@@ -247,7 +247,7 @@ fn cloud_workers_match_ordered_drifts_hits_births_and_expiry() {
     for frame in 2..16 {
         for (sim, batch) in [(&mut reference, false), (&mut batched, true)] {
             sim.session.set_binary_frame_for_test(frame);
-            super::gas::tick_cloud(sim, &rules, system, UninitContext::new(&rules), batch);
+            super::gas::tick_system(sim, &rules, system, UninitContext::new(&rules), batch);
         }
         let bytes =
             |s: &Simulation| crate::util::save_codec::serialize(s.particle_systems()).unwrap();

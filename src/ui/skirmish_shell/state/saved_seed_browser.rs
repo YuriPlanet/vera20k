@@ -40,6 +40,7 @@ pub const PROMPT: u16 = 0x40C;
 pub enum SavedSeedOutcome<I = SavedSeedFile> {
     Load(I),
     BeginConvert(I),
+    OpenReplays,
     Save {
         file_name: Option<I>,
         description: SeedDescription,
@@ -164,7 +165,9 @@ impl SavedSeedBrowserState<SavedSeedFile> {
 /// prompt top and centred), hidden until a browser shows them.
 fn spec(mode: SavedSeedMode) -> NodeSpec {
     use crate::ui::shell::geom::ShellAlign;
-    use crate::ui::shell::saved_games::{LOAD_LIST_HELP_KEY, LOAD_SAVED_GAME_PAGE as PAGE};
+    use crate::ui::shell::saved_games::{
+        LOAD_LIST_HELP_KEY, LOAD_SAVED_GAME_PAGE as PAGE, REPLAYS,
+    };
     let help = |node: NodeSpec, key| match mode {
         SavedSeedMode::Load => node.tooltip(key),
         _ => node,
@@ -206,6 +209,7 @@ fn spec(mode: SavedSeedMode) -> NodeSpec {
         ))
         .child(button((LOAD, "GUI:Load")))
         .child(help(button((DELETE, "GUI:Delete")), "VERA:DeleteSaveHelp"))
+        .children(PAGE.button(REPLAYS).map(|button| button.node()))
         .child(help(button((BACK, "GUI:Back")), PAGE.back.tooltip_key))
 }
 
@@ -578,6 +582,8 @@ mod tests {
                 SeedDescription::default()
             },
             last_write_time: time,
+            dimensions: None,
+            players: 4,
         }
     }
 

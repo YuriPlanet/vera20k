@@ -149,7 +149,7 @@ pub enum OriginalGameChange<'a> {
     Mod(&'a str),
     /// RA2 Mode is on (`util::ra2_launch`, docs/en/ra2-mode.md).
     Ra2,
-    /// `config.toml`'s INI roots that games compare (`IniRoots::agreed_files`)
+    /// `VERA.INI`'s INI roots that games compare (`IniRoots::agreed_files`)
     /// or its theater suffix are not YR's.
     IniRoots,
     /// The Ares setting where it decides which game this is
@@ -170,7 +170,7 @@ pub enum OriginalGameChange<'a> {
 }
 
 /// What this game changes from the original game: its mod, RA2 Mode or else
-/// `config.toml`'s INI roots (RA2 Mode picks its own), the Ares setting where it decides which game this is,
+/// `VERA.INI`'s INI roots (RA2 Mode picks its own), the Ares setting where it decides which game this is,
 /// changed game files, then the original game's own files where they are not
 /// the original game's (a missing patch 1.001, edited archives;
 /// `ProcessAssets::original_files`), in that order. The rules-differ text
@@ -358,7 +358,17 @@ pub fn match_picture_files(
     let Some(runtime) = sim_runtime.runtime() else {
         return Vec::new();
     };
-    let mut files = runtime.resources.rules.file_input_folder_files();
+    start_picture_files(&runtime.resources.rules, process_assets)
+}
+
+/// [`match_picture_files`] of `rules`, the Rules a match binds: those the
+/// loaded match certifies, or the ones a launcher's start probe binds
+/// without loading it (`app::start_probe`).
+pub fn start_picture_files(
+    rules: &crate::rules::ruleset::RuleSet,
+    process_assets: &ProcessAssets,
+) -> Vec<String> {
+    let mut files = rules.file_input_folder_files();
     if let Some(assets) = process_assets.manager() {
         files.retain(|file| !assets.from_mod_folder(file));
     }

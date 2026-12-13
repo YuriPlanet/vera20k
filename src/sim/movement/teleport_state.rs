@@ -110,6 +110,8 @@ pub struct ChronoWarp {
     timer: CdTimer,
     destination: DriveCoord,
     latched: bool,
+    #[serde(rename = "warped_out")]
+    legacy_warped_out: bool,
     warping_in: bool,
 }
 
@@ -136,6 +138,7 @@ impl ChronoWarp {
             timer: CdTimer::started(frame as i32, 0),
             destination,
             latched: true,
+            legacy_warped_out: false,
             warping_in: false,
         }
     }
@@ -207,6 +210,10 @@ impl ChronoWarp {
 
     pub fn latched(&self) -> bool {
         self.latched
+    }
+
+    pub fn take_legacy_warp_out(&mut self) -> bool {
+        std::mem::take(&mut self.legacy_warped_out)
     }
 
     pub fn is_departing(&self) -> bool {

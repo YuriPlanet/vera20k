@@ -239,8 +239,7 @@ impl MatchSession {
     /// keeps it (`admit_network_team`). People keep a start they share, as
     /// players who pick one start share its House, but an AI on a start
     /// someone else holds goes back to Random. Its bases are no longer
-    /// shared, so the people seated past the map's seats watch and its AI
-    /// there leave.
+    /// shared, so players and AI that no longer fit give up their seats.
     pub fn set_network_teams(&mut self, teams: Option<u8>) -> anyhow::Result<()> {
         anyhow::ensure!(self.host, "only the host sets the room's teams");
         let launch = self.editable_network_setup()?;
@@ -303,40 +302,83 @@ impl MatchSession {
                 .is_some_and(crate::skirmish_launch::SkirmishLaunchSession::shares_bases)
     }
 
-    /// The host keeps a VERA room's players past the map's seats where they
-    /// can play: while it shares bases ([`Self::network_shares_bases`]).
-    /// Once it no longer does, its AI there leave and its people there watch
-    /// from those rows, in a mode that has spectators. A watcher holds no
-    /// start: the launch would give a watcher's start to its view, and move
-    /// the House that plays there.
-    pub(super) fn keep_to_map_seats(&mut self) -> anyhow::Result<()> {
-        if !self.host || !self.network_several_observers() {
-            return Ok(());
+    /// Rows still in play after changing Teams or the map. A controller
+    /// follows its lower-numbered leader. Inside the map's normal rows,
+    /// each such controller frees a start for one more human army or AI.
+    fn retained_player_rows(&self) -> [bool; NETWORK_PLAYER_SLOT_COUNT] {
+        let seats = usize::from(self.network_player_row_limit());
+        let mut keep = std::array::from_fn(|row| row < seats);
+        if self.network_shares_bases() {
+            return [true; NETWORK_PLAYER_SLOT_COUNT];
         }
-        let shares = self.network_shares_bases();
-        let seats = self.network_player_row_limit();
+        let Some(launch) = self.network_setup() else {
+            return keep;
+        };
+        if self.campaign_room().is_some() || launch.mode.class.uses_cooperative_setup() {
+            return keep;
+        }
+        let mut leaders = [None; NETWORK_PLAYER_SLOT_COUNT];
+        for (_, human, leader) in launch.humans_with_house_leaders() {
+            if !human.is_observer()
+                && let Some(row) = human.raw_slot_index
+            {
+                leaders[usize::from(row)] = launch.humans[leader].raw_slot_index;
+            }
+        }
+        for ai in &launch.opponents {
+            leaders[usize::from(ai.raw_slot_index)] = Some(ai.raw_slot_index);
+        }
+        let mut spare = 0;
+        for (row, leader) in leaders.into_iter().enumerate() {
+            let Some(leader) = leader.map(usize::from) else {
+                continue;
+            };
+            if leader != row {
+                keep[row] = keep[leader];
+                if row < seats {
+                    spare += 1;
+                }
+            } else if row >= seats && spare > 0 {
+                keep[row] = true;
+                spare -= 1;
+            }
+        }
+        keep
+    }
+
+    /// A player without a start watches, where spectators are allowed.
+    /// Return the kept rows so the map change also preserves those seats.
+    pub(super) fn keep_to_map_seats(
+        &mut self,
+    ) -> anyhow::Result<[bool; NETWORK_PLAYER_SLOT_COUNT]> {
+        if !self.host || !self.network_several_observers() {
+            return Ok([false; NETWORK_PLAYER_SLOT_COUNT]);
+        }
+        let keep = self.retained_player_rows();
         let gone: Vec<u8> = self
             .network_setup()
             .into_iter()
-            .filter(|_| !shares)
             .flat_map(|launch| &launch.opponents)
             .map(|ai| ai.raw_slot_index)
-            .filter(|row| *row >= seats)
+            .filter(|row| !keep[usize::from(*row)])
             .collect();
         for row in gone {
             self.set_network_row_kind(row, NetworkRowKind::Open)?;
         }
-        if shares || self.network_observer_row().is_none() {
-            return Ok(());
+        if self.network_observer_row().is_none() {
+            return Ok(keep);
         }
         let launch = self.editable_network_setup()?;
         for human in &mut launch.humans {
-            if human.raw_slot_index.is_some_and(|row| row >= seats) {
+            if human
+                .raw_slot_index
+                .is_some_and(|row| !keep[usize::from(row)])
+            {
                 human.set_observer(true);
                 human.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
             }
         }
-        Ok(())
+        Ok(keep)
     }
 
     /// The players on `team`: its seated people and AI.
@@ -520,6 +562,25 @@ impl MatchSession {
         }
     }
 
+    /// VERA: a room's players (people seated to play, and AI) and the places
+    /// it has for them: every row where teammates share bases
+    /// ([`Self::network_shares_bases`]), else the map's seats.
+    pub fn network_player_places(&self) -> Option<(usize, usize)> {
+        let launch = self.network_setup()?;
+        let playing = launch
+            .humans
+            .iter()
+            .filter(|human| human.raw_slot_index.is_some() && !human.is_observer())
+            .count()
+            + launch.opponents.len();
+        let places = if self.network_shares_bases() {
+            NETWORK_PLAYER_SLOT_COUNT
+        } else {
+            usize::from(self.network_player_row_limit())
+        };
+        Some((playing, places))
+    }
+
     /// A VERA room's Max players, players and spectators together, which
     /// its host sets in the team bar's Room size.
     pub fn network_people_limit(&self) -> Option<u8> {
@@ -562,18 +623,24 @@ impl MatchSession {
             return None;
         };
         let limit = i32::from(*people_limit);
+        if let Some(campaign) = self.campaign_room() {
+            // Campaign joins take open player rows only. The previous
+            // map's observer preference must not advertise spectator seats.
+            let open = self.network_open_player_rows().count();
+            return Some(
+                limit
+                    .min(i32::from(campaign.player_limit()))
+                    .min((launch.humans.len() + open) as i32),
+            );
+        }
         if self.network_spectators_welcome() {
             // Spectators fill the rows the players and AI leave.
             let rows = NETWORK_PLAYER_SLOT_COUNT.saturating_sub(launch.opponents.len());
             return Some(limit.min(rows as i32));
         }
-        let seats = (0..self.network_player_row_limit())
-            .filter(|row| {
-                self.network_vacancy(*row) == Some(NetworkVacancy::Open)
-                    || self.network_display_ai(*row).is_some()
-            })
-            .count()
-            + self.network_spare_seats().count();
+        // A newcomer can replace an AI in any row, even past the map's
+        // numbered seats when people are sharing a start.
+        let seats = self.network_open_player_rows().count() + launch.opponents.len();
         Some(limit.min((launch.humans.len() + seats) as i32))
     }
 
@@ -583,15 +650,15 @@ impl MatchSession {
     pub fn network_newcomer_ai_seat(&self) -> Option<u8> {
         // In a room with teams the newcomer watches first.
         let watches = self.network_team_room() && self.network_free_row(true).is_some();
-        if !self.host
-            || !self.network_several_observers()
-            || self.network_room_full()
-            || !self.network_no_open_player_row()
-            || watches
-        {
+        if !self.host || self.campaign_room().is_some() || watches {
             return None;
         }
         let launch = self.network_setup()?;
+        if launch.humans.len() >= usize::from(self.network_people_limit()?)
+            || !self.network_no_open_player_row()
+        {
+            return None;
+        }
         launch.opponents.iter().map(|ai| ai.raw_slot_index).max()
     }
 
@@ -606,13 +673,26 @@ impl MatchSession {
     }
 
     /// The host's own Player choice for a row (`0x005EC9F0`), after which a
-    /// VERA room places its open spectator row again.
+    /// VERA room places its open spectator row again. In a VERA room an AI
+    /// whose difficulty changes keeps its team, so it stays in its team box:
+    /// `0x005EC9F0` resets every choice of the new AI, the team too.
     pub fn choose_network_row_kind(
         &mut self,
         row: u8,
         kind: NetworkRowKind,
     ) -> anyhow::Result<Option<crate::skirmish_launch::SkirmishHumanSlot>> {
+        let kept_team = (matches!(kind, NetworkRowKind::Ai(_))
+            && self.network_several_observers()
+            && self.network_display_ai(row).is_some())
+        .then(|| self.network_row_choices(row).map(|slot| slot.team))
+        .flatten();
         let removed = self.set_network_row_kind(row, kind)?;
+        if let Some(team) = kept_team
+            && let Some(mut slot) = self.network_row_choices(row)
+        {
+            slot.team = team;
+            self.set_network_row_choices(row, slot)?;
+        }
         self.keep_spectator_row()?;
         self.keep_players_on_teams()?;
         Ok(removed)
@@ -785,12 +865,10 @@ impl MatchSession {
     /// the first open observer row for an observer, over all eight rows
     /// (all thirty in VERA's rooms, whose spectator rows follow the players).
     /// A room sharing bases then seats a player in a spare row past the
-    /// map's seats ([`Self::network_spare_seats`]).
+    /// map's seats ([`Self::network_open_player_rows`]).
     pub fn network_free_row(&self, observer: bool) -> Option<u8> {
         if !observer {
-            return self
-                .network_open_seat()
-                .or_else(|| self.network_spare_seats().next());
+            return self.network_open_player_rows().next();
         }
         let rows = if self.network_several_observers() {
             NETWORK_PLAYER_SLOT_COUNT as u8
@@ -807,37 +885,54 @@ impl MatchSession {
         (0..rows).find(|row| self.network_vacancy(*row) == Some(NetworkVacancy::OpenObserver))
     }
 
-    /// The first Open row among the map's seats.
-    fn network_open_seat(&self) -> Option<u8> {
-        (0..self.network_player_row_limit())
-            .find(|row| self.network_vacancy(*row) == Some(NetworkVacancy::Open))
-    }
-
-    /// The seat the host's Add AI fills: the first Open one of the map's,
-    /// then, in a room sharing bases, a spare row past them. There the AI
-    /// starts on a teammate's start, beside them (`teams::team_starts`). The
-    /// host's options carry an AI on every row, on LAN as online.
+    /// Add AI uses the same free rows as a joining player. With Teams off,
+    /// a shared human start leaves a separate start for the AI.
     pub fn network_ai_seat(&self) -> Option<u8> {
-        self.network_open_seat()
-            .or_else(|| self.network_spare_seats().next())
+        self.network_free_row(false)
     }
 
-    /// The rows past the map's seats that seat a player in a room sharing
-    /// bases ([`Self::network_shares_bases`]), those no one holds or is
-    /// joining; none in any other room.
-    fn network_spare_seats(&self) -> impl Iterator<Item = u8> + '_ {
+    /// Extra controllers use rows but no extra map starts. Numbered teams
+    /// can also share their bases when no explicit start was picked.
+    fn shared_start_rows(&self) -> usize {
+        if !self.network_several_observers() || self.campaign_room().is_some() {
+            return 0;
+        }
+        self.network_setup().map_or(0, |launch| {
+            launch
+                .humans
+                .iter()
+                .filter(|human| !human.is_observer())
+                .count()
+                - launch.human_start_owners().count()
+        })
+    }
+
+    /// Both the advertised limit and the allocator use this order. A player
+    /// can remain past the map's rows after a co-controller leaves. Their
+    /// start then consumes the opening in the earlier rows.
+    fn network_open_player_rows(&self) -> impl Iterator<Item = u8> + '_ {
         let rows = NETWORK_PLAYER_SLOT_COUNT as u8;
-        let first = if self.campaign_room().is_none() && self.network_shares_bases() {
-            self.network_player_row_limit()
-        } else {
-            rows
-        };
-        (first..rows).filter(|row| {
-            !matches!(
-                self.network_vacancy(*row),
+        let first = self.network_player_row_limit();
+        let open =
+            (0..first).filter(|&row| self.network_vacancy(row) == Some(NetworkVacancy::Open));
+        let taken = |row| {
+            matches!(
+                self.network_vacancy(row),
                 None | Some(NetworkVacancy::Waiting)
             )
-        })
+        };
+        let available = if self.campaign_room().is_some() || !self.network_several_observers() {
+            open.clone().count()
+        } else if self.network_shares_bases() {
+            usize::from(rows)
+        } else {
+            let used = (first..rows)
+                .filter(|&row| taken(row) && !self.network_row_for_observer(row))
+                .count();
+            (open.clone().count() + self.shared_start_rows()).saturating_sub(used)
+        };
+        open.chain((first..rows).filter(move |&row| !taken(row)))
+            .take(available)
     }
 
     /// A joining node's row and role: [`Self::network_free_row`] for what it
@@ -864,7 +959,10 @@ impl MatchSession {
             if playing >= usize::from(self.campaign_room()?.player_limit()) {
                 return None;
             }
-            return self.network_open_seat().map(|row| (row, false));
+            return self
+                .network_open_player_rows()
+                .next()
+                .map(|row| (row, false));
         }
         let observer = observer || self.network_teams().is_some();
         let other = || {
@@ -888,7 +986,7 @@ impl MatchSession {
         if self.network_shares_bases() {
             return false;
         }
-        let limit = self.network_slot_test_rows();
+        let limit = self.network_slot_test_rows() + self.shared_start_rows() as i32;
         let observer_row = self.network_observer_row();
         let several = self.network_several_observers();
         let observers = launch

@@ -96,8 +96,10 @@ fn rules_with_grapple_wake() -> RuleSet {
            Primary=SquidGrab\n\
            [SquidGrab]\nDamage=50\nROF=60\nRange=1.5\nProjectile=Invisible\nSpeed=30\n\
            Warhead=Parasite\nLimboLaunch=yes\n\
-           [Animations]\n0=GRAPPLE_WAKE\n";
-    let art = "[DRON]\nPrimaryFireFLH=0,0,30\n[GRAPPLE_WAKE]\nEnd=10\nRate=100\n";
+           Anim=SQDG_N\n[Animations]\n0=GRAPPLE_WAKE\n1=SQDG_N\n2=SQDG\n";
+    let art = "[DRON]\nPrimaryFireFLH=0,0,30\n[GRAPPLE_WAKE]\nEnd=10\nRate=100\n\
+               [SQDG_N]\nEnd=30\nRate=600\nLoopStart=9\nLoopEnd=19\nLoopCount=8\n\
+               [SQDG]\nEnd=240\nRate=100\nAltPalette=yes\n";
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
         &IniFile::from_str(&text),
         &IniFile::from_str(art),
@@ -107,6 +109,8 @@ fn rules_with_grapple_wake() -> RuleSet {
         &IniFile::from_str(art),
     ));
     rules.bind_anim_frame_count_for_test("GRAPPLE_WAKE", 10);
+    rules.bind_anim_frame_count_for_test("SQDG_N", 30);
+    rules.bind_anim_frame_count_for_test("SQDG", 240);
     rules
 }
 
@@ -269,10 +273,8 @@ impl Arena {
     }
 }
 
-#[test]
-fn squid_grapple_wake_uses_the_victim_type_animation() {
-    let rules = rules_with_grapple_wake();
-    let mut arena = Arena::new(&rules);
+fn squid_arena(rules: &RuleSet) -> Arena {
+    let mut arena = Arena::new(rules);
     for (x, y) in [(10, 10), (11, 10)] {
         let cell = arena
             .sim
@@ -290,6 +292,38 @@ fn squid_grapple_wake_uses_the_victim_type_animation() {
         cell.final_tile_index = 0;
     }
 
+    arena
+}
+
+#[test]
+fn squid_launch_art_ends_when_the_squid_leaves_the_map_for_its_grapple() {
+    let rules = rules_with_grapple_wake();
+    assert_eq!(rules.weapon("SquidGrab").unwrap().anim, ["SQDG_N"]);
+    assert!(rules.art().anim_presentation_only("SQDG_N"));
+    let mut arena = squid_arena(&rules);
+    arena.sim.present_effect_anims();
+    let squid = arena.spawn(&rules, "SQD", "Russians", (10, 10));
+    let target = arena.spawn(&rules, "DLPH", "Americans", (11, 10));
+    arena.infect(&rules, squid, target);
+    assert!(arena.in_limbo(squid));
+    arena.until(&rules, 10, |sim| {
+        sim.anims().any(|(_, anim)| {
+            sim.interner.resolve(anim.type_id()) == "SQDG" && anim.owner_entity() == Some(target)
+        })
+    });
+    assert!(arena.sim.presentation_anims().all(|(id, _)| {
+        arena
+            .sim
+            .interner
+            .resolve(arena.sim.anim(id).unwrap().type_id())
+            != "SQDG_N"
+    }));
+}
+
+#[test]
+fn squid_grapple_wake_uses_the_victim_type_animation() {
+    let rules = rules_with_grapple_wake();
+    let mut arena = squid_arena(&rules);
     let squid = arena.spawn(&rules, "SQD", "Russians", (10, 10));
     let dolphin = arena.spawn(&rules, "DLPH", "Americans", (11, 10));
     arena.infect(&rules, squid, dolphin);

@@ -1150,7 +1150,7 @@ pub fn render_game<S>(
         .match_state
         .match_presentation
         .huds_mut()
-        .return_terrain_scratch(std::mem::take(&mut world.terrain.normal));
+        .return_terrain_scratch(std::mem::take(&mut world.terrain));
     Ok(GameRenderOutput {
         instance_counts: sidebar.emitted_instance_counts(),
         sidebar_view_revision: sidebar.view_revision,

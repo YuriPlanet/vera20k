@@ -487,7 +487,38 @@ mod tests {
         );
         let text_box = crate::ui::shell::layout::status_text_rect(window);
         assert_eq!((window.w, text_box.w, text_box.h), (456, 618, 21));
-        let texts = crate::i18n::shipped_texts(|label| label.ends_with("HELP"));
+        // The offline /help reply goes to the tactical message list. Check
+        // that wrapping preserves the whole reply within its visible rows.
+        let (commands, texts): (Vec<_>, Vec<_>) =
+            crate::i18n::shipped_texts(|label| label.ends_with("HELP"))
+                .into_iter()
+                .partition(|(_, label, _)| label == "VERA:CHEATHELP");
+        assert!(!commands.is_empty());
+        for (face, font) in &fonts {
+            for (tag, _, text) in &commands {
+                use crate::ui::messages::{MessageList, MessagePost};
+                let mut list = MessageList::scenario();
+                // Fresh 800×600 match with the classic sidebar.
+                list.set_view(0, 0, 800 - 168);
+                list.add_message(
+                    &MessagePost {
+                        prefix: None,
+                        text,
+                        rgb: [1.0; 3],
+                        timeout_ms: None,
+                        silent: true,
+                    },
+                    0,
+                    &|s| font.text_width(s) as i32,
+                );
+                let visible: String = list
+                    .messages()
+                    .iter()
+                    .map(|row| row.text.as_str())
+                    .collect();
+                assert_eq!(&visible, text, "{face} {tag} /help");
+            }
+        }
         assert!(texts.len() > 40 * 3, "{}", texts.len());
         let fits = |font: &BitFont, text: &str| {
             font.fitted(Fit::TIGHTEST, |font| {

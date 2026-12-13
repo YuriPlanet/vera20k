@@ -749,6 +749,56 @@ mod tests {
     }
 
     #[test]
+    fn ares_drive_adds_the_operator_to_cargo_without_transport_boarding() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[Countries]\n0=Americans\n1=Neutral\n\
+             [Neutral]\nMultiplayPassive=yes\nCanBeDriven=yes\n\
+             [InfantryTypes]\n2=DRIVER\n[VehicleTypes]\n0=HOST\n\
+             [DRIVER]\nCanDrive=yes\nStrength=75\nSpeed=4\nSpeedType=Foot\n\
+             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+             [HOST]\nStrength=300\nSpeed=6\nOperator=DRIVER\nPassengers=0\nOpenTopped=yes\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+        );
+        for country in ["Americans", "Neutral"] {
+            let owner = sim.interner.intern(country);
+            sim.houses
+                .register(HouseState::new(owner, 0, None, false, 0, 10));
+        }
+        let driver = sim
+            .spawn_object_at_height("DRIVER", "Americans", 15, 15, 0, 0, &rules)
+            .unwrap();
+        let host = sim
+            .spawn_object_at_height("HOST", "Neutral", 16, 15, 0, 0, &rules)
+            .unwrap();
+        assert!(!sim.ares_is_operated(host, &rules));
+        let capture = sim
+            .ares_capture_vehicle(
+                driver,
+                host,
+                &rules,
+                Some(&overlays),
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        assert!(!capture.consumed);
+        assert!(sim.ares_is_operated(host, &rules));
+        let vehicle = sim.substrate.entities.get(host).unwrap();
+        assert_eq!(
+            vehicle.passenger_role().cargo().unwrap().passengers(),
+            &[driver]
+        );
+        let operator = sim.substrate.entities.get(driver).unwrap();
+        assert_eq!(operator.owner(), vehicle.owner());
+        assert!(sim.substrate.entities.in_limbo(driver));
+        assert_eq!(
+            operator.passenger_role().inside_transport(),
+            Some((host, false))
+        );
+        assert_eq!(operator.passenger_role().transporter(), None);
+    }
+
+    #[test]
     fn ares_vehicle_capture_admission_distinguishes_theft_and_civilian_driving() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(

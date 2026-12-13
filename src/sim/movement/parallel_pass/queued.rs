@@ -222,10 +222,13 @@ mod tests {
 
     #[test]
     fn traffic_wait_survives_stage_clock_but_an_order_or_slot_change_revokes_it() {
-        let rules = RuleSet::from_ini(&clear_ground_ini(
+        let mut rules = RuleSet::from_ini(&clear_ground_ini(
             "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n",
         ))
         .unwrap();
+        // This cache is only used for classic routes. Corridor orders have
+        // their own entry conditions, regardless of the configured default.
+        rules.general.astar_corridor = false;
         let mut sim = rival_arena(&rules, 0xD5);
         let id = sim
             .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
@@ -251,6 +254,7 @@ mod tests {
         };
         let slot = actors.slot_of(id).unwrap();
         prepare(&mut waits, actors, 10);
+        assert!(waits.geometry.is_some());
         let wait = Wait {
             next: 5,
             height: 0,
@@ -279,5 +283,18 @@ mod tests {
         prepare(&mut waits, actors, 14);
         assert!(waits.by_slot[slot.index()].is_none());
         assert!(!actors.traffic_wait_at(actors.slot_of(id).unwrap()));
+
+        rules.general.astar_corridor = true;
+        waits.prepare(
+            actors,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            bounds,
+            height,
+            15,
+            &rules,
+        );
+        assert!(waits.geometry.is_none());
+        assert!(waits.by_slot.is_empty());
     }
 }

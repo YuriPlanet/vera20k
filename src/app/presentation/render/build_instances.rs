@@ -273,7 +273,7 @@ pub(super) fn build_world_instances(
     } else {
         None
     };
-    let terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_grid() {
+    let terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_draw_grid() {
         // Terrain draws regardless of shroud — the native tile walk has no
         // explored gate (`CellOverlay_TileDraw @ 0x00480350`); the flat shroud
         // curtain blacks out unexplored ground in the multiply pass.
@@ -292,10 +292,7 @@ pub(super) fn build_world_instances(
             terrain_buffer,
         )
     } else {
-        crate::render::terrain_instances::TerrainInstances {
-            normal: terrain_buffer,
-            walk: Vec::new(),
-        }
+        Default::default()
     };
     let terrain_span = terrain_started.elapsed();
 
@@ -1131,8 +1128,7 @@ fn build_pixel_fx_sparkle_instances(
 
     // gamemd-derived: the `DAT_00A8EB78 != 0` PixelFX gate is the process
     // `[Options] DetailLevel` field (`OptionsClass + 0x18`). The in-game state
-    // is the live projection of that retained profile value, so config.toml is
-    // not a second interactive authority for the same retail option.
+    // reflects the retained detail level, including changes made during play.
     // `DrawPixelFXSparkles @ 0x006D7840` first asks `Game__GetMinFrameRate
     // @ 0x0055AF60` (`0x006D7847`, the latch Anim and LaserDraw share) and
     // draws nothing while the published rate is below it (`0x006D784C`).

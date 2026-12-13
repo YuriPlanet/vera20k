@@ -23,7 +23,7 @@ const MIN_BATCH: usize = 256;
 type Velocity = [NativeF32Bits; 3];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Flight {
+pub(in crate::sim::particles) struct Flight {
     velocity: Velocity,
     high: bool,
 }

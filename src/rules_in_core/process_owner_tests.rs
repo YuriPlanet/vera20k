@@ -472,6 +472,7 @@ fn ra2_building_drop_survives_type_reset_and_saved_rules() {
     let previous = save_codec::PreviousLayout {
         absent_fields: &[("GlobalSoundReferences", &["building_drop"])],
         common_absent_fields: &[],
+        always_absent_fields: &[],
         absent_fills: &[],
         removed_fields: &[],
         absent_variants: &[],

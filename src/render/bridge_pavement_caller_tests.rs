@@ -71,6 +71,7 @@ fn retail_pavement_live_damage_changes_actual_terrain_pixels() {
         deformation_tiles: Vec::new(),
         ice_tiles: Vec::new(),
     };
+    let grid = crate::render::terrain_instances::TerrainDrawGrid::new(grid);
     let draw = |sim: &crate::sim::world::Simulation, expected: TileKey| {
         let selected = std::cell::RefCell::new(Vec::new());
         let uv = |tile_id, sub_tile, variant| {
@@ -96,7 +97,7 @@ fn retail_pavement_live_damage_changes_actual_terrain_pixels() {
             tile.height as f32,
             Some(&uv),
             sim.resolved_terrain(),
-            Vec::new(),
+            Default::default(),
         );
         assert_eq!(*selected.borrow(), [expected]);
         assert_eq!(instances.normal.len(), 1);

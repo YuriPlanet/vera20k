@@ -1122,8 +1122,13 @@ impl Simulation {
                     loco.set_walk_processing(true);
                     true
                 });
-        let result =
-            self.process_ground_movement(stable_id, facts, rules, overlay_registry, effects);
+        let result = self.process_ground_movement(
+            stable_id,
+            GroundStart::Fresh(facts),
+            rules,
+            overlay_registry,
+            effects,
+        );
         if guard_walk
             && let Some(loco) = self
                 .substrate
@@ -1169,110 +1174,124 @@ fn sample_ground_locomotor_slope(
     }
 }
 
+/// A track arrival has already paid for the steps leading to the
+/// first live callback. Continuations still calculate their speed afresh.
+enum GroundStart {
+    Fresh(Option<GroundMoverFacts>),
+    PaidTrack {
+        family: movement::track_process::TrackFamily,
+        budget: i32,
+        moved: u32,
+    },
+}
+
 impl Simulation {
     fn process_ground_movement(
         &mut self,
         stable_id: u64,
-        facts: Option<GroundMoverFacts>,
+        start: GroundStart,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut super::FrameEffects<'_>,
     ) -> Result<GroundLocomotorOutcome, super::FrameAdvanceError> {
         let sim = self;
         let mut outcome = GroundLocomotorOutcome::default();
-        if facts.is_some_and(|facts| {
-            facts.kind == Some(crate::rules::locomotor_type::LocomotorKind::Mech)
-        }) && let Some(head) = process_mech_head(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &sim.object_placement_scope,
-            &sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.houses,
-            &mut sim.map,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
-            stable_id,
-            rules,
-            overlay_registry,
-        ) {
-            if let movement::MechHead::Completed(head) = head {
-                outcome.bridge_state_changed |=
-                    sim.run_completed_walk_step(stable_id, head, rules, overlay_registry, effects)?;
-            }
-            outcome.movement.movers_total += 1;
-            return Ok(outcome);
-        }
-        sample_ground_locomotor_slope(
-            &mut sim.substrate.entities,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            stable_id,
-        );
-        match sim.process_track_turn(
-            stable_id,
-            rules,
-            overlay_registry,
-            effects,
-            &mut outcome.bridge_state_changed,
-        )? {
-            movement::track_turn::TrackProcessEntry::Movement => {}
-            movement::track_turn::TrackProcessEntry::Tail => {
-                track_process_rest_tail(
-                    &mut sim.substrate.entities,
-                    &mut sim.substrate.call_follow_ups,
-                    &sim.substrate.voxel_anims,
+        let (mut pending_movement, mut prepared) = match start {
+            GroundStart::PaidTrack {
+                family,
+                budget,
+                moved,
+            } => (
+                movement::movement_tick::PendingMovementPass::active_track(
+                    stable_id, family, moved,
+                ),
+                Some(budget),
+            ),
+            GroundStart::Fresh(facts) => {
+                if facts.is_some_and(|facts| {
+                    facts.kind == Some(crate::rules::locomotor_type::LocomotorKind::Mech)
+                }) && let Some(head) = process_mech_head(
+                    sim.playfield_bounds(),
+                    &mut sim.substrate,
                     &sim.interner,
-                    &sim.terrain_objects,
                     &sim.session,
-                    &sim.house_alliances,
-                    &sim.houses,
-                    &sim.map,
+                    &sim.object_placement_scope,
+                    &sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.houses,
+                    &mut sim.map,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
                     stable_id,
                     rules,
+                    overlay_registry,
+                ) {
+                    if let movement::MechHead::Completed(head) = head {
+                        outcome.bridge_state_changed |= sim.run_completed_walk_step(
+                            stable_id,
+                            head,
+                            rules,
+                            overlay_registry,
+                            effects,
+                        )?;
+                    }
+                    outcome.movement.movers_total += 1;
+                    return Ok(outcome);
+                }
+                sample_ground_locomotor_slope(
+                    &mut sim.substrate.entities,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    stable_id,
                 );
-                sim.apply_call_follow_ups(rules, effects);
-                movement::track_turn::track_rest_speed_tail(&mut sim.substrate.entities, stable_id);
-                return Ok(outcome);
+                match sim.process_track_turn(
+                    stable_id,
+                    rules,
+                    overlay_registry,
+                    effects,
+                    &mut outcome.bridge_state_changed,
+                )? {
+                    movement::track_turn::TrackProcessEntry::Movement => {}
+                    movement::track_turn::TrackProcessEntry::Tail => {
+                        track_process_rest_tail(
+                            &mut sim.substrate.entities,
+                            &mut sim.substrate.call_follow_ups,
+                            &sim.substrate.voxel_anims,
+                            &sim.interner,
+                            &sim.terrain_objects,
+                            &sim.session,
+                            &sim.house_alliances,
+                            &sim.houses,
+                            &sim.map,
+                            stable_id,
+                            rules,
+                        );
+                        sim.apply_call_follow_ups(rules, effects);
+                        movement::track_turn::track_rest_speed_tail(
+                            &mut sim.substrate.entities,
+                            stable_id,
+                        );
+                        return Ok(outcome);
+                    }
+                    movement::track_turn::TrackProcessEntry::Return => return Ok(outcome),
+                }
+                // The grid is borrowed in place, beside the other fields: a snapshot
+                // would count a shared handle up and down for every mover's visit.
+                let pending_movement = movement::movement_tick::begin_movement(
+                    &mut sim.substrate.entities,
+                    stable_id,
+                    sim.map.path_grid.as_deref(),
+                    sim.session.binary_frame(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.playfield_bounds,
+                    &sim.interner,
+                    rules,
+                    &sim.houses,
+                    sim.path_batch.as_ref(),
+                );
+                (pending_movement, None)
             }
-            movement::track_turn::TrackProcessEntry::Return => return Ok(outcome),
-        }
-        // The grid is borrowed in place, beside the other fields: a snapshot
-        // would count a shared handle up and down for every mover's visit.
-        let pending_movement = movement::movement_tick::begin_movement(
-            &mut sim.substrate.entities,
-            stable_id,
-            sim.map.path_grid.as_deref(),
-            sim.session.binary_frame(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.playfield_bounds,
-            &sim.interner,
-            rules,
-            &sim.houses,
-            sim.path_batch.as_ref(),
-        );
-        sim.finish_ground_movement(
-            stable_id, pending_movement, outcome, None, rules, overlay_registry, effects,
-        )
-    }
-
-    /// The movement phase may enter directly at the first world callback.
-    /// A prepared budget applies only to the initial track. A continuation
-    /// always gets the normal retry path with live destination and speed.
-    #[allow(clippy::too_many_arguments)]
-    fn finish_ground_movement(
-        &mut self,
-        stable_id: u64,
-        mut pending_movement: movement::movement_tick::PendingMovementPass,
-        mut outcome: GroundLocomotorOutcome,
-        mut prepared: Option<i32>,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut super::FrameEffects<'_>,
-    ) -> Result<GroundLocomotorOutcome, super::FrameAdvanceError> {
-        let sim = self;
+        };
         // Process_Movement's no-queue request and the Process_Track after it.
         // When the active-track Process_Track(0) ends its track, the same
         // Process continues into Process_Movement and Process_Track(1)
@@ -1404,7 +1423,18 @@ impl Simulation {
                     overlay_registry,
                 )
                 .map_err(|cause| frame_error(sim, cause))?
-                .map(|speed| {
+                .map(|fresh_budget| {
+                    let speed = if let Some(batch) = sim.path_batch.as_ref() {
+                        batch.deck_budget(
+                            invocation.entity_id,
+                            fresh_budget,
+                            &sim.substrate.entities,
+                            &sim.substrate.occupancy,
+                            movement::SpeedRules::new(rules, &sim.interner, &sim.houses),
+                        )
+                    } else {
+                        fresh_budget
+                    };
                     movement::path_batch::group_pace::limit(
                         sim.path_batch.as_ref(), invocation.entity_id, speed,
                     )
@@ -1716,8 +1746,7 @@ impl Simulation {
                 Some((&dummy, effects.has_sound_boundary())),
             )
         } else {
-            self.answer_batched_work(rules, overlay_registry);
-            None
+            self.prepare_actor_pass(rules, overlay_registry, None)
         };
         let mut object_ctx = techno_ai::ObjectAiCtx {
             effects: effects.reborrow(),

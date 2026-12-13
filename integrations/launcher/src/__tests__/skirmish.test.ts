@@ -517,6 +517,12 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     seatMenu.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.seats.length).toBe(12);
     expect(app.state.skirmish.seats.slice(2).every((s) => s.isAi && s.aiDifficulty === 0)).toBe(true);
+    const first = document.querySelector<HTMLSelectElement>(`[data-sk-diff="${app.state.skirmish.seats[1].id}"]`)!;
+    expect(first.querySelector('option[value="3"]')?.textContent).toBe('VERA AI');
+    first.value = '3';
+    first.dispatchEvent(new Event('change'));
+    expect(app.state.skirmish.seats[1].aiDifficulty).toBe(3);
+    expect(app.state.skirmish.seats[2].aiDifficulty).toBe(0);
     // All 12 seats get distinct colors from the extended palette
     expect(new Set(app.state.skirmish.seats.map((s) => s.colorIndex)).size).toBe(12);
 
@@ -957,13 +963,14 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect((document.getElementById('rm-players') as HTMLSelectElement).value).toBe('30');
     app.closeModal();
 
-    // 2. Online Map Gallery Categories: 8 curated folders + All Maps + player filter
+    // Online collections and independent battlefield size and capacity filters
     app.state.online.catalog = {
       revision: 12,
       total: 3,
       maps: [
         {
-          sha256: 'aaaa1111bbbb2222',
+          sha256: '8a6c888c5035377291c0adc873a8677a59d222a3b6bff150fc7b5266bd769903',
+          dimensions: [64, 64],
           name: 'Red Alert Duel',
           fileName: 'duel_map.map',
           byteLength: 12000,
@@ -974,6 +981,7 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
         {
           sha256: 'cccc3333dddd4444',
           name: 'Pacific Armada',
+          dimensions: [200, 200],
           fileName: 'pacific.map',
           byteLength: 48000,
           players: 8,
@@ -995,14 +1003,30 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     app.setTopSection('library', 'maps');
     assertNoDuplicateIds('map-library-online-categories');
     const catBtns = document.querySelectorAll<HTMLButtonElement>('[data-ml-online-cat]');
-    expect(catBtns.length).toBe(8); // All + 7 meaningful Online Library categories
+    expect(catBtns.length).toBe(8);
+    expect(catBtns[0].textContent).toContain('Commander’s Choice');
+    catBtns[0].click();
+    expect(document.querySelectorAll('[data-online-card-sha]').length).toBe(1);
+    const size = document.querySelector<HTMLSelectElement>('#ml-online-size')!;
+    size.value = 'huge';
+    size.dispatchEvent(new Event('change'));
+    expect(app.state.onlineMapCategory).toBe('all');
+    expect(document.getElementById('main-stage')!.textContent).toContain('Pacific Armada');
+    expect(document.getElementById('main-stage')!.textContent).not.toContain('Red Alert Duel');
+    const resetSize = document.querySelector<HTMLSelectElement>('#ml-online-size')!;
+    resetSize.value = 'all';
+    resetSize.dispatchEvent(new Event('change'));
     expect(document.querySelector('[data-ml-online-cat="navalwar"]')?.textContent).toContain('1');
     document.querySelector<HTMLButtonElement>('[data-ml-online-cat="navalwar"]')!.click();
+    const { createInitialLauncherState } = await import('../state/store');
+    expect(createInitialLauncherState().onlineMapCategory).toBe('navalwar');
     expect(document.getElementById('main-stage')!.textContent).toContain('Pacific Armada');
     expect(document.getElementById('main-stage')!.textContent).not.toContain('Red Alert Duel');
     // Reset category and test player filter
     document.querySelector<HTMLButtonElement>('[data-ml-online-cat="all"]')!.click();
-    document.querySelector<HTMLButtonElement>('[data-ml-online-players="2"]')!.click();
+    const capacity = document.querySelector<HTMLSelectElement>('#ml-online-players')!;
+    capacity.value = '2';
+    capacity.dispatchEvent(new Event('change'));
     expect(document.getElementById('main-stage')!.textContent).toContain('Red Alert Duel');
     expect(document.getElementById('main-stage')!.textContent).not.toContain('Pacific Armada');
 
@@ -1360,6 +1384,20 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
         modifiedEpochMs: 1700000000000,
       },
     ];
+    const { findLocalMapForOnlineEntry } = await import('../views/mapLibrary');
+    const copy = { ...app.state.localMaps[0], path: '/Maps/Pack A/duel.map' };
+    const variant = { ...copy, path: '/Maps/Pack B/duel.map' };
+    const entry = {
+      sha256: shaMismatch, fileName: 'duel.map', name: 'Duel', byteLength: 50000,
+      players: 2, categories: [], installed: false,
+    };
+    app.state.localMaps.push(copy, variant);
+    expect(findLocalMapForOnlineEntry(entry)).toBeNull();
+    app.state.mapCardPreviews[variant.path] = {
+      path: variant.path, sha256: shaMismatch, kind: 'none', dataUrl: null, markers: [],
+    };
+    expect(findLocalMapForOnlineEntry(entry)?.path).toBe(variant.path);
+    app.state.localMaps.splice(-2);
     app.state.mapCardPreviews['/Maps/duel-aabbccdd.map'] = {
       path: '/Maps/duel-aabbccdd.map',
       sha256: shaCollide,
@@ -1744,12 +1782,13 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
 
     const getOnlineShas = () =>
       Array.from(document.querySelectorAll<HTMLElement>('[data-online-card-sha]')).map((el) => el.dataset.onlineCardSha);
-    expect(getOnlineShas()).toEqual(['2'.repeat(64), '3'.repeat(64), '1'.repeat(64)]);
+    expect(getOnlineShas()).toEqual(['3'.repeat(64), '2'.repeat(64), '1'.repeat(64)]);
 
     const onlineSortSel = document.getElementById('ml-online-sort') as HTMLSelectElement;
-    onlineSortSel.value = 'players';
+    expect(onlineSortSel.value).toBe('players');
+    onlineSortSel.value = 'name';
     onlineSortSel.dispatchEvent(new Event('change'));
-    expect(getOnlineShas()).toEqual(['3'.repeat(64), '2'.repeat(64), '1'.repeat(64)]);
+    expect(getOnlineShas()).toEqual(['2'.repeat(64), '3'.repeat(64), '1'.repeat(64)]);
 
     const onlineSortSel2 = document.getElementById('ml-online-sort') as HTMLSelectElement;
     onlineSortSel2.value = 'recent';

@@ -198,6 +198,7 @@ pub enum SidebarAction {
         type_id: String,
         right: bool,
         shift: bool,
+        endless: bool,
         at_build_limit: bool,
     },
     /// Forward the press to the live SuperClass::CanFire/click owner.
@@ -541,6 +542,7 @@ pub fn hit_test_item(item: &SidebarItem, right_click: bool, shift: bool) -> Side
             type_id: item.type_id.clone(),
             right: right_click,
             shift,
+            endless: false,
             at_build_limit: item.at_build_limit,
         };
     }

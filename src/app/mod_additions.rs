@@ -167,7 +167,7 @@ impl MapAdditions {
     /// The additions of the mod in `dir`; `None` when the folder holds none,
     /// holds another file the game reads (see the module), or cannot be
     /// listed. `roots` are the INI files this game reads under names
-    /// `config.toml` can pick: the Rules, Art, AI, sound and theater files. An
+    /// `VERA.INI` can pick: the Rules, Art, AI, sound and theater files. An
     /// addition that cannot be read is the error, which a player is shown.
     pub fn read(dir: &Path, roots: &[String]) -> Result<Option<Self>, String> {
         let listing = match crate::util::case_insensitive_path::native_listing(dir) {
@@ -390,7 +390,7 @@ mod tests {
         let basic = additions.files()[1].section("Basic").unwrap();
         assert_eq!(basic.get_for_test("IgnoreGlobalAITriggers"), Some("yes"));
         // An archive, a campaign mission's INI, and a Rules file under the
-        // name config.toml picked.
+        // name VERA.INI picked.
         for game_file in ["expandmd99.mix", "ALL04DMD.INI", "RulesX.ini"] {
             dir.write(game_file, b"[General]\n");
             let read = MapAdditions::read(dir.path(), &roots).unwrap();

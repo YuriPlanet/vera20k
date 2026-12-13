@@ -145,7 +145,7 @@ Die Engine ruft Retail-Ressourcen nie ab und hält sie nicht im Speicher: Die Se
 Der Browser-Build spielt einen Mod ab, wie es der Desktop tut (`app::mods`, docs/en/modding.md): Seine Dateien lesen sich, als ob sie oben auf den Spielordner kopiert würden. Die Seite hat keinen eigenen Mods-Ordner, daher bringt sie den Mod zum Abspielen:
 
 - `import_mod_file(folder, name, bytes)` legt eine Datei eines Mods unter `/mods/<folder>/<name>` ab. Zwischen den Starts, als `import_spawn_file`.
-- `set_mod(folder)` wählt den Mod aus, der als nächstes von `start_spawn`, `start_game` oder `probe` abgespielt wird (`null` für keinen). Es handelt sich um config.tomls `[paths] mod` auf dem Desktop. Ein fehlender Ordner oder ein `Needs=` über dieser Version startet also das Originalspiel und gibt den Grund an. `probe` meldet dann die Regelübersicht und Kampagnen des Mods.
+- `set_mod(folder)` wählt den Mod aus, der als nächstes von `start_spawn`, `start_game` oder `probe` abgespielt wird (`null` für keinen). Es handelt sich um VERA.INIs `[Paths] Mod` auf dem Desktop. Ein fehlender Ordner oder ein `Needs=` über dieser Version startet also das Originalspiel und gibt den Grund an. `probe` meldet dann die Regelübersicht und Kampagnen des Mods.
 - `remove_mod(folder)` löscht die Dateien eines Mods aus dem Engine-Speicher, bevor ein anderer importiert wird. Der lineare Speicher wird nicht verkleinert, aber beim nächsten Import wird er wiederverwendet.
 - Eine Seite spielt in einem Spiel einen Mod und im nächsten einen anderen oder gar keinen. Bei jedem Start wird der Kartenordner des Mods neu gesetzt (`map::source::set_mod_dir`). Der Startdatensatz des Desktops (`mod-start.txt`) wird nicht gespeichert: Ein Start, der stirbt, beendet die Seite.
 

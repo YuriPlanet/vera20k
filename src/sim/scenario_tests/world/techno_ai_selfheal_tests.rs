@@ -989,7 +989,7 @@ fn the_mechanism_runs_on_a_real_map() {
                 .ok()
                 .map(|config| config.paths.ra2_dir)
         })
-        .expect("set RA2_DIR (or a config.toml with ra2_dir) to run this test");
+        .expect("set RA2_DIR (or [Paths] GameDir in VERA.INI) to run this test");
     let mut scene = crate::headless_scenario::load(&dir, "Arena.mmx", 0x5E1F_4EA1)
         .expect("load the retail map");
     let runtime = &mut scene.runtime;

@@ -45,6 +45,32 @@ def section_name(data, name):
     return data
 
 
+def mingw_image():
+    image = pe_image() + bytearray(1024)
+    struct.pack_into('<H', image, 0x86, 3)
+    struct.pack_into('<II', image, 0x98 + 160, 4096, 28)
+    struct.pack_into('<I', image, 0x98 + 56, 16384)
+    struct.pack_into('<I', image, 0x8c, len(image))
+    strings = b'.debug_info\0.debug_abbrev\0'
+    image.extend(struct.pack('<I', len(strings) + 4) + strings)
+    for i, (name, size) in enumerate(((b'.buildid', 53), (b'/4', 20), (b'/16', 12))):
+        struct.pack_into('<8sIIII', image, 392 + i * 40, name, size,
+                         (i + 1) * 4096, 512, (i + 1) * 512)
+    struct.pack_into('<IIHHIIII4s16sI', image, 512, 0, 0, 0, 0, 2, 25, 4096 + 28,
+                     512 + 28, b'RSDS', bytes(range(16)), 1)
+    return image
+
+
+LLVM_OUTPUT = '''.debug_abbrev contents:
+[1] DW_TAG_compile_unit DW_CHILDREN_yes
+    DW_AT_name DW_FORM_strp
+.debug_info contents:
+0x00000000: Compile Unit: length = 0x00000010, format = DWARF32, version = 0x0004, abbr_offset = 0x0000, addr_size = 0x08 (next unit at 0x00000014)
+0x0000000b: DW_TAG_compile_unit
+.debug_types contents:
+'''
+
+
 class PeDebugInputsTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -106,7 +132,58 @@ class PeDebugInputsTests(unittest.TestCase):
         struct.pack_into('<H', data, 0x96, 0x222)
         self.assertEqual(self.inspect(data), set())
 
-    def test_any_debug_directory_remains_blocked_including_pdb_and_stripped_dbg(self):
+    def test_only_exact_pathless_build_id_is_admitted_and_still_requires_dwarf(self):
+        image = mingw_image()
+        with patch.object(cache, '_apple_dwarfdump', return_value=None), \
+             patch.object(cache, '_embedded_dwarf') as inspect:
+            self.assertEqual(self.inspect(image), set())
+            inspect.assert_called_once_with(self.binary, 'objdump', '--dwarf=', required=True)
+            inspect.side_effect = ValueError('unsupported')
+            with self.assertRaisesRegex(ValueError, 'unsupported'):
+                self.inspect(image)
+
+    def test_reject_ambiguous_mingw_build_ids(self):
+        # Even a valid RSDS marker with a one-byte filename needs a PDB check.
+        for offset, new in ((0x84, b'\x4c\x01'), (0x97, b'\x02'),
+                            (0x98 + 160, b'\x01'), (0x98 + 164, b'\x38'),
+                            (392, b'.rdata\0\0'), (400, b'\x36'), (432, b'.buildid'),
+                            (472, b'.data\0\0\0'), (512, b'\x01'), (516, b'\x01'),
+                            (520, b'\x01'), (524, b'\x04'), (528, b'\x1a'),
+                            (532, b'\x1d'), (536, b'\x1d'), (540, b'NB10'),
+                            (544, bytes(16)), (560, b'\x02'), (564, b'x'), (570, b'pdb')):
+            image = mingw_image()
+            image[offset:offset + len(new)] = new
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                self.inspect(image)
+
+    def test_apple_inspection_streams_local_headers_and_abbreviations(self):
+        def check(command, consume, env):
+            self.assertEqual(command, ['llvm-dwarfdump', '--debug-info', '--debug-types',
+                                        '--debug-abbrev', '--recurse-depth=0', str(self.binary)])
+            self.assertEqual(env['DEBUGINFOD_URLS'], '')
+            self.assertEqual(env['LC_ALL'], 'C')
+            consume(io.StringIO(LLVM_OUTPUT))
+        with patch.object(cache, '_apple_dwarfdump', return_value=Path('llvm-dwarfdump')), \
+             patch.object(cache, '_stream', side_effect=check):
+            self.assertEqual(self.inspect(mingw_image()), set())
+
+    def test_apple_inspection_requires_full_coverage_and_no_external_debug_inputs(self):
+        for old, new in (('DW_AT_name', 'DW_AT_GNU_dwo_name'), ('DW_AT_name', 'DW_AT_dwo_name'),
+                         ('DW_AT_name', 'DW_AT_GNU_dwo_id'), ('DW_FORM_strp', 'DW_FORM_strp_sup'),
+                         ('DW_FORM_strp', 'DW_FORM_GNU_ref_alt'), ('DW_FORM_strp', 'DW_FORM_indirect'),
+                         ('0x00000000', '0x00000001'), ('0x00000010', '0x00000011'),
+                         ('0x00000014', '0x00000013'), ('0x0000000b', '0x0000000a'),
+                         ('DW_TAG_compile_unit', 'DW_TAG_skeleton_unit'), ('0x0004', '0x0005'),
+                         ('.debug_abbrev contents:', ''), ('.debug_types contents:', ''),
+                         ('0x0000000b: DW_TAG_compile_unit', '')):
+            output = LLVM_OUTPUT.replace(old, new)
+            with self.subTest(old=old, new=new), \
+                 patch.object(cache, '_apple_dwarfdump', return_value=Path('llvm-dwarfdump')), \
+                 patch.object(cache, '_stream', side_effect=lambda cmd, consume, **kw: consume(io.StringIO(output))), \
+                 self.assertRaises(ValueError):
+                self.inspect(mingw_image())
+
+    def test_unrecognized_debug_directory_remains_blocked_including_pdb_and_stripped_dbg(self):
         for rva, size in ((4096, 28), (0, 28), (4096, 0)):
             data = pe_image()
             struct.pack_into('<H', data, 0x96, 0x222)

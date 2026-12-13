@@ -41,7 +41,7 @@ fn retail_root() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             crate::test_fixture::game_config()
-                .expect("set RA2_DIR or provide config.toml for this ignored test")
+                .expect("set RA2_DIR or provide VERA.INI for this ignored test")
                 .paths
                 .ra2_dir
         })

@@ -199,7 +199,7 @@ fn ordinary_lethal_fire_commits_debris_animations_and_sparks_once() {
     );
     // No second spark system. This world has no terrain, so the first one's
     // particles are refused their collision query and retire with their
-    // system (`tick_spark_system_with_query`) instead of holding it open.
+    // system (`tick_spark_children`) instead of holding it open.
     assert_eq!(sim.particle_systems().len(), 0);
 }
 

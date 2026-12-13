@@ -16,7 +16,7 @@
 //! ```
 //!
 //! Retail assets are not in the repo, so these are `#[ignore]`d and additionally
-//! skip gracefully when no retail root resolves (the `RA2_DIR` → `config.toml`
+//! skip gracefully when no retail root resolves (the `RA2_DIR` → `VERA.INI`
 //! order the rest of the tree uses). Run them with:
 //!
 //! ```text
@@ -458,10 +458,10 @@ fn issue_ordinary_move(
 ///    Foot+5E0 route at least once while it was on the deck. Without this the
 ///    test could pass by the two units never meeting.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
     let Some(retail) = retail_dir() else {
-        eprintln!("SKIPPED: no retail root (set RA2_DIR or provide config.toml)");
+        eprintln!("SKIPPED: no retail root (set RA2_DIR or provide VERA.INI)");
         return;
     };
     let _ = crate::util::logging::init_stderr_logger("warn");
@@ -1218,7 +1218,7 @@ fn judge_under_span_run(run: &UnderSpanRun, unit_type: &str, map_file: &str) {
 /// (`0x0073F51A`) and reads the terrain's own land row at `0x0073FAB5`. The
 /// Rust class (`world::object_entry`) answers every ground-layer mover.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn tank_ordered_under_hills_high_bridge_crosses_all_four_ground_lanes() {
     let Some(run) = order_under_high_span("Hills.mmx", "MTNK") else {
         return;
@@ -1254,7 +1254,7 @@ fn tank_ordered_under_hills_high_bridge_crosses_all_four_ground_lanes() {
 /// rejection. The user also observed this crossing in original YR. This is a
 /// Rust movement regression, not a native pixel or full path-sequence golden.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn infantry_ordered_under_hills_high_bridge_crosses_all_four_ground_lanes() {
     if retail_dir().is_none() {
         return;
@@ -1310,7 +1310,7 @@ fn infantry_ordered_under_hills_high_bridge_crosses_all_four_ground_lanes() {
 /// Hills tank run: the Unit entry contract admits the riverbed beneath the span
 /// for a mover whose own land row is open there.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn hover_tank_ordered_under_bay_of_pigs_high_bridge_crosses_all_four_ground_lanes() {
     let Some(run) = order_under_high_span("BayOPigs.mmx", "ROBO") else {
         return;
@@ -1348,7 +1348,7 @@ fn hover_tank_ordered_under_bay_of_pigs_high_bridge_crosses_all_four_ground_lane
 /// Move is admitted and the route crosses every lane at the riverbed's height.
 /// A Rust movement regression on retail data, not a native capture.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn ship_ordered_under_bay_of_pigs_high_bridge_crosses_all_four_lanes() {
     if retail_dir().is_none() {
         return;
@@ -1392,10 +1392,10 @@ fn ship_ordered_under_bay_of_pigs_high_bridge_crosses_all_four_lanes() {
 /// what stops a later reader concluding that water is why under-span movement
 /// never works.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn tank_cannot_reach_the_riverbed_beside_bay_of_pigs_high_bridge() {
     let Some(retail) = retail_dir() else {
-        eprintln!("SKIPPED: no retail root (set RA2_DIR or provide config.toml)");
+        eprintln!("SKIPPED: no retail root (set RA2_DIR or provide VERA.INI)");
         return;
     };
     use crate::rules::locomotor_type::SpeedType;
@@ -1452,10 +1452,10 @@ fn tank_cannot_reach_the_riverbed_beside_bay_of_pigs_high_bridge() {
 /// sub-questions the rows ask, and because it pins the layered-occupancy
 /// behaviour that nothing else in the tree exercises.
 #[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn deck_and_ground_under_one_high_bridge_cell_are_separate_occupancy_planes() {
     let Some(retail) = retail_dir() else {
-        eprintln!("SKIPPED: no retail root (set RA2_DIR or provide config.toml)");
+        eprintln!("SKIPPED: no retail root (set RA2_DIR or provide VERA.INI)");
         return;
     };
     let _ = crate::util::logging::init_stderr_logger("warn");

@@ -270,24 +270,21 @@ fn snapshot_capability_keeps_legacy_metadata_readable_without_admitting_it() {
 #[test]
 fn previous_snapshot_version_stays_listed_and_refuses_body_load() {
     let bytes = GameSnapshot::save_validated(&Simulation::new(), 0, 0, "previous", 0);
-    for old_version in [1_u32, 2_u32] {
-        let mut header = GameSnapshot::read_header(&bytes).unwrap();
-        header.envelope_version = old_version;
-        // Keep the current layout id to prove the outer version itself gates
-        // admission before the loader can ask the decoder for a body.
-        let bytes = save_codec::serialize(&header).unwrap();
-        assert!(matches!(
-            GameSnapshot::load_with_resources(&bytes),
-            Err(SnapshotError::EnvelopeVersionMismatch {
-                expected: SNAPSHOT_ENVELOPE_VERSION,
-                found,
-            }) if found == old_version
-        ));
-        let metadata = GameSnapshot::read_metadata(&bytes).unwrap();
-        assert_eq!(metadata.description, "previous");
-        assert_eq!(metadata.envelope_version, old_version);
-        assert!(!metadata.is_compatible());
-    }
+    let mut header = GameSnapshot::read_header(&bytes).unwrap();
+    header.envelope_version = 1;
+    // Keep the current layout id to prove the outer version itself gates
+    // admission before the loader can ask the decoder for a body.
+    let bytes = save_codec::serialize(&header).unwrap();
+    assert!(matches!(
+        GameSnapshot::load_with_resources(&bytes),
+        Err(SnapshotError::EnvelopeVersionMismatch {
+            expected: 2,
+            found: 1,
+        })
+    ));
+    let metadata = GameSnapshot::read_metadata(&bytes).unwrap();
+    assert_eq!(metadata.description, "previous");
+    assert!(!metadata.is_compatible());
 }
 
 #[test]
@@ -820,35 +817,20 @@ fn scenario_side_snapshot_matches_original_signed_retention() {
 /// a counter from the hand-kept scheme.
 // Unoptimized, the trace's frames hold about 1.9 MiB of whole snapshots and
 // worlds, which leaves a body on libtest's 2 MiB thread next to nothing.
-/// Pre-Milestone-2 (envelope version 2) player saves remain listable in the
-/// browser as incompatible and are refused for both load and migration.
 #[test]
-fn pre_milestone2_save_stays_listable_and_refused() {
+fn legacy_brutal_save_converts_without_player_rules() {
     use crate::sim::snapshot::migration;
-    let mut frozen = crate::test_fixture::bytes(
-        "tools/save_compatibility/fixtures/vera-commander-7c6657113.sav",
-    )
-    .to_vec();
-    let header = GameSnapshot::read_metadata(&frozen).unwrap();
-    assert_eq!(header.envelope_version, 2);
-    assert!(!header.is_compatible());
-    assert!(!migration::supports(&header));
-    assert!(matches!(
-        GameSnapshot::read_header(&frozen),
-        Err(SnapshotError::EnvelopeVersionMismatch {
-            expected: SNAPSHOT_ENVELOPE_VERSION,
-            found: 2,
-        })
-    ));
-    assert!(matches!(
-        migration::migrate(&mut frozen),
-        Err(migration::MigrationError::HeaderOrState(
-            SnapshotError::EnvelopeVersionMismatch {
-                expected: SNAPSHOT_ENVELOPE_VERSION,
-                found: 2,
-            }
-        ))
-    ));
+    crate::test_fixture::on_game_stack(|| {
+        let mut frozen = crate::test_fixture::bytes(
+            "tools/save_compatibility/fixtures/vera-commander-7c6657113.sav",
+        )
+        .to_vec();
+        migration::migrate(&mut frozen).unwrap();
+        let recorded = GameSnapshot::load_with_resources(&frozen)
+            .unwrap()
+            .into_simulation_for_test();
+        assert!(!recorded.session().rule_policy().vera_commander_player_rules());
+    });
 }
 
 #[test]

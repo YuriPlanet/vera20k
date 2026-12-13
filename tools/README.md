@@ -9,7 +9,7 @@ oracle families index their own fixtures and producers.
 | --- | --- |
 | Build the optional browser client and minimal preview page | [Wasm guide](../docs/en/wasm.md), `python3 tools/wasm/build.py` |
 | Observe match data or explicitly enable offline trainer/event tools | [Telemetry dashboard and debug build](telemetry-dashboard/README.md) |
-| Give a new worktree its ignored `ini/` and `config.toml`, or a clone its `config.toml`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
+| Give a new worktree its ignored `ini/` and `VERA.INI`, or a clone its `VERA.INI`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
 | Run all Python tool and source-skill tests | `python -m tools.run_tests` (below) |
 | Plan the fast PR CI gate's Rust, Python and diff-scoped test groups | `.github/workflows/pr-fast.yml`, `python -m tools.pr_fast_plan` |
 | Play a client built on the relay protocol crate of every build the lobby admits against a relay change (CI only) | `.github/workflows/relay-compat.yml`, `tools/relay_compat.py` |
@@ -227,9 +227,9 @@ client crate cannot go far below half, and an engine group should stay under abo
 crate's tests has its own build. Its first build compiles them from nothing, and it
 keeps its own incremental cache (0.5 to 1.3 GiB) and test executable (0.13 to
 0.18 GiB); the build of every test keeps 2.6 GiB and 0.3 GiB for the engine. The
-cache retention below treats them like any other build: its budgets and the
-free-space reserve evict a checkout's incremental caches together, least recently
-used first, and keep only the newest test executable of a crate.
+cache retention below protects the latest incremental state of recently
+used profiles. An older test executable can still be superseded by a
+newer one for the same crate.
 
 Test code that more than one group uses:
 
@@ -345,7 +345,8 @@ session either leaves the variable unset or points it at that same directory; th
 runner notes on stderr when the registry holds another cache for the checkout.
 The first build of a profile (`debug`, `fast` or `release`) in a checkout's cache,
 also the first after retention cleared that profile (below), starts from the registry and git dependency units of another live checkout's cache,
-preferring one built from the same `Cargo.lock`, then the most recently used. The
+preferring one built from the same `Cargo.lock`, then the most recently used
+profile (falling back to checkout recency for old records). The
 runner copies them under both locks, as copy-on-write clones where the filesystem
 supports them (APFS, Btrfs, XFS) and plain copies elsewhere, keeping timestamps, and
 prints one `Seeded ...` line. Cargo then reuses every unit whose name and fingerprint
@@ -358,7 +359,7 @@ real cost. Existing shared caches are neither deleted nor trusted.
 `--target-dir`, `--manifest-path`, `--config` and `--message-format` are reserved
 by the runner. Other Cargo/test arguments and the caller's environment pass through.
 Tests must select `--lib`. The runner does not give a new worktree the ignored `ini/`
-and `config.toml`; `python -m tools.prepare_checkout` does.
+and `VERA.INI`; `python -m tools.prepare_checkout` does.
 
 To extract retail INIs into a fresh clone's `ini/`, build the extractor through
 the shared owner, then resolve its recorded executable:
@@ -370,7 +371,7 @@ python -m tools.cargo_run --resolve extract-ini --profile debug
 
 Run the returned absolute path with your Yuri's Revenge game folder as its
 argument. Quote both paths; in PowerShell, prefix the executable path with `&`.
-If the argument is omitted, the extractor reads `RA2_DIR`, then `config.toml`.
+If the argument is omitted, the extractor reads `RA2_DIR`, then `VERA.INI`.
 
 A label preserves every executable reported by **that Cargo invocation**, including
 fresh cache hits, under `<git-common-dir>/owned-builds/artifacts/<label>`.
@@ -411,17 +412,19 @@ worktree, so the runner starts one only when it can matter:
   within that interval and nothing deciding removability has changed since:
   cache directories, registered roots and profiles, protected executables,
   which cache profiles are idle, and the checkout locks that held an otherwise
-  reclaimable executable or idle profile back. While the reserve is short, only a pass that
-  found it short counts.
+  reclaimable executable or idle profile back. A recent file in a profile
+  with an old registration sets a deadline to recheck eligibility. While the
+  reserve is short, only a pass that found it short counts.
 
 Between passes the cache can exceed its budgets; the free-space reserve is still
 measured on every invocation. Defaults are **40 GiB total compiler
 cache**, **16 GiB incremental cache**, and **12 GiB minimum free space** per cache
 volume. When the reserve is short, retention aims to free **8 GiB of headroom**
-above it. It seeks the full amount from disposable files and idle profiles.
-Before discarding another active profile's entire incremental cache it allows
-the last quarter of the headroom (at most 2 GiB) to go unmet. With the defaults
-that protects active caches once 18 GiB is free. Set
+above it using disposable files and idle profiles. **A profile used or
+written in the past hour keeps its latest incremental state**, even below
+the minimum. This applies to automatic cleanup, previews and explicit
+trims. If safe cleanup falls short of the minimum, the runner declines
+the build. Missing only the extra headroom never blocks a build. Set
 `VERA20K_CACHE_GIB`, `VERA20K_INCREMENTAL_GIB`, `VERA20K_MIN_FREE_GIB` and
 `VERA20K_FREE_HEADROOM_GIB`, or pass `--cache-gib`, `--incremental-gib`, and
 `--min-free-gib` before `--`; they set the policy the next pass applies. Sizes
@@ -493,9 +496,13 @@ is its profile's working set. Working sets leave whole, one cache profile
 directory (`debug`, `fast`, `release`) at a time and least recently used first,
 so the most recent work keeps all of its own. Recency is the last run the
 registry records for that profile, or its cache's last run where none is
-recorded; a run registers when it starts and when Cargo ends. A short reserve evicts profiles in
-that order subject to the headroom rule above. The budgets evict only profiles
-unused for an hour (`ACTIVE_PROFILE_SECONDS`). Outside a clear, working sessions and sessions
+recorded. A run registers when it starts and when Cargo ends. Neither a
+budget nor a short reserve can evict a working set until both the last
+use and all file writes are at least an hour old (`ACTIVE_PROFILE_SECONDS`).
+A held checkout lock protects its working sets as well. Just before deletion,
+cleanup tries to acquire the affected checkout locks without waiting. If a
+build queued during inspection, cleanup stops before removing any files.
+Outside a clear, working sessions and sessions
 containing links or unknown files stay protected. Shared compiler objects are eligible only when every inode alias
 is accounted for in registered caches and required debug-reference paths survive.
 Unknown external hardlinks remain protected; the cleaner never unlinks a required
@@ -516,17 +523,24 @@ then rustc's session lock files, sessions a stopped build left and the emptied
 directories, so the profile's next build seeds it like a new one. A clear keeps the
 files an executable it keeps names (one outside the profile, or with a link the
 caches do not account for), PE images, PDBs and dSYM bundles, and all of a checkout
-whose `cargo_run` holds its lock; a profile it keeps any file of compiles its
-dependencies again. The budgets never clear a profile.
+whose `cargo_run` holds its lock. When a clear leaves only recognized entries
+in `deps/` or `build/`, the next build seeds around those units. It skips each
+retained hash including its fingerprint, leaving Cargo to rebuild that unit.
+An existing fingerprint tree, links or unknown entries prevent this seeding.
+The budgets never clear a profile.
 
 Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output
-omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images without a debug
-directory are checked directly; embedded PE DWARF uses GNU `objdump`. Both DWARF
-readers disable link following and debuginfod servers. PE debug directories
-(including CodeView/PDB and legacy DBG),
-external/split/compressed DWARF and thin archives remain unsupported and stop
-trimming. PE executables and PDBs remain protected, with no new deletion candidacy.
+omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images are checked
+directly. The only supported PE debug directory is the x64 MinGW linker’s
+standalone 53-byte `.buildid` with a single identifier, empty filename and
+embedded DWARF. A named PDB, legacy DBG, other debug directories,
+external/split/compressed DWARF and thin archives stop trimming. PE executables
+and PDBs remain protected. PE DWARF uses GNU `objdump` or, with Apple’s
+system objdump, the Command Line Tools’ `llvm-dwarfdump`. The latter checks
+abbreviations and accounts for every byte of the compilation units in ordinary
+DWARF32 versions 2–4. Unsupported output or a missing inspector blocks cleanup.
+The readers do not request external files and disable debuginfod servers.
 Malformed inputs, links, unknown formats and inspector failures still block deletion.
 
 Inspection results and preserved SHA checks are reused only while executable
@@ -757,10 +771,10 @@ or retail install is needed; Unicorn exercises synthetic x86 in the runner failu
 This protects native execution contracts; it does not reproduce retail goldens.
 
 Two existing checks require private sealed evidence and are explicitly skipped
-by default, even when a local `config.toml` happens to exist:
+by default, even when a local `VERA.INI` happens to exist:
 
 - Tactical environment preflight: the pinned archive and font from
-  `tactical_certification/profiles/soviet-radar-online-v3.json`, a project `config.toml`,
+  `tactical_certification/profiles/soviet-radar-online-v3.json`, a project `VERA.INI`,
   and that profile's Windows environment. Set `VERA20K_TEST_PROJECT_DIR` to the
   configured checkout (defaults to this checkout).
 - Historical title differential: Windows plus `VERA20K_SHELL_GUARD`,
@@ -773,3 +787,151 @@ instead of silently passing or skipping. For just one, set `VERA20K_TEST_RETAIL=
 and run its fully qualified unittest name. Platform-unavailable symlink creation
 may also skip its rejection test with an explicit OS reason. The generated matrix
 check now creates its own artifact, so it runs without a session-local target file.
+
+### Shared worktree assets on macOS
+
+From a trusted checkout, preview the static data an idle linked checkout could
+share with the primary checkout on APFS. Add `--apply` only for a newly created
+or confirmed idle, clean checkout.
+
+```sh
+python -m tools.share_worktree_assets /path/to/linked-checkout
+```
+
+The optional local `post-checkout` hook runs this once on worktree creation.
+It checks both copies against the linked checkout's Git blob and keeps the
+checkout's timestamps and permissions. Clones have separate inodes and edits
+stay private. Linked, modified and already shared files are skipped. The sum
+is logical bytes, measure real savings with free space on the volume.
+
+### Optional macOS storage maintenance
+
+On a busy development Mac, run from a trusted checkout using a persistent
+Python 3.11+ installation. Supply the physical primary checkout, even when
+installing from a linked worktree. The dry run is a single visit.
+
+```sh
+python -m tools.storage_maintenance /path/to/primary --dry-run
+python -m tools.storage_hooks /path/to/primary
+python -m tools.storage_hooks /path/to/primary --remove
+```
+
+Installation starts one low-priority worker. Local `post-checkout`,
+`post-commit` and `post-merge` hooks restart it after logout or a crash.
+Only the initial checkout shares static assets. Hooks run a fixed copy of the
+tools under the common Git directory. Installation refuses existing hooks
+and custom hooks paths. Removal checks the original hooks against their
+recorded hashes even if the configured hooks directory has changed. It leaves
+the new directory alone. A visit already underway can finish.
+
+The worker checks the primary volume once per minute when idle. At 30 GB
+free or more, it skips the eviction inventory. Below 30 GB it seeks another 6 GiB of
+headroom from idle caches. It uses the build queue, existing ownership checks,
+binary dependency inspection, fresh free-space readings and a ten-minute
+cooldown between passes. It skips busy builds and tests. After three minutes
+of continuous contention below 28 GB with a cold cache available, it can wait
+its turn behind existing requests for up to 30 minutes. It reports when it is
+queued and checks free space and the cooldown again on admission. The ordinary Cargo
+admission threshold stays at 12 GiB.
+
+Only registered caches in the primary target directory without a build
+owner enter this sweep. Clearing a live profile requires at least an hour
+of checkout inactivity and no profile files written in the past hour.
+A verified removed checkout uses the runner's
+ten-minute grace period when the parent directory is on the same volume. Open files in the
+cache or checkout, including a running development server, protect the cache.
+Live checkouts additionally require a recorded host profile use. The sweep
+cannot select recent incremental sessions to reach its target. If nothing
+qualifies, free space may remain below 30 GB. No user files, worktrees,
+saved labels or external archives are managed by the worker.
+
+Below 28 GB free, a closed checkout idle for ten minutes can also give
+up old incremental variants. Focused test settings can give the same
+crate several different hashes. Keep at least the two newest hashes
+per crate and profile, ties included, and every session written in the
+past hour. This pass needs at least 768 MiB of old compiler metadata to
+justify a scan. It preserves current binaries, Cargo fingerprints,
+compiled libraries and any session a saved executable references.
+Revisiting an old feature combination can cost a fresh incremental
+build of that crate after its source changes. The worker checks for
+reopened files and new builds again after the scan.
+
+Inspect `.git/vera20k-storage/status.json` for the latest check and
+`.git/owned-builds/idle-sweep.json` for the most recent pass. A preview
+writes `idle-preview.json` if it reaches inventory. These summaries replace
+their predecessors and do not postpone normal Cargo retention.
+
+When Homebrew's `/opt/homebrew/bin/afsctool` is available, a short reserve
+also enables transparent APFS compression from 1 MiB, largest files first.
+Finalized rustc dependency graphs and query caches qualify after ten
+minutes. Below 20 GiB free, the normal admission floor plus one build
+of headroom, graphs and query caches of at least 8 MiB qualify after two
+minutes. Staging requires the admission floor plus 64 MiB and twice the
+file's size. Debug workspace libraries and metadata with matching Cargo units
+qualify after twenty minutes. So do private Mach-O object files listed in
+a finalized session's work-products index when both are old enough. The
+worker ignores unknown index formats and verifies the object type before
+publishing. Other libraries require an hour, a matching Cargo library
+fingerprint and, for `shipping`, a Cargo profile lock file. Cross builds
+for `x86_64-pc-windows-gnu`, `aarch64-linux-android` and `wasm32-wasip1`
+also qualify for compression of libraries and rustc metadata. They need a
+valid Cargo cache tag, fingerprint directory and profile lock file at both
+checks. Cross-target objects and executables are excluded. This does not
+expand eviction eligibility. Only private, single-link files in registered,
+unlocked caches qualify. Executables, linked files and shared clones are
+skipped. The compressor receives a private
+clone. The worker checks the memory-mapped contents against SHA-256, preserves
+the exact modification time and rechecks the file and registration before
+atomic replacement. A racing build wins. Compression and verification run
+outside the build lock. Snapshot and publication require nonblocking checkout,
+shared build and admission locks. An exclusive benchmark prevents new batches.
+This does not change the compiler flags, require USB for building, or discard
+an incremental graph. With at least two build tickets waiting, the worker can
+start compression ahead of the next burst. It seeks the same 6 GiB of extra
+space while making progress. Tickets never authorize eviction, and eviction
+still requires less than 30 GB free. During long waits in the build queue, compaction
+continues on unlocked checkouts using the same nonblocking locks. An
+exclusive job still takes precedence. Worker counters show allocation
+savings since startup.
+
+For a one-time migration of older, dormant worktrees, preview a linked
+checkout with `python -m tools.share_idle_sources /path/to/checkout` from
+a trusted checkout. Add `--apply` to share matching tracked source and
+documentation files. This command checks the Git blob and keeps each
+file's content, mode and modification time. Its inode and change time
+will change. It skips recently written files and refuses recent, dirty,
+open, locked or built checkouts. Run only on a known inactive worktree.
+The automatic hooks never run this command.
+
+Use `--launcher-dependencies` on the same command for a separate, explicit
+pass over installed launcher packages. It requires the same dormant checkout
+checks, matching npm v3 lockfile integrity entries and equal file hashes.
+It skips links, executable modes, nested installations, local generated caches
+and files below 16 KiB. No npm command runs. The private APFS copies can
+be edited or replaced independently.
+
+### Verify a completed experiment archive
+
+Keep a trusted index on the internal disk outside the checkout. The index
+contains a README and one JSON manifest per archived directory. Compare that
+index with the one on the mounted drive using physical absolute paths.
+
+```sh
+python -m tools.verify_storage_archive /path/to/local-index /Volumes/Archive/path/to/index
+```
+
+This optional read-only check streams every archived file. It checks the drive
+UUID, both indexes, original shortcuts, directory contents, SHA-256 digests,
+file modification times and modes. Internal links are compared as text, so a
+matching link may still point to a missing file. The background worker never
+runs a full archive read or moves new experiments. Only archive completed work
+after reviewing the exact directories and their consumers.
+
+To verify a restore, first copy one archived directory to a fresh local path
+with `ditto`. Give the matching trusted JSON manifest and the restored directory
+to the same tool. This second form works offline. Keep the archive and the
+original shortcut until verification succeeds.
+
+```sh
+python -m tools.verify_storage_archive /path/to/local-index/study.json /path/to/restored-study
+```

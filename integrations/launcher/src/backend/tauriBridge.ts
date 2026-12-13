@@ -382,6 +382,8 @@ export interface ProbeResult {
 }
 
 export interface LocalMapEntry {
+  dimensions?: [number, number] | null;
+  author?: string | null;
   name: string;
   filename: string;
   path: string;
@@ -490,7 +492,7 @@ export interface SkirmishSeatPayload {
   colorIndex: number;
   team: number;
   start: number;
-  /** `0` = Brutal, `1` = Medium, `2` = Easy. */
+  /** `0` = Brutal, `1` = Medium, `2` = Easy, `3` = VERA AI. */
   aiDifficulty: number;
 }
 
@@ -928,6 +930,8 @@ export interface LobbySnapshotEvent {
 }
 
 export interface OnlineCatalogMap {
+  dimensions?: [number, number] | null;
+  author?: string | null;
   sha256: string;
   name: string;
   fileName: string;

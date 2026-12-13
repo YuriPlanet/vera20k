@@ -1009,6 +1009,7 @@ function renderAll(): void {
       } else if (state.subTab === 'leaderboard') {
         renderLeaderboard(stage, {
           renderAll,
+          loadLeaderboard: onlineCtrl.loadLeaderboard,
           setSubTab,
           openOnlineAuthModal: (tab, prefill) => authModals.openOnlineAuthModal(tab, prefill),
           openPlayerCard: (name) => authModals.openPlayerCard(name),

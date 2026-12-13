@@ -24,6 +24,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::Simulation;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::distance_3d_leptons;
 
@@ -176,6 +177,33 @@ pub(crate) fn aircraft_find_nearest_friendly_airfield(
         }
     }
     best.map_or(own_cell, |(_, cell)| cell)
+}
+
+impl Simulation {
+    /// Resolve the fallback destination using the current map and airfield occupancy.
+    pub(crate) fn aircraft_nearest_friendly_airfield_cell(
+        &self,
+        id: u64,
+        rules: &RuleSet,
+    ) -> crate::sim::components::NavTargetRef {
+        aircraft_nearest_friendly_airfield_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.houses,
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
+    }
 }
 
 /// [`Self::aircraft_find_nearest_friendly_airfield`] as the destination

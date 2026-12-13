@@ -629,17 +629,17 @@ pub(super) fn intern_presentation_chain<'r>(
     }
 }
 
-/// Whether presentation anim `id` rides an owner its UnInit has ended.
+/// Whether a presentation anim lost its owner or the owner no longer exists.
 pub(crate) fn presentation_anim_orphaned(
     entities: &EntityStore,
     anims: &AnimStore,
     id: AnimId,
 ) -> bool {
-    anims
-        .get(id)
-        .filter(|anim| anim.is_presentation())
-        .and_then(|anim| anim.owner_entity)
-        .is_some_and(|owner| !entities.is_object_alive(owner))
+    anims.get(id).is_some_and(|anim| {
+        anim.is_presentation()
+            && (anim.runtime.inactive
+                || anim.owner_entity.is_some_and(|owner| !entities.is_object_alive(owner)))
+    })
 }
 
 impl Simulation {

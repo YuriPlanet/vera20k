@@ -68,7 +68,7 @@ pub(crate) const RESCAN_FRAMES: u32 = 450;
 /// improvements apply to. Original AI, human, campaign and map houses keep
 /// the original game's latch.
 pub(crate) fn vera_ai_computer(house: &HouseState) -> bool {
-    !house.is_human() && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+    !house.is_human() && house.ai_profile() != crate::rules::vera_ai::AiProfile::Original
 }
 
 /// Whether the house at position `index` of the house array rescans in

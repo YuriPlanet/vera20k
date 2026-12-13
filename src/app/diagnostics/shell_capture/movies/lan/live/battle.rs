@@ -3508,6 +3508,95 @@ fn latency_waypoint(origin: (u16, u16), offset: (i32, i32)) -> Option<(u16, u16)
 
 pub(super) type MobileMoveResult = (u64, (u16, u16), (u16, u16));
 
+/// Wait for a selectable mobile unit after the mission's opening script.
+pub(super) fn campaign_move(
+    capture: &mut dyn ShellCaptureHost,
+) -> Result<Option<MobileMoveResult>> {
+    let order = {
+        let owners = capture.owners();
+        let sim = simulation(owners.match_state.sim_runtime)?;
+        if sim.session().input_locked() {
+            return Ok(None);
+        }
+        let owner = sim
+            .session()
+            .current_house()
+            .context("local campaign House")?;
+        let rules = active_rules_of(&owners);
+        let mut order = None;
+        let mut candidates: Vec<_> = sim
+            .entities()
+            .iter_with_core()
+            .filter(|(_, entity, core)| {
+                entity.owner() == owner
+                    && core.is_alive()
+                    && !core.status().in_limbo()
+                    && entity.locomotor.is_some()
+                    && entity.navigation.nav_com().is_none()
+                    && matches!(
+                        entity.category(),
+                        crate::map::entities::EntityCategory::Unit
+                            | crate::map::entities::EntityCategory::Infantry
+                    )
+            })
+            .map(|(_, entity, core)| (entity, core.health().current()))
+            .collect();
+        candidates.sort_by_key(|&(_, health)| std::cmp::Reverse(health));
+        'actors: for (entity, _) in candidates {
+            let id = entity.stable_id();
+            if !mouse_can_pick(owners.config, &owners.match_state, rules, id)? {
+                continue;
+            }
+            let from = (entity.position.rx(), entity.position.ry());
+            for (dx, dy) in [
+                (12, 0),
+                (-12, 0),
+                (0, 12),
+                (0, -12),
+                (8, 8),
+                (-8, -8),
+                (8, -8),
+                (-8, 8),
+            ] {
+                let (Ok(x), Ok(y)) = (
+                    u16::try_from(i32::from(from.0) + dx),
+                    u16::try_from(i32::from(from.1) + dy),
+                ) else {
+                    continue;
+                };
+                if let Ok(to) = legal_move_cell(&owners.match_state, rules, id, (x, y))
+                    && clicks_own_cell(owners.config, &owners.match_state, rules, to)
+                {
+                    order = Some((id, from, to));
+                    break 'actors;
+                }
+            }
+        }
+        order
+    };
+    if let Some((id, _, to)) = order {
+        ground_order_with_mouse(capture, id, to)?;
+    }
+    Ok(order)
+}
+
+pub(super) fn campaign_can_stop(capture: &mut dyn ShellCaptureHost, id: u64) -> Result<bool> {
+    let owners = capture.owners();
+    let sim = simulation(owners.match_state.sim_runtime)?;
+    let actor = sim
+        .entities()
+        .get(id)
+        .context("campaign unit disappeared")?;
+    Ok(!sim.session().input_locked()
+        && actor.navigation.nav_com().is_some()
+        && mouse_can_pick(
+            owners.config,
+            &owners.match_state,
+            active_rules_of(&owners),
+            id,
+        )?)
+}
+
 /// The bounded live-network input for maps with preplaced mobile units. It uses
 /// the same tactical selection, ground-click and key owners as the Battle route.
 pub(super) fn mobile_move_with_mouse(
@@ -4209,6 +4298,7 @@ fn cameo(capture: &mut dyn ShellCaptureHost, type_id: &str, right: bool) -> Resu
             type_id: type_id.into(),
             right,
             shift: false,
+            endless: false,
             at_build_limit: false,
         },
     );

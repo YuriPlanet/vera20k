@@ -92,6 +92,18 @@ pub fn distribute_with_overflow(
     clicked_target: (i16, i16),
     members: &[GroupDestinationMember],
     can_spread: impl Fn(&GroupDestinationMember) -> bool,
+    candidate_facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
+) -> Vec<GroupDestinationAssignment> {
+    distribute_on_terrain(clicked_target, members, None, can_spread, candidate_facts)
+}
+
+/// Apply the normal spread and validate any proposed bridge landing
+/// against the same individual movement checks before exchanging slots.
+pub fn distribute_on_terrain(
+    clicked_target: (i16, i16),
+    members: &[GroupDestinationMember],
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    can_spread: impl Fn(&GroupDestinationMember) -> bool,
     mut candidate_facts: impl FnMut(&GroupDestinationMember, (i16, i16)) -> CandidateFacts,
 ) -> Vec<GroupDestinationAssignment> {
     if members.is_empty() {
@@ -287,8 +299,24 @@ pub fn distribute_with_overflow(
             &mut destinations,
             &source_members,
             reserved_cells.len() < members.len(),
-            candidate_facts,
+            &mut candidate_facts,
         );
+        if reserved_cells.len() == members.len()
+            && let Some(terrain) = terrain
+            && let Some(slots) = crate::sim::pathfinding::Passage::landing_slots(
+                terrain,
+                (anchor_source_cell.0 as u16, anchor_source_cell.1 as u16),
+                (clicked_target.0 as u16, clicked_target.1 as u16),
+                members.iter().map(|m| m.source_cell),
+                &destinations,
+            )
+            && members
+                .iter()
+                .zip(&slots)
+                .all(|(m, &s)| formation_flow::clear(candidate_facts(m, s)))
+        {
+            destinations = slots;
+        }
     }
 
     members

@@ -250,9 +250,21 @@ pub fn install_gameplay(
                 <= 64
         );
     };
+    // The parts a launcher's start probe reports (`app::start_probe`), as a
+    // refused start's report gives them, so a log shows what this start
+    // certified beside another player's.
+    let certified = agreement.report_parts();
+    log::info!(
+        "Match start parts: {}",
+        certified
+            .iter()
+            .filter(|(part, _)| matches!(*part, "build" | "rules" | "asset_files"))
+            .map(|&(part, digest)| format!("{part}={}", crate::net::live_commands::part_hex(digest)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     if ordering_clock.is_some() {
-        let parts = agreement
-            .report_parts()
+        let parts = certified
             .into_iter()
             .chain(sim.state_hash_owners())
             .collect();

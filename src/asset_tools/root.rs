@@ -24,7 +24,7 @@ pub enum RootSource {
 }
 
 /// Resolve the retail install directory in strict priority order:
-/// `--ra2-dir` → `$RA2_DIR` → `config.toml` via [`GameConfig::load`].
+/// `--ra2-dir` → `$RA2_DIR` → `VERA.INI` via [`GameConfig::load`].
 ///
 /// The directory is verified to exist, because every downstream failure from a
 /// wrong root looks like "asset not found" instead of "wrong directory".
@@ -40,7 +40,7 @@ pub fn resolve_ra2_dir(explicit: Option<&Path>) -> Result<(PathBuf, RootSource),
     match GameConfig::load() {
         Ok(config) => check(config.paths.ra2_dir, RootSource::Config),
         Err(err) => Err(format!(
-            "no retail directory: --ra2-dir not given, RA2_DIR unset, and config.toml \
+            "no retail directory: --ra2-dir not given, RA2_DIR unset, and VERA.INI \
              could not be read ({err})"
         )),
     }
@@ -204,12 +204,11 @@ mod tests {
         mod_dir.write("mod.ini", b"[Mod]\nName=Metadata only\n");
         let host = TestDirectory::new("asset-host-config");
         host.write(
-            "config.toml",
+            "VERA.INI",
             format!(
-                "[paths]\nra2_dir='{}'\nsettings_dir='{}'\n[ini]\n\
-                 profile='custom'\nrules='rules-alt.ini'\nart='art-alt.ini'\nai='ai-alt.ini'\n",
-                install.path().display(),
-                host.path().join("settings").display()
+                "[Paths]\nGameDir={}\n[INI]\n\
+                 Profile=custom\nRules=rules-alt.ini\nArt=art-alt.ini\nAI=ai-alt.ini\n",
+                install.path().display()
             )
             .as_bytes(),
         );

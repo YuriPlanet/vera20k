@@ -3246,3 +3246,101 @@ fn deliberate_edge_cases_cover_token_fallback_dead_target_and_no_token() {
         assert!(draw.connection.is_none());
     }
 }
+
+#[test]
+fn shared_waypoint_cost() {
+    use std::time::Instant;
+    for count in [128u64, 2048, 20_000] {
+        let (mut sim, rules, owner) = fixture();
+        for actor in 4..=count {
+            assert_eq!(sim.substrate.allocate_stable_id(), actor);
+            crate::sim::world::lifecycle_tests::insert_entity(
+                &mut sim,
+                actor,
+                crate::map::entities::EntityCategory::Unit,
+            );
+            sim.substrate
+                .entities
+                .status_mut_for_test(actor)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
+        }
+        let selected: Vec<_> = (1..=count).collect();
+        let admitted = sim.planning_selection_has_capacity(owner, &selected);
+        assert!(admitted);
+        let start = Instant::now();
+        for &actor in &selected {
+            append(&mut sim, &rules, owner, actor, (12, 15));
+        }
+        let first = start.elapsed();
+        assert_eq!(
+            sim.planning_selection_check(&selected),
+            super::PlanningSelectionCheck::Admit
+        );
+        let check = start.elapsed() - first;
+        for &actor in &selected {
+            append(&mut sim, &rules, owner, actor, (13, 15));
+        }
+        let second = start.elapsed() - first - check;
+        assert_eq!(sim.planning.nodes.len(), 2);
+        assert!(
+            selected
+                .iter()
+                .all(|actor| sim.planning.paths[actor].nodes.len() == 2)
+        );
+        eprintln!(
+            "waypoint actors={count} admitted={admitted} first={first:?} check={check:?} extend={second:?}"
+        );
+    }
+}
+
+#[test]
+fn shared_control_budgets_are_per_actor_house() {
+    let (mut sim, rules, owner) = shared_plan_world();
+    sim.planning.house_charges[1] = 19_999;
+    assert!(!sim.planning_selection_has_capacity(owner, &[1, 2]));
+    assert!(sim.planning_selection_has_capacity(owner, &[1, 3]));
+    append_shared(&mut sim, &rules, owner, 0, 1, (12, 15));
+    assert_eq!(sim.planning.house_charges[1], 20_000);
+    assert!(sim.planning_selection_has_capacity(owner, &[1]));
+    assert!(!sim.planning_selection_has_capacity(owner, &[2]));
+}
+
+#[test]
+fn a_full_queue_retains_the_generated_leg_until_it_can_be_published() {
+    let (mut sim, rules, owner) = fixture();
+    for actor in [1, 2] {
+        append(&mut sim, &rules, owner, actor, (12, 15));
+        sim.substrate
+            .entities
+            .mission_mut(actor)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+                0,
+            );
+    }
+    sim.dispatch_reserved_slots.total = crate::sim::command_queue::SINGLE_PLAYER_DOLIST_CAPACITY;
+    let commit = sim.encode_plan_commit_record(owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    assert_eq!(sim.planning.pending_publication.len(), 2);
+    assert_eq!(sim.pending_commands.native_len(), 0);
+    sim.dispatch_reserved_slots = Default::default();
+    sim.session.set_binary_frame_for_test(6);
+    sim.publish_planning_commands_for_test();
+    assert!(sim.planning.pending_publication.is_empty());
+    let sent: Vec<_> = sim
+        .pending_commands
+        .iter()
+        .map(|command| {
+            let record = command.record().unwrap();
+            assert_eq!(record.frame_stamp(), 10);
+            let (mission, flag) =
+                crate::sim::command::MegaMissionRecord::decode_planned(record).unwrap();
+            assert_eq!(flag, 2);
+            mission.source_id
+        })
+        .collect();
+    assert_eq!(sent, [1, 2]);
+}

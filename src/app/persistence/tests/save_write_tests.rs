@@ -24,40 +24,129 @@ fn snapshot(description: &str, timestamp: u64) -> Vec<u8> {
 
 #[test]
 #[cfg(not(any(feature = "phobos", feature = "verax")))]
-fn migration_refuses_pre_milestone2_and_invalid_slot_targets_without_touching_files() {
+fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path() {
     use super::save_migration::SaveMigrationError;
 
-    let repository = fixture("migration-refused");
+    let repository = fixture("migration-overwrite");
     let original = crate::test_fixture::bytes("tools/save_compatibility/fixtures/v0.3.9.sav");
     let source = repository.write_named("old.sav", original).unwrap();
+    let alias = repository.directory().join("old-link.bin");
+    std::fs::hard_link(&source, &alias).unwrap();
+    let other = repository.write_named("other.sav", original).unwrap();
     let target = repository
         .write_named("selected.bin", &snapshot("current", 7))
         .unwrap();
     let description = " 战役 / 续玩? ";
-    assert!(matches!(
-        repository.migrate_to_slot(&source, description, Some(&source)),
-        Err(SaveMigrationError::SourceTarget)
-    ));
+    for path in [&source, &alias] {
+        assert!(matches!(
+            repository.migrate_to_slot(&source, description, Some(path)),
+            Err(SaveMigrationError::SourceTarget)
+        ));
+    }
     assert!(matches!(
         repository.migrate_to_slot(&source, "  ", Some(&target)),
         Err(SaveMigrationError::InvalidName)
     ));
-    assert!(matches!(
-        repository.migrate_to_slot(&source, description, Some(&target)),
-        Err(SaveMigrationError::Unsupported)
-    ));
-    assert!(matches!(
-        repository.migrate_to_slot(&source, description, None),
-        Err(SaveMigrationError::Unsupported)
-    ));
     assert!(!repository.directory().join("backups").exists());
-    assert_eq!(repository.read(&source).unwrap(), original);
+    // The selected path no longer holds the current save displayed by the dialog.
+    for changed in [original, b"corrupt" as &[u8]] {
+        std::fs::write(&target, changed).unwrap();
+        let error = repository
+            .migrate_to_slot(&source, description, Some(&target))
+            .unwrap_err();
+        assert_eq!(error.message_key(), "VERA:SaveConversionSlotHelp");
+        assert!(repository.read(&target).unwrap() == changed);
+    }
+    std::fs::write(&target, snapshot("current", 7)).unwrap();
+    let written = repository
+        .migrate_to_slot(&source, description, Some(&target))
+        .unwrap();
+    assert_eq!(written, target);
     assert_eq!(
-        GameSnapshot::read_header(&repository.read(&target).unwrap())
+        GameSnapshot::read_header(&repository.read(&written).unwrap())
             .unwrap()
             .description,
-        "current"
+        description
     );
+    for path in [&source, &alias, &other] {
+        assert!(repository.read(path).unwrap() == original);
+    }
+    let backup = std::fs::read_dir(repository.directory().join("backups"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_file())
+        .unwrap();
+    assert!(repository.read(&backup).unwrap() == original);
+    // New has no overwrite target even when another slot shows the same description.
+    let new_slot = repository
+        .migrate_to_slot(&source, description, None)
+        .unwrap();
+    assert_ne!(new_slot, written);
+    assert_eq!(
+        repository
+            .browser_entries()
+            .iter()
+            .filter(|(entry, _)| entry.header.description == description)
+            .count(),
+        2
+    );
+    std::fs::remove_dir_all(repository.directory()).unwrap();
+}
+
+#[test]
+#[cfg(not(any(feature = "phobos", feature = "verax")))]
+fn conversion_preserves_the_replaced_slot_and_takes_the_current_rules() {
+    use super::save_migration::SaveMigrationError;
+    use crate::sim::snapshot::migration;
+
+    let released = crate::test_fixture::bytes("tools/save_compatibility/fixtures/v0.3.9.sav");
+    let target_bytes = migration::migrate_named(released.to_vec(), "Known good").unwrap();
+    let mut header = GameSnapshot::read_metadata(released).unwrap();
+    let expected_rules = header.rules_hash;
+    header.rules_hash ^= 1;
+    let prefix = crate::util::save_codec::serialize(&header).unwrap();
+    let mut wrong_rules = released.to_vec();
+    wrong_rules[..prefix.len()].copy_from_slice(&prefix);
+
+    let repository = fixture("conversion-replaced-slot");
+    let source = repository.write_named("old.sav", &wrong_rules).unwrap();
+    let target = repository.write_named("chosen.bin", &target_bytes).unwrap();
+    let backups = repository.directory().join("backups");
+    let replaced = backups.join("replaced");
+    std::fs::create_dir(&backups).unwrap();
+    std::fs::write(&replaced, b"obstruct destination backup").unwrap();
+    assert!(matches!(
+        repository.migrate_to_slot(&source, "Converted", Some(&target)),
+        Err(SaveMigrationError::Backup(_))
+    ));
+    assert!(repository.read(&target).unwrap() == target_bytes);
+    std::fs::remove_file(&replaced).unwrap();
+
+    let written = repository
+        .migrate_to_slot(&source, "Converted", Some(&target))
+        .unwrap();
+    assert_eq!(written, target);
+    let converted = repository.read(&target).unwrap();
+    // Whatever digest the old writer recorded, the converted save defers to
+    // the rules the game has when it loads.
+    assert_ne!(header.rules_hash, expected_rules);
+    assert_eq!(
+        GameSnapshot::read_metadata(&converted).unwrap().rules_hash,
+        migration::CONVERTED_RULES_HASH
+    );
+    let attempt = std::fs::read_dir(&replaced)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert!(repository.read(&attempt.path().join("chosen.bin")).unwrap() == target_bytes);
+    assert!(
+        repository
+            .read(&backups.join(attempt.file_name()).with_extension("sav"))
+            .unwrap()
+            == wrong_rules
+    );
+    assert!(repository.read(&source).unwrap() == wrong_rules);
     std::fs::remove_dir_all(repository.directory()).unwrap();
 }
 

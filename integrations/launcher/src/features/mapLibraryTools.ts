@@ -1,3 +1,4 @@
+import { mapArea } from './mapBrowser';
 import type { LocalMapEntry, OnlineCatalogMap } from '../backend/tauriBridge';
 import type { UiLang } from '../i18n/translations';
 import { pickLang } from '../i18n/translations';
@@ -365,7 +366,7 @@ export function sortLocalMaps(
       const diff = (b.maxPlayers || 0) - (a.maxPlayers || 0);
       if (diff !== 0) return diff;
     } else if (mode === 'size') {
-      const diff = (b.sizeBytes || 0) - (a.sizeBytes || 0);
+      const diff = mapArea(b) - mapArea(a) || (b.sizeBytes || 0) - (a.sizeBytes || 0);
       if (diff !== 0) return diff;
     } else if (mode === 'recent' && recentRank) {
       const ra = recentRank.get(normalizeMapKey(a.path)) ?? Number.POSITIVE_INFINITY;
@@ -390,7 +391,7 @@ export function sortOnlineMaps(
       const diff = (b.players || 0) - (a.players || 0);
       if (diff !== 0) return diff;
     } else if (mode === 'size') {
-      const diff = (b.byteLength || 0) - (a.byteLength || 0);
+      const diff = mapArea(b) - mapArea(a) || (b.byteLength || 0) - (a.byteLength || 0);
       if (diff !== 0) return diff;
     } else if (mode === 'recent' && recentRank) {
       const pa = localPathBySha.get(a.sha256) ?? a.installedPath ?? null;

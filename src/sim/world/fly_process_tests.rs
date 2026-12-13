@@ -1249,6 +1249,45 @@ fn rear_approach_offsets_the_opposite_approach_toward_the_side() {
     );
 }
 
+/// Phobos `PoseDir.Field` is a 256ths-of-a-circle `DirType`: its byte becomes
+/// the high byte of the 16-bit facing, without the eight-way `<<13` rounding.
+/// A stock fallback (`PoseDir * 32`) reaches the same facing as the old
+/// `Landing_Direction() << 13`.
+#[test]
+fn field_pose_dir_uses_the_256ths_of_a_circle_facing() {
+    for (field, expected) in [(0u8, 0x0000u16), (2, 0x0200), (64, 0x4000), (255, 0xFF00)] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[AudioVisual]\nPoseDir=2\nPoseDir.Field={field}\n\
+             [AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=100\n"
+        )))
+        .expect("field pose rules");
+        let mut sim = Simulation::new();
+        let plane_ref = sim.interner.intern("ORCA");
+        let mut entity = GameEntity::test_default_of_category(
+            1,
+            "ORCA",
+            "Americans",
+            1,
+            1,
+            EntityCategory::Aircraft,
+        );
+        entity.set_type_ref_for_test(plane_ref);
+        let entities = crate::sim::entity_store::EntityStore::default();
+        assert_eq!(
+            crate::sim::aircraft::landing_base::landing_direction(
+                &entity,
+                &entities,
+                0,
+                rules.general.pose_dir,
+                &rules,
+                &sim.interner,
+            ),
+            expected,
+            "PoseDir.Field={field}"
+        );
+    }
+}
+
 /// Phobos `0x4CE42A`: an extended mission aircraft suppresses the stock
 /// Begin_Landing trigger except during Mission_Enter.
 #[test]

@@ -22,7 +22,9 @@ import {
 import { rankBadgeLabel, renderRankBadgeSvg } from '../features/rankBadges';
 import {
   aiDifficultyToOs,
+  wireNameToAiDifficulty,
   countStartsNeeded,
+  roomStartOwners,
   type SeatActionId,
   type SeatCounts,
   type TeamSeatView,
@@ -348,24 +350,10 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   const roomTeamDisabled = !isHost || roomMode.class === 'FreeForAll' || roomMode.class === 'Cooperative';
   const roomMaxCap = roomMode.setup_player_limit ?? 30;
   const roomTeamOptions = [2, 3, 4, 5, 6, 8, 10, 12, 15, ...(roomMode.must_ally ? [] : [0])];
-  const startsNeeded = (() => {
-    if (r.teamsCount >= 2 && roomMode.shared_start_positions) {
-      return countStartsNeeded(roomSeatViews.map((s) => s.team));
-    }
-    const seenSharedStarts = new Set<number>();
-    let total = 0;
-    for (const s of r.seats) {
-      if (!s.isAi && s.start > 0 && roomMode.shared_start_positions) {
-        if (!seenSharedStarts.has(s.start)) {
-          seenSharedStarts.add(s.start);
-          total += 1;
-        }
-      } else {
-        total += 1;
-      }
-    }
-    return total;
-  })();
+  const owners = roomStartOwners(r.seats, roomMode);
+  const startsNeeded = r.teamsCount >= 2 && roomMode.shared_start_positions && roomMode.allies_allowed
+    ? countStartsNeeded(owners.map((s) => s.team))
+    : owners.length;
   const roomSharesBases =
     r.teamsCount >= 2 && roomMode.shared_start_positions && r.seats.length > roomMapCap && startsNeeded <= roomMapCap;
   const roomOverStartCap = r.seats.length > roomMapCap && startsNeeded > roomMapCap;
@@ -547,7 +535,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                                 ? `<button type="button" data-room-player-card="${esc(seat.name)}" class="font-semibold text-[13.5px] text-[#f2f8ff] hover:text-[#9ad4ff] truncate text-left cursor-pointer transition-colors" title="${esc(
                                     seatBadge ? `${seat.name} · ${rankBadgeLabel(seatBadge, state.lang)}` : seat.name
                                   )}">${esc(seat.name)}</button>`
-                                : `<span class="font-semibold text-[13.5px] text-[#f2f8ff] truncate">${esc(seat.name)}</span>`}
+                                : `<span class="font-semibold text-[13.5px] text-[#f2f8ff] truncate">${esc(seat.name.replace(/^VERA AI /, 'AI '))}</span>`}
                               ${seat.isHost ? `<span class="text-[10px] font-mono uppercase tracking-wider text-[#72beff] shrink-0">${esc(t.hostBadge)}</span>` : ''}
                               ${seat.isAi
                                 ? `<span class="text-[10px] font-mono uppercase tracking-wider text-[#7a9ec4] shrink-0">${esc(L('AI', 'AI', 'KI', 'AI', 'AI'))}</span>`
@@ -563,6 +551,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                                   <option value="2" ${aiDiff === 2 ? 'selected' : ''}>${esc(tr().engineUi.diffEasy)}</option>
                                   <option value="1" ${aiDiff === 1 ? 'selected' : ''}>${esc(tr().engineUi.diffNormal)}</option>
                                   <option value="0" ${aiDiff === 0 ? 'selected' : ''}>${esc(tr().engineUi.diffBrutal)}</option>
+                                  <option value="3" ${aiDiff === 3 ? 'selected' : ''}>VERA AI</option>
                                 </select>`
                               : ''
                           }
@@ -1080,7 +1069,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         const s = state.activeRoom.seats.find((x) => x.id === sel.dataset.roomAiDiff);
         if (s && s.isAi) {
           const v = Number(sel.value);
-          s.aiDifficulty = v === 0 ? 0 : v === 2 ? 2 : 1;
+          s.aiDifficulty = wireNameToAiDifficulty(v);
           s.os = aiDifficultyToOs(s.aiDifficulty);
           state.activeRoom.revision++;
           ctx.renderAll();

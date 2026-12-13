@@ -67,6 +67,38 @@ pub enum ObjectCategory {
     Building,
 }
 
+/// Phobos `EdgeType`: which map edge a reinforcement aircraft spawns from or
+/// retreats to.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum AircraftEdgeMode {
+    /// The house's authored `Edge=` (or waypoint edge), the stock choice.
+    #[default]
+    Owner,
+    /// The edge nearest the target or the aircraft's current cell.
+    Closest,
+    /// A random one of the four edges, drawn before the stock edge scan.
+    Random,
+}
+
+impl AircraftEdgeMode {
+    /// Phobos' case-insensitive `EdgeType` parser. Invalid text keeps the
+    /// caller's current value, so this answers `None`.
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        if raw.eq_ignore_ascii_case("owner") {
+            Some(Self::Owner)
+        } else if raw.eq_ignore_ascii_case("closest") {
+            Some(Self::Closest)
+        } else if raw.eq_ignore_ascii_case("random") {
+            Some(Self::Random)
+        } else {
+            None
+        }
+    }
+}
+
 /// `TechnoTypeClass+394`: constructor710CA5 and INI reader477590.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(i32)]
@@ -884,9 +916,28 @@ pub struct ObjectType {
     /// aircraft sets after Unlimbo, overriding its own `FlightLevel`. `None`
     /// keeps the type's flight level. Read only from `[AircraftTypes]`.
     pub spawn_height: Option<i32>,
+    /// Phobos `AircraftTypeExt::SpawnFromEdge`: the edge a reinforcement
+    /// aircraft of this type enters from. `None` defers to
+    /// `[General] AircraftSpawnFromEdge`. Read only from `[AircraftTypes]`.
+    pub spawn_from_edge: Option<AircraftEdgeMode>,
+    /// Phobos `AircraftTypeExt::RetreatToEdge`: the edge this aircraft heads
+    /// for in Mission_Retreat. `None` defers to
+    /// `[General] AircraftRetreatToEdge`. Read only from `[AircraftTypes]`.
+    pub retreat_to_edge: Option<AircraftEdgeMode>,
     /// TechnoType+C95: ctor7113B9=false, ReadINI712350..712373 reads
     /// IsDropship; Fly4CDA28 selects its distinct vertical motion.
     pub is_dropship: bool,
+    /// Phobos `AircraftTypeExt::LandingAnim` (`Ext/AircraftType/Body.cpp:41`):
+    /// overrides the landing animation selected by
+    /// [`crate::rules::ruleset::RuleSet::landing_anim_for`]. Unset falls back
+    /// to the `[AudioVisual] DefaultLandingAnim*` keys. Read only for an
+    /// AircraftType; an unknown name is treated as unset by the resolver.
+    landing_anim: Option<String>,
+    /// Phobos `TechnoTypeExt::CrashSpin.Multiplier` (hook `0x4DECBB`,
+    /// `Ext/Techno/Hooks.Misc.cpp:978-999`): scales the visual spin rates
+    /// Crash writes; 1.0 keeps the retail rates and `<=0` skips the spin
+    /// block and its three Scenario draws.
+    crash_spin_multiplier: f32,
     /// Phobos `AircraftTypeExt::FlyNoWobbles`: overrides whether the Fly
     /// `Draw_Point` wobble runs, which retail gates on `IsDropship` alone at
     /// `0x4CF8B1`. Unset defers to `[AudioVisual] FlyNoWobbles`, then to that
@@ -897,6 +948,11 @@ pub struct ObjectType {
     /// `[General] AircraftFiringForceScatter`; `rules::phobos_firing_force_scatter`
     /// owns the resolution. Phobos reads the key only for AircraftTypes.
     pub(crate) firing_force_scatter: Option<bool>,
+    /// Phobos `AircraftTypeExt::IsALoaner`: the exact Techno `+0x3D4`
+    /// (`MissionOnly`) value Aircraft UnLimbo writes. `None` keeps the stock
+    /// Selectable/Landable/camera determination at `0x4143A8`; Phobos reads
+    /// this key only for AircraftTypes.
+    pub(crate) phobos_is_a_loaner: Option<bool>,
     /// Phobos `TechnoTypeExt::LaserTargetColor` (`Nullable<int>`): the
     /// `[ColorAdd]` index whose word tints a Techno this type's airstrike
     /// targets. Unset takes `[AudioVisual] LaserTargetColor`
@@ -1630,6 +1686,14 @@ pub struct ObjectType {
     /// house's paradropped Infantry or Unit of this type takes this mission,
     /// or the global value when unset.
     ai_paradrop_mission: Option<crate::rules::mission_data::MissionType>,
+    /// Phobos `AircraftTypeExt::ParadropDelay` (`Nullable<int>`): the frames
+    /// this AircraftType's paradrop plane waits between drops, or the global
+    /// `[General] ParadropDelay` when unset.
+    paradrop_delay: Option<i32>,
+    /// Phobos `AircraftTypeExt::ParadropEndDelay` (`Nullable<int>`): the frames
+    /// it waits after the last drop, or `[General] ParadropEndDelay` when
+    /// unset. Negative keeps it overflying until it flies off the map.
+    paradrop_end_delay: Option<i32>,
     /// `NukeSilo=` (BuildingType `+0x16BA`, ReadBool at `0x00460A45`,
     /// constructor clear at `0x0045E127`): `SuperClass::Launch @ 0x006CC390`
     /// fires a `MultiMissile` weapon from the first such type granting it,
@@ -2033,6 +2097,12 @@ pub struct ObjectType {
     pub deploy_to_land: bool,
     /// AirportBound=yes — aircraft must dock at helipad; crashes if none available.
     pub airport_bound: bool,
+    /// Phobos `AircraftTypeExt::LandingDir`: this aircraft's landing heading as
+    /// a 256-way direction byte, or `None` when the key is unset. A negative
+    /// value is meaningful only for `AirportBound=false`: land on the current
+    /// heading instead. Phobos `AircraftExt::GetLandingDir` feeds the value to
+    /// the flight-update landing hook `0x4CF31C` as `DirStruct(value).Raw`.
+    pub phobos_landing_dir: Option<i32>,
     /// Phobos `AircraftTypeExt::ExtendedAircraftMissions`:
     /// `ExtendedAircraftMissions=`, a nullable bool that defers to
     /// `[General] ExtendedAircraftMissions` (default false). Only an
@@ -2055,6 +2125,10 @@ pub struct ObjectType {
     /// `ExtendedAircraftMissions.UnlandDamage=`, nullable int deferring to
     /// `[General] ExtendedAircraftMissions.UnlandDamage` (default -1).
     pub(crate) phobos_extended_aircraft_unland_damage: Option<i32>,
+    /// Phobos `AircraftTypeExt::CurleyShuffle`: this aircraft's nullable
+    /// override for whether it changes position between attack passes. Unset
+    /// inherits `[General] CurleyShuffle`; read only from `[AircraftTypes]`.
+    pub(crate) curley_shuffle: Option<bool>,
     /// Fighter=yes — fighter aircraft classification (affects targeting).
     pub fighter: bool,
     /// FlyBy=yes — strafing fly-by attack pattern (continue forward after firing).
@@ -2839,6 +2913,12 @@ pub struct ObjectType {
     /// ReadInteger46492E preserves zero/negative counts for coordinate queries.
     /// Contact allocation applies its separate minimum through `dock_contact_capacity`.
     pub number_of_docks: i32,
+    /// Phobos `BuildingTypeExt::AircraftDockingDirs`: per-dock landing headings
+    /// (`AircraftDockingDir` = slot 0, then `AircraftDockingDir0..N-1`), each a
+    /// 256-way byte or `None` when that slot has no override. A missing slot
+    /// falls back to slot 0. The vector is sized by `NumberOfDocks`; it stays
+    /// empty for non-buildings and nonpositive dock counts.
+    pub phobos_aircraft_docking_dirs: Vec<Option<u8>>,
 
     /// Whether this building can be toggled on/off by the player.
     /// Parsed from `TogglePower=yes` in rules.ini.

@@ -1079,6 +1079,10 @@ impl MatchInputState {
     }
 
     pub fn touch_force_fire(&self) -> bool {
+        #[cfg(any(target_os = "android", test))]
+        if self.cursor_from_touch() && self.touch_mapper.classic.aiming() {
+            return true;
+        }
         self.touch_force_fire
     }
 
@@ -1103,6 +1107,12 @@ impl MatchInputState {
     pub fn reset_order_latches(&mut self) {
         self.queued_order_mode = crate::app::types::OrderMode::Move;
         self.touch_force_fire = false;
+    }
+
+    /// Touch Force Fire acts like Ctrl on the battlefield only. It must
+    /// never turn a normal or batch production tap into a repeat toggle.
+    pub fn endless_build_requested(&self, explicit: bool) -> bool {
+        explicit || self.hotkey_modifiers.control_key()
     }
 
     pub fn hotkey_modifiers(&self) -> ModifiersState {
@@ -1728,6 +1738,13 @@ impl MatchInputState {
     /// held-button state survive this call — the pause overlay cancels a drag,
     /// never a pending placement.
     pub fn cancel_tactical_drag(&mut self) {
+        // A cancelled classic drag never delivers its synthetic left-up.
+        // Leave physical mouse buttons alone on ordinary pause transitions.
+        #[cfg(any(target_os = "android", test))]
+        if self.touch_mapper.classic.dragging() {
+            self.tactical_mouse
+                .record_physical_button(MouseButton::Left, false);
+        }
         self.cancel_minimap_press();
         self.selection_state.cancel_drag();
         self.formation_line.cancel();
@@ -1926,6 +1943,21 @@ mod pause_resync_tests {
             input.keys_held.contains(&KeyCode::ArrowUp),
             "a key still down keeps scrolling"
         );
+    }
+
+    #[test]
+    fn touch_force_fire_cannot_toggle_endless_production() {
+        let mut input = MatchInputState::new(Default::default());
+        input.touch_force_fire = true;
+        for shift in [ModifiersState::empty(), ModifiersState::SHIFT] {
+            input.hotkey_modifiers = shift;
+            assert!(crate::app::input::dispatch::is_ctrl_held(&input));
+            assert!(!input.endless_build_requested(false));
+            assert!(input.endless_build_requested(true));
+        }
+        input.touch_force_fire = false;
+        input.hotkey_modifiers = ModifiersState::CONTROL;
+        assert!(input.endless_build_requested(false));
     }
 
     #[test]

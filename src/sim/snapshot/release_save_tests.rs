@@ -1,69 +1,156 @@
-//! End-to-end Milestone 2 player-save round-trip, continuation, frozen-v3
-//! regression guard, and pre-M2 rejection tests through the engine save
-//! repository, resource binding, and world restore owners without compiling
-//! `app` or `net`.
+//! Restore files from the released stock desktop writers through the engine
+//! save repository, layout migration, resource binding and world checks
+//! without compiling `app` or `net`.
 
 use crate::assets::asset_manager::AssetManager;
-use crate::map::entities::parse_map_entities;
-use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::map::source::test_support::TestDirectory;
 use crate::map::tile_variant_selector::TileVariantSelectorCache;
 use crate::rules::asset_binding::{bind_rules_art_metadata, bind_rules_asset_closure};
 use crate::rules::ini_parser::IniFile;
-use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
-use crate::rules::rule_policy::AllowWinTagsPolicy;
-use crate::sim::command::{Command, CommandEnvelope};
+use crate::rules::process_owner::NativeRulesProcessOwner;
 use crate::sim::drivers::SimDrivers;
-use crate::sim::house_state::HouseState;
-use crate::sim::rng::{MainRng, SimRng};
+use crate::sim::rng::MainRng;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::player_restore::{
     PlayerSavePrepareError, PreparedPlayerSave, StagedPlayerSave, commit_restored_simulation,
 };
 use crate::sim::snapshot::repository::SaveRepository;
-use crate::sim::snapshot::saved_local_view::{SavedLocalView, SavedPowerBar};
-use crate::sim::snapshot::scenario_resources::{SavedMapMetadata, SavedScenarioResourcesRef};
-use crate::sim::snapshot::{
-    GameSnapshot, SNAPSHOT_ENVELOPE_VERSION, SnapshotError, migration,
-    retains_snapshot_continuation,
-};
+use crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef;
+use crate::sim::snapshot::{GameSnapshot, SnapshotError};
 use crate::sim::world::Simulation;
 
-/// Frozen Milestone 2 epoch-3 player save guarded against simultaneous
-/// writer/reader layout drift.
-const FROZEN_V3_FIXTURE: &str = "m2-epoch3-skirmish";
+// One libtest case per release so a broken old reader does not hide failures
+// for later releases. The newest fixture also identifies the current writer.
+macro_rules! released_saves {
+    ($( $case:ident: $tag:literal, $layout:literal, $mode:ident; )+) => {
+        const RELEASES: &[&str] = &[$($tag),+];
+        $(
+            #[test]
+            fn $case() {
+                crate::test_fixture::on_game_stack(|| {
+                    resume_and_save_again($tag, $layout, ScenarioGameMode::$mode)
+                });
+            }
+        )+
+    };
+}
 
-const EPOCH3_BASE_RULES_INI: &str = "\
-[Clear]\n\
-Buildable=yes\n\
-Foot=100%\n\
-Track=100%\n\
-Wheel=100%\n\
-[VehicleTypes]\n\
-0=APC\n\
-[APC]\n\
-Strength=100\n\
-Speed=8\n\
-ROT=32\n\
-Sight=4\n\
-Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-MovementZone=Normal\n\
-SpeedType=Track\n\
-[BuildingTypes]\n\
-0=POST\n\
-[POST]\n\
-Strength=200\n";
+released_saves! {
+    v0_3_8: "v0.3.8", 0xFD30_A463, Skirmish;
+    v0_3_9: "v0.3.9", 0xFD30_A463, Campaign;
+    v0_4_0: "v0.4.0", 0x9BB2_0D64, Skirmish;
+    main_eb05f451e: "main-eb05f451e", 0xFD54_FFFF, Skirmish;
+    main_41f140f93: "main-41f140f93", 0xCB54_5137, Skirmish;
+    main_6d6caa108: "main-6d6caa108", 0xCADF_6067, Skirmish;
+    main_ffe8b25af: "main-ffe8b25af", 0xD6C7_5D57, Skirmish;
+    main_93ab2ce86: "main-93ab2ce86", 0xAFC7_F643, Skirmish;
+    main_06789b62b: "main-06789b62b", 0x82C3_2EA4, Skirmish;
+    main_8d55b4a73: "main-8d55b4a73", 0xF612_7DC1, Skirmish;
+    main_8852f7a76: "main-8852f7a76", 0x9441_E8D8, Skirmish;
+    main_bc55c35e7: "main-bc55c35e7", 0x9F1B_D701, Skirmish;
+    main_30e9a0f38: "main-30e9a0f38", 0xF215_BF3A, Skirmish;
+    main_a33fcac81: "main-a33fcac81", 0xE18E_A373, Skirmish;
+    main_d17e45e42: "main-d17e45e42", 0x919A_B3CD, Skirmish;
+    main_2e39b88dd: "main-2e39b88dd", 0xB65C_0664, Skirmish;
+    main_2e67ebaa8: "main-2e67ebaa8", 0xE527_9FB2, Skirmish;
+    main_fb29ff473: "main-fb29ff473", 0xBA51_A42C, Skirmish;
+    main_b268ba798: "main-b268ba798", 0xC66C_E753, Skirmish;
+    main_0b918d053: "main-0b918d053", 0x9909_B4E7, Skirmish;
+    main_c3609b58a: "main-c3609b58a", 0xD5A9_6CCA, Skirmish;
+    main_a17a144ca: "main-a17a144ca", 0xC0BB_86C8, Skirmish;
+    npatch_1ec2905bba: "npatch-1ec2905bba", 0xC347_5E7D, Skirmish;
+    v0_4_3: "v0.4.3", 0xC347_5E7D, Skirmish;
+    main_91a672bbb: "main-91a672bbb", 0x990D_EC1E, Skirmish;
+    main_3d1927ff9: "main-3d1927ff9", 0xD9EF_86C1, Skirmish;
+    sparse_349f00aba: "sparse-349f00aba", 0xE033_4F41, Skirmish;
+    main_384dc4046: "main-384dc4046", 0xB3B9_9F82, Skirmish;
+    storms_272bc4f52: "storms-272bc4f52", 0xD745_1610, Skirmish;
+    vera_ai_96902ab33: "vera-ai-96902ab33", 0xE1C5_4EBA, Skirmish;
+    vera_commander_7c6657113: "vera-commander-7c6657113", 0xCB17_F74B, Skirmish;
+    ra2_drop_640d23603: "ra2-drop-640d23603", 0xDD5A_65C7, Skirmish;
+    ra2_drop_164fa3ba3: "ra2-drop-164fa3ba3", 0xBB2B_A4EA, Skirmish;
+    main_a37147b3f: "main-a37147b3f", 0xC6F9_1C13, Skirmish;
+    current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
+    brutal_queues_e54fc3786: "brutal-queues-e54fc3786", 0xCBE3_C4AD, Skirmish;
+    brutal_queues_a4464d4c8: "brutal-queues-a4464d4c8", 0x9528_E5DF, Skirmish;
+    ra2_ai_7f10b24a6: "ra2-ai-7f10b24a6", 0xB7E1_5F39, Skirmish;
+    derelicts_d544daedb: "derelicts-d544daedb", 0xDF56_0DF7, Skirmish;
+    main_manager_stores: "main-manager-stores", 0xA98C_3390, Skirmish;
+    derelict_manager_stores: "derelict-manager-stores", 0xE4D8_B70C, Skirmish;
+    ra2_ai_4a3b3ab31: "ra2-ai-4a3b3ab31", 0xAF52_7369, Skirmish;
+    main_4ffbf189b5: "main-4ffbf189b5", 0xFA6F_5E61, Skirmish;
+    main_a91ae1cbb3: "main-a91ae1cbb3", 0x9F61_3D16, Skirmish;
+    main_9b32d6cbd2: "main-9b32d6cbd2", 0x914E_4CE9, Skirmish;
+    main_f5624a8ba: "main-f5624a8ba", 0x84A0_D500, Skirmish;
+    main_2fa56e65b: "main-2fa56e65b", 0xE22F_31C7, Skirmish;
+    main_ccccbcf1d: "main-ccccbcf1d", 0xECEB_F24E, Skirmish;
+    main_26715e34e: "main-26715e34e", 0xCC5E_136F, Skirmish;
+    main_5c39b4800: "main-5c39b4800", 0xB868_EF26, Skirmish;
+    main_sidebar_collapse: "main-sidebar-collapse", 0xE0D6_64DC, Skirmish;
+    bot_seats_05756bb86: "bot-seats-05756bb86", 0xDFF2_CD6E, Skirmish;
+    phobos_shields_c6e403ccd: "phobos-shields-c6e403ccd", 0xDCC4_2271, Skirmish;
+    phobos_ore_spawners_0e5acfe8e: "phobos-ore-spawners-0e5acfe8e", 0xCD11_912E, Skirmish;
+    phobos_pip_scale_b6e9c163d: "phobos-pip-scale-b6e9c163d", 0xB79B_9874, Skirmish;
+    main_2eb13ccd5f: "main-2eb13ccd5f", 0xF14A_5A5B, Skirmish;
+    phobos_jumpjet_climb: "phobos-jumpjet-climb", 0xF7DB_4561, Skirmish;
+    per_factory_5b310138a: "per-factory-5b310138a", 0xD0D3_C2A0, Skirmish;
+    phobos_falling_damage_868d0ea91: "phobos-falling-damage-868d0ea91", 0xF101_8E42, Skirmish;
+    phobos_ore_gathering_b60ed8ef4: "phobos-ore-gathering-b60ed8ef4", 0x9991_E97E, Skirmish;
+    phobos_alternate_flh_ports_5cf991de3: "phobos-alternate-flh-ports-5cf991de3", 0xCFD7_1875, Skirmish;
+    phobos_crate_improvements_b4bac9ef9: "phobos-crate-improvements-b4bac9ef9", 0xA0BB_A6FD, Skirmish;
+    phobos_heal_base_no_scatter: "phobos-heal-base-no-scatter", 0xE73C_0D54, Skirmish;
+    phobos_alternate_flh_and_heal_base: "phobos-alternate-flh-and-heal-base", 0x84E5_8A65, Skirmish;
+    phobos_airburst_splits: "phobos-airburst-splits", 0xFD8B_B179, Skirmish;
+    phobos_missing_cameo: "phobos-missing-cameo", 0xF238_D1CA, Skirmish;
+    phobos_veinhole_weeds: "phobos-veinhole-weeds", 0xEF6A_D7E4, Skirmish;
+    phobos_team_considered_as: "phobos-team-considered-as", 0xE803_4946, Skirmish;
+    phobos_timer_blink_color: "phobos-timer-blink-color", 0xC63F_75CC, Skirmish;
+    phobos_keep_target_on_move: "phobos-keep-target-on-move", 0xEE93_CC71, Skirmish;
+    phobos_prone_speed_land_only: "phobos-prone-speed-land-only", 0xEF9A_0D92, Skirmish;
+    phobos_destroy_anim: "phobos-destroy-anim", 0xA024_1FB6, Skirmish;
+    phobos_prone_speed_and_keep_target: "phobos-prone-speed-and-keep-target", 0xA77B_E06C, Skirmish;
+    phobos_deploy_direction: "phobos-deploy-direction", 0x834E_7BFD, Skirmish;
+    astar_corridor: "astar-corridor", 0xCC11_C32D, Skirmish;
+    move_together: "move-together", 0xBDCF_5E7F, Skirmish;
+    adaptive_commander: "adaptive-commander", 0xA4AA_8C96, Skirmish;
+    ai_building_queue: "ai-building-queue", 0x9B31_5227, Skirmish;
+}
 
-const EPOCH3_MAP_INI: &str = "\
-[Map]\n\
-Theater=TEMPERATE\n\
-[Basic]\n\
-Name=Milestone2\n\
-[Structures]\n\
-0=Americans,POST,256,9,12,0,None,0,0,0,0,0,None,None,None,0,0\n\
-[Units]\n\
-0=Americans,APC,192,9,9,128,Guard,None,0,-1,0,-1,1,1\n";
+const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
+const ALPHA_FIXTURE: &str = "v0.4.0-alpha";
+const SEQUENCE_FIXTURE: &str = "v0.4.0-sequence";
+const IMAGE_FIXTURE: &str = "main-eb05f451e-images";
+
+#[test]
+fn every_frozen_save_has_a_load_case() {
+    use std::collections::BTreeSet;
+    let directory = crate::test_fixture::checkout_root().join("tools/save_compatibility/fixtures");
+    let frozen: BTreeSet<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "sav"))
+        .map(|path| path.file_stem().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    let cases: BTreeSet<_> = RELEASES
+        .iter()
+        .copied()
+        .chain([
+            "m2-epoch3-skirmish",
+            "m2-epoch3-corridor",
+            TUNNEL_FIXTURE,
+            ALPHA_FIXTURE,
+            SEQUENCE_FIXTURE,
+            IMAGE_FIXTURE,
+        ])
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        cases, frozen,
+        "every frozen player save needs a load and resume test"
+    );
+}
 
 fn fixture(release: &str) -> Vec<u8> {
     let file_name = format!("{release}.sav");
@@ -84,6 +171,22 @@ fn fixture(release: &str) -> Vec<u8> {
         "{file_name}"
     );
     bytes
+}
+
+#[test]
+fn current_writer_has_a_frozen_player_save() {
+    let latest = RELEASES.last().unwrap();
+    let header = GameSnapshot::read_header(&fixture(latest))
+        .expect("the current writer must admit its frozen player-save header");
+    // A stock snapshot-layout build has no test-support. With its output set,
+    // a cfg-only change to the actual player's wire layout fails this row.
+    if let Ok(stock) = std::env::var("VERA20K_STOCK_WRITER_LAYOUT") {
+        assert_eq!(
+            header.layout,
+            stock.parse::<u32>().unwrap(),
+            "stock writer layout"
+        );
+    }
 }
 
 /// A loose, redistributable temperate theater with one clear ground tile.
@@ -109,259 +212,9 @@ fn theater_assets(directory: &TestDirectory) -> AssetManager {
     AssetManager::from_loose_root_for_test(directory.path())
 }
 
-fn fixture_owner() -> NativeRulesProcessOwner {
-    NativeRulesProcessOwner::from_cold_start_sources(
-        IniFile::from_str(EPOCH3_BASE_RULES_INI),
-        None,
-        IniFile::from_str(""),
-        Default::default(),
-        Default::default(),
-    )
-    .unwrap()
-}
-
-fn bind_temperate_assets(
-    rules: &mut crate::rules::ruleset::RuleSet,
-    art: &IniFile,
-    assets: &AssetManager,
-) {
-    bind_rules_art_metadata(rules, art, assets, "tem", "TEMPERATE");
-    bind_rules_asset_closure(
-        rules,
-        &[],
-        &[],
-        assets,
-        "tem",
-        "TEMPERATE",
-        crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Saved,
-    )
-    .unwrap();
-}
-
-struct AuthoredEpoch3World {
-    bytes: Vec<u8>,
-    map_hash: u64,
-    apc_id: u64,
-    runtime: SimRuntime,
-}
-
-/// Author a self-contained Milestone 2 epoch-3 player save with a live moving
-/// APC, a live POST structure, non-zero RNG cursors, bound scenario resources,
-/// local view, and a queued speed command due on tick 92.
-fn author_epoch3_world(
-    mode: ScenarioGameMode,
-    custom_policy: bool,
-    assets: &mut AssetManager,
-    owner: &mut NativeRulesProcessOwner,
-) -> AuthoredEpoch3World {
-    let map_ini = IniFile::from_str(EPOCH3_MAP_INI);
-    let prefix = if mode == ScenarioGameMode::Campaign {
-        NativeScenarioRulesPrefix::Campaign(None)
-    } else {
-        NativeScenarioRulesPrefix::NonCampaign(None)
-    };
-    let (mut rules, _, _, _) = owner.load_scenario(prefix, &map_ini).unwrap().into_parts();
-    bind_temperate_assets(&mut rules, owner.fixed_art(), assets);
-    let theater = crate::map::theater::load_theater_with_bundled_ice(
-        assets,
-        "TEMPERATE",
-        false,
-        false,
-    )
-    .unwrap()
-    .expect("temperate theater");
-    let mut resources = SimResources::new(rules);
-
-    let mut sim = Simulation::with_seed(17);
-    let mut template: ResolvedTerrainGrid = crate::map::resolved_terrain::test_flat_ground_grid(16);
-    let saved_template = template.capture_saved_template().unwrap();
-    let name = "compat.map";
-    if custom_policy {
-        let policy = mode
-            .stock_rule_policy(None)
-            .with_allow_win_tags(AllowWinTagsPolicy::RequireClear);
-        sim.install_session_admission(mode, None, policy);
-        assert!(retains_snapshot_continuation(sim.session()));
-    } else {
-        sim.install_session_mode(mode);
-        assert!(!retains_snapshot_continuation(sim.session()));
-    }
-    let house = sim.intern("Americans");
-    let mut state = HouseState::new(house, 0, None, true, 1000, 10);
-    state.set_player_control_for_test(true);
-    sim.register_house(state);
-    sim.session_mut_for_test()
-        .set_current_house_for_test(Some(house));
-    let (width, height) = (template.width(), template.height());
-    sim.session_mut_for_test()
-        .set_map_name_for_test(name.to_owned());
-    sim.session_mut_for_test()
-        .set_theater_for_test("TEMPERATE".to_owned());
-    sim.session_mut_for_test().set_map_width_for_test(width);
-    sim.session_mut_for_test().set_map_height_for_test(height);
-    sim.session_mut_for_test().set_tick_for_test(81);
-    sim.session_mut_for_test().set_binary_frame_for_test(82);
-    *sim.overlay_grid_mut_for_test() =
-        Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
-    let mut tile_cache = TileVariantSelectorCache::default();
-    let mut live_terrain = template.clone();
-    {
-        let mut main_rng = SimRng::new(1);
-        let mut draw = || main_rng.next_u32();
-        let mut selector = tile_cache.begin_load(&mut draw);
-        live_terrain
-            .finish_loaded_assets(
-                &theater,
-                assets,
-                &resources.rules.terrain_rules,
-                resources.rules.overlay_registry(),
-                true,
-                resources.rules.general.cliff_back_impassability,
-                i32::from(width),
-                &mut selector,
-            )
-            .unwrap();
-    }
-    template
-        .bind_saved_template_assets(
-            &theater,
-            assets,
-            &resources.rules.terrain_rules,
-            resources.rules.overlay_registry(),
-            true,
-            resources.rules.general.cliff_back_impassability,
-            tile_cache.selector(),
-        )
-        .unwrap();
-    sim.install_resolved_terrain_for_new_map(live_terrain);
-    sim.bind_tile_variant_selector(tile_cache.selector());
-    sim.intern_rule_type_ids(&resources.rules);
-    sim.resolve_type_handles(&resources.rules);
-    crate::sim::arena_fixture::supply_native_map(&mut sim);
-    sim.publish_scenario_started();
-    sim.separate_turn_streams(true);
-    sim.run_commanders_idle_for_test();
-
-    let map_entities = parse_map_entities(&map_ini, 4);
-    assert_eq!(sim.spawn_from_map(&map_entities, Some(&resources.rules)), 2);
-    assert!(sim.rebuild_dynamic_navigation(&resources.rules));
-    let apc_id = sim
-        .entities()
-        .iter_sorted()
-        .find(|(_, entity)| sim.interner().resolve(entity.type_ref()) == "APC")
-        .map(|(id, _)| id)
-        .expect("spawned APC");
-    assert_eq!(sim.entities().health(apc_id).unwrap().current(), 75);
-    let spawn_xy = apc_world_xy(&sim, apc_id);
-
-    // Advance scenario and mapgen RNGs away from seed 0 so stock reset vs
-    // custom retention is observable on the untouched restored simulation.
-    for _ in 0..5 {
-        sim.scenario_rng_mut_for_test().next_u32();
-    }
-    for _ in 0..3 {
-        sim.mapgen_rng_mut_for_test().next_u32();
-    }
-
-    sim.queue_command(CommandEnvelope::new(
-        house,
-        82,
-        Command::Move {
-            entity_id: apc_id,
-            target_rx: 14,
-            target_ry: 14,
-        },
-    ));
-    resources.terrain_template = Some(template);
-    let mut runtime = SimRuntime {
-        simulation: sim,
-        resources: resources.into(),
-    };
-    for _ in 0..10 {
-        let due = runtime.simulation.take_due_commands();
-        runtime
-            .advance_frame_for_tooling(&due, 67)
-            .expect("advance pre-save ticks");
-    }
-    assert_eq!(runtime.simulation.session().tick(), 91);
-    assert_ne!(
-        apc_world_xy(&runtime.simulation, apc_id),
-        spawn_xy,
-        "pre-save APC must already be moving in-transit"
-    );
-    runtime.simulation.queue_command(CommandEnvelope::new(
-        house,
-        92,
-        Command::SetGameSpeed { speed: 4 },
-    ));
-
-    let map_hash = map_ini.content_hash();
-    let map = SavedMapMetadata::capture(
-        map_hash,
-        &crate::map::source::LoadedMapSource::LegacyFallback { label: name.into() },
-        &Default::default(),
-        &Default::default(),
-        &Default::default(),
-        &[],
-        &Default::default(),
-        &Default::default(),
-        &Default::default(),
-        0,
-        None,
-        [-1, -1],
-        false,
-    );
-    let mut saved = SavedScenarioResourcesRef::capture(
-        &runtime.resources,
-        owner.saved_scenario_rules().unwrap(),
-        owner.fixed_art().content_hash(),
-        saved_template,
-        map.clone(),
-    );
-    let live = runtime.simulation.resolved_terrain().unwrap();
-    saved.capture_live_cell_land(live).unwrap();
-
-    let mut view =
-        SavedLocalView::new([[0, 0]; 4], Vec::new(), false, None, Default::default()).unwrap();
-    view.set_power_bar(SavedPowerBar {
-        counts_surplus_output_drain: [0; 3],
-        cached_output: 0,
-        cached_drain: 0,
-        flashes_remaining: 0,
-        flash_timer: [-1, 0],
-        animating: false,
-    });
-    view.set_radar_events(Default::default());
-    view.set_lighting(crate::map::lighting::SavedCellLighting {
-        cells: live.iter().map(|c| ((c.rx, c.ry), 1000, 0, 1000)).collect(),
-    });
-
-    let bytes = GameSnapshot::save_validated_with_presentation(
-        &runtime.simulation,
-        map_hash,
-        runtime.resources.rules.simulation_config_hash(),
-        "Milestone 2 epoch-3 player save",
-        123,
-        &[],
-        &[],
-        None,
-        None,
-        Some(&view),
-        Some(&saved),
-    )
-    .unwrap();
-    AuthoredEpoch3World {
-        bytes,
-        map_hash,
-        apc_id,
-        runtime,
-    }
-}
-
 fn prepare(
     repository: &SaveRepository,
     path: &std::path::Path,
-    current_simulation: Option<&Simulation>,
     assets: &mut AssetManager,
     owner: &NativeRulesProcessOwner,
     main: &MainRng,
@@ -370,7 +223,7 @@ fn prepare(
     let mut prepared = assets
         .prepare_saved_load(|assets| {
             StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
-                current_simulation,
+                None,
                 main,
                 owner,
                 &TileVariantSelectorCache::default(),
@@ -378,554 +231,55 @@ fn prepare(
             )
         })
         .unwrap_or_else(|error| panic!("restoring {}: {error}", path.display()));
+    // `vera20k-sim-snapshot` sits below `vera20k-sim-commander` and exercises
+    // driverless restore (`SimDrivers::NONE`), so commanders run idle here.
     prepared.simulation.run_commanders_idle_for_test();
     prepared
 }
 
-fn commit_runtime(mut loaded: PreparedPlayerSave, main: &MainRng) -> (SimRuntime, PreparedPlayerSaveMeta) {
-    let dummy = SharedCellDummy::fresh();
-    let selector = loaded.tile_cache.selector();
-    let mut simulation = commit_restored_simulation(loaded.simulation, dummy.clone(), main);
-    simulation.bind_tile_variant_selector(selector.clone());
-    let template = loaded.resources.terrain_template.as_mut().unwrap();
-    template.bind_shared_cell_dummy(dummy);
-    template.bind_tile_variant_selector(selector);
-    let runtime = SimRuntime {
-        simulation,
-        resources: loaded.resources.into(),
-    };
-    let meta = PreparedPlayerSaveMeta {
-        processed_rules: loaded.processed_rules,
-        map: loaded.map,
-        sinking_waterlines: loaded.sinking_waterlines,
-        anim_intensities: loaded.anim_intensities,
-        saved_sidebar_order: loaded.saved_sidebar_order,
-        tactical_view: loaded.tactical_view,
-        local_view: loaded.local_view,
-    };
-    (runtime, meta)
-}
-
-struct PreparedPlayerSaveMeta {
-    processed_rules: crate::rules::native_processing::ProcessedRulesLayers,
-    map: SavedMapMetadata,
-    sinking_waterlines: Vec<(u64, i16)>,
-    anim_intensities: Vec<(u64, i32)>,
-    saved_sidebar_order: Option<crate::sim::snapshot::SavedSidebarOrder>,
-    tactical_view: Option<crate::sim::snapshot::SavedTacticalView>,
-    local_view: SavedLocalView,
-}
-
-fn assert_state_hash_eq(actual: &Simulation, expected: &Simulation, label: &str) {
-    let actual_hash = actual.state_hash();
-    let expected_hash = expected.state_hash();
-    if actual_hash != expected_hash {
-        let diffs: Vec<(&'static str, u64, u64)> = actual
-            .state_hash_owners()
-            .into_iter()
-            .zip(expected.state_hash_owners())
-            .filter_map(|((name, a), (_, b))| (a != b).then_some((name, a, b)))
-            .collect();
-        panic!(
-            "{label}: state_hash mismatch (actual={actual_hash:#x}, expected={expected_hash:#x}); differing owners: {diffs:?}"
-        );
-    }
-}
-
-fn apc_world_xy(sim: &Simulation, apc_id: u64) -> [i32; 2] {
-    let entity = sim.entities().get(apc_id).expect("live APC");
-    crate::sim::movement::ground_pose::position_world_xy(&entity.position)
-}
-
-fn assert_apc_matches(actual: &Simulation, expected: &Simulation, apc_id: u64) {
-    let (got, got_hot) = actual
-        .entities()
-        .get_with_hot(apc_id)
-        .expect("reloaded APC");
-    let (want, want_hot) = expected
-        .entities()
-        .get_with_hot(apc_id)
-        .expect("reference APC");
-    assert!(got_hot.status().is_object_alive() && !got_hot.status().in_limbo());
-    assert_eq!(apc_world_xy(actual, apc_id), apc_world_xy(expected, apc_id));
-    assert_eq!(got_hot.health().current(), want_hot.health().current());
-    assert_eq!(
-        actual
-            .entities()
-            .body_facing_current(apc_id, actual.session().binary_frame()),
-        expected
-            .entities()
-            .body_facing_current(apc_id, expected.session().binary_frame())
-    );
-    assert_eq!(got_hot.mission().current(), want_hot.mission().current());
-    assert_eq!(got.owner(), want.owner());
-    assert_eq!(got.type_ref(), want.type_ref());
-    assert_eq!(got.locomotor, want.locomotor);
-}
-
-fn save_runtime(
-    runtime: &SimRuntime,
-    map_hash: u64,
-    owner: &NativeRulesProcessOwner,
-    processed_rules: &crate::rules::native_processing::ProcessedRulesLayers,
-    map: &SavedMapMetadata,
-    local_view: &SavedLocalView,
-    sinking_waterlines: &[(u64, i16)],
-    anim_intensities: &[(u64, i32)],
-    saved_sidebar_order: Option<&crate::sim::snapshot::SavedSidebarOrder>,
-    tactical_view: Option<&crate::sim::snapshot::SavedTacticalView>,
-) -> Vec<u8> {
-    let terrain = runtime
-        .resources
-        .terrain_template
-        .as_ref()
-        .unwrap()
-        .capture_user_saved_template(runtime.simulation.resolved_terrain().unwrap())
-        .unwrap();
-    let resources = SavedScenarioResourcesRef::capture(
-        &runtime.resources,
-        processed_rules,
-        owner.fixed_art().content_hash(),
-        terrain,
-        map.clone(),
-    );
-    GameSnapshot::save_validated_with_presentation(
-        &runtime.simulation,
-        map_hash,
-        runtime.resources.rules.simulation_config_hash(),
-        "resumed",
-        124,
-        sinking_waterlines,
-        anim_intensities,
-        saved_sidebar_order,
-        tactical_view,
-        Some(local_view),
-        Some(&resources),
+fn fixture_owner() -> NativeRulesProcessOwner {
+    NativeRulesProcessOwner::from_cold_start_sources(
+        IniFile::from_str("[VehicleTypes]\n0=APC\n[APC]\nStrength=100\nSpeed=4\n"),
+        None,
+        IniFile::from_str(""),
+        Default::default(),
+        Default::default(),
     )
     .unwrap()
 }
 
-/// One-shot helper used when intentionally updating the frozen epoch-3 fixture.
-#[test]
-#[ignore = "regenerates tools/save_compatibility/fixtures/m2-epoch3-skirmish.sav"]
-fn write_frozen_v3_fixture() {
-    crate::test_fixture::on_game_stack(|| {
-        let directory = TestDirectory::new("write-frozen-v3");
-        let mut assets = theater_assets(&directory);
-        let mut owner = fixture_owner();
-        let authored =
-            author_epoch3_world(ScenarioGameMode::Skirmish, false, &mut assets, &mut owner);
-        let target = crate::test_fixture::checkout_root()
-            .join("tools/save_compatibility/fixtures")
-            .join(format!("{FROZEN_V3_FIXTURE}.sav"));
-        std::fs::write(&target, &authored.bytes).unwrap();
-        let digest = crate::util::sha256::sha256_hex(&authored.bytes);
-        let header = GameSnapshot::read_header(&authored.bytes).unwrap();
-        println!(
-            "wrote {} ({} bytes), version={}, layout={:#010X} ({}), sha256={digest}",
-            target.display(),
-            authored.bytes.len(),
-            header.envelope_version,
-            header.layout,
-            header.layout,
-        );
-    });
-}
-
-#[test]
-fn frozen_v3_player_save_loads_resumes_and_matches_stock_writer() {
-    crate::test_fixture::on_game_stack(|| {
-        for (name, layout) in [
-            (FROZEN_V3_FIXTURE, super::migration::INITIAL_EPOCH_3),
-            ("m2-epoch3-corridor", super::migration::BEFORE_PACING),
-        ] {
-            check_frozen_resume(name, layout);
-        }
-    });
-}
-
-fn check_frozen_resume(fixture_name: &str, layout: u32) {
-    let frozen_bytes = fixture(fixture_name);
-    let header = GameSnapshot::read_header(&frozen_bytes)
-        .expect("the current epoch-3 writer must admit its frozen player save");
-    assert_eq!(header.envelope_version, SNAPSHOT_ENVELOPE_VERSION);
-    assert!(header.is_compatible());
-    assert_eq!(header.map_name, "compat.map");
-    assert_eq!(header.tick, 91);
-    assert_eq!(header.layout, layout);
-
-    let directory = TestDirectory::new("frozen-v3-resume");
+fn exercise(
+    name: &str,
+    layout: u32,
+    advance: impl FnOnce(&mut SimRuntime),
+    verify: impl Fn(&Simulation),
+) {
+    let original = fixture(name);
+    let header = GameSnapshot::read_metadata(&original).unwrap();
+    assert_eq!(
+        (header.envelope_version, header.layout),
+        (2, layout),
+        "{name}"
+    );
+    let directory = TestDirectory::new(name);
     let mut assets = theater_assets(&directory);
-    let mut owner = fixture_owner();
     let repository = SaveRepository::at(directory.path().join("saves"));
-    let source = repository.write_named("frozen-v3.sav", &frozen_bytes).unwrap();
-    let main = MainRng::new(1);
-
-    let loaded = prepare(&repository, &source, None, &mut assets, &owner, &main);
-    let (mut runtime, meta) = commit_runtime(loaded, &main);
-
-    // Stock player load resets Scenario RNG to Seed(0) on the untouched loaded world.
-    assert_eq!(
-        runtime.simulation.rng_state().scenario,
-        SimRng::new(0).logical_state(),
-        "stock frozen load must reset Scenario RNG to Seed(0)"
-    );
-    assert_eq!(runtime.simulation.session().tick(), 91);
-    assert_eq!(runtime.simulation.session().game_options().game_speed, 1);
-
-    let apc_id = runtime
-        .simulation
-        .entities()
-        .iter_sorted()
-        .find(|(_, entity)| runtime.simulation.interner().resolve(entity.type_ref()) == "APC")
-        .map(|(id, _)| id)
-        .expect("frozen v3 save contains a live APC");
-    let start_xy = apc_world_xy(&runtime.simulation, apc_id);
-    assert_eq!(
-        runtime.simulation.entities().health(apc_id).unwrap().current(),
-        75
-    );
-
-    let due = runtime.simulation.take_due_commands();
-    runtime.advance_frame_for_tooling(&due, 67).unwrap();
-    assert_eq!(runtime.simulation.session().tick(), 92);
-    assert_eq!(runtime.simulation.session().game_options().game_speed, 4);
-
-    // Advance several ticks so the live APC moves and advances scenario RNG.
-    for _ in 0..8 {
-        runtime.advance_frame_for_tooling(&[], 67).unwrap();
-    }
-    let moved_xy = apc_world_xy(&runtime.simulation, apc_id);
-    assert_ne!(moved_xy, start_xy, "resumed APC must progress across ticks");
-    runtime.simulation.scenario_rng_mut_for_test().next_u32();
-    assert_ne!(
-        runtime.simulation.rng_state().scenario,
-        SimRng::new(0).logical_state()
-    );
-
-    // Re-save, live-reload, assert stock reset on the untouched reload, and
-    // align only the reference world before checking continued parity.
-    let resumed_bytes = save_runtime(
-        &runtime,
-        header.map_hash,
-        &owner,
-        &meta.processed_rules,
-        &meta.map,
-        &meta.local_view,
-        &meta.sinking_waterlines,
-        &meta.anim_intensities,
-        meta.saved_sidebar_order.as_ref(),
-        meta.tactical_view.as_ref(),
-    );
-    let resumed_header = GameSnapshot::read_header(&resumed_bytes).unwrap();
-    assert!(resumed_header.is_compatible());
-    assert_eq!(resumed_header.layout, super::snapshot_layout());
-    if let Ok(stock) = std::env::var("VERA20K_STOCK_WRITER_LAYOUT") {
-        assert_eq!(
-            resumed_header.layout,
-            stock.parse::<u32>().unwrap(),
-            "stock writer layout"
-        );
-    }
-    let resumed_path = repository.write_named("resumed.sav", &resumed_bytes).unwrap();
-    owner.install_saved_scenario_rules(meta.processed_rules);
-    let reloaded = prepare(
+    let source = repository.write_named("old.sav", &original).unwrap();
+    resume_player_file(
         &repository,
-        &resumed_path,
-        Some(&runtime.simulation),
+        &source,
         &mut assets,
-        &owner,
-        &main,
+        &mut fixture_owner(),
+        &MainRng::new(1),
+        advance,
+        verify,
     );
-    let (mut reloaded_runtime, _) = commit_runtime(reloaded, &main);
-
-    assert_eq!(
-        reloaded_runtime.simulation.rng_state().scenario,
-        SimRng::new(0).logical_state(),
-        "untouched stock reload must reset Scenario RNG to Seed(0)"
-    );
-    runtime
-        .simulation
-        .align_reference_for_stock_player_load_for_test(&runtime.resources.rules);
-    assert_state_hash_eq(
-        &reloaded_runtime.simulation,
-        &runtime.simulation,
-        "frozen v3 re-save reload",
-    );
-    assert_apc_matches(&reloaded_runtime.simulation, &runtime.simulation, apc_id);
-
-    for _ in 0..6 {
-        runtime.advance_frame_for_tooling(&[], 67).unwrap();
-        reloaded_runtime.advance_frame_for_tooling(&[], 67).unwrap();
-    }
-    assert_ne!(apc_world_xy(&reloaded_runtime.simulation, apc_id), moved_xy);
-    assert_state_hash_eq(
-        &reloaded_runtime.simulation,
-        &runtime.simulation,
-        "frozen v3 re-save continuation",
-    );
-    assert_apc_matches(&reloaded_runtime.simulation, &runtime.simulation, apc_id);
-}
-
-#[test]
-fn pre_milestone2_saves_stay_listed_and_refused() {
-    crate::test_fixture::on_game_stack(|| {
-        let directory = TestDirectory::new("pre-m2-listed");
-        let repository = SaveRepository::at(directory.path().join("saves"));
-        for release in ["v0.3.8", "phobos-team-considered-as"] {
-            let mut bytes = fixture(release);
-            let before = bytes.clone();
-            let path = repository
-                .write_named(&format!("{release}.sav"), &bytes)
-                .unwrap();
-            let header = GameSnapshot::read_metadata(&bytes)
-                .unwrap_or_else(|error| panic!("{release}: {error}"));
-            assert_eq!(header.envelope_version, 2, "{release}");
-            assert!(!header.is_compatible(), "{release}");
-            assert!(!SaveRepository::can_migrate(&header), "{release}");
-            assert!(matches!(
-                GameSnapshot::read_header(&bytes),
-                Err(SnapshotError::EnvelopeVersionMismatch {
-                    expected: SNAPSHOT_ENVELOPE_VERSION,
-                    found: 2,
-                })
-            ));
-            assert!(matches!(
-                GameSnapshot::load_with_resources(&bytes),
-                Err(SnapshotError::EnvelopeVersionMismatch {
-                    expected: SNAPSHOT_ENVELOPE_VERSION,
-                    found: 2,
-                })
-            ));
-            assert!(matches!(
-                migration::migrate(&mut bytes),
-                Err(migration::MigrationError::HeaderOrState(
-                    SnapshotError::EnvelopeVersionMismatch {
-                        expected: SNAPSHOT_ENVELOPE_VERSION,
-                        found: 2,
-                    }
-                ))
-            ));
-            assert_eq!(bytes, before, "{release} bytes must not mutate on refused migration");
-            assert!(
-                repository
-                    .browser_entries()
-                    .iter()
-                    .any(|(entry, _)| entry.path == path && !entry.header.is_compatible()),
-                "{release} must remain listable as incompatible"
-            );
-        }
-    });
-}
-
-#[test]
-fn milestone2_stock_player_save_resets_rng_and_continues_live_entity() {
-    crate::test_fixture::on_game_stack(|| {
-        for mode in [ScenarioGameMode::Skirmish, ScenarioGameMode::Campaign] {
-            let directory = TestDirectory::new(&format!("m2-stock-{mode:?}"));
-            let mut assets = theater_assets(&directory);
-            let mut owner = fixture_owner();
-            let mut authored = author_epoch3_world(mode, false, &mut assets, &mut owner);
-            let header = GameSnapshot::read_header(&authored.bytes)
-                .expect("Milestone 2 epoch-3 stock save header must be admitted");
-            assert_eq!(header.envelope_version, SNAPSHOT_ENVELOPE_VERSION);
-            assert!(header.is_compatible());
-            assert_ne!(
-                authored.runtime.simulation.rng_state().scenario,
-                SimRng::new(0).logical_state(),
-                "pre-save stock world must start with a non-zero Scenario RNG cursor"
-            );
-
-            let repository = SaveRepository::at(directory.path().join("saves"));
-            let path = repository.write_named("stock-epoch3.sav", &authored.bytes).unwrap();
-            let main = MainRng::new(1);
-            let loaded = prepare(
-                &repository,
-                &path,
-                Some(&authored.runtime.simulation),
-                &mut assets,
-                &owner,
-                &main,
-            );
-            let (mut reloaded_runtime, _) = commit_runtime(loaded, &main);
-
-            // Assert stock reset directly on the untouched loaded simulation;
-            // align ONLY the reference world before comparing continuation hashes.
-            assert_eq!(
-                reloaded_runtime.simulation.rng_state().scenario,
-                SimRng::new(0).logical_state(),
-                "{mode:?}: stock player load must reset Scenario RNG to Seed(0)"
-            );
-            assert_eq!(reloaded_runtime.simulation.session().game_mode(), mode);
-            assert_eq!(reloaded_runtime.simulation.session().tick(), 91);
-            assert_apc_matches(
-                &reloaded_runtime.simulation,
-                &authored.runtime.simulation,
-                authored.apc_id,
-            );
-
-            authored
-                .runtime
-                .simulation
-                .align_reference_for_stock_player_load_for_test(&authored.runtime.resources.rules);
-            assert_state_hash_eq(
-                &reloaded_runtime.simulation,
-                &authored.runtime.simulation,
-                "stock immediate reload",
-            );
-
-            let saved_xy = apc_world_xy(&reloaded_runtime.simulation, authored.apc_id);
-            for _ in 0..10 {
-                let ref_due = authored.runtime.simulation.take_due_commands();
-                let loaded_due = reloaded_runtime.simulation.take_due_commands();
-                authored.runtime.advance_frame_for_tooling(&ref_due, 67).unwrap();
-                reloaded_runtime.advance_frame_for_tooling(&loaded_due, 67).unwrap();
-            }
-            assert_eq!(reloaded_runtime.simulation.session().game_options().game_speed, 4);
-            assert_ne!(
-                apc_world_xy(&reloaded_runtime.simulation, authored.apc_id),
-                saved_xy,
-                "{mode:?}: live APC must keep moving after reload"
-            );
-            assert_state_hash_eq(
-                &reloaded_runtime.simulation,
-                &authored.runtime.simulation,
-                "stock post-reload continuation",
-            );
-            assert_apc_matches(
-                &reloaded_runtime.simulation,
-                &authored.runtime.simulation,
-                authored.apc_id,
-            );
-        }
-    });
-}
-
-#[test]
-fn milestone2_custom_player_save_retains_rng_and_continues_live_entity() {
-    crate::test_fixture::on_game_stack(|| {
-        let directory = TestDirectory::new("m2-custom-continuation");
-        let mut assets = theater_assets(&directory);
-        let mut owner = fixture_owner();
-        let mut authored =
-            author_epoch3_world(ScenarioGameMode::Skirmish, true, &mut assets, &mut owner);
-        let expected_rng = authored.runtime.simulation.rng_state();
-        assert_ne!(expected_rng.scenario, SimRng::new(0).logical_state());
-        assert_ne!(expected_rng.mapgen, SimRng::new(0).logical_state());
-
-        let repository = SaveRepository::at(directory.path().join("saves"));
-        let path = repository.write_named("custom-epoch3.sav", &authored.bytes).unwrap();
-        let main = MainRng::new(1);
-
-        // Reload over a distinct outgoing simulation with different seed/RNGs
-        // to prove custom load restores the saved Scenario and MapGen cursors.
-        let mut outgoing = Simulation::with_seed(999);
-        outgoing.scenario_rng_mut_for_test().next_u32();
-        outgoing.mapgen_rng_mut_for_test().next_u32();
-        let loaded = prepare(
-            &repository,
-            &path,
-            Some(&outgoing),
-            &mut assets,
-            &owner,
-            &main,
-        );
-        let (mut reloaded_runtime, meta) = commit_runtime(loaded, &main);
-
-        // Neither world's RNG is overwritten: custom load must retain both cursors verbatim.
-        let restored_rng = reloaded_runtime.simulation.rng_state();
-        assert_eq!(restored_rng.scenario, expected_rng.scenario);
-        assert_eq!(restored_rng.mapgen, expected_rng.mapgen);
-        assert_eq!(
-            reloaded_runtime.simulation.session().seed(),
-            authored.runtime.simulation.session().seed()
-        );
-        assert_state_hash_eq(
-            &reloaded_runtime.simulation,
-            &authored.runtime.simulation,
-            "custom immediate reload",
-        );
-        assert_apc_matches(
-            &reloaded_runtime.simulation,
-            &authored.runtime.simulation,
-            authored.apc_id,
-        );
-
-        let saved_xy = apc_world_xy(&reloaded_runtime.simulation, authored.apc_id);
-        for _ in 0..10 {
-            let ref_due = authored.runtime.simulation.take_due_commands();
-            let loaded_due = reloaded_runtime.simulation.take_due_commands();
-            authored.runtime.advance_frame_for_tooling(&ref_due, 67).unwrap();
-            reloaded_runtime.advance_frame_for_tooling(&loaded_due, 67).unwrap();
-        }
-        assert_eq!(reloaded_runtime.simulation.session().game_options().game_speed, 4);
-        assert_ne!(
-            apc_world_xy(&reloaded_runtime.simulation, authored.apc_id),
-            saved_xy,
-            "custom match live APC must keep moving after reload"
-        );
-        assert_eq!(
-            reloaded_runtime.simulation.rng_state().scenario,
-            authored.runtime.simulation.rng_state().scenario
-        );
-        assert_eq!(
-            reloaded_runtime.simulation.rng_state().mapgen,
-            authored.runtime.simulation.rng_state().mapgen
-        );
-        assert_state_hash_eq(
-            &reloaded_runtime.simulation,
-            &authored.runtime.simulation,
-            "custom post-reload continuation",
-        );
-        assert_apc_matches(
-            &reloaded_runtime.simulation,
-            &authored.runtime.simulation,
-            authored.apc_id,
-        );
-
-        // Also confirm a second round-trip of the advanced custom match stays exact.
-        let second_bytes = save_runtime(
-            &reloaded_runtime,
-            authored.map_hash,
-            &owner,
-            &meta.processed_rules,
-            &meta.map,
-            &meta.local_view,
-            &meta.sinking_waterlines,
-            &meta.anim_intensities,
-            meta.saved_sidebar_order.as_ref(),
-            meta.tactical_view.as_ref(),
-        );
-        let second_path = repository.write_named("custom-epoch3-2.sav", &second_bytes).unwrap();
-        let second_loaded = prepare(
-            &repository,
-            &second_path,
-            Some(&outgoing),
-            &mut assets,
-            &owner,
-            &main,
-        );
-        let (mut second_runtime, _) = commit_runtime(second_loaded, &main);
-        assert_state_hash_eq(
-            &second_runtime.simulation,
-            &authored.runtime.simulation,
-            "custom second reload",
-        );
-        for _ in 0..5 {
-            authored.runtime.advance_frame_for_tooling(&[], 67).unwrap();
-            second_runtime.advance_frame_for_tooling(&[], 67).unwrap();
-        }
-        assert_state_hash_eq(
-            &second_runtime.simulation,
-            &authored.runtime.simulation,
-            "custom second continuation",
-        );
-    });
 }
 
 #[test]
 fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
     crate::test_fixture::on_game_stack(|| {
+        // The pre-fix RA2 writer used the same empty construction receipt as YR.
         crate::util::ra2_launch::set_override(false);
         let directory = TestDirectory::new("ra2-constructor-save");
         directory.write(
@@ -933,19 +287,8 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
             b"[TileSet0000]\nFileName=clear\nTilesInSet=1\n",
         );
         let mut assets = theater_assets(&directory);
-        let mut donor_owner = fixture_owner();
-        let donor_authored = author_epoch3_world(
-            ScenarioGameMode::Skirmish,
-            false,
-            &mut assets,
-            &mut donor_owner,
-        );
-
         let initial = IniFile::from_str(
-            "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\nWheel=100%\n\
-             [VehicleTypes]\n0=APC\n[APC]\nStrength=100\nSpeed=4\n\
-             [BuildingTypes]\n0=POST\n[POST]\nStrength=200\n\
-             [Animations]\n0=COMPATGLOW\n",
+            "[VehicleTypes]\n0=APC\n[APC]\nStrength=100\nSpeed=4\n[Animations]\n0=COMPATGLOW\n",
         );
         let art = IniFile::from_str("[COMPATGLOW]\n; no native ART keys\n");
         let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
@@ -958,7 +301,7 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
         .unwrap();
         owner
             .load_scenario(
-                NativeScenarioRulesPrefix::NonCampaign(None),
+                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
                 &IniFile::empty(),
             )
             .unwrap();
@@ -984,7 +327,11 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
         );
         let old_hash = rules.simulation_config_hash();
 
-        let mut snapshot = GameSnapshot::load_with_resources(&donor_authored.bytes).unwrap();
+        // Borrow the authored map, world and UI state from a frozen player save.
+        // Save the RA2 rules and their old digest in this writer's current layout.
+        let original =
+            crate::sim::snapshot::migration::migrate_named(fixture("v0.4.0"), "fixture").unwrap();
+        let mut snapshot = GameSnapshot::load_with_resources(&original).unwrap();
         let player_view = snapshot.take_local_view().unwrap();
         let donor = snapshot.take_scenario_resources().unwrap();
         let sim = snapshot.into_simulation_for_test();
@@ -1034,3 +381,403 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
         crate::util::ra2_launch::clear_override();
     });
 }
+
+fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
+    let check_world = |sim: &Simulation| {
+        assert!(sim.alpha_shape_slots_for_test().is_empty(), "{release}");
+        assert_eq!(sim.session().map_name(), "compat.map", "{release}");
+        assert_eq!(sim.session().game_mode(), mode, "{release}");
+        let player = sim.session().current_house().expect("fixture has a player");
+        assert_eq!(sim.interner().resolve(player), "Americans", "{release}");
+        if release.starts_with("brutal-queues-") {
+            use crate::sim::production::{PRODUCTION_STEPS, ProductionCategory};
+
+            let owner = sim.interner().get("AIHouse").unwrap();
+            let factory = sim
+                .production()
+                .factories()
+                .view(owner, ProductionCategory::Vehicle)
+                .unwrap();
+            let product = factory.object.unwrap();
+            assert_eq!(sim.interner().resolve(product.type_id), "APC");
+            assert!(sim.entities().status(product.entity_id.unwrap()).unwrap().in_limbo());
+            assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
+            assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
+        }
+        if release == "main-a17a144ca" {
+            let (tank_id, tank) = sim
+                .entities()
+                .iter_sorted()
+                .find(|(_, entity)| sim.interner().resolve(entity.type_ref()) == "APC")
+                .unwrap();
+            let head = tank.temporal.chain_head().expect("the saved erase head");
+            let firer = sim.entities().get(head).expect("the saved shooter");
+            let status = sim.entities().status(tank_id).unwrap();
+            assert!(!status.is_warped_out() && !tank.ai_frozen(status));
+            assert_eq!(firer.temporal.warp_target(), Some(tank_id));
+            assert_eq!(
+                firer.temporal.warp_remaining(),
+                Some(if sim.session().tick() == 91 {
+                    1000
+                } else {
+                    992
+                })
+            );
+        }
+    };
+    exercise(
+        release,
+        layout,
+        |runtime| {
+            check_world(&runtime.simulation);
+            assert_eq!(runtime.resources.rules.object("APC").unwrap().image, "APC");
+            assert!(!runtime.resources.rules.kratos(), "{release}");
+            assert_eq!(runtime.simulation.session().tick(), 91, "{release}");
+            assert_eq!(
+                runtime.simulation.session().game_options().game_speed,
+                1,
+                "{release}"
+            );
+            let commands = runtime.simulation.take_due_commands();
+            runtime.advance_frame_for_tooling(&commands, 67).unwrap();
+            assert_eq!(
+                runtime.simulation.session().game_options().game_speed,
+                4,
+                "{release}"
+            );
+        },
+        |sim| {
+            check_world(sim);
+            assert_eq!(sim.session().tick(), 92, "{release}");
+            assert_eq!(sim.session().game_options().game_speed, 4, "{release}");
+        },
+    );
+}
+
+#[test]
+fn released_animation_sequence_rules_resume_and_save_with_the_current_hash() {
+    crate::test_fixture::on_game_stack(|| {
+        resume_changed_digest(SEQUENCE_FIXTURE, 0x9BB2_0D64, |rules| {
+            assert!(rules.animation_sequence("POST").is_some());
+        });
+    });
+}
+
+#[test]
+fn historical_anim_and_overlay_image_rules_resume_and_save_with_the_current_hash() {
+    crate::test_fixture::on_game_stack(|| {
+        resume_changed_digest(IMAGE_FIXTURE, 0xFD54_FFFF, |rules| {
+            assert_eq!(rules.anim_type_name_by_index(0), Some("COMPATGLOW"));
+            assert_eq!(rules.overlay_registry().name(0), Some("POST"));
+        });
+    });
+}
+
+fn resume_changed_digest(name: &str, layout: u32, check: impl Fn(&crate::rules::ruleset::RuleSet)) {
+    let saved_hash = GameSnapshot::read_metadata(&fixture(name))
+        .unwrap()
+        .rules_hash;
+    exercise(
+        name,
+        layout,
+        |runtime| {
+            let rules = &runtime.resources.rules;
+            check(rules);
+            assert_ne!(saved_hash, rules.simulation_config_hash());
+            let commands = runtime.simulation.take_due_commands();
+            assert_eq!(commands.len(), 1);
+            runtime.advance_frame_for_tooling(&commands, 67).unwrap();
+        },
+        |sim| {
+            assert_eq!(sim.session().tick(), 92);
+            assert_eq!(sim.session().game_options().game_speed, 4);
+        },
+    );
+}
+
+// Both historical APC fixtures are Short Games with no base. Keep their house
+// out of the defeat pass while running the ticks that exercise its saved units.
+fn keep_fixture_apcs_alive(sim: &mut Simulation) {
+    assert!(sim.session().game_options().short_game);
+    let player = sim.session().current_house().expect("saved APC house");
+    let house = sim.houses_mut_for_test().get_mut(&player).unwrap();
+    assert_eq!(house.tracking().buildings(), 0);
+    house.make_multiplay_passive();
+}
+
+#[test]
+fn released_alpha_shapes_retain_their_owners_and_purge_only_the_expired_glow() {
+    crate::test_fixture::on_game_stack(|| {
+        let remaining = |sim: &Simulation| {
+            assert_eq!(
+                sim.alpha_shape_slots_for_test(),
+                [(2, [-31, 44], "COMPATGLOW", false, false)]
+            );
+        };
+        exercise(
+            ALPHA_FIXTURE,
+            0x9BB2_0D64,
+            |runtime| {
+                assert_eq!(
+                    runtime.simulation.alpha_shape_slots_for_test(),
+                    [
+                        (1, [29, 44], "COMPATGLOW", true, false),
+                        (2, [-31, 44], "COMPATGLOW", false, false),
+                    ]
+                );
+                keep_fixture_apcs_alive(&mut runtime.simulation);
+                let commands = runtime.simulation.take_due_commands();
+                runtime.advance_frame_for_tooling(&commands, 67).unwrap();
+                remaining(&runtime.simulation);
+            },
+            remaining,
+        );
+    });
+}
+
+#[test]
+fn released_transit_reaches_one_exit_and_saves_again() {
+    crate::test_fixture::on_game_stack(check_released_transit);
+}
+
+fn check_released_transit() {
+    let check_exit = |sim: &Simulation| {
+        let unit = sim.entities().get(1).expect("saved APC");
+        assert!(unit.active_tube().is_none());
+        assert_eq!((unit.position.rx(), unit.position.ry()), (2, 0));
+        let exit = sim.occupancy().get(2, 0).expect("APC occupies the exit");
+        assert_eq!(
+            exit.iter().filter(|object| object.entity_id == 1).count(),
+            1,
+            "the exit must contain exactly one membership for the APC"
+        );
+        assert!(!sim.occupancy().contains_entity(0, 0, 1));
+    };
+    exercise(
+        TUNNEL_FIXTURE,
+        0xFD30_A463,
+        |runtime| {
+            assert!(
+                runtime
+                    .simulation
+                    .entities()
+                    .get(1)
+                    .unwrap()
+                    .active_tube()
+                    .is_some()
+            );
+            keep_fixture_apcs_alive(&mut runtime.simulation);
+            for _ in 0..400 {
+                let commands = runtime.simulation.take_due_commands();
+                runtime.advance_frame_for_tooling(&commands, 67).unwrap();
+                if runtime
+                    .simulation
+                    .entities()
+                    .get(1)
+                    .unwrap()
+                    .active_tube()
+                    .is_none()
+                {
+                    check_exit(&runtime.simulation);
+                    return;
+                }
+            }
+            panic!("saved APC never emerged from the tunnel");
+        },
+        check_exit,
+    );
+}
+
+fn resume_player_file(
+    repository: &SaveRepository,
+    source: &std::path::Path,
+    assets: &mut AssetManager,
+    owner: &mut NativeRulesProcessOwner,
+    main: &MainRng,
+    advance: impl FnOnce(&mut SimRuntime),
+    verify: impl Fn(&Simulation),
+) {
+    let original = repository.read(source).unwrap();
+    let header = GameSnapshot::read_metadata(&original).unwrap();
+    let path = if header.is_compatible() {
+        source.to_owned()
+    } else {
+        assert!(
+            SaveRepository::can_migrate(&header),
+            "{} is unavailable in the load menu",
+            source.display()
+        );
+        let name = " 战役 / 续玩? ";
+        let path = repository.migrate_to_slot(source, name, None).unwrap();
+        assert_eq!(path.parent(), Some(repository.directory()));
+        let filename = path.file_name().unwrap().to_str().unwrap();
+        let timestamp = filename
+            .strip_prefix(&format!("save_战役 _ 续玩__tick{}_", header.tick))
+            .and_then(|name| name.strip_suffix(".bin"))
+            .expect("ordinary new save filename");
+        assert!(timestamp.parse::<u64>().is_ok());
+        assert!(
+            repository.read(source).unwrap() == original,
+            "source changed during conversion"
+        );
+        let mut backups = std::fs::read_dir(repository.directory().join("backups")).unwrap();
+        let backup = backups.next().unwrap().unwrap().path();
+        assert!(backups.next().is_none());
+        assert!(
+            repository.read(&backup).unwrap() == original,
+            "backup differs from source"
+        );
+        let converted = repository.read(&path).unwrap();
+        let converted_header = GameSnapshot::read_header(&converted).unwrap();
+        assert_eq!(converted_header.description, name);
+        if matches!(
+            header.layout,
+            0xFD30_A463
+                | 0x9BB2_0D64
+                | 0xFD54_FFFF
+                | 0xCADF_6067
+                | 0xD6C7_5D57
+                | 0xAFC7_F643
+                | 0x82C3_2EA4
+                | 0xF612_7DC1
+                | 0xE033_4F41
+        ) {
+            // Both newly saved flags default to false in historical worlds,
+            // as the ice timer, cracks, sinking flag, pending dent, limpets and
+            // debris sounds read as none. The AutoDeath and PassengerDeletion
+            // clocks convert unstarted, so their start frame, -1, inserts 0xFF
+            // bytes. The stock `MissingCameo` name is the only non-zero string
+            // fill.
+            // Every original body byte survives in order, including any
+            // animation-listener flag already present in the eb05f451e layout.
+            // The manager-store writer drops the six entity caches and appends
+            // its table block; those bytes are peeled off before the body
+            // comparison so every other historical byte is still audited.
+            let original_body =
+                &original[crate::util::save_codec::serialize(&header).unwrap().len()..];
+            let converted_body =
+                &converted[crate::util::save_codec::serialize(&converted_header)
+                    .unwrap()
+                    .len()..];
+            let store_block = GameSnapshot::manager_store_block_len(&converted).unwrap();
+            let converted_body = &converted_body[..converted_body.len() - store_block];
+            let removed =
+                GameSnapshot::removed_manager_cache_spans(&original, header.layout).unwrap();
+            let header_len = original.len() - original_body.len();
+            let mut surviving = Vec::with_capacity(original_body.len());
+            let mut cursor = 0;
+            for (start, width) in removed {
+                let start = start - header_len;
+                surviving.extend_from_slice(&original_body[cursor..start]);
+                cursor = start + width;
+            }
+            surviving.extend_from_slice(&original_body[cursor..]);
+            let unstarted: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+            let vehicle_cap_fifty: &[u8] = &[50, 0, 0, 0];
+            let credits_threshold_1500: &[u8] = &[0xDC, 0x05, 0, 0];
+            let timer_blink_color_five: &[u8] = &[5, 0, 0, 0];
+            let missing_cameo_stock: &[u8] = b"\x0a\x00\x00\x00\x00\x00\x00\x00XXICON.SHP";
+            // Two deployment keys default to yes: reverse-on-undeploy and the
+            // unit drawer, each a one-byte bincode bool.
+            let deploy_anim_yes: &[u8] = &[1];
+            // Each new field reads as zeros, except the audited non-zero
+            // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
+            // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
+            // the stock `MissingCameo=XXICON.SHP` name or the third `[Colors]`
+            // entry `TimerBlinkColorScheme=5`.
+            let mut expected = std::collections::BTreeMap::new();
+            for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
+                assert!(
+                    fill == unstarted
+                        || fill == vehicle_cap_fifty
+                        || fill == credits_threshold_1500
+                        || fill == timer_blink_color_five
+                        || fill == missing_cameo_stock
+                        || fill == deploy_anim_yes
+                        || fill.iter().all(|&byte| byte == 0),
+                    "conversion inserted unaudited fill {fill:02X?}"
+                );
+                for &byte in fill {
+                    if byte != 0 {
+                        *expected.entry(byte).or_insert(0usize) += 1;
+                    }
+                }
+            }
+            let mut source = surviving.iter().copied().peekable();
+            for byte in converted_body {
+                if source.next_if_eq(byte).is_none() {
+                    if *byte == 0 {
+                        continue;
+                    }
+                    let count = expected.get_mut(byte).filter(|count| **count > 0);
+                    assert!(
+                        count.is_some(),
+                        "conversion changed the historical world: inserted {byte:#04X}"
+                    );
+                    *count.unwrap() -= 1;
+                }
+            }
+            assert!(source.next().is_none(), "conversion truncated the world");
+            assert!(
+                expected.values().all(|&count| count == 0),
+                "conversion did not insert every audited fill"
+            );
+        }
+        assert!(
+            repository
+                .browser_entries()
+                .iter()
+                .any(|(row, _)| { row.path == path && row.header.description == name })
+        );
+        path
+    };
+    let mut loaded = prepare(repository, &path, assets, owner, main);
+    let dummy = SharedCellDummy::fresh();
+    let selector = loaded.tile_cache.selector();
+    let mut simulation = commit_restored_simulation(loaded.simulation, dummy.clone(), main);
+    simulation.bind_tile_variant_selector(selector.clone());
+    let template = loaded.resources.terrain_template.as_mut().unwrap();
+    template.bind_shared_cell_dummy(dummy);
+    template.bind_tile_variant_selector(selector);
+    let mut runtime = SimRuntime {
+        simulation,
+        resources: loaded.resources.into(),
+    };
+    advance(&mut runtime);
+    let sim = &runtime.simulation;
+    let terrain = runtime
+        .resources
+        .terrain_template
+        .as_ref()
+        .unwrap()
+        .capture_user_saved_template(sim.resolved_terrain().unwrap())
+        .unwrap();
+    let resources = SavedScenarioResourcesRef::capture(
+        &runtime.resources,
+        &loaded.processed_rules,
+        owner.fixed_art().content_hash(),
+        terrain,
+        loaded.map,
+    );
+    let bytes = GameSnapshot::save_validated_with_presentation(
+        sim,
+        header.map_hash,
+        runtime.resources.rules.simulation_config_hash(),
+        "resumed",
+        123,
+        &loaded.sinking_waterlines,
+        &loaded.anim_intensities,
+        loaded.saved_sidebar_order.as_ref(),
+        loaded.tactical_view.as_ref(),
+        Some(&loaded.local_view),
+        Some(&resources),
+    )
+    .unwrap();
+    assert!(GameSnapshot::read_header(&bytes).unwrap().is_compatible());
+    let path = repository.write_named("resumed.sav", &bytes).unwrap();
+    owner.install_saved_scenario_rules(loaded.processed_rules);
+    verify(&prepare(repository, &path, assets, owner, main).simulation);
+}
+
+#[path = "release_save_tests/early_columns_tests.rs"]
+mod early_columns_tests;

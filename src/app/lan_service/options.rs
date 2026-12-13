@@ -586,12 +586,7 @@ pub fn host_options(
 }
 
 pub fn decoded_difficulty(value: i32) -> Result<AiDifficulty> {
-    match value {
-        0 => Ok(AiDifficulty::Hard),
-        1 => Ok(AiDifficulty::Normal),
-        2 => Ok(AiDifficulty::Easy),
-        _ => anyhow::bail!("invalid native AI difficulty"),
-    }
+    AiDifficulty::from_seat_code(value).ok_or_else(|| anyhow!("invalid AI seat code"))
 }
 
 pub fn projected_roster(session: &MatchSession) -> Result<[String; NETWORK_PLAYER_SLOT_COUNT]> {
@@ -610,6 +605,7 @@ pub fn projected_roster(session: &MatchSession) -> Result<[String; NETWORK_PLAYE
                 AiDifficulty::Easy => setup::EASY_AI,
                 AiDifficulty::Normal => setup::MEDIUM_AI,
                 AiDifficulty::Hard => setup::HARD_AI,
+                AiDifficulty::Vera => setup::VERA_AI,
             }
             .to_owned()
         } else {
@@ -647,6 +643,7 @@ pub fn parsed_roster(
             setup::EASY_AI => NetworkRosterEntry::Ai(AiDifficulty::Easy),
             setup::MEDIUM_AI => NetworkRosterEntry::Ai(AiDifficulty::Normal),
             setup::HARD_AI => NetworkRosterEntry::Ai(AiDifficulty::Hard),
+            setup::VERA_AI => NetworkRosterEntry::Ai(AiDifficulty::Vera),
             _ => launch
                 .humans
                 .iter()
@@ -871,6 +868,31 @@ mod tests {
     }
 
     #[test]
+    fn vera_seat_survives_lan_roster_and_options_alongside_brutal() {
+        let mut host = fixture(true);
+        host.set_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Hard))
+            .unwrap();
+        host.set_network_row_kind(3, NetworkRowKind::Ai(AiDifficulty::Vera))
+            .unwrap();
+        let roster = projected_roster(&host).unwrap();
+        assert_eq!(roster[2], setup::HARD_AI);
+        assert_eq!(roster[3], setup::VERA_AI);
+        let mut guest = fixture(false);
+        // The options own the launch roster. The separate roster packet owns display rows.
+        apply(&mut guest, &sent(&host));
+        assert_eq!(
+            guest.network_setup().unwrap().opponents,
+            host.network_setup().unwrap().opponents
+        );
+        guest
+            .accept_network_roster(parsed_roster(&guest, &roster).unwrap())
+            .unwrap();
+        assert_eq!(guest.network_display_ai(2), Some(AiDifficulty::Hard));
+        assert_eq!(guest.network_display_ai(3), Some(AiDifficulty::Vera));
+        assert!(decoded_difficulty(4).is_err());
+    }
+
+    #[test]
     fn host_options_reach_a_guest_whole() {
         let mut host = fixture(true);
         let mut launch = host.network_setup().unwrap().clone();
@@ -884,6 +906,7 @@ mod tests {
         options.teams = Some(3);
         options.queue = vec!["Guest".into()];
         options.host_rules.superweapon_limit = 5;
+        options.host_rules.retail_pathfinding = true;
         host.set_network_options(options).unwrap();
         host.set_network_row_kind(9, NetworkRowKind::Ai(AiDifficulty::Easy))
             .unwrap();

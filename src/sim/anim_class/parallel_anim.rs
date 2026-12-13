@@ -179,11 +179,7 @@ pub(crate) fn apply_pure_anim_batch(
         match plan {
             AnimPlan::Deferred => deferred.push(id),
             AnimPlan::NoOp => {}
-            _ => {
-                if let Some(runtime) = anims.runtime_mut(id) {
-                    plan.apply_clock(runtime);
-                }
-            }
+            _ => anims.apply_clock(id, plan),
         }
     }
     deferred

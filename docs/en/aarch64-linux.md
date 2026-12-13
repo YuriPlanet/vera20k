@@ -8,7 +8,7 @@ those hosts need beyond the generic Linux instructions in the README.
 
 ```sh
 sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config
-cp config.toml.example config.toml    # set ra2_dir before running
+cp VERA.INI.example VERA.INI    # set GameDir before running
 cargo build --release --bin vera20k
 ```
 

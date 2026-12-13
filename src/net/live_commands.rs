@@ -26,7 +26,7 @@ pub use sequenced::{
     MatchPauseChange, MatchSpeedChange, MatchSpeedStatus, MultiplayerPauseStatus, NarrativeHold,
     SequencedError, SequencedTiming,
 };
-pub use startup::{StartupAgreement, StartupError};
+pub use startup::{StartupAgreement, StartupError, build_part, part_hex, rules_part};
 /// The share of each second the relay lets a player's simulation take,
 /// which online render pacing leaves it.
 pub use vera20k_relay_protocol::SUSTAIN_PERCENT;

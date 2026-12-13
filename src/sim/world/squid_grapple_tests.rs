@@ -503,6 +503,66 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
 }
 
 #[test]
+fn stock_squid_launch_art_disappears_before_the_victim_rolls() {
+    for elite in [false, true] {
+        let Some(mut scene) = Encounter::retail(elite) else {
+            return;
+        };
+        let weapon = if elite { "SquidGrabE" } else { "SquidGrab" };
+        let directions = &scene.rules.weapon(weapon).unwrap().anim;
+        assert!(!directions.is_empty());
+        assert!(directions.iter().all(|name| name.starts_with("SQDG_")));
+        let no_launch_art = |scene: &Encounter| {
+            assert!(scene.sim.presentation_anims().all(|(id, _)| {
+                let name = scene
+                    .sim
+                    .interner
+                    .resolve(scene.sim.anim(id).unwrap().type_id());
+                !name.starts_with("SQDG_")
+            }));
+        };
+        scene.sim.present_effect_anims();
+        // An invisible projectile can already have resolved on this frame
+        // when the launch animation does not take a shared logic turn.
+        let shot = (0..240)
+            .find_map(|_| {
+                scene
+                    .step()
+                    .into_iter()
+                    .find(|shot| shot.attacker_id == scene.squid)
+            })
+            .expect("SQD fired at the ship");
+        assert_eq!(scene.sim.interner.resolve(shot.weapon_id), weapon);
+        assert_eq!(shot.target, TargetKind::Entity(scene.ship));
+        assert!(
+            scene
+                .sim
+                .entities()
+                .status(scene.squid)
+                .unwrap()
+                .in_limbo()
+        );
+        no_launch_art(&scene);
+        let grapple = scene.wait_for_roll();
+        assert_eq!(
+            scene
+                .sim
+                .entities()
+                .get(scene.ship)
+                .unwrap()
+                .parasite
+                .eater(),
+            Some(scene.squid),
+        );
+        assert_eq!(
+            scene.sim.anim(grapple).unwrap().owner_entity(),
+            Some(scene.ship)
+        );
+        no_launch_art(&scene);
+    }
+}
+
+#[test]
 fn stock_squid_grapple_keeps_depth_separate_from_cell_lighting() {
     let native = crate::test_fixture::json("tools/spatial_oracle/squid_grapple_light.json");
     let profile: crate::sim::scenario_session::ScenarioLightProfileUnits =

@@ -1785,6 +1785,22 @@ impl WolCapture {
                             == Some(crate::ui::multiplayer_setup::RoomBox::GameOptions),
                         "Game Options did not turn back to its first page"
                     );
+                    use crate::ui::multiplayer_setup::VERA_PATHFINDING;
+                    ensure!(
+                        setup_view(host)?.vera_pathfinding,
+                        "room inherited Retail"
+                    );
+                    let checkbox = layout
+                        .control_rect(VERA_PATHFINDING)
+                        .context("VERA20K Pathfinding checkbox")?;
+                    for enabled in [false, true, false] {
+                        setup_click(host, checkbox);
+                        ensure!(
+                            setup_view(host)?.vera_pathfinding == enabled,
+                            "pathfinder toggle did not reach the room"
+                        );
+                    }
+                    self.event(frame, "Game Options selected Retail pathfinding");
                 }
                 if self.target == WolTarget::ModernTeams {
                     use crate::app::input::multiplayer_setup as room_input;

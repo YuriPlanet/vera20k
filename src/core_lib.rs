@@ -21,6 +21,16 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
 compile_error!("browser builds require --features wasm");
 
+// The instrumented game runs the same workloads as the standalone benchmark.
+// Its modules refer to this facade by the package name in both builds.
+#[cfg(vera20k_pgo_train)]
+extern crate self as vera20k_core;
+#[cfg(vera20k_pgo_train)]
+#[path = "bin/sim-bench.rs"]
+mod training;
+#[cfg(vera20k_pgo_train)]
+pub use training::run as run_pgo_training;
+
 pub use vera20k_headless::headless_scenario;
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_map::retail_battle_fixture;

@@ -110,15 +110,15 @@ pub(super) enum LoadingTarget {
 /// menu state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InGameMenuTarget {
-    /// Escape: B5 on the page it opens on, Game Controls.
+    /// Escape opens the match actions with no settings attached.
     Menu,
-    /// B5's Options button: the Options column with its first category's
-    /// page.
-    Options,
-    /// The Game Controls page's Sound button: B8.
+    Controls,
+    Display,
+    Gameplay,
+    General,
+    Interface,
+    Mouse,
     Sound,
-    /// B5's Keyboard button (the Game Controls page's on a sidebar with no row
-    /// for it): A3.
     Keyboard,
     /// B5's Abort: the abort confirmation B6.
     AbortConfirm,
@@ -129,7 +129,13 @@ impl InGameMenuTarget {
     fn state(self) -> crate::ui::pause_menu::InGameMenuState {
         use crate::ui::pause_menu::InGameMenuState;
         match self {
-            Self::Menu | Self::Options => InGameMenuState::Menu,
+            Self::Menu => InGameMenuState::Menu,
+            Self::Controls
+            | Self::Display
+            | Self::Gameplay
+            | Self::General
+            | Self::Interface
+            | Self::Mouse => InGameMenuState::GameControls,
             Self::Sound => InGameMenuState::Sound,
             Self::Keyboard => InGameMenuState::Keyboard,
             Self::AbortConfirm => InGameMenuState::AbortConfirm,
@@ -2607,127 +2613,58 @@ impl SkirmishCapture {
         {
             return Ok(());
         }
-        match target {
-            InGameMenuTarget::Menu | InGameMenuTarget::AbortConfirm => {}
-            InGameMenuTarget::Options => {
-                let rect = {
-                    let owners = host.owners();
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            owners.frontend.chrome.shell_route(),
-                            owners.frontend.chrome.screen(),
-                        ),
-                        owners.shell_rules,
-                        owners.match_state.sim_runtime.rules(),
-                    );
-                    *crate::app::input::pause_menu::current_layout(
-                        owners.platform,
-                        owners.renderer,
-                        owners.frontend.chrome.screen(),
-                        owners.match_state.sim_runtime,
-                        owners.match_state.match_presentation,
-                        owners.match_state.live_network,
-                        owners.match_state.menus,
-                        rules,
-                        owners.settings,
-                    )
-                    .context("B5 has no loaded hit geometry")?
-                    .page_column()
-                    .first()
-                    .context("B5 shows no Options button")?
-                };
+        use super::movies::abort_return::{click_setting, current_pause_layout};
+        use InGameMenuTarget as Target;
+        if target != Target::AbortConfirm {
+            let layout = current_pause_layout(host).context("missing pause menu layout")?;
+            ensure!(
+                host.owners().match_state.menus.options_page().is_none()
+                    && layout.page_column().is_empty()
+                    && layout.internet.is_none(),
+                "settings visible on the opening pause menu"
+            );
+            if target != Target::Menu {
+                let rect = layout
+                    .button(PauseMenuButton::GameControls)
+                    .context("missing Game Controls")?;
                 let point = super::movies::click_in_game(host, rect);
-                self.route.push(
-                    json!({"frame": frame, "action": "Options", "dialog": 0xb5, "point": point}),
-                );
-                ensure!(
-                    host.owners()
-                        .match_state
-                        .menus
-                        .options_page()
-                        .is_some_and(|page| page.dialog.category() != Category::GameControls),
-                    "B5's Options did not show the Options column"
-                );
-            }
-            InGameMenuTarget::Sound => {
-                let rect = {
-                    let owners = host.owners();
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            owners.frontend.chrome.shell_route(),
-                            owners.frontend.chrome.screen(),
-                        ),
-                        owners.shell_rules,
-                        owners.match_state.sim_runtime.rules(),
-                    );
-                    crate::app::input::pause_menu::options_page_layout(
-                        owners.platform,
-                        owners.renderer,
-                        owners.frontend.chrome.screen(),
-                        owners.match_state.sim_runtime,
-                        owners.match_state.match_presentation,
-                        owners.match_state.live_network,
-                        owners.match_state.menus,
-                        rules,
-                        owners.settings,
-                    )
-                    .context("Game Controls has no loaded page geometry")?
-                    .button_rect(LauncherButton::InGameSound)
-                    .context("Game Controls shows no Sound button")?
-                };
-                let point = super::movies::click_in_game(host, rect);
-                self.route.push(
-                    json!({"frame": frame, "action": "Sound", "dialog": 0xb5, "point": point}),
-                );
-            }
-            InGameMenuTarget::Keyboard => {
-                // The sidebar row under Options, or the page's own button
-                // where the sidebar has no row for it.
-                let rect = {
-                    let owners = host.owners();
-                    let rules = crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            owners.frontend.chrome.shell_route(),
-                            owners.frontend.chrome.screen(),
-                        ),
-                        owners.shell_rules,
-                        owners.match_state.sim_runtime.rules(),
-                    );
-                    match crate::app::input::pause_menu::current_layout(
-                        owners.platform,
-                        owners.renderer,
-                        owners.frontend.chrome.screen(),
-                        owners.match_state.sim_runtime,
-                        owners.match_state.match_presentation,
-                        owners.match_state.live_network,
-                        owners.match_state.menus,
-                        rules,
-                        owners.settings,
-                    )
-                    .and_then(|layout| layout.button(PauseMenuButton::Keyboard))
-                    {
-                        Some(rect) => rect,
-                        None => crate::app::input::pause_menu::options_page_layout(
-                            owners.platform,
-                            owners.renderer,
-                            owners.frontend.chrome.screen(),
-                            owners.match_state.sim_runtime,
-                            owners.match_state.match_presentation,
-                            owners.match_state.live_network,
-                            owners.match_state.menus,
-                            rules,
-                            owners.settings,
-                        )
-                        .and_then(|layout| layout.button_rect(LauncherButton::InGameKeyboard))
-                        .context("B5 shows no Keyboard button")?,
-                    }
-                };
-                let point = super::movies::click_in_game(host, rect);
-                self.route.push(
-                    json!({"frame": frame, "action": "Keyboard", "dialog": 0xb5, "point": point}),
-                );
+                self.route
+                    .push(json!({"frame": frame, "action": "Game Controls", "point": point}));
             }
         }
+        let link = match target {
+            Target::Display => Some(("Display", LauncherButton::Category(Category::Display))),
+            Target::Gameplay => Some(("Gameplay", LauncherButton::Category(Category::Gameplay))),
+            Target::General => Some(("General", LauncherButton::Category(Category::General))),
+            Target::Interface => Some(("Interface", LauncherButton::Category(Category::Interface))),
+            Target::Mouse => Some(("Mouse", LauncherButton::Category(Category::Controls))),
+            Target::Keyboard => Some(("Keyboard", LauncherButton::InGameKeyboard)),
+            Target::Sound => Some(("Sound", LauncherButton::InGameSound)),
+            _ => None,
+        };
+        if let Some((action, button)) = link {
+            let point = click_setting(host, button)?;
+            self.route
+                .push(json!({"frame": frame, "action": action, "point": point}));
+        }
+        let expected = match target {
+            Target::Controls => Some(Category::GameControls),
+            Target::Display => Some(Category::Display),
+            Target::Gameplay => Some(Category::Gameplay),
+            Target::General => Some(Category::General),
+            Target::Interface => Some(Category::Interface),
+            Target::Mouse => Some(Category::Controls),
+            _ => None,
+        };
+        ensure!(
+            host.owners()
+                .match_state
+                .menus
+                .options_page()
+                .map(|page| page.dialog.category())
+                == expected,
+            "unexpected settings page after navigating to {target:?}"
+        );
         ensure!(
             host.owners().match_state.menus.in_game_menu() == target.state(),
             "{target:?} did not open through its button (Sound needs launcher audio)"

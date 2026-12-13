@@ -6,6 +6,8 @@ support:
   - extension: Phobos
     state: implemented
     optional: true
+differences:
+  - A Wasm extension module that claims `Forces` skips this MCV regroup; Phobos has no such claim.
 ---
 
 # Optional Phobos skirmish AI dehardcoding
@@ -55,12 +57,15 @@ timer uses the same current-frame anchor and `start + delay` expiry as YRpp's
 - `sim/house_state.rs` — the persisted per-house sale-delay timer.
 - `sim/world/world_spawn.rs` — skips the deploy's ground-force regroup call.
 
-## Residuals
+## Scope
 
-- The Ares/Phobos keys apply to the no-factory block only; the emergency
-  state-four sale and `Manage_Build_Queue`'s hunts stay unconditional, as in
-  Phobos.
-- A Wasm extension module that claims `Forces` for the house skips this regroup
-  whatever the key says ([what a claim takes over](wasm-modules/status.md));
-  Phobos has no such claim, and with no module claiming it the path matches its
-  hook.
+The Ares/Phobos keys apply to the no-factory block only; the emergency
+state-four sale and `Manage_Build_Queue`'s hunts stay unconditional, as in
+Phobos.
+
+## Difference from Phobos
+
+A Wasm extension module that claims `Forces` for the house skips this regroup
+whatever the key says ([what a claim takes over](wasm-modules/status.md));
+Phobos has no such claim, and with no module claiming it the path matches its
+hook.

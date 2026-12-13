@@ -2028,9 +2028,10 @@ pub(super) fn adjust_staged_megamission_destinations(
             let plain_move = rules.general.astar_corridor
                 && matches!(key.0.0, 2 | MoveTogetherRecord::OPCODE)
                 && key.0.2 == 0;
-            let mut assignments = group_destination::distribute_with_overflow(
+            let mut assignments = group_destination::distribute_on_terrain(
                 clicked_target,
                 &members,
+                Some(terrain),
                 |member| {
                     use crate::rules::locomotor_type::{LocomotorKind, SpeedType};
                     plain_move
@@ -2675,6 +2676,33 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 .command_applied(self.sim, record, applied);
             return;
         }
+        if let Some(record) = entry.record()
+            && record.opcode() == crate::sim::command::planning_batch::OPCODE
+        {
+            // Keep a large click ahead of a same-frame commit, including the
+            // last packet of a split click. Its members use the usual live
+            // sender/actor checks. Generated missions still get the normal
+            // formation spread together when their leg starts.
+            if let Some(orders) = crate::sim::command::planning_batch::unpack(record) {
+                // Unit types cannot change between members of one Connect.
+                // Discard negative capability checks before the next record.
+                self.sim.planning.unarmed_in_batch = Some(Default::default());
+                for order in orders {
+                    self.execute_order(&QueuedCommand::Native {
+                        record: order,
+                        diagnostic_issue_tick: self.execute_tick,
+                    });
+                }
+                self.sim.planning.unarmed_in_batch = None;
+            }
+            return;
+        }
+        self.execute_order(entry);
+    }
+}
+
+impl WorldCommandHost<'_, '_, '_> {
+    fn execute_order(&mut self, entry: &QueuedCommand) {
         let command = match entry {
             QueuedCommand::Native { record, .. } => decode_native_command_record(
                 &self.sim.substrate.entities,

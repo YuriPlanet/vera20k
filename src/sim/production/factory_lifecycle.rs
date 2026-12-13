@@ -619,7 +619,12 @@ pub(crate) fn settle_abandoned(
     {
         match UnitChoiceKind::of(category, naval, rules.npatch()) {
             Some(kind) => house.ai_unit_choices_mut().clear(kind),
-            None => house.ai_production_mut().clear_building_choice(),
+            None => {
+                house.prune_ai_building_queue();
+                house
+                    .ai_production_mut()
+                    .advance_building_choice(rules.general.building_production_queue);
+            }
         }
     }
     call_follow_ups.push(crate::sim::world::CallFollowUp::AbandonTail {
@@ -859,14 +864,14 @@ pub(in crate::sim) fn cancel_production_notes<'k>(
     };
     let owner_id = interner.intern_key(owner.into());
     let abandonment = HouseFactoryAbandonment::capture(entities, production, owner_id, category);
-    let building_queue = rules.general.building_production_queue;
+    let structure_abandon = rules.phobos() || rules.general.building_production_queue;
     let outcome = production.edit_factories().cancel_one(
         owner_id,
         category,
         type_id,
         all,
         build_cat,
-        building_queue,
+        structure_abandon,
     );
     match outcome {
         CancelOutcome::NoMatch => false,

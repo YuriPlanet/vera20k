@@ -6,8 +6,8 @@
 ;
 ; It installs the files of the package folder for the current user, without an
 ; administrator prompt, and asks for the Yuri's Revenge folder, offering the one
-; it finds (DetectGameDirs). It writes config.toml beside the program with that
-; folder as ra2_dir and the install folder as settings_dir. Shortcuts start the
+; it finds (DetectGameDirs). It writes VERA.INI beside the program with that
+; folder as [Paths] GameDir. Shortcuts start the
 ; program in its install folder, so logs, saves, replays and its VERA.INI stay
 ; there and never touch the game folder, which may be read-only or shared with
 ; the original game. It makes the Mods folder there too, where a player puts
@@ -18,7 +18,7 @@
 ;
 ; The game's updater (src/app/updater) runs a newer setup with /SILENT
 ; /UPDATE=<the game's process id> /DIR=<its install folder>: setup waits for
-; that process to exit, keeps config.toml exactly as it is, replaces the program
+; that process to exit, keeps VERA.INI exactly as it is, replaces the program
 ; files and starts the game again.
 ;
 #ifndef AppVersion
@@ -131,8 +131,8 @@ english.GameCheckNoFolder=No game folder was selected.
 english.FileNotWritten=Setup could not write %1.
 english.ReadyFiles=Files to install / replace:
 english.ReadyChanges=Other changes:
-english.ReadyConfigNew=Create config.toml with the selected game folder.
-english.ReadyConfigExisting=Keep config.toml settings; update the game-folder path.
+english.ReadyConfigNew=Create VERA.INI with the selected game folder.
+english.ReadyConfigExisting=Keep VERA.INI settings; update the game-folder path.
 english.ReadyExtras=Add an Inno Setup uninstaller and a Start menu shortcut.
 english.ReadyMods=Create a Mods folder for your mods, with a Start menu shortcut to it.
 english.ReadyPreserved=Existing saves, replays, mods and personal settings are kept.
@@ -179,15 +179,15 @@ chinesesimplified.GameCheckNoFolder=尚未选择游戏文件夹。
 chinesesimplified.FileNotWritten=安装程序无法写入 %1。
 chinesesimplified.ReadyFiles=将安装或替换的文件：
 chinesesimplified.ReadyChanges=其他更改：
-chinesesimplified.ReadyConfigNew=创建 config.toml，记录所选游戏文件夹。
-chinesesimplified.ReadyConfigExisting=保留 config.toml 中的设置，仅更新游戏文件夹路径。
+chinesesimplified.ReadyConfigNew=创建 VERA.INI，记录所选游戏文件夹。
+chinesesimplified.ReadyConfigExisting=保留 VERA.INI 中的设置，仅更新游戏文件夹路径。
 chinesesimplified.ReadyExtras=添加 Inno Setup 卸载程序和开始菜单快捷方式。
 chinesesimplified.ReadyMods=创建用于存放模组的 Mods 文件夹，并在开始菜单添加它的快捷方式。
 chinesesimplified.ReadyPreserved=保留已有的存档、录像、模组和个人设置。
 
 [Files]
 Source: "vera20k.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "config.toml.example"; DestDir: "{app}"; Flags: ignoreversion
+Source: "VERA.INI.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE-GPL"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_LICENSES.html"; DestDir: "{app}"; Flags: ignoreversion
@@ -269,13 +269,14 @@ begin
   Result := StrToIntDef(ExpandConstant('{param:UPDATE|0}'), 0);
 end;
 
-{ An update of an installed game keeps its config.toml, and with it the game
+{ An update of an installed game keeps its VERA.INI, and with it the game
   folder and settings, exactly as they are. }
 function IsGameUpdate(): Boolean;
 begin
   Result := False;
   if UpdatingGame() <> 0 then
-    Result := FileExists(AddBackslash(WizardDirValue()) + 'config.toml');
+    Result := FileExists(AddBackslash(WizardDirValue()) + 'VERA.INI')
+      or FileExists(AddBackslash(WizardDirValue()) + 'config.toml'); { pre-migration update }
 end;
 
 { The game quits once it has started this setup: wait until it has exited, so
@@ -884,11 +885,11 @@ begin
   AppendReadySection(Result, MemoComponentsInfo, NewLine);
   AppendReadySection(Result, MemoGroupInfo, NewLine);
   AppendReadySection(Result, CustomMessage('ReadyFiles') + NewLine +
-    Space + 'vera20k.exe, dxcompiler.dll, config.toml.example, README.txt' + NewLine +
+    Space + 'vera20k.exe, dxcompiler.dll, VERA.INI.example, README.txt' + NewLine +
     Space + 'LICENSE-GPL, LICENSE-DXC.txt, THIRD_PARTY_LICENSES.html, languages' + NewLine +
     Space + 'Maps\Arctic_Circle_16_Ice_Passages.map' + NewLine +
     Space + 'Terrain\vera_ice.mix, Terrain\vera_ice_tiles.ini', NewLine);
-  if FileExists(AddBackslash(WizardDirValue()) + 'config.toml') then
+  if FileExists(AddBackslash(WizardDirValue()) + 'VERA.INI') then
     ConfigInfo := CustomMessage('ReadyConfigExisting')
   else
     ConfigInfo := CustomMessage('ReadyConfigNew');
@@ -900,90 +901,18 @@ begin
     CustomMessage('GameInstallUntouched'), NewLine);
 end;
 
-{ Whether Line assigns Key: `key = ...`, or with Commented `# key = ...`. }
-function AssignedKey(Line: String; Key: String; Commented: Boolean): Boolean;
-var
-  Rest: String;
-begin
-  Rest := Trim(Line);
-  if Commented then
-  begin
-    if Copy(Rest, 1, 1) <> '#' then
-    begin
-      Result := False;
-      Exit;
-    end;
-    Rest := Trim(Copy(Rest, 2, Length(Rest)));
-  end;
-  Result := (Copy(Rest, 1, Length(Key)) = Key)
-    and (Copy(Trim(Copy(Rest, Length(Key) + 1, Length(Rest))), 1, 1) = '=');
-end;
-
-{ Set [paths] Key to the TOML string Value: on its line, else on a commented-out
-  example of it, else on a new line after [paths]. config.toml rejects a key
-  given twice, so an existing line is always reused. }
-procedure SetPathsKey(var Lines: TArrayOfString; Key, Value: String);
-var
-  I, Target, PathsHeader, Count: Integer;
-  Assignment: String;
-begin
-  Assignment := Key + ' = "' + Value + '"';
-  Count := GetArrayLength(Lines);
-  Target := -1;
-  for I := 0 to Count - 1 do
-    if (Target < 0) and AssignedKey(Lines[I], Key, False) then
-      Target := I;
-  for I := 0 to Count - 1 do
-    if (Target < 0) and AssignedKey(Lines[I], Key, True) then
-      Target := I;
-  if Target >= 0 then
-  begin
-    Lines[Target] := Assignment;
-    Exit;
-  end;
-  PathsHeader := -1;
-  for I := 0 to Count - 1 do
-    if (PathsHeader < 0) and (Trim(Lines[I]) = '[paths]') then
-      PathsHeader := I;
-  if PathsHeader < 0 then
-  begin
-    SetArrayLength(Lines, Count + 2);
-    Lines[Count] := '[paths]';
-    Lines[Count + 1] := Assignment;
-    Exit;
-  end;
-  SetArrayLength(Lines, Count + 1);
-  for I := Count downto PathsHeader + 2 do
-    Lines[I] := Lines[I - 1];
-  Lines[PathsHeader + 1] := Assignment;
-end;
-
-{ Point config.toml at the game folder. A new config starts from the example
-  and keeps settings in the install folder; an existing one keeps everything
-  but ra2_dir. Forward slashes need no escaping in a TOML string. }
+{ Use the engine's byte-preserving profile writer. Inno's text conversion
+  could corrupt player names imported from the original game. }
 procedure WriteConfig();
 var
-  ConfigPath, Folder: String;
-  Lines: TArrayOfString;
+  Code: Integer;
+  Args, Folder: String;
 begin
-  ConfigPath := ExpandConstant('{app}\config.toml');
-  Folder := GameDir();
-  StringChangeEx(Folder, '\', '/', True);
-  if FileExists(ConfigPath) then
-  begin
-    if not LoadStringsFromFile(ConfigPath, Lines) then
-      RaiseException(FmtMessage(CustomMessage('FileNotWritten'), [ConfigPath]));
-    SetPathsKey(Lines, 'ra2_dir', Folder);
-  end
-  else
-  begin
-    if not LoadStringsFromFile(ExpandConstant('{app}\config.toml.example'), Lines) then
-      SetArrayLength(Lines, 0);
-    SetPathsKey(Lines, 'ra2_dir', Folder);
-    SetPathsKey(Lines, 'settings_dir', '.');
-  end;
-  if not SaveStringsToUTF8FileWithoutBOM(ConfigPath, Lines, False) then
-    RaiseException(FmtMessage(CustomMessage('FileNotWritten'), [ConfigPath]));
+  Folder := ExpandConstant('{app}');
+  Args := '--settings-dir "' + Folder + '" --set-game-dir "' + GameDir() + '"';
+  if not Exec(AddBackslash(Folder) + 'vera20k.exe', Args, Folder, SW_HIDE, ewWaitUntilTerminated, Code)
+     or (Code <> 0) then
+    RaiseException(FmtMessage(CustomMessage('FileNotWritten'), [AddBackslash(Folder) + 'VERA.INI']));
 end;
 
 { The game uses the same receipt to preserve a player's deletion after launch. }

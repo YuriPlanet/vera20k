@@ -2245,7 +2245,7 @@ pub use common_body::object_seen_by;
 pub(crate) use common_body::object_visible_on_known_cell;
 #[cfg(any(test, feature = "test-support"))]
 pub use mission_handlers::infantry_idle_guard_pick_for_test;
-pub use scan_batch::{PatrolReads, PatrolScans};
+pub(in crate::sim::world) use scan_batch::admission_view;
 pub use scan_batch::batch_target_scans;
 pub(in crate::sim::world) use scan_batch::batched_scan_objects;
 pub(in crate::sim::world) use scan_batch::batched_scans;
@@ -2255,6 +2255,7 @@ pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
+pub use scan_batch::{PatrolReads, PatrolScans};
 pub use target_scan::engage_check;
 pub(crate) use target_scan::greatest_threat_represented;
 pub use target_scan::selected_weapon_fire_error;

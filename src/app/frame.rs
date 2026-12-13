@@ -1619,7 +1619,7 @@ impl App {
             saved_games,
         );
         match page {
-            ScreenPage::InGameShell(InGameMenuState::Menu) => {
+            ScreenPage::InGameShell(InGameMenuState::Menu | InGameMenuState::GameControls) => {
                 let buttons = crate::app::input::pause_menu::button_states(
                     &match_state.sim_runtime,
                     &match_state.match_presentation,

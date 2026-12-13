@@ -1,4 +1,4 @@
-//! VERA's `config.toml` as this launch read it (`AppState::config`): the
+//! VERA's `VERA.INI` as this launch read it (`AppState::config`): the
 //! game and settings folders, the mod, the INI roots and the graphics,
 //! gameplay and profile options (`util::config::GameConfig`).
 //! `App::initialize` loads it once at start-up and nothing changes it
@@ -7,9 +7,9 @@
 use crate::render::locomotor_visual::HighTerrainLift;
 use crate::util::config::GameConfig;
 
-/// The loaded `config.toml`, read-only after start-up.
+/// The loaded `VERA.INI`, read-only after start-up.
 pub struct Config {
-    /// Loaded GameConfig — missing config.toml falls back to the executable
+    /// Loaded GameConfig — missing VERA.INI falls back to the executable
     /// root; `None` only when config loading or executable-root discovery
     /// fails. Set once at process start from `GameConfig::load()`; not
     /// mutated afterwards.
@@ -48,8 +48,8 @@ impl Config {
             .is_some_and(|config| config.graphics.translucent_fog)
     }
 
-    /// Where buildings on high terrain draw and are picked (`[graphics]
-    /// high_terrain_building_lift`); as gamemd draws them without a config.
+    /// Where buildings on high terrain draw and are picked (`[VERA]
+    /// HighTerrainBuildingLift`); as gamemd draws them without a config.
     /// Client presentation preference; the simulation never reads it.
     pub fn high_terrain_building_lift(&self) -> HighTerrainLift {
         if self
@@ -64,7 +64,7 @@ impl Config {
     }
 
     /// Whether a match freezes while the window is not in front
-    /// (`[gameplay] pause_on_focus_loss`, `WindowFocus`); off without a
+    /// (`[VERA] PauseOnFocusLoss`, `WindowFocus`); off without a
     /// config.
     pub fn pauses_on_focus_loss(&self) -> bool {
         self.game_config

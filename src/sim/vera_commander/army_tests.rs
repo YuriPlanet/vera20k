@@ -83,7 +83,7 @@ fn a_bridge_it_broke_stays_broken_by_its_huts() {
     assert!(!blew(&ArmyState::default(), (40, 40)));
 }
 
-fn engineer_at(id: u64, cell: (u16, u16)) -> Own {
+pub(super) fn engineer_at(id: u64, cell: (u16, u16)) -> Own {
     Own {
         id,
         type_id: InternedId::default(),
@@ -106,7 +106,7 @@ fn engineer_at(id: u64, cell: (u16, u16)) -> Own {
     }
 }
 
-fn huts_view(frame: u32, own: Vec<Own>, huts: Vec<(u64, (u16, u16))>) -> View {
+pub(super) fn huts_view(frame: u32, own: Vec<Own>, huts: Vec<(u64, (u16, u16))>) -> View {
     View {
         sight: Default::default(),
         frame,
@@ -557,6 +557,149 @@ fn cheap_scout_refuses_tanks_for_watching_and_keeps_post_death_cooldown() {
         &mut Vec::new(),
     );
     assert_eq!(state.scout, Some(10));
+}
+
+#[test]
+fn next_gen_losing_a_scout_does_not_consume_the_starting_tanks() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=TEST\n[InfantryTypes]\n0=FOOT\n\
+         [TEST]\nCost=700\nStrength=300\nSpeed=8\nPrimary=Gun\n\
+         [FOOT]\nCost=200\nStrength=100\nSpeed=4\nPrimary=Gun\n\
+         [Gun]\nDamage=40\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 37, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let tank = Own {
+        type_id: sim.interner().get("TEST").unwrap(),
+        kind: Kind::Vehicle,
+        hp: 300,
+        category: EntityCategory::Unit,
+        ..engineer_at(3, (20, 20))
+    };
+    let foot = Own {
+        type_id: sim.interner().get("FOOT").unwrap(),
+        kind: Kind::Infantry,
+        ..engineer_at(4, (20, 21))
+    };
+    let view = huts_view(2000, vec![tank.clone(), foot.clone()], vec![]);
+    let pick = |prior, raid, land: &[&Own]| {
+        let tuning = BrainTuning {
+            next_gen: true,
+            cheap_scout: true,
+            scout_frames: 540,
+            ..Default::default()
+        };
+        let mut state = ArmyState {
+            scout_frame: prior,
+            raid_frame: 1900,
+            raid,
+            ..Default::default()
+        };
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        scout(
+            &sim,
+            &view,
+            &Memory::default(),
+            &profiles,
+            &tuning,
+            &mut state,
+            &mut orders,
+            land,
+            &[],
+            &[(40, 35)],
+            Some((40, 35)),
+            None,
+            &mut Vec::new(),
+        );
+        state.scout
+    };
+    assert_eq!(pick(0, 0, &[&tank, &foot]), Some(tank.id));
+    assert_eq!(pick(1000, 0, &[&tank, &foot]), Some(foot.id));
+    assert_eq!(pick(1000, 0, &[&tank]), None);
+    assert_eq!(pick(1000, 1500, &[&tank, &foot]), None);
+}
+
+#[test]
+fn next_gen_fliers_check_distinct_points_around_a_confirmed_base() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[BuildingTypes]\n0=YARD\n[YARD]\nStrength=1000\nCost=3000\nFactory=BuildingType\nConstructionYard=yes\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 37, 64);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut state = ArmyState::default();
+    let mut view = huts_view(9001, vec![], vec![]);
+    let a = Own {
+        kind: Kind::Air,
+        ..engineer_at(1, (10, 10))
+    };
+    let b = Own {
+        kind: Kind::Air,
+        ..engineer_at(2, (10, 10))
+    };
+    let inspect = |state: &mut ArmyState, view: &View| {
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        scouting::check_perimeter(
+            &sim,
+            view,
+            &profiles,
+            state,
+            &mut orders,
+            &[&a, &b],
+            !view.seen.is_empty(),
+        );
+        orders
+    };
+    assert!(inspect(&mut state, &view).groups.is_empty());
+    view.seen.push(Seen {
+        id: 33,
+        owner: sim.interner().get("Americans").unwrap(),
+        type_id: sim.interner().get("YARD").unwrap(),
+        kind: Kind::Building,
+        cell: (32, 32),
+        hp: 500,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    assert!(inspect(&mut state, &view).groups.is_empty());
+    assert_eq!(state.strategy.perimeter.unwrap().center, (32, 32));
+    view.seen.clear();
+    view.frame += 30;
+    let orders = inspect(&mut state, &view);
+    assert!(orders.held(1) && orders.held(2));
+    let first = state.orders[&1].target;
+    let second = state.orders[&2].target;
+    assert_ne!(first, second);
+    assert!(orders.groups.iter().flatten().all(|order| matches!(
+        order.payload,
+        Command::AttackMove {
+            target: None,
+            destination: Some(TargetKind::Cell(_, _)),
+            ..
+        }
+    )));
+    // Keep an assignment until it is in sight, then let that scout move on.
+    view.frame += 30;
+    inspect(&mut state, &view);
+    assert_eq!(state.orders[&1].target, first);
+    view.sight
+        .add_source(((first >> 16) as u16, first as u16), 2);
+    view.frame += 30;
+    inspect(&mut state, &view);
+    assert_ne!(state.orders[&1].target, first);
+    assert_eq!(state.orders[&2].target, second);
+    let saved = serde_json::to_string(&state).unwrap();
+    assert_eq!(serde_json::from_str::<ArmyState>(&saved).unwrap(), state);
+    view.frame += 4500;
+    assert!(inspect(&mut state, &view).groups.is_empty());
+    assert!(state.strategy.perimeter.is_none());
 }
 
 #[test]
@@ -3414,6 +3557,7 @@ fn group_forces_raid_recall_preserves_trust_and_distrust_floor_decays_faster() {
     };
     let mut raid_orders = Orders::new(owner, 5000, 5000);
     let mut raid_log = Vec::new();
+    let mut undefended = raid_state.clone();
     think(
         &sim,
         &rules,
@@ -3446,6 +3590,34 @@ fn group_forces_raid_recall_preserves_trust_and_distrust_floor_decays_faster() {
             .any(|line| line.contains("recalled for defense")),
         "raid recall should log defense-recall trust preservation, got: {raid_log:?}"
     );
+
+    // With no units or turrets at home there is no combat pair for
+    // the odds calculation. The advancing tanks must still respond.
+    raid_view.own.retain(|u| u.id != 2);
+    let next = BrainTuning {
+        next_gen: true,
+        ..group_tuning.clone()
+    };
+    think(
+        &sim,
+        &rules,
+        &raid_view,
+        &raid_mem,
+        &profiles,
+        &next,
+        &mut undefended,
+        &mut Orders::new(owner, 5000, 5000),
+        &[],
+        &mut Dice::new(1),
+        &mut Vec::new(),
+    );
+    assert_ne!(undefended.mode, Mode::Advance);
+    assert_eq!(undefended.retreat_frame, 5000);
+    for id in [10, 11] {
+        let response = undefended.orders.get(&id).unwrap();
+        assert_eq!(response.kind, ATTACK_MOVE);
+        assert_eq!(response.target, cell_key((12, 10)));
+    }
 
     // 3. Under GroupForces=yes, repeated losses clamp distrust at DISTRUST_GROUP_MOST (55),
     //    whereas GroupForces=no allows distrust up to DISTRUST_MOST (80).
@@ -3500,424 +3672,6 @@ fn group_forces_raid_recall_preserves_trust_and_distrust_floor_decays_faster() {
         cap_legacy.distrust > DISTRUST_GROUP_MOST && cap_legacy.distrust <= DISTRUST_MOST,
         "GroupForces=no keeps legacy DISTRUST_MOST cap (got {})",
         cap_legacy.distrust
-    );
-}
-
-#[test]
-fn choose_target_prefers_main_army_reachable_and_downweights_mobile_refinery() {
-    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-
-    let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[AI]\nBuildRefinery=YAREFN\n\
-         [Countries]\n0=Americans\n1=Russians\n\
-         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
-         [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
-         [VehicleTypes]\n0=MTNK\n1=DISK\n2=SMIN\n\
-         [MTNK]\nStrength=300\nCost=1000\nSpeed=7\nOwner=Americans\nPrimary=Gun\n\
-         [DISK]\nStrength=300\nCost=1000\nSpeed=8\nJumpJet=yes\nOwner=Americans\nPrimary=Gun\n\
-         [SMIN]\nStrength=1000\nCost=1500\nSpeed=4\nOwner=Russians\nHarvester=yes\nResourceGatherer=yes\nDeploysInto=YAREFN\n\
-         [BuildingTypes]\n0=YAREFN\n1=YAPOWR\n2=GACNST\n\
-         [YAREFN]\nStrength=1000\nCost=1500\nOwner=Russians\nRefinery=yes\nUndeploysInto=SMIN\n\
-         [YAPOWR]\nStrength=600\nCost=600\nPower=250\nOwner=Russians\n\
-         [GACNST]\nStrength=1000\nCost=2500\nOwner=Russians\nConstructionYard=yes\n",
-    ))
-    .unwrap();
-    let mut sim = rival_arena_with_size(&rules, 83, 64);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let mtnk_ty = sim.interner().get("MTNK").unwrap();
-    let disk_ty = sim.interner().get("DISK").unwrap();
-    let yarefn_ty = sim.interner().get("YAREFN").unwrap();
-    let yapowr_ty = sim.interner().get("YAPOWR").unwrap();
-    let cnst_ty = sim.interner().get("GACNST").unwrap();
-    let profiles = Profiles::new(sim.interner(), &rules);
-
-    // 1. Mobile refinery (YAREFN, cost 1500) vs fixed power plant (YAPOWR, cost 600) at
-    //    equal distance: GroupForces=yes downweights YAREFN (3000/8=375 < 600) so it targets
-    //    YAPOWR, while GroupForces=no scores YAREFN higher (3000 > 600).
-    let walkers: Vec<Own> = (0..6u64)
-        .map(|i| Own {
-            id: 10 + i,
-            type_id: mtnk_ty,
-            kind: Kind::Vehicle,
-            cell: (10, 10),
-            hp: 300,
-            category: crate::map::entities::EntityCategory::Unit,
-            ..engineer_at(10 + i, (10, 10))
-        })
-        .collect();
-    let walker_refs: Vec<&Own> = walkers.iter().collect();
-    let army_bands = bands(&sim, &profiles, &walker_refs);
-    let total = 6000;
-    let buildings = vec![(1, (30, 10), yarefn_ty), (2, (10, 30), yapowr_ty)];
-    let group_tuning = BrainTuning {
-        group_forces: true,
-        min_attack_value: 3000,
-        ..BrainTuning::default()
-    };
-    let legacy_tuning = BrainTuning {
-        group_forces: false,
-        min_attack_value: 3000,
-        ..BrainTuning::default()
-    };
-
-    let pick_group = choose_target(
-        &sim,
-        &rules,
-        &Memory::default(),
-        &profiles,
-        &group_tuning,
-        &buildings,
-        &army_bands,
-        &[],
-        total,
-        &[],
-        &[],
-        &[],
-        1000,
-        1,
-    )
-    .unwrap();
-    assert_eq!(
-        pick_group.id, 2,
-        "GroupForces=yes must prefer fixed base structure over isolated mobile refinery"
-    );
-
-    let pick_legacy = choose_target(
-        &sim,
-        &rules,
-        &Memory::default(),
-        &profiles,
-        &legacy_tuning,
-        &buildings,
-        &army_bands,
-        &[],
-        total,
-        &[],
-        &[],
-        &[],
-        1000,
-        1,
-    )
-    .unwrap();
-    assert_eq!(
-        pick_legacy.id, 1,
-        "GroupForces=no preserves legacy refinery scoring in choose_target"
-    );
-
-    // 2. Main-army reachability filter: 6 land tanks (6000) + 1 flier (1000) = 7000.
-    //    Target 100 (GACNST, worth 10000) is marked unreachable by land (only flier reaches: 1000/7000 < 25%).
-    //    Target 200 (YAPOWR, worth 600) is reachable by all 7 units (7000/7000 >= 50%).
-    //    GroupForces=yes drops Target 100 so the land army attacks Target 200 instead of stalling.
-    let flier = Own {
-        id: 50,
-        type_id: disk_ty,
-        kind: Kind::Air,
-        cell: (10, 10),
-        hp: 300,
-        category: crate::map::entities::EntityCategory::Unit,
-        ..engineer_at(50, (10, 10))
-    };
-    let reach_buildings = vec![(100, (30, 10), cnst_ty), (200, (10, 30), yapowr_ty)];
-    let pick_reach = choose_target(
-        &sim,
-        &rules,
-        &Memory::default(),
-        &profiles,
-        &group_tuning,
-        &reach_buildings,
-        &army_bands,
-        &[&flier],
-        7000,
-        &[],
-        &[100],
-        &[],
-        1000,
-        1,
-    )
-    .unwrap();
-    assert_eq!(
-        pick_reach.id, 200,
-        "GroupForces=yes must drop targets reachable by <25% of the army when a >=50% target exists"
-    );
-}
-
-#[test]
-fn group_forces_gather_thresholds_and_advance_retreat_rules() {
-    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-
-    let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[Countries]\n0=Americans\n1=Russians\n\
-         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [Warheads]\n0=AP\n1=ShipWH\n\
-         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,0%,100%\n\
-         [ShipWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
-         [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
-         [AntiLandGun]\nDamage=100\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
-         [ShipGun]\nDamage=200\nROF=20\nRange=12\nWarhead=ShipWH\nProjectile=SHELL\n\
-         [SHELL]\nAG=yes\n\
-         [VehicleTypes]\n0=MTNK\n1=DRED\n\
-         [MTNK]\nStrength=300\nCost=2000\nSpeed=7\nSight=8\nOwner=Americans,Russians\nPrimary=Gun\n\
-         [DRED]\nStrength=800\nCost=2000\nSpeed=4\nArmor=special_1\nNaval=yes\nMovementZone=Water\nOwner=Russians\nPrimary=ShipGun\n\
-         [BuildingTypes]\n0=GAPOWR\n1=GAPILL\n\
-         [GAPOWR]\nStrength=600\nCost=800\nOwner=Russians\n\
-         [GAPILL]\nStrength=700\nCost=1000\nIsBaseDefense=yes\nOwner=Russians\nPrimary=AntiLandGun\n",
-    ))
-    .unwrap();
-    let mut sim = rival_arena_with_size(&rules, 85, 64);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let owner = sim.interner().get("Americans").unwrap();
-    let enemy = sim.interner().get("Russians").unwrap();
-    let mtnk_ty = sim.interner().get("MTNK").unwrap();
-    let dred_ty = sim.interner().get("DRED").unwrap();
-    let powr_ty = sim.interner().get("GAPOWR").unwrap();
-    let pill_ty = sim.interner().get("GAPILL").unwrap();
-    let profiles = Profiles::new(sim.interner(), &rules);
-
-    // 1. gather(): with 9 tanks = 18000 (>= 2/3 of full_attack_value 24000) vs 6000 defense
-    //    (force >= 2x defense, raw_odds >= 120), high distrust (50%) stalls GroupForces=no
-    //    but launches under GroupForces=yes!
-    let tanks: Vec<Own> = (0..9u64)
-        .map(|i| Own {
-            id: 10 + i,
-            type_id: mtnk_ty,
-            kind: Kind::Vehicle,
-            cell: (10, 10),
-            hp: 300,
-            category: crate::map::entities::EntityCategory::Unit,
-            ..engineer_at(10 + i, (10, 10))
-        })
-        .collect();
-    let tank_refs: Vec<&Own> = tanks.iter().collect();
-    let army_bands = bands(&sim, &profiles, &tank_refs);
-    let mut g_view = huts_view(5000, tanks.clone(), Vec::new());
-    g_view.owner = owner;
-    g_view.enemies = vec![enemy];
-    g_view.base_center = (10, 10);
-    g_view.seen.push(crate::sim::vera_commander::view::Seen {
-        id: 500,
-        owner: enemy,
-        type_id: powr_ty,
-        kind: Kind::Building,
-        cell: (40, 10),
-        hp: 600,
-        on_bridge: false,
-        cargo: Vec::new(),
-        invulnerable: false,
-    });
-    for i in 0..3u64 {
-        g_view.seen.push(crate::sim::vera_commander::view::Seen {
-            id: 600 + i,
-            owner: enemy,
-            type_id: pill_ty,
-            kind: Kind::Defense,
-            cell: (38, 9 + i as u16),
-            hp: 700,
-            on_bridge: false,
-            cargo: Vec::new(),
-            invulnerable: false,
-        });
-    }
-    let mut g_mem = Memory::default();
-    let _ = g_view.remember(&sim, &profiles, &mut g_mem, 9000, &mut Vec::new());
-    let (e_units, e_def) = g_view.known_enemy(&g_mem, &profiles);
-    let buildings = vec![(500, (40, 10), powr_ty)];
-    let group_tuning = BrainTuning {
-        group_forces: true,
-        trust_odds: true,
-        full_attack_value: 24_000,
-        min_attack_value: 6_000,
-        retreat_percent: 170,
-        ..BrainTuning::default()
-    };
-    let legacy_tuning = BrainTuning {
-        group_forces: false,
-        ..group_tuning.clone()
-    };
-    let mut state_group = ArmyState {
-        mode: Mode::Gather,
-        mode_frame: 4800,
-        rally: (10, 10),
-        distrust: 50,
-        lean: 1,
-        ..ArmyState::default()
-    };
-    let mut state_legacy = state_group.clone();
-    let mut orders = Orders::new(owner, 5000, 5000);
-    let mut log = Vec::new();
-    gather(
-        &sim,
-        &rules,
-        &g_view,
-        &g_mem,
-        &profiles,
-        &group_tuning,
-        &mut state_group,
-        &mut orders,
-        &tank_refs,
-        &army_bands,
-        &[],
-        &buildings,
-        &e_units,
-        &e_def,
-        &Force::default(),
-        &[],
-        false,
-        None,
-        &mut log,
-    );
-    assert_eq!(
-        state_group.mode,
-        Mode::Advance,
-        "GroupForces=yes must launch 18k army when >= 2x defense and raw_odds >= 120 despite distrust"
-    );
-    gather(
-        &sim,
-        &rules,
-        &g_view,
-        &g_mem,
-        &profiles,
-        &legacy_tuning,
-        &mut state_legacy,
-        &mut orders,
-        &tank_refs,
-        &army_bands,
-        &[],
-        &buildings,
-        &e_units,
-        &e_def,
-        &Force::default(),
-        &[],
-        false,
-        None,
-        &mut log,
-    );
-    assert_eq!(
-        state_legacy.mode,
-        Mode::Gather,
-        "GroupForces=no stalls in Gather under 50% distrust"
-    );
-
-    // 2. advance(): retreat_floor = 7000 presses through borderline local defenders when
-    //    force >= full_attack_value / 2 (12k) && force >= local * 2, AND skips a distant
-    //    coastal naval unit (> 15 cells from target_cell) from `beyond` under GroupForces=yes.
-    let adv_tanks: Vec<Own> = (0..7u64)
-        .map(|i| Own {
-            id: 20 + i,
-            type_id: mtnk_ty,
-            kind: Kind::Vehicle,
-            cell: (32, 10),
-            hp: 300,
-            category: crate::map::entities::EntityCategory::Unit,
-            ..engineer_at(20 + i, (32, 10))
-        })
-        .collect();
-    let adv_refs: Vec<&Own> = adv_tanks.iter().collect();
-    let adv_bands = bands(&sim, &profiles, &adv_refs);
-    let mut a_view = huts_view(6000, adv_tanks.clone(), Vec::new());
-    a_view.owner = owner;
-    a_view.enemies = vec![enemy];
-    a_view.base_center = (10, 10);
-    // Target building at (52, 10), local defenders worth 5000 (5x GAPILL) near wave at (34, 10)
-    // so force (14000) >= 12000 and >= 2 * 5000, plus a coastal Dreadnought at (32, 14) which is
-    // near the wave (dist 4) yet > 15 cells from target_cell (52, 10) (dist 20)!
-    a_view.seen.push(crate::sim::vera_commander::view::Seen {
-        id: 700,
-        owner: enemy,
-        type_id: powr_ty,
-        kind: Kind::Building,
-        cell: (52, 10),
-        hp: 600,
-        on_bridge: false,
-        cargo: Vec::new(),
-        invulnerable: false,
-    });
-    for i in 0..5u64 {
-        a_view.seen.push(crate::sim::vera_commander::view::Seen {
-            id: 710 + i,
-            owner: enemy,
-            type_id: pill_ty,
-            kind: Kind::Defense,
-            cell: (34, 8 + i as u16),
-            hp: 700,
-            on_bridge: false,
-            cargo: Vec::new(),
-            invulnerable: false,
-        });
-    }
-    a_view.seen.push(crate::sim::vera_commander::view::Seen {
-        id: 750,
-        owner: enemy,
-        type_id: dred_ty,
-        kind: Kind::Naval,
-        cell: (32, 14),
-        hp: 800,
-        on_bridge: false,
-        cargo: Vec::new(),
-        invulnerable: false,
-    });
-    let mut a_mem = Memory::default();
-    let _ = a_view.remember(&sim, &profiles, &mut a_mem, 9000, &mut Vec::new());
-    let adv_buildings = vec![(700, (52, 10), powr_ty)];
-    let mut adv_group = ArmyState {
-        mode: Mode::Advance,
-        mode_frame: 5500,
-        rally: (10, 10),
-        target: Some(700),
-        target_cell: (52, 10),
-        wave: adv_tanks.iter().map(|t| t.id).collect(),
-        progress_frame: 5900,
-        progress_distance: 20,
-        ..ArmyState::default()
-    };
-    let mut adv_legacy = adv_group.clone();
-    let mut a_orders = Orders::new(owner, 6000, 6000);
-    let mut a_log = Vec::new();
-    advance(
-        &sim,
-        &rules,
-        &a_view,
-        &a_mem,
-        &profiles,
-        &group_tuning,
-        &mut adv_group,
-        &mut a_orders,
-        &adv_refs,
-        &adv_bands,
-        &[],
-        &adv_buildings,
-        &[],
-        None,
-        &mut a_log,
-    );
-    assert_eq!(
-        adv_group.mode,
-        Mode::Advance,
-        "GroupForces=yes must press through local defenders at retreat_floor=7000 and ignore distant coastal navy"
-    );
-    advance(
-        &sim,
-        &rules,
-        &a_view,
-        &a_mem,
-        &profiles,
-        &legacy_tuning,
-        &mut adv_legacy,
-        &mut a_orders,
-        &adv_refs,
-        &adv_bands,
-        &[],
-        &adv_buildings,
-        &[],
-        None,
-        &mut a_log,
-    );
-    assert_eq!(
-        adv_legacy.mode,
-        Mode::Retreat,
-        "GroupForces=no retreats at retreat_floor=10000 / coastal naval beyond"
     );
 }
 

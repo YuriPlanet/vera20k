@@ -424,6 +424,7 @@ fn press_cameo(
         type_id,
         right,
         shift,
+        endless: false,
         at_build_limit,
     } = action
     else {

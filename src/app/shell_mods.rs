@@ -1698,7 +1698,10 @@ fn keep_mod_choice(
         return true;
     };
     log::warn!("Mods: the choice was not saved: {error}");
-    let file = crate::util::config::GameConfig::path()
+    let file = config
+        .game_config()
+        .map(|config| crate::util::config::profile_path(config.paths.settings_dir()))
+        .or_else(crate::util::config::GameConfig::path)
         .map(|path| path.display().to_string())
         .unwrap_or_default();
     super::shell_main_menu::open_shell_notice(

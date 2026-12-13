@@ -10,7 +10,8 @@ use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Value};
 
 use crate::ui::shell::geom::{ShellAlign, ShellScale};
 
-use super::layout::{ChooseMapModalButton, ChooseMapModalLayout, RectPx};
+use super::layout::{COMBO_ARROW_RESERVE_W, ChooseMapModalButton, ChooseMapModalLayout, RectPx};
+use super::map_browser::{CAPACITIES, SIZES};
 use super::page::Pointer;
 use super::state::{
     ChooseMapHoverTarget, ChooseMapModalState, status_help_key_for_choose_map_hover,
@@ -25,6 +26,8 @@ use vera20k_gui::shell::list::ListScrollPart;
 /// The chooser's dialog in the shell controller.
 pub const DIALOG: DialogResourceId = DialogResourceId(0x006B);
 
+const SIZE_FILTER: u16 = 0x7122;
+const PLAYER_FILTER: u16 = 0x7123;
 const MODE_LIST: u16 = 0x6EB;
 pub const MAP_LIST: u16 = 0x553;
 const PREVIEW: u16 = 0x468;
@@ -35,14 +38,20 @@ const HEADINGS: [(u16, &str, &str); 3] = [
     (0x7131, "GUI:GameType", "Game Type"),
     (0x7132, "GUI:GameMap", "Game Map"),
 ];
-/// VERA: the search line over the map list, an edit that keeps the focus.
+/// VERA: the search line below the lists, an edit that keeps the focus.
 /// Typing anywhere on the chooser fills it and no press reaches it: it
 /// shows on its rect but hits nothing (an empty `HitRect`), and holds
 /// [`ChooseMapModalState::search`].
 pub const MAP_SEARCH: u16 = 0x7121;
-/// The search line's text inset, in 800x600 pixels: its text starts 2 px
-/// in, and its tail keeps 2 px clear at the end.
-pub const MAP_SEARCH_INSET: RectPx = RectPx::new(2, 0, 2, 0);
+/// The search line's text inset, in 800x600 pixels: clears the 2 px bevel
+/// with comfortable left/right breathing room.
+pub const MAP_SEARCH_INSET: RectPx = RectPx::new(6, 2, 6, 2);
+/// Horizontal padding inside both list rows so long titles stay clear of the
+/// left frame and the right scrollbar.
+const LIST_TEXT_INSET: RectPx = RectPx::new(5, 0, 5, 0);
+/// Padding inside the size and player filter combos, clear of the 2 px bevel
+/// and the right dropdown arrow.
+const FILTER_TEXT_INSET: RectPx = RectPx::new(5, 0, COMBO_ARROW_RESERVE_W, 0);
 /// VERA: the selected map's author under the preview.
 const AUTHOR: u16 = super::CHOOSE_MAP_AUTHOR;
 const BUTTONS: [(u16, ChooseMapModalButton); 4] = [
@@ -67,13 +76,15 @@ fn surface(window: RectPx) -> RectPx {
 }
 
 fn spec() -> NodeSpec {
-    // The owner-draw list (`0x00618D40`) draws a row's text with
-    // `Shell__DrawTextAligned` (`0x006211D0`) and flags 0: top-left, so a
-    // name too wide for the row keeps its first line in the row.
+    // Centre each row vertically in its 19-px band and keep long titles on one
+    // line with clean left/right padding so they never collide with the
+    // scrollbar or lose trailing words to an invisible second line.
+    let list_align = (ShellAlign::V_CENTER | ShellAlign::SINGLE_LINE).0.into();
     let list = |id: u16| {
         NodeSpec::new(NodeKind::List)
             .id(id.into())
-            .with(Prop::Align, Value::Int(0))
+            .with(Prop::Align, Value::Int(list_align))
+            .with(Prop::TextInset, Value::Rect(LIST_TEXT_INSET))
     };
     let help = |target| status_help_key_for_choose_map_hover(target).unwrap_or_default();
     let align = |align: ShellAlign| Value::Int(align.0.into());
@@ -83,7 +94,6 @@ fn spec() -> NodeSpec {
             .id(id.into())
             .with(Prop::Align, align)
     };
-    // The search line paints before the map list, whose frame it sits on.
     let search = NodeSpec::new(NodeKind::Edit)
         .id(MAP_SEARCH.into())
         .with(Prop::HitRect, Value::Rect(RectPx::default()))
@@ -92,6 +102,12 @@ fn spec() -> NodeSpec {
         .child(search)
         .child(list(MODE_LIST))
         .child(list(MAP_LIST))
+        .children([SIZE_FILTER, PLAYER_FILTER].map(|id| {
+            NodeSpec::new(NodeKind::Combo)
+                .id(id.into())
+                .with(Prop::OpenAnywhere, Value::Bool(true))
+                .with(Prop::TextInset, Value::Rect(FILTER_TEXT_INSET))
+        }))
         // The column's captions sit centred in the buttons.
         .children(BUTTONS.map(|(id, _)| {
             NodeSpec::new(NodeKind::Button)
@@ -110,8 +126,8 @@ fn spec() -> NodeSpec {
                 .tooltip(""),
         )
         .children(HEADINGS.map(|(id, ..)| text(id, centred.clone())))
-        // Top-aligned like `0x102`'s game type there, so a long name keeps
-        // its first line.
+        // Keep dimensions on the first visible line even if a long author
+        // wraps beyond the two lines available under the preview.
         .child(text(AUTHOR, align(ShellAlign::H_CENTER)))
 }
 
@@ -133,6 +149,8 @@ pub fn sync_page(
     let gui = controller.gui_mut();
     page::ensure_built(gui, root, spec);
     page::sync_rects(gui, root, |id| match id {
+        SIZE_FILTER => Some(layout.map_filters[0]),
+        PLAYER_FILTER => Some(layout.map_filters[1]),
         MODE_LIST => Some(surface(layout.mode_list)),
         MAP_LIST => Some(surface(layout.map_list)),
         // Shown (so it takes typing); its empty `HitRect` keeps presses
@@ -178,8 +196,48 @@ pub fn sync_page(
             Value::Bool(modal.button_enabled(button)),
         );
     }
+    for (id, index, items) in [
+        (
+            SIZE_FILTER,
+            modal.filters.size,
+            SIZES
+                .iter()
+                .map(|key| crate::i18n::tr(key))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            PLAYER_FILTER,
+            modal.filters.players,
+            CAPACITIES
+                .iter()
+                .map(|&n| match n {
+                    0 => crate::i18n::tr("VERA:BrowsePlayers"),
+                    9..=60 => format!("{n}+"),
+                    _ => n.to_string(),
+                })
+                .collect(),
+        ),
+    ] {
+        page::set(
+            gui,
+            root,
+            id,
+            Prop::Enabled,
+            Value::Bool(modal.row_labels.is_none()),
+        );
+        page::set(
+            gui,
+            root,
+            id,
+            Prop::PopupFlipBelow,
+            Value::Int(layout.status_help.y),
+        );
+        page::set(gui, root, id, Prop::Text, Value::Text(items[index].clone()));
+        page::set(gui, root, id, Prop::Items, Value::Items(items));
+        page::set(gui, root, id, Prop::Selected, Value::Int(index as i32));
+    }
     let search = gui.find_id(root, MAP_SEARCH.into());
-    if search.is_some() && gui.focus() != search {
+    if search.is_some() && gui.popup().is_none() && gui.focus() != search {
         controller.focus_edit(search);
     }
     Some(root)
@@ -231,12 +289,21 @@ pub fn show_texts(
         .map(str::trim)
         .filter(|author| !author.is_empty())
         .map(|author| crate::i18n::tr_fill("VERA:MapAuthor", &[("author", &author)]));
+    let dimensions = modal
+        .selected_record_index()
+        .and_then(|index| modal.dimensions(records.get(index)?))
+        .or_else(|| modal.selected_saved_seed()?.dimensions);
+    let credit = match (dimensions, author) {
+        (Some([w, h]), Some(author)) => format!("{w}x{h} - {author}"),
+        (Some([w, h]), None) => format!("{w}x{h}"),
+        (None, author) => author.unwrap_or_default(),
+    };
     let column = [
         (0x6C5, label("GUI:UseMap", "Use Map")),
         (0x5C0, label("GUI:Cancel", "Cancel")),
         (0x583, label("GUI:CreateRandomMap", "Create Random Map")),
         (0x7120, label(favorite, "")),
-        (AUTHOR, author.unwrap_or_default()),
+        (AUTHOR, credit),
     ];
     let headings = HEADINGS.map(|(id, key, fallback)| (id, label(key, fallback)));
     let gui = controller.gui_mut();
@@ -275,12 +342,7 @@ pub fn shown_texts<'a>(
 /// VERA: the ground behind a text `w` by `h` pixels, centred across `rect`
 /// and down it when `centred`, else at its top: a little larger than the
 /// text, which `rect` cuts to its own size.
-pub fn text_shade(
-    rect: RectPx,
-    (w, h): (i32, i32),
-    centred: bool,
-    scale: ShellScale,
-) -> RectPx {
+pub fn text_shade(rect: RectPx, (w, h): (i32, i32), centred: bool, scale: ShellScale) -> RectPx {
     let pad = |authored: f32| (authored * scale.factor()).round() as i32;
     let (pad_x, pad_y) = (pad(8.0), pad(3.0));
     let (w, h) = (w.min(rect.w), h.min(rect.h));
@@ -329,6 +391,17 @@ fn take_events(
     for event in events {
         match event {
             PageEvent::Cue(cue) => out.cues.push(cue),
+            PageEvent::Picked(id @ (SIZE_FILTER | PLAYER_FILTER), row) => {
+                let mut filters = modal.filters;
+                match id {
+                    SIZE_FILTER if (row as usize) < SIZES.len() => filters.size = row as usize,
+                    PLAYER_FILTER if (row as usize) < CAPACITIES.len() => {
+                        filters.players = row as usize
+                    }
+                    _ => continue,
+                }
+                modal.set_filters(filters, modes, records, layout);
+            }
             PageEvent::Selected(MODE_LIST, row) => {
                 out.rebuilt |=
                     modal.click_mode_row(row as usize, layout, modes, records, last_mode_row);
@@ -371,6 +444,51 @@ pub fn pointer(
     }
     let events = super::page::route(controller, at, x, y);
     take_events(controller, events, modal, layout, lists, last_mode_row)
+}
+
+/// The wheel over the chooser: three rows a notch on the list under the
+/// pointer, the map list when it is over neither (gamemd's list has no wheel
+/// case, `0x00618D40`; the chooser's lists take it as the other VERA lists
+/// do). Whether a list moved.
+pub fn wheel(
+    controller: &mut DialogController,
+    modal: &mut ChooseMapModalState,
+    layout: &ChooseMapModalLayout,
+    lines: f32,
+    (x, y): (i32, i32),
+) -> bool {
+    if modal.is_hidden() || modal.message_box.is_some() || !lines.is_finite() {
+        return false;
+    }
+    if sync_page(controller, modal, layout).is_none() {
+        return false;
+    }
+    let gui = controller.gui();
+    if gui.popup().is_some() || super::page::pointer_held(gui) {
+        return false;
+    }
+    let (id, remainder) = if layout.mode_list.contains(x, y) {
+        (MODE_LIST, &mut modal.mode_wheel)
+    } else {
+        (MAP_LIST, &mut modal.map_wheel)
+    };
+    let Some(node) = controller.control(DIALOG, id) else {
+        return false;
+    };
+    // Trackpads can send less than one notch per event.
+    let total = *remainder + lines;
+    *remainder = total.fract();
+    let notches = total as i32;
+    if notches == 0 {
+        return false;
+    }
+    let tops = (modal.mode_top_index, modal.map_top_index);
+    let now = controller.now();
+    controller.gui_mut().wheel_list(node, notches, now);
+    let raw = controller.gui_mut().drain_events();
+    let events = page::page_events(controller.gui(), raw);
+    take_events(controller, events, modal, layout, (&[], &[]), &mut None);
+    tops != (modal.mode_top_index, modal.map_top_index)
 }
 
 /// A held scrollbar arrow's repeat; whether a list moved, and the next poll.

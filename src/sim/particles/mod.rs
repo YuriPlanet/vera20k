@@ -1861,6 +1861,7 @@ mod tests {
             None,
             None,
             crate::sim::world::UninitContext::new(&rules),
+            None,
         );
 
         assert_eq!((particle.drift_x, particle.drift_y), (-2, 0));

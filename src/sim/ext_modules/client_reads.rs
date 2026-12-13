@@ -354,6 +354,7 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight
     if !object_seen_by(
         sim.interner(),
         sim.session(),
+        sim.houses(),
         sim.fog(),
         sim.house_alliances(),
         sim.resolved_terrain(),

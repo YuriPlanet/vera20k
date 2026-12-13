@@ -5,7 +5,7 @@
 
 use crate::map::entities::EntityCategory;
 use crate::sim::animation::Animation;
-use crate::sim::cloak_disguise::StealthAbility;
+use crate::sim::cloak_disguise::{CloakRuntime, StealthAbility};
 use crate::sim::combat::{Health, TarCom};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::{HotRow, HotStatus};
@@ -20,7 +20,8 @@ use crate::sim::world::ObjectLifecycle;
 use crate::util::sparse::Sparse;
 
 use super::{
-    BuildingPart, GameEntity, NamesUnread, RareEntityLinks, Seldom, emp, foot_air, voxel_recoil,
+    BuildingPart, GameEntity, NamesUnread, RareEntityLinks, emp, foot_air, voxel_recoil,
+    legacy_bomb_wire, legacy_manager_cache, legacy_miner_wire, legacy_slave_wire, save_order,
 };
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
@@ -28,6 +29,7 @@ use super::{
 #[derive(serde::Serialize)]
 #[serde(rename = "GameEntity")]
 pub struct GameEntityWireRef<'a> {
+    #[serde(serialize_with = "legacy_bomb_wire::serialize_stable_id")]
     stable_id: u64,
     emp: &'a Sparse<emp::EmpState>,
     stage: crate::sim::stage::StageClass,
@@ -60,7 +62,6 @@ pub struct GameEntityWireRef<'a> {
     barrel_facing: &'a Option<crate::sim::movement::FacingClass>,
     turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
     last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
-    rearm_timer: crate::sim::combat::rof::RearmTimer,
     turret_rotate_latch: crate::sim::world::TurretRotateLatch,
     gattling: &'a Sparse<crate::sim::combat::gattling::GattlingState>,
     voxel_recoil: Option<&'a voxel_recoil::VoxelRecoil>,
@@ -72,13 +73,37 @@ pub struct GameEntityWireRef<'a> {
     damage_fires: &'a Sparse<crate::sim::anim_class::DamageFires>,
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     animation: &'a Option<Animation>,
+    #[serde(
+        rename = "miner",
+        skip_serializing_if = "legacy_miner_wire::absent",
+        serialize_with = "legacy_miner_wire::serialize"
+    )]
+    legacy_miner_wire: legacy_miner_wire::Slot,
+    #[serde(
+        rename = "slave_manager",
+        skip_serializing_if = "legacy_slave_wire::absent",
+        serialize_with = "legacy_slave_wire::serialize"
+    )]
+    legacy_slave_wire: legacy_slave_wire::Slot,
+    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
+    cloak: &'a Option<Box<CloakRuntime>>,
     stealth_ability: &'a StealthAbility,
     low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
+    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
+    capture_manager: &'a Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
+    spawn_manager: &'a Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     fall: &'a Sparse<ObjectFallState>,
     invulnerability: &'a Option<InvulnerabilityState>,
     airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
     temporal: &'a Sparse<crate::sim::temporal::TemporalState>,
-    being_warped_out: bool,
+    being_warped_out: Option<bool>,
+    #[serde(
+        rename = "bomb",
+        skip_serializing_if = "legacy_bomb_wire::absent",
+        serialize_with = "legacy_bomb_wire::serialize"
+    )]
+    legacy_bomb_wire: legacy_bomb_wire::Slot,
     berserk: &'a crate::sim::combat::BerserkState,
     pending_entry: &'a crate::sim::docking::building_dock::PendingEntry,
     mover_facts: crate::sim::world::MoverFacts,
@@ -100,7 +125,7 @@ pub struct GameEntityWireRef<'a> {
     parasite: &'a crate::sim::combat::parasite::FootParasite,
     turret_anim_frame: crate::sim::combat::gattling::TurretAnimCounter,
     cached_spatial_threat: crate::sim::house_threat::SpatialThreat,
-    seldom: &'a Seldom,
+    seldom: save_order::SavedCold<'a>,
 }
 
 impl<'a> GameEntityWireRef<'a> {
@@ -148,7 +173,6 @@ impl<'a> GameEntityWireRef<'a> {
             barrel_facing: &entity.barrel_facing,
             turret_rotation_latch: hot.turret_rotation_latch(),
             last_fire_frame: hot.last_fire_frame(),
-            rearm_timer: hot.rearm_timer(),
             turret_rotate_latch: hot.turret_rotate_latch(),
             gattling: &entity.gattling,
             voxel_recoil: attachments.voxel_recoil.as_deref(),
@@ -160,13 +184,19 @@ impl<'a> GameEntityWireRef<'a> {
             damage_fires: &entity.damage_fires,
             on_bridge: status.on_bridge_state(),
             animation: &entity.animation,
+            legacy_miner_wire: legacy_miner_wire::Slot,
+            legacy_slave_wire: legacy_slave_wire::Slot,
+            cloak: &attachments.cloak,
             stealth_ability: &entity.stealth_ability,
             low_bridge_tube_state: entity.low_bridge_tube_state.as_deref(),
+            capture_manager: &attachments.capture_manager,
+            spawn_manager: &attachments.spawn_manager,
             fall: &entity.fall,
             invulnerability: &entity.invulnerability,
             airstrike_tint: hot.airstrike_tint(),
             temporal: &entity.temporal,
-            being_warped_out: status.is_warped_out(),
+            being_warped_out: Some(status.is_warped_out()),
+            legacy_bomb_wire: legacy_bomb_wire::Slot,
             berserk: &entity.berserk,
             pending_entry: &attachments.pending_entry,
             mover_facts: hot.mover_facts(),
@@ -188,7 +218,7 @@ impl<'a> GameEntityWireRef<'a> {
             parasite: &entity.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: &entity.seldom,
+            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer()),
         }
     }
 }
@@ -198,6 +228,7 @@ impl<'a> GameEntityWireRef<'a> {
 #[derive(serde::Deserialize)]
 #[serde(rename = "GameEntity")]
 pub struct GameEntityWire {
+    #[serde(deserialize_with = "legacy_bomb_wire::deserialize_stable_id")]
     stable_id: u64,
     #[serde(default)]
     emp: Sparse<emp::EmpState>,
@@ -247,9 +278,7 @@ pub struct GameEntityWire {
     #[serde(default)]
     turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
     #[serde(default)]
-    last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
-    #[serde(default)]
-    rearm_timer: crate::sim::combat::rof::RearmTimer,
+    last_fire_frame: save_order::Firing,
     #[serde(default)]
     turret_rotate_latch: crate::sim::world::TurretRotateLatch,
     #[serde(default)]
@@ -270,10 +299,28 @@ pub struct GameEntityWire {
     #[serde(default)]
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     animation: Option<Animation>,
+    #[serde(
+        rename = "miner",
+        default,
+        deserialize_with = "legacy_miner_wire::deserialize"
+    )]
+    legacy_miner_wire: legacy_miner_wire::Slot,
+    #[serde(
+        rename = "slave_manager",
+        default,
+        deserialize_with = "legacy_slave_wire::deserialize"
+    )]
+    legacy_slave_wire: legacy_slave_wire::Slot,
+    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
+    cloak: Option<Box<CloakRuntime>>,
     #[serde(default)]
     stealth_ability: StealthAbility,
     #[serde(default)]
     low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
+    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
+    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
+    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     #[serde(default)]
     fall: Sparse<ObjectFallState>,
     #[serde(default)]
@@ -282,8 +329,14 @@ pub struct GameEntityWire {
     airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
     #[serde(default)]
     temporal: Sparse<crate::sim::temporal::TemporalState>,
-    #[serde(default)]
-    being_warped_out: bool,
+    #[serde(default, deserialize_with = "save_order::read_warp")]
+    being_warped_out: Option<bool>,
+    #[serde(
+        rename = "bomb",
+        default,
+        deserialize_with = "legacy_bomb_wire::deserialize"
+    )]
+    legacy_bomb_wire: legacy_bomb_wire::Slot,
     #[serde(default)]
     berserk: crate::sim::combat::BerserkState,
     pending_entry: crate::sim::docking::building_dock::PendingEntry,
@@ -319,18 +372,27 @@ pub struct GameEntityWire {
     turret_anim_frame: crate::sim::combat::gattling::TurretAnimCounter,
     #[serde(default)]
     cached_spatial_threat: crate::sim::house_threat::SpatialThreat,
-    seldom: Box<Seldom>,
+    seldom: save_order::LoadedCold,
 }
 
 impl GameEntityWire {
     pub(in crate::sim) fn into_parts(self) -> (GameEntity, HotRow) {
+        let mut locomotor = self.locomotor;
+        let warped = self.being_warped_out.unwrap_or_else(|| {
+            // Recover the common latch once for worlds saved before it existed.
+            locomotor.as_mut().and_then(|loco| loco.warp_teleport_mut())
+                .and_then(|teleport| teleport.chrono_mut())
+                .is_some_and(|warp| warp.take_legacy_warp_out())
+                || self.temporal.chain_head().is_some()
+                || self.seldom.0.ares.ares_chronoshifting
+        });
         let status = HotStatus::from_parts(
             self.lifecycle,
             self.death,
             self.in_playfield,
             self.on_bridge,
             self.deactivated,
-            self.being_warped_out,
+            warped,
         );
         let hot = HotRow::from_parts(
             self.body_frame_counter,
@@ -338,7 +400,7 @@ impl GameEntityWire {
             self.unit_death_counter,
             self.estimated_health,
             self.turret_rotation_latch,
-            self.last_fire_frame,
+            self.last_fire_frame.0,
             self.turret_rotate_latch,
             self.airstrike_tint,
             self.mover_facts,
@@ -351,7 +413,7 @@ impl GameEntityWire {
             self.ion_blast_lift,
             self.flashing,
             self.stage,
-            self.rearm_timer,
+            self.last_fire_frame.1.unwrap_or(self.seldom.1),
             self.body_facing,
             self.attack_target,
             status,
@@ -369,14 +431,17 @@ impl GameEntityWire {
         }
         let foot_air = (self.foot_air != foot_air::FootAirState::new(self.stable_id))
             .then(|| Box::new(self.foot_air));
-        let mut seldom = self.seldom;
+        let mut seldom = self.seldom.0;
         seldom.door = self.door;
         let linked = self.emp.is_stored()
             || foot_air.is_some()
             || self.voxel_recoil.is_some()
             || rare_links.is_stored()
             || self.passenger_role.is_stored()
-            || self.pending_entry.get().is_some();
+            || self.pending_entry.get().is_some()
+            || self.cloak.is_some()
+            || self.capture_manager.is_some()
+            || self.spawn_manager.is_some();
         let attachments = linked.then(|| {
             Box::new(super::Attachments {
                 emp: self.emp,
@@ -385,7 +450,9 @@ impl GameEntityWire {
                 rare_links,
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
-                ..Default::default()
+                cloak: self.cloak,
+                capture_manager: self.capture_manager,
+                spawn_manager: self.spawn_manager,
             })
         });
         let entity = GameEntity {
@@ -397,7 +464,7 @@ impl GameEntityWire {
             category: self.category,
             veterancy: self.veterancy,
             is_voxel: self.is_voxel,
-            locomotor: self.locomotor,
+            locomotor,
             navigation: self.navigation,
             foot_speed: self.foot_speed,
             flight_attitude: self.flight_attitude,

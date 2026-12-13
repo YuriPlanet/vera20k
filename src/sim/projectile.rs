@@ -1045,6 +1045,11 @@ impl ProjectilePayload {
         Self { ares_range, ..self }
     }
 
+    #[cfg(test)]
+    pub(crate) fn ares_range_for_test(&self) -> Option<i32> {
+        self.ares_range
+    }
+
     /// The same payload carrying another BulletType: a Wasm module's `Fire`
     /// plan entry fired with the shot's own weapon (RFC 0001 section 9).
     pub(crate) fn with_projectile_type(self, projectile_type: Option<InternedId>) -> Self {

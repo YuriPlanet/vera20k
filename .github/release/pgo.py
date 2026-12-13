@@ -21,15 +21,18 @@ def log_peak_rss(label):
     print(f'{label}: peak child RSS so far {mib:.1f} MiB', flush=True)
 
 
-def build(target, cargo_dir, profile_flag, package, binary):
+def build(target, cargo_dir, profile_flag):
     # Encoded flags keep an absolute PGO path with spaces one rustc argument.
     # Cargo gives them precedence over target rustflags, including the static
     # Windows CRT that release.yml sets. Carry those flags into both passes.
     rustflags_key = 'CARGO_TARGET_' + target.upper().replace('-', '_') + '_RUSTFLAGS'
     flags = os.environ.get(rustflags_key, '').split() + [profile_flag]
+    # Only the instrumented game includes the benchmark entry point.
+    if profile_flag.startswith('-Cprofile-generate='):
+        flags.append('--cfg=vera20k_pgo_train')
     command = ['cargo', 'build', '--locked', '--profile', 'shipping', '--target', target,
-               '--target-dir', str(cargo_dir), '--no-default-features', '-p', package,
-               '--bin', binary]
+               '--target-dir', str(cargo_dir), '--no-default-features', '-p', 'vera20k',
+               '--bin', 'vera20k']
     env = {**os.environ, 'CARGO_ENCODED_RUSTFLAGS': '\x1f'.join(flags)}
     if target.endswith('-apple-darwin'):
         # cc 1.2 forwards Rust's PGO flags to Apple Clang. Its profile records
@@ -39,11 +42,11 @@ def build(target, cargo_dir, profile_flag, package, binary):
             flags_key = f'{language}_{target}'
             env[flags_key] = f'{env.get(flags_key, "")} -fno-profile-generate -fno-profile-use'.strip()
     lto = os.environ.get('CARGO_PROFILE_SHIPPING_LTO', 'Cargo.toml default')
-    print(f'Building {target} ({package}/{binary}, lto={lto}) with {flags}', flush=True)
+    print(f'Building {target} (vera20k, lto={lto}) with {flags}', flush=True)
     try:
         subprocess.run(command, check=True, env=env)
     finally:
-        log_peak_rss(f'{target} ({package}/{binary})')
+        log_peak_rss(f'{target} (vera20k)')
 
 
 def main():
@@ -67,12 +70,8 @@ def main():
         bins = cargo_dir / target / 'shipping'
         game = bins / ('vera20k' + suffix)
         generate = f'-Cprofile-generate={raw}'
-        # Serialize the two LTO links on the hosted runner. The game's
-        # package and feature selection is identical for generation and use.
-        build(target, cargo_dir, generate, 'vera20k', 'vera20k')
-        build(target, cargo_dir, generate, 'vera20k-core', 'sim-bench')
-        training = [sys.executable, '-m', 'tools.pgo_train', '--game', str(game),
-                    '--sim-bench', str(bins / ('sim-bench' + suffix))]
+        build(target, cargo_dir, generate)
+        training = [sys.executable, '-m', 'tools.pgo_train', '--game', str(game)]
         subprocess.run(training, check=True,
                        env={**os.environ, 'LLVM_PROFILE_FILE': str(raw / '%m-%p.profraw')})
 
@@ -83,10 +82,10 @@ def main():
         if not re.search(r'^Maximum function count: [1-9][0-9]*$', summary, re.MULTILINE):
             sys.exit('Gameplay training produced no executed function counters.')
         # Each runner gets fresh profile data and a fresh target directory.
-        # Drop the instrumented binaries and rlibs before the final LTO
+        # Drop the instrumented game and rlibs before the final LTO
         # pass to make room on hosted runners. Cargo can reuse the host tools.
         shutil.rmtree(cargo_dir / target)
-        build(target, cargo_dir, f'-Cprofile-use={merged}', 'vera20k', 'vera20k')
+        build(target, cargo_dir, f'-Cprofile-use={merged}')
         out = Path('dist/pgo-optimized')
         out.mkdir(parents=True, exist_ok=True)
         shipped = out / game.name

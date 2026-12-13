@@ -309,10 +309,7 @@ class TestPrFastPlan(unittest.TestCase):
         self.assertIn('-p vera20k-arch-guards --lib', workflow)
         self.assertIn('SAVE_GUARD_PACKAGE:', workflow)
         self.assertIn('SAVE_GUARD_FILTERS:', workflow)
-        for test in (
-            'frozen_v3_player_save_loads_resumes_and_matches_stock_writer',
-            'pre_milestone2_saves_stay_listed_and_refused',
-        ):
+        for test in ('every_frozen_save_has_a_load_case', 'current_writer_has_a_frozen_player_save'):
             self.assertIn(f'\nfn {test}() {{', tests)
             self.assertIn(f'{pr_fast_plan.RELEASE_SAVE_TESTS_FILTER}{test}', pr_fast_plan.SAVE_GUARD_FAST_FILTERS)
 

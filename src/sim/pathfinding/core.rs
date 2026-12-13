@@ -1350,6 +1350,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
             .and_then(ResolvedTerrainGrid::interior_cells);
         let has_tubes = resolved_terrain.is_some_and(ResolvedTerrainGrid::has_tubes);
         let has_bridges = grid.has_structural_bridges();
+        let mut approaching_bridge = None;
         let mut bridge_guide = resolved_terrain
             .filter(|_| {
                 has_bridges && foot_entry.corridor_driver() && !goal_cell.has_structural_bridge()
@@ -1665,21 +1666,24 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                         && corridor::distance((nx, ny), goal) < corridor::distance((cx, cy), goal);
                     let in_step = advancing
                         && (shift.is_some() || local_traffic() == corridor::Traffic::Formation);
-                    // On an urgent retry the next track can consume two
-                    // steps before another route choice. Only discount
-                    // traffic beyond it, and only for distinct slots. A
-                    // driver heading for our own cell may stop there.
-                    let converging = advancing
-                        && !in_step
-                        && urgency == 2
-                        && corridor::distance(start, (nx, ny)) > 2
-                        && foot_entry
+                    // A driver parking here or heading for our own slot
+                    // might never clear the way for us.
+                    let nearby_slot = || {
+                        foot_entry
                             .corridor_peer((nx, ny), MovementLayer::Ground)
                             .is_some_and(|p| {
                                 p != (nx, ny)
                                     && p != goal
                                     && corridor::distance(p, goal) <= corridor::POSITIONING_RADIUS
-                            });
+                            })
+                    };
+                    // The next track can consume two steps before another
+                    // route choice. Only expect free space beyond them.
+                    let converging = advancing
+                        && !in_step
+                        && urgency == 2
+                        && corridor::distance(start, (nx, ny)) > 2
+                        && nearby_slot();
                     let deck = (on_bridge || neighbor_use_bridge) && bridge_guide.is_some();
                     let queued = cost_class == 2
                         && (deck
@@ -1724,6 +1728,25 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
 
                     if !queued {
                         cost = apply_search_marker_cost(cost, marker_overlay, (nx, ny));
+                        // The original files disperse as they enter a bridge.
+                        // A retry can then mistake a short queue for a closed
+                        // road and send the tail all the way to another span.
+                        // Charge up to a marked traffic jam for a moving peer.
+                        if WIDEN
+                            && has_bridges
+                            && cost_class == 2
+                            && urgency == 2
+                            && !start_on_bridge
+                            && !on_bridge
+                            && !neighbor_use_bridge
+                            && *approaching_bridge.get_or_insert_with(|| {
+                                foot_entry.corridor_driver()
+                                    && Passage::bridge_ahead(grid, start, goal, passage::RADIUS)
+                            })
+                            && nearby_slot()
+                        {
+                            cost = cost.min(CODE2_MULT_JAM * SEARCH_MARKER_COST_MULTIPLIER);
+                        }
                     }
                     let mut edge = compass_edge_cost(cost, dir_index);
                     // Continuing straight has the same signed grid offset

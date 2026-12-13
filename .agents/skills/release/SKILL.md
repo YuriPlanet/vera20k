@@ -1,35 +1,115 @@
 ---
 name: release
-description: "Make a VERA20K dev build or release with the Release workflow, keeping the release page to the game's five installers and the launcher's three, a really small changes list in plain words and the install lines."
+description: "Check, start or resume a VERA20K release across the engine, desktop launcher, Android APK and Google Play bundle. Also use for a single dev build, promotion, release notes or download verification."
 ---
 
 # Release
 
-`.github/workflows/release.yml` builds, checks and publishes; its header describes dev
-builds and releases. This skill is the maintainer's order of steps and the page style.
+## One coordinated release
 
-## Page style
+- `$release status X.Y.Z` checks readiness without making changes. Stay read-only for
+  planning, a future date or a request to wait.
+- `$release start X.Y.Z` starts the desktop draft and an Android test build from the same
+  engine commit. Include Google Play preparation in the plan. Stop before publishing
+  any release unless the maintainer has authorized that step. GitHub Actions runs,
+  artifacts and the draft's timestamped Git tag can be public.
+- `$release resume X.Y.Z` picks up the verified runs and drafts within the existing
+  authorization. Follow narrower requests (desktop only, APK only, dev build, etc.).
+  Never treat a request to prepare a Play bundle as permission to publish an APK.
 
-- Downloads: only the Windows setup, the two macOS `.dmg`s (`macos-arm64` for Apple Silicon,
-  `macos-x64` for Intel) and the two Linux AppImages (`linux-x64` for most PCs, `linux-arm64`
-  for 64-bit ARM), and the optional desktop launcher's three (`vera20k-launcher-*`: a Windows
-  setup, one `macos-universal` `.dmg` and a `linux-x64` `.deb` for Debian and Ubuntu), built
-  from the same commit with the game's version. The workflow uploads nothing else; GitHub adds the source code
-  archives itself.
-- Text: a really small list of what changed, then the install lines and the license line
-  that `.github/release/notes.sh` writes. No commit dumps, tables, checksums or other legal
-  text.
-- For a release, rewrite the list `notes.sh` drafts from pull request titles in plain player
-  words: about 5 to 9 bullets, the most visible first, small fixes grouped, internal work
-  (tests, refactors, version bumps, rules plumbing with no effect yet) left out, then an
-  "All changes" compare link. Check each bullet against its pull request's description.
-- Installed games list these bullets in their update offer: publishing signs the bullets
-  under the first "Changes" heading into the download manifest, so later edits to the page
-  do not reach the game.
-- One line per paragraph or bullet: GitHub shows every line break in release notes.
-- Name contributors by GitHub login without `@`, which would notify them.
+The [engine workflow](../../../.github/workflows/release.yml) builds the launcher too.
+The official APK requires a **published** engine release. GitHub goes live first.
+For a coordinated rollout, hold `downloads` until the signed APK passes device checks
+and is public. Play testing and review have their own timeline.
 
-## Dev build
+### Read-only checks
+
+Set `VERSION` to `X.Y.Z` and `TAG` to `vX.Y.Z`. Check active runs, drafts and pending
+approvals for each requested product. Filter by workflow so unrelated CI cannot
+hide release work.
+
+```bash
+ENGINE=YuriPlanet/vera20k
+SHELL_REPO=YuriPlanet/vera20k-shell
+ENGINE_MAIN=$(gh api "repos/$ENGINE/commits/main" --jq .sha)
+SHELL_MAIN=$(gh api "repos/$SHELL_REPO/commits/main" --jq .sha)
+printf 'Engine main %s\nShell main %s\n' "$ENGINE_MAIN" "$SHELL_MAIN"
+for repo in "$ENGINE" "$SHELL_REPO"; do
+  gh release list -R "$repo" --limit 30 --json tagName,isDraft,isPrerelease,isLatest
+done
+fields=workflowName,event,headBranch,headSha,status,conclusion,url
+gh run list -R "$ENGINE" -w release.yml --json "$fields"
+gh run list -R "$ENGINE" -w downloads.yml --json "$fields"
+gh run list -R "$SHELL_REPO" -w android-apk.yml -e workflow_dispatch --json "$fields"
+gh run list -R "$SHELL_REPO" -w android-release.yml -e workflow_dispatch --json "$fields"
+gh workflow view android-release.yml -R "$SHELL_REPO" --ref "$SHELL_MAIN" --yaml
+```
+
+1. Compare remote tags, GitHub Latest and `https://downloads.vera20k.org/latest.json`.
+   Page further if needed. Even a failed publish job can leave a tag or release.
+   Recover `ENGINE_SHA` and `SHELL_SHA` from the exact tested tags, runs and artifacts.
+   Keep both pins on resume even if main moved. Reuse matching work and leave
+   unrelated drafts and approvals alone.
+2. For new candidates set `ENGINE_SHA=$ENGINE_MAIN` and `SHELL_SHA=$SHELL_MAIN`.
+   Confirm the intended changes landed, including compatible Android bridges. At
+   the engine commit run `python3 -m tools.version_sync --check` with Python 3.11+.
+   All ten entries must match the request and exceed every stable engine tag.
+3. Check both shell workflows at the selected revision. Play needs `include_play` in
+   `android-release.yml` dispatch inputs and bundle checks in `android-apk.yml`.
+   If required code is missing, hold the affected build and report what must land.
+   Never dispatch an unsupported input or silently omit a requested channel. Check
+   website routing, signing identity and Play Console readiness separately.
+
+### Start or resume
+
+Start only missing work. Skip completed steps, including candidate creation when
+resuming a promotion or a published release. Dispatch a new desktop candidate from
+engine `main`. For a coordinated start, record the shell pin in its run title for
+[automatic recovery](recovery.md). Omit `test_shell_sha` for desktop alone.
+The input records the intended test. Still dispatch the test APK below.
+
+```bash
+gh workflow run release.yml -R "$ENGINE" --ref main -f publish=draft -f test_shell_sha="$SHELL_SHA"
+```
+
+Capture the run URL and ID. Check `gh run view "$RUN" -R "$ENGINE" --json headSha,event,headBranch,url`
+against the selected engine commit and branch. A nightly can dispatch the same SHA
+with `publish=prerelease`. Before sharing an approval link, match the initiating actor
+and the run's **Release plan** summary (version, commit, tag and `publish=draft` for
+a coordinated start). If dispatch is uncertain, identify the run before retrying or
+continuing. Pass that exact engine SHA to the shell.
+
+```bash
+gh workflow run android-apk.yml -R "$SHELL_REPO" --ref main -f engine_ref="$ENGINE_SHA"
+```
+
+Check the shell run's `headSha` against `SHELL_SHA` and its engine checkout against
+`ENGINE_SHA`. Resolve any drift before signing or promotion. This test APK uses a
+disposable debug certificate. Never uninstall a player's official app to run it.
+
+At each handoff report the version, both commits, exact runs and tags, tests passed
+or missing, what is public and the next action or approval with its link. Keep APK
+and Play status separate.
+
+## Desktop page style
+
+Keep exactly eight installers from the same engine commit and version. GitHub adds
+source archives automatically. Android downloads belong on the shell release page.
+
+| Product | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Game | x64 setup | Apple Silicon and Intel DMGs | x64 and ARM64 AppImages |
+| Launcher (`vera20k-launcher-*`) | x64 setup | Universal DMG | x64 Debian/Ubuntu `.deb` |
+
+Rewrite the draft from `.github/release/notes.sh` in plain player language. Use
+about 5 to 9 bullets under the first "Changes" heading. Check each against the PR
+description, lead with visible changes, group small fixes and omit internal work.
+Keep the "All changes" link, install lines and license line. Avoid commit lists,
+tables, checksums and extra legal text. Use one line per paragraph or bullet and
+contributor logins without `@`. Finalize the bullets before publication. Installed
+games show the signed manifest's copy even after later page edits.
+
+## Desktop dev build
 
 Each release runner collects a gameplay profile on its own OS and CPU architecture
 with the retail fixture from `RETAIL_GAME_DATA_URL`. Its build log shows the LLVM
@@ -38,59 +118,116 @@ installer checks compare the packaged executable with that final build (the Mach
 UUID on Macs, where signing changes the binary). Profile collection and the
 optimized rebuild are required for a new dev build.
 
-`nightly.yml` starts one from main at 18:00 UTC each day that main has changed, unless it is
-disabled (`gh workflow list --all` shows its state). By hand:
+`nightly.yml` can publish a dev build from main at 18:00 UTC on days main has changed.
+Check `gh workflow list -R "$ENGINE" --all` for its state. For a standalone dev build
+omit `test_shell_sha` from the desktop command above. Use `publish=none` for tests and artifacts without a tag,
+or `publish=prerelease` only for an explicitly requested public dev build.
 
-1. `gh workflow run release.yml --ref main -f publish=prerelease`; `draft` to look before
-   publishing, `none` to only build and test.
-2. After the builds, its three `sign and notarize` jobs, one per Mac image (the game's two and
-   the launcher's), wait in the
-   `macos-signing` environment until the maintainer approves them on the run's page (Review
-   deployments); a nightly's do too. Tell the maintainer when you start the run, and don't
-   approve them yourself.
-3. Wait with one background `gh run watch <run> --exit-status`. When GitHub never gives a job
-   a machine ("not acquired by Runner"), `release-rerun.yml` reruns the failed jobs, up to the
-   run's third attempt: watch the run again rather than rerunning it by hand. A rerun build or
-   signing job brings signing back to the `macos-signing` approval, so tell the maintainer.
+1. Tell the maintainer when the run starts. Only they approve the three `sign and notarize`
+   jobs in `macos-signing` through Review deployments, including on nightlies. These cover
+   both game images and the launcher's universal image.
+2. Monitor each candidate, including early failed jobs, with
+   `python3 -m tools.release_recovery status` (Python 3.11+). Follow the
+   [recovery loop](recovery.md) on failure. Only verified infrastructure faults
+   qualify for same-commit retries. For a confirmed code defect, fix it, validate
+   it, get independent review, merge the repair and restart from the corrected
+   commit within the maintainer's authorization. Continue with the new run.
+   Tell the maintainer when signing needs approval again.
+3. Check all jobs including the launcher, installer and updater tests. Verify five game
+   and three launcher files and, when created, the dev tag (`DEV_TAG`) and its commit.
+   Exercise the packaged game and launcher together, including updating from the previous
+   release. Record the exact build played and any platform gaps. A coordinated start
+   ends here unless further steps were authorized.
 
-## Release
+## Promote tested desktop installers
 
-1. Tag the commit of the published dev build that was tested with its version, using the
-   maintainer's login, then promote the build. The workflow checks that the tag names that
-   commit and copies the build's installers under plain release filenames: the game's five
-   and, from the first dev build with them, the launcher's three. Before creating the draft,
-   it verifies every Mac installer's signatures, stapled Apple notarization tickets and
-   Gatekeeper acceptance. An old unnotarized dev build, or one from before the Intel Mac image
-   or the ARM64 Linux AppImage, cannot be promoted:
+1. Verify `DEV_TAG` resolves to the tested engine SHA and names the tested dev build.
+   Promotion requires a **published prerelease**. With publication authorized, publish
+   the verified dev draft if needed
+   (`gh release edit "$DEV_TAG" -R "$ENGINE" --draft=false --prerelease --latest=false`).
+   Using the maintainer's login, create the stable tag only if absent.
+   Reuse a matching tag on resume. Stop on any conflict and never retarget a tag.
 
    ```bash
-   git fetch origin tag <dev build tag>
-   git tag -a vX.Y.Z -m "VERA20K vX.Y.Z" "<dev build tag>^{commit}"
-   git push origin refs/tags/vX.Y.Z
-   gh workflow run release.yml --ref main -f promote=<dev build tag>
+   git fetch origin tag "$DEV_TAG"
+   git tag -a "$TAG" -m "VERA20K $TAG" "$DEV_TAG^{commit}"
+   git push origin "refs/tags/$TAG"
+   gh workflow run release.yml -R "$ENGINE" --ref main -f promote="$DEV_TAG"
    ```
 
-2. Replace the draft's change list with the plain-words list, keeping the install and license
-   lines (`gh release edit vX.Y.Z --notes-file <file>`), read the rendered draft, then publish it:
-   `gh release edit vX.Y.Z --draft=false --latest`.
-3. Check that it is Latest, holds the game's five installers and the launcher's three, and that
-   `gh attestation verify <download> --repo YuriPlanet/vera20k` passes for each.
-4. The `downloads.yml` run it started waits for approval in the `downloads` environment.
-   Check that it is this release's run (event `release`, the new tag), then approve it on
-   the run's page (Review deployments) or with:
+2. Promotion verifies the tag, provenance, Mac signatures, stapled notarization tickets
+   and Gatekeeper acceptance. It copies the tested bytes under plain filenames to a
+   stable **draft**. Compare all eight with the candidate. Replace the change list using
+   `gh release edit "$TAG" -R "$ENGINE" --notes-file "$NOTES"` and read the rendered notes.
+3. When authorized to make this stable release public, run
+   `gh release edit "$TAG" -R "$ENGINE" --draft=false --latest`.
+   Verify Latest, all eight assets and `gh attestation verify "$FILE" --repo "$ENGINE"`
+   for each. Identify the `downloads.yml` run for this tag. For a coordinated release,
+   leave it waiting while preparing the APK.
+
+## Android from the same stable tag
+
+Confirm the engine tag is published and resolves to the tested commit on engine main.
+A dev tag produces a **public Android prerelease** after signing. Never use one to
+stage a private draft.
+
+Resume an existing draft at its recorded shell SHA. Before a **new** signing run,
+recheck shell main. If it moved, review the changes and revalidate the new shell
+against the tested engine before dispatch. For APK and Play together run this once
+when supported. For APK alone omit `-f include_play=true`. The combined workflow
+always includes APK signing. For Play alone follow the shell's local bundle instructions.
+
+```bash
+gh workflow run android-release.yml -R "$SHELL_REPO" --ref main -f engine_ref="$TAG" -f include_play=true
+```
+
+1. Check both commits in the run and send the exact `android-signing` approval link
+   to the maintainer. Only they approve the `sign` job. A stable tag produces a shell
+   draft named `android-vX.Y.Z-YYYYMMDD-HHMMSS`. Match the engine and shell SHAs in
+   its notes and the APK's `assets/README.txt`. From the matching shell checkout, use
+   the draft's UTC timestamp to verify the APK.
 
    ```bash
-   gh api -X POST repos/YuriPlanet/vera20k/actions/runs/<run>/pending_deployments \
+   CODE=$(python3 android/release/apk.py version-code "$STAMP")
+   gh attestation verify "$APK" --repo "$SHELL_REPO"
+   python3 android/release/apk.py verify "$APK" --version "$VERSION" --version-code "$CODE"
+   ```
+
+2. On ARM64, test a fresh import and relaunch on a clean device or profile. Separately
+   update an older official install in place and verify imported files, settings and a
+   save survive. Compare the full `Multiplayer build` with the packaged desktop game
+   and play a private cross-platform match. Report any untested steps before publishing.
+3. For Play, follow the shell's `android/play/README.md` to verify the separate
+   `android-play-unsigned` artifact from this run. Both packages must carry `org.vera20k`,
+   the same version and a shared `versionCode` above earlier releases on both channels.
+   Keep the unsigned AAB off release pages. Verify the Play app signing certificate
+   against `android/release/certificate.sha256` for in-place updates. Use a separate
+   upload key. Enrollment, key changes, signing, upload to a named testing track and
+   production rollout each need appropriate authorization. Report the actual Play
+   Console status. Test the Play install and reuse the tested bundle across tracks.
+4. With the signed APK tested and publication authorized, publish the verified shell
+   draft with `gh release edit "$ANDROID_TAG" -R "$SHELL_REPO" --draft=false --latest`.
+   Check its public APK and release page before updating the desktop manifest.
+
+## Website and installed updates
+
+1. Approve `downloads` only when authorized to roll out player updates. For a coordinated
+   release first confirm the signed APK passed device tests and is public. Verify
+   `DOWNLOAD_RUN` is the stable desktop release's `downloads.yml` run (event `release`,
+   exact tag and commit). Use Review deployments on that run or the following command.
+
+   ```bash
+   gh api -X POST "repos/YuriPlanet/vera20k/actions/runs/$DOWNLOAD_RUN/pending_deployments" \
      -F "environment_ids[]=$(gh api repos/YuriPlanet/vera20k/environments/downloads --jq .id)" \
-     -f state=approved -f comment=vX.Y.Z
+     -f state=approved -f comment="$TAG"
    ```
 
-   Check that it passed and that `https://downloads.vera20k.org/latest.json` names the new
-   version (including `launcher_files` for the desktop launcher's three installers): installed
-   games and desktop launchers offer their update from that signed manifest. The website's download links
-   lead to R2 only when that version's signature verifies, and otherwise send players to
-   GitHub without an error, so check that each line this prints starts with
-   `https://downloads.vera20k.org/releases/vX.Y.Z/`:
+2. Check that it passed. Verify `https://downloads.vera20k.org/latest.json` against the
+   release's `manifest.json.sig` and `.github/release/update-key.pub`. Check tag, commit,
+   multiplayer build, notes, all five `files` and three `launcher_files` against the
+   release. Both game and launcher take their update offers from that signed manifest.
+   The site can fall back to GitHub. Verify every redirect below starts with
+   `https://downloads.vera20k.org/releases/vX.Y.Z/`.
 
    ```bash
    for p in windows macos macos-x64 linux linux-arm64; do
@@ -98,36 +235,26 @@ disabled (`gh workflow list --all` shows its state). By hand:
    done
    ```
 
-5. The Android APK is released from the Android shell, not here. Package the same tag there,
-   tell the maintainer, and let them approve its `sign` job in that repository's
-   `android-signing` environment:
+3. Check `https://vera20k.org/download/android` separately against the published
+   shell APK for this version and engine commit. Report missing website support or a
+   stale download. Keep deployments and announcements separate unless requested.
 
-   ```bash
-   gh workflow run android-release.yml -R YuriPlanet/vera20k-shell -f engine_ref=vX.Y.Z
-   ```
+## After release
 
-   It accepts only the tag of a published release whose commit is on main. A dev build's tag
-   gives a pre-release there; a stable tag gives a draft. Install the draft's APK over an older
-   official build on an ARM64 device (fresh install, game-file import, a match, an update that
-   keeps imported files and a save) before publishing it with
-   `gh release edit <tag> -R YuriPlanet/vera20k-shell --draft=false --latest`.
-6. In a PR, raise all ten tracked versions (`Cargo.toml`, `src/Cargo.toml`,
-   `android/lib_main/Cargo.toml`, `android/lib_mappic/Cargo.toml` and their four `Cargo.lock`
-   entries, plus `integrations/launcher/src-tauri/Cargo.toml` and its entry in that folder's
-   `Cargo.lock`) above the release with `python -m tools.version_sync --set X.Y.Z`, and verify
-   they agree with `python -m tools.version_sync --check`. This allows the development build
-   workflow to start again; both PR CI and `release.yml` refuse any mismatch.
+In a PR, raise the ten tracked engine, Android bridge and launcher manifest and lockfile
+versions above the release with `python3 -m tools.version_sync --set X.Y.Z`. Verify
+with `python3 -m tools.version_sync --check`. This enables future dev builds.
+PR CI and `release.yml` reject mismatched versions.
 
-For example, after publishing `v0.2.0`, main can move to `0.2.1` for future development
-builds while `v0.2.0` remains Latest.
+## Release safeguards
 
-Dev builds run from `main`: the `macos-signing` environment allows only that exact
-branch, so an arbitrary dispatched branch cannot read the Apple credentials.
+Dev builds run from `main`. The `macos-signing` environment allows only that exact
+branch to read the Apple credentials.
 The separate signing job must pass before updater tests or publication. Stable
 promotion keeps the notarized installer bytes unchanged. See
 [Mac signing](../../../.github/release/macos/README.md) for environment setup and
 resuming a submission that outlasted the job. A patch release from another branch
-needs a separate, explicitly authorized signing policy; do not widen the environment
+needs a separate, explicitly authorized signing policy. Do not widen the environment
 to an arbitrary branch pattern.
 
 The repository ruleset `Release tags` lets only repository admins create, move or delete a tag
@@ -135,14 +262,14 @@ other than a dev build's (`v*-*`), so nobody else can publish a release under a 
 number. The workflow's token is not an admin and makes only dev build tags.
 `gh api repos/YuriPlanet/vera20k/rulesets` lists it.
 
-A published release cannot change: GitHub keeps its tag and installers, and a deleted
-release's version number cannot be used again. To stop a bad one reaching more players, make
-the release before it Latest and roll `latest.json` back to it (`.github/release/downloads.md`,
-Stop a bad release), then fix forward with a new version.
+GitHub locks published tags and installers. A deleted release's version number
+cannot be used again. For an authorized rollback make the previous release Latest
+and roll `latest.json` back per [Stop a bad release](../../../.github/release/downloads.md#stop-a-bad-release).
+Fix forward with a new version.
 
 ## Only with the maintainer's yes
 
 - Deleting a release or a tag.
 - Changing the `Release tags` ruleset.
 - Stopping a release by rolling `latest.json` back.
-- Deleting dev builds; the workflow prunes them past the newest ten.
+- Deleting dev builds by hand. The workflow prunes published dev builds past the newest ten.

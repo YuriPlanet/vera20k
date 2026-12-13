@@ -91,8 +91,8 @@ Du behöver:
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
-cp config.toml.example config.toml
-# Redigera config.toml och ange din spelmapp i ra2_dir innan du kör:
+cp VERA.INI.example VERA.INI
+# Redigera VERA.INI och ange din spelmapp i GameDir innan du kör:
 cargo run --release --bin vera20k
 ```
 

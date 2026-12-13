@@ -6,9 +6,9 @@ lang: tr
 
 # Harekât serileri
 
-Bir seri `campaigns/<seri>/campaign.ini` dosyasında bulunur. Her görev bir harita belirtir ve kuralları, rolleri, güzergâhları ve sonraki göreve aktarılacak durumu ayarlayabilir. Kılavuz tek haritayla başlar. Görev daha fazla oyuncu gerektirdiğinde roller eklenir.
+Bir seri `campaigns/<seri>/campaign.ini` dosyasında bulunur. Her görev bir harita belirtir ve kuralları, rolleri, güzergâhları ve sonraki göreve aktarılacak durumu ayarlayabilir. Oyuncular aynı tarafı birlikte yönetebilir veya farklı roller üstlenebilir.
 
-`asset campaign-check` ile oda açmadan bir görevi çalıştırırsınız. Oynanabilir bir oturum için hazırlanmış görev, tek oyunculu bir odada ya da atanan her rol için bir oyuncuyla çalışır. İnternet odaları ayrıca lobi desteği gerektirir. Olağan **Harekât** menüsü, oyunun `battlemd.ini` harekât listesini kullanır.
+`asset campaign-check` ile oda açmadan bir görevi çalıştırabilirsiniz. Birlikte oynamak için LAN odası açın. İnternet odaları ayrıca lobi desteği gerektirir. Olağan **Harekât** menüsü, oyunun `battlemd.ini` harekât listesini kullanır.
 
 [Anahtar başvurusu](campaign-manifest-keys.md) her bölüm için kabul edilen değerleri, varsayılanları ve okuma noktalarını listeler.
 
@@ -27,7 +27,9 @@ campaigns/broken-line/
 Map=maps/opening.map
 ```
 
-Bu dosyayla hazırlanmış görev, haritanın `[Basic] Player` bölümünde adı geçen fraksiyonu kullanır. Yazar denetimi görevi tek yerel kaynakla çalıştırır. Aynı görevi içeren odada tek oyun yeri vardır.
+Varsayılan olarak odadaki tüm oyuncular haritanın `[Basic] Player` ayarında belirtilen tarafı yönetir. Birimler, binalar ve bütçe ortaktır. Yerel denetim görevi tek oyuncuyla çalıştırır.
+
+Haritayı değiştirmeniz gerekmez. İki ila dört oyuncu için `[Stage Opening]` bölümüne `MinPlayers=2` ve `MaxPlayers=4` ekleyin. Tek oyunculu görevler için `MaxPlayers=1` kullanın.
 
 `campaign.ini` dosyasını UTF-8 olarak kaydedin ve 64 KiB sınırında tutun. Noktalı virgül yorum başlatır. Bölüm adları, anahtarlar, görev, rol ve güzergâh kimlikleri ASCII büyük-küçük harf duyarsız karşılaştırılır. Kimlikler ASCII harfleri, rakamları, alt çizgi ve tire kullanır. Harita yolu seri klasörüne göredir ve eğik çizgi kullanır. Hem bildirim hem de haritaları seri içinde çözümlenmelidir. Sürücü harfi, üst klasör bölümü veya `CON` ve `COM1` gibi ayrılmış Windows aygıt adları olmadan sıradan dosya adları kullanın.
 
@@ -103,8 +105,8 @@ Görevi ve salt okunur rol ile yetki özetini **Diplomasi** altında göstermek 
 
 Seriyi oyun klasöründe veya etkin modda `campaigns/<seri>/` altına koyun. Her oyuncu aynı oyun derlemesine, kurallara ve harekât dosyalarına ihtiyaç duyar. Haritaların eklediği dosyalar dahil klasör düzenini koruyun. İki konumda da aynı adlı seri varsa etkin mod sağlar.
 
-1. Bir LAN odası kurun. Mod listesinde harekâtı başlığıyla seçin. **Standart çok oyunculu** olağan oyun modlarına döner. Harekât listesi, sunucuda en az bir okunabilir `campaign.ini` olduğunda görünür.
-2. Bir görev ve zorluk seçin. Görev roller listeliyorsa **Rol** sütununda her oyuncuya bir rol atayın. İki farklı rol aynı fraksiyonu kullanabilir. Rol listesi olmayan görev `[Basic] Player` kullanır ve tek oyuncu yeri alır.
+1. Bir LAN odası açın. Mod listesinde kurulu harekâtlar ve özel seriler bulunur. Haritayı arşivden çıkarmadan ve `campaign.ini` oluşturmadan kurulu harekâtı ve haritayı doğrudan seçebilirsiniz.
+2. Görevi ve zorluk seviyesini seçin. **Ortak taraf** seçiliyken herkes `[Basic] Player` ile belirtilen tarafı yönetir. Aynı rolü birden fazla oyuncuya vererek tarafı ve yetkileri paylaşmalarını sağlayabilirsiniz. `+` işareti alınmış rolleri gösterir. Önce boş roller dağıtılır, sonra ek oyunculara ilk rol verilir. Başlamadan önce dağılımı kontrol edin.
 3. Oda hazır olduğunda başlatın. Eksik rol, uyuşmayan dosyalar veya görev sınırları dışındaki oyuncu sayısı maçın başlamasını engeller.
 
 İnternet odaları, `campaign_rooms` duyuran ve harekât seçeneklerini kabulde, başlangıçta ve izleyicilere ileten bir WOL lobisi gerektirir. İnternet lobisi harekât odalarının kullanılamadığını bildirirse LAN kullanın. [Ağ başvurusu](../en/Networking.md#multiplayer-campaign-rooms)

@@ -390,16 +390,17 @@ impl attack_mission::ExitHost for WorldExit<'_> {
     }
 
     fn enter_idle_mode(&mut self) {
-        crate::sim::aircraft::enter_idle_mode_after_attack(
+        crate::sim::aircraft::enter_idle_mode_with(
             self.sim,
             self.id,
             self.rules,
             &mut self.effects,
+            crate::sim::aircraft::IdleEntry::AfterAttack,
         );
     }
 
     fn try_next_planning_node(&mut self) -> bool {
-        self.sim.try_next_planning_node(self.id, self.rules)
+        self.sim.planning_start_actor(self.id, self.rules)
     }
 
     fn resume_attack_move(&mut self) -> bool {
