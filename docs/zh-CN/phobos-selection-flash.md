@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-用 `--features phobos` 构建后，本地玩家选中某个单位时，该单位会短暂闪一下。
+Phobos 可以让本地玩家选中的单位短暂闪烁。VERA20K 暂未支持此设置。
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini
@@ -20,7 +20,9 @@ ShowFlashOnSelecting=yes       ; 客户端开关，默认 no
 
 两项设置都允许时，选中才会闪光：客户端开关须为 `yes`，且时长大于 0；被选中的对象还必须由当前玩家控制（`GetOwningHouse()->IsControlledByCurrentPlayer()`）。电脑控制的单位从不闪光。
 
-## VERA20K 的归属
+## 尚未启用的实现
+
+以下代码在当前版本中尚未启用，启动选项和地图设置都无法开启这些功能。
 
 - `rules/phobos_selection_flash.rs`：`[AudioVisual] SelectionFlashDuration`（`RulesExt::LoadBeforeTypeData`，构造函数默认 0）。
 - `app/persistence/phobos_settings.rs`：`[Phobos] ShowFlashOnSelecting`，从导入的玩家配置里读取（Phobos 直接读 `RA2MD.INI [Phobos]`；VERA 会把该文件导入 `VERA.INI`）。
