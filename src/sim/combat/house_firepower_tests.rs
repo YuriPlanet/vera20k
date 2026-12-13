@@ -173,6 +173,8 @@ fn per_type_occupy_damage_multiplier_replaces_the_global_stage() {
     let (sim, rules) = scene(100, 1f64.to_bits());
     let mut snap = super::super::build_attacker_snapshot(
         sim.substrate.entities.get(1).unwrap(),
+        sim.substrate.entities.body_facing(1).unwrap(),
+        sim.substrate.entities.mission(1).unwrap(),
         super::super::TargetKind::Entity(2),
         None,
     );
@@ -197,7 +199,7 @@ fn per_type_bunker_damage_multiplier_replaces_the_global_stage() {
     let type_id = sim.interner.intern("BUNK");
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             3,
             10,
             10,
@@ -219,6 +221,8 @@ fn per_type_bunker_damage_multiplier_replaces_the_global_stage() {
         .set_bunker_link_for_test(BunkerLink::Installed(3));
     let mut snap = super::super::build_attacker_snapshot(
         sim.substrate.entities.get(1).unwrap(),
+        sim.substrate.entities.body_facing(1).unwrap(),
+        sim.substrate.entities.mission(1).unwrap(),
         super::super::TargetKind::Entity(2),
         None,
     );
@@ -243,7 +247,7 @@ fn per_type_bunker_rof_multiplier_replaces_the_global_stage() {
     let type_id = sim.interner.intern("BUNK");
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             3,
             10,
             10,
@@ -265,6 +269,8 @@ fn per_type_bunker_rof_multiplier_replaces_the_global_stage() {
         .set_bunker_link_for_test(BunkerLink::Installed(3));
     let snap = super::super::build_attacker_snapshot(
         sim.substrate.entities.get(1).unwrap(),
+        sim.substrate.entities.body_facing(1).unwrap(),
+        sim.substrate.entities.mission(1).unwrap(),
         super::super::TargetKind::Entity(2),
         None,
     );
@@ -290,6 +296,8 @@ fn per_type_occupy_rof_multiplier_replaces_the_global_stage() {
     let (mut sim, rules) = scene(100, 1f64.to_bits());
     let mut snap = super::super::build_attacker_snapshot(
         sim.substrate.entities.get(1).unwrap(),
+        sim.substrate.entities.body_facing(1).unwrap(),
+        sim.substrate.entities.mission(1).unwrap(),
         super::super::TargetKind::Entity(2),
         Some(super::super::GarrisonSnapshot {
             fire_index: 0,
@@ -319,6 +327,8 @@ fn per_type_occupancy_overrides_require_the_phobos_switch() {
     assert!(!rules.phobos());
     let mut snap = super::super::build_attacker_snapshot(
         sim.substrate.entities.get(1).unwrap(),
+        sim.substrate.entities.body_facing(1).unwrap(),
+        sim.substrate.entities.mission(1).unwrap(),
         super::super::TargetKind::Entity(2),
         Some(super::super::GarrisonSnapshot {
             fire_index: 0,
@@ -358,7 +368,7 @@ fn per_type_occupancy_overrides_require_the_phobos_switch() {
     let type_id = sim.interner.intern("BUNK");
     sim.substrate
         .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
+        .insert_pair(GameEntity::new_at_frame_zero_for_test(
             3,
             10,
             10,

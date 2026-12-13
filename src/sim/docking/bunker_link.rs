@@ -336,8 +336,8 @@ pub(crate) fn emit_bunker_wall_sound(
     let Some((b, b_status)) = substrate.entities.get_with_status(building_id) else {
         return;
     };
-    let world = crate::sim::movement::ground_pose::object_location(b, b_status.on_bridge(), terrain)
-        .into();
+    let world =
+        crate::sim::movement::ground_pose::object_location(b, b_status.on_bridge(), terrain).into();
     let type_sound = if rules.phobos() {
         interner
             .object_type(b.type_ref(), rules)
@@ -1933,7 +1933,10 @@ mod tests {
             "the bunker dies to the splash"
         );
         let (tank, tank_core) = sim.substrate.entities.get_with_core(1).unwrap();
-        assert!(tank_core.status().is_object_alive(), "the installed tank survives");
+        assert!(
+            tank_core.status().is_object_alive(),
+            "the installed tank survives"
+        );
         assert_eq!(
             tank_core.health().current(),
             400,
