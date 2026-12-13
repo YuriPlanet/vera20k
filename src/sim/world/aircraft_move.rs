@@ -540,7 +540,7 @@ impl move_mission::MoveHost for WorldMove<'_> {
             return false;
         }
         let area_guard_queued = entity.mission.queued().known() == Some(MissionType::AreaGuard);
-        if !self.sim.try_next_planning_node(self.id, self.rules) && !area_guard_queued {
+        if !self.sim.planning_start_actor(self.id, self.rules) && !area_guard_queued {
             enter_idle_mode_for(self.sim, self.id, self.rules, &mut self.effects);
         }
         true

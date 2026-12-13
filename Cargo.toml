@@ -511,7 +511,8 @@ unsafe_op_in_unsafe_fn = "deny"
 redundant_lifetimes = "deny"
 # `phobos` and `verax` are no features (see `[features]`): their gates mark
 # unported code that no build compiles, so the values are declared, not warned.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("phobos", "verax"))'] }
+# Only the instrumented game in .github/release/pgo.py runs the training scenarios.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("phobos", "verax"))', 'cfg(vera20k_pgo_train)'] }
 
 # --- Build speed ---
 # Optimize all code at opt-level 1 in dev builds. The game rebuilds sprite

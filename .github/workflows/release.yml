@@ -49,7 +49,7 @@ name: Release
 # `toolchain: stable` in place of its @stable branch. Refresh the pins about
 # once a year, to releases that have been out for a few weeks.
 #
-# Each native runner instruments the shipping game and sim-bench, trains on headless
+# Each native runner instruments the game, trains it on headless
 # retail gameplay and uses its own merged Rust LLVM profile to rebuild the game before
 # packaging (.github/release/pgo.py). Stable promotion keeps those exact bytes.
 #
@@ -225,8 +225,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Use ThinLTO on Windows and both Macs to parallelize the two
-          # instrumented links and the final optimized game link.
+          # Use ThinLTO on Windows and both Macs to parallelize both
+          # the instrumented and optimized game links.
           - os: windows-latest
             target: windows-x64
             rust-target: x86_64-pc-windows-msvc

@@ -572,20 +572,20 @@ pub(super) fn manage_siege_choppers(
             continue;
         }
         let range = profile.deployed_range;
-        let has_target_in_range = view.seen.iter().any(|enemy| {
-            matches!(
-                enemy.kind,
-                Kind::Defense | Kind::Building | Kind::Vehicle | Kind::Harvester
-            ) && !profiles.get(enemy.type_id).is_some_and(|p| p.flies)
-                && distance_sq(enemy.cell, unit.cell) <= range * range
-        });
-        let has_target_nearby = view.seen.iter().any(|enemy| {
-            matches!(
-                enemy.kind,
-                Kind::Defense | Kind::Building | Kind::Vehicle | Kind::Harvester
-            ) && !profiles.get(enemy.type_id).is_some_and(|p| p.flies)
-                && distance_sq(enemy.cell, unit.cell) <= (range + 2) * (range + 2)
-        });
+        let targets = || {
+            view.seen.iter().filter(|enemy| {
+                (!tuning.next_gen || orders.needs_fire(enemy))
+                    && matches!(
+                        enemy.kind,
+                        Kind::Defense | Kind::Building | Kind::Vehicle | Kind::Harvester
+                    )
+                    && !profiles.get(enemy.type_id).is_some_and(|p| p.flies)
+            })
+        };
+        let has_target_in_range =
+            targets().any(|enemy| distance_sq(enemy.cell, unit.cell) <= range * range);
+        let has_target_nearby =
+            targets().any(|enemy| distance_sq(enemy.cell, unit.cell) <= (range + 2) * (range + 2));
         let enemy_underneath = view.seen.iter().any(|enemy| {
             enemy.kind.fights() && distance_sq(enemy.cell, unit.cell) <= 3 * 3
         });
@@ -605,9 +605,7 @@ pub(super) fn manage_siege_choppers(
                 }
                 // Focus nearest defense or building in artillery range before
                 // holding the chopper so advance() does not move it away.
-                if let Some(target) = view
-                    .seen
-                    .iter()
+                if let Some(target) = targets()
                     .filter(|e| {
                         matches!(e.kind, Kind::Defense | Kind::Building)
                             && distance_sq(e.cell, unit.cell) <= range * range
@@ -615,6 +613,9 @@ pub(super) fn manage_siege_choppers(
                     .min_by_key(|e| (e.kind != Kind::Defense, distance_sq(e.cell, unit.cell), e.id))
                 {
                     orders.attack(state, &[unit], target);
+                    if tuning.next_gen {
+                        record_siege_damage(sim, profiles, orders, unit, profile, target);
+                    }
                 }
                 orders.hold(unit.id);
             } else {
@@ -662,12 +663,28 @@ pub(super) fn manage_siege_choppers(
     }
 }
 
+fn record_siege_damage(
+    sim: &Simulation,
+    profiles: &Profiles,
+    orders: &mut Orders<'_>,
+    unit: &Own,
+    profile: &Profile,
+    enemy: &Seen,
+) {
+    if let Some(target) = profiles.get(enemy.type_id) {
+        let d = distance_sq(unit.cell, enemy.cell);
+        let damage = objective::damage_in_reach(sim, unit, profile, enemy, target, d);
+        orders.assign_damage(enemy, damage);
+    }
+}
+
 /// Orders long-range ground siege units (`siege_range >= 8`, e.g. Prism Tank,
 /// V3, Magnetron, deployed Siege Chopper) in `group` to focus enemy defenses or
 /// power plants from standoff range during `Mode::Advance`.
 ///
 /// Returns IDs of siege units given an explicit standoff target this think.
 pub(super) fn focus_siege_standoff(
+    sim: &Simulation,
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
@@ -684,6 +701,7 @@ pub(super) fn focus_siege_standoff(
             continue;
         };
         if profile.siege_range < 8 || unit.deploy_transitioning || (profile.flies && !unit.deployed)
+            || (tuning.next_gen && orders.held(unit.id))
         {
             continue;
         }
@@ -693,7 +711,8 @@ pub(super) fn focus_siege_standoff(
             .seen
             .iter()
             .filter(|e| {
-                distance_sq(e.cell, unit.cell) <= reach * reach
+                (!tuning.next_gen || orders.needs_fire(e))
+                    && distance_sq(e.cell, unit.cell) <= reach * reach
                     && profiles.get(e.type_id).is_some_and(|their| {
                         (e.kind == Kind::Defense || their.power > 0) && profile.rate_vs(their) > 0
                     })
@@ -701,6 +720,9 @@ pub(super) fn focus_siege_standoff(
             .min_by_key(|e| (e.kind != Kind::Defense, distance_sq(e.cell, unit.cell), e.id));
         if let Some(target) = target {
             orders.attack(state, &[unit], target);
+            if tuning.next_gen {
+                record_siege_damage(sim, profiles, orders, unit, profile, target);
+            }
             orders.hold(unit.id);
             handled.push(unit.id);
         }

@@ -161,6 +161,14 @@ def _current_identity(path: Path, recorded) -> tuple | None:
     return _dependency_identity(path)
 
 
+def _apple_dwarfdump() -> Path | None:
+    # Apple's objdump is LLVM and does not implement GNU --dwarf=info,no-follow-links.
+    tool = Path('/Library/Developer/CommandLineTools/usr/bin/llvm-dwarfdump')
+    if sys.platform == 'darwin' and shutil.which('objdump') == '/usr/bin/objdump' and tool.is_file():
+        return tool
+    return None
+
+
 def _inspection_revision() -> str:
     # Successful references depend only on the executable and inspector. Their
     # existence/identity is checked afresh each pass, including missing paths.
@@ -174,6 +182,8 @@ def _inspection_revision() -> str:
     for name in ('readelf', 'objdump'):
         tool = shutil.which(name)
         digest.update(repr((sys.platform, name, tool, _identity(Path(tool).resolve()) if tool else None)).encode())
+    if tool := _apple_dwarfdump():
+        digest.update(repr((tool, _identity(tool.resolve()))).encode())
     return digest.hexdigest()
 
 
@@ -689,8 +699,14 @@ def _dependencies(binary: Path) -> set[Path]:
         from tools._cargo_macho import dependencies
         return dependencies(binary)
     if magic[:2] == b'MZ':
-        from tools._cargo_pe import embedded_dwarf
-        if embedded_dwarf(binary):
+        from tools._cargo_pe import check_llvm_dwarf, dwarf_sections
+        sections = dwarf_sections(binary)
+        if sections and (tool := _apple_dwarfdump()):
+            command = [str(tool), '--debug-info', '--debug-types', '--debug-abbrev',
+                       '--recurse-depth=0', str(binary)]
+            _stream(command, lambda lines: check_llvm_dwarf(lines, sections),
+                    env=dict(os.environ, DEBUGINFOD_URLS='', LC_ALL='C'))
+        elif sections:
             _embedded_dwarf(binary, 'objdump', '--dwarf=', required=True)
         return set()
     if magic == b'\x7fELF':
@@ -801,12 +817,10 @@ def _idle_outputs(store: Path, roots, profiles, inventory, used: dict,
     A short reserve takes everything Cargo and rustc wrote there: libraries, build
     scripts, fingerprints and executables, the latest build --resolve names
     included, and what the finalized sessions' own groups leave: rustc's lock file
-    beside each session and sessions a stopped build left. cargo_run seeds only a
-    missing profile, so with the directory gone the next build seeds its
+    beside each session and sessions a stopped build left. The next build seeds
     dependencies from another cache (_cargo_seed) and compiles the rest. The pass
     keeps what an executable it keeps names, PE images and debug sidecars, which
-    it does not pair with their executables; a profile it keeps any file of
-    compiles all its dependencies again.
+    it does not pair with their executables. Retained units are never reseeded.
 
     On 2026-11-29 the live caches held 40 GiB, almost none of it incremental, while
     free space sat at 11.6 GiB: a pass found the reserve short and nothing it could
@@ -893,9 +907,19 @@ class _Eviction:
         return True
 
 
-def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) -> dict:
-    """Called ONLY while cargo_run holds its build lock; never apply an old plan."""
+def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False,
+                idle_roots: set[Path] | None = None, old_variants: set[Path] | None = None,
+                recheck_idle=None) -> dict:
+    """Called ONLY while cargo_run holds its build lock; never apply an old plan.
+
+    An optional background sweep narrows deletion to idle, unlocked caches
+    and explicitly selected old variants of incremental sessions.
+    Still inspect every live binary, including those outside the sweep.
+    """
     from tools.cargo_run import build_processes
+    if old_variants and idle_roots is None:
+        raise ValueError('Old variants require a restricted background sweep')
+    old_variants = old_variants or set()
     receipt = {'schema': 1, 'started_unix': time.time(), 'dry_run': dry_run,
                'policy': asdict(policy), 'state': 'blocked', 'errors': [], 'notes': [],
                'removed_files': [], 'removed_allocated_bytes': 0, 'removed_logical_bytes': 0}
@@ -904,6 +928,8 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
     receipt['inspection_cache'] = {'hits': 0, 'misses': 0, 'failure_hits': 0}
     try:
         abandoned = _abandoned_roots(root, store)
+        if idle_roots is not None:
+            abandoned &= idle_roots
         receipt['abandoned_roots'] = sorted(map(str, abandoned))
         if not dry_run:
             # Only resolve_binary reads a latest record, for its live checkout.
@@ -979,6 +1005,14 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 store, roots, profiles, inventory, links, binaries - published)
             outputs, output_locked = _idle_outputs(
                 store, roots, profiles, inventory, used, idle_before) if short else ({}, set())
+            if idle_roots is not None:
+                # An interrupted build can leave recent files behind an old
+                # registry timestamp. Keep that whole profile, including its
+                # binaries, so they still protect all their debug inputs.
+                superseded = set()
+                outputs = {profile: files for profile, files in outputs.items()
+                           if profile.parent in idle_roots and profile in uses
+                           and all(inventory[path].st_mtime < idle_before for path in files)}
             idle = {path: profile for profile, paths in outputs.items() for path in paths}
             receipt['superseded_executables'] = sorted(map(str, superseded))
             # The checkouts whose held lock alone kept an otherwise reclaimable
@@ -1073,7 +1107,13 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 if any(directory == session or directory.is_relative_to(session) for directory in skipped):
                     continue
                 kind = WORKING_SET if newest[session.parent][1] == session else DISPOSABLE
-                groups.append(_Group(sorted(paths), True, max(inventory[path].st_mtime_ns for path in paths),
+                age = max(inventory[path].st_mtime_ns for path in paths)
+                if (session in old_variants and session_profiles[session] in uses
+                        and age < idle_before * 1e9):
+                    # An old hash loses only this finalized incremental session.
+                    # Never start working-set or profile eviction on its behalf.
+                    kind = DISPOSABLE
+                groups.append(_Group(sorted(paths), True, age,
                                      kind, frozenset().union(*(needed.get(path, ()) for path in paths)),
                                      session_profiles[session] if kind == WORKING_SET else None))
             # The rest of an idle profile, for a short reserve; see _idle_outputs.
@@ -1089,6 +1129,16 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                     paths.sort(key=lambda path: (path not in binaries, str(path)))
                     groups.append(_Group(paths, False, max(inventory[path].st_mtime_ns for path in paths),
                                          WORKING_SET, frozenset(), profile, True))
+            if idle_roots is not None:
+                # A warm profile can lose only a nominated, complete old
+                # session. Even its orphaned deps and fingerprints stay.
+                groups = [group for group in groups
+                          if group.kind == ABANDONED or group.paths[0] in idle
+                          or (group.incremental and group.kind == DISPOSABLE
+                              and group.paths[0].parent in old_variants
+                              and group.age < idle_before * 1e9)]
+                receipt['eligible_old_variants'] = sorted(str(group.paths[0].parent) for group in groups
+                                                         if group.paths[0].parent in old_variants)
             # Disposable files go oldest first; an object an older executable names
             # sorts after it, never alone first. Working sets follow, whole cache
             # profiles least recently used first.
@@ -1131,6 +1181,12 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             # cooperating tasks; stat checks also detect external mutation.
             if build_processes():
                 raise ValueError('Unwrapped Cargo/rustc became active; no deletion')
+            if idle_roots is not None:
+                protected_roots = idle_roots | {session.parents[3] for session in old_variants}
+                if any(_checkout_running(store, path.name) for path in protected_roots):
+                    raise ValueError('A build requested an idle cache during inspection; no deletion')
+                if recheck_idle is not None and not recheck_idle():
+                    raise ValueError('Cache activity changed during inspection; no deletion')
             # A cache abandoned since inventory waits for the next pass.
             if not abandoned <= _abandoned_roots(root, store):
                 raise ValueError('Abandoned cache ownership changed during inspection')
@@ -1232,8 +1288,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                         cleared.append(group.profile)
                 projected_total, projected_incremental = remaining_total, remaining_incremental
                 # An idle profile's emptied directories go too, deepest first (never
-                # rmtree): _cargo_seed seeds only a missing profile, and takes one
-                # with a fingerprint directory as its source.
+                # rmtree). Even an empty fingerprint tree prevents reseeding.
                 for profile in cleared:
                     for directory, _, _ in os.walk(profile, topdown=False):
                         try:
@@ -1285,6 +1340,18 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
             for device, count in measured.items()}
     receipt['finished_unix'] = time.time()
     receipt['notes'] = list(dict.fromkeys(receipt['notes']))
+    if idle_roots is not None:
+        # A restricted sweep says nothing about whether a normal pass is due.
+        # Keep a bounded summary outside the build runner's receipt history.
+        path = store / ('idle-preview.json' if dry_run else 'idle-sweep.json')
+        summary = {k: v for k, v in receipt.items()
+                   if k not in ('selected_files', 'removed_files', 'notes', 'degraded_debug_inputs')}
+        summary.update(selected_count=len(receipt.get('selected_files', ())),
+                       removed_count=len(receipt['removed_files']),
+                       degraded_count=len(receipt['degraded_debug_inputs']))
+        _write(path, summary)
+        receipt['receipt_path'] = str(path)
+        return receipt
     path = store / 'retention' / f'{time.time_ns()}-{uuid.uuid4().hex[:8]}.json'
     _write(path, receipt)
     receipt['receipt_path'] = str(path)

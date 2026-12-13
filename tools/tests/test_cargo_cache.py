@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tools import _cargo_cache as cache
-from tools import cargo_run
+from tools import cargo_run, storage_maintenance
 
 
 class CacheTests(unittest.TestCase):
@@ -565,6 +565,224 @@ class CacheTests(unittest.TestCase):
             required, label, linked, linked_object, sidecar, active, running)))
         # No empty fingerprint tree is left to pass for a seed source (_cargo_seed).
         self.assertFalse((self.target / 'debug' / '.fingerprint').exists())
+
+    def test_idle_maintenance_preserves_whole_recent_checkout_and_saved_inputs(self):
+        old = self.write('debug/deps/libold.rlib')
+        needed = self.write('debug/deps/saved.rcgu.o')
+        self.write('debug/.fingerprint/crate/fingerprint')
+        self.used('debug', 7200)
+        label, _ = self.label()
+        active, target = self.worktree('active')
+        cached = [self.put(target, 'debug/deps/orphan.rcgu.o'), *self.sessions(target, 'debug')]
+        self.used('debug', 20, checkout=active, target=target)
+        self.put(target, 'debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(cache, '_dependencies', side_effect=lambda binary: {needed}):
+            preview = storage_maintenance.maintain(self.root, dry_run=True)
+            self.assertEqual(preview['state'], 'planned', preview)
+            self.assertTrue(old.exists())
+            result = storage_maintenance.maintain(self.root)
+            self.assertEqual(result['state'], 'trimmed', result)
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'cooldown')
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in [label, needed, *cached]))
+        self.assertIsNone(cache._last_applied_pass(self.store))
+        self.assertEqual(json.loads(Path(result['receipt']).read_text())['removed_count'], 2)
+
+    def test_recent_incremental_file_protects_profile_with_stale_registration(self):
+        self.used('debug', 7200)
+        library = self.write('debug/deps/libold.rlib')
+        fingerprint = self.write('debug/.fingerprint/crate/fingerprint')
+        graph = self.write('debug/incremental/crate-1/s-final/dep-graph.bin',
+                           age=time.time() - 60)
+        with (patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=100)),
+              patch.object(storage_maintenance, '_open_roots', return_value=set())):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['removed_bytes'], 0)
+        self.assertTrue(all(path.exists() for path in (library, fingerprint, graph)))
+
+    def test_idle_maintenance_never_queues_or_scans_above_trigger(self):
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=30_000_000_000)), \
+                patch.object(cargo_run, 'build_store', side_effect=AssertionError):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'reserve_met')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                cargo_run.file_lock(self.store / 'cargo.lock', time.monotonic() + 1):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'busy')
+            self.assertFalse(list((self.store / 'cargo.waiters').glob('*.wait')))
+        with patch.object(cache.shutil, 'disk_usage', side_effect=[
+                SimpleNamespace(free=1), SimpleNamespace(free=30_000_000_000)]):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'reserve_met')
+
+    def test_maintenance_joins_fifo_only_with_sustained_pressure_and_cold_cache(self):
+        self.used('debug', 7200)
+        self.write('debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=27_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(cargo_run, 'build_processes', return_value=['cargo']), \
+                patch.object(cargo_run, 'build_lock', side_effect=TimeoutError) as lock:
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'busy')
+            lock.assert_not_called()
+            self.assertEqual(storage_maintenance.maintain(self.root, sustained=True)['state'], 'busy')
+            lock.assert_called_once_with(self.store / 'cargo.lock', 1800)
+
+    def test_queued_visit_refreshes_measurements_and_honors_a_new_sweep(self):
+        self.used('debug', 7200)
+        queued = []
+        low = SimpleNamespace(free=24_000_000_000)
+        high = SimpleNamespace(free=34_000_000_000)
+        with patch.object(cache.shutil, 'disk_usage', side_effect=[low, high]), \
+                patch.object(storage_maintenance, '_cold_roots', return_value={self.target}), \
+                patch.object(cargo_run, 'build_lock', side_effect=TimeoutError):
+            result = storage_maintenance.maintain(self.root, sustained=True, on_queue=queued.append)
+            self.assertEqual(queued, [dict(state='queued', free_bytes=low.free)])
+            self.assertEqual(result, dict(state='reserve_met', free_bytes=high.free))
+
+        @contextmanager
+        def wait_for_sweep(path, seconds):
+            cache._write(self.store / 'idle-sweep.json', {})
+            yield
+
+        with patch.object(cache.shutil, 'disk_usage', return_value=low), \
+                patch.object(storage_maintenance, '_cold_roots', return_value={self.target}), \
+                patch.object(cargo_run, 'build_lock', side_effect=wait_for_sweep), \
+                patch.object(cache, 'trim_locked', side_effect=AssertionError):
+            result = storage_maintenance.maintain(self.root, sustained=True)
+            self.assertEqual(result['state'], 'cooldown')
+
+    @unittest.skipUnless(os.name == 'posix', 'lsof process inspection')
+    def test_development_server_protects_only_its_checkout(self):
+        target = self.target.with_name('other')
+        checkouts = {self.target: self.root, target: self.root.with_name('linked')}
+        other = checkouts[target]
+        names = [other / 'launcher/node_modules/server', self.store / 'cargo.lock',
+                 self.target.with_name('unrelated') / 'debug/game', self.root.with_name(self.root.name + '2')]
+        output = b''.join(b'fcwd\0n' + os.fsencode(name) + b'\0\n' for name in names)
+        with patch.object(subprocess, 'check_output', return_value=output):
+            self.assertEqual(storage_maintenance._open_roots(checkouts), {target})
+        with patch.object(subprocess, 'check_output', return_value=b'n' + os.fsencode(self.target / 'debug/app')):
+            self.assertEqual(storage_maintenance._open_roots(checkouts), {self.target})
+
+    def test_maintenance_observes_distinct_abandoned_and_live_grace_periods(self):
+        gone = self.abandoned()
+        recent = self.abandoned('recent', idle=cache.ABANDONED_SECONDS - 60)
+        timing = self.abandoned('timing')
+        self.used('debug', 1200)
+        self.put(timing, 'cargo-timings/report.html')
+        for target in (gone, recent, self.target):
+            self.put(target, 'debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()):
+            result = storage_maintenance.maintain(self.root)
+            self.assertEqual(result['state'], 'trimmed', result)
+        self.assertFalse(gone.exists())
+        self.assertTrue(all(path.exists() for path in (recent, timing, self.target)))
+
+    def test_idle_maintenance_skips_open_and_locked_caches(self):
+        self.used('debug', 7200)
+        file = self.write('debug/.fingerprint/crate/fingerprint')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                patch.object(storage_maintenance, '_open_roots', return_value={self.target}):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'no_idle_cache')
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=1)), \
+                cargo_run.file_lock(self.store / 'checkouts' / f'{self.namespace}.lock', time.monotonic() + 1):
+            self.assertEqual(storage_maintenance.maintain(self.root)['state'], 'no_idle_cache')
+        self.assertTrue(file.exists())
+
+    def _variants(self, ages, profile='debug', name='example'):
+        self.write(f'{profile}/.fingerprint/crate/fingerprint')
+        result = []
+        for i, seconds in enumerate(ages):
+            path = f'{profile}/incremental/{name}-{i:013d}/s-hp0mw9luv5-02f270t-3ng930jof3hmy262n56hrmjzq'
+            for marker in ('query-cache.bin', 'dep-graph.bin', 'work-products.bin'):
+                self.write(f'{path}/{marker}', content=b'RSIC' + bytes(8192), age=100000 - seconds)
+            result.append(self.target / path)
+        self.used(profile, 1200)
+        return result
+
+    def test_old_variants_never_evict_profile_or_two_newest_hashes(self):
+        old, middle, newest = self._variants([12000, 11000, 10000])
+        other = self._variants([14000], name='unrelated')
+        fast = self._variants([13000, 12000], profile='fast')
+        kept = self.write('debug/deps/current.rcgu.o')
+        fingerprint = self.target / 'debug/.fingerprint/crate/fingerprint'
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1):
+            preview = storage_maintenance.maintain(self.root, dry_run=True)
+            self.assertEqual(preview['state'], 'planned', preview)
+            self.assertTrue(old.is_dir())
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['profiles'], [])
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in (middle, newest, *other, *fast, kept, fingerprint)))
+        receipt = json.loads(Path(result['receipt']).read_text())
+        self.assertEqual(receipt['eligible_old_variants'], [str(old)])
+        self.assertEqual(receipt['removed_count'], 3)
+
+    def test_old_variants_require_age_unambiguous_order_and_complete_sessions(self):
+        now = 100000
+        old, middle, newest = self._variants([9000, 9000, 7200])
+        def eligible():
+            return storage_maintenance._variant_sessions(self.target / 'debug', now)
+        self.assertEqual(eligible(), {})
+        os.utime(middle / 'work-products.bin', (now - 8000, now - 8000))
+        self.assertEqual(set(eligible()), {old})
+        extra = old.parent / 's-hp0mw9luv5-02f270t-working'
+        extra.mkdir()
+        self.assertEqual(eligible(), {})
+        extra.rmdir()
+        os.utime(old / 'dep-graph.bin', (now - 1200, now - 1200))
+        # The refreshed graph becomes newest, making the former middle
+        # hash the only candidate. None qualify within the hour.
+        self.assertEqual(set(eligible()), {middle})
+        self.assertEqual(storage_maintenance._variant_sessions(self.target / 'debug', now - 5400), {})
+        os.utime(old / 'dep-graph.bin', (now - 9000, now - 9000))
+        (newest / 'work-products.bin').unlink()
+        self.assertEqual(eligible(), {})
+
+    def test_old_variant_policy_respects_minimum_backoff_locks_and_open_handles(self):
+        old, _, _ = self._variants([20000, 12000, 7000])
+        def query():
+            return storage_maintenance._old_variants(self.root, self.store, time.time())
+        self.assertEqual(query(), set())
+        with patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()) as opened:
+            self.assertEqual(query(), {old})
+            with cargo_run.file_lock(self.store / 'checkouts' / (self.namespace + '.lock'), time.monotonic()):
+                self.assertEqual(query(), set())
+            opened.return_value = {self.target}
+            self.assertEqual(query(), set())
+            opened.return_value = set()
+            self.used('debug', 120)
+            self.assertEqual(query(), set())
+
+    def test_opening_checkout_during_inspection_cancels_variant_removal(self):
+        old, _, _ = self._variants([20000, 12000, 7000])
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', side_effect=[set(), {self.target}]), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'blocked')
+        self.assertTrue(old.is_dir())
+        self.assertIn('activity changed', result['errors'][0])
+
+    def test_old_variant_with_label_input_or_recent_object_stays_whole(self):
+        required, warm, _, _ = self._variants([22000, 20000, 12000, 7000])
+        label, _ = self.label()
+        dependency = self.write(required.relative_to(self.target) / 'required.o')
+        recent = self.write(warm.relative_to(self.target) / 'new.o', age=time.time())
+        with patch.object(cache.shutil, 'disk_usage', return_value=SimpleNamespace(free=21_000_000_000)), \
+                patch.object(storage_maintenance, '_open_roots', return_value=set()), \
+                patch.object(storage_maintenance, 'VARIANT_MINIMUM', 1), \
+                patch.object(cache, '_dependencies', side_effect=lambda binary: {dependency}):
+            result = storage_maintenance.maintain(self.root)
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['removed_bytes'], 0)
+        self.assertTrue(all(path.exists() for path in (recent, dependency, label,
+                                                       required / 'dep-graph.bin', warm / 'dep-graph.bin')))
 
     def test_a_cleared_profile_leaves_no_directory_so_its_next_build_seeds(self):
         # rustc keeps a lock file beside each session, and a stopped build leaves

@@ -4,7 +4,6 @@
 use super::{FrameEffects, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::aircraft::enter_mission::{self, EnterHost, EnterNav};
 use crate::sim::components::{DriveCoord, NavTargetRef};
@@ -400,23 +399,9 @@ impl EnterHost for WorldEnter<'_> {
                 Some(self.rules.overlay_registry()),
             );
         } else {
-            let airfield = aircraft_nearest_friendly_airfield_cell(
-                self.sim.playfield_bounds(),
-                self.sim.playfield_size_height(),
-                &self.sim.substrate.occupancy,
-                &self.sim.substrate.raw_cell_occupation,
-                &self.sim.substrate.entities,
-                &self.sim.interner,
-                &self.sim.terrain_objects,
-                &self.sim.houses,
-                self.sim.map.zone_grid.as_ref(),
-                self.sim.map.path_grid.as_deref(),
-                self.sim.map.resolved_terrain.as_ref(),
-                self.sim.map.overlay_grid.as_ref(),
-                self.sim.session.binary_frame(),
-                self.id,
-                self.rules,
-            );
+            let airfield = self
+                .sim
+                .aircraft_nearest_friendly_airfield_cell(self.id, self.rules);
             self.sim.assign_aircraft_destination(
                 self.id,
                 Some(airfield),
