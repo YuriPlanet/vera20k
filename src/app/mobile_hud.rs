@@ -677,13 +677,12 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
         Command::Building { action } => building_order(ctx, &action),
         Command::Pan { dx, dy } if dx.is_finite() && dy.is_finite() => {
             let scale = ctx.platform.window.scale_factor() as f32;
-            let input = &mut ctx.match_state.input;
-            let zoom = input.zoom_level().max(0.01);
-            let position = (
-                input.camera_x() + dx * scale / zoom,
-                input.camera_y() + dy * scale / zoom,
+            crate::app::input::camera::pan_window_pixels(
+                ctx.match_state.input,
+                ctx.renderer.frame_scale(ctx.frontend.screen),
+                dx * scale,
+                dy * scale,
             );
-            crate::app::input::camera::set_camera_position(input, position);
         }
         Command::Pan { .. } => {}
     }

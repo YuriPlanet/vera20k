@@ -2012,6 +2012,19 @@ fn pinch_starts_on_battlefield(
     )
 }
 
+/// Pan by a displacement in physical window pixels. Convert through both
+/// the Options frame scale and tactical zoom. Carry any running zoom ease
+/// along so that the next frame does not undo the movement.
+pub fn pan_window_pixels(input: &mut MatchInputState, frame_scale: f32, dx: f32, dy: f32) {
+    let scale = frame_scale * input.zoom_level();
+    if !scale.is_finite() || scale <= 0.0 || !dx.is_finite() || !dy.is_finite() {
+        return;
+    }
+    let (x, y) = (dx / scale, dy / scale);
+    input.offset_zoom_anchor_world(x, y);
+    set_camera_position(input, (input.camera_x() + x, input.camera_y() + y));
+}
+
 /// [`apply_touch_pinch`] on the camera alone. The fingers are in window
 /// pixels; the Options zoom (`zoom`) scales the match frame the camera's
 /// pixels are counted in, so they go into frame pixels first, unclamped: a
@@ -2024,6 +2037,16 @@ fn pinch_view(
     pinch: crate::app::input::touch::Pinch,
     min_zoom: f32,
 ) {
+    let scale = pinch.scale as f32;
+    if scale == 1.0 || !scale.is_finite() || scale <= 0.0 {
+        pan_window_pixels(
+            input,
+            zoom.map_or(1.0, |geometry| geometry.scale()),
+            (pinch.from.x - pinch.to.x) as f32,
+            (pinch.from.y - pinch.to.y) as f32,
+        );
+        return;
+    }
     let frame = |point: winit::dpi::PhysicalPosition<f64>| {
         let point = (point.x as f32, point.y as f32);
         zoom.map_or(point, |zoom| {
@@ -2034,29 +2057,13 @@ fn pinch_view(
         })
     };
     let (from, to) = (frame(pinch.from), frame(pinch.to));
-    let scale = pinch.scale as f32;
     let zoom = input.zoom_level();
     let world = (
         from.0 / zoom + input.camera_x(),
         from.1 / zoom + input.camera_y(),
     );
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
-    if scale == 1.0 {
-        // A plain pan leaves a running zoom ease (the wheel, a reset) alone
-        // and carries its anchor along, so the ease does not pull the map
-        // back.
-        let moved = ((from.0 - to.0) / zoom, (from.1 - to.1) / zoom);
-        input.offset_zoom_anchor_world(moved.0, moved.1);
-    } else {
-        // No ease: the view follows the hand, so the target is where it is.
-        let zoom = (zoom * scale).clamp(min_zoom.min(MAX_ZOOM), MAX_ZOOM);
-        input.set_zoom_immediate(zoom);
-    }
-    let zoom = input.zoom_level();
+    let zoom = (zoom * scale).clamp(min_zoom.min(MAX_ZOOM), MAX_ZOOM);
+    input.set_zoom_immediate(zoom);
     set_camera_position(input, (world.0 - to.0 / zoom, world.1 - to.1 / zoom));
 }
 
@@ -3366,6 +3373,24 @@ mod tests {
     const SIDEBAR_W: f32 = 168.0;
     const TACTICAL_W: f32 = WINDOW_W - SIDEBAR_W;
     const TACTICAL_H: f32 = WINDOW_H - crate::ui::sidebar::BOTTOM_STRIP_HEIGHT_PX as f32;
+
+    #[test]
+    fn pan_distance_on_screen_is_independent_of_both_zooms() {
+        for density in [1.0, 2.0, 2.625] {
+            for frame in [1.0, 2.0, 2.25] {
+                for tactical in [0.5, 1.0, 2.0, 4.0] {
+                    let mut input = MatchInputState::new(Default::default());
+                    input.set_zoom_immediate(tactical);
+                    // A tenth of a second at full stick travel, or the same
+                    // physical pixel delta from the pen or two fingers.
+                    pan_window_pixels(&mut input, frame, 40.0 * density, -12.0 * density);
+                    let to_dp = frame * tactical / density;
+                    assert!((input.camera_x() * to_dp - 40.0).abs() < 0.001);
+                    assert!((input.camera_y() * to_dp + 12.0).abs() < 0.001);
+                }
+            }
+        }
+    }
 
     /// Screen position the batch shader gives a world point for a camera.
     fn screen_of(world: (f32, f32), camera: (f32, f32), zoom: f32) -> (f32, f32) {
