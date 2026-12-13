@@ -3,6 +3,7 @@
 //! place an order, or abandon a product, depending on the active UI.
 use super::{DUPLICATE_CONTACT_PX, LONG_PRESS, Pinch, distance, drag_threshold};
 use crate::app::input::state::MatchInputState;
+use crate::ui::sidebar::cameo_order::CameoId;
 use crate::util::time::{Duration, Instant};
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, Touch, TouchPhase};
@@ -41,7 +42,11 @@ pub enum Hit {
     Outside,
     Battlefield,
     Minimap,
-    Cameo { slot: usize, ready_building: bool },
+    Cameo {
+        slot: usize,
+        product: CameoId,
+        ready_building: bool,
+    },
     Control,
 }
 
@@ -63,7 +68,7 @@ pub enum Action {
     None,
     Cursor(Point),
     Click(Point),
-    Right(Point),
+    Right(Point, Hit),
     Aim {
         point: Point,
         release: bool,
@@ -72,13 +77,33 @@ pub enum Action {
     EndDrag(Point),
     CancelDrag,
     Place {
-        icon: Option<Point>,
+        icon: Option<(Point, Hit)>,
         point: Point,
         release: bool,
     },
     CancelPlacement,
     Camera(Pinch),
     Chat,
+}
+
+impl Action {
+    /// A finger can stay on a slot for several orders. The sidebar can
+    /// scroll or rebuild between samples, even if that finger never moves.
+    pub fn recheck(self, hit_at: impl FnOnce(Point) -> Hit) -> Self {
+        match self {
+            Self::Right(at, expected)
+            | Self::Place {
+                icon: Some((at, expected)),
+                ..
+            } => {
+                if hit_at(at) != expected {
+                    return Self::None;
+                }
+            }
+            _ => {}
+        }
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -423,9 +448,15 @@ impl ClassicTouch {
                         }
                     )
                 {
+                    // A second ready icon cannot replace a pending placement.
+                    // Consume this drag so its release cannot place the first one.
+                    if ctx.placing {
+                        self.phase = Phase::Spent;
+                        return Action::None;
+                    }
                     self.phase = Phase::Place;
                     return Action::Place {
-                        icon: Some(f.anchor),
+                        icon: Some((f.anchor, f.hit)),
                         point: pos,
                         release: up,
                     };
@@ -490,11 +521,12 @@ impl ClassicTouch {
                 if index != target {
                     self.phase = Phase::Repeat;
                 }
-                return Action::Right([a, b][target].anchor);
+                let icon = [a, b][target];
+                return Action::Right(icon.anchor, icon.hit);
             }
             // Ordinary right-click targets (including the radar) are
             // independent of the stricter two-battlefield-finger pan gate.
-            return Action::Right(a.anchor);
+            return Action::Right(a.anchor, a.hit);
         }
         let center = self.center();
         let span = distance(a.at, b.at);

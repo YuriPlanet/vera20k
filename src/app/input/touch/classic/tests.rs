@@ -7,14 +7,21 @@ use winit::event::{
 };
 
 const WORLD: Hit = Hit::Battlefield;
-const ICON: Hit = Hit::Cameo {
-    slot: 5,
-    ready_building: false,
-};
-const READY: Hit = Hit::Cameo {
-    slot: 0,
-    ready_building: true,
-};
+fn icon() -> Hit {
+    Hit::Cameo {
+        slot: 5,
+        product: CameoId::Object(crate::sim::intern::InternedId::from_index(1)),
+        ready_building: false,
+    }
+}
+
+fn ready() -> Hit {
+    Hit::Cameo {
+        slot: 0,
+        product: CameoId::Object(crate::sim::intern::InternedId::from_index(2)),
+        ready_building: true,
+    }
+}
 
 struct Trace {
     touch: ClassicTouch,
@@ -89,7 +96,7 @@ fn aim_at_400ms_previews_once_without_moving_and_fires_only_at_release() {
 #[test]
 fn only_live_selection_on_battlefield_can_force_fire() {
     let mut t = Trace::new();
-    for hit in [Hit::Control, ICON, READY] {
+    for hit in [Hit::Control, icon(), ready()] {
         t.event(0, 1, Started, 800., hit);
         assert_eq!(t.event(580, 1, Ended, 800., hit), Action::Click(p(800.)));
     }
@@ -205,7 +212,7 @@ fn right_tap_uses_first_point_once_in_either_release_order() {
         t.event(35, 2, Started, 200., WORLD);
         assert_eq!(
             t.event(120, first, Ended, first as f64 * 100., WORLD),
-            Action::Right(p(100.))
+            Action::Right(p(100.), WORLD)
         );
         assert_eq!(
             t.event(160, last, Ended, last as f64 * 100., WORLD),
@@ -249,14 +256,17 @@ fn radar_right_click_and_a_sidebar_touch_never_start_a_scroll() {
     let mut t = Trace::new();
     t.event(0, 1, Started, 800., Hit::Minimap);
     t.event(50, 2, Started, 200., WORLD);
-    assert_eq!(t.event(130, 2, Ended, 200., WORLD), Action::Right(p(800.)));
+    assert_eq!(
+        t.event(130, 2, Ended, 200., WORLD),
+        Action::Right(p(800.), Hit::Minimap)
+    );
     assert_eq!(t.event(150, 1, Ended, 800., Hit::Minimap), Action::None);
     t.event(300, 1, Started, 200., WORLD);
-    t.event(340, 2, Started, 800., ICON);
+    t.event(340, 2, Started, 800., icon());
     t.event(400, 1, Moved, 160., WORLD);
-    t.event(400, 2, Moved, 760., ICON);
+    t.event(400, 2, Moved, 760., icon());
     assert!(t.touch.scroll().is_none());
-    assert_eq!(t.event(450, 2, Ended, 760., ICON), Action::None);
+    assert_eq!(t.event(450, 2, Ended, 760., icon()), Action::None);
     assert_eq!(t.event(460, 1, Ended, 160., WORLD), Action::None);
 }
 
@@ -266,9 +276,12 @@ fn an_icon_joining_an_aim_cancels_the_shot_and_targets_only_the_icon() {
     t.event(0, 1, Started, 100., WORLD);
     assert!(t.touch.poll(t.start + Duration::from_millis(420)).is_some());
     assert!(t.touch.aiming());
-    assert_eq!(t.event(490, 2, Started, 800., ICON), Action::None);
+    assert_eq!(t.event(490, 2, Started, 800., icon()), Action::None);
     assert!(!t.touch.aiming());
-    assert_eq!(t.event(565, 2, Ended, 800., ICON), Action::Right(p(800.)));
+    assert_eq!(
+        t.event(565, 2, Ended, 800., icon()),
+        Action::Right(p(800.), icon())
+    );
     assert_eq!(t.event(960, 1, Ended, 100., WORLD), Action::None);
 }
 
@@ -277,11 +290,11 @@ fn one_finger_on_icon_in_either_order_and_parked_icon_can_repeat() {
     for icon_first in [true, false] {
         let mut t = Trace::new();
         if icon_first {
-            t.event(0, 1, Started, 800., ICON);
+            t.event(0, 1, Started, 800., icon());
             t.event(800, 2, Started, 200., WORLD);
         } else {
             t.event(0, 2, Started, 200., WORLD);
-            t.event(80, 1, Started, 800., ICON);
+            t.event(80, 1, Started, 800., icon());
         }
         for i in 0..3 {
             let at = (if icon_first { 800 } else { 80 }) + i * 110;
@@ -290,16 +303,16 @@ fn one_finger_on_icon_in_either_order_and_parked_icon_can_repeat() {
             }
             assert_eq!(
                 t.event(at + 60, 2, Ended, 200., WORLD),
-                Action::Right(p(800.))
+                Action::Right(p(800.), icon())
             );
         }
-        assert_eq!(t.event(1500, 1, Ended, 800., ICON), Action::None);
+        assert_eq!(t.event(1500, 1, Ended, 800., icon()), Action::None);
     }
     let mut t = Trace::new();
-    t.event(0, 1, Started, 800., ICON);
-    t.event(40, 2, Started, 850., READY);
-    assert_eq!(t.event(80, 1, Ended, 800., ICON), Action::None);
-    assert_eq!(t.event(90, 2, Ended, 850., READY), Action::None);
+    t.event(0, 1, Started, 800., icon());
+    t.event(40, 2, Started, 850., ready());
+    assert_eq!(t.event(80, 1, Ended, 800., icon()), Action::None);
+    assert_eq!(t.event(90, 2, Ended, 850., ready()), Action::None);
 }
 
 #[test]
@@ -422,15 +435,15 @@ fn third_finger_reanchors_then_grabs_one_to_one_and_never_downgrades() {
 fn drag_from_icon_and_tap_then_drag_share_position_and_release() {
     for direct in [true, false] {
         let mut t = Trace::new();
-        t.event(0, 1, Started, 800., READY);
+        t.event(0, 1, Started, 800., ready());
         if !direct {
-            assert_eq!(t.event(80, 1, Ended, 800., READY), Action::Click(p(800.)));
+            assert_eq!(t.event(80, 1, Ended, 800., ready()), Action::Click(p(800.)));
             t.context.placing = true;
         }
         assert_eq!(
             t.event(220, 1, if direct { Moved } else { Started }, 400., WORLD),
             Action::Place {
-                icon: direct.then_some(p(800.)),
+                icon: direct.then_some((p(800.), ready())),
                 point: p(400.),
                 release: false
             }
@@ -643,4 +656,54 @@ fn a_paused_classic_drag_drops_the_synthetic_button_with_its_capture() {
     assert!(!input.tactical_mouse().left_held());
     assert!(!input.tactical_mouse().is_captured());
     assert!(!input.touch_mapper().classic.active());
+}
+
+#[test]
+fn dragging_a_second_ready_icon_cannot_place_the_pending_building() {
+    let mut t = Trace::new();
+    let mut input = MatchInputState::new(Default::default());
+    assert!(input.begin_building_placement("GAPOWR", 42, Default::default()));
+    t.context.placing = input.armed_building_type().is_some();
+    for with_move in [true, false] {
+        t.event(0, 1, Started, 800., ready());
+        if with_move {
+            assert_eq!(t.event(50, 1, Moved, 400., WORLD), Action::None);
+            assert_eq!(t.event(70, 1, Moved, 350., WORLD), Action::None);
+        }
+        assert_eq!(t.event(90, 1, Ended, 300., WORLD), Action::None);
+    }
+    assert!(matches!(
+        t.event(120, 1, Started, 300., WORLD),
+        Action::Place {
+            icon: None,
+            release: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        t.event(150, 1, Ended, 300., WORLD),
+        Action::Place {
+            icon: None,
+            release: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_parked_icon_cannot_cancel_its_replacement_in_the_same_slot() {
+    let mut t = Trace::new();
+    t.event(0, 1, Started, 800., icon());
+    t.event(40, 2, Started, 200., WORLD);
+    let first = t.event(90, 2, Ended, 200., WORLD);
+    assert_eq!(first.recheck(|_| icon()), Action::Right(p(800.), icon()));
+    t.event(110, 2, Started, 200., WORLD);
+    let repeat = t.event(140, 2, Ended, 200., WORLD);
+    let replacement = Hit::Cameo {
+        slot: 5,
+        product: CameoId::Object(crate::sim::intern::InternedId::from_index(3)),
+        ready_building: false,
+    };
+    assert_eq!(repeat.recheck(|_| replacement), Action::None);
+    assert_eq!(repeat.recheck(|_| WORLD), Action::None);
 }

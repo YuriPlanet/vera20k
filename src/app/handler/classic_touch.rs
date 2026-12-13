@@ -13,6 +13,7 @@ use crate::app::input::{
     },
 };
 use crate::app::presentation::sidebar_render::current_sidebar_view;
+use crate::ui::sidebar::cameo_order::CameoId;
 use winit::dpi::PhysicalPosition;
 use winit::event::{Touch, TouchPhase};
 
@@ -100,8 +101,20 @@ impl Surface<'_> {
                 && let Some(item) =
                     current_sidebar_view(presentation).and_then(|view| view.items.get(slot))
             {
+                let Some(id) = game
+                    .sim_runtime
+                    .runtime()
+                    .and_then(|rt| rt.simulation.interner().get(&item.type_id))
+                else {
+                    return Hit::Outside;
+                };
                 return Hit::Cameo {
                     slot,
+                    product: if item.is_superweapon {
+                        CameoId::SuperWeapon(id)
+                    } else {
+                        CameoId::Object(id)
+                    },
                     ready_building: !item.is_superweapon
                         && item.is_ready
                         && sidebar_eva::is_structure_strip(item.queue_category),
@@ -173,7 +186,8 @@ impl Surface<'_> {
         };
         game.input.set_cursor_from_touch(true);
         self.platform.window.request_redraw();
-        game.input.touch_mapper_mut().classic.step(touch, now, ctx)
+        let action = game.input.touch_mapper_mut().classic.step(touch, now, ctx);
+        action.recheck(|point| self.hit(game, point))
     }
 
     pub(super) fn translate(
@@ -208,28 +222,18 @@ impl Surface<'_> {
         let events = match action {
             Action::Cursor(p) => [cursor(p), None, None],
             Action::Click(p) => click(touch, p, MouseButton::Left),
-            Action::Right(p) => click(touch, p, MouseButton::Right),
+            Action::Right(p, _) => click(touch, p, MouseButton::Right),
             Action::BeginDrag(origin, at) => {
                 [cursor(origin), left(ElementState::Pressed), cursor(at)]
             }
             Action::EndDrag(at) => [cursor(at), left(ElementState::Released), None],
             Action::Place {
-                icon: Some(icon),
+                icon: Some((icon, _)),
                 point,
                 release,
             } => {
-                if matches!(
-                    self.hit(game, icon),
-                    Hit::Cameo {
-                        ready_building: true,
-                        ..
-                    }
-                ) {
-                    placement = Some((point, release));
-                    click(touch, icon, MouseButton::Left)
-                } else {
-                    Default::default()
-                }
+                placement = Some((point, release));
+                click(touch, icon, MouseButton::Left)
             }
             Action::Place { .. } if game.input.armed_building_type().is_none() => {
                 Default::default()
