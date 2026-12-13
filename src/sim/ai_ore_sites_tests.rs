@@ -208,3 +208,33 @@ fn the_refinery_vera_ai_builds_goes_up_by_the_ore() {
         "the historical commander's refinery {before:?} goes where its base search puts it"
     );
 }
+
+#[test]
+fn overlapping_yard_on_different_elevation_does_not_block_lower_yard() {
+    let rules = ore_rules();
+    let field = (36, 32);
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[field]);
+    // Raise the older yard at (20, 32) onto a plateau (level 4) while a newer
+    // expansion yard at (28, 32) stands on low ground (level 0) within 20
+    // cells of both the older yard and the ore field.
+    for y in 20..=35 {
+        for x in 19..=23 {
+            sim.map
+                .resolved_terrain
+                .as_mut()
+                .unwrap()
+                .cell_mut_for_test(x, y)
+                .unwrap()
+                .level = 4;
+        }
+    }
+    sim.spawn_object("GACNST", "Russians", 28, 32, 0, &rules)
+        .unwrap();
+    let site = ore_site(&sim, &rules, owner)
+        .expect("lower expansion yard still admits the low-ground ore site");
+    assert!(
+        distance_sq(middle(site), field) <= 7 * 7,
+        "refinery {:?} goes by the low-ground ore field {field:?}",
+        middle(site)
+    );
+}

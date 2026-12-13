@@ -2224,6 +2224,7 @@ pub(crate) fn refinery_ore_site(
     };
     sites
         .candidates(
+            terrain,
             crate::sim::ai_base_site::foundation_size(ty),
             SITE_MIN_VALUE,
         )

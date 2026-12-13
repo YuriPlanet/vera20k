@@ -8,7 +8,7 @@
 //! is the value of the ore in its reach that no refinery of the house serves
 //! yet, by the ore's value as it lies now (`Value=` times its stage).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -101,6 +101,7 @@ impl OreSites {
                 || entity.category() != EntityCategory::Structure
                 || !core.is_alive()
                 || core.status().in_limbo()
+                || core.status().is_dying()
             {
                 continue;
             }
@@ -141,15 +142,23 @@ impl OreSites {
             return None;
         }
         let (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
-        let claim = CLAIM_RADIUS * CLAIM_RADIUS;
+        let cell_count = usize::try_from(width)
+            .ok()
+            .and_then(|w| usize::try_from(height).ok()?.checked_mul(w))?;
+        let sum_count = usize::try_from(width.checked_add(1)?)
+            .ok()
+            .and_then(|w| usize::try_from(height).ok()?.checked_mul(w))?;
+        let claim = i64::from(CLAIM_RADIUS) * i64::from(CLAIM_RADIUS);
         let claimed = |x: i32, y: i32| {
-            refineries
-                .iter()
-                .any(|&(rx, ry)| (rx - x) * (rx - x) + (ry - y) * (ry - y) <= claim)
+            refineries.iter().any(|&(rx, ry)| {
+                let dx = i64::from(rx) - i64::from(x);
+                let dy = i64::from(ry) - i64::from(y);
+                dx * dx + dy * dy <= claim
+            })
         };
         let ore_land = crate::rules::terrain_rules::LandType::Tiberium.as_index();
         let registry = world.rules.overlay_registry();
-        let mut value = vec![0i64; (width * height) as usize];
+        let mut value = vec![0i64; cell_count];
         let mut ore_cells = BTreeSet::new();
         for y in y0..=y1 {
             for x in x0..=x1 {
@@ -186,7 +195,7 @@ impl OreSites {
                 value[((y - y0) * width + (x - x0)) as usize] += SPAWNER_VALUE;
             }
         }
-        let mut sums = vec![0i64; ((width + 1) * height) as usize];
+        let mut sums = vec![0i64; sum_count];
         for y in 0..height {
             let row = (y * (width + 1)) as usize;
             for x in 0..width {
@@ -227,28 +236,49 @@ impl OreSites {
     }
 
     /// The sites for a `foundation` (width, height) whose middle lies within
-    /// `SITE_REACH` of a yard and whose worth is at least `min_value`, the
-    /// best first (the most unserved ore, then the nearest its yard), at most
-    /// `MOST_TRIES`.
-    pub(crate) fn candidates(&self, foundation: (i32, i32), min_value: i64) -> Vec<Candidate> {
+    /// `SITE_REACH` of a yard on a matching level and whose worth is at least
+    /// `min_value`, the best first (the most unserved ore, then the nearest
+    /// compatible yard), at most `MOST_TRIES`.
+    pub(crate) fn candidates(
+        &self,
+        terrain: &ResolvedTerrainGrid,
+        foundation: (i32, i32),
+        min_value: i64,
+    ) -> Vec<Candidate> {
         let (width, height) = foundation;
-        let mut seen = BTreeSet::new();
-        let mut found: Vec<(i64, i32, Candidate)> = Vec::new();
+        let map_w = i32::from(terrain.width());
+        let map_h = i32::from(terrain.height());
+        let near = i64::from(BUILD_NEAR) * i64::from(BUILD_NEAR);
+        let mut best: BTreeMap<(i32, i32), (i64, Candidate)> = BTreeMap::new();
         for &(yard, yard_level) in &self.yards {
             for dy in -SITE_REACH..=SITE_REACH {
                 for dx in -SITE_REACH..=SITE_REACH {
                     let center = (yard.0 + dx, yard.1 + dy);
                     let site = (center.0 - width / 2, center.1 - height / 2);
-                    if site.0 < 0 || site.1 < 0 || !seen.insert(site) {
+                    if site.0 < 0
+                        || site.1 < 0
+                        || site.0.saturating_add(width) > map_w
+                        || site.1.saturating_add(height) > map_h
+                        || (site.0, site.1) == (0, 0)
+                        || (level(terrain, site.0, site.1) - yard_level).abs() >= 3
+                    {
+                        continue;
+                    }
+                    let dist_sq = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);
+                    if let Some((prev_dist, prev)) = best.get_mut(&site) {
+                        if dist_sq < *prev_dist {
+                            *prev_dist = dist_sq;
+                            prev.yard_level = yard_level;
+                        }
                         continue;
                     }
                     // Off the ore, and next to the base: the place test
                     // refuses the rest, and they would crowd out the sites
                     // it admits.
-                    let near = BUILD_NEAR * BUILD_NEAR;
                     if !self.buildings.iter().any(|&(bx, by)| {
-                        (bx - center.0) * (bx - center.0) + (by - center.1) * (by - center.1)
-                            <= near
+                        let bx = i64::from(bx) - i64::from(center.0);
+                        let by = i64::from(by) - i64::from(center.1);
+                        bx * bx + by * by <= near
                     }) || (site.0..site.0 + width)
                         .any(|x| (site.1..site.1 + height).any(|y| self.ore_land.contains(&(x, y))))
                     {
@@ -256,31 +286,32 @@ impl OreSites {
                     }
                     let value = self.value_at(center);
                     if value >= min_value {
-                        found.push((
-                            value,
-                            dx * dx + dy * dy,
-                            Candidate {
-                                site,
-                                center,
-                                value,
-                                yard_level,
-                            },
-                        ));
+                        best.insert(
+                            site,
+                            (
+                                dist_sq,
+                                Candidate {
+                                    site,
+                                    center,
+                                    value,
+                                    yard_level,
+                                },
+                            ),
+                        );
                     }
                 }
             }
         }
+        let mut found: Vec<(i64, Candidate)> = best.into_values().collect();
         found.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then(a.1.cmp(&b.1))
-                .then(a.2.site.1.cmp(&b.2.site.1))
-                .then(a.2.site.0.cmp(&b.2.site.0))
+            b.1.value
+                .cmp(&a.1.value)
+                .then(a.0.cmp(&b.0))
+                .then(a.1.site.1.cmp(&b.1.site.1))
+                .then(a.1.site.0.cmp(&b.1.site.0))
         });
         found.truncate(MOST_TRIES);
-        found
-            .into_iter()
-            .map(|(_, _, candidate)| candidate)
-            .collect()
+        found.into_iter().map(|(_, candidate)| candidate).collect()
     }
 }
 
