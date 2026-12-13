@@ -2215,6 +2215,25 @@ impl ObjectType {
         self.number_of_docks.clamp(1, DOCK_CONTACT_LIMIT) as u32
     }
 
+    /// Phobos `BuildingTypeExt::AircraftDockingDirs`: the landing heading for
+    /// an aircraft in dock contact slot `slot`. A slot without its own
+    /// `AircraftDockingDirN` falls back to `AircraftDockingDir`/slot 0, as the
+    /// documentation defines those keys; an unknown or absent contact also
+    /// reads slot 0. `None` means the building has no override and the
+    /// aircraft's own `LandingDir` applies.
+    pub fn phobos_aircraft_docking_dir(&self, slot: Option<usize>) -> Option<u8> {
+        let slot_zero = self.phobos_aircraft_docking_dirs.first().copied().flatten();
+        match slot {
+            Some(index) => self
+                .phobos_aircraft_docking_dirs
+                .get(index)
+                .copied()
+                .flatten()
+                .or(slot_zero),
+            None => slot_zero,
+        }
+    }
+
     /// BuildingType virtual used by the Building receive-damage prelude and
     /// the native base-reservation writer.
     ///
