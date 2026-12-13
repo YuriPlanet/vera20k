@@ -12,7 +12,7 @@ support:
 
 Phobos 为每个 `[SuperWeaponTypes]` 条目新增三个可用性键。它们决定一个阵营能否拥有该超级武器——侧边栏授予、充能、命令与 AI 的使用——而不影响它发射后的效果。
 
-VERA20K 尚未移植这条链：代码仍在 `cfg(feature = "phobos")` 之后，而它不是 Cargo feature，因此没有任何构建会编译它。
+目前 VERA20K 的 Phobos 开关还无法启用这些可用性检查。
 
 ```ini
 [SOMESW]                    ; SuperWeaponType

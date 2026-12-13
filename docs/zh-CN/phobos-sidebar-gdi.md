@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 可选的 Phobos 侧边栏坐标
 
-用 `--features phobos` 构建后，可按阵营选择硬编码的侧边栏坐标表，与 SIDE MIX 美术无关。
+Phobos 可以为各个阵营单独选择侧边栏坐标，不受 SIDE 美术资源的限制。VERA20K 暂未支持此设置。
 
 ```ini
 [SOMESIDE]                    ; rulesmd.ini 的阵营节

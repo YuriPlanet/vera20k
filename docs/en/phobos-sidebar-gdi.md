@@ -2,13 +2,16 @@
 layout: default
 title: "Optional Phobos sidebar positions"
 lang: en
+support:
+  - extension: Phobos
+    state: not-ported
+    optional: true
 ---
 
 # Optional Phobos sidebar positions
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-choose the hardcoded sidebar coordinate table per side, independently of the
-SIDE MIX artwork.
+Phobos lets each side choose its sidebar positions independently of the SIDE artwork.
+VERA20K does not support this setting yet.
 
 ```ini
 [SOMESIDE]                    ; side section in rulesmd.ini

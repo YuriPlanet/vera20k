@@ -1,7 +1,17 @@
+---
+layout: default
+title: "Optional Phobos selection flash"
+lang: en
+support:
+  - extension: Phobos
+    state: not-ported
+    optional: true
+---
+
 # Optional Phobos selection flash
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-flash a unit briefly when the local player selects it.
+Phobos can flash a unit briefly when the local player selects it. VERA20K does not
+support this setting yet.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini

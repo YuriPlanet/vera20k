@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-用 `--features phobos` 构建后，本地玩家选中某个单位时，该单位会短暂闪一下。
+Phobos 可以让本地玩家选中的单位短暂闪烁。VERA20K 暂未支持此设置。
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini

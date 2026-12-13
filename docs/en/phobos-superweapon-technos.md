@@ -14,8 +14,7 @@ Phobos adds three availability keys to every `[SuperWeaponTypes]` entry. They de
 may have the superweapon at all — the sidebar grant, the charge, the command and the AI's own use —
 not what its effect does once fired.
 
-VERA20K does not port this chain yet: its code is still behind
-`cfg(feature = "phobos")`, which is not a Cargo feature, so no build compiles it.
+The VERA20K runtime switch does not enable these availability checks.
 
 ```ini
 [SOMESW]                    ; SuperWeaponType

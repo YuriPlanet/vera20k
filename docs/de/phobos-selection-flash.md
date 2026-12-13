@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um eine Einheit kurz zu blinken, wenn der lokale Spieler sie auswählt.
+In Phobos kann eine Einheit beim Auswählen kurz aufblinken. VERA20K unterstützt diese Einstellung noch nicht.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini

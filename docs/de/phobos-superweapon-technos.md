@@ -14,7 +14,7 @@ support:
 
 Phobos fügt jedem `[SuperWeaponTypes]`-Eintrag drei Verfügbarkeitsschlüssel hinzu. Sie entscheiden darüber, ob ein Haus überhaupt über die Superwaffe verfügen darf – die Seitenleistenbewilligung, die Ladung, das Kommando und den eigenen Einsatz der KI – und nicht darüber, welche Wirkung sie nach dem Abfeuern hat.
 
-VERA20K portiert diese Kette noch nicht: Der Code steht weiterhin hinter `cfg(feature = "phobos")`, was kein Cargo-Feature ist, sodass kein Build ihn kompiliert.
+Der Phobos-Schalter in VERA20K aktiviert diese Verfügbarkeitsprüfungen bisher nicht.
 
 ```ini
 [SOMESW]                    ; SuperWeaponType

@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um die fest codierte Seitenleisten-Koordinatentabelle pro Seite auszuwählen, unabhängig von der SIDE MIX-Grafik.
+In Phobos lässt sich die Position der Seitenleistenelemente für jede Seite unabhängig von der SIDE-Grafik wählen. VERA20K unterstützt diese Einstellung noch nicht.
 
 ```ini
 [SOMESIDE]                    ; side section in rulesmd.ini
