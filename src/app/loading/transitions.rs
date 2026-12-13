@@ -1279,13 +1279,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                         // `DropshipStyle=Sidebar` draws the side's sidebar art.
                         let sidebar =
                             crate::app::presentation::sidebar_render::current_sidebar_chrome(
-                                &state.match_state,
+                                state.match_state.presentation_view(),
                                 Some(&runtime.resources.rules),
                             )
                             .map(|atlas| {
                                 (
                                     atlas,
-                                    &state.match_state.match_presentation.sidebar_layout_spec,
+                                    state.match_state.match_presentation.sidebar_layout_spec(),
                                 )
                             });
                         crate::app::dropship_screen::DropshipScreen::new(

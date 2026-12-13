@@ -1548,7 +1548,6 @@ pub(crate) fn render(
     ];
     if let Some(screen) = state
         .match_state
-        .match_presentation
         .dropship_screen
         .as_mut()
     {
@@ -1586,7 +1585,7 @@ pub(crate) fn render(
     // `DropshipStyle=Sidebar`: one strip beside the cropped hangar.
     let column = screen.column.as_ref();
     let sidebar_art = column.and_then(|_| {
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(&state.match_state, rules)
+        crate::app::presentation::sidebar_render::current_sidebar_chrome(state.match_state.presentation_view(), rules)
     });
     let mut chrome = Vec::new();
     if let (Some(column), Some(atlas)) = (column, sidebar_art) {
