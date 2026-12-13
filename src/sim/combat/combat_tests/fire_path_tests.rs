@@ -287,9 +287,8 @@ fn mapless_guard_pick(shell: &str) -> Option<u64> {
 
 /// A mapless Guard scan by a human player's guarding `ART` (with `art`) of
 /// one enemy `MTNK` (with `target`) a cell away.
-fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+fn guarding_pick(art: &str, target: &str, ra2: bool, controller: Option<u64>) -> Option<u64> {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[InfantryTypes]\n[VehicleTypes]\n0=ART\n1=MTNK\n[AircraftTypes]\n[BuildingTypes]\n\
          [ART]\nStrength=300\nArmor=heavy\nSpeed=6\nPrimary=Shell\n{art}\n\
          [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\n{target}\n\
@@ -297,6 +296,7 @@ fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
     )))
     .expect("guard scan rules");
+    rules.set_ra2_for_test(ra2);
     let mut store = EntityStore::new();
     let mut scanner = make_entity_owned(10, "ART", 5, 5, 300, "Americans");
     scanner.mission.set_current_for_test(
@@ -304,7 +304,12 @@ fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
         0,
     );
     store.insert(scanner);
-    store.insert(make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet"));
+    let mut vehicle = make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet");
+    if let Some(id) = controller {
+        vehicle.seldom.mind_control =
+            crate::sim::capture_manager::MindControlLink::controlled_by_for_test(id);
+    }
+    store.insert(vehicle);
     let interner = test_interner();
     let mut fog = FogState::default();
     fog.mark_visible_for_owner(test_intern("Americans"), 6, 5);
@@ -330,12 +335,26 @@ fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
     .object()
 }
 
+#[test]
+fn a_captured_school_bus_keeps_its_civilian_protection_only_in_ra2() {
+    let bus = "Insignificant=yes\nThreatPosed=0\nPassengers=5";
+    for ra2 in [true, false] {
+        assert_eq!(guarding_pick("", bus, ra2, None), None);
+        assert_eq!(guarding_pick("", "ThreatPosed=0", ra2, None), Some(20));
+        assert_eq!(
+            guarding_pick("", bus, ra2, Some(99)),
+            (!ra2).then_some(20)
+        );
+    }
+}
+
 /// Ares `CanPassiveAquire.Guard=no` stops a human player's guarding Foot
 /// from scanning (hook 0x4D9920), and `CivilianEnemy=yes` makes an
 /// `Insignificant=` candidate an enemy (hook 0x6F826E).
 #[test]
 fn ares_passive_acquire_and_civilian_enemy_gate_the_guard_scan() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ares_guarding_pick = |art, target| guarding_pick(art, target, false, None);
     assert_eq!(ares_guarding_pick("", ""), Some(20));
     assert_eq!(ares_guarding_pick("CanPassiveAquire.Guard=no", ""), None);
     assert_eq!(ares_guarding_pick("", "Insignificant=yes"), None);
