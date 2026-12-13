@@ -3417,7 +3417,7 @@ impl Simulation {
     /// the not-warping-in test (`0x00705D50`) for every class but Aircraft,
     /// whose override (`0x0041B9E0`) answers its `+0x6D5` byte,
     /// `aircraft_arrival` here (clear only inside Mission_Attack state 10's
-    /// idle call, [`crate::sim::aircraft::enter_idle_mode_after_attack`]).
+    /// idle call, [`crate::sim::aircraft::IdleEntry::AfterAttack`]).
     pub(crate) fn planning_enter_idle(
         &mut self,
         actor: u64,
@@ -3439,13 +3439,13 @@ impl Simulation {
         )
     }
 
-    /// Phobos `TryNextPlanningTokenNode` for a smooth-moving aircraft.
-    pub(crate) fn try_next_planning_node(
+    /// Resume the next pending order for an aircraft after movement, attack or reload.
+    pub(crate) fn planning_start_actor(
         &mut self,
         actor: u64,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> bool {
-        planning_try_next_actor(
+        planning_start_actor(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
             &self.substrate.miners,
@@ -3465,7 +3465,7 @@ impl Simulation {
 /// the not-warping-in test (`0x00705D50`) for every class but Aircraft,
 /// whose override (`0x0041B9E0`) answers its `+0x6D5` byte,
 /// `aircraft_arrival` here (clear only inside Mission_Attack state 10's
-/// idle call, [`crate::sim::aircraft::enter_idle_mode_after_attack`]).
+/// idle call, [`crate::sim::aircraft::IdleEntry::AfterAttack`]).
 pub(crate) fn planning_enter_idle(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
@@ -3502,26 +3502,6 @@ pub(crate) fn planning_enter_idle(
         && planning_start_actor(
             occupancy, entities, miners, interner, session, houses, terrain, planning, actor, rules,
         )
-}
-
-/// Phobos `AircraftClass_Mission_Move_SmoothMoving` (`Ext/Aircraft/Hooks.cpp`
-/// hook `0x4168C7`/`0x416A0A`) calls `TryNextPlanningTokenNode`: consume the
-/// actor's next planning node now, queueing its mission at once.
-pub(crate) fn planning_try_next_actor(
-    occupancy: &OccupancyGrid,
-    entities: &mut EntityStore,
-    miners: &crate::sim::miner::MinerStore,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    planning: &mut crate::sim::world::planning::PlanningState,
-    actor: u64,
-    rules: &crate::rules::ruleset::RuleSet,
-) -> bool {
-    planning_start_actor(
-        occupancy, entities, miners, interner, session, houses, terrain, planning, actor, rules,
-    )
 }
 
 pub(crate) fn planning_start_actor(

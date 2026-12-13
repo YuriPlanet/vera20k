@@ -339,17 +339,17 @@ pub fn passive_acquire_step(
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
 ) {
-    if sim
-        .substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| attack_move_paused(sim, entity, rules))
-    {
-        return;
-    }
     let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
+    if attack_move_paused(
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        entity,
+        rules,
+    ) {
+        return;
+    }
     let passive_scan = sim.substrate.entities.passive_scan_at(slot);
     match targeting_slot(entity, passive_scan, sim.session.binary_frame()) {
         TargetingSlot::Skip => {}
@@ -366,7 +366,8 @@ pub fn passive_acquire_step(
 /// passive block, which keeps a loop-waypoint aircraft from searching at its
 /// airport.
 fn attack_move_paused(
-    sim: &Simulation,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
     rules: &RuleSet,
 ) -> bool {
@@ -374,8 +375,7 @@ fn attack_move_paused(
     {
         return false;
     }
-    let extended = sim
-        .interner
+    let extended = interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| {
             object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
@@ -384,10 +384,8 @@ fn attack_move_paused(
         return false;
     }
     let ammo = entity.ammo().map_or(0, |ammo| ammo.current());
-    let in_air = crate::sim::movement::air_movement::current_fly_height(
-        entity,
-        sim.map.resolved_terrain.as_ref(),
-    ) > 0;
+    // A height lookup off the map updates the shared fallback cell, even when empty.
+    let in_air = crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 0;
     ammo == 0 || !in_air
 }
 
@@ -2906,7 +2904,14 @@ mod tests {
                     .extended_aircraft_missions(rules.general.extended_aircraft_missions)),
             "the simulator interner resolves the extended type"
         );
-        assert!(attack_move_paused(&sim, entity, &rules), "empty");
+        let grid = crate::map::resolved_terrain::test_flat_ground_grid(4);
+        grid.stamp_dummy_cell_requested_coord(1, 1);
+        assert!(
+            attack_move_paused(&sim.interner, Some(&grid), entity, &rules),
+            "empty"
+        );
+        assert_eq!(grid.dummy_cell_requested_coord(), (10, 10));
+        let terrain = sim.map.resolved_terrain.as_ref();
 
         sim.substrate
             .entities
@@ -2917,7 +2922,7 @@ mod tests {
             .set_current_for_test(1);
         let entity = sim.substrate.entities.get(1).unwrap();
         assert!(
-            !attack_move_paused(&sim, entity, &rules),
+            !attack_move_paused(&sim.interner, terrain, entity, &rules),
             "airborne with rounds"
         );
 
@@ -2928,6 +2933,9 @@ mod tests {
             .position
             .set_exact_z_leptons_for_test(Some(0));
         let entity = sim.substrate.entities.get(1).unwrap();
-        assert!(attack_move_paused(&sim, entity, &rules), "grounded");
+        assert!(
+            attack_move_paused(&sim.interner, terrain, entity, &rules),
+            "grounded"
+        );
     }
 }
