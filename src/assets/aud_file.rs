@@ -101,6 +101,40 @@ pub fn parse_header(data: &[u8]) -> Option<AudHeader> {
     })
 }
 
+/// Read the declared duration only after finding a playable chunk. Most
+/// tracks use IMA, where any complete nonempty chunk supplies samples.
+pub fn duration_seconds(data: &[u8]) -> Option<u32> {
+    let header = parse_header(data)?;
+    let mut remaining = data.get(HEADER_SIZE..)?;
+    loop {
+        let (chunk, data) = remaining.split_at_checked(CHUNK_HEADER_SIZE)?;
+        if chunk[4..] != CHUNK_MAGIC.to_le_bytes() {
+            return None;
+        }
+        let size = usize::from(u16::from_le_bytes([chunk[0], chunk[1]]));
+        let (payload, rest) = data.split_at_checked(size)?;
+        remaining = rest;
+        match header.format {
+            99 if !payload.is_empty() => break,
+            99 => continue,
+            1 => {
+                // A Westwood chunk can consist entirely of zero-count commands.
+                // Ask the playback decoder without allocating a PCM buffer.
+                let mut produced = false;
+                decode_ws_compressed_chunk(payload, |_| produced = true);
+                if produced {
+                    break;
+                }
+            }
+            _ => return None,
+        }
+    }
+    let frame_bytes = u32::from(header.channels()) * if header.is_16bit() { 2 } else { 1 };
+    header
+        .output_size
+        .checked_div(frame_bytes * u32::from(header.sample_rate))
+}
+
 /// Decode an entire .aud file into 16-bit signed PCM samples.
 ///
 /// Returns `(header, samples)` on success.
@@ -149,7 +183,7 @@ pub fn decode_aud(data: &[u8]) -> Option<(AudHeader, Vec<i16>)> {
         if header.format == 99 {
             decode_nibbles(chunk_data, &mut state, &mut samples);
         } else {
-            decode_ws_compressed_chunk(chunk_data, &mut samples);
+            decode_ws_compressed_chunk(chunk_data, |sample| samples.push(sample));
         }
 
         // The chunk header also declares how many OUTPUT bytes the chunk should
@@ -179,9 +213,8 @@ pub fn decode_aud(data: &[u8]) -> Option<(AudHeader, Vec<i16>)> {
 /// NO-DIFF (GSI-02.15) — format 1 is dead for stock assets. An `asset_scan`
 /// sweep over 57 archives and 13,348 entries finds all 23 retail `.aud` files
 /// are IMA ADPCM, so no retail bytes exist to test the format-1 path against and
-/// no stock playback can reach it. It stays untested because it is unreachable,
-/// not because the coverage was skipped.
-fn decode_ws_compressed_chunk(data: &[u8], out: &mut Vec<i16>) {
+/// no stock playback can reach it. Mod themes can use this format.
+fn decode_ws_compressed_chunk(data: &[u8], mut emit: impl FnMut(i16)) {
     // Westwood compressed format: each byte is either a 2-bit or 4-bit encoded delta.
     // For simplicity and because RA2 music primarily uses format 99 (IMA ADPCM),
     // this is a basic implementation.
@@ -198,7 +231,7 @@ fn decode_ws_compressed_chunk(data: &[u8], out: &mut Vec<i16>) {
                 // Skip count (byte & 0x3F) samples of silence.
                 let skip: usize = (byte & 0x3F) as usize;
                 for _ in 0..skip {
-                    out.push(sample);
+                    emit(sample);
                 }
             }
             0b01 => {
@@ -212,7 +245,7 @@ fn decode_ws_compressed_chunk(data: &[u8], out: &mut Vec<i16>) {
                     i += 1;
                     // Treat as signed offset from 128 (unsigned bias).
                     sample = ((raw as i16) - 128) * 256;
-                    out.push(sample);
+                    emit(sample);
                 }
             }
             0b10 => {
@@ -227,15 +260,15 @@ fn decode_ws_compressed_chunk(data: &[u8], out: &mut Vec<i16>) {
                     let lo: i16 = ((raw & 0x0F) as i16) - 8;
                     let hi: i16 = (((raw >> 4) & 0x0F) as i16) - 8;
                     sample = sample.saturating_add(lo * 16);
-                    out.push(sample);
+                    emit(sample);
                     sample = sample.saturating_add(hi * 16);
-                    out.push(sample);
+                    emit(sample);
                 }
             }
             _ => {
                 // 0b11: raw 8-bit sample (single).
                 sample = (((byte & 0x3F) as i16) - 32) * 512;
-                out.push(sample);
+                emit(sample);
             }
         }
     }

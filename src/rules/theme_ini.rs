@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::assets::asset_manager::AssetManager;
-use crate::assets::opus_file;
+use crate::assets::{aud_file, opus_file};
 use crate::rules::ini_parser::{IniFile, IniSection};
 
 const RA2_THEME_INI_NAME: &str = "theme.ini";
@@ -25,7 +25,7 @@ pub struct ThemeEntry {
     /// `Name=` CSF key for the native localized +0x200 display name. B8's
     /// projection resolves it using the process CSF, with a 63-UTF16-unit cap.
     pub name_key: String,
-    /// Whole seconds from native WAV metadata scan `7207F0`; independent of
+    /// Whole seconds from the track's metadata, independent of
     /// physical playback length (especially for IMA ADPCM music).
     pub duration_seconds: u32,
     /// `Scenario=` (+0x280, default 0).
@@ -36,8 +36,7 @@ pub struct ThemeEntry {
     pub repeat: bool,
     /// `Side=` name (+0x28C holds the resolved index; default -1 = any side).
     pub side_name: Option<String>,
-    /// `CCFileClass::IsAvailable(Sound + ".WAV")` (+0x28A), or VERA's
-    /// `Sound + ".opus"` override (see [`ThemeCatalog::opus_sounds`]).
+    /// A retail WAV, a VERA Opus override or a playable AUD fallback.
     pub available: bool,
 }
 
@@ -141,53 +140,41 @@ fn find_section<'a>(ini: &'a IniFile, name: &str) -> Option<&'a IniSection> {
     })
 }
 
-/// Native catalog scan `0x007207F0`: WAV availability and declared metadata
-/// supply the playlist row; the shared player owns subsequent decoding.
-///
-/// VERA: a `<Sound>.opus` file ([`opus_file::override_name`]) makes the entry
-/// available ahead of the WAV, with its length from the Ogg granule, and its
-/// stem joins `opus_sounds`. Retail data has none: one name-hash miss per
-/// entry, then the native scan unchanged.
+/// The catalog and player both prefer the retail WAV to VERA's AUD fallback.
+pub fn theme_files(sound: &str) -> [String; 2] {
+    [format!("{sound}.wav"), format!("{sound}.aud")]
+}
+
+/// Opus overrides take priority. Use shared file handles so the browser can
+/// release each song after reading its metadata.
 fn scan_catalog_availability(
     entries: &mut [ThemeEntry],
     assets: &AssetManager,
     opus_sounds: &mut BTreeSet<String>,
 ) {
     for entry in entries {
-        // The browser build reads each track for its length alone: a
-        // borrowed lookup would keep every theme in wasm memory, which never
-        // shrinks, while the player streams its own share when it plays.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let opus_file = (!entry.sound.is_empty())
-            .then(|| assets.get_shared(&opus_file::override_name(&entry.sound)))
-            .flatten();
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let opus_found = opus_file.as_deref();
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let opus_found = (!entry.sound.is_empty())
-            .then(|| assets.get_ref(&opus_file::override_name(&entry.sound)))
-            .flatten();
-        if let Some(opus) = opus_found {
+        if entry.sound.is_empty() {
+            continue;
+        }
+        if let Some(opus) = assets.get_shared(&opus_file::override_name(&entry.sound)) {
             entry.available = true;
-            entry.duration_seconds = opus_file::duration_seconds(opus).unwrap_or(0);
+            entry.duration_seconds = opus_file::duration_seconds(&opus).unwrap_or(0);
             opus_sounds.insert(entry.sound.to_ascii_lowercase());
             continue;
         }
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let wav_file = (!entry.sound.is_empty())
-            .then(|| assets.get_shared(&format!("{}.wav", entry.sound)))
-            .flatten();
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let wav = wav_file.as_deref();
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let wav = (!entry.sound.is_empty())
-            .then(|| assets.get_ref(&format!("{}.wav", entry.sound)))
-            .flatten();
-        entry.available = wav.is_some();
-        entry.duration_seconds = wav
-            .and_then(crate::assets::wav_file::WavFile::parse)
-            .and_then(|wav| wav.native_duration_seconds())
-            .unwrap_or(0);
+        let [wav, aud] = theme_files(&entry.sound);
+        if let Some(file) = assets.get_shared(&wav) {
+            // Retail tests file presence even when the header is unreadable.
+            entry.available = true;
+            entry.duration_seconds = crate::assets::wav_file::WavFile::parse(&file)
+                .and_then(|wav| wav.native_duration_seconds())
+                .unwrap_or(0);
+        } else if let Some(file) = assets.get_shared(&aud)
+            && let Some(seconds) = aud_file::duration_seconds(&file)
+        {
+            entry.available = true;
+            entry.duration_seconds = seconds;
+        }
     }
 }
 
