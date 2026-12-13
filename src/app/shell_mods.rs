@@ -1526,6 +1526,7 @@ pub fn draw_name_dialog_over(
         caret,
         enabled,
         0.00060,
+        0,
         scale,
     );
     let hint = match dialog {
