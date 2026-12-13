@@ -1004,6 +1004,9 @@ fn a_faster_follower_on_deck_closes_the_gap_without_borrowing_speed() {
     assert_eq!(following_budget(22, 14, 640), 22);
     assert_eq!(following_budget(22, 14, 360), 14);
     assert!(following_budget(22, 14, 260) < 14);
+    // An extreme effect multiplier can saturate the reported lead speed.
+    assert_eq!(following_budget(22, i32::MIN, 256), 7);
+    assert_eq!(following_budget(i32::MAX, i32::MAX - 1, 640), i32::MAX);
     for driver in 0..=32 {
         for gap in (0..=768).step_by(16) {
             let cap = following_budget(driver, 10, gap);

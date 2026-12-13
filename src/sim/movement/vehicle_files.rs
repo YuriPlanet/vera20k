@@ -375,5 +375,5 @@ pub(super) fn following_budget(budget: i32, lead: i32, gap: i32) -> i32 {
     if budget <= lead {
         return budget;
     }
-    budget.min((lead + (gap - CLEARANCE) / 16).max(POINT))
+    budget.min(lead.saturating_add((gap - CLEARANCE) / 16).max(POINT))
 }
