@@ -4222,9 +4222,11 @@ fn evaluate_candidate(
     // which only a building meets. Stock authors `Insignificant=yes` on 26
     // civilian vehicles (cars, buses, taxis), 22 civilian infantry types
     // (civilians, the cow) and every wall.
+    // In RA2 a civilian keeps Insignificant under mind control, including
+    // a captured school bus. YR makes controlled civilians eligible targets.
     if !considered_enemy
         && candidate_obj.insignificant
-        && !candidate.seldom.mind_control.is_mind_controlled()
+        && (ctx.rules.ra2() || !candidate.seldom.mind_control.is_mind_controlled())
         && (!building || ctx.owner_is_passive(candidate))
         && !ctx.passive_building_exception(candidate, candidate_obj)
     {
