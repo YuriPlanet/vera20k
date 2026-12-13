@@ -812,6 +812,27 @@ impl RuleSet {
             self.general
                 .ready_to_next_mission_moving_check
                 .hash(&mut hasher);
+            // Tank-bunker admission and its install cadence change what a
+            // match does; hash authored values only, so a Phobos game that
+            // never uses the feature keeps its earlier digest.
+            let bunker_types: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.bunkerable_anyway || object.bunker_state_update_delay.is_some()
+                    })
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (object.bunkerable_anyway, object.bunker_state_update_delay),
+                        )
+                    })
+                    .collect();
+            if self.general.bunker_state_update_delay != 15 || !bunker_types.is_empty() {
+                b"phobos-bunker-enhancement-v1".hash(&mut hasher);
+                self.general.bunker_state_update_delay.hash(&mut hasher);
+                bunker_types.hash(&mut hasher);
+            }
             // ApproachTarget.PursuitTarget and StopWhenInRange change where a
             // mover ends up and when it stops; hash only authored values so a
             // Phobos game without them keeps its earlier digest.

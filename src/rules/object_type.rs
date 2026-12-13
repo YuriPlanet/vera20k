@@ -2705,6 +2705,13 @@ pub struct ObjectType {
     /// true; other object categories default false.
     pub bunkerable: bool,
 
+    /// Phobos `[VehicleType] BunkerableAnyway=`: skip the hardcoded turret,
+    /// weapon and non-Hover `SpeedType` admission checks for a Vehicle that
+    /// still has `Bunkerable=`. The type's `Locomotor=` must still be one of
+    /// Drive/Walk/Tunnel/Teleport/Jumpjet, and a parasitized unit is still
+    /// refused. Only Phobos reads this key.
+    pub bunkerable_anyway: bool,
+
     /// The native base weapon array (`TechnoTypeClass+0x898`, stride `0x1C`,
     /// `WEAPON_SLOT_COUNT` slots). Always that long; empty slots are `None`.
     ///
@@ -2953,6 +2960,10 @@ pub struct ObjectType {
     /// occupied bunkers differently, so this must be data-driven rather than a
     /// NATBNK string check.
     pub bunker: bool,
+    /// Phobos `[BuildingType] BunkerStateUpdateDelay=`: this bunker's Mission_Repair
+    /// visit interval while its install state is past Idle and before Bunkered.
+    /// `None` falls back to `[General] BunkerStateUpdateDelay`. Only Phobos reads it.
+    pub bunker_state_update_delay: Option<i32>,
     /// Whether this building reloads ammo for docked aircraft (UnitReload=yes in rules.ini).
     /// Used by Airfields (GAAIRC, NAAIRC).
     pub unit_reload: bool,

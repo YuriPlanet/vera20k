@@ -117,6 +117,66 @@ fn release_head() -> DriveCoord {
 
 #[cfg(tests_sim_c_g)]
 #[test]
+fn sell_release_of_an_odd_bunker_skips_power_and_force_and_queues_move() {
+    let mut sim = release_fixture();
+    let foundation = sim.substrate.entities.get_mut(2).unwrap();
+    foundation
+        .seldom
+        .type_facts
+        .set_foundation_for_test("3x3".to_owned().into());
+    let rules = super::tests::rules_with_general("Phobos=yes", "Foundation=3x3");
+    assert!(rules.phobos());
+    release_sell_destroy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_tunnels,
+        sim.session.binary_frame(),
+        2,
+        &rules,
+    );
+    let trace = take_trace();
+    assert_eq!(
+        trace.iter().map(|b| b.name).collect::<Vec<_>>(),
+        ["unit-link", "building-link", "break"],
+        "Phobos skips Power_On, Force_Track and the owner speed write"
+    );
+    let unit = sim.substrate.entities.get(1).unwrap();
+    assert_eq!(unit.bunker.link(), BunkerLink::None);
+    assert!(
+        !unit
+            .locomotor
+            .as_ref()
+            .is_some_and(|locomotor| locomotor.is_powered()),
+        "the odd eject must not power the unit"
+    );
+    assert!(
+        trace
+            .last()
+            .and_then(|boundary| boundary.destination)
+            .is_some(),
+        "EjectBunkeredUnit gives the unit a destination before QueueMission(Move)"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(2)
+            .and_then(|building| building.bunker.occupant()),
+        None
+    );
+}
+
+#[cfg(tests_sim_c_g)]
+#[test]
 fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed() {
     let mut sim = release_fixture();
     let pose = position_world_coord(&sim.substrate.entities.get(1).unwrap().position);
@@ -382,10 +442,7 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
         crate::rules::ruleset::RuleSet::empty_for_test(),
     );
     let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
-    assert!(
-        unit_status.in_limbo(),
-        "release must not resurrect/reveal"
-    );
+    assert!(unit_status.in_limbo(), "release must not resurrect/reveal");
     assert_eq!(unit.foot_speed.applied_fraction(), SIM_ONE);
     assert_eq!(unit.bunker.link(), BunkerLink::None);
     assert!(!unit.seldom.radio_contacts.contains(2));
