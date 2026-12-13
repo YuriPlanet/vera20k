@@ -169,13 +169,33 @@ fn retaliation_gate_world(
     source_category: EntityCategory,
     human: bool,
 ) -> (crate::sim::world::Simulation, RuleSet) {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
+    retaliation_gate_world_with(
+        "",
+        victim_type,
+        victim_category,
+        source_type,
+        source_category,
+        human,
+    )
+}
+
+/// [`retaliation_gate_world`] with `general` (whole `Key=value` lines)
+/// added to the rules' `[General]`.
+fn retaliation_gate_world_with(
+    general: &str,
+    victim_type: &str,
+    victim_category: EntityCategory,
+    source_type: &str,
+    source_category: EntityCategory,
+    human: bool,
+) -> (crate::sim::world::Simulation, RuleSet) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[InfantryTypes]\n0=C4GUY\n1=E1\n\
          [VehicleTypes]\n0=SOURCE\n1=VICTIM\n\
          [AircraftTypes]\n\
          [BuildingTypes]\n0=SRCBLDG\n1=EMPBLDG\n2=CAGAS\n\
          [Warheads]\n0=ReturnWH\n\
-         [General]\nFixtureOnly=1\n\
+         [General]\nFixtureOnly=1\n{general}\
          [SOURCE]\nStrength=200\nArmor=heavy\n\
          [SRCBLDG]\nStrength=200\nArmor=concrete\n\
          [VICTIM]\nStrength=100\nArmor=heavy\nSpeed=6\nSight=8\nPrimary=ReturnGun\n\
@@ -185,7 +205,7 @@ fn retaliation_gate_world(
          [CAGAS]\nStrength=800\nArmor=wood\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=5\n\
          [ReturnGun]\nDamage=1\nROF=50\nRange=8\nWarhead=ReturnWH\n\
          [ReturnWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
+    )))
     .expect("retaliation gate fixture");
     let mut sim = crate::sim::world::Simulation::new();
     let victim_owner = sim.interner.intern("Victim");
@@ -860,5 +880,95 @@ fn gsi_04_07_damage_receiver_updates_grudge_before_retaliation() {
             ReceiverStageTrace::ShouldRetaliate { target_id: 2 },
         ],
         "the first nonzero feedback materializes its sparse node before retaliation"
+    );
+}
+
+/// A computer house's unit attacking one tank, hit by another of the same
+/// type and distance: `0x00708A9F..0x00708AA8` refuses only an attacker
+/// that scores lower than the current target, so at the same health it
+/// turns on the new one, and on the next equal attacker after that. Fix
+/// Original Gameplay Bugs refuses an equal score too (Phobos's
+/// `TechnoClass_CanRetaliate_CheckThreat`, hook `0x708A81`), so it keeps
+/// its target. With retail's `TargetStrengthCoefficientDefault=-200` a
+/// damaged object scores higher: a damaged attacker still draws it, and a
+/// damaged target is still kept, with the fix or without.
+#[test]
+fn fix_original_bugs_keeps_the_target_against_an_equal_threat() {
+    const CURRENT: u64 = 3;
+    let retaliates = |fix: bool, current_health: i32, source_health: i32| {
+        let (mut sim, mut rules) = retaliation_gate_world_with(
+            "TargetStrengthCoefficientDefault=-200\n",
+            "VICTIM",
+            EntityCategory::Unit,
+            "SOURCE",
+            EntityCategory::Unit,
+            false,
+        );
+        rules.general.fix_original_bugs = fix;
+        sim.substrate
+            .entities
+            .health_mut_for_test(GATE_SOURCE)
+            .unwrap()
+            .set_for_test(source_health);
+        let source = sim.substrate.entities.get(GATE_SOURCE).unwrap();
+        let (owner, type_ref) = (source.owner(), source.type_ref());
+        // Two cells east of the victim, as the source is two cells west.
+        let mut current = GameEntity::test_default(CURRENT, "SOURCE", "Test", 22, 5);
+        current.set_owner_for_test(owner);
+        current.set_type_ref_for_test(type_ref);
+        current.set_category_for_test(EntityCategory::Unit);
+        sim.substrate.entities.insert(current);
+        sim.substrate
+            .entities
+            .health_mut_for_test(CURRENT)
+            .unwrap()
+            .set_for_test(current_health);
+        let lifecycle = sim
+            .substrate
+            .entities
+            .status_mut_for_test(CURRENT)
+            .unwrap()
+            .lifecycle_mut_for_test();
+        lifecycle.set_in_limbo_for_test(false);
+        lifecycle.set_cell_marked_for_test(true);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(GATE_VICTIM)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(CURRENT)));
+        combat_targeting::should_retaliate(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.slave_managers,
+            &sim.bombs,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &*sim.team_script_vm,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            GATE_VICTIM,
+            GATE_SOURCE,
+        )
+    };
+    assert!(
+        retaliates(false, 200, 200),
+        "off: an equal attacker draws it"
+    );
+    assert!(!retaliates(true, 200, 200), "on: it keeps its equal target");
+    assert!(
+        retaliates(false, 200, 20) && retaliates(true, 200, 20),
+        "a damaged, higher-scoring attacker draws it either way"
+    );
+    assert!(
+        !retaliates(false, 20, 200) && !retaliates(true, 20, 200),
+        "a damaged, higher-scoring target is kept either way"
     );
 }

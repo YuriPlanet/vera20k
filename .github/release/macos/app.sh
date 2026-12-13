@@ -9,8 +9,8 @@
 # asks for the Yuri's Revenge folder on its first launch (src/app/app_bundle.rs).
 # This build stage seals the app with an ad-hoc signature. A separate, protected
 # Release job applies Developer ID signing and notarization before publishing.
-# The image
-# window shows only the app, an arrow and Applications (dmg_settings.py);
+# The image window shows only VERA20K, a branded Retina backdrop pointing to
+# Applications, and Applications (dmg_background.swift, dmg_settings.py);
 # README.txt, the licenses, maps, terrain and languages are in the app's Resources.
 set -euo pipefail
 package="$1"
@@ -44,6 +44,8 @@ for size in 16 32 128 256 512; do
     --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
 done
 iconutil -c icns -o "$app/Contents/Resources/VERA20K.icns" "$iconset"
+swift "$here/dmg_background.swift" "$here/../logo.png" "$here/kirov.png" \
+  "$stage/dmg-background.png" "$stage/dmg-background@2x.png"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 
@@ -54,7 +56,9 @@ python3 -m venv "$stage/venv"
 # "Resource busy".
 for attempt in 1 2 3; do
   rm -f "$dmg"
-  if "$stage/venv/bin/dmgbuild" -s "$here/dmg_settings.py" -D app="$app" VERA20K "$dmg"; then
+  if "$stage/venv/bin/dmgbuild" -s "$here/dmg_settings.py" \
+    -D app="$app" -D background="$stage/dmg-background.png" \
+    -D icon="$app/Contents/Resources/VERA20K.icns" VERA20K "$dmg"; then
     exit 0
   fi
   sleep $((attempt * 5))
