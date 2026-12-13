@@ -4541,8 +4541,12 @@ impl ApplicationHandler for App {
             // box tells them of a mod, and they never check for an update.
             let live_polls: &[Poll] = &[
                 |state| {
-                    let online =
-                        state.frontend.wol.is_some() && !state.external_launch.is_external();
+                    let online = crate::app::shell_maps::library_requested(
+                        state.frontend.chrome.shell_route(),
+                        &state.frontend.skirmish_shell_state,
+                        state.frontend.wol.is_some(),
+                        state.external_launch.is_external(),
+                    );
                     crate::app::shell_maps::poll(
                         &state.platform,
                         &state.config,

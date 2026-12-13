@@ -21,7 +21,7 @@ use crate::ui::skirmish_shell::{
 };
 use crate::util::time::Instant;
 
-/// Starts the library's reads once the player is online, then takes the
+/// Starts the library's reads on demand, then takes the
 /// catalog and a finished download. An external launch (`online == false`)
 /// reads no library.
 pub fn poll(
@@ -132,13 +132,28 @@ pub fn append_online_records(
     }
 }
 
-/// Whether this Choose Map shows the Online Maps row: online game rooms
-/// only, which are network setup routes of a Westwood Online session, in a
-/// build that can read the library.
+/// Skirmish and online rooms share the library. LAN stays local, and the
+/// chooser itself filters out rooms restricted to official maps.
 pub fn listed_in_choose_map(shell_route: ShellRoute, session_mode: SessionMode) -> bool {
     crate::app::worker::THREADS
-        && shell_route == ShellRoute::NetworkSetup
-        && session_mode == SessionMode::Wol
+        && (shell_route == ShellRoute::Skirmish
+            || (shell_route == ShellRoute::NetworkSetup && session_mode == SessionMode::Wol))
+}
+
+/// A local game never starts a library request just by opening Choose Map.
+/// The existing online visit still preloads its catalog before entering a room.
+pub fn library_requested(
+    route: ShellRoute,
+    shell: &SkirmishShellState,
+    visiting_online: bool,
+    external_launch: bool,
+) -> bool {
+    !external_launch
+        && (visiting_online
+            || (route == ShellRoute::Skirmish
+                && shell
+                    .choose_map_modal()
+                    .is_some_and(|chooser| chooser.online_maps_selected())))
 }
 
 /// Star or unstar a map, and keep the stars for later runs. The library
@@ -453,6 +468,57 @@ mod tests {
     use super::*;
     use crate::map::skirmish_scenarios::SkirmishScenarioSource;
     use crate::ui::skirmish_shell::{ChooseMapContext, ChooseMapModalState};
+
+    #[test]
+    fn skirmish_fetches_only_when_the_player_opens_online_maps() {
+        use crate::ui::skirmish_shell::{ONLINE_MAPS_ROW, compute_choose_map_modal_layout};
+
+        let mut shell = SkirmishShellState::default();
+        let route = ShellRoute::Skirmish;
+        let requested = |shell: &SkirmishShellState| library_requested(route, shell, false, false);
+        assert!(!requested(&shell));
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let mut chooser =
+            ChooseMapModalState::open(ChooseMapContext::Skirmish, 0, None, &[], &[], &layout);
+        if listed_in_choose_map(route, SessionMode::Skirmish) {
+            chooser.add_online_maps_row();
+        }
+        shell.set_choose_map_modal(Some(chooser));
+        assert!(!requested(&shell));
+        let selected =
+            shell
+                .choose_map_modal_mut()
+                .unwrap()
+                .select_mode(ONLINE_MAPS_ROW, &[], &[], &layout);
+        assert_eq!(selected, crate::app::worker::THREADS);
+        assert_eq!(requested(&shell), selected);
+        assert!(!library_requested(route, &shell, false, true));
+        assert!(!library_requested(
+            ShellRoute::NetworkSetup,
+            &shell,
+            false,
+            false
+        ));
+        shell.set_choose_map_modal(None);
+        assert!(!requested(&shell));
+    }
+
+    #[test]
+    fn library_preloads_for_online_visits_and_stays_out_of_lan_and_external_launches() {
+        let shell = SkirmishShellState::default();
+        let route = ShellRoute::NetworkSetup;
+        assert_eq!(
+            listed_in_choose_map(route, SessionMode::Wol),
+            crate::app::worker::THREADS
+        );
+        assert!(!listed_in_choose_map(route, SessionMode::Lan));
+        assert!(!listed_in_choose_map(
+            ShellRoute::MainMenu,
+            SessionMode::Campaign
+        ));
+        assert!(library_requested(ShellRoute::WolLobby, &shell, true, false));
+        assert!(!library_requested(route, &shell, true, true));
+    }
 
     #[test]
     fn a_kept_map_that_replaces_its_online_row_moves_every_held_catalog_row() {
