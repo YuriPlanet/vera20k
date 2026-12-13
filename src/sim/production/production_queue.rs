@@ -1642,16 +1642,31 @@ fn exit_aircraft(
             &sim.interner,
         );
         // Phobos `BuildingClass_ExitObject` asks `GetLandingDir` twice. At
-        // `0x443FC7` (`isProduction` false) its default
-        // `AircraftDockingDir.DefaultToPoseDir=true` and a factory dock without
-        // `AircraftDockingDir` reach the stock `PoseDir`, which Unlimbo snaps
-        // into PrimaryFacing. At `0x44402E` (`isProduction` true) it returns
-        // `PoseDir.Production`: Phobos writes it to SecondaryFacing, the facing
+        // `0x443FC7` (`isProduction` false) it first honors the factory
+        // building's `AircraftDockingDir` (slot 0 while the new aircraft is not
+        // linked yet), then reaches stock `PoseDir`. At `0x44402E`
+        // (`isProduction` true) the same building override comes before
+        // `PoseDir.Production`; Phobos writes it to SecondaryFacing, the facing
         // a Fly locomotor draws with, and also to PrimaryFacing when the
         // aircraft's effective `ExtendedAircraftMissions` is on. A stock game
         // writes stock `PoseDir` to both.
-        let production_dir = rules.pose_dir_production();
-        let unlimbo_dir = rules.general.pose_dir as u8;
+        let dock_dir = if rules.phobos() {
+            sim.substrate
+                .entities
+                .get(producer_id)
+                .and_then(|building| {
+                    crate::sim::aircraft::landing_base::phobos_dock_direction(
+                        building,
+                        Some(stable_id),
+                        rules,
+                        &sim.interner,
+                    )
+                })
+        } else {
+            None
+        };
+        let production_dir = dock_dir.unwrap_or_else(|| rules.pose_dir_production());
+        let unlimbo_dir = dock_dir.unwrap_or(rules.general.pose_dir as u8);
         let Some(spawned) = sim.reveal_constructed_object_at_coord_with_overlay_context(
             stable_id,
             dock,

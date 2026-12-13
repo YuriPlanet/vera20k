@@ -1178,9 +1178,19 @@ fn build_off_ally_asks_the_providers_house_about_the_placer() {
 #[test]
 fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
     use crate::sim::movement::ground_pose;
-    for (production_key, extended) in [(false, false), (true, false), (true, true)] {
+    for (production_key, extended, docking_key) in [
+        (false, false, false),
+        (true, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
         let production_key_line = if production_key {
             "PoseDir.Production=64\n"
+        } else {
+            ""
+        };
+        let docking_key_line = if docking_key {
+            "AircraftDockingDir=32\n"
         } else {
             ""
         };
@@ -1192,7 +1202,7 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
          Landable=yes\nAirportBound=yes\nFighter=yes\nPrimary=TestGun\nDock=GAAIRC\n\
          Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n\
          [GAAIRC]\nOwner=Americans\nStrength=1000\nFactory=AircraftType\nHelipad=yes\n\
-         UnitReload=yes\nNumberOfDocks=4\n\
+         UnitReload=yes\nNumberOfDocks=4\n{docking_key_line}\
          [TestGun]\nDamage=10\nRange=6\nROF=60\nProjectile=TestShot\nWarhead=TestWH\n\
          [TestShot]\nROT=0\n[TestWH]\nVerses=100%\n"
         );
@@ -1251,11 +1261,14 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
             ));
             let plane = sim.substrate.entities.get(built).unwrap();
             assert!(!plane.lifecycle.in_limbo(), "slot {slot}: placed");
-            // Phobos `0x443FC7` leaves Primary on stock PoseDir; `0x44402E`
-            // writes PoseDir.Production to Secondary, which Fly draws, and to
-            // Primary as well when ExtendedAircraftMissions is on. Without the
-            // key, both keep stock PoseDir=2.
-            let expected_body = if production_key && extended {
+            // Phobos `GetLandingDir` checks the factory's
+            // `AircraftDockingDir` before both production defaults. Without
+            // the key, `0x443FC7` leaves Primary on stock PoseDir, while
+            // `0x44402E` writes PoseDir.Production to Secondary (and to
+            // Primary too when ExtendedAircraftMissions is on).
+            let expected_body = if docking_key {
+                0x2000
+            } else if production_key && extended {
                 0x4000
             } else {
                 0x0200
@@ -1263,9 +1276,15 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
             assert_eq!(
                 plane.body_facing_current(sim.session.binary_frame()),
                 expected_body,
-                "slot {slot}: Primary follows ExtendedAircraftMissions only"
+                "slot {slot}: dock direction precedes Primary production default"
             );
-            let expected_barrel = if production_key { 0x4000 } else { 0x0200 };
+            let expected_barrel = if docking_key {
+                0x2000
+            } else if production_key {
+                0x4000
+            } else {
+                0x0200
+            };
             assert_eq!(
                 plane
                     .barrel_facing
@@ -1273,7 +1292,7 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
                     .expect("an aircraft has a SecondaryFacing")
                     .current(sim.session.binary_frame()),
                 expected_barrel,
-                "slot {slot}: Secondary follows PoseDir.Production"
+                "slot {slot}: dock direction precedes Secondary production default"
             );
             let at = ground_pose::position_world_coord(&plane.position);
             assert_eq!(
@@ -1297,8 +1316,8 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
 
 /// GrandOpening 446EE2..446FAA: a `HoverPad=yes` building with
 /// `SeparateAircraft=no` constructs the first `[General] PadAircraft` at its
-/// dock, faces it with `PoseDir.Production`, queues Guard and answers
-/// HELLO/TETHER.
+/// dock, faces it with the building's `AircraftDockingDir` (or
+/// `PoseDir.Production` without one), queues Guard and answers HELLO/TETHER.
 #[test]
 fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
     let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
@@ -1310,7 +1329,7 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
          Landable=yes\nAirportBound=yes\nFighter=yes\nPrimary=TestGun\nDock=HAAIR\n\
          Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
          [HAAIR]\nOwner=Americans\nStrength=1000\nHoverPad=yes\nHelipad=yes\n\
-         NumberOfDocks=1\n\
+         NumberOfDocks=1\nAircraftDockingDir=32\n\
          [TestGun]\nDamage=10\nRange=6\nROF=60\nProjectile=TestShot\nWarhead=TestWH\n\
          [TestShot]\nROT=0\n[TestWH]\nVerses=100%\n",
     ))
@@ -1336,8 +1355,8 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
     assert_eq!(sim.interner.resolve(plane.type_ref()), "ORCA");
     assert_eq!(
         plane.body_facing_current(sim.session.binary_frame()),
-        0x4000,
-        "PoseDir.Production reaches PrimaryFacing"
+        0x2000,
+        "AircraftDockingDir reaches PrimaryFacing before PoseDir.Production"
     );
     assert_eq!(
         plane
@@ -1345,8 +1364,8 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
             .as_ref()
             .expect("aircraft SecondaryFacing")
             .current(sim.session.binary_frame()),
-        0x4000,
-        "PoseDir.Production reaches SecondaryFacing"
+        0x2000,
+        "AircraftDockingDir reaches SecondaryFacing before PoseDir.Production"
     );
     assert_eq!(plane.mission.current().known(), Some(MissionType::Guard));
     assert_eq!(
