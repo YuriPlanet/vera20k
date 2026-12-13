@@ -128,7 +128,7 @@ obigen Standards.
 - `src/rules/ruleset/config_hash.rs` — `phobos-landing-direction-v1` deckt das
   aufgelöste `LandingDir` und die Landeplatzrichtungen je Gebäude ab;
   `phobos-aircraft-docking-default-v1` deckt einen globalen `false`-Standard und
-  jede BuildingType-ART-Überschreibung ab.
+  eine davon abweichende BuildingType-ART-Überschreibung ab.
 - `src/rules/phobos_switch.rs` — führt den globalen Schlüssel und die
   ART-Überschreibung als Phobos-Eingaben.
 

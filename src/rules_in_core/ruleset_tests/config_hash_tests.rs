@@ -1595,6 +1595,18 @@ fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
         "the BuildingType ART default enters the Phobos identity"
     );
 
+    let mut building_same = make();
+    building_same
+        .object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dir_default_to_pose_dir = Some(true);
+    assert_eq!(base.source_ini_hash(), building_same.source_ini_hash());
+    assert_eq!(
+        base.simulation_config_hash(),
+        building_same.simulation_config_hash(),
+        "an ART default equal to the global value changes no behaviour"
+    );
+
     let mut off = make();
     off.set_phobos_for_test(false);
     let off_hash = off.simulation_config_hash();

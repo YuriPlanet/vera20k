@@ -110,8 +110,9 @@ pub struct GeneralRules {
     pub pose_dir_field_override: Option<i32>,
     /// Phobos `[AudioVisual] AircraftDockingDir.DefaultToPoseDir=`: whether an
     /// aircraft docking at a building without its own `AircraftDockingDir*`
-    /// falls through to `PoseDir` instead of the building's current facing.
-    /// Default true. A BuildingType's ART key of the same name overrides it.
+    /// falls through to `LandingDir`/`PoseDir` instead of the building's
+    /// current facing. Default true. A BuildingType's ART key of the same name
+    /// overrides it.
     pub aircraft_docking_dir_default_to_pose_dir: bool,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.

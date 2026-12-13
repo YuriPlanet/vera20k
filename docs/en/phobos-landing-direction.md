@@ -120,8 +120,8 @@ apply.
   directly.
 - `src/rules/ruleset/config_hash.rs` — `phobos-landing-direction-v1` covers the
   resolved `LandingDir` and per-building docking directions;
-  `phobos-aircraft-docking-default-v1` covers a false global default and any
-  BuildingType ART override.
+  `phobos-aircraft-docking-default-v1` covers a false global default and a
+  BuildingType ART override that differs from the global value.
 - `src/rules/phobos_switch.rs` — lists both the global key and the ART override
   among the Phobos inputs.
 
