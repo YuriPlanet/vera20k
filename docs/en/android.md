@@ -575,12 +575,11 @@ page index, shared with the SHP pages) are not exhausted.
 1. **Release validation.** The earlier device results below used a debug APK.
    Test each signed release candidate on a device as described under
    [Official release APKs](#official-release-apks).
-2. **Live import progress.** The dialog shows the copy's step and the folder it
-   landed in, and the copy refuses a folder without `ra2md.mix`/`ra2.mix` before
-   touching anything (a ZIP once it is unpacked, before publishing), but the
-   byte counter is wired and unexercised: the copy reports every 16 MB and the
-   card renders `Copying: N MB` only if a frame draws between two reports, which
-   a fast local copy can skip entirely.
+2. **Live import progress.** The dialog shows the current step and asks for a
+   restart after a successful copy. The importer checks for `ra2md.mix` or
+   `ra2.mix` before copying a folder or publishing an unpacked ZIP. The byte
+   counter still needs a device test. The copy reports every 16 MB, so a fast
+   local copy may finish before a frame draws the progress text.
 3. **ZIP import on a device.** Choose ZIP's entry paths, archive check and game
    folder have JVM tests, but the route has not run on a device yet, from local
    storage or from Google Drive. Whether Drive stops a fetch when Cancel
