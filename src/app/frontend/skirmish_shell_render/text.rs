@@ -821,10 +821,7 @@ fn choose_map_empty_text(
         Some(tr("VERA:OnlineMapsEmpty"))
     } else if modal.selected_mode.id == crate::ui::skirmish_shell::map_browser::CHOICE {
         Some(
-            if modal
-                .mode_rows()
-                .contains(&crate::ui::skirmish_shell::ONLINE_MAPS_ROW.into())
-            {
+            if modal.preloads_online_maps() {
                 maps.library().empty_online_maps_text()
             } else {
                 tr("VERA:OnlineMapsEmpty")

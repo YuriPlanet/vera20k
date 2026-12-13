@@ -31,9 +31,10 @@ Battle or Free For All.
 
 In Skirmish or as host of an online room, **Choose Map → Online Maps** shows
 the website's categories on native builds. Skirmish fetches the library only
-when you select Online Maps. Choose **Use Map**, then **Download** to keep a
-map for offline play without signing in. The optional [category feed](lobby-protocol.md#map-library)
-only filters the picker. Mixed rooms, releases without category support and
+when you select Online Maps. Choose **Use Map**, then **Download** to save
+a map without signing in. A standard installation lists saved maps for offline
+play. Imported clients use their own map lists on restart.
+The optional [category feed](lobby-protocol.md#map-library) only filters the picker. Mixed rooms, releases without category support and
 rollbacks use the existing room map selection and transfer messages.
 
 The HTTPS service supplies match-specific relay credentials before the same loading
