@@ -397,7 +397,7 @@ pub(super) const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
 // refund accumulator on every building. Every earlier writer lacks the field,
 // so a converted building starts with both at zero.
 const PHOBOS_GRINDING_EXTRAS: u32 = 0xDB84_1A32;
-const GRINDING_WEAPON_FIELD: (&str, &[&str]) = ("BuildingPart", &["grinding_weapon"]);
+pub(super) const GRINDING_WEAPON_FIELD: (&str, &[&str]) = ("BuildingPart", &["grinding_weapon"]);
 /// `GrindingWeaponState::default()` as the codec writes it: i64 0, i32 0.
 const GRINDING_WEAPON_ZERO: &[u8] = &[0; 12];
 const ARMY_STRATEGY: (&str, &[&str]) = ("ArmyState", &["strategy"]);
@@ -2536,7 +2536,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | ASTAR_CORRIDOR
         | MOVE_TOGETHER
         | ADAPTIVE_COMMANDER
-        | AI_BUILDING_QUEUE => &[],
+        | AI_BUILDING_QUEUE
+        | CLASSIFIED_CAMEOS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -3181,6 +3182,25 @@ mod tests {
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
         assert_eq!(snapshot_layout(), PHOBOS_GRINDING_EXTRAS);
+    }
+
+    #[test]
+    fn the_classified_cameos_writer_converts_to_the_current_layout() {
+        let previous = previous_layout(CLASSIFIED_CAMEOS).expect("the classified-cameos writer");
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.common_absent_fields.is_empty());
+        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+
+        let source =
+            crate::test_fixture::bytes("tools/save_compatibility/fixtures/classified-cameos.sav")
+                .to_vec();
+        let converted = migrate_named(source, "converted").unwrap();
+        assert_eq!(
+            GameSnapshot::read_header(&converted).unwrap().layout,
+            PHOBOS_GRINDING_EXTRAS
+        );
     }
 
     #[test]
