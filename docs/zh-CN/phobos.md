@@ -126,6 +126,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Warhead self-damage](phobos-allow-damage-on-self.md)（`AllowDamageOnSelf`每个弹头和全球，以及机载`DamageSelf`修复）
 - [Projectile gravity](phobos-projectile-gravity.md)（`[Projectiles]` 条目中的 `Gravity=`）
 - [自定义殉爆](phobos-explodes-customization.md)（`Explodes.KillPassengers` 与 `Explodes.DuringBuildup`，支持全局和每类型）
+- [建筑物视为载具](phobos-considered-vehicle.md)（BuildingType 的 `ConsideredVehicle` 覆盖原版 `IsVehicle` 判定，影响选择、单位计数及被攻击/占领 EVA）
 - [寄生单位水中解除](phobos-parasite-water-exit.md)（`Parasite.AllowWaterExit`，支持全局和每类型）
 - [碾压倾斜与减速](phobos-crush-tilt.md)（`TiltsWhenCrushes.*`、`CrushForwardTiltPerFrame`、`CrushOverlayExtraForwardTilt`、`CrushSlowdownMultiplier` 与 `SkipCrushSlowdown`）
 - [空爆、分裂与碎片](phobos-airburst-splits.md)（`Splits.*`、`Airburst.*`、`ClusterScatter.*`、`BallisticScatter.*` 与 `Shrapnel.*`）
