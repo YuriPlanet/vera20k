@@ -195,20 +195,18 @@ impl RulesPassProcessor {
         if let Some(delays) = section.read_int_list("AIHateDelays") {
             self.rules_ai_hate_delays = delays;
         }
-        // NPatch `[General] OverlayWalls=`: entries map the Side wall
-        // overlays; later entries extend that mapping to later Sides and all
-        // entries answer ordinary wall queries. Values outside the overlay
-        // index domain are refused instead of wrapping an u8.
-        if let Some(walls) =
-            crate::rules::npatch_switch::npatch_read(|| section.read_int_list("OverlayWalls"))
-        {
-            if let Ok(walls) = walls
-                .into_iter()
-                .map(u8::try_from)
+        // Position is the Side index. Skip the entire override on a bad
+        // slot or an oversized value, preserving the previous layer. The
+        // general integer-list reader skips holes and turns junk into 0.
+        if let Some(value) = crate::rules::npatch_switch::npatch_read(|| {
+            section.read_name("OverlayWalls", usize::MAX)
+        }) && value.len() < 0x200
+            && let Ok(walls) = value
+                .split(',')
+                .map(|slot| slot.trim_ascii().parse::<u8>())
                 .collect::<Result<Vec<_>, _>>()
-            {
-                self.rules_building_types.overlay_walls = walls;
-            }
+        {
+            self.rules_building_types.overlay_walls = walls;
         }
         // NPatch `SideGateOne=`/`SideGateTwo=`: side-indexed gate lists.
         // Empty comma slots keep the index, so a later side does not shift.
