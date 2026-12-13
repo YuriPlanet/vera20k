@@ -57,6 +57,7 @@ fn a_frame_finds_records_by_id() {
     for id in [3, 7, 20] {
         let record = frame.object(id).expect("captured");
         assert_eq!(record.stable_id(), id);
+        assert!(!record.has_deploy_anim());
         assert!(record.answers.phobos.is_none());
         assert!(record.phobos_attach_effects().is_empty());
         assert!(record.shield().is_none());
