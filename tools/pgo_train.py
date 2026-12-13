@@ -1,7 +1,7 @@
 """Run the headless simulation workloads for release PGO.
 
 RA2_DIR is the retail install. LLVM_PROFILE_FILE names the fresh raw-profile
-directory and filename pattern the release build will merge. Each program runs
+directory and filename pattern the release build will merge. Each process runs
 to completion so LLVM flushes its counters. Only counters go to the build.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ def require_profile(folder: Path, before: set[Path], workload: str) -> None:
         raise RuntimeError(f'{workload} produced no new nonempty .profraw file')
 
 
-def train(game: Path, bench: Path, retail: Path, work: Path, raw: Path) -> list[str]:
+def train(game: Path, retail: Path, work: Path, raw: Path) -> list[str]:
     reports = []
     # A mature game with working bases, scripted armies, combat and production.
     # Give it 1,200 units instead of the scale benchmark's 20,000 so the
@@ -36,22 +36,22 @@ def train(game: Path, bench: Path, retail: Path, work: Path, raw: Path) -> list[
     start = set(raw.glob('*.profraw'))
     common = ['--ra2-dir', str(retail), '--map', MAP, '--seed', str(SEED),
               '--computers', str(COMPUTERS)]
-    match = subprocess.run([bench, *common, '--scenario', 'match', '--units', '1200',
+    match = subprocess.run([game, '--pgo-train', *common, '--scenario', 'match', '--units', '1200',
                             '--houses', '3', '--ticks', str(MATCH_TICKS), '--client-timing'],
                            check=True, stdout=subprocess.PIPE, text=True, timeout=600)
     final = scale_bench.FINAL_HASH.search(match.stdout)
     if not final or not re.search(rf'^ticks={MATCH_TICKS} ', match.stdout, re.MULTILINE):
         raise RuntimeError('the training battle did not finish all its ticks and report its state hash')
-    require_profile(raw, start, 'sim-bench battle')
+    require_profile(raw, start, 'training battle')
     reports.append(f'AI battle: {MATCH_TICKS} frames, final hash {final[1]}.')
 
     # A fresh recording exercises the shipping executable's simulation path
     # and matches this build's replay layout.
     replay = work / 'skirmish.json'
     start = set(raw.glob('*.profraw'))
-    subprocess.run([bench, *common, '--scenario', 'skirmish', '--ticks', str(REPLAY_TICKS),
+    subprocess.run([game, '--pgo-train', *common, '--scenario', 'skirmish', '--ticks', str(REPLAY_TICKS),
                     '--record-skirmish-replay', replay], check=True, timeout=300)
-    require_profile(raw, start, 'sim-bench recording')
+    require_profile(raw, start, 'replay recording')
     start = set(raw.glob('*.profraw'))
     verified = subprocess.run([game, '--replay-verify', replay, '--ra2-dir', retail],
                               cwd=work, check=True, stdout=subprocess.PIPE, text=True, timeout=300)
@@ -66,13 +66,12 @@ def train(game: Path, bench: Path, retail: Path, work: Path, raw: Path) -> list[
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--game', required=True, type=Path)
-    parser.add_argument('--sim-bench', required=True, type=Path)
     args = parser.parse_args()
     raw = Path(os.environ['LLVM_PROFILE_FILE']).parent
     if not raw.is_absolute() or not raw.is_dir():
         parser.error('LLVM_PROFILE_FILE must name a file inside an existing absolute directory')
     with tempfile.TemporaryDirectory(prefix='vera-pgo-') as scratch:
-        reports = train(args.game.resolve(strict=True), args.sim_bench.resolve(strict=True),
+        reports = train(args.game.resolve(strict=True),
                         Path(os.environ['RA2_DIR']).resolve(strict=True), Path(scratch), raw)
     text = '\n'.join(f'- {report}' for report in reports)
     print(text, flush=True)
