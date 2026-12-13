@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import tomllib
 
 REPO = "YuriPlanet/vera20k"
@@ -229,10 +230,20 @@ def restart(run_id: int, attempt: int, pr_number: int) -> dict:
     new_id = response.get("workflow_run_id")
     if not new_id:
         raise Hold("Dispatch response had no ID. Reconcile the reserved dispatch in Actions")
-    new = api(f"actions/runs/{new_id}")
-    if (new["head_sha"] != sha or candidate(new) != plan
-            or not new["display_title"].endswith(f" after {run_id}@{sha}")):
-        raise Hold("Dispatch returned an unexpected candidate. Inspect Actions")
+    # The first read can precede GitHub filling in the run title. Only
+    # reread this dispatch's ID, never submit another workflow request.
+    for delay in (0, 2, 5, 10):
+        if delay:
+            time.sleep(delay)
+        new = api(f"actions/runs/{new_id}")
+        if new["id"] != new_id or new["head_sha"] != sha:
+            raise Hold(f"Dispatch {new_id} returned an unexpected revision. Inspect Actions")
+        if candidate(new) == plan and new["display_title"].endswith(f" after {run_id}@{sha}"):
+            break
+        if new["status"] not in ("queued", "requested", "pending", "in_progress"):
+            raise Hold(f"Dispatch {new_id} returned an unexpected candidate. Inspect Actions")
+    else:
+        raise Hold(f"Could not verify dispatch {new_id}. Inspect Actions")
     return dict(action="dispatched", previous=run_id, sha=sha, publish=mode,
                 run=new_id, shell_sha=shell)
 

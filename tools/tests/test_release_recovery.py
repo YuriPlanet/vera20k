@@ -130,6 +130,38 @@ class RecoveryTests(unittest.TestCase):
                                       "recovery": f"17@{FIX}"}})])
         self.assertTrue((Path(self.common) / "release-recovery/17").is_file())
 
+    @patch.object(recovery.time, "sleep")
+    def test_wait_for_the_dispatched_title_without_resubmitting(self, sleep):
+        reads = []
+
+        def delayed_title(path, **kw):
+            result = self.api(path, **kw)
+            if path == "actions/runs/18":
+                reads.append(path)
+                if len(reads) == 1:
+                    result["display_title"] = "Release"
+            return result
+
+        with patch.object(recovery, "api", side_effect=delayed_title):
+            self.assertEqual(recovery.restart(17, 1, 23)["run"], 18)
+        self.assertEqual(len(reads), 2)
+        sleep.assert_called_once()
+        self.assertEqual(len(self.writes), 1)
+
+    @patch.object(recovery.time, "sleep")
+    def test_mismatched_dispatch_stays_reserved(self, sleep):
+        def wrong_title(path, **kw):
+            result = self.api(path, **kw)
+            if path == "actions/runs/18":
+                result["display_title"] = f"Release prerelease after 17@{FIX}"
+            return result
+
+        with patch.object(recovery, "api", side_effect=wrong_title):
+            self.assertRaises(recovery.Hold, recovery.restart, 17, 1, 23)
+            self.assertRaises(recovery.Hold, recovery.restart, 17, 1, 23)
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(len(self.writes), 1)
+
     def test_repeated_repair_inherits_artifacts_only_mode(self):
         self.run_info.update(display_title=f"Release none after 16@{OLD}")
         self.assertEqual(recovery.restart(17, 1, 23)["publish"], "none")
