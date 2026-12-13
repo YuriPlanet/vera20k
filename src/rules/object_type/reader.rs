@@ -474,6 +474,15 @@ impl ObjectType {
             slowdown_distance: section.read_int("SlowdownDistance", 500),
             flight_level: section.read_int("FlightLevel", -1),
             is_dropship: section.read_bool("IsDropship", false),
+            landing_anim: phobos_read(|| {
+                let name = section.read_string("LandingAnim", "", 64);
+                (!name.is_empty()).then_some(name)
+            }),
+            crash_spin_multiplier: phobos_read(|| {
+                section
+                    .read_phobos_double("CrashSpin.Multiplier", 1.0)
+                    .clamp(0.0, 4.0) as f32
+            }),
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
             prone_speed: if category == ObjectCategory::Infantry {

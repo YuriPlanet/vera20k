@@ -887,6 +887,68 @@ fn live_null_crash_books_one_loss_through_impact_and_retirement() {
     assert_eq!(sim.houses[&owner].stats().units_lost(), callbacks);
 }
 
+/// Phobos `CrashSpin.Multiplier` scales only the two visual rates it writes
+/// after the three Scenario draws; the RNG stream and impact path stay the
+/// same, and the retail 1.0 default leaves the rates untouched.
+#[test]
+fn crash_spin_multiplier_scales_the_written_rates_only() {
+    let call = |extra: &str| {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "health": 150,
+            "crashing": 0,
+            "seed": 7,
+            "type_extra": extra,
+        }));
+        let owner = sim.substrate.entities.get(1).unwrap().owner();
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                owner, 0, None, true, 0, 10,
+            ));
+        assert!(sim.foot_crash(
+            1,
+            None,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        let state = sim
+            .substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .rocking
+            .as_ref()
+            .expect("Crash writes the spin");
+        (
+            state.vel_sideways().to_num::<f32>(),
+            state.vel_forwards().to_num::<f32>(),
+            sim.scenario_rng.native_state_hex(),
+            rules.phobos(),
+        )
+    };
+
+    let retail = call("");
+    let scaled = call("CrashSpin.Multiplier=2\n");
+
+    assert!(!retail.3, "the retail type does not open Phobos");
+    assert!(scaled.3, "the type key alone opens Phobos");
+    assert_eq!(
+        retail.2, scaled.2,
+        "the multiplier must not spend another Scenario draw"
+    );
+    assert!(
+        (scaled.0 - retail.0 * 2.0).abs() < 0.001,
+        "sideways rate doubles: {} -> {}",
+        retail.0,
+        scaled.0
+    );
+    assert!(
+        (scaled.1 - retail.1 * 2.0).abs() < 0.001,
+        "forward rate doubles: {} -> {}",
+        retail.1,
+        scaled.1
+    );
+}
+
 /// A save in mid-fall restores the latch, its seen edge, the fall counter and
 /// the spin: the loaded and the continuing worlds fall frame for frame to the
 /// same impact.

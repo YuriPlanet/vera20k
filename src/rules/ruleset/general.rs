@@ -734,6 +734,16 @@ pub struct GeneralRules {
     /// Phobos `[General] Wake.Sinking=`: the sinking wake used when a type
     /// sets no `Wake.Sinking`; unset means that type's `Wake`.
     pub wake_sinking: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim=`: the Fly landing animation
+    /// when neither `IsDropship` nor `Carryall` selects a specific one.
+    /// Empty/unset means no animation.
+    pub default_landing_anim: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim.Dropship=`; `DROPLAND` is
+    /// the retail animation.
+    pub default_landing_anim_dropship: Option<String>,
+    /// Phobos `[AudioVisual] DefaultLandingAnim.Carryall=`; `CARYLAND` is
+    /// the retail animation.
+    pub default_landing_anim_carryall: Option<String>,
     /// Phobos `[AudioVisual] WalkLocomotorMakesWake=`.
     pub walk_locomotor_makes_wake: bool,
     /// Phobos `[AudioVisual] HoverLocomotorMakesWake=`.
@@ -2522,6 +2532,9 @@ impl Default for GeneralRules {
             },
             wake_grapple: None,
             wake_sinking: None,
+            default_landing_anim: None,
+            default_landing_anim_dropship: Some("DROPLAND".to_owned()),
+            default_landing_anim_carryall: Some("CARYLAND".to_owned()),
             walk_locomotor_makes_wake: false,
             hover_locomotor_makes_wake: true,
             drive_locomotor_makes_wake: true,
@@ -2939,6 +2952,13 @@ pub fn read_cliff_back_impassability(general: Option<&IniSection>) -> u8 {
     general.map_or(0, |general| general.read_int("CliffBackImpassability", 0)) as u8
 }
 
+/// Read an optional animation name. The INI store keeps no empty value, so an
+/// empty key is absent and keeps the constructor default.
+fn read_anim_name(section: &IniSection, key: &str, default: &Option<String>) -> Option<String> {
+    let name = section.read_string(key, default.as_deref().unwrap_or(""), 64);
+    (!name.is_empty()).then_some(name)
+}
+
 impl GeneralRules {
     pub fn allow_shrouded_subterannean_moves(&self) -> bool {
         self.allow_shrouded_subterannean_moves
@@ -3222,6 +3242,29 @@ impl GeneralRules {
         // into Rules+14C8; Process668F56 reaches it independently of General.
         let savour_delay_minutes =
             audio_visual.read_double("SavourDelay", defaults.savour_delay_minutes);
+        // Phobos Fly landing animations. The INI store drops empty values,
+        // so an empty key is absent and keeps the retail defaults.
+        let default_landing_anim = phobos_read(|| {
+            read_anim_name(
+                &audio_visual,
+                "DefaultLandingAnim",
+                &defaults.default_landing_anim,
+            )
+        });
+        let default_landing_anim_dropship = phobos_read(|| {
+            read_anim_name(
+                &audio_visual,
+                "DefaultLandingAnim.Dropship",
+                &defaults.default_landing_anim_dropship,
+            )
+        });
+        let default_landing_anim_carryall = phobos_read(|| {
+            read_anim_name(
+                &audio_visual,
+                "DefaultLandingAnim.Carryall",
+                &defaults.default_landing_anim_carryall,
+            )
+        });
         let pose_dir = audio_visual.read_int("PoseDir", defaults.pose_dir);
         // Phobos' `PoseDir_Production`/`PoseDir_Field` are nullable RulesExt
         // integers read after stock PoseDir; an absent key leaves the stock
@@ -3443,6 +3486,9 @@ impl GeneralRules {
                 pip_tiberiums_display_order,
                 pip_tiberiums_weed_frame,
                 pip_tiberiums_weed_empty_frame,
+                default_landing_anim,
+                default_landing_anim_dropship,
+                default_landing_anim_carryall,
                 ..defaults
             };
         };
@@ -4098,6 +4144,9 @@ impl GeneralRules {
                     |raw| Some(raw.to_owned()),
                 )
             }),
+            default_landing_anim,
+            default_landing_anim_dropship,
+            default_landing_anim_carryall,
             walk_locomotor_makes_wake: phobos_read(|| {
                 audio_visual.read_bool("WalkLocomotorMakesWake", defaults.walk_locomotor_makes_wake)
             }),

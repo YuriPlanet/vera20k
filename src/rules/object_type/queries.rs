@@ -1156,6 +1156,17 @@ impl ObjectType {
         self.is_dropship
     }
 
+    /// Phobos `TechnoTypeExt::LandingAnim`, unset when the key is absent or
+    /// empty.
+    pub fn landing_anim(&self) -> Option<&str> {
+        self.landing_anim.as_deref()
+    }
+
+    /// Phobos `TechnoTypeExt::CrashSpin.Multiplier`; 1.0 keeps retail.
+    pub const fn crash_spin_multiplier(&self) -> f32 {
+        self.crash_spin_multiplier
+    }
+
     /// Phobos `TechnoTypeExt::ApproachTarget_PursuitTarget`.
     pub const fn approach_target_pursuit_target(&self) -> bool {
         self.approach_target_pursuit_target

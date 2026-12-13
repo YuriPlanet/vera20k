@@ -305,8 +305,9 @@ impl Simulation {
             Self::fly_bridge_relative_height(entity, self.map.resolved_terrain.as_ref(), true);
         let object = self.interner.object_type(entity.type_ref(), rules);
         let dropship = object.is_some_and(|o| o.is_dropship);
-        let carryall =
-            entity.category() == EntityCategory::Aircraft && object.is_some_and(|o| o.carryall);
+        let landing_animation = object
+            .and_then(|o| rules.landing_anim_for(o))
+            .map(str::to_owned);
         let airport_bound = entity
             .locomotor
             .as_ref()
@@ -434,14 +435,7 @@ impl Simulation {
                 y: coord.y,
                 z: ground,
             };
-            let animation = if dropship {
-                Some("DROPLAND")
-            } else if carryall {
-                Some("CARYLAND")
-            } else {
-                None
-            };
-            if let Some(animation) = animation {
+            if let Some(animation) = landing_animation.as_deref() {
                 let name = self.interner.intern(animation);
                 let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
                 let descriptor = crate::sim::components::AnimClassSpawnDescriptor {

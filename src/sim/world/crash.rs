@@ -32,6 +32,7 @@
 //! Jumpjet kill and fall to its notice.
 
 use crate::map::entities::EntityCategory;
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::air_movement::current_fly_height;
 use crate::sim::rocking::RockingState;
@@ -276,6 +277,23 @@ impl Simulation {
         } else {
             true
         };
+        let crash_spin_multiplier = self
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| {
+                if entity
+                    .locomotor
+                    .as_ref()
+                    .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Fly)
+                {
+                    self.object_type(entity.type_ref(), rules)
+                        .map(|object| rules.crash_spin_multiplier_for(object))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(1.0);
         if self
             .substrate
             .entities
@@ -291,7 +309,15 @@ impl Simulation {
             if sign == 0 {
                 vel_sideways = -vel_sideways;
             }
-            let vel_forwards = spin_rate(forwards, SPIN_TENTH, None);
+            let mut vel_forwards = spin_rate(forwards, SPIN_TENTH, None);
+            // Phobos `CrashSpin.Multiplier` scales only the visual rates; the
+            // three Scenario draws above and the fall are untouched.
+            let multiplier = crash_spin_multiplier.clamp(0.0, 4.0);
+            if multiplier.is_finite() && multiplier != 1.0 {
+                let multiplier = SimFixed::from_num(multiplier);
+                vel_sideways = vel_sideways * multiplier;
+                vel_forwards = vel_forwards * multiplier;
+            }
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 RockingState::spin_for_crash(&mut entity.rocking, vel_sideways, vel_forwards);
             }
