@@ -1260,7 +1260,7 @@ pub(crate) fn reveal_talk_bubble_actor(
                 resolved_terrain,
                 viewer,
                 origin,
-                5,
+                config.area_border_radius(2),
                 context.reborrow(),
             );
         }
@@ -1484,6 +1484,11 @@ pub(crate) fn apply_reveal_map_cell(
         fog.clear_pending_fog(viewer, cell, native_cells.as_ref());
     }
     if projection == vision::MapRevealProjection::FogProtect {
+        // Ares ground units cancel pending regrowth without revealing
+        // a cell that has already gone back under fog.
+        if context.rules().ares() {
+            return;
+        }
         let admitted = {
             let native_cells = context
                 .terrain()
@@ -4017,11 +4022,8 @@ pub(super) fn refresh_high_flying_sight_before_process(
         let radius = fog
             .source_sight(stable_id, viewer)
             .map_or(0, |source| source.radius);
-        let inner = if height == entity.seldom.sight_refresh_timers.last_height(viewer) {
-            radius.wrapping_sub(3)
-        } else {
-            0
-        };
+        let (outer, inner) = vision::moving_sight_border(radius, context.rules().ares());
+        let changed_height = height != entity.seldom.sight_refresh_timers.last_height(viewer);
         let origin = (
             entity.position.rx(),
             entity.position.ry(),
@@ -4036,8 +4038,8 @@ pub(super) fn refresh_high_flying_sight_before_process(
             resolved_terrain,
             viewer,
             origin,
-            radius.wrapping_add(3),
-            inner,
+            outer,
+            if changed_height { 0 } else { inner },
             context.reborrow(),
         );
         let Some((entity, status)) = entities.get_with_status(stable_id) else {

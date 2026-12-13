@@ -2017,7 +2017,7 @@ fn reveal_on_fire(
                     resolved_terrain,
                     house,
                     local_origin,
-                    6,
+                    config.area_border_radius(3),
                     context.reborrow(),
                 );
             }
