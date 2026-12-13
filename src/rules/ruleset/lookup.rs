@@ -1299,6 +1299,22 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether Stop leaves an aircraft its pad: an aircraft on Sleep, Guard
+    /// or Enter whose dock (`+0x6CC`) is its first radio contact keeps that
+    /// contact. One still coming down onto the pad on Enter loses it anyway,
+    /// as the Fly Stop's move (`0x0041ACC0..0x0041ADA6`) sends the pad
+    /// OVER_OUT, and asks again and lands as natively. Under
+    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
+    /// it (Phobos does, hook `0x4C75DA`).
+    /// Natively Stop (`EventClass::RespondTo`, IDLE) sends BREAK to every
+    /// contact (`0x004C75E0`), so an aircraft on its pad loses the pad while
+    /// it stays there, and another aircraft waiting for a pad lands on top of
+    /// it.
+    #[inline]
+    pub fn stop_keeps_aircraft_pad(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a built Psychic Sensor stamps its detection circles and its
     /// removal takes back exactly those, as NPatch's fix (issue #2972):
     /// under NPatch's fixes, or under [`Self::fixes_original_bugs`] where
