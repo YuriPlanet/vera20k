@@ -149,8 +149,11 @@ impl RulesPassProcessor {
 
 impl RulesPassProcessor {
     pub(super) fn process_weapon_family(&mut self, pass: &IniFile) {
+        self.process_weapon_family_from(pass, 0);
+    }
+
+    fn process_weapon_family_from(&mut self, pass: &IniFile, mut index: usize) {
         let ares_way = crate::rules::ares_switch::ares_way();
-        let mut index = 0;
         while index < self.family_len(RulesTypeFamily::Weapon) {
             if let Some(raw) = self.begin_rules_member_read(RulesTypeFamily::Weapon, index, pass) {
                 // 7722D4..772350: these scalar reads precede the later
@@ -322,10 +325,19 @@ impl RulesPassProcessor {
         fixed_art: &IniFile,
         fixed_sounds: &SoundRegistry,
     ) {
+        self.process_bullet_family_from(pass, fixed_art, fixed_sounds, 0);
+    }
+
+    fn process_bullet_family_from(
+        &mut self,
+        pass: &IniFile,
+        fixed_art: &IniFile,
+        fixed_sounds: &SoundRegistry,
+        mut index: usize,
+    ) {
         // Colors66D3A0 precedes this sweep. Own the small name list while
         // reference readers below may allocate more native type members.
         let color_names: Vec<_> = self.colors.iter().map(|(name, _)| name.clone()).collect();
-        let mut index = 0;
         while index < self.family_len(RulesTypeFamily::Projectile) {
             if let Some(raw) =
                 self.begin_rules_member_read(RulesTypeFamily::Projectile, index, pass)
@@ -366,6 +378,35 @@ impl RulesPassProcessor {
                 }
             }
             index += 1;
+        }
+    }
+
+    /// Weapons allocated while a projectile is read (its `AirburstWeapon=`
+    /// or `ShrapnelWeapon=`) were missed by the weapon sweep that already
+    /// finished. Phobos' child weapons are normally referenced only this
+    /// way, so finish the weapon/projectile closure before warheads run.
+    pub(super) fn process_late_weapon_bullet_references(
+        &mut self,
+        pass: &IniFile,
+        fixed_art: &IniFile,
+        fixed_sounds: &SoundRegistry,
+        mut weapon_start: usize,
+        mut projectile_start: usize,
+    ) {
+        let mut weapon_count = weapon_start;
+        let mut projectile_count = projectile_start;
+        loop {
+            self.process_weapon_family_from(pass, weapon_start);
+            self.process_bullet_family_from(pass, fixed_art, fixed_sounds, projectile_start);
+            let next_weapon_count = self.family_len(RulesTypeFamily::Weapon);
+            let next_projectile_count = self.family_len(RulesTypeFamily::Projectile);
+            if next_weapon_count == weapon_count && next_projectile_count == projectile_count {
+                break;
+            }
+            weapon_start = weapon_count;
+            projectile_start = projectile_count;
+            weapon_count = next_weapon_count;
+            projectile_count = next_projectile_count;
         }
     }
 
