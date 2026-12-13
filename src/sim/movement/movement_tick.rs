@@ -950,6 +950,23 @@ pub(crate) enum MoverReentry {
 }
 
 impl PendingMovementPass {
+    pub(crate) fn active_track(
+        id: u64,
+        family: super::track_process::TrackFamily,
+        moved: u32,
+    ) -> Self {
+        let mut effects = MovementPassEffects::default();
+        effects.stats.movers_total = 1;
+        effects.stats.moved_steps = moved;
+        effects.native_track = Some(super::track_process::TrackInvocation {
+            entity_id: id,
+            family,
+            active_gate: true,
+            retry: false,
+        });
+        Self { effects }
+    }
+
     pub(crate) fn take_foot_path_request(&mut self) -> Option<FootPathRequest> {
         self.effects.foot_path_request.take()
     }
@@ -1067,17 +1084,11 @@ pub(crate) fn begin_movement(
             .as_ref()
             .and_then(|loco| super::track_process::TrackFamily::from_kind(loco.active_kind()))
     {
-        effects.stats.movers_total = effects.stats.movers_total.saturating_add(1);
         if super::track_head::active_track_family(actor).is_some() {
-            effects.native_track = Some(super::track_process::TrackInvocation {
-                entity_id,
-                family,
-                active_gate: true,
-                retry: false,
-            });
-        } else {
-            effects.track_movement = Some((entity_id, family));
+            return PendingMovementPass::active_track(entity_id, family, 0);
         }
+        effects.stats.movers_total = 1;
+        effects.track_movement = Some((entity_id, family));
         return PendingMovementPass { effects };
     }
     let ordinary_mover = prepare_movement_visit(entities, entity_id);

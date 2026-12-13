@@ -10,6 +10,8 @@ mod actor_pass;
 mod combat_phase;
 #[path = "movement_phase.rs"]
 mod movement_phase;
+#[cfg(all(test, tests_sim_world_t_z))]
+pub(super) use movement_phase::serial_arrivals_for_test;
 
 use super::{Simulation, techno_ai};
 use crate::map::entities::EntityCategory;
@@ -1239,7 +1241,7 @@ impl Simulation {
         }
         // The grid is borrowed in place, beside the other fields: a snapshot
         // would count a shared handle up and down for every mover's visit.
-        let mut pending_movement = movement::movement_tick::begin_movement(
+        let pending_movement = movement::movement_tick::begin_movement(
             &mut sim.substrate.entities,
             stable_id,
             sim.map.path_grid.as_deref(),
@@ -1251,6 +1253,26 @@ impl Simulation {
             &sim.houses,
             sim.path_batch.as_ref(),
         );
+        sim.finish_ground_movement(
+            stable_id, pending_movement, outcome, None, rules, overlay_registry, effects,
+        )
+    }
+
+    /// The movement phase may enter directly at the first world callback.
+    /// A prepared budget applies only to the initial track. A continuation
+    /// always gets the normal retry path with live destination and speed.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_ground_movement(
+        &mut self,
+        stable_id: u64,
+        mut pending_movement: movement::movement_tick::PendingMovementPass,
+        mut outcome: GroundLocomotorOutcome,
+        mut prepared: Option<i32>,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut super::FrameEffects<'_>,
+    ) -> Result<GroundLocomotorOutcome, super::FrameAdvanceError> {
+        let sim = self;
         // Process_Movement's no-queue request and the Process_Track after it.
         // When the active-track Process_Track(0) ends its track, the same
         // Process continues into Process_Movement and Process_Track(1)
@@ -1366,27 +1388,33 @@ impl Simulation {
                 retry,
                 ..invocation
             };
-            let pass = match track_process_prefix(
-                sim.playfield_bounds(),
-                &mut sim.substrate,
-                &sim.interner,
-                &mut sim.lifecycle_test_events,
-                &sim.houses,
-                &mut sim.map,
-                invocation,
-                rules,
-                overlay_registry,
-            )
-            .map_err(|cause| frame_error(sim, cause))?
-            {
-                Some(fresh_budget) => sim
+            let budget = if let Some(budget) = prepared.take() {
+                debug_assert!(invocation.active_gate && !retry);
+                Some(budget)
+            } else {
+                track_process_prefix(
+                    sim.playfield_bounds(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.lifecycle_test_events,
+                    &sim.houses,
+                    &mut sim.map,
+                    invocation,
+                    rules,
+                    overlay_registry,
+                )
+                .map_err(|cause| frame_error(sim, cause))?
+                .map(|speed| {
+                    movement::path_batch::group_pace::limit(
+                        sim.path_batch.as_ref(), invocation.entity_id, speed,
+                    )
+                })
+            };
+            let pass = match budget {
+                Some(speed) => sim
                     .try_run_track_points_observed(
                         invocation,
-                        movement::path_batch::group_pace::limit(
-                            sim.path_batch.as_ref(),
-                            invocation.entity_id,
-                            fresh_budget,
-                        ),
+                        speed,
                         rules,
                         overlay_registry,
                         &mut |_, _, _| {},

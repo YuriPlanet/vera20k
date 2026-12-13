@@ -13,8 +13,41 @@ use super::{
 };
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::movement::parallel_pass::{MoveCandidate, MovementBatch, ParallelMoveView};
+use crate::sim::entity_store::GroundPoseMut;
+use crate::sim::movement::parallel_pass::{
+    Arrival, MoveCandidate, MovementBatch, ParallelMoveView,
+};
 use crate::sim::world::FrameAdvanceError;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+thread_local! {
+    static ARRIVALS: std::cell::Cell<(bool, usize, usize)> =
+        const { std::cell::Cell::new((false, 0, 0)) };
+}
+
+#[cfg(all(test, tests_sim_world_t_z))]
+pub(in crate::sim::world) fn serial_arrivals_for_test(serial: bool) -> (usize, usize) {
+    let (_, walks, tracks) = ARRIVALS.replace((serial, 0, 0));
+    (walks, tracks)
+}
+
+#[inline]
+fn take_arrival(_arrival: &Arrival) -> bool {
+    #[cfg(all(test, tests_sim_world_t_z))]
+    {
+        let (serial, walks, tracks) = ARRIVALS.get();
+        if serial {
+            return false;
+        }
+        let walk = matches!(_arrival, Arrival::Walk(_));
+        ARRIVALS.set((
+            false,
+            walks + usize::from(walk),
+            tracks + usize::from(!walk),
+        ));
+    }
+    true
+}
 
 impl Simulation {
     fn movement_inputs<'a>(
@@ -80,6 +113,68 @@ impl Simulation {
         )
     }
 
+    /// The terrain is shared across vehicle arrivals. Actor writes and
+    /// house speed bonuses are checked separately for each mover.
+    fn arrival_inputs(&self) -> (Option<(u64, u64)>, Option<(u64, u64)>) {
+        (
+            self.map
+                .resolved_terrain
+                .as_ref()
+                .map(|t| (t.mutation_epoch(), t.cells_writes())),
+            self.map
+                .zone_grid
+                .as_ref()
+                .map(|z| z.hierarchy_generation()),
+        )
+    }
+
+    fn finish_arrival(
+        &mut self,
+        id: u64,
+        arrival: &Arrival,
+        rules: &RuleSet,
+        ctx: &mut techno_ai::ObjectAiCtx<'_>,
+    ) -> Result<super::LocomotorProcess, FrameAdvanceError> {
+        let Some((actor, mut hot)) = self.substrate.entities.hot_slot_mut(id) else {
+            return Ok(super::LocomotorProcess::default());
+        };
+        let mut ground = super::GroundLocomotorOutcome::default();
+        let (pending, paid) = match arrival {
+            Arrival::Walk(head) => {
+                if let Some(loco) = actor.locomotor.as_mut() {
+                    loco.begin_walk_motion();
+                }
+                ground.movement.movers_total = 1;
+                ground.bridge_state_changed = self.run_completed_walk_step(
+                    id,
+                    *head,
+                    rules,
+                    ctx.overlay_registry,
+                    &mut ctx.effects,
+                )?;
+                return Ok(super::LocomotorProcess::from_ground(ground));
+            }
+            Arrival::Track(last) => {
+                let (family, budget, moved) =
+                    last.apply(GroundPoseMut::borrow(actor, hot.body_facing_mut()));
+                (
+                    movement::movement_tick::PendingMovementPass::active_track(id, family, moved),
+                    budget,
+                )
+            }
+        };
+        self.finish_ground_movement(
+            id,
+            pending,
+            ground,
+            Some(paid),
+            rules,
+            ctx.overlay_registry,
+            &mut ctx.effects,
+        )
+        .map(super::LocomotorProcess::from_ground)
+    }
+
     pub(super) fn run_movement_phase(
         &mut self,
         candidates: &[MoveCandidate],
@@ -119,8 +214,9 @@ impl Simulation {
         }
         let view = self.movement_inputs(rules, dummy);
         let plans = movement::parallel_pass::compute_movement_batch(&view, candidates);
+        let arrival_inputs = self.arrival_inputs();
+        self.substrate.entities.begin_pass();
         let (mut admitted, mut deferred) = self.publish_movement(candidates, &plans, rules);
-        drop(plans);
         if let Some(batch) = &self.path_batch {
             batch.order_files(&mut deferred, |idx| candidates[idx].id);
         }
@@ -161,7 +257,25 @@ impl Simulation {
                 PHASE_MOVEMENT_RNG_SALT,
             );
 
-            let result = self.process_active_locomotor(stable_id, rules, object_ctx);
+            let result = if let Some(arrival) = plans.arrival(idx)
+                && self.substrate.entities.unchanged_in_pass(stable_id)
+                && self.substrate.call_follow_ups.is_empty()
+                && !module_motion_active(&self.trigger_runtime, &self.ext_modules)
+                && match arrival {
+                    Arrival::Walk(_) => true,
+                    Arrival::Track(last) => {
+                        self.arrival_inputs() == arrival_inputs
+                            && self.substrate.entities.get(stable_id).is_some_and(|actor| {
+                                last.speed_current(actor, &self.houses, &self.interner, rules)
+                            })
+                    }
+                }
+                && take_arrival(arrival)
+            {
+                self.finish_arrival(stable_id, arrival, rules, object_ctx)
+            } else {
+                self.process_active_locomotor(stable_id, rules, object_ctx)
+            };
             leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
             let process = result?;
             admitted[idx] = process.admitted;

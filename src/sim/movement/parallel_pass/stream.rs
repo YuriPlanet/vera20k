@@ -230,6 +230,18 @@ impl MovementBatch {
         ))
     }
 
+    /// File ordering permutes the deferred indices, not the pages.
+    pub(crate) fn arrival(&self, index: usize) -> Option<&super::Arrival> {
+        let page = &self.0[index / WIDTH];
+        let Entry::Ordered(offset) = page.order[index % WIDTH] else {
+            return None;
+        };
+        match &page.ordered[usize::from(offset)] {
+            MovePlan::Arrival(arrival) => Some(arrival),
+            _ => None,
+        }
+    }
+
     pub(super) fn commands(&self) -> impl Iterator<Item = Command<'_>> {
         self.0
             .iter()

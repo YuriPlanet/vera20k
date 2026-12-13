@@ -81,7 +81,7 @@ use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 use crate::util::lookup_hash::LookupSet;
-use crate::util::native_x87::NativeF64Bits;
+use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 /// One live, awake, non-tube Foot scheduled for the parallel movement phase.
 #[derive(Debug, Clone, Copy)]
@@ -176,8 +176,47 @@ pub(crate) enum MovePlan {
     NotAdmitted,
     /// Handled purely without exclusive world callbacks.
     Pure { slot: EntitySlot, update: PureMove },
+    /// The worker reached a world callback with no prior cell writes.
+    Arrival(Arrival),
     /// Needs exclusive world execution (`process_active_locomotor`).
     Deferred,
+}
+
+/// The world still visits completions in movement order. An earlier
+/// callback can stop an actor, transfer it or change its speed inputs.
+/// Until validation, the live actor retains its entire starting state.
+#[derive(Debug, Clone)]
+pub(crate) enum Arrival {
+    Walk(DriveCoord),
+    Track(Box<TrackEnd>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TrackEnd {
+    step: TrackActiveSameCellPlan,
+    fresh: i32,
+    bonus: NativeF32Bits,
+}
+
+impl TrackEnd {
+    /// A house also records threat and discovery during earlier arrivals.
+    /// Only a change to this actor's speed bonus affects the prepared step.
+    pub(crate) fn speed_current(
+        &self,
+        actor: &GameEntity,
+        houses: &Houses,
+        interner: &StringInterner,
+        rules: &RuleSet,
+    ) -> bool {
+        let object = interner.object_type(actor.type_ref(), rules);
+        self.bonus == super::foot_speed::owner_speed_bonus(houses, actor, object)
+    }
+
+    /// Apply only the local portion. The arrival itself is still unpaid.
+    pub(crate) fn apply(&self, pose: GroundPoseMut<'_>) -> (TrackFamily, i32, u32) {
+        GroundUpdate::track(&self.step).apply(pose);
+        (self.step.family, self.fresh, self.step.moved_steps)
+    }
 }
 
 /// Motion and optional reservation changes from a vehicle already on a track.
@@ -515,7 +554,7 @@ pub(crate) fn apply_pure_movement_batch(
                 }
                 match plan {
                     MovePlan::NotAdmitted => continue,
-                    MovePlan::Deferred => {
+                    MovePlan::Deferred | MovePlan::Arrival(_) => {
                         deferred.push(idx);
                         continue;
                     }
@@ -1144,8 +1183,12 @@ fn compute_walk(
             update: PureMove::NoOp,
         };
     }
-    if super::movement_step::completed_walk_head(&entity.position, &entity.locomotor).is_some() {
-        return MovePlan::Deferred;
+    if let Some(head) = super::movement_step::completed_walk_head(&entity.position, &entity.locomotor) {
+        return if entity.category() == EntityCategory::Infantry {
+            MovePlan::Arrival(Arrival::Walk(head))
+        } else {
+            MovePlan::Deferred
+        };
     }
     if entity.is_webbed(frame as i32) {
         return MovePlan::Pure {
@@ -1988,6 +2031,7 @@ fn compute_walk_fresh_accept(
 }
 
 struct SameCellTrackStep {
+    terminal_budget: Option<i32>,
     new_pos: Position,
     new_facing: FacingClass,
     new_progress: TrackProgress,
@@ -2030,12 +2074,29 @@ fn step_track_same_cell(
     let mut crossing: Option<TrackCellCrossing> = None;
 
     loop {
+        let before = call.budget();
         let payment = call.pay_current(&progress)?;
         let TrackPayment::Sample(sample) = payment else {
             break;
         };
         if sample.terminal {
-            return None;
+            if unmark_start.is_some() || unmark_handoff.is_some() || crossing.is_some() {
+                return None;
+            }
+            // No selector change, cell transition, or reservation write has
+            // occurred. The host adds the original residual on entry, so
+            // supply only the balance after the already evaluated points.
+            // Keep the residual itself intact until callbacks have returned.
+            return Some(SameCellTrackStep {
+                terminal_budget: Some(before.wrapping_sub(progress.residual())),
+                new_pos: pos,
+                new_facing: facing,
+                new_progress: progress,
+                moved_steps,
+                unmark_start,
+                unmark_handoff,
+                crossing,
+            });
         }
         if occ_enabled {
             unmark_start = Some(super::ground_pose::position_world_coord(&pos));
@@ -2188,6 +2249,7 @@ fn step_track_same_cell(
     }
 
     Some(SameCellTrackStep {
+        terminal_budget: None,
         new_pos: pos,
         new_facing: facing,
         new_progress: progress,
@@ -2517,6 +2579,11 @@ fn compute_track_fresh_accept(
     ) else {
         return MovePlan::Deferred;
     };
+    if step.terminal_budget.is_some() {
+        // Fresh admission still needs the ordered reservation and
+        // destination callbacks before any of the new track is played.
+        return MovePlan::Deferred;
+    }
     MovePlan::Pure {
         slot,
         update: PureMove::TrackFreshAccept(Box::new(TrackFreshAcceptPlan {
@@ -2629,22 +2696,30 @@ fn compute_active_track(
         return Decision::Ordered(MovePlan::Deferred);
     };
 
-    Decision::active(
-        slot,
-        TrackActiveSameCellPlan {
-            family,
-            slope,
-            new_pos: step.new_pos,
-            new_facing: step.new_facing,
-            new_target: speed.new_target,
-            new_applied_bits: speed.new_applied_bits,
-            new_progress: step.new_progress,
-            moved_steps: step.moved_steps,
-            unmark_start: step.unmark_start,
-            unmark_handoff: step.unmark_handoff,
-            crossing: step.crossing,
-        },
-    )
+    let local = TrackActiveSameCellPlan {
+        family,
+        slope,
+        new_pos: step.new_pos,
+        new_facing: step.new_facing,
+        new_target: speed.new_target,
+        new_applied_bits: speed.new_applied_bits,
+        new_progress: step.new_progress,
+        moved_steps: step.moved_steps,
+        unmark_start: step.unmark_start,
+        unmark_handoff: step.unmark_handoff,
+        crossing: step.crossing,
+    };
+    if let Some(fresh) = step.terminal_budget {
+        if slope.is_some() || !allow_cross_cell || entity.navigation.destination_setter_owed() {
+            return Decision::Ordered(MovePlan::Deferred);
+        }
+        return Decision::Ordered(MovePlan::Arrival(Arrival::Track(Box::new(TrackEnd {
+            step: local,
+            fresh,
+            bonus: super::foot_speed::owner_speed_bonus(view.houses, entity, object),
+        }))));
+    }
+    Decision::active(slot, local)
 }
 
 fn track_rest_speed_writes(

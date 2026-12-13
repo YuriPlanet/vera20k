@@ -313,6 +313,70 @@ fn gattling_tails_stay_on_the_parallel_plan_with_the_same_frames() {
     assert_eq!(first_apart, None, "the first frame that differs");
 }
 
+fn opposing_moves(rules: &RuleSet) -> Simulation {
+    let mut sim = standing_gis(rules, 0, true);
+    sim.sleep_idle_objects(true);
+    let mut orders = Vec::new();
+    for n in 0..6 {
+        for (kind, house, from, to) in [
+            ("MTNK", "Americans", 7, 22),
+            ("E1", "Americans", 9, 20),
+            ("HTNK", "Russians", 25, 10),
+            ("E2", "Russians", 23, 12),
+        ] {
+            let id = sim
+                .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
+                .expect("a soldier or tank spawns");
+            orders.push((house, id, 6 + 3 * n, to));
+        }
+    }
+    for (house, id, rx, ry) in orders {
+        let owner = sim.interner.intern(house);
+        crate::sim::world::command_schedule::queue_command(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            sim.replaying_recorded_commands,
+            crate::sim::command::CommandEnvelope::new(
+                owner,
+                1,
+                crate::sim::command::Command::Move {
+                    entity_id: id,
+                    target_rx: rx,
+                    target_ry: ry,
+                },
+            ),
+        );
+    }
+    sim
+}
+
+#[test]
+fn prepared_arrivals_match_live_turns_through_combat_and_trajectory_changes() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let run = |serial| {
+        super::object_turn::serial_arrivals_for_test(serial);
+        let mut sim = opposing_moves(rules);
+        sim.batch_path_searches();
+        sim.batch_target_scans();
+        let frames: Vec<_> = (0..240).map(|_| {
+            frame(&mut sim, rules);
+            (sim.state_hash(), sim.main_rng.state())
+        }).collect();
+        (frames, super::object_turn::serial_arrivals_for_test(false))
+    };
+    let (planned, (walks, tracks)) = run(false);
+    assert!(walks > 0 && tracks > 0, "{walks} walks, {tracks} tracks");
+    let (live, counts) = run(true);
+    assert_eq!(counts, (0, 0));
+    assert_eq!(planned.iter().zip(live.iter()).position(|(a, b)| a != b), None);
+}
+
 /// Phase 1 plans side by side the visit of a steady object whose Move
 /// handler comes due while it moves (`world::parallel_ai`,
 /// `steady_ai::steady_move_handler`): the cadence drawn from its own turn
@@ -327,42 +391,7 @@ fn due_move_handlers_stay_on_the_parallel_plan_with_the_same_frames() {
     let rules = &fixture.rules;
     let drive = |serial: bool| {
         super::parallel_ai::serial_move_handler_for_test(serial);
-        let mut sim = standing_gis(rules, 0, true);
-        sim.sleep_idle_objects(true);
-        let mut orders = Vec::new();
-        for n in 0..6 {
-            for (kind, house, from, to) in [
-                ("MTNK", "Americans", 7, 22),
-                ("E1", "Americans", 9, 20),
-                ("HTNK", "Russians", 25, 10),
-                ("E2", "Russians", 23, 12),
-            ] {
-                let id = sim
-                    .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
-                    .expect("a soldier or tank spawns");
-                orders.push((house, id, 6 + 3 * n, to));
-            }
-        }
-        for (house, id, rx, ry) in orders {
-            let owner = sim.interner.intern(house);
-            crate::sim::world::command_schedule::queue_command(
-                &sim.session,
-                &mut sim.pending_commands,
-                &sim.local_commands,
-                &sim.dispatch_reserved_slots,
-                &mut sim.frame_command_admissions,
-                sim.replaying_recorded_commands,
-                crate::sim::command::CommandEnvelope::new(
-                    owner,
-                    1,
-                    crate::sim::command::Command::Move {
-                        entity_id: id,
-                        target_rx: rx,
-                        target_ry: ry,
-                    },
-                ),
-            );
-        }
+        let mut sim = opposing_moves(rules);
         let hashes: Vec<u64> = (0..240)
             .map(|_| {
                 frame(&mut sim, rules);
