@@ -563,6 +563,9 @@ pub const VERA_SILO_SUPER_OPCODE: u8 = 0x35;
 /// Layout: `type_index:i32, building_id:i32, cell:i16x2` (12 bytes).
 pub const VERA_SILO_SUPER_PAYLOAD_LEN: u8 = 12;
 
+#[path = "planning_batch.rs"]
+pub mod planning_batch;
+
 /// A single member of a Move Together ground order. The shared number
 /// identifies a click on the issuing side. It grants no control over any
 /// other member. Each move still has its own actor and destination.
@@ -651,6 +654,7 @@ const NATIVE_EVENT_BODY_LENGTHS: [u8; 47] = [
 pub fn event_body_len(opcode: u8) -> Option<u8> {
     match opcode {
         MoveTogetherRecord::OPCODE => Some(MoveTogetherRecord::LEN),
+        planning_batch::OPCODE => Some(COMMAND_RECORD_PAYLOAD_LEN as u8),
         VERA_PAID_SUPER_OPCODE => Some(VERA_PAID_SUPER_PAYLOAD_LEN),
         // Constructor4C65E0's object token, as SELL carries.
         VERA_EJECT_BUNKER_OPCODE => event_body_len(ObjectAction::Sell.opcode()),
@@ -1332,7 +1336,7 @@ impl ArchiveRecord {
 }
 
 /// The four events sharing EventClass constructor4C6970 and three DWORDs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProductionEvent {
     Produce,
     Suspend,
@@ -2070,6 +2074,15 @@ pub enum Command {
         scope_buildings: Vec<u64>,
         type_id: Option<InternedId>,
     },
+    /// A class-sensitive sidebar order for a specific group of factories.
+    /// Appended so earlier replays and saved pending commands retain their tags.
+    CameoAtFactory {
+        type_id: InternedId,
+        category: ProductionCategory,
+        event: ProductionEvent,
+        scope_buildings: Vec<u64>,
+        repeat: bool,
+    },
 }
 
 impl Command {
@@ -2087,6 +2100,7 @@ impl Command {
     pub fn interned_ids(&self) -> impl Iterator<Item = InternedId> {
         let ids = match self {
             Self::QueueProduction { type_id }
+            | Self::CameoAtFactory { type_id, .. }
             | Self::QueueProductionAtFactory { type_id, .. }
             | Self::PlaceReadyBuilding { type_id, .. }
             | Self::CancelProductionByType { type_id, .. }
@@ -2165,6 +2179,7 @@ impl Command {
             | Self::UndeployBuilding { .. }
             | Self::SetRally { .. }
             | Self::QueueProduction { .. }
+            | Self::CameoAtFactory { .. }
             | Self::QueueProductionAtFactory { .. }
             | Self::SuspendProduction { .. }
             | Self::SuspendProductionAtFactory { .. }

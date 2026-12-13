@@ -38,7 +38,7 @@ impl ResolvedTerrainGrid {
         self.cells.begin_shadow(index);
         let changed =
             self.apply_overlay_attributes_shadowed(rx, ry, flags, land_flags, cliff_back_rock);
-        self.cells.end_shadow();
+        self.finish_cell_recalc();
         changed
     }
 

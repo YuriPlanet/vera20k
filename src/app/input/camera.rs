@@ -2637,8 +2637,8 @@ pub fn center_view_on_selection(
         };
         ordered
             .iter()
-            .filter_map(|id| sim.entities().get(*id))
-            .map(|entity| entity_lepton_coord(sim, entity))
+            .filter_map(|id| sim.entities().get_with_status(*id))
+            .map(|(entity, status)| entity_lepton_coord(sim, entity, status.on_bridge()))
             .collect()
     };
     let Some((cx, cy, cz)) = selection_view_centre_leptons(&coords) else {
@@ -2719,11 +2719,11 @@ pub fn update_follow_camera(
         .map(|rt| &rt.simulation)
         .and_then(|sim| {
             sim.entities()
-                .get(id)
-                .filter(|entity| {
-                    entity.lifecycle.object_alive() && entity.seldom.selection.is_selected()
+                .get_with_status(id)
+                .filter(|(entity, status)| {
+                    status.is_object_alive() && entity.seldom.selection.is_selected()
                 })
-                .map(|entity| entity_lepton_coord(sim, entity))
+                .map(|(entity, status)| entity_lepton_coord(sim, entity, status.on_bridge()))
         });
     let Some((x, y, z)) = coord else {
         input.clear_follow_target();
@@ -2741,8 +2741,13 @@ pub fn update_follow_camera(
 fn entity_lepton_coord(
     sim: &crate::sim::world::Simulation,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
 ) -> (i32, i32, i32) {
-    let coord = crate::sim::movement::ground_pose::object_location(entity, sim.resolved_terrain());
+    let coord = crate::sim::movement::ground_pose::object_location(
+        entity,
+        on_bridge,
+        sim.resolved_terrain(),
+    );
     (coord.x, coord.y, coord.z)
 }
 

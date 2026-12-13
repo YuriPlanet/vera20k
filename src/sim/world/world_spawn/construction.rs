@@ -21,7 +21,7 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::vision::MAX_SIGHT_RANGE;
+use crate::sim::vision::sight_radius;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -84,7 +84,7 @@ pub(super) fn construct_runtime_techno<'k>(
     z: u8,
     rules: &RuleSet,
     init: TechnoConstructorInit,
-) -> Result<Option<GameEntity>, GeneratedTechnoInitError> {
+) -> Result<Option<(GameEntity, crate::sim::entity_store::HotRow)>, GeneratedTechnoInitError> {
     let type_id = type_id.into();
     let Some(obj) = interner.key_object_type(type_id, rules) else {
         return Ok(None);
@@ -184,7 +184,7 @@ pub(super) fn construct_resolved_runtime_techno(
     z: u8,
     rules: &RuleSet,
     init: TechnoConstructorInit,
-) -> Result<Option<GameEntity>, GeneratedTechnoInitError> {
+) -> Result<Option<(GameEntity, crate::sim::entity_store::HotRow)>, GeneratedTechnoInitError> {
     // Native class constructors copy signed type Strength unchanged.
     // Original copy slices: object_health corpus / constructors.
     let health = Health::new(obj.strength);
@@ -193,12 +193,12 @@ pub(super) fn construct_resolved_runtime_techno(
     // caller while Phobos plays; see `structure_start_facing`.
     let facing = structure_start_facing(obj, category, rules, &mut *rng).unwrap_or(facing);
     let uses_voxel = GameEntity::object_uses_voxel(interner.resolve(type_iid), obj, rules);
-    let sight_range = (obj.sight.max(0) as u16).min(MAX_SIGHT_RANGE);
+    let sight_range = sight_radius(obj.sight, rules.ares());
     let stable_id = substrate.allocate_stable_id();
     let techno_ctor_random_word = super::resolve_techno_constructor_word(&mut *rng, init, None)?;
     let native_unique_id = next_native_runtime_id(native_unique_ids_slot);
 
-    let mut ge = GameEntity::new_at_frame_from_constructor_word(
+    let (mut ge, mut hot) = GameEntity::new_at_frame_from_constructor_word(
         stable_id,
         native_unique_id,
         rx,
@@ -221,6 +221,7 @@ pub(super) fn construct_resolved_runtime_techno(
         session,
         houses,
         &mut ge,
+        &mut hot,
         Some(obj),
         rules,
         ComponentOrigin::Runtime,
@@ -249,7 +250,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    Ok(Some(ge))
+    Ok(Some((ge, hot)))
 }
 
 impl Simulation {
@@ -258,12 +259,13 @@ impl Simulation {
         session: &ScenarioSession,
         houses: &Houses,
         ge: &mut GameEntity,
+        hot: &mut crate::sim::entity_store::HotRow,
         obj: Option<&ObjectType>,
         rules: &RuleSet,
         origin: ComponentOrigin,
     ) {
         let category = ge.category();
-        let initial = ge.body_facing.destination();
+        let initial = hot.body_facing().destination();
         let uses_voxel = ge.is_voxel();
         // Phobos attaches the type's AttachEffect.AttachTypes at creation,
         // before the object can be observed or act. The list mutably borrows
@@ -356,7 +358,7 @@ impl Simulation {
         // turretless building's `+0x388` is the body Mission_Attack aims and
         // ReceiveDamage's retaliation turns); 127 for infantry (`0x00517BC5`).
         if let Some(obj) = obj {
-            ge.set_body_facing_rot(obj.turret_rot);
+            hot.configure_body_facing_rot(category, obj.turret_rot);
         }
         if let Some(obj) = obj.filter(|obj| GameEntity::type_has_secondary_facing(obj, category)) {
             // Ares 3.0 UnitClass_CTOR_TurretROT (1004BC40, hook 0x735584) and
@@ -375,7 +377,7 @@ impl Simulation {
                 // Unlimbo414310 -> Foot4D7170 -> Techno6F6DAA snaps Primary;
                 // Aircraft414417 snaps Secondary. Both timers retain this frame.
                 let frame = session.binary_frame();
-                ge.body_facing.snap(initial, frame);
+                hot.body_facing_mut().snap(initial, frame);
                 secondary.snap(initial, frame);
             }
             ge.barrel_facing = Some(secondary);
@@ -402,7 +404,7 @@ impl Simulation {
             ge.animation = Some(Animation::new(SequenceKind::Stand));
         }
         let Some(obj) = obj else {
-            install_authored_bridge(ge, origin);
+            install_authored_bridge(ge, hot, origin);
             return;
         };
         if category == EntityCategory::Structure {
@@ -491,7 +493,7 @@ impl Simulation {
         ) {
             ge.parasite.allocate_class(session.binary_frame());
         }
-        install_authored_bridge(ge, origin);
+        install_authored_bridge(ge, hot, origin);
 
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
         if obj.passengers > 0 {
@@ -627,7 +629,11 @@ impl GameEntity {
     }
 }
 
-fn install_authored_bridge(ge: &mut GameEntity, origin: ComponentOrigin) {
+fn install_authored_bridge(
+    ge: &mut GameEntity,
+    hot: &mut crate::sim::entity_store::HotRow,
+    origin: ComponentOrigin,
+) {
     if let ComponentOrigin::Authored {
         bridge_deck: Some(_),
         ..
@@ -638,7 +644,7 @@ fn install_authored_bridge(ge: &mut GameEntity, origin: ComponentOrigin) {
         if let Some(loco) = &mut ge.locomotor {
             loco.store_ground_layer(true);
         }
-        ge.on_bridge.store(true);
+        hot.status_mut().on_bridge_mut().store(true);
     }
 }
 

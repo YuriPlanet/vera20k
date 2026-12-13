@@ -137,7 +137,7 @@ struct FootSearchEntry<'a> {
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
-    coordinated_departure: bool,
+    group: super::path_batch::GroupRoute,
     approach_zones: Option<&'a ZoneMap>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
@@ -199,7 +199,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     }
 
     fn coordinated_departure(&self) -> bool {
-        self.coordinated_departure
+        self.group.departing
     }
 
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -248,6 +248,14 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                 ..seen
             });
             return Some(passage);
+        }
+        // A route window may end on the deck or just past a bottleneck.
+        // Keep the original file's exit line for the next window, without
+        // registering a second merge or restarting its departure timer.
+        if let Some(file) = self.group.file
+            && let Some(exit) = crate::sim::pathfinding::Passage::leaving(grid, start, goal, file)
+        {
+            return Some(exit);
         }
         let passage = crate::sim::pathfinding::Passage::for_group(
             grid,
@@ -518,7 +526,7 @@ pub fn astar_code2_chain(
             return clears(chain);
         };
         chain.named |= Code2Chain::name_bit(id);
-        let (_, foot) = entities
+        let (slot, foot) = entities
             .get_with_slot_hint(slot_hint, id)
             .ok_or("a cell list names a retired object")?;
         if !foot.category().is_foot() {
@@ -530,7 +538,7 @@ pub fn astar_code2_chain(
             };
             word & 7
         } else {
-            dir_from_facing16(foot.body_facing_current(frame))
+            dir_from_facing16(entities.body_facing_current_at(slot, frame))
         };
         let (dx, dy) = DIRECTION_DELTAS[usize::from(direction)];
         let own = (foot.position.rx() as i16, foot.position.ry() as i16);
@@ -538,7 +546,7 @@ pub fn astar_code2_chain(
             .native_cell_identity((own.0.wrapping_add(dx as i16), own.1.wrapping_add(dy as i16)));
         let level = |cell| i32::from(terrain.native_cell_ground_fields(cell).0 as i8);
         let bridge = terrain.native_cell_flags(next) & 0x100 != 0
-            && (foot.on_bridge() || {
+            && (entities.status_at(slot).on_bridge() || {
                 let own_cell = terrain.native_cell_identity(own);
                 chain.shared &= matches!(own_cell, NativeCellIdentity::Real(_));
                 level(own_cell) - level(next) > 2
@@ -875,7 +883,7 @@ impl Simulation {
                         self.substrate
                             .entities
                             .get(id)
-                            .is_some_and(|actor| batch.pending_slot(actor, frame))
+                            .is_some_and(|actor| batch.pending_slot(&self.substrate.entities, actor, frame))
                     })
                 {
                     return Ok(FindPathResult::Failed);
@@ -1247,7 +1255,7 @@ impl Simulation {
                         grid,
                         counts,
                         MoverLift::Marked,
-                        super::path_batch::group_pace::departing(self.path_batch.as_ref(), id),
+                        super::path_batch::GroupRoute::for_unit(self.path_batch.as_ref(), id),
                         entry_facts(&self.path_batch),
                         threat_memo,
                         None,
@@ -1487,11 +1495,14 @@ impl Simulation {
                 None => false,
             };
             if !already_routed {
+                let (entity, mut hot) = self
+                    .substrate
+                    .entities
+                    .hot_slot_mut(id)
+                    .ok_or("retired Find_Path follower queue receiver")?;
                 crate::sim::mission::authority::queue_entity_mission_deferred(
-                    self.substrate
-                        .entities
-                        .get_mut(id)
-                        .ok_or("retired Find_Path follower queue receiver")?,
+                    entity,
+                    hot.mission_mut(),
                     MissionId::from_known(MissionType::Move),
                 );
                 let redirected = redirect_find_path_destination(
@@ -1566,7 +1577,7 @@ pub(super) fn foot_core_search(
     grid: &crate::sim::pathfinding::PathGrid,
     counts: &crate::sim::pathfinding::BlockerNeighborCounts,
     lift: MoverLift,
-    coordinated_departure: bool,
+    group: super::path_batch::GroupRoute,
     facts: Option<&crate::sim::world::EntryFacts>,
     threat_memo: Option<&ThreatPrecheckMemo>,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
@@ -1593,15 +1604,18 @@ pub(super) fn foot_core_search(
         playfield_bounds,
     }
     .reading(entities, raw_occupation);
-    let actor = entities.get(id).expect("live path requester");
+    let (actor, actor_status) = entities
+        .get_with_status(id)
+        .expect("live path requester");
+    let body_facing_current = entities.body_facing_current(id, frame).unwrap_or(0);
     let own_cell = (actor.position.rx(), actor.position.ry());
     let unlisted = (lift == MoverLift::Emulated).then_some(id);
     let marker_search = marker_context.defer_search(
         occupancy,
         id,
         own_cell,
-        actor.body_facing.current(frame),
-        actor.on_bridge(),
+        body_facing_current,
+        actor_status.on_bridge(),
         request.urgency,
         unlisted,
     );
@@ -1651,7 +1665,7 @@ pub(super) fn foot_core_search(
                 threat_coefficient,
             ))
         .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
-        coordinated_departure,
+        group,
         approach_zones: if rules.general.astar_corridor && grid.has_structural_bridges() {
             zone_grid.and_then(|zones| zones.map_for(request.snapshot().movement_zone))
         } else {
@@ -1670,7 +1684,7 @@ pub(super) fn foot_core_search(
         observations: std::cell::Cell::new(SearchObservations::default()),
         previous: LastRealCell::default(),
         train_pose: is_train.then(|| TrainSearchPose {
-            facing_octant: dir_from_facing16(actor.body_facing.current(frame)),
+            facing_octant: dir_from_facing16(body_facing_current),
             level: ground_pose::position_world_coord(&actor.position).z
                 / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
         }),
@@ -1706,10 +1720,10 @@ pub(super) fn foot_core_search(
     let searched = if entry.corridor_vehicle.is_some()
         && entry.corridor_window.is_some()
         && !request.retain_head
-        && !actor.on_bridge()
+        && !entities.on_bridge(actor.stable_id())
         && !resolved_terrain.is_some_and(|t| t.has_tubes())
-        && super::path_batch::corridor_move(actor)
-        && actor.attack_target.target().is_none()
+        && super::path_batch::corridor_move(entities, actor)
+        && entities.attack_target_of(actor.stable_id()).is_none()
         && let Ok(directions) = &searched
         && super::path_batch::formation_arrival::parking_detour(
             grid,
@@ -1725,7 +1739,9 @@ pub(super) fn foot_core_search(
                                 e.owner() == actor.owner()
                                     && e.category() == EntityCategory::Unit
                                     && e.navigation.nav_com().is_none()
-                                    && e.mission.queued() == MissionId::NONE
+                                    && entities
+                                        .mission(p.entity_id)
+                                        .is_some_and(|m| m.queued() == MissionId::NONE)
                                     && e.navigation.path_replay().first_direction().is_none()
                             })
                     })
@@ -1827,7 +1843,9 @@ pub(crate) fn finish_find_path_failure(
     id: u64,
     goal: DriveCoord,
 ) -> Result<(), String> {
-    let actor = entities.get(id).ok_or("retired failed Find_Path actor")?;
+    let (actor, actor_status) = entities
+        .get_with_status(id)
+        .ok_or("retired failed Find_Path actor")?;
     let current = coord_cell(ground_pose::position_world_coord(&actor.position));
     //[ESP+0x1fac] at the tail's depth is the target parameter slot, the same
     //slot the code-6/7 redirects rewrote as [ESP+0x1fb0] one push deeper
@@ -1835,7 +1853,7 @@ pub(crate) fn finish_find_path_failure(
     //search that still fails measures against the redirected cell.
     let target = ((goal.x / 256) as i16, (goal.y / 256) as i16);
     if chebyshev(current, target) <= 1 {
-        if actor.on_bridge() {
+        if actor_status.on_bridge() {
             return Ok(());
         }
         let terrain = resolved_terrain.ok_or("Find_Path failure requires map cells")?;
@@ -2285,9 +2303,9 @@ pub(crate) fn find_path_redirect(
             // Admission and final short-distance stops still apply.
             if rules.general.astar_corridor
                 && actor.category() == EntityCategory::Unit
-                && super::path_batch::corridor_move(actor)
+                && super::path_batch::corridor_move(entities, actor)
                 && actor.unit_follower().is_none()
-                && !actor.on_bridge()
+                && !entities.on_bridge(actor.stable_id())
                 && actor
                     .position
                     .rx()
@@ -2454,7 +2472,9 @@ fn find_path_nearby_cell(
     target: (i16, i16),
     rules: &RuleSet,
 ) -> Result<Option<(i16, i16)>, String> {
-    let actor = entities.get(id).ok_or("retired FNPC requester")?;
+    let (actor, actor_status) = entities
+        .get_with_status(id)
+        .ok_or("retired FNPC requester")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
         .ok_or("Find_Path FNPC requires the mover type")?;
@@ -2496,7 +2516,7 @@ fn find_path_nearby_cell(
         terrain,
         (current.0 as u16, current.1 as u16),
         zone,
-        actor.on_bridge(),
+        actor_status.on_bridge(),
     );
     Ok(nearby_passable_cell(
         playfield_bounds,
@@ -2520,7 +2540,7 @@ fn find_path_nearby_cell(
                     speed_type: object.speed_type,
                     required_zone_id,
                     movement_zone: zone,
-                    bridge_aware_zone: actor.on_bridge(),
+                    bridge_aware_zone: actor_status.on_bridge(),
                 },
                 NearbyFootprint::SINGLE,
             )
@@ -2851,10 +2871,14 @@ pub fn foot_allows_outside_playfield(
     id: u64,
     is_train: bool,
 ) -> Result<bool, String> {
-    let actor = entities.get(id).ok_or("missing Foot edge receiver")?;
+    let (actor, hot) = entities
+        .get_with_hot(id)
+        .ok_or("missing Foot edge receiver")?;
     Ok(actor_allows_outside_playfield(
         playfield_bounds,
         actor,
+        hot.status(),
+        hot.mission(),
         session,
         teams,
         terrain,
@@ -2867,16 +2891,18 @@ pub fn foot_allows_outside_playfield(
 fn actor_allows_outside_playfield(
     playfield_bounds: Option<PlayfieldBounds>,
     actor: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    mission: crate::sim::mission::MissionCom,
     session: &ScenarioSession,
     teams: &dyn TeamRoster,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     is_train: bool,
 ) -> bool {
-    if !actor.in_playfield() {
+    if !status.in_playfield() {
         return false;
     }
-    if is_train || actor.is_mission_only() || actor.mission.effective().raw() == 4 {
+    if is_train || actor.is_mission_only() || mission.effective().raw() == 4 {
         return true;
     }
     teams.member_team_is_moving_outside_playfield(playfield_bounds, session, terrain, id)
@@ -2942,7 +2968,43 @@ pub fn foot_path_zone_precheck(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let actor = entities.get(id).ok_or("missing Foot precheck actor")?;
+    let (actor, core, mission) = entities
+        .get_with_core_and_mission(id)
+        .ok_or("missing Foot precheck actor")?;
+    precheck_for_actor(
+        playfield_bounds,
+        playfield_size_height,
+        interner,
+        session,
+        teams,
+        zone_grid,
+        terrain,
+        id,
+        actor,
+        core.status(),
+        *mission,
+        destination,
+        rules,
+    )
+}
+
+/// Track planning already has a resolved actor and its current status and
+/// mission. It needs no store access or copy of the other hot columns.
+pub(super) fn precheck_for_actor(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &dyn TeamRoster,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    actor: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    mission: crate::sim::mission::MissionCom,
+    destination: DriveCoord,
+    rules: &RuleSet,
+) -> Result<bool, String> {
     let object = interner
         .object_type(actor.type_ref(), rules)
         .ok_or("missing Foot precheck type")?;
@@ -2961,6 +3023,8 @@ pub fn foot_path_zone_precheck(
         terrain,
         id,
         actor,
+        status,
+        mission,
         object,
         destination,
     )
@@ -2982,8 +3046,8 @@ pub(crate) fn foot_can_reach_navigation_cell(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let actor = entities
-        .get(id)
+    let (actor, core, mission) = entities
+        .get_with_core_and_mission(id)
         .ok_or("missing Foot navigation reachability actor")?;
     let object = interner
         .object_type(actor.type_ref(), rules)
@@ -2997,6 +3061,8 @@ pub(crate) fn foot_can_reach_navigation_cell(
         resolved_terrain,
         id,
         actor,
+        core.status(),
+        *mission,
         object,
         destination,
     )
@@ -3013,6 +3079,8 @@ fn actor_can_reach_navigation_cell(
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     actor: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+    mission: crate::sim::mission::MissionCom,
     object: &crate::rules::object_type::ObjectType,
     destination: DriveCoord,
 ) -> Result<bool, String> {
@@ -3021,6 +3089,8 @@ fn actor_can_reach_navigation_cell(
     let allow_destination_fringe = actor_allows_outside_playfield(
         playfield_bounds,
         actor,
+        status,
+        mission,
         session,
         teams,
         resolved_terrain,
@@ -3043,7 +3113,7 @@ fn actor_can_reach_navigation_cell(
             current: ground_pose::position_world_coord(&actor.position),
             destination,
             movement_zone: object.movement_zone,
-            on_bridge: actor.on_bridge(),
+            on_bridge: status.on_bridge(),
             in_tube: actor.active_tube().is_some(),
             allow_destination_fringe,
         },
@@ -3280,9 +3350,8 @@ mod tests {
         let frame = sim.session.binary_frame();
         sim.substrate
             .entities
-            .get_mut(id)
+            .body_facing_mut_for_test(id)
             .unwrap()
-            .body_facing
             .snap(0x4000, frame);
         for (x, reachable) in [(16, true), (14, false)] {
             let goal = DriveCoord::cell(x, 15, 0);
@@ -3341,9 +3410,8 @@ mod tests {
                     .unwrap();
                 sim.substrate
                     .entities
-                    .get_mut(id)
+                    .mission_mut_for_test(id)
                     .unwrap()
-                    .mission
                     .apply_test_fixture(MissionTestFixture {
                         current: MissionId::from_known(MissionType::Move),
                         suspended: MissionId::NONE,
@@ -3387,8 +3455,9 @@ mod tests {
             .unwrap();
             let sent = !human && skirmish;
             let e = sim.substrate.entities.get(id).unwrap();
+            let mission = sim.substrate.entities.mission(id).unwrap();
             assert_eq!(
-                e.mission.queued().known(),
+                mission.queued().known(),
                 Some(if human {
                     MissionType::Guard
                 } else {

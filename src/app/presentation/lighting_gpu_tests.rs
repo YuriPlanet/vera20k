@@ -31,11 +31,11 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
     let map = std::env::var("VERA20K_LAMP_PROBE_MAP").expect("authored diagnostic map");
     let mut scenario = crate::headless_scenario::load(&root, &map, 0x420)
         .expect("normal scenario construction with stock rules/art/terrain");
-    let lamp = scenario
+    let (lamp, lamp_status) = scenario
         .sim()
         .entities()
-        .values()
-        .find(|entity| {
+        .values_with_status()
+        .find(|(entity, _)| {
             scenario
                 .sim()
                 .interner()
@@ -46,7 +46,7 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
         .expect("authored stock GALITE must survive normal scenario construction");
     let (id, rx, ry) = (lamp.stable_id(), lamp.position.rx(), lamp.position.ry());
     assert!(
-        lamp.lifecycle.object_alive() && !lamp.lifecycle.in_limbo() && lamp.lifecycle.cell_marked()
+        lamp_status.is_object_alive() && !lamp_status.in_limbo() && lamp_status.cell_marked()
     );
     let rules = &scenario.runtime.resources.rules;
     let stock = rules.object("GALITE").expect("stock GALITE rules");
@@ -101,6 +101,7 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
         deformation_tiles: Vec::new(),
         ice_tiles: Vec::new(),
     };
+    let grid = crate::render::terrain_instances::TerrainDrawGrid::new(grid);
     let mut lighting = MatchLighting::default();
     lighting.install(
         CellLightGrid::new(),
@@ -133,7 +134,7 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
         tile.height as f32,
         Some(&lookup),
         None,
-        Vec::new(),
+        Default::default(),
     )
     .normal
     .remove(0);
@@ -180,7 +181,7 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
         tile.height as f32,
         Some(&lookup),
         None,
-        Vec::new(),
+        Default::default(),
     )
     .normal
     .remove(0);

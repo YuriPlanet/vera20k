@@ -15,20 +15,23 @@ fn sonic_active_wave_gate_precedes_target_resolution_and_all_shot_work() {
     .expect("Sonic whole-shot gate fixture");
     let mut entities = EntityStore::new();
     let mut firer = GameEntity::test_default(1, "DLPH", "Americans", 4, 5);
-    firer
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(999)));
     firer.set_gunner_selection_for_test(1, -1);
     entities.insert(firer);
+    entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(999)));
     let mut interner = test_interner();
     let snap = build_attacker_snapshot(
         entities.get(1).expect("Dolphin"),
+        entities.body_facing(1).unwrap(),
+        entities.mission(1).unwrap(),
         TargetKind::Entity(999),
         None,
     );
     let mut rng = SimRng::new(0x50_4e_49_43);
     let rng_before = rng.logical_state();
-    let rearm_before = entities.get(1).unwrap().seldom.rearm_timer.timer();
+    let rearm_before = entities.rearm_timer(1).unwrap().timer();
     let mut hooks: Option<&mut FixtureTrace> = None;
     let mut emit = CombatEmit::default();
 
@@ -57,10 +60,7 @@ fn sonic_active_wave_gate_precedes_target_resolution_and_all_shot_work() {
 
     assert!(emit.fire_events.is_empty());
     assert!(emit.damage_events.is_empty());
-    assert_eq!(
-        entities.get(1).unwrap().seldom.rearm_timer.timer(),
-        rearm_before
-    );
+    assert_eq!(entities.rearm_timer(1).unwrap().timer(), rearm_before);
     assert!(emit.remove_attack.is_empty());
     assert_eq!(rng.logical_state(), rng_before);
     assert_eq!(entities.get(1).unwrap().current_weapon_number(), 1);
@@ -92,9 +92,8 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
             .unwrap();
         sim.substrate
             .entities
-            .get_mut(tank)
+            .mission_mut_for_test(tank)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
         assert!(install_entity_attack_target_for_test(
             &mut sim.substrate.entities,
@@ -121,26 +120,23 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
             "not the fire frame"
         );
         let rearm = crate::sim::timer::CdTimer::started(0, 40);
-        let (shooter, stage) = sim.substrate.entities.get_mut_with_stage(gi).unwrap();
         if refused {
-            shooter.seldom.rearm_timer.set_for_test(rearm);
+            sim.substrate
+                .entities
+                .rearm_timer_mut_for_test(gi)
+                .unwrap()
+                .set_for_test(rearm);
         }
+        let (_, stage) = sim.substrate.entities.get_mut_with_stage(gi).unwrap();
         stage.set_value(2);
         fire(&mut sim);
-        let rearm_after = sim
-            .substrate
-            .entities
-            .get(gi)
-            .unwrap()
-            .seldom
-            .rearm_timer
-            .timer();
+        let rearm_after = sim.substrate.entities.rearm_timer(gi).unwrap().timer();
         if refused {
             assert_eq!(rearm_after, rearm, "Speed={speed}: the shot is refused");
         } else {
             assert!(rearm_after.duration() > 0, "Speed={speed}: the GI fired");
         }
-        let tank = sim.substrate.entities.get(tank).unwrap();
+        let (tank, tank_hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
         if scatters {
             assert!(
                 matches!(
@@ -151,12 +147,12 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
                 tank.navigation.nav_com()
             );
             assert_eq!(
-                tank.mission.queued(),
+                tank_hot.mission().queued(),
                 MissionId::from_known(MissionType::Move)
             );
         } else {
             assert_eq!(tank.navigation.nav_com(), None);
-            assert_eq!(tank.mission.queued(), MissionId::NONE);
+            assert_eq!(tank_hot.mission().queued(), MissionId::NONE);
         }
     }
 }
@@ -165,8 +161,8 @@ fn a_slow_infantry_shot_scatters_its_targets_cell_away_from_the_shooter() {
 fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
     let rules = infantry_fire_frame_rules();
     let mut store = EntityStore::new();
-    store.insert(make_infantry_entity(1, "E1", 5, 5, 125));
-    store.insert(make_infantry_entity(2, "E2", 8, 5, 125));
+    insert_live(&mut store, make_infantry_entity(1, "E1", 5, 5, 125));
+    insert_live(&mut store, make_infantry_entity(2, "E2", 8, 5, 125));
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     let mut main_rng = SimRng::new(1);
@@ -181,7 +177,7 @@ fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
             .foot_firing_sequence_latch(),
         1
     );
-    store.get_mut(2).unwrap().health.set_for_test(0);
+    store.health_mut_for_test(2).unwrap().set_for_test(0);
     set_infantry_stage(&mut store, 1, 2);
 
     let result = tick(&mut store, &rules, &mut interner, 1, &mut main_rng);
@@ -194,10 +190,10 @@ fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
             .foot_firing_sequence_latch(),
         0
     );
-    assert_eq!(store.get(2).unwrap().health.current(), 0);
+    assert_eq!(store.health(2).unwrap().current(), 0);
     assert!(result.consequences.fire_events().is_empty());
     assert!(
-        store.get(1).unwrap().attack_target.target().is_none(),
+        store.attack_target_of(1).is_none(),
         "dead target should cancel delayed shot instead of spawning stale damage"
     );
 }
@@ -210,8 +206,14 @@ fn delayed_infantry_fire_cancels_when_target_dies_before_fire_frame() {
 fn an_unseen_target_is_fired_at() {
     let rules: RuleSet = test_rules();
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(1, "MTNK", 5, 5, 300, "Americans"));
-    store.insert(make_entity_owned(2, "MTNK", 8, 5, 300, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(1, "MTNK", 5, 5, 300, "Americans"),
+    );
+    insert_live(
+        &mut store,
+        make_entity_owned(2, "MTNK", 8, 5, 300, "Soviet"),
+    );
     let mut interner = test_interner();
     install_entity_attack_target_for_test(&mut store, 1, 2);
     align_attackers_to_targets(&mut store);
@@ -240,7 +242,7 @@ fn an_unseen_target_is_fired_at() {
     );
 
     assert!(!result.consequences.fire_events().is_empty());
-    assert!(store.get(2).expect("target alive").health.current() < 300);
+    assert!(store.health(2).expect("target alive").current() < 300);
 }
 
 /// A terrain-free Guard scan's pick between an enemy one cell away and one
@@ -255,9 +257,18 @@ fn mapless_guard_pick(shell: &str) -> Option<u64> {
     )))
     .expect("mapless scan rules");
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(10, "ART", 5, 5, 300, "Americans"));
-    store.insert(make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet"));
-    store.insert(make_entity_owned(30, "MTNK", 10, 5, 300, "Soviet"));
+    insert_live(
+        &mut store,
+        make_entity_owned(10, "ART", 5, 5, 300, "Americans"),
+    );
+    insert_live(
+        &mut store,
+        make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet"),
+    );
+    insert_live(
+        &mut store,
+        make_entity_owned(30, "MTNK", 10, 5, 300, "Soviet"),
+    );
     let interner = test_interner();
     let mut fog = FogState::default();
     for x in [6, 10] {
@@ -287,9 +298,8 @@ fn mapless_guard_pick(shell: &str) -> Option<u64> {
 
 /// A mapless Guard scan by a human player's guarding `ART` (with `art`) of
 /// one enemy `MTNK` (with `target`) a cell away.
-fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+fn guarding_pick(art: &str, target: &str, ra2: bool, controller: Option<u64>) -> Option<u64> {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[InfantryTypes]\n[VehicleTypes]\n0=ART\n1=MTNK\n[AircraftTypes]\n[BuildingTypes]\n\
          [ART]\nStrength=300\nArmor=heavy\nSpeed=6\nPrimary=Shell\n{art}\n\
          [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\n{target}\n\
@@ -297,14 +307,20 @@ fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
     )))
     .expect("guard scan rules");
+    rules.set_ra2_for_test(ra2);
     let mut store = EntityStore::new();
     let mut scanner = make_entity_owned(10, "ART", 5, 5, 300, "Americans");
-    scanner.mission.set_current_for_test(
+    scanner.hot.mission_mut_for_test().set_current_for_test(
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
         0,
     );
-    store.insert(scanner);
-    store.insert(make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet"));
+    insert_live(&mut store, scanner);
+    let mut vehicle = make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet");
+    if let Some(id) = controller {
+        vehicle.seldom.mind_control =
+            crate::sim::capture_manager::MindControlLink::controlled_by_for_test(id);
+    }
+    insert_live(&mut store, vehicle);
     let interner = test_interner();
     let mut fog = FogState::default();
     fog.mark_visible_for_owner(test_intern("Americans"), 6, 5);
@@ -330,12 +346,26 @@ fn ares_guarding_pick(art: &str, target: &str) -> Option<u64> {
     .object()
 }
 
+#[test]
+fn a_captured_school_bus_keeps_its_civilian_protection_only_in_ra2() {
+    let bus = "Insignificant=yes\nThreatPosed=0\nPassengers=5";
+    for ra2 in [true, false] {
+        assert_eq!(guarding_pick("", bus, ra2, None), None);
+        assert_eq!(guarding_pick("", "ThreatPosed=0", ra2, None), Some(20));
+        assert_eq!(
+            guarding_pick("", bus, ra2, Some(99)),
+            (!ra2).then_some(20)
+        );
+    }
+}
+
 /// Ares `CanPassiveAquire.Guard=no` stops a human player's guarding Foot
 /// from scanning (hook 0x4D9920), and `CivilianEnemy=yes` makes an
 /// `Insignificant=` candidate an enemy (hook 0x6F826E).
 #[test]
 fn ares_passive_acquire_and_civilian_enemy_gate_the_guard_scan() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ares_guarding_pick = |art, target| guarding_pick(art, target, false, None);
     assert_eq!(ares_guarding_pick("", ""), Some(20));
     assert_eq!(ares_guarding_pick("CanPassiveAquire.Guard=no", ""), None);
     assert_eq!(ares_guarding_pick("", "Insignificant=yes"), None);
@@ -358,12 +388,21 @@ fn a_mapless_guard_scan_refuses_an_enemy_inside_minimum_range() {
 fn gsi_08_01_unarmed_building_loses_to_a_tank_at_equal_distance() {
     let rules: RuleSet = test_rules();
     let mut store = EntityStore::new();
-    store.insert(make_entity_owned(10, "MTNK", 5, 5, 300, "Americans"));
-    store.insert(make_entity_owned(99, "MTNK", 6, 5, 0, "Soviet")); // dead
+    insert_live(
+        &mut store,
+        make_entity_owned(10, "MTNK", 5, 5, 300, "Americans"),
+    );
+    insert_live(
+        &mut store,
+        make_entity_owned(99, "MTNK", 6, 5, 0, "Soviet"),
+    ); // dead
     let mut building = make_entity_owned(1, "GAPOWR", 7, 5, 750, "Soviet");
     building.set_category_for_test(crate::map::entities::EntityCategory::Structure);
-    store.insert(building);
-    store.insert(make_entity_owned(200, "MTNK", 7, 5, 300, "Soviet"));
+    insert_live(&mut store, building);
+    insert_live(
+        &mut store,
+        make_entity_owned(200, "MTNK", 7, 5, 300, "Soviet"),
+    );
     let interner = test_interner();
 
     let mut fog = FogState::default();
@@ -415,7 +454,14 @@ fn selected_weapon_range(
         rules,
         attacker,
         obj,
-        &combat_weapon::attacker_facts(attacker, obj),
+        &combat_weapon::attacker_facts(
+            attacker,
+            sim.substrate
+                .entities
+                .mission(attacker.stable_id())
+                .unwrap_or_default(),
+            obj,
+        ),
         Some(target),
         &sim.substrate.entities,
         &sim.terrain_objects,
@@ -446,12 +492,14 @@ fn an_illegal_shot_is_still_in_range() {
     ))
     .expect("illegal-shot rules");
     let mut sim = crate::sim::world::Simulation::new();
-    sim.substrate
-        .entities
-        .insert(make_entity_owned(1, "MTNK", 2, 2, 300, "Soviet"));
-    sim.substrate
-        .entities
-        .insert(make_entity_owned(2, "HTNK", 5, 2, 300, "Americans"));
+    insert_live(
+        &mut sim.substrate.entities,
+        make_entity_owned(1, "MTNK", 2, 2, 300, "Soviet"),
+    );
+    insert_live(
+        &mut sim.substrate.entities,
+        make_entity_owned(2, "HTNK", 5, 2, 300, "Americans"),
+    );
     sim.interner = test_interner();
     let cells = (0..16u16)
         .flat_map(|ry| {

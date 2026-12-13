@@ -98,8 +98,8 @@ pub(crate) fn target_present(
         None => false,
         Some(TargetKind::Cell(..)) => true,
         Some(TargetKind::Entity(id)) => {
-            if let Some(target) = entities.get(id) {
-                !target.death.is_dying() && target.health.current() > 0
+            if let Some(core) = entities.core_of(id) {
+                !core.status().is_dying() && core.is_alive()
             } else {
                 terrain_objects
                     .objects()
@@ -227,15 +227,22 @@ pub fn install_entity_attack_target_for_test(
     if entities.get(target_id).is_none() {
         return false;
     }
-    let (attacker, passive_scan) = match entities.get_mut_with_passive_scan(attacker_id) {
-        Some(pair) => pair,
+    let mission = match entities.mission(attacker_id) {
+        Some(mission) => mission,
         None => return false,
     };
+    let (attacker, attack_target, passive_scan) =
+        match entities.get_mut_with_target_and_passive_scan(attacker_id) {
+            Some(triple) => triple,
+            None => return false,
+        };
 
     // No RuleSet reaches this fixture adapter: it takes the answer of the
     // empty rules a fixture without rules runs on.
     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
         attacker,
+        mission,
+        attack_target,
         passive_scan,
         Some(TargetKind::Entity(target_id)),
         Some(TargetKind::Entity(target_id)),
@@ -280,13 +287,20 @@ pub fn install_cell_attack_target_for_test(
         return false;
     }
 
-    let (attacker, passive_scan) = match entities.get_mut_with_passive_scan(attacker_id) {
-        Some(pair) => pair,
+    let mission = match entities.mission(attacker_id) {
+        Some(mission) => mission,
         None => return false,
     };
+    let (attacker, attack_target, passive_scan) =
+        match entities.get_mut_with_target_and_passive_scan(attacker_id) {
+            Some(triple) => triple,
+            None => return false,
+        };
 
     crate::sim::mission::concrete_effects::represented_assign_target(
         attacker,
+        mission,
+        attack_target,
         passive_scan,
         Some(TargetKind::Cell(target_rx, target_ry)),
         // An armed attacker was read from these rules above.
@@ -304,8 +318,8 @@ pub(super) fn attack_world_z_leptons(
 ) -> i32 {
     match target {
         TargetKind::Entity(entity_id) => entities
-            .get(entity_id)
-            .map(|entity| object_world_z_leptons(entity, terrain))
+            .get_with_status(entity_id)
+            .map(|(entity, status)| object_world_z_leptons(entity, status.on_bridge(), terrain))
             .or_else(|| {
                 terrain_objects
                     .objects()

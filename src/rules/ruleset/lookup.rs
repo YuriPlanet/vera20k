@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::rules::ares_prerequisites::GenericPrerequisite;
-use crate::rules::object_type::{ObjectCategory, ObjectType};
+use crate::rules::object_type::{AircraftEdgeMode, ObjectCategory, ObjectType};
 use crate::rules::particle_system_type::{ParticleSystemType, ParticleSystemTypeId};
 use crate::rules::particle_type::{ParticleType, ParticleTypeId};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
@@ -270,6 +270,30 @@ impl RuleSet {
         self.object_in_category(ObjectCategory::Aircraft, type_name)?
             .techno_combat()
             .missile()
+    }
+
+    /// The effective Phobos edge mode for aircraft `id`: its own
+    /// `SpawnFromEdge` / `RetreatToEdge`, else the matching `[General]` key.
+    /// With Phobos off this is always `Owner`, the stock choice.
+    pub fn aircraft_edge_mode(&self, id: &str, retreat: bool) -> AircraftEdgeMode {
+        if !self.phobos() {
+            return AircraftEdgeMode::Owner;
+        }
+        let global = if retreat {
+            self.general.aircraft_retreat_to_edge
+        } else {
+            self.general.aircraft_spawn_from_edge
+        };
+        let per_type = self
+            .object_in_category(ObjectCategory::Aircraft, id)
+            .and_then(|object| {
+                if retreat {
+                    object.retreat_to_edge
+                } else {
+                    object.spawn_from_edge
+                }
+            });
+        per_type.unwrap_or(global)
     }
 
     /// Resolve one name within a specific native TechnoType registry.

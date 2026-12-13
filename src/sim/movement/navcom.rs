@@ -10,7 +10,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntityStore, HotStatus};
 use crate::sim::game_entity::{GameEntity, NameNote};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -55,6 +55,7 @@ const TRACK_STOP_TARGET_FRACTION: crate::util::native_x87::NativeF64Bits =
 /// See walk_head_occupation.json destination rows, including actual Cell+4C.
 pub(crate) fn set_walk_destination_coord(
     entity: &mut GameEntity,
+    status: HotStatus,
     unit_death_counter: crate::sim::animation::UnitDeathCounter,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -68,7 +69,7 @@ pub(crate) fn set_walk_destination_coord(
     // Both Move_To slots (Walk 75ACBD, Mech 5B008A) check EMP and the
     // two warp bytes. Only Mech checks the Foot's paralysis timer at 5B0099.
     if entity.is_under_emp(unit_death_counter)
-        || super::locomotor_owner::owner_is_warping(entity)
+        || super::locomotor_owner::owner_is_warping(entity, status)
         || (kind == LocomotorKind::Mech && entity.parasite.is_paralyzed(binary_frame))
     {
         return;
@@ -210,6 +211,7 @@ fn adjusted_destination(
 /// The committed head is independent and remains owned by movement acceptance.
 pub(super) fn refresh_drive_destination_coord(
     entity: &mut GameEntity,
+    status: HotStatus,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
@@ -225,7 +227,7 @@ pub(super) fn refresh_drive_destination_coord(
     if loco.track_destination(TrackFamily::Drive) == requested {
         return false;
     }
-    drive_set_destination(entity, coord, terrain, binary_frame)
+    drive_set_destination(entity, status, coord, terrain, binary_frame)
 }
 
 /// The cell of `BuildingClass::GetDockCoord @ 0x00447B20` for `building`, as
@@ -259,20 +261,24 @@ pub fn building_dock_coordinate(
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
 ) -> Option<DriveCoord> {
-    let building = entities.get(building_id)?;
+    let (building, building_status) = entities.get_with_status(building_id)?;
     let object = interner.object_type(building.type_ref(), rules)?;
     super::building_coordinate::dock_coordinate(
-        super::ground_pose::object_location(building, terrain),
-        super::ground_pose::object_get_coords(building, terrain),
+        super::ground_pose::object_location(building, building_status.on_bridge(), terrain),
+        super::ground_pose::object_get_coords(building, building_status.on_bridge(), terrain),
         object,
         &building.seldom.radio_contacts,
         requester,
         || {
             let id = requester.ok_or("Bunker dock coordinate needs a requester")?;
-            let entity = entities
-                .get(id)
+            let (entity, status) = entities
+                .get_with_status(id)
                 .ok_or_else(|| format!("Dock requester {id} disappeared"))?;
-            Ok(super::ground_pose::object_get_coords(entity, terrain))
+            Ok(super::ground_pose::object_get_coords(
+                entity,
+                status.on_bridge(),
+                terrain,
+            ))
         },
     )
     .ok()
@@ -321,10 +327,14 @@ pub fn nav_target_coordinate(
     };
     object_navigation_coordinate(entity, requester, terrain, rules, || {
         let id = requester.expect("Bunker only reads a non-null requester");
-        let entity = entities
-            .get(id)
+        let (entity, status) = entities
+            .get_with_status(id)
             .ok_or_else(|| format!("Navigation requester {id} disappeared"))?;
-        Ok(super::ground_pose::object_get_coords(entity, terrain))
+        Ok(super::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            terrain,
+        ))
     })
 }
 
@@ -349,8 +359,8 @@ pub(crate) fn object_navigation_coordinate(
             .object_type(entity.type_ref(), rules)
             .ok_or_else(|| format!("Building {id} navigation type disappeared"))?;
         return super::building_coordinate::navigation_coordinate(
-            super::ground_pose::object_location(entity, terrain),
-            super::ground_pose::object_get_coords(entity, terrain),
+            super::ground_pose::object_location(entity, false, terrain),
+            super::ground_pose::object_get_coords(entity, false, terrain),
             object,
             &entity.seldom.radio_contacts,
             requester,
@@ -427,6 +437,7 @@ pub(crate) fn set_destination_internal_cell(
     );
     set_destination_internal_coord(
         entity,
+        HotStatus::default(),
         crate::sim::animation::UnitDeathCounter::default(),
         NavTargetRef::cell(target.0, target.1),
         coord,
@@ -441,6 +452,7 @@ pub(crate) fn set_destination_internal_cell(
 /// Move_To still owes `Simulation::hover_move_to_path_step`.
 pub(crate) fn set_destination_internal_coord(
     entity: &mut GameEntity,
+    status: HotStatus,
     unit_death_counter: crate::sim::animation::UnitDeathCounter,
     target: NavTargetRef,
     coord: DriveCoord,
@@ -450,9 +462,9 @@ pub(crate) fn set_destination_internal_coord(
     publish_nav_com(entity, target);
 
     if is_drive_locomotor(entity) {
-        drive_set_destination(entity, coord, resolved_terrain, binary_frame);
+        drive_set_destination(entity, status, coord, resolved_terrain, binary_frame);
     } else if is_ship_locomotor(entity) {
-        ship_set_destination(entity, coord, resolved_terrain, binary_frame);
+        ship_set_destination(entity, status, coord, resolved_terrain, binary_frame);
     } else {
         use super::hover::HoverMoveTo;
         // 0x004D95B3..0x004D9601: ahead of Hover's Move_To an expired +640
@@ -472,11 +484,18 @@ pub(crate) fn set_destination_internal_coord(
                 .path_runtime_mut()
                 .start_movement(binary_frame, 1);
         }
-        match super::hover::hover_move_to(entity, coord, resolved_terrain, binary_frame) {
+        match super::hover::hover_move_to(
+            entity,
+            status.on_bridge(),
+            coord,
+            resolved_terrain,
+            binary_frame,
+        ) {
             HoverMoveTo::PathStepOwed => return true,
             HoverMoveTo::Done => {}
             HoverMoveTo::NotHover => set_walk_destination_coord(
                 entity,
+                status,
                 unit_death_counter,
                 coord,
                 resolved_terrain,
@@ -505,6 +524,7 @@ pub(super) fn publish_null_nav_com(entity: &mut GameEntity) {
 
 fn drive_set_destination(
     entity: &mut GameEntity,
+    status: HotStatus,
     destination: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
@@ -515,7 +535,7 @@ fn drive_set_destination(
     // death counter) is still unported, as for Process_Movement (track_fresh).
     // Original whole-call comparisons: tools/spatial_oracle/track_destination.
     if entity.parasite.is_paralyzed(binary_frame)
-        || super::locomotor_owner::owner_is_warping(entity)
+        || super::locomotor_owner::owner_is_warping(entity, status)
     {
         return false;
     }
@@ -534,14 +554,15 @@ fn drive_set_destination(
 /// admission belong to the shared destination setters below.
 pub(super) fn track_move_to(
     entity: &mut GameEntity,
+    status: HotStatus,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
 ) {
     if is_drive_locomotor(entity) {
-        drive_set_destination(entity, coord, terrain, binary_frame);
+        drive_set_destination(entity, status, coord, terrain, binary_frame);
     } else if is_ship_locomotor(entity) {
-        ship_set_destination(entity, coord, terrain, binary_frame);
+        ship_set_destination(entity, status, coord, terrain, binary_frame);
     }
 }
 
@@ -616,6 +637,7 @@ fn drive_stop_moving(entity: &mut GameEntity) {
 
 fn ship_set_destination(
     entity: &mut GameEntity,
+    status: HotStatus,
     destination: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
@@ -623,7 +645,7 @@ fn ship_set_destination(
     // Ship69F46E calls FootIsParalyzed4DE770 before even a zero destination
     // write. Warp gates69F481/90 follow; Stop69F510 is a separate entry.
     if entity.parasite.is_paralyzed(binary_frame)
-        || super::locomotor_owner::owner_is_warping(entity)
+        || super::locomotor_owner::owner_is_warping(entity, status)
     {
         return;
     }
@@ -667,11 +689,12 @@ pub(super) fn ground_foot_move_to(
     coord: DriveCoord,
 ) -> bool {
     let unit_death_counter = entities.unit_death_counter(id).unwrap_or_default();
-    let Some(actor) = entities.get_mut(id) else {
+    let Some((actor, status)) = entities.get_mut_with_status(id) else {
         return false;
     };
     set_destination_internal_coord(
         actor,
+        *status,
         unit_death_counter,
         requested,
         coord,
@@ -822,13 +845,13 @@ pub(crate) fn foot_null_destination(
     };
     publish_null_nav_com(entity);
     substrate.lifted_null_destination(id);
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
     let attack = MissionId::from_known(MissionType::Attack);
     let attacking_aircraft = entity.category() == crate::map::entities::EntityCategory::Aircraft
-        && (entity.mission.current() == attack || entity.mission.queued() == attack)
-        && entity.attack_target.target().is_some();
+        && (hot.mission().current() == attack || hot.mission().queued() == attack)
+        && hot.attack_target().target().is_some();
     if !attacking_aircraft {
         let left = substrate.call_follow_ups.len();
         locomotor_stop_moving(

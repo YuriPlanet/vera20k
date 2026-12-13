@@ -804,7 +804,10 @@ fn simulation_config_hash_covers_phobos_create_unit_inherit_facings() {
     };
     let base = make("");
     for (label, keys) in [
-        ("CreateUnit.InheritFacings", "CreateUnit.InheritFacings=yes\n"),
+        (
+            "CreateUnit.InheritFacings",
+            "CreateUnit.InheritFacings=yes\n",
+        ),
         (
             "CreateUnit.InheritTurretFacings",
             "CreateUnit.InheritTurretFacings=yes\n",
@@ -1512,5 +1515,133 @@ fn simulation_config_hash_covers_per_aircraft_is_a_loaner() {
         aircraft("IsALoaner=yes\n").simulation_config_hash(),
         aircraft("IsALoaner=no\n").simulation_config_hash(),
         "the two authored IsALoaner values are distinct"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_per_building_considered_vehicle() {
+    let building = |key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=BUILD\n[BUILD]\nStrength=100\n{key}"
+        )))
+        .unwrap()
+    };
+    let absent = building("");
+    assert_ne!(
+        absent.simulation_config_hash(),
+        building("ConsideredVehicle=yes\n").simulation_config_hash(),
+        "an authored ConsideredVehicle changes the Phobos digest"
+    );
+    assert_ne!(
+        building("ConsideredVehicle=yes\n").simulation_config_hash(),
+        building("ConsideredVehicle=no\n").simulation_config_hash(),
+        "the two authored ConsideredVehicle values are distinct"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=100\nAirportBound=yes\n\
+             [BuildingTypes]\n0=GAAIRC\n[GAAIRC]\nStrength=1000\nNumberOfDocks=2\n",
+        ))
+        .expect("landing rules")
+    };
+    let base = make();
+    let mut aircraft = make();
+    aircraft
+        .object_mut_for_test("ORCA")
+        .expect("ORCA")
+        .phobos_landing_dir = Some(64);
+    assert_eq!(base.source_ini_hash(), aircraft.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        aircraft.simulation_config_hash(),
+        "LandingDir enters the Phobos identity"
+    );
+
+    let mut dock = make();
+    dock.object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dirs[1] = Some(96);
+    assert_eq!(base.source_ini_hash(), dock.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        dock.simulation_config_hash(),
+        "AircraftDockingDir1 enters the Phobos identity"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let off_hash = off.simulation_config_hash();
+    off.object_mut_for_test("ORCA")
+        .expect("ORCA")
+        .phobos_landing_dir = Some(64);
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the stock landing path ignores the key"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_barracks_exit_cells() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\n",
+        ))
+        .expect("barracks rules")
+    };
+    let base = make();
+    let mut custom = make();
+    custom
+        .object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_barracks_exit_cell = Some([1, 0]);
+    assert_eq!(base.source_ini_hash(), custom.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        custom.simulation_config_hash(),
+        "BarracksExitCell enters the Phobos identity"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let off_hash = off.simulation_config_hash();
+    off.object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_barracks_exit_cell = Some([1, 0]);
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the stock exit search ignores the key"
+    );
+}
+
+#[test]
+fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
+    let make = |art: &str| {
+        let ini = IniFile::from_str(
+            "[General]\n[BuildingTypes]\n0=A\n1=B\n[A]\nStrength=100\nRefinery=yes\n\
+             [B]\nStrength=100\nRefinery=yes\n",
+        );
+        let art = IniFile::from_str(art);
+        let mut rules = RuleSet::from_ini(&ini).expect("refinery rules");
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    let on_a = make(
+        "[A]\nRefinery.UseNormalActiveAnim=yes\n\
+         [B]\nRefinery.UseNormalActiveAnim=no\n",
+    );
+    let on_b = make(
+        "[A]\nRefinery.UseNormalActiveAnim=no\n\
+         [B]\nRefinery.UseNormalActiveAnim=yes\n",
+    );
+    assert_ne!(
+        on_a.simulation_config_hash(),
+        on_b.simulation_config_hash(),
+        "the digest names the building type, not just that some refinery has the key"
     );
 }

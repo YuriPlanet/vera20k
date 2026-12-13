@@ -1768,14 +1768,14 @@ impl FactoryEdit<'_> {
         type_id: Option<InternedId>,
         all: bool,
         build_cat: Option<BuildCategory>,
-        building_queue: bool,
+        structure_abandon: bool,
     ) -> CancelOutcome {
         self.cancel_one_holder(
             FactoryHolder::House(owner, category),
             type_id,
             all,
             build_cat,
-            building_queue,
+            structure_abandon,
         )
     }
 
@@ -1785,7 +1785,7 @@ impl FactoryEdit<'_> {
         type_id: Option<InternedId>,
         all: bool,
         build_cat: Option<BuildCategory>,
-        building_queue: bool,
+        structure_abandon: bool,
     ) -> CancelOutcome {
         let Some(f) = self.registry.factories.get_mut(&holder) else {
             return CancelOutcome::NoMatch;
@@ -1804,9 +1804,10 @@ impl FactoryEdit<'_> {
         // The rewrite is unconditional in Phobos. VERA's own building queue
         // option reproduces it in a default build: with a multi-copy structure
         // queue, ABANDON_ALL must drain every queued copy of the clicked type
-        // before abandoning the active build. Without either, a nonzero
-        // BuildCat skips the arm and only the held product goes (`0x004FABF6`).
-        let structure_abandon = cfg!(feature = "phobos") || building_queue;
+        // before abandoning the active build. The caller combines the runtime
+        // Phobos switch with `[General] BuildingProductionQueue=`. Without
+        // either, a nonzero BuildCat skips the arm and only the held product
+        // goes (`0x004FABF6`).
         // Phobos' own guard inside that rewrite: a single cancel on a structure
         // strip holding no product skips the removal and takes the null-held
         // admit at `0x004FAB64`.
@@ -2385,7 +2386,7 @@ mod tests {
             Some(a),
             true,
             Some(BuildCategory::Power),
-            false,
+            true,
         );
         let queue: Vec<InternedId> = reg
             .view(owner, ProductionCategory::Building)
@@ -2394,13 +2395,8 @@ mod tests {
             .iter()
             .map(|e| e.type_id)
             .collect();
-        if cfg!(feature = "phobos") {
-            assert!(matches!(outcome, CancelOutcome::AbandonedActive(_)));
-            assert_eq!(queue, vec![b], "both queued copies drain, B stays");
-        } else {
-            assert!(matches!(outcome, CancelOutcome::AbandonedActive(_)));
-            assert_eq!(queue, vec![a, b, a], "vanilla leaves the queue intact");
-        }
+        assert!(matches!(outcome, CancelOutcome::AbandonedActive(_)));
+        assert_eq!(queue, vec![b], "both queued copies drain, B stays");
     }
 
     /// VERA's Building Production Queue is a player option available in a
@@ -2452,14 +2448,11 @@ mod tests {
         assert!(matches!(outcome, CancelOutcome::AbandonedActive(_)));
         assert_eq!(queue, vec![b], "all copies of the clicked type drain");
 
-        // With it off, only a default build keeps vanilla's queue intact;
-        // Phobos drains regardless because its rewrite is unconditional.
+        // With it off, the caller passes no rewrite and a default build keeps
+        // vanilla's queue intact; a Phobos game passes the rewrite from its
+        // runtime switch.
         let (_, queue) = drain(false);
-        if cfg!(feature = "phobos") {
-            assert_eq!(queue, vec![b]);
-        } else {
-            assert_eq!(queue, vec![a, b, a], "no option keeps vanilla behavior");
-        }
+        assert_eq!(queue, vec![a, b, a], "no option keeps vanilla behavior");
     }
 
     /// Original `TechnoClass::Time_To_Build @ 0x006F47A0` totals from

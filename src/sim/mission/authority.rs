@@ -106,20 +106,19 @@ impl SuspendedTarget {
 /// `MissionClass::Queue_Mission @ 0x005B35E0` with `commence_now` false.
 pub(crate) fn queue_entity_mission_deferred(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: &mut MissionCom,
     requested: MissionId,
 ) -> bool {
-    if !aircraft_allows(entity, requested) {
+    if !aircraft_allows(entity, *mission, requested) {
         return false;
     }
-    verb::queue_base(&mut entity.mission, requested) == QueueContinuation::Continue
+    verb::queue_base(mission, requested) == QueueContinuation::Continue
 }
 
-/// `Queue_Mission(mission, 0)` (vt+0x1E8: Aircraft `0x0041BA90`, any other
-/// receiver `MissionClass::Queue_Mission @ 0x005B35E0`) of `id`, for an
-/// object still stored ([`queue_entity_mission_deferred`]).
+/// Queue `mission` (commence_now = false) on `id`, if still stored.
 pub(crate) fn queue_mission(entities: &mut EntityStore, id: u64, mission: super::MissionType) {
-    if let Some(entity) = entities.get_mut(id) {
-        queue_entity_mission_deferred(entity, MissionId::from_known(mission));
+    if let Some((entity, entity_mission)) = entities.get_mut_with_mission(id) {
+        queue_entity_mission_deferred(entity, entity_mission, MissionId::from_known(mission));
     }
 }
 
@@ -188,8 +187,9 @@ pub struct LiveReadyInputProvider<'r> {
 fn unit_signed_height(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
 ) -> i32 {
-    crate::sim::movement::air_movement::current_fly_height(entity, resolved_terrain)
+    crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, resolved_terrain)
 }
 
 /// Live Unit-readiness world: Radio contact slot 0 identity and the
@@ -270,7 +270,11 @@ impl UnitReadyWorld for LiveUnitWorld<'_> {
     }
 
     fn signed_height(&self) -> i32 {
-        unit_signed_height(self.world.resolved_terrain, self.entity)
+        unit_signed_height(
+            self.world.resolved_terrain,
+            self.entity,
+            self.world.entities.on_bridge(self.entity.stable_id()),
+        )
     }
 }
 
@@ -308,9 +312,9 @@ fn evaluate_ready(
     rules: &RuleSet,
 ) -> ReadyResult {
     {
-        let entity = world
+        let (slot, entity) = world
             .entities
-            .get(receiver)
+            .get_in_hot_slot(receiver)
             .ok_or(ReadyUnavailable::WorldLookup)?;
         // Derived here, at the gate, rather than read from a per-tick cache:
         // native's readiness virtual performs a fresh locomotor call every time
@@ -319,11 +323,12 @@ fn evaluate_ready(
         // the second call with the first call's state.
         let locomotor = crate::sim::movement::ready_producer::ready_state_for(
             entity,
+            world.entities.body_facing_at(slot),
             crate::sim::movement::SpeedRules::new(rules, world.interner, world.houses),
             world.binary_frame,
         )
         .or(Some(DEGRADED_NOT_MOVING));
-        let attack_target_present = entity.attack_target.target().is_some();
+        let attack_target_present = world.entities.attack_target_at(slot).target().is_some();
         let moving_check = rules.ready_to_next_mission_moving_check();
 
         match entity.category() {
@@ -413,34 +418,41 @@ fn ready_to_commence_answer(
 
 /// The five-mission filter `AircraftClass::Queue_Mission @ 0x0041BA90` and
 /// `Assign_Mission @ 0x0041B9F0` share: current `+0xAC`, and no Airstrike (`+0x294`).
-fn aircraft_allows(entity: &crate::sim::game_entity::GameEntity, requested: MissionId) -> bool {
+fn aircraft_allows(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: MissionCom,
+    requested: MissionId,
+) -> bool {
     let Some(_) = entity.mission_leaf.as_aircraft() else {
         return true;
     };
     entity.airstrike_link().is_some()
-        || !AIRCRAFT_PROTECTED.contains(&entity.mission.current())
+        || !AIRCRAFT_PROTECTED.contains(&mission.current())
         || AIRCRAFT_PROTECTED.contains(&requested)
 }
 
-/// `AircraftClass::Commence @ 0x0041B870` (clears `+0x6D2` unless current is
-/// SpyplaneApproach), then `MissionClass::Commence @ 0x005B3570`.
+/// Aircraft action-clear hook, then base mission commence.
 pub(crate) fn commence_entity_mission(
     entity: &mut crate::sim::game_entity::GameEntity,
+    mission: &mut MissionCom,
     now: u32,
 ) -> bool {
     if entity.mission_leaf.as_aircraft().is_some() {
-        let old_current = entity.mission.current();
+        let old_current = mission.current();
         if old_current != AIRCRAFT_ACTION_EXCEPTION {
             entity.mission_leaf.clear_aircraft_action_for_commence();
         }
     }
-    verb::commence_base(&mut entity.mission, now)
+    verb::commence_base(mission, now)
 }
 
-/// Whether [`commence_entity_mission`] writes: an aircraft's clears `+0x6D2`
-/// first, and the base promotes a queued mission.
-pub(crate) fn commence_entity_mission_writes(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    entity.mission_leaf.as_aircraft().is_some() || verb::commences(&entity.mission)
+/// Whether [`commence_entity_mission`] writes: an aircraft clears its action
+/// byte first, and the base promotes a queued mission.
+pub(crate) fn commence_entity_mission_writes(
+    entity: &crate::sim::game_entity::GameEntity,
+    mission: MissionCom,
+) -> bool {
+    entity.mission_leaf.as_aircraft().is_some() || verb::commences(&mission)
 }
 
 /// The `RandomRanged(0, 2)` ceiling of the Rate epilogue.
@@ -479,8 +491,8 @@ impl Simulation {
     ) -> i32 {
         let current = substrate
             .entities
-            .get(receiver)
-            .and_then(|entity| entity.mission.current().known())
+            .mission(receiver)
+            .and_then(|mission| mission.current().known())
             .unwrap_or(dispatched);
         rate_epilogue(rules, current, scenario_rng)
     }
@@ -543,9 +555,9 @@ pub(crate) fn mission_host_promote(
         binary_frame,
         receiver,
         rules,
-    ) && let Some(entity) = entities.get_mut(receiver)
+    ) && let Some((entity, mission)) = entities.get_mut_with_mission(receiver)
     {
-        commence_entity_mission(entity, now);
+        commence_entity_mission(entity, mission, now);
     }
 }
 
@@ -573,8 +585,8 @@ pub(crate) fn queued_mission_commences(
     rules: &RuleSet,
 ) -> bool {
     entities
-        .get(receiver)
-        .is_some_and(|entity| entity.mission.queued() != MissionId::NONE)
+        .mission(receiver)
+        .is_some_and(|mission| mission.queued() != MissionId::NONE)
         && mission_ready_to_commence(
             occupancy,
             entities,
@@ -602,7 +614,7 @@ pub(crate) fn mission_ready_to_commence(
     receiver: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get(receiver) else {
+    let Some(mission) = entities.mission(receiver) else {
         return false;
     };
     let world = ReadyWorld {
@@ -614,7 +626,7 @@ pub(crate) fn mission_ready_to_commence(
         houses,
         binary_frame,
     };
-    ready_to_commence_answer(world, receiver, &entity.mission, rules)
+    ready_to_commence_answer(world, receiver, &mission, rules)
 }
 
 impl Simulation {
@@ -671,11 +683,11 @@ pub(crate) fn mission_queue_exact(
     now: u32,
     readiness: &impl ReadyInputProvider,
 ) -> Result<(), MissionAuthorityError> {
-    let entity = entities
-        .get_mut(receiver)
+    let (entity, mission) = entities
+        .get_mut_with_mission(receiver)
         .ok_or(MissionAuthorityError::MissingReceiver(receiver))?;
-    if !aircraft_allows(entity, requested)
-        || verb::queue_base(&mut entity.mission, requested) == QueueContinuation::OuterGuardBlocked
+    if !aircraft_allows(entity, *mission, requested)
+        || verb::queue_base(mission, requested) == QueueContinuation::OuterGuardBlocked
     {
         return Ok(());
     }
@@ -685,8 +697,8 @@ pub(crate) fn mission_queue_exact(
         return Ok(());
     }
     let ready = {
-        let entity = entities
-            .get(receiver)
+        let mission = entities
+            .mission(receiver)
             .expect("receiver remains present during synchronous Queue");
         let world = ReadyWorld {
             entities: &*entities,
@@ -697,13 +709,13 @@ pub(crate) fn mission_queue_exact(
             houses,
             binary_frame,
         };
-        readiness.ready_to_commence(world, receiver, &entity.mission)
+        readiness.ready_to_commence(world, receiver, &mission)
     };
     if ready {
-        let entity = entities
-            .get_mut(receiver)
+        let (entity, mission) = entities
+            .get_mut_with_mission(receiver)
             .expect("receiver remains present during synchronous Commence");
-        commence_entity_mission(entity, now);
+        commence_entity_mission(entity, mission, now);
     }
     Ok(())
 }
@@ -1166,14 +1178,14 @@ pub(crate) fn mission_jumpjet_move_to_completion_exact(
         readiness,
     )?;
     {
-        let entity = entities
-            .get_mut(receiver)
+        let mission = entities
+            .mission_mut(receiver)
             .expect("Queue resolved the jumpjet-completion receiver");
-        entity.mission.set_movement_bypass_after_verified_queue();
+        mission.set_movement_bypass_after_verified_queue();
     }
     let ready = {
-        let entity = entities
-            .get(receiver)
+        let mission = entities
+            .mission(receiver)
             .expect("receiver remains present for the second Jumpjet gate");
         let world = ReadyWorld {
             entities: &*entities,
@@ -1184,13 +1196,13 @@ pub(crate) fn mission_jumpjet_move_to_completion_exact(
             houses,
             binary_frame,
         };
-        readiness.ready_to_commence(world, receiver, &entity.mission)
+        readiness.ready_to_commence(world, receiver, &mission)
     };
     if ready {
-        let entity = entities
-            .get_mut(receiver)
+        let (entity, mission) = entities
+            .get_mut_with_mission(receiver)
             .expect("receiver remains present for the second Jumpjet Commence");
-        commence_entity_mission(entity, now);
+        commence_entity_mission(entity, mission, now);
     }
     Ok(())
 }
@@ -1240,14 +1252,19 @@ impl Simulation {
         receiver: u64,
         effects: &mut E,
     ) -> Result<bool, MissionAuthorityError> {
+        let mission = self
+            .substrate
+            .entities
+            .mission(receiver)
+            .ok_or(MissionAuthorityError::MissingReceiver(receiver))?;
+        if mission.suspended() == MissionId::NONE {
+            return Ok(false);
+        }
         let entity = self
             .substrate
             .entities
             .get(receiver)
             .ok_or(MissionAuthorityError::MissingReceiver(receiver))?;
-        if entity.mission.suspended() == MissionId::NONE {
-            return Ok(false);
-        }
         let saved_target = entity.seldom.suspended_attack_target.target();
         let saved_destination = entity.navigation.suspended_nav_com();
         let category = entity.category();
@@ -1277,12 +1294,12 @@ impl Simulation {
         )?;
 
         let restored = {
-            let entity = self
+            let mission = self
                 .substrate
                 .entities
-                .get_mut(receiver)
+                .mission_mut(receiver)
                 .expect("preflight cannot remove receiver");
-            verb::restore_base(&mut entity.mission)
+            verb::restore_base(mission)
         };
         debug_assert!(restored);
         effects.apply_target(self, &prepared, saved_target);
@@ -1327,10 +1344,11 @@ fn override_before_setters<E: ConcreteMissionEffects>(
     packet: &OverridePacket,
     effects: &mut E,
 ) -> Result<Option<(E::Prepared, EntityCategory)>, MissionAuthorityError> {
-    let entity = entities
+    let (entity, mission) = entities
         .get(receiver)
+        .zip(entities.mission(receiver))
         .ok_or(MissionAuthorityError::MissingReceiver(receiver))?;
-    if !aircraft_allows(entity, packet.mission) {
+    if !aircraft_allows(entity, mission, packet.mission) {
         return Ok(None);
     }
     let category = entity.category();
@@ -1358,16 +1376,16 @@ fn override_before_setters<E: ConcreteMissionEffects>(
         receiver,
         request,
     )?;
-    let entity = entities
-        .get_mut(receiver)
+    let target = entities.attack_target_of(receiver);
+    let (entity, mission) = entities
+        .get_mut_with_mission(receiver)
         .expect("preflight cannot remove receiver");
     if category != EntityCategory::Structure {
         entity.navigation.suspend_nav_com();
     }
-    let target = entity.attack_target.target();
     let note = entity.note_names();
     entity.seldom.suspended_attack_target.archive(target, note);
-    verb::override_base(&mut entity.mission, packet.mission);
+    verb::override_base(mission, packet.mission);
     Ok(Some((prepared, category)))
 }
 
@@ -1430,14 +1448,14 @@ impl crate::sim::world::ObjectSubstrate {
         requested: MissionId,
         now: u32,
     ) -> Result<(), MissionAuthorityError> {
-        let entity = self
+        let (entity, mission) = self
             .entities
-            .get_mut(receiver)
+            .get_mut_with_mission(receiver)
             .ok_or(MissionAuthorityError::MissingReceiver(receiver))?;
-        if !aircraft_allows(entity, requested) {
+        if !aircraft_allows(entity, *mission, requested) {
             return Ok(());
         }
-        verb::assign_base(&mut entity.mission, requested, now);
+        verb::assign_base(mission, requested, now);
         Ok(())
     }
     pub fn mission_commence_exact(
@@ -1445,11 +1463,11 @@ impl crate::sim::world::ObjectSubstrate {
         receiver: u64,
         now: u32,
     ) -> Result<bool, MissionAuthorityError> {
-        let entity = self
+        let (entity, mission) = self
             .entities
-            .get_mut(receiver)
+            .get_mut_with_mission(receiver)
             .ok_or(MissionAuthorityError::MissingReceiver(receiver))?;
-        Ok(commence_entity_mission(entity, now))
+        Ok(commence_entity_mission(entity, mission, now))
     }
     /// A building's ready check in its Update (`0x0043FE27..0x0043FE54`
     /// before the Techno AI, which also needs BState out of 0, and
@@ -1478,13 +1496,22 @@ impl crate::sim::world::ObjectSubstrate {
         }
 
         // With nothing queued, Commence fails and writes nothing.
-        let Some(entity) = self
-            .entities
-            .get_mut_if(receiver, commence_entity_mission_writes)
-        else {
+        let writes = {
+            let Some(entity) = self.entities.get(receiver) else {
+                return Ok(false);
+            };
+            let Some(mission) = self.entities.mission(receiver) else {
+                return Ok(false);
+            };
+            commence_entity_mission_writes(entity, mission)
+        };
+        if !writes {
+            return Ok(false);
+        }
+        let Some((entity, mission)) = self.entities.get_mut_with_mission(receiver) else {
             return Ok(false);
         };
-        if !commence_entity_mission(entity, now) {
+        if !commence_entity_mission(entity, mission, now) {
             return Ok(false);
         }
         entity.mission_leaf.set_building_ready_latch(0);
@@ -1539,46 +1566,51 @@ mod tests {
         }
     }
 
-    fn entity(category: EntityCategory, current: MissionId) -> GameEntity {
+    fn entity(
+        category: EntityCategory,
+        current: MissionId,
+    ) -> (GameEntity, crate::sim::entity_store::HotRow) {
         let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
         entity.set_category_for_test(category);
         entity.mission_leaf = MissionLeafState::for_entity_category(category);
-        entity.mission.apply_test_fixture(MissionTestFixture {
-            current,
-            suspended: MissionId::NONE,
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0xa5,
-            handler_state: 0x1122_3344,
-            mission_start_frame: 0x5566_7788,
-            ai_counter: 0x99aa_bbcc,
-            dispatch_timer: MissionDispatchTimer::from_raw(-17, -29),
-        });
-        entity
+        let mut hot = crate::sim::entity_store::HotRow::constructed(0, 100);
+        hot.mission_mut_for_test()
+            .apply_test_fixture(MissionTestFixture {
+                current,
+                suspended: MissionId::NONE,
+                queued: MissionId::NONE,
+                movement_bypass_latch: 0xa5,
+                handler_state: 0x1122_3344,
+                mission_start_frame: 0x5566_7788,
+                ai_counter: 0x99aa_bbcc,
+                dispatch_timer: MissionDispatchTimer::from_raw(-17, -29),
+            });
+        (entity, hot)
     }
 
-    fn sim_with(entity: GameEntity) -> Simulation {
+    fn sim_with(pair: (GameEntity, crate::sim::entity_store::HotRow)) -> Simulation {
         let mut sim = Simulation::new();
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_pair(pair);
         sim
     }
 
     #[test]
     fn mission_authority_assign_applies_aircraft_gate_before_writes() {
-        let mut aircraft = entity(EntityCategory::Aircraft, MissionId::from_raw(4));
+        let (mut aircraft, hot) = entity(EntityCategory::Aircraft, MissionId::from_raw(4));
         aircraft.mission_leaf = MissionLeafState::aircraft_raw_for_test(9, 1);
-        let before = aircraft.mission.clone();
-        let mut sim = sim_with(aircraft);
+        let before = hot.mission();
+        let mut sim = sim_with((aircraft, hot));
 
         sim.substrate
             .mission_assign_exact(1, MissionId::NONE, 10)
             .unwrap();
-        assert_eq!(sim.substrate.entities.get(1).unwrap().mission, before);
+        assert_eq!(sim.substrate.entities.mission(1).unwrap(), before);
 
         sim.substrate
             .mission_assign_exact(1, MissionId::from_raw(0x1a), 10)
             .unwrap();
         assert_eq!(
-            sim.substrate.entities.get(1).unwrap().mission.current(),
+            sim.substrate.entities.mission(1).unwrap().current(),
             MissionId::from_raw(0x1a)
         );
     }
@@ -1586,14 +1618,14 @@ mod tests {
     #[test]
     fn mission_authority_assign_preserves_base_guard_and_raw_ids() {
         let mut sim = sim_with(entity(EntityCategory::Unit, MissionId::from_raw(28)));
-        let before = sim.substrate.entities.get(1).unwrap().mission.clone();
+        let before = sim.substrate.entities.mission(1).unwrap();
         sim.substrate.mission_assign_exact(1, GUARD, 10).unwrap();
-        assert_eq!(sim.substrate.entities.get(1).unwrap().mission, before);
+        assert_eq!(sim.substrate.entities.mission(1).unwrap(), before);
 
         let unknown = MissionId::from_raw(0x1234_5678);
         sim.substrate.mission_assign_exact(1, unknown, 11).unwrap();
         assert_eq!(
-            sim.substrate.entities.get(1).unwrap().mission.current(),
+            sim.substrate.entities.mission(1).unwrap().current(),
             unknown
         );
     }
@@ -1621,10 +1653,10 @@ mod tests {
         )
         .unwrap();
 
-        let after = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(after.mission.current(), GUARD);
-        assert_eq!(after.mission.queued(), MOVE);
-        assert_eq!(after.mission.movement_bypass_latch(), 0);
+        let after_mission = sim.substrate.entities.mission(1).unwrap();
+        assert_eq!(after_mission.current(), GUARD);
+        assert_eq!(after_mission.queued(), MOVE);
+        assert_eq!(after_mission.movement_bypass_latch(), 0);
     }
 
     #[test]
@@ -1707,7 +1739,7 @@ mod tests {
                 let owner = sim.interner.intern("Receiver");
                 sim.houses
                     .register(HouseState::new(owner, 0, None, true, 0, 0));
-                let mut actor = GameEntity::new_at_frame_zero_for_test(
+                let (mut actor, mut actor_hot) = GameEntity::new_at_frame_zero_for_test(
                     1,
                     10,
                     10,
@@ -1721,17 +1753,18 @@ mod tests {
                     0,
                     false,
                 );
-                actor.lifecycle.set_in_limbo_for_test(false);
-                actor.mission.apply_test_fixture(MissionTestFixture {
-                    current: MOVE,
-                    suspended: MissionId::NONE,
-                    queued: GUARD,
-                    movement_bypass_latch: 0,
-                    handler_state: 0,
-                    mission_start_frame: 0,
-                    ai_counter: 0,
-                    dispatch_timer: MissionDispatchTimer::at_frame(0),
-                });
+                actor_hot
+                    .mission_mut_for_test()
+                    .apply_test_fixture(MissionTestFixture {
+                        current: MOVE,
+                        suspended: MissionId::NONE,
+                        queued: GUARD,
+                        movement_bypass_latch: 0,
+                        handler_state: 0,
+                        mission_start_frame: 0,
+                        ai_counter: 0,
+                        dispatch_timer: MissionDispatchTimer::at_frame(0),
+                    });
                 let doing = before["doing"].as_i64().unwrap() as i32;
                 actor
                     .mission_leaf
@@ -1742,9 +1775,6 @@ mod tests {
                     .set_foot_firing_sequence(before["firing_latch"].as_u64().unwrap() as u8);
                 let prior_target =
                     (before["target"] == "new_target").then_some(TargetKind::Entity(2));
-                actor
-                    .attack_target
-                    .set_for_test(prior_target.map(|_| TargetKind::Entity(2)));
                 actor
                     .navigation
                     .set_nav_com_for_test(Some(NavTargetRef::cell(12, 10)));
@@ -1770,7 +1800,20 @@ mod tests {
                     signed(&before["action_repeat"]),
                     0,
                 );
-                sim.substrate.entities.insert(actor);
+                sim.substrate
+                    .entities
+                    .insert_with_hot_for_test(actor, actor_hot);
+                sim.substrate
+                    .entities
+                    .status_mut_for_test(1)
+                    .unwrap()
+                    .lifecycle_mut_for_test()
+                    .set_in_limbo_for_test(false);
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(1)
+                    .unwrap()
+                    .set_for_test(prior_target.map(|_| TargetKind::Entity(2)));
                 sim.substrate
                     .entities
                     .install_native_stage_fixture(1, stage_fixture);
@@ -1783,7 +1826,7 @@ mod tests {
                     );
                 sim.substrate
                     .entities
-                    .insert(GameEntity::new_at_frame_zero_for_test(
+                    .insert_pair(GameEntity::new_at_frame_zero_for_test(
                         2,
                         11,
                         10,
@@ -1836,10 +1879,11 @@ mod tests {
                 sim.apply_call_follow_ups_for_test(rules);
                 assert!(ran, "{name}, damage={damage_response}");
                 let actor = sim.substrate.entities.get(1).unwrap();
-                assert_eq!(actor.mission.current(), ATTACK, "{name}");
+                let actor_mission = sim.substrate.entities.mission(1).unwrap();
+                assert_eq!(actor_mission.current(), ATTACK, "{name}");
                 // Original5B3675..5B367B archives the non-null queued
                 // selector; current Move is used only without a queue.
-                assert_eq!(actor.mission.suspended(), GUARD, "{name}");
+                assert_eq!(actor_mission.suspended(), GUARD, "{name}");
                 assert_eq!(
                     actor.seldom.suspended_attack_target.target(),
                     prior_target,
@@ -1862,7 +1906,7 @@ mod tests {
                     "{name}",
                 );
                 assert_eq!(
-                    actor.attack_target.target(),
+                    sim.substrate.entities.attack_target_of(1),
                     (after["target"] == "new_target").then_some(TargetKind::Entity(2)),
                     "{name}",
                 );
@@ -1919,17 +1963,20 @@ mod tests {
 
     #[test]
     fn blocked_aircraft_override_has_empty_trace_and_byte_identical_state() {
-        let mut aircraft = entity(EntityCategory::Aircraft, MissionId::from_raw(4));
+        let (mut aircraft, hot) = entity(EntityCategory::Aircraft, MissionId::from_raw(4));
         aircraft.mission_leaf = MissionLeafState::aircraft_raw_for_test(9, 1);
-        aircraft
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(7)));
         aircraft
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(1, 2)));
         let before =
             crate::util::save_codec::serialize(&aircraft).expect("serialize blocked Aircraft");
-        let mut sim = sim_with(aircraft);
+        let mission_before = hot.mission();
+        let mut sim = sim_with((aircraft, hot));
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(7)));
         let mut effects = RecordingConcreteMissionEffects::available();
 
         sim.mission_override_exact_with_effects(
@@ -1946,51 +1993,58 @@ mod tests {
         let after = crate::util::save_codec::serialize(sim.substrate.entities.get(1).unwrap())
             .expect("serialize result");
         assert_eq!(after, before);
+        assert_eq!(sim.substrate.entities.mission(1).unwrap(), mission_before);
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(1),
+            Some(TargetKind::Entity(7))
+        );
         assert!(effects.events.is_empty());
     }
 
     #[test]
     fn restore_success_unavailable_does_not_pop_mission() {
-        let mut unit = entity(EntityCategory::Unit, ATTACK);
-        unit.mission.apply_test_fixture(MissionTestFixture {
-            current: ATTACK,
-            suspended: GUARD,
-            queued: MOVE,
-            movement_bypass_latch: 9,
-            handler_state: 10,
-            mission_start_frame: 11,
-            ai_counter: 12,
-            dispatch_timer: MissionDispatchTimer::from_raw(13, 14),
-        });
-        let before = unit.mission.clone();
-        let mut sim = sim_with(unit);
+        let (unit, mut hot) = entity(EntityCategory::Unit, ATTACK);
+        hot.mission_mut_for_test()
+            .apply_test_fixture(MissionTestFixture {
+                current: ATTACK,
+                suspended: GUARD,
+                queued: MOVE,
+                movement_bypass_latch: 9,
+                handler_state: 10,
+                mission_start_frame: 11,
+                ai_counter: 12,
+                dispatch_timer: MissionDispatchTimer::from_raw(13, 14),
+            });
+        let before = hot.mission();
+        let mut sim = sim_with((unit, hot));
 
         assert!(matches!(
             sim.mission_restore_exact(1),
             Err(MissionAuthorityError::AuthorityUnavailable(_))
         ));
-        assert_eq!(sim.substrate.entities.get(1).unwrap().mission, before);
+        assert_eq!(sim.substrate.entities.mission(1).unwrap(), before);
     }
 
     #[test]
     fn restore_provider_order_is_target_then_destination_and_retains_archives() {
-        let mut unit = entity(EntityCategory::Unit, ATTACK);
-        unit.mission.apply_test_fixture(MissionTestFixture {
-            current: ATTACK,
-            suspended: GUARD,
-            queued: MOVE,
-            movement_bypass_latch: 9,
-            handler_state: 10,
-            mission_start_frame: 11,
-            ai_counter: 12,
-            dispatch_timer: MissionDispatchTimer::from_raw(13, 14),
-        });
+        let (mut unit, mut hot) = entity(EntityCategory::Unit, ATTACK);
+        hot.mission_mut_for_test()
+            .apply_test_fixture(MissionTestFixture {
+                current: ATTACK,
+                suspended: GUARD,
+                queued: MOVE,
+                movement_bypass_latch: 9,
+                handler_state: 10,
+                mission_start_frame: 11,
+                ai_counter: 12,
+                dispatch_timer: MissionDispatchTimer::from_raw(13, 14),
+            });
         unit.seldom
             .suspended_attack_target
             .set_for_test(Some(TargetKind::Entity(7)));
         unit.navigation
             .set_suspended_nav_com_for_test(Some(NavTargetRef::cell(8, 9)));
-        let mut sim = sim_with(unit);
+        let mut sim = sim_with((unit, hot));
         let mut effects = RecordingConcreteMissionEffects::available();
 
         assert!(
@@ -1998,8 +2052,9 @@ mod tests {
                 .unwrap()
         );
         let entity = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(entity.mission.current(), GUARD);
-        assert_eq!(entity.mission.queued(), MOVE);
+        let entity_mission = sim.substrate.entities.mission(1).unwrap();
+        assert_eq!(entity_mission.current(), GUARD);
+        assert_eq!(entity_mission.queued(), MOVE);
         assert_eq!(
             entity.seldom.suspended_attack_target.target(),
             Some(TargetKind::Entity(7))

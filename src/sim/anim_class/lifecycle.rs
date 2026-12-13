@@ -629,21 +629,17 @@ pub(super) fn intern_presentation_chain<'r>(
     }
 }
 
-/// Whether presentation anim `id` rides an owner its UnInit has ended.
+/// Whether a presentation anim lost its owner or the owner no longer exists.
 pub(crate) fn presentation_anim_orphaned(
     entities: &EntityStore,
     anims: &AnimStore,
     id: AnimId,
 ) -> bool {
-    anims
-        .get(id)
-        .filter(|anim| anim.is_presentation())
-        .and_then(|anim| anim.owner_entity)
-        .is_some_and(|owner| {
-            entities
-                .get(owner)
-                .is_none_or(|entity| !entity.lifecycle.object_alive())
-        })
+    anims.get(id).is_some_and(|anim| {
+        anim.is_presentation()
+            && (anim.runtime.inactive
+                || anim.owner_entity.is_some_and(|owner| !entities.is_object_alive(owner)))
+    })
 }
 
 impl Simulation {
@@ -714,7 +710,12 @@ pub(crate) fn anim_owner_coords(
             z: centre.z,
         });
     }
-    Some(anim_owner_world_coords(entities.get(owner_id)?, terrain))
+    let (owner, owner_status) = entities.get_with_status(owner_id)?;
+    Some(anim_owner_world_coords(
+        owner,
+        owner_status.on_bridge(),
+        terrain,
+    ))
 }
 
 /// Anim Destroy's owner callback (Techno710410 -> Object5F6DA0) clears

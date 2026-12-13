@@ -593,13 +593,7 @@ pub(crate) fn pickup_crate(
             None,
             crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
         );
-        if had_tag
-            && sim
-                .substrate
-                .entities
-                .get(actor_id)
-                .is_none_or(|actor| !actor.lifecycle.object_alive())
-        {
+        if had_tag && !sim.substrate.entities.is_object_alive(actor_id) {
             return false;
         }
         sim.trigger_runtime.mark_crate_pickup_event();

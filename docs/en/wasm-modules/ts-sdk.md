@@ -769,10 +769,11 @@ TypeScript functions are `get`, `set`, `Find`, `House.order`, `Trigger`, `Action
 | --- | --- | --- |
 | Reads: `get`, `get_many`, `find`, `var_get`, `rules_get`, names, `has_kind`, `random`, `log` | Always | |
 | `order` | Its own house | Any other house |
-| `set` | `ControlDomains` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
+| `set` | `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
 | `trigger_create` | Triggers whose actions are all `Module` deliveries, with no decision | Any other action, or a decision (`decide_key`) |
 | `trigger_remove`, `trigger_bind`, `trigger_unbind` | Its own triggers | Another module's triggers |
-| `action`, `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
+| `action` | `AddMoney` on its own house | Every other action |
+| `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
 
 The mod's and the map's modules cannot order, set missions on or claim a bot's house.
 A bot may write `ControlDomains` on its own house to give a domain back to the game's

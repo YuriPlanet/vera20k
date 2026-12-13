@@ -69,7 +69,7 @@ impl MissionId {
 /// Field order mirrors the deterministic snapshot/hash contract.  The fields
 /// stay private so all gameplay writes pass through a named compatibility or
 /// exact-authority transition.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MissionCom {
     current: MissionId,
     suspended: MissionId,
@@ -82,6 +82,13 @@ pub struct MissionCom {
     /// hand-out of the object ([`crate::sim::entity_store::EntityStore::count_mission_ai_visit`]).
     ai_counter: u32,
     dispatch_timer: MissionDispatchTimer,
+}
+
+impl Default for MissionCom {
+    #[inline]
+    fn default() -> Self {
+        Self::at_frame(0)
+    }
 }
 
 impl MissionCom {
@@ -138,6 +145,40 @@ impl MissionCom {
         } else {
             self.current
         }
+    }
+
+    /// Committed known mission, mapping `MissionId::NONE` and unknown selectors
+    /// to `MissionType::None`.
+    #[inline]
+    pub fn known_current(&self) -> MissionType {
+        self.current.known().unwrap_or(MissionType::None)
+    }
+
+    /// Whether the effective mission is building construction.
+    #[inline]
+    pub fn is_construction(&self) -> bool {
+        self.effective().known() == Some(MissionType::Construction)
+    }
+
+    /// Whether the effective mission is building sale.
+    #[inline]
+    pub fn is_selling(&self) -> bool {
+        self.effective().known() == Some(MissionType::Selling)
+    }
+
+    /// Whether the effective mission is building construction or sale.
+    #[inline]
+    pub fn is_constructing_or_selling(&self) -> bool {
+        matches!(
+            self.effective().known(),
+            Some(MissionType::Construction | MissionType::Selling)
+        )
+    }
+
+    /// Whether the effective mission is gate `Open`.
+    #[inline]
+    pub fn is_open(&self) -> bool {
+        self.effective().known() == Some(MissionType::Open)
     }
 
     pub fn assign_transition(&mut self, requested: MissionId, now: u32) {

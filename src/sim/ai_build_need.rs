@@ -412,10 +412,10 @@ fn ra2_check_build_need(
     let refineries = ids(&economy.refineries);
     if economy.has_refinery(interner, house) {
         let construction = MissionId::from_known(MissionType::Construction);
-        if entities.values().any(|building| {
+        if entities.iter_with_hot().any(|(_, building, hot)| {
             building.category() == EntityCategory::Structure
                 && building.owner() == owner
-                && building.mission.current() == construction
+                && hot.mission().current() == construction
                 && refineries.contains(&Some(building.type_ref()))
         }) {
             return false;
@@ -469,11 +469,11 @@ fn refinery_under_construction(
         .collect();
     let construction = MissionId::from_known(MissionType::Construction);
     entities
-        .values()
-        .filter(|entity| entity.category() == EntityCategory::Structure)
+        .iter_with_hot()
+        .filter(|(_, entity, _)| entity.category() == EntityCategory::Structure)
         .take(house.base_projection().buildings().len())
-        .any(|building| {
-            building.mission.current() == construction && refineries.contains(&building.type_ref())
+        .any(|(_, building, hot)| {
+            hot.mission().current() == construction && refineries.contains(&building.type_ref())
         })
 }
 

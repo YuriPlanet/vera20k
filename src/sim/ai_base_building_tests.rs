@@ -264,14 +264,7 @@ fn a_unit_of_the_house_on_the_site_makes_the_yard_try_later() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(exit, BuildingExit::TryLater);
-        assert!(
-            sim.substrate
-                .entities
-                .get(product)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(sim.substrate.entities.in_limbo(product));
         assert_eq!(node_state(&sim, owner), [((16, 16), count)]);
     }
     assert!(sim.substrate.entities.get(tank).is_some());
@@ -330,14 +323,7 @@ fn a_human_yard_places_nothing() {
     );
 
     assert_eq!(exit, BuildingExit::Failed);
-    assert!(
-        sim.substrate
-            .entities
-            .get(product)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(sim.substrate.entities.in_limbo(product));
     assert_eq!(node_state(&sim, owner), [((16, 16), 0)]);
 }
 
@@ -475,12 +461,17 @@ fn war_factory_rules(extra: &str) -> RuleSet {
             "[AI]\nBuildConst=YARD\nBuildWeapons=WEAP\n\
              [Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
              [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
-             [BuildingTypes]\n0=YARD\n1=WEAP\n\
+             [BuildingTypes]\n0=YARD\n1=WEAP\n2=POWR\n3=BARR\n\
              [YARD]\nStrength=1000\nConstructionYard=yes\nOwner=Americans\n\
              [WEAP]\nStrength=1000\nFactory=UnitType\nOwner=Americans\nTechLevel=1\n{extra}\n\
+             [POWR]\nStrength=1000\nOwner=Americans\n\
+             [BARR]\nStrength=1000\nOwner=Americans\n\
              [Clear]\nBuildable=yes\n"
         )),
-        &IniFile::from_str("[YARD]\nFoundation=2x2\n[WEAP]\nFoundation=2x2\n"),
+        &IniFile::from_str(
+            "[YARD]\nFoundation=2x2\n[WEAP]\nFoundation=2x2\n\
+             [POWR]\nFoundation=2x2\n[BARR]\nFoundation=2x2\n",
+        ),
     )
     .unwrap()
 }
@@ -1136,7 +1127,7 @@ fn a_unit_with_the_yard_flag_is_not_a_construction_yard() {
         ),
         (2, "YARDU", crate::map::entities::EntityCategory::Unit),
     ] {
-        sim.substrate.entities.insert(
+        sim.substrate.entities.insert_pair(
             crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
                 id,
                 12,
@@ -1154,9 +1145,9 @@ fn a_unit_with_the_yard_flag_is_not_a_construction_yard() {
         );
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
     }
 
@@ -1214,4 +1205,136 @@ fn next_gen_expands_its_perimeter_when_funded_or_under_pressure() {
     sim.vera_commander_mut(owner).unwrap().army.raid = 0;
     sim.houses.get_mut(&owner).unwrap().economy_mut().add_credits(3000);
     assert_eq!(next(&mut sim), Some(4));
+}
+
+/// VERA: a computer house with `[General] BuildingProductionQueue=` keeps one
+/// more planned building while its current choice waits. Stock leaves the
+/// tail empty.
+#[test]
+fn building_production_queue_queues_the_next_planned_computer_building() {
+    // The plan holds WEAP, POWR and BARR after the filled yard. The tail takes
+    // the first open node after WEAP (POWR), not the later BARR, so it follows
+    // the plan's order rather than its tail.
+    for queue in [false, true] {
+        let rules = war_factory_rules(if queue {
+            "[General]\nBuildingProductionQueue=yes\n"
+        } else {
+            ""
+        });
+        let mut sim = Simulation::new();
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.interner.intern("AIHouse");
+        let country = sim.interner.intern("Americans");
+        let house = HouseState::new(owner, 0, Some(country), false, 1000, 10);
+        sim.houses.register(house);
+        sim.spawn_object("YARD", "AIHouse", 12, 12, 0, &rules).unwrap();
+        let yard = rules.building_type_index("YARD").unwrap();
+        let weap = rules.building_type_index("WEAP").unwrap();
+        let power = rules.building_type_index("POWR").unwrap();
+        let barr = rules.building_type_index("BARR").unwrap();
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .base_plan_mut()
+            .set_nodes_for_test(vec![
+                BasePlanNode {
+                    type_or_control: yard,
+                    packed_cell: pack_base_plan_cell(12, 12),
+                    filled: true,
+                    retry_count: 0,
+                },
+                BasePlanNode {
+                    type_or_control: weap,
+                    packed_cell: 0,
+                    filled: false,
+                    retry_count: 0,
+                },
+                BasePlanNode {
+                    type_or_control: power,
+                    packed_cell: 0,
+                    filled: false,
+                    retry_count: 0,
+                },
+                BasePlanNode {
+                    type_or_control: barr,
+                    packed_cell: 0,
+                    filled: false,
+                    retry_count: 0,
+                },
+            ]);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .ai_production_mut()
+            .set_for_test(0, weap, true);
+        choose_building(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            None,
+        );
+        let expected = if queue { vec![power] } else { Vec::new() };
+        assert_eq!(
+            sim.houses[&owner].ai_production().queued_buildings(),
+            expected,
+            "queue switch {queue}"
+        );
+    }
+}
+
+/// VERA: the AI tail advances only when the current building leaves the
+/// yard, and empties when the option is off.
+#[test]
+fn ai_building_queue_advances_in_order_or_clears_without_the_option() {
+    let mut state = HouseAiProduction::default();
+    state.building_choice = 7;
+    assert!(state.push_queued_building(8));
+    assert!(state.push_queued_building(9));
+    assert!(!state.push_queued_building(8), "no duplicate");
+    state.advance_building_choice(true);
+    assert_eq!(state.building_choice(), 8);
+    assert_eq!(state.queued_buildings(), &[9]);
+    state.retain_queued_buildings(|type_index| type_index == 9);
+    assert_eq!(state.queued_buildings(), &[9]);
+    state.retain_queued_buildings(|_| false);
+    assert!(state.queued_buildings().is_empty());
+    state.advance_building_choice(false);
+    assert_eq!(state.building_choice(), -1);
+    assert!(state.queued_buildings().is_empty());
+
+    let mut full = HouseAiProduction::default();
+    for type_index in 0..4 {
+        assert!(full.push_queued_building(type_index));
+    }
+    assert!(!full.push_queued_building(4), "the fourth slot is the cap");
+    assert_eq!(full.queued_buildings().len(), 4);
+}
+
+/// A save can carry any `queued_buildings_len`; the fixed tail clamps it
+/// instead of panicking.
+#[test]
+fn ai_building_queue_clamps_a_corrupt_save_length() {
+    let mut state = HouseAiProduction::default();
+    state.queued_buildings_len = 255;
+    assert_eq!(state.queued_buildings().len(), 4);
+    state.advance_building_choice(true);
+    assert_eq!(state.queued_buildings().len(), 3);
 }

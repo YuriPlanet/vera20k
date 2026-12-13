@@ -124,23 +124,24 @@ impl OreReach<'_> {
             self.rules
                 .country_owner_mask(self.interner.resolve(house.house_type_id())),
         );
-        let live = |entity: &crate::sim::game_entity::GameEntity| {
-            !entity.lifecycle.in_limbo() && !entity.death.is_dying() && entity.health.current() > 0
+        let live = |core: crate::sim::entity_store::HotCore| {
+            let status = core.status();
+            !status.in_limbo() && !status.is_dying() && core.is_alive()
         };
         let refineries = house_harvester.into_iter().flat_map(|harvester| {
             house
                 .base_projection()
                 .buildings()
                 .iter()
-                .filter_map(|&id| self.entities.get(id))
-                .filter(|&building| {
-                    live(building)
+                .filter_map(|&id| self.entities.get_with_core(id))
+                .filter(|&(building, core)| {
+                    live(core)
                         && self
                             .interner
                             .object_type(building.type_ref(), self.rules)
                             .is_some_and(|kind| kind.refinery)
                 })
-                .map(move |building| {
+                .map(move |(building, _)| {
                     // The cell of `BuildingClass::GetCoords @ 0x00447AC0`, the
                     // foundation centre the dock scanner's zone gate reaches for.
                     let [x, y] = crate::sim::movement::ground_pose::object_center_xy(building);
@@ -154,8 +155,11 @@ impl OreReach<'_> {
                     }
                 })
         });
-        let harvesters = self.entities.values().filter_map(|unit| {
-            if unit.owner() != owner || unit.category() != EntityCategory::Unit || !live(unit) {
+        let harvesters = self.entities.iter_with_core().filter_map(|(_, unit, core)| {
+            if unit.owner() != owner
+                || unit.category() != EntityCategory::Unit
+                || !live(core)
+            {
                 return None;
             }
             let kind = self
@@ -164,7 +168,7 @@ impl OreReach<'_> {
                 .filter(|kind| kind.harvester)?;
             Some(Centre {
                 cell: (unit.position.rx(), unit.position.ry()),
-                on_bridge: unit.on_bridge(),
+                on_bridge: core.status().on_bridge(),
                 harvester: kind,
             })
         });

@@ -39,9 +39,19 @@ pub enum SetupMouseOutcome {
 }
 
 /// The room's page in the window, before VERA's roster is placed in it.
-pub fn page_layout(gpu: &GpuContext, dialog: SetupDialog) -> MultiplayerSetupLayout {
+pub fn page_layout(
+    gpu: &GpuContext,
+    dialog: SetupDialog,
+    chat_log_expanded: bool,
+) -> MultiplayerSetupLayout {
     let (w, h) = shell_layout::shell_screen_size(gpu);
-    MultiplayerSetupLayout::new(dialog, w as i32, h as i32, shell_layout::fills_window(gpu))
+    MultiplayerSetupLayout::new_with_chat_log(
+        dialog,
+        w as i32,
+        h as i32,
+        shell_layout::fills_window(gpu),
+        chat_log_expanded,
+    )
 }
 
 /// Where VERA's roster's entries fit in this window: over the team bar,
@@ -52,8 +62,9 @@ pub fn roster_frame(
     dialog: SetupDialog,
     teams: bool,
     room_size: bool,
+    chat_log_expanded: bool,
 ) -> crate::ui::multiplayer_setup::RosterFrame {
-    let mut layout = page_layout(gpu, dialog);
+    let mut layout = page_layout(gpu, dialog, chat_log_expanded);
     layout.fit_team_bar(dialog, teams, room_size);
     layout.roster_frame()
 }
@@ -68,6 +79,12 @@ pub fn layout(
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> MultiplayerSetupLayout {
+    let now = Instant::now();
+    let expanded = ctx.multiplayer_setup.is_some_and(|ui| ui.chat_log_expanded);
+    let progress = ctx
+        .multiplayer_setup
+        .map(|ui| ui.chat_log_expansion_progress(now))
+        .unwrap_or(if expanded { 1.0 } else { 0.0 });
     match crate::app::shell_network_setup::view(
         renderer,
         ctx,
@@ -78,23 +95,52 @@ pub fn layout(
         process_assets,
         strings,
     ) {
-        Some(view) => layout_of(&renderer.gpu, &view),
-        None => page_layout(&renderer.gpu, ctx.dialog(shell_layout)),
+        Some(view) => layout_of_with_chat_progress(&renderer.gpu, &view, expanded, progress),
+        None => page_layout(&renderer.gpu, ctx.dialog(shell_layout), expanded),
     }
 }
 
 /// The room's layout for `view`: VERA's roster placed with its team bar,
 /// or the rows of a native roster of several pages moved up for Previous
 /// and Next.
-pub fn layout_of(gpu: &GpuContext, view: &SetupView) -> MultiplayerSetupLayout {
-    let mut layout = page_layout(gpu, view.dialog);
+pub fn layout_of(
+    gpu: &GpuContext,
+    view: &SetupView,
+    chat_log_expanded: bool,
+) -> MultiplayerSetupLayout {
+    let mut layout = page_layout(gpu, view.dialog, chat_log_expanded);
     if view.dialog.modern {
-        layout.arrange_roster(&view.places);
+        layout.arrange_roster(&view.places, &view.headers);
         let shown = |id| view.trackbars.iter().any(|bar| bar.id == id && bar.visible);
         layout.fit_team_bar(view.dialog, shown(TEAM_COUNT), shown(ROOM_SIZE));
     } else if view.pages.len() > 1 {
         layout.arrange_extended_rows();
     }
+    layout
+}
+
+/// The room layout with its chat drawer positioned at the current animation frame.
+pub fn layout_of_with_chat_progress(
+    gpu: &GpuContext,
+    view: &SetupView,
+    chat_log_expanded: bool,
+    progress: f32,
+) -> MultiplayerSetupLayout {
+    let mut layout = layout_of(gpu, view, chat_log_expanded);
+    // A settled drawer is exactly the layout's own rectangle; only a drawer
+    // on its way (including the first frame of an opening) is interpolated.
+    let settled = if chat_log_expanded {
+        progress >= 1.0
+    } else {
+        progress <= 0.0
+    };
+    if !view.dialog.modern || settled {
+        return layout;
+    }
+    let resting = layout_of(gpu, view, false).chat_log;
+    let expanded = layout_of(gpu, view, true).chat_log;
+    layout.chat_log =
+        crate::ui::multiplayer_setup::interpolate_chat_log(resting, expanded, progress);
     layout
 }
 
@@ -117,7 +163,10 @@ pub fn update_geometry(
     strings: &Strings,
 ) {
     let dialog = crate::app::shell_network_setup::dialog(wol, shell_layout, session, session_mode);
-    let layout = page_layout(&renderer.gpu, dialog);
+    let expanded = multiplayer_setup
+        .as_ref()
+        .is_some_and(|ui| ui.chat_log_expanded);
+    let layout = page_layout(&renderer.gpu, dialog, expanded);
     let page = dialog.page().dialog;
     let Some(ui) = multiplayer_setup.as_mut() else {
         return;
@@ -321,9 +370,8 @@ pub fn notice_active(multiplayer_setup: Option<&MultiplayerSetupState>) -> bool 
 /// Whether a modal message box, Game Options box, or missing-map offer takes
 /// keys ahead of the room's chat edit.
 pub fn boxed_active(multiplayer_setup: Option<&MultiplayerSetupState>) -> bool {
-    multiplayer_setup.is_some_and(|ui| {
-        ui.notice.is_some() || ui.game_options || ui.map_offer.is_some()
-    })
+    multiplayer_setup
+        .is_some_and(|ui| ui.notice.is_some() || ui.game_options || ui.map_offer.is_some())
 }
 
 /// [`key_press`] reaches the room: no verify box, page dialog or notice is
@@ -428,7 +476,8 @@ pub fn ime_chat_rect(
         .filter(|ui| routed && !ui.game_options && ui.map_offer.is_none())
         .map(|_| {
             let dialog = ctx.dialog(shell_layout);
-            page_layout(&renderer.gpu, dialog).chat_text(dialog)
+            let expanded = ctx.multiplayer_setup.is_some_and(|ui| ui.chat_log_expanded);
+            page_layout(&renderer.gpu, dialog, expanded).chat_text(dialog)
         })
 }
 
@@ -456,7 +505,13 @@ pub fn synced(
         process_assets,
         strings,
     )?;
-    let layout = layout_of(&renderer.gpu, &view);
+    let now = Instant::now();
+    let expanded = ctx.multiplayer_setup.is_some_and(|ui| ui.chat_log_expanded);
+    let progress = ctx
+        .multiplayer_setup
+        .map(|ui| ui.chat_log_expansion_progress(now))
+        .unwrap_or(if expanded { 1.0 } else { 0.0 });
+    let layout = layout_of_with_chat_progress(&renderer.gpu, &view, expanded, progress);
     let ui = ctx.multiplayer_setup?;
     sync(dialogs, ui, &view, &layout, activate)?;
     // The preview box `0x468` is there only while it shows a picture.
@@ -526,11 +581,7 @@ fn pointer_target(
 /// The room loses the pointer: a box over it, a page of its roster or the
 /// missing-map offer takes it, or the window loses the focus. Its open list
 /// closes too, but for the focus.
-pub fn drop_pointer(
-    dialog: SetupDialog,
-    dialogs: &mut DialogController,
-    close_list: bool,
-) {
+pub fn drop_pointer(dialog: SetupDialog, dialogs: &mut DialogController, close_list: bool) {
     let page = dialog.page().dialog;
     if close_list && dialogs.top_id() == Some(page) {
         dialogs.gui_mut().close_popup();
@@ -629,15 +680,24 @@ fn hovered_help(
     let over = hit.filter(|id| {
         !matches!(*id, MAP_PREVIEW | ROSTER_AREA) && painted_row(*id, BADGE).is_none()
     });
-    let player = badge.or(over).and_then(|id| {
-        crate::app::shell_network_setup::view::player_help(
-            wol_lobby_globals,
-            session,
-            strings,
-            view,
-            id,
-        )
-    });
+    // A list's own help shows while it is open, not the row line under it.
+    let open = crate::ui::multiplayer_setup::open_list(gui).is_some();
+    // VERA's roster: the pointer anywhere on a player's row (or its icons)
+    // names them in the bottom bar, and a group's Join (or Watch) explains
+    // itself.
+    let player = badge
+        .or(over)
+        .filter(|_| !open)
+        .and_then(|id| {
+            crate::app::shell_network_setup::view::player_help(
+                wol_lobby_globals,
+                session,
+                strings,
+                view,
+                id,
+            )
+        })
+        .or_else(|| over.and_then(|id| crate::app::shell_network_setup::view::join_help(view, id)));
     let help = player
         .or_else(|| {
             over.or(over_preview.then_some(MAP_PREVIEW))
@@ -742,6 +802,17 @@ pub fn mouse_room(
         let Some(ui) = multiplayer_setup.as_mut() else {
             return SetupMouseOutcome::None;
         };
+        // VERA's room: a press on the resting chat drawer opens it, and a
+        // press anywhere else closes it again; the next layout reads the flag.
+        if view.dialog.modern
+            && dialogs.top_id() == Some(view.page().dialog)
+            && crate::ui::multiplayer_setup::open_list(dialogs.gui()).is_none()
+        {
+            let inside = layout.chat_hover_area_contains(x, y);
+            if inside != ui.chat_log_expanded {
+                ui.set_chat_log_expanded(inside, Instant::now());
+            }
+        }
         press(dialogs, ui, view, &layout, x, y);
     } else {
         // A carried roster row drops (`PageEvent::Dropped`).
@@ -751,10 +822,7 @@ pub fn mouse_room(
 }
 
 /// Poll scrollbar timers when the room or one of its boxes is on top.
-pub fn poll_room(
-    dialogs: &mut DialogController,
-    view: &SetupView,
-) -> Option<Option<Instant>> {
+pub fn poll_room(dialogs: &mut DialogController, view: &SetupView) -> Option<Option<Instant>> {
     // Another screen's dialog over the room polls its own widgets.
     if ![view.page().dialog, GAME_OPTIONS_BOX, MAP_OFFER_BOX]
         .map(Some)
@@ -778,11 +846,13 @@ pub fn wheel_room(
     let ui = multiplayer_setup.as_mut()?;
     let area = dialogs.control(view.page().dialog, ROSTER_AREA);
     let scroll = dialogs.control(view.page().dialog, ROSTER_SCROLL);
+    let chat_log = dialogs.control(view.page().dialog, CHAT_LOG);
     let now = dialogs.now();
     Some(ui.wheel(
         dialogs.gui_mut(),
         area,
         scroll,
+        chat_log,
         view,
         layout,
         x,

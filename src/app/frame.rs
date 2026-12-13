@@ -2269,6 +2269,8 @@ impl App {
         ) {
             return Ok(FrameRenderOutcome::Deferred);
         }
+        #[cfg(feature = "perf")]
+        let picture_cpu = crate::app::diagnostics::perf_recorder::CpuStart::now();
         let draw_started = Instant::now();
         state.diag.frame_timer.sample(draw_started);
         let picture_cost = state.external_launch.cost_span();
@@ -4056,6 +4058,8 @@ impl App {
             .encode_color_vision(&mut encoder, &output.texture);
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
         let presented_at = Instant::now();
+        #[cfg(feature = "perf")]
+        let picture_cpu = picture_cpu.elapsed();
         state
             .external_launch
             .count_cost(crate::app::spawn_frame_cost::Sample::Picture(picture_cost));
@@ -4135,10 +4139,13 @@ impl App {
                 // The GPU read is destructive and windowed (lags a few frames);
                 // in a perf build it steals the panel's sample if both show.
                 let gpu_ms = state.renderer.gpu.timer().take_frame_ms();
-                let render_stats = game_render_output
+                let mut render_stats = game_render_output
                     .as_ref()
                     .map(|output| output.perf_stats)
                     .unwrap_or_default();
+                render_stats.picture_cpu = picture_cpu;
+                render_stats.acquire = screen_wait;
+                render_stats.handoff_wait = handoff_waited;
                 state
                     .diag
                     .perf_recorder
@@ -4641,7 +4648,7 @@ mod tests {
             (3, tank, EntityCategory::Unit),
         ] {
             sim.entities_mut_for_test()
-                .insert(GameEntity::new_at_frame_zero_for_test(
+                .insert_pair(GameEntity::new_at_frame_zero_for_test(
                     id,
                     10 + id as u16,
                     10,

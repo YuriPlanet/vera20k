@@ -49,13 +49,14 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
             "one retained Wave per firer"
         );
         assert_eq!(wave.wave_type, 3);
-        let held = sim.substrate.entities.get(target).unwrap();
+        let (held, held_status) = sim.substrate.entities.get_with_status(target).unwrap();
         assert!(
             held.lift.swap_active(),
             "the ordinary shot installs the lift"
         );
         let target_coord = crate::sim::movement::ground_pose::object_get_coords(
             held,
+            held_status.on_bridge(),
             sim.map.resolved_terrain.as_ref(),
         );
         // Update_Wave762AF0 reverses the Magnetic arguments for
@@ -66,6 +67,8 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
             "the stock Unit arm reverses the magnetic beam's endpoints",
         );
         let firer = sim.substrate.entities.get(source).unwrap();
+        let firer_body_facing = sim.substrate.entities.body_facing(source).unwrap();
+        let firer_attack_target = sim.substrate.entities.attack_target_of(source);
         let object = sim.interner.object_type(firer.type_ref(), &rules).unwrap();
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
             &sim.substrate.entities,
@@ -74,7 +77,11 @@ fn retail_magnetic_wave_tracks_the_lifted_unit_then_the_live_firer_flh() {
             sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
-            &crate::sim::combat::fire_coord::FireSource::of_entity(firer),
+            &crate::sim::combat::fire_coord::FireSource::of_entity(
+                firer,
+                firer_body_facing,
+                firer_attack_target,
+            ),
             object,
             0,
             0,

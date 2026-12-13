@@ -57,12 +57,14 @@ impl Simulation {
         rules: &RuleSet,
     ) {
         Self::aircraft_tracker_add(session, substrate, id);
-        let Some(e) = substrate.entities.get_mut(id) else {
+        let Some((e, mut hot)) = substrate.entities.hot_slot_mut(id) else {
             return;
         };
-        e.ensure_fly_secondary_facing();
-        if air_movement::current_fly_height(e, resolved_terrain.as_ref()) == 0 {
-            e.body_facing.snap(
+        e.ensure_fly_secondary_facing(hot.body_facing());
+        if air_movement::current_fly_height(e, hot.status().on_bridge(), resolved_terrain.as_ref())
+            == 0
+        {
+            hot.body_facing_mut().snap(
                 e.barrel_facing.unwrap().destination(),
                 session.binary_frame(),
             );
@@ -86,9 +88,7 @@ impl Simulation {
 /// Whether the hunter `id` holds a Target (`+0x2B4`), which its landing
 /// and Process block test before and after the search (1004D8A0).
 fn hunter_has_target(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .is_some_and(|entity| entity.attack_target.target().is_some())
+    entities.attack_target_of(id).is_some()
 }
 
 pub(super) fn fly_building_at(
@@ -222,11 +222,12 @@ impl Simulation {
     /// GetHeight already uses the fixed deck for those owners.
     pub(super) fn fly_bridge_relative_height(
         entity: &crate::sim::game_entity::GameEntity,
+        on_bridge: bool,
         terrain: Option<&ResolvedTerrainGrid>,
         landing: bool,
     ) -> i32 {
-        let mut height = air_movement::current_fly_height(entity, terrain);
-        if entity.on_bridge() && !landing {
+        let mut height = air_movement::current_fly_height(entity, on_bridge, terrain);
+        if on_bridge && !landing {
             return height;
         }
         let Some(terrain) = terrain else {
@@ -239,7 +240,7 @@ impl Simulation {
             return height;
         }
         let rise = match ground_pose::corrected_deck_z(terrain, cell) {
-            Some(_) if entity.on_bridge() => return height,
+            Some(_) if on_bridge => return height,
             Some(deck) => {
                 deck.wrapping_sub(ground_pose::query_ground_height(&cells, coord).unwrap_or(0))
             }
@@ -251,6 +252,10 @@ impl Simulation {
         height
     }
 
+    /// Put a landed Fly on its pad and spawn its landing animation. Phobos
+    /// `GetLandingAnim` (`Ext/Techno/Hooks.cpp:2187-2237`, hooks at original
+    /// `0x4CEB59`, `0x4CEB7E` and `0x4CEC31`) chooses the name; the retail
+    /// callback reaches the same spawn with `DROPLAND`/`CARYLAND`.
     pub(super) fn apply_fly_landing_callback(
         &mut self,
         id: u64,
@@ -296,17 +301,22 @@ impl Simulation {
             }
             return;
         }
-        let entity = self
+        let (entity, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .expect("admitted Fly landing");
-        let height =
-            Self::fly_bridge_relative_height(entity, self.map.resolved_terrain.as_ref(), true);
+        let height = Self::fly_bridge_relative_height(
+            entity,
+            status.on_bridge(),
+            self.map.resolved_terrain.as_ref(),
+            true,
+        );
         let object = self.interner.object_type(entity.type_ref(), rules);
         let dropship = object.is_some_and(|o| o.is_dropship);
-        let carryall =
-            entity.category() == EntityCategory::Aircraft && object.is_some_and(|o| o.carryall);
+        let landing_animation = object
+            .and_then(|o| rules.landing_anim_for(o))
+            .map(str::to_owned);
         let airport_bound = entity
             .locomotor
             .as_ref()
@@ -434,14 +444,7 @@ impl Simulation {
                 y: coord.y,
                 z: ground,
             };
-            let animation = if dropship {
-                Some("DROPLAND")
-            } else if carryall {
-                Some("CARYLAND")
-            } else {
-                None
-            };
-            if let Some(animation) = animation {
+            if let Some(animation) = landing_animation.as_deref() {
                 let name = self.interner.intern(animation);
                 let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
                 let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
@@ -476,11 +479,7 @@ impl Simulation {
                     log::debug!("landing animation [{animation}] did not construct: {error}");
                 }
             }
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|e| e.health.current() > 0)
+            if self.substrate.entities.is_alive(id)
                 && let Some(sound) = sound
             {
                 let sound_id = self.interner.intern(&sound);
@@ -509,9 +508,9 @@ impl Simulation {
             {
                 self.substrate
                     .entities
-                    .get_mut(id)
+                    .status_mut(id)
                     .unwrap()
-                    .on_bridge
+                    .on_bridge_mut()
                     .store(true);
             }
         }
@@ -610,13 +609,13 @@ fn clear_landed_fly_destination(
     id: u64,
     rules: &RuleSet,
 ) {
-    let entity = entities.get(id).unwrap();
-    if !air_movement::fly_coordinate_admitted(entity) {
+    let (entity, status) = entities.get_with_status(id).unwrap();
+    if !air_movement::fly_coordinate_admitted(entity, status) {
         clear_fly_foot_destination(call_follow_ups, id);
         return;
     }
     let current = ground_pose::position_world_coord(&entity.position);
-    let height = air_movement::current_fly_height(entity, terrain);
+    let height = air_movement::current_fly_height(entity, status.on_bridge(), terrain);
     let base = crate::sim::aircraft::landing_base::landing_base(
         entity,
         &*entities,
@@ -767,11 +766,11 @@ pub(super) fn foot_land_zone_clear(
     // and answers from the set; a single-cell caller reads them here.
     let held = match aircraft_claims {
         Some(claims) => claims.holds(object, retained),
-        None => entities.values().any(|other| {
+        None => entities.values_with_status().any(|(other, status)| {
             other.stable_id() != id
                 && other.category() == EntityCategory::Aircraft
-                && other.lifecycle.object_alive()
-                && !other.lifecycle.in_limbo()
+                && status.is_object_alive()
+                && !status.in_limbo()
                 && match (object, other.navigation.nav_com()) {
                     (None, Some(NavTargetRef::Cell { rx, ry })) => {
                         resolved_terrain.map_or((rx, ry) == (cell.0 as u16, cell.1 as u16), |t| {
@@ -1008,11 +1007,15 @@ impl crate::sim::world::ObjectSubstrate {
     /// Foot (+0x560 not the empty cell) at `0x004DB37C..0x004DB3AA`, before
     /// `TechnoClass::Limbo`. Mark(REMOVE) itself never touches the tracker.
     pub(super) fn release_foot_air_tracker_before_limbo(&mut self, id: u64) {
-        if self.entities.get(id).is_some_and(|entity| {
-            entity.category() != EntityCategory::Structure
-                && !entity.lifecycle.in_limbo()
-                && entity.air_tracker_cell() != (0, 0)
-        }) {
+        if self
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(entity, status)| {
+                entity.category() != EntityCategory::Structure
+                    && !status.in_limbo()
+                    && entity.air_tracker_cell() != (0, 0)
+            })
+        {
             self.aircraft_tracker_remove(id);
         }
     }
@@ -1031,14 +1034,23 @@ mod tests {
     use crate::util::fixed_math::SimFixed;
 
     fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
+        fixture_with(row, "")
+    }
+
+    fn fixture_with(row: &serde_json::Value, tail: &str) -> (Simulation, RuleSet) {
         let input = &row["input"];
         let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[General]\nFlightLevel=1500\n[AircraftTypes]\n0=TEST\n[TEST]\nLandable=yes\nStrength=100\nSpeed=10\nFlightLevel={}\nLocomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\nIsDropship={}\nAirportBound={}\n",
+            "[General]\nFlightLevel=1500\n[AircraftTypes]\n0=TEST\n[TEST]\nLandable=yes\nStrength=100\nSpeed=10\nFlightLevel={}\nLocomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\nIsDropship={}\nAirportBound={}\n{tail}",
             input["flight_level"].as_i64().unwrap_or(-1),
             input["dropship"].as_bool().unwrap_or(false),
             input["airport_bound"].as_bool().unwrap_or(false),
         ))).unwrap();
         let mut rules = rules;
+        // Synthesize constructor-only anim configs so a landing anim named by
+        // these tests can construct without an ART body.
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(
+            &IniFile::from_str("[Animations]\n"),
+        ));
         rules.general.blockage_path_delay_ticks = 11;
         let mut sim = Simulation::with_seed(31);
         sim.session.set_map_width_for_test(128);
@@ -1076,9 +1088,14 @@ mod tests {
         assert_eq!(id, 1);
         insert_entity(&mut sim, id, EntityCategory::Aircraft);
         let before = &row["before"];
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.lifecycle.set_object_alive_for_test(true);
-        e.lifecycle.set_in_limbo_for_test(false);
+        let (e, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(id)
+            .unwrap();
+        let (status, health) = hot.status_and_health_mut();
+        status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         e.position.set_rx_for_test(64);
         e.position.set_ry_for_test(64);
         e.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -1086,9 +1103,8 @@ mod tests {
         e.position.set_exact_z_leptons_for_test(Some(
             input["registration_z"].as_i64().unwrap_or(900) as i32,
         ));
-        e.health
-            .set_for_test(input["health"].as_i64().unwrap_or(100) as i32);
-        e.set_on_bridge(input["on_bridge"].as_bool().unwrap_or(false));
+        health.set_for_test(input["health"].as_i64().unwrap_or(100) as i32);
+        status.set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
         e.locomotor = Some(LocomotorState::from_object_type(
             rules.object("TEST").unwrap(),
             0,
@@ -1133,9 +1149,13 @@ mod tests {
                     EntityCategory::Unit
                 },
             );
-            let e = sim.substrate.entities.get_mut(id).unwrap();
-            e.lifecycle.set_object_alive_for_test(true);
-            e.lifecycle.set_in_limbo_for_test(false);
+            let (e, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
+            status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+            status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
             e.position.set_rx_for_test(64);
             e.position.set_ry_for_test(64);
             e.position.set_sub_x_for_test(SimFixed::from_num(128));
@@ -1174,8 +1194,8 @@ mod tests {
                 facing.set(target, 90);
                 facing
             };
-            e.body_facing = facing(0x4000, 0xC000);
             e.barrel_facing = Some(facing(0x6000, 0x2000));
+            *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = facing(0x4000, 0xC000);
             let rng = sim.scenario_rng.logical_state();
             if input["move"].as_bool().unwrap() {
                 Simulation::move_air_coordinate(
@@ -1242,7 +1262,8 @@ mod tests {
                 expected["state"]["destination"],
                 "{input}"
             );
-            for (facing, expected) in [e.body_facing, e.barrel_facing.unwrap()]
+            let body_facing = sim.substrate.entities.body_facing(1).unwrap();
+            for (facing, expected) in [body_facing, e.barrel_facing.unwrap()]
                 .into_iter()
                 .zip(expected["facings"].as_array().unwrap())
             {
@@ -1404,30 +1425,25 @@ mod tests {
                 sim.add_entity_occupancy(1);
             } else if occupant.is_some() || input.get("reservation").is_some() {
                 let type_ref = sim.interner.intern("BLOCKER");
-                let mut other = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-                    2,
-                    64,
-                    64,
-                    0,
-                    0,
-                    owner,
-                    crate::sim::combat::Health::new(100),
-                    type_ref,
-                    if occupant.is_some() {
-                        EntityCategory::Unit
-                    } else {
-                        EntityCategory::Aircraft
-                    },
-                    0,
-                    5,
-                    true,
-                );
-                other
-                    .lifecycle
-                    .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
-                other
-                    .lifecycle
-                    .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
+                let (mut other, mut other_hot) =
+                    crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                        2,
+                        64,
+                        64,
+                        0,
+                        0,
+                        owner,
+                        crate::sim::combat::Health::new(100),
+                        type_ref,
+                        if occupant.is_some() {
+                            EntityCategory::Unit
+                        } else {
+                            EntityCategory::Aircraft
+                        },
+                        0,
+                        5,
+                        true,
+                    );
                 other.position.set_sub_x_for_test(SimFixed::from_num(128));
                 other.position.set_sub_y_for_test(SimFixed::from_num(128));
                 other.position.set_exact_z_leptons_for_test(Some(0));
@@ -1443,7 +1459,16 @@ mod tests {
                     );
                     assert!(other.spawn_manager().is_some());
                 }
-                sim.substrate.entities.insert(other);
+                {
+                    let status = other_hot.status_mut_for_test();
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_object_alive_for_test(input["alive"].as_bool().unwrap_or(true));
+                    status
+                        .lifecycle_mut_for_test()
+                        .set_in_limbo_for_test(input["limbo"].as_bool().unwrap_or(false));
+                }
+                sim.substrate.entities.insert_pair((other, other_hot));
                 if occupant.is_some() {
                     sim.add_entity_occupancy(2);
                 }
@@ -1574,16 +1599,51 @@ mod tests {
         let cell = terrain.native_cell_identity((64, 64));
         terrain.set_authored_high_bridge_deck(cell, 8);
 
-        let aircraft = sim.substrate.entities.get_mut(1).unwrap();
-        air_movement::update_fly_height(aircraft, Some(terrain), Some((&rules, &sim.interner)));
+        let (aircraft, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(1)
+            .unwrap();
+        let health = hot.health();
+        air_movement::update_fly_height(
+            aircraft,
+            hot.status_mut(),
+            health,
+            Some(terrain),
+            Some((&rules, &sim.interner)),
+        );
         assert_eq!(aircraft.position.exact_z_leptons(), Some(deck_z));
-        assert!(aircraft.on_bridge());
+        assert!(hot.status().on_bridge());
 
         sim.complete_fly_phase(1, &rules, None, &mut FrameEffects::default());
         let aircraft = sim.substrate.entities.get(1).unwrap();
         let fly = aircraft.locomotor.as_ref().unwrap().fly_runtime().unwrap();
         assert!(!fly.landing());
         assert_eq!(aircraft.position.exact_z_leptons(), Some(deck_z));
+    }
+
+    /// Phobos `GetLandingAnim` (`Ext/Techno/Hooks.cpp:2187-2237`) reaches the
+    /// landing effect with the type's resolved name; an unknown name would
+    /// otherwise suppress the stock fallback.
+    #[test]
+    fn phobos_landing_animation_reaches_the_landing_effect() {
+        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
+            "tools/spatial_oracle/fly_landing_phase.json",
+        ))
+        .unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row["before"]["phase"][1] == 1 && row["before"]["phase"][2] == 0)
+            .unwrap();
+        let (mut sim, rules) =
+            fixture_with(row, "LandingAnim=LAND\n[Animations]\n0=LAND\n[LAND]\n");
+        assert!(rules.phobos());
+        sim.apply_fly_landing_callback(1, &rules, &mut FrameEffects::default());
+        let names: Vec<String> = sim
+            .anims()
+            .map(|(_, anim)| sim.interner.resolve(anim.type_id()).to_owned())
+            .collect();
+        assert_eq!(names, ["LAND"]);
     }
 
     #[test]
@@ -1603,7 +1663,7 @@ mod tests {
                 None,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let e = sim.substrate.entities.get(1).unwrap();
+            let (e, status) = sim.substrate.entities.get_with_status(1).unwrap();
             let l = e.locomotor.as_ref().unwrap();
             let f = l.fly_runtime().unwrap();
             let c = ground_pose::position_world_coord(&e.position);
@@ -1647,13 +1707,13 @@ mod tests {
                 row["input"]
             );
             assert_eq!(
-                e.on_bridge(),
+                status.on_bridge(),
                 after["on_bridge"].as_bool().unwrap(),
                 "{}",
                 row["input"]
             );
             assert_eq!(
-                e.lifecycle.cell_marked(),
+                status.cell_marked(),
                 after["marked"].as_bool().unwrap(),
                 "{}",
                 row["input"]

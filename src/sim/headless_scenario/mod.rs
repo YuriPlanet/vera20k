@@ -2244,14 +2244,14 @@ mod retail_construction_tests {
             let sim = scenario.sim();
             reactor = sim
                 .entities()
-                .values()
-                .find(|entity| {
+                .values_with_status()
+                .find(|(entity, status)| {
                     entity.owner() == soviet
-                        && !entity.death.is_dying()
-                        && !entity.lifecycle.in_limbo()
+                        && !status.is_dying()
+                        && !status.in_limbo()
                         && sim.interner().resolve(entity.type_ref()) == "NAPOWR"
                 })
-                .map(|entity| entity.stable_id());
+                .map(|(entity, _)| entity.stable_id());
             if reactor.is_some() {
                 break;
             }
@@ -2397,9 +2397,7 @@ mod retail_construction_tests {
             tick_with_due_commands(&mut scenario);
             let sim = scenario.sim();
             if sabotage.is_none()
-                && sim.entities().get(tanya).is_some_and(|tanya| {
-                    tanya.mission.current().known() == Some(MissionType::Sabotage)
-                })
+                && sim.entities().current_mission(tanya) == Some(MissionType::Sabotage)
             {
                 sabotage = Some(frame);
             }
@@ -2413,8 +2411,8 @@ mod retail_construction_tests {
             }
             if sim
                 .entities()
-                .get(reactor)
-                .is_none_or(|reactor| reactor.death.is_dying())
+                .status(reactor)
+                .is_none_or(crate::sim::entity_store::HotStatus::is_dying)
             {
                 died = Some(frame);
                 break;
@@ -2430,8 +2428,8 @@ mod retail_construction_tests {
             scenario
                 .sim()
                 .entities()
-                .get(tanya)
-                .is_some_and(|tanya| !tanya.death.is_dying() && tanya.health.current() > 0),
+                .core_of(tanya)
+                .is_some_and(|core| !core.status().is_dying() && core.is_alive()),
             "Tanya died"
         );
     }
@@ -2456,18 +2454,18 @@ mod retail_construction_tests {
             let sim = scenario.sim();
             miner = sim
                 .entities()
-                .values()
-                .find(|entity| {
+                .iter_with_hot()
+                .find(|&(id, entity, hot)| {
                     entity.owner() == soviet
-                        && !entity.death.is_dying()
+                        && !hot.status().is_dying()
                         && sim.interner().resolve(entity.type_ref()) == "HARV"
                         && entity.seldom.radio_contacts.is_empty()
-                        && entity.mission.current() == harvest
+                        && hot.mission().current() == harvest
                         && sim
-                            .miner(entity.stable_id())
+                            .miner(id)
                             .is_some_and(|miner| miner.cargo().len() >= 5)
                 })
-                .map(|entity| entity.stable_id());
+                .map(|(id, _, _)| id);
             if miner.is_some() {
                 break;
             }
@@ -2477,8 +2475,11 @@ mod retail_construction_tests {
         let (sim, rules) = (&mut runtime.simulation, &runtime.resources.rules);
         let strength = rules.object("HARV").expect("retail HARV").strength;
         let at = {
-            let entity = sim.entity_mut_for_test(miner).unwrap();
-            entity.health.set_for_test(strength / 2);
+            sim.entities_mut_for_test()
+                .health_mut_for_test(miner)
+                .unwrap()
+                .set_for_test(strength / 2);
+            let entity = sim.entities().get(miner).unwrap();
             (
                 i32::from(entity.position.rx()),
                 i32::from(entity.position.ry()),
@@ -2503,7 +2504,7 @@ mod retail_construction_tests {
         for frame in 1..=900u32 {
             tick_with_due_commands(&mut scenario);
             let sim = scenario.sim();
-            let entity = sim.entities().get(miner).expect("the miner lives");
+            let (entity, hot) = sim.entities().get_with_hot(miner).expect("the miner lives");
             let refinery = entity.seldom.radio_contacts.slot(0).filter(|&dock| {
                 sim.entities().get(dock).is_some_and(|dock| {
                     dock.owner() == soviet && sim.interner().resolve(dock.type_ref()) == "NAREFN"
@@ -2511,7 +2512,7 @@ mod retail_construction_tests {
             });
             if entered.is_none()
                 && refinery.is_some()
-                && (entity.mission.queued() == enter || entity.mission.current() == enter)
+                && (hot.mission().queued() == enter || hot.mission().current() == enter)
             {
                 entered = Some(frame);
             }
@@ -2547,14 +2548,14 @@ mod retail_construction_tests {
         // `limbo`, in limbo too (a factory's product).
         let of_type = |sim: &Simulation, name: &str, limbo: bool| -> Vec<u64> {
             sim.entities()
-                .values()
-                .filter(|entity| {
-                    !entity.death.is_dying()
-                        && (limbo || !entity.lifecycle.in_limbo())
+                .values_with_status()
+                .filter(|(entity, status)| {
+                    !status.is_dying()
+                        && (limbo || !status.in_limbo())
                         && entity.owner() == soviet
                         && sim.interner().resolve(entity.type_ref()) == name
                 })
-                .map(crate::sim::game_entity::GameEntity::stable_id)
+                .map(|(entity, _)| entity.stable_id())
                 .collect()
         };
         let mut standing = None;
@@ -2627,12 +2628,12 @@ mod retail_construction_tests {
             if managed.is_none() && MANAGE_CALLS.get().is_some_and(|calls| calls > 0) {
                 managed = Some(frame);
             }
-            for entity in sim.entities().values() {
+            for (id, entity, hot) in sim.entities().iter_with_hot() {
                 if entity.owner() == soviet
                     && entity.category() == EntityCategory::Structure
-                    && entity.mission.current() == selling
+                    && hot.mission().current() == selling
                 {
-                    sold.entry(entity.stable_id()).or_insert_with(|| {
+                    sold.entry(id).or_insert_with(|| {
                         (frame, sim.interner().resolve(entity.type_ref()).to_string())
                     });
                 }
@@ -2646,8 +2647,8 @@ mod retail_construction_tests {
             if rebuilt.is_none()
                 && of_type(sim, "NAREFN", false).iter().any(|&id| {
                     sim.entities()
-                        .get(id)
-                        .is_some_and(|building| building.mission.current() != construction)
+                        .mission(id)
+                        .is_some_and(|mission| mission.current() != construction)
                 })
             {
                 rebuilt = Some(frame);

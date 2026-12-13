@@ -51,14 +51,17 @@ AircraftDockingDir1=96             ; 第 1 个停靠位的朝向
 
 - `src/rules/object_type.rs`、`src/rules/object_type/reader.rs` — 可空的 `LandingDir` 与每停靠位方向向量，经全局 `phobos_read` 探针读取，使单个键即可开启 Phobos。
 - `src/rules/object_type/queries.rs` — `phobos_aircraft_docking_dir`，含 0 号位回落。
-- `src/sim/aircraft/landing_base.rs` — `landing_direction` 的原版与 Phobos 分支。
+- `src/sim/aircraft/landing_base.rs` — `landing_direction` 的原版与 Phobos 分支，以及 `phobos_dock_direction`——飞行更新、生产出口和 Grand Opening 共用的建筑侧查询。
+- `src/rules/ruleset/config_hash.rs` — `phobos-landing-direction-v1` 覆盖解析后的 `LandingDir` 与按建筑停靠位方向。
+- `src/sim/production/production_queue.rs` — 工厂出口在 Unlimbo 与 `PoseDir.Production` 兜底前使用建筑方向。
+- `src/sim/building_art.rs` — HoverPad 的 Grand Opening 在 `PoseDir.Production` 兜底前使用同一建筑方向。
 - `src/sim/world/fly_process.rs` — 两个调用点直接使用返回的 16 位朝向。
 
-回归测试：`phobos_reads_landing_and_docking_directions`、`nonpositive_docks_leave_no_docking_direction`、`aircraft_docking_dir_alone_is_slot_zero`、`building_slot_direction_overrides_the_aircraft_landing_dir`、`aircraft_landing_dir_is_a_256_way_heading`、`positive_landing_dir_applies_to_non_airport_bound_aircraft`、`negative_landing_dir_on_a_non_airport_bound_aircraft_keeps_current_heading`、`phobos_dock_default_is_pose_dir_as_a_256_way_byte`、`phobos_field_default_scales_pose_dir_by_32`、`stock_landing_direction_keeps_the_eight_way_pose_shift`。
+回归测试：`phobos_reads_landing_and_docking_directions`、`nonpositive_docks_leave_no_docking_direction`、`aircraft_docking_dir_alone_is_slot_zero`、`building_slot_direction_overrides_the_aircraft_landing_dir`、`aircraft_landing_dir_is_a_256_way_heading`、`positive_landing_dir_applies_to_non_airport_bound_aircraft`、`negative_landing_dir_on_a_non_airport_bound_aircraft_keeps_current_heading`、`phobos_dock_default_is_pose_dir_as_a_256_way_byte`、`phobos_field_default_scales_pose_dir_by_32`、`stock_landing_direction_keeps_the_eight_way_pose_shift`、`an_airfield_puts_each_aircraft_it_builds_on_its_own_pad`、`a_hover_pad_grand_opening_spawns_its_pad_aircraft`。
 
 ## 残留
 
-- 未移植建筑生产出口与 GrandOpening 钩子（`0x446F57`、`0x443FC7`、`0x44402E`）；本次只覆盖飞机着陆，不改变单位离开工厂时的朝向。
-- 未移植 `AircraftDockingDir.DefaultToPoseDir` 以及新版 Phobos 的生产 `PoseDir` 独立默认值。`PoseDir.Field` 自身未读取，野外着陆使用其默认值 32 × `PoseDir`。
+- 未读取 `AircraftDockingDir.DefaultToPoseDir`；实现采用其默认 `true`（回落到飞机或 PoseDir）的行为。
 - 未移植 `AircraftExt::GetLandingDir` 的 spawner owner 分支。
+- 生产出口与 Grand Opening 在 HELLO 建立联络之前执行，因此只看到 0 号位回落；飞机获得停靠位后才会应用每停靠位的 `AircraftDockingDirN`。
 - 对有效停靠位但没有单独 `AircraftDockingDirN` 的情况，VERA 按需求回落到 0 号位；Phobos 源码在该情况下会继续走建筑/飞机默认值。此回落是有意的。

@@ -155,14 +155,14 @@ fn allocate_storage_slot(
     slot: u8,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
     let damaged = requested_damage_state(
-        entity.health,
+        core.health(),
         object.strength,
         rules.general.condition_yellow,
     );
@@ -392,7 +392,7 @@ pub(crate) fn update_building_storage_anims(
             }
         }
     }
-    if !refinery || (rules.phobos() && object.refinery_use_normal_active_anim(rules)) {
+    if !refinery || object.refinery_use_normal_active_anim(rules) {
         return;
     }
     let storage = storage_view(&substrate.entities, houses, id)
@@ -502,13 +502,22 @@ mod tests {
         );
         entity.set_type_ref_for_test(sim.interner.intern("B"));
         entity.set_owner_for_test(sim.interner.intern("A"));
-        entity.health.set_for_test(100);
-        entity.lifecycle.set_in_limbo_for_test(false);
         entity.building_art.storage = BuildingStorage {
             amounts: [NativeF32Bits::from_bits(50.0f32.to_bits()); 4],
             refinery_tier: 0,
         };
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(100);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         for _ in 0..2 {
             update_building_storage_anims(
                 sim.object_placement_scope_depth(),
@@ -548,8 +557,9 @@ mod tests {
 
     /// ART `Refinery.UseNormalActiveAnim=` (Phobos): a refinery opens with the
     /// ordinary `IdleAnim`/`ActiveAnim`..`Four` slots and keeps them as the
-    /// storage total changes. Without the key, or with Phobos off, the same
-    /// building still swaps one storage-tier slot (`0x445FE4`, `0x450DAA`).
+    /// storage total changes. The BuildingType ART key is the feature's own
+    /// switch; without it the same building swaps one storage-tier slot
+    /// (`0x445FE4`, `0x450DAA`).
     fn refinery_active_anim_rules(use_normal: bool, phobos: bool) -> RuleSet {
         let ini = IniFile::from_str(&format!(
             "[General]\n{}\n[BuildingTypes]\n0=B\n[B]\nStrength=100\nStorage=100\nRefinery=yes\n[Animations]\n0=N\n1=D\n",
@@ -585,9 +595,18 @@ mod tests {
         );
         entity.set_type_ref_for_test(sim.interner.intern("B"));
         entity.set_owner_for_test(sim.interner.intern("A"));
-        entity.health.set_for_test(100);
-        entity.lifecycle.set_in_limbo_for_test(false);
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(100);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
         sim.grand_opening(
             id,
             false,
@@ -659,15 +678,14 @@ mod tests {
         assert_eq!(after[3], None, "the old tier slot is cleared");
         assert!(after[6].is_some(), "the full store takes slot 6");
         assert_eq!(tier, 4, "a full store still switches the storage tier");
-        // Key present, Phobos off: the key alone changes nothing.
+        // Key present, Phobos off: the ART key is the feature's own switch, so
+        // it keeps the ordinary slots too.
         let (opening, after, tier) = refinery_storage_animation(false, true);
-        assert!(opening[3].is_some());
-        for slot in [4, 5, 6, 18] {
-            assert!(opening[slot].is_none(), "slot {slot}: {opening:?}");
+        for slot in [18, 3, 4, 5, 6] {
+            assert!(opening[slot].is_some(), "slot {slot}: {opening:?}");
         }
-        assert_eq!(after[3], None);
-        assert!(after[6].is_some());
-        assert_eq!(tier, 4);
+        assert_eq!(after, opening, "a storage change leaves the slots alone");
+        assert_eq!(tier, 0, "the storage tier is never written");
     }
 
     #[test]
@@ -676,13 +694,13 @@ mod tests {
         let stock_key = refinery_active_anim_rules(true, false).simulation_config_hash();
         let phobos_plain = refinery_active_anim_rules(false, true).simulation_config_hash();
         let phobos_key = refinery_active_anim_rules(true, true).simulation_config_hash();
-        assert_eq!(
+        assert_ne!(
             stock_plain, stock_key,
-            "Phobos off: the unused key must not change an identity"
+            "the ART key alone changes the animation, so it changes the identity"
         );
         assert_ne!(
             phobos_key, phobos_plain,
-            "Phobos plays it: the game is not the same one"
+            "the key changes the game whether or not Phobos is otherwise on"
         );
     }
 
@@ -721,8 +739,6 @@ mod tests {
             );
             entity.set_type_ref_for_test(sim.interner.intern("B"));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.health.set_for_test(current);
-            entity.lifecycle.set_in_limbo_for_test(false);
             entity.building_art.damage_state_active = current <= 50;
             entity.building_art.storage = BuildingStorage {
                 amounts: std::array::from_fn(|i| {
@@ -733,6 +749,17 @@ mod tests {
                 refinery_tier: tier,
             };
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(current);
+            sim.substrate
+                .entities
+                .status_mut_for_test(id)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
             let old = if source == "update" {
                 active_slot(tier).map(|slot| {
                     (

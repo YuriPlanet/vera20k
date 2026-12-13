@@ -618,11 +618,16 @@ impl Simulation {
                     target,
                     Some((rules, &self.interner)),
                 );
-                if let Some((survivor, passive_scan)) =
-                    self.substrate.entities.get_mut_with_passive_scan(id)
+                if let Some(survivor_mission) = self.substrate.entities.mission(id)
+                    && let Some((survivor, attack_target, passive_scan)) = self
+                        .substrate
+                        .entities
+                        .get_mut_with_target_and_passive_scan(id)
                 {
                     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                         survivor,
+                        survivor_mission,
+                        attack_target,
                         passive_scan,
                         target,
                         stored,
@@ -747,15 +752,18 @@ impl Simulation {
                     },
                 );
             }
-            let Some(building) = self.substrate.entities.get(building_id) else {
+            let Some((building, building_status)) = self.substrate.entities.get_with_status(building_id)
+            else {
                 break 'placement;
             };
             let owner = building.owner();
-            let on_bridge = building.on_bridge();
+            let on_bridge = building_status.on_bridge();
             // `0x00442F3C..0x00442F63`: the building's `+0x388` Current() as a
             // rounded DirType is the Unlimbo direction.
             let frame = self.session.binary_frame();
-            let facing = building.body_facing_dir(frame);
+            let Some(facing) = self.substrate.entities.body_facing_dir(building_id, frame) else {
+                break 'placement;
+            };
             let requested = building.position;
             let positioned = if infantry && !no_survivor {
                 self.infantry_unlimbo_position(requested, rules)
@@ -768,9 +776,9 @@ impl Simulation {
             });
             // The dying building's expiry broadcast already cleared the
             // passenger's carrier relation; the cargo list still held it.
-            if let Some(entity) = self.substrate.entities.get_mut(passenger) {
+            if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(passenger) {
                 entity.passenger_role_mut().clear_carrier_relation();
-                entity.on_bridge.store(on_bridge);
+                status.on_bridge_mut().store(on_bridge);
                 match spot_offset {
                     Some((sub_x, sub_y)) => entity.seldom.sub_cell.hold_offset(sub_x, sub_y),
                     None => entity.seldom.sub_cell.release(),
@@ -844,7 +852,7 @@ impl Simulation {
         selected_by_player: bool,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(entity) = self.substrate.entities.get(unit_id) else {
+        let Some((entity, entity_status)) = self.substrate.entities.get_with_status(unit_id) else {
             return;
         };
         let Some(object) = self.object_type(entity.type_ref(), rules) else {
@@ -862,7 +870,7 @@ impl Simulation {
             rules,
             &self.interner,
         );
-        let on_bridge = entity.on_bridge();
+        let on_bridge = entity_status.on_bridge();
         let position = entity.position;
         let Some(side) = self.houses.get(&owner).map(|house| house.side_index()) else {
             return;
@@ -1003,7 +1011,7 @@ impl Simulation {
         dying: DyingTransport,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(unit) = self.substrate.entities.get(unit_id) else {
+        let Some((unit, unit_status)) = self.substrate.entities.get_with_status(unit_id) else {
             return;
         };
         let (crashable, open_topped) = self
@@ -1013,6 +1021,7 @@ impl Simulation {
             });
         let height = crate::sim::movement::air_movement::current_fly_height(
             unit,
+            unit_status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         // UnitClass::ReceiveDamage737F80..737F92 runs this before any
@@ -1088,19 +1097,21 @@ impl Simulation {
         }
         let infantry = entity.category() == EntityCategory::Infantry;
         let passenger_owner = entity.owner();
-        let Some(unit) = self.substrate.entities.get(unit_id) else {
+        let Some((unit, unit_status)) = self.substrate.entities.get_with_status(unit_id) else {
             return;
         };
         let frame = self.session.binary_frame();
         let unit_owner = unit.owner();
-        let on_bridge = unit.on_bridge();
+        let on_bridge = unit_status.on_bridge();
         let dropped_as_bomb = unit.was_dropped_as_bomb();
         let (rx, ry, unit_z) = (unit.position.rx(), unit.position.ry(), unit.position.z());
         let (sub_x, sub_y) = (unit.position.sub_x(), unit.position.sub_y());
         let location = position_world_coord(&unit.position);
         // `0x007380C5..0x007380E6`: FacingClass::Current (`0x004C93D0`) as a
         // rounded DirType.
-        let facing = unit.body_facing_dir(frame);
+        let Some(facing) = self.substrate.entities.body_facing_dir(unit_id, frame) else {
+            return;
+        };
         let open_topped = self
             .object_type(unit.type_ref(), rules)
             .is_some_and(|object| object.open_topped);
@@ -1144,8 +1155,8 @@ impl Simulation {
             }
         };
         // `0x0073803B`: the unit's OnBridge.
-        if let Some(entity) = self.substrate.entities.get_mut(passenger) {
-            entity.on_bridge.store(on_bridge);
+        if let Some(status) = self.substrate.entities.status_mut(passenger) {
+            status.on_bridge_mut().store(on_bridge);
         }
         // `0x007380A3..0x007380BF`: bomb passengers never escape, even
         // when another hit kills the falling transport without IgnoreDefenses.
@@ -1443,7 +1454,7 @@ fn unlimbo_crew_request(
             ..
         } => (infantry, sub_x, sub_y, on_bridge),
     };
-    if let Some(entity) = substrate.entities.get_mut(id) {
+    if let Some((entity, status)) = substrate.entities.get_mut_with_status(id) {
         if holds_spot {
             entity.seldom.sub_cell.hold_offset(sub_x, sub_y);
         } else {
@@ -1455,14 +1466,9 @@ fn unlimbo_crew_request(
         // `UnitClass::ReceiveDamage` (passenger `0x00738041`, crew
         // `0x007382B7`). A floor placement comes only from an object off
         // any deck.
-        entity.on_bridge.store(on_bridge);
+        status.on_bridge_mut().store(on_bridge);
     }
-    let facing = facing.or_else(|| {
-        substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.body_facing_dir(binary_frame))
-    });
+    let facing = facing.or_else(|| substrate.entities.body_facing_dir(id, binary_frame));
     Some((
         RevealRequest {
             position: RevealPosition::new(rx, ry, z, requested_z, sub_x, sub_y),
@@ -1815,14 +1821,15 @@ impl crate::sim::world::ObjectSubstrate {
     /// `0x00443214`, a dying unit's crew (`UnitClass::ReceiveDamage`) at
     /// `0x0073830F`.
     fn set_crew_health(&mut self, id: u64, health: i32) {
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.health.set(health);
+        if let Some(current) = self.entities.health_mut(id) {
+            current.set(health);
         }
     }
     fn queue_crew_mission(&mut self, id: u64, mission: MissionType) {
-        if let Some(entity) = self.entities.get_mut(id) {
+        if let Some((entity, entity_mission)) = self.entities.get_mut_with_mission(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                entity_mission,
                 MissionId::from_known(mission),
             );
         }

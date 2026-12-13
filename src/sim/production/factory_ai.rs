@@ -139,14 +139,14 @@ pub(crate) fn factory_ai(
     }
 
     // `0x00450248..0x0045028C`.
-    let Some(entity) = sim.substrate.entities.get(building) else {
+    let Some(mission) = sim.substrate.entities.mission(building) else {
         return;
     };
     let production = sim
         .houses
         .get(&owner)
         .is_some_and(|house| house.ai_activation().production);
-    if !production || entity.constructing_or_selling() {
+    if !production || mission.is_constructing_or_selling() {
         return;
     }
     // The second raw gate (450286) precedes the existing-factory abandon
@@ -456,7 +456,13 @@ fn start_factory(
             object,
         );
         if producer.is_none() {
-            clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+            clear_rejected_choice(
+                &mut sim.houses,
+                owner,
+                object,
+                rules.npatch(),
+                rules.general.building_production_queue,
+            );
         } else if producer == Some(building)
             && let Some(selection) = ProductionSelection::for_type(rules, object)
         {
@@ -494,7 +500,10 @@ fn start_factory(
                     Some(rules.overlay_registry()),
                 );
                 if let Some(house) = sim.houses.get_mut(&owner) {
-                    house.ai_production_mut().clear_building_choice();
+                    house.prune_ai_building_queue();
+                    house
+                        .ai_production_mut()
+                        .advance_building_choice(rules.general.building_production_queue);
                     if let Some(index) = node {
                         house.base_plan_mut().move_to_end(index);
                     }
@@ -508,7 +517,13 @@ fn start_factory(
     if super::can_build::brutal_vera_bans_civilian(&sim.houses, owner, object)
         || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
     {
-        clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+        clear_rejected_choice(
+            &mut sim.houses,
+            owner,
+            object,
+            rules.npatch(),
+            rules.general.building_production_queue,
+        );
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
@@ -721,22 +736,32 @@ fn ai_build_limit_blocks(
 /// (`0xC3371C`), `+0x5654` infantry (`0xC3360C`), `+0x5658` aircraft, and for
 /// a unit `+0x5650` or the naval queue's `+0x16130` by `UnitType+0xCCE`
 /// (`0xC33570..0xC33592`, NPSE 2.0; legacy ext173 C2D039 uses +160F8).
-/// A capped building is cleared too, and
-/// its plan node stays unsatisfied, so `choose_building` returns the same
-/// type: that is the manual's warning (`AI克隆生产`) that a building at its
-/// limit leaves the computer unable to build anything, not a recovery.
+/// A capped building consumes its building-queue head, which is the stock
+/// clear when the structure queue is off, and its plan node stays
+/// unsatisfied, so `choose_building` can return the same type again: that is
+/// the manual's warning (`AI克隆生产`) that a building at its limit leaves the
+/// computer unable to build anything, not a recovery.
 fn clear_rejected_choice(
     houses: &mut Houses,
     owner: InternedId,
     object: &ObjectType,
     npatch: bool,
+    building_queue: bool,
 ) {
     let Some(house) = houses.get_mut(&owner) else {
         return;
     };
     match UnitChoiceKind::of(object.category, object.naval, npatch) {
         Some(kind) => house.ai_unit_choices_mut().clear(kind),
-        None => house.ai_production_mut().clear_building_choice(),
+        // A refused building start consumes the head. With the structure
+        // queue on, keep the planner moving through the tail instead of
+        // discarding every queued type at once.
+        None => {
+            house.prune_ai_building_queue();
+            house
+                .ai_production_mut()
+                .advance_building_choice(building_queue);
+        }
     }
 }
 

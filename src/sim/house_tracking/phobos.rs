@@ -112,9 +112,9 @@ pub(crate) fn finish_phobos_map_objects(
         phobos_limbo_control.enabled = false;
         return;
     }
-    for entity in entities.values_sorted() {
+    for (id, entity) in entities.iter_sorted() {
         if entity.category().is_foot()
-            && entity.lifecycle.in_limbo()
+            && entities.in_limbo(id)
             && let Some(house) = houses.get_mut(&entity.owner())
         {
             house
@@ -185,8 +185,8 @@ pub(crate) fn phobos_tracking_begin_uninit(
     id: u64,
 ) {
     if phobos_limbo_control.enabled
-        && let Some(entity) = entities.get(id)
-        && entity.lifecycle.in_limbo()
+        && let Some((entity, status)) = entities.get_with_status(id)
+        && status.in_limbo()
         && let Some(house) = houses.get_mut(&entity.owner())
     {
         house
@@ -218,8 +218,8 @@ pub(crate) fn phobos_tracking_change_owner(
     phobos: bool,
 ) {
     if phobos_limbo_control.enabled
-        && let Some(entity) = entities.get(id)
-        && entity.lifecycle.in_limbo()
+        && let Some((entity, status)) = entities.get_with_status(id)
+        && status.in_limbo()
     {
         if let Some(house) = houses.get_mut(&entity.owner()) {
             house

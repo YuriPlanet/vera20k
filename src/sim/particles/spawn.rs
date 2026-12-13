@@ -132,7 +132,7 @@ impl DamageSmoke {
 /// sparks, and its health ratio is below `[General] ConditionYellow=`. A
 /// steady object's visit asks it too (`world::steady_ai`).
 pub(crate) fn damage_sparks_admit(
-    entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
     object: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
 ) -> bool {
@@ -146,20 +146,20 @@ pub(crate) fn damage_sparks_admit(
     } else {
         object.emits_damage_spark()
     };
-    sparks && health_below(entity, object, rules.general.condition_yellow)
+    sparks && health_below(health, object, rules.general.condition_yellow)
 }
 
-/// Whether `entity`'s health ratio is below `threshold` as the spark
+/// Whether `health`'s ratio is below `threshold` as the spark
 /// producer compares them: an unordered answer counts as below.
 fn health_below(
-    entity: &crate::sim::game_entity::GameEntity,
+    health: crate::sim::combat::Health,
     object: &crate::rules::object_type::ObjectType,
     threshold: f64,
 ) -> bool {
     use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering};
     matches!(
         X87::compare(
-            entity.health.ratio(object.strength),
+            health.ratio(object.strength),
             X87::load_f64(NativeF64Bits::from_bits(threshold.to_bits()))
         ),
         MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
@@ -216,14 +216,17 @@ pub(crate) fn update_damage_spark_after_ai(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
+    let status = core.status();
+    let health = core.health();
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    if !damage_sparks_admit(entity, object, rules)
-        || Simulation::damage_particle_owner_height(resolved_terrain, entity) <= -10
+    if !damage_sparks_admit(health, object, rules)
+        || Simulation::damage_particle_owner_height(resolved_terrain, entity, status.on_bridge())
+            <= -10
         || entity.seldom.spark_particle_system.system().is_some()
     {
         return;
@@ -244,14 +247,17 @@ pub(crate) fn update_damage_spark_after_ai(
     if count == 0 {
         return;
     }
-    let threshold = if health_below(entity, object, rules.general.condition_red) {
+    let threshold = if health_below(health, object, rules.general.condition_red) {
         rules.general.condition_red_spark_threshold
     } else {
         rules.general.condition_yellow_spark_threshold
     };
     let offset = damage_particle_offset(object);
-    let origin =
-        crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain.as_ref());
+    let origin = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        status.on_bridge(),
+        resolved_terrain.as_ref(),
+    );
     let coords = IVec3::new(
         origin.x.wrapping_add(offset.x),
         origin.y.wrapping_add(offset.y),
@@ -305,16 +311,18 @@ impl Simulation {
         stable_id: u64,
         rules: &RuleSet,
     ) {
-        let above = substrate.entities.get(stable_id).is_some_and(|entity| {
-            interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| {
-                    entity
-                        .health
-                        .compare_ratio(object.strength, rules.general.condition_yellow)
-                        == crate::util::native_x87::MaskedX87Ordering::Greater
-                })
-        });
+        let above = substrate
+            .entities
+            .get_with_core(stable_id)
+            .is_some_and(|(entity, core)| {
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| {
+                        core.health()
+                            .compare_ratio(object.strength, rules.general.condition_yellow)
+                            == crate::util::native_x87::MaskedX87Ordering::Greater
+                    })
+            });
         if above {
             substrate.retire_attached_damage_smoke(stable_id);
         }
@@ -350,24 +358,35 @@ impl Simulation {
         stable_id: u64,
         rules: &RuleSet,
     ) -> bool {
-        substrate.entities.get(stable_id).is_some_and(|entity| {
-            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-                return false;
-            };
-            entity
-                .health
-                .compare_ratio(object.strength, rules.general.condition_yellow)
-                == crate::util::native_x87::MaskedX87Ordering::Greater
-                || Self::damage_particle_owner_height(resolved_terrain, entity) < -10
-        })
+        substrate
+            .entities
+            .get_with_core(stable_id)
+            .is_some_and(|(entity, core)| {
+                let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+                    return false;
+                };
+                core.health()
+                    .compare_ratio(object.strength, rules.general.condition_yellow)
+                    == crate::util::native_x87::MaskedX87Ordering::Greater
+                    || Self::damage_particle_owner_height(
+                        resolved_terrain,
+                        entity,
+                        core.status().on_bridge(),
+                    ) < -10
+            })
     }
     /// Shared original Object5F5F40 adapter for the Smoke, destroy-smoke and
     /// Cyborg Spark gates.
     fn damage_particle_owner_height(
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         entity: &crate::sim::game_entity::GameEntity,
+        on_bridge: bool,
     ) -> i32 {
-        crate::sim::movement::air_movement::current_fly_height(entity, resolved_terrain.as_ref())
+        crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            on_bridge,
+            resolved_terrain.as_ref(),
+        )
     }
 
     /// Spawn a new particle system and return its stable id.
@@ -525,12 +544,7 @@ pub(crate) fn spawn_particle_system(
     // 62DE35..62DE5A: the target pointer and its frozen coordinate are
     // distinct. An owner Techno contributes its current TarCom; without
     // an owner the constructor retains the supplied target itself.
-    let target_ref = owner_entity.map_or(target, |owner| {
-        substrate
-            .entities
-            .get(owner)
-            .and_then(|owner| owner.attack_target.target())
-    });
+    let target_ref = owner_entity.map_or(target, |owner| substrate.entities.attack_target_of(owner));
     // Constructor62DE6D..62DEAF: retain Location - owner GetCoords,
     // not the current type's DamageSmokeOffset. Smoke62ED49 consumes
     // this stored world-lepton displacement; other behaviors retain it.
@@ -832,15 +846,37 @@ impl Simulation {
     /// walked in the order they were made; one made during the walk waits
     /// for the next frame.
     pub(crate) fn advance_presented_particle_systems(&mut self, rules: &RuleSet) {
+        self.visit_presented_systems(rules, true);
+    }
+
+    pub(super) fn visit_presented_systems(&mut self, rules: &RuleSet, batch: bool) {
         let _particles = crate::sim::frame_profile::particle_area();
-        let walk = self.substrate.particle_systems.take_presented_walk();
+        let frame = super::smoke::SmokeFrame {
+            terrain: self.map.resolved_terrain.as_ref(),
+            entities: &self.substrate.entities,
+            voxels: &self.substrate.voxel_anims,
+            terrain_objects: &self.terrain_objects,
+            rules,
+            frame: self.session.binary_frame(),
+        };
+        let walk = self
+            .substrate
+            .particle_systems
+            .prepare_presented(&frame, batch);
         if !walk.is_empty() {
             let presentation = begin_presenting_particles(
                 &mut self.substrate.particle_systems,
                 self.map.resolved_terrain.as_ref(),
                 &self.map.shared_cell_dummy,
             );
-            for &id in &walk {
+            for &visit in &walk {
+                let id = match visit {
+                    super::smoke::PresentedVisit::Drift(id) => {
+                        self.substrate.particle_systems.finish_smoke_drift(id);
+                        continue;
+                    }
+                    super::smoke::PresentedVisit::Full(id) => id,
+                };
                 super::system_ai::tick_particle_system(
                     self,
                     rules,
@@ -1004,14 +1040,14 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     state: crate::sim::combat::damage::DamageState,
     rules: &RuleSet,
 ) {
-    let Some(entity) = substrate.entities.get(stable_id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(stable_id) else {
         return;
     };
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    let above_yellow = entity
-        .health
+    let above_yellow = core
+        .health()
         .compare_ratio(object.strength, rules.general.condition_yellow)
         == crate::util::native_x87::MaskedX87Ordering::Greater;
     // A presentation smoke holds the presentation's side of the slot, so
@@ -1060,9 +1096,14 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     // Original702952..70295F queries height only after the existing-slot,
     // damage-result and nonempty-type-list gates. Strictly greater than-10;
     // a rejected height must consume no selection RNG or constructor ID.
-    if substrate.entities.get(stable_id).is_none_or(|entity| {
-        Simulation::damage_particle_owner_height(resolved_terrain, entity) <= -10
-    }) {
+    if substrate
+        .entities
+        .get_with_status(stable_id)
+        .is_none_or(|(entity, status)| {
+            Simulation::damage_particle_owner_height(resolved_terrain, entity, status.on_bridge())
+                <= -10
+        })
+    {
         return;
     }
     // VERA-only sim-scale deviation ([`Simulation::spawn_effect_particle_system`]):
@@ -1261,19 +1302,27 @@ pub(crate) fn construct_destroy_smoke(
     building_id: u64,
     rules: &RuleSet,
 ) {
-    let Some((coords, system_types)) = substrate.entities.get(building_id).and_then(|entity| {
-        let object = interner.object_type(entity.type_ref(), rules)?;
-        let smoke = smoke_types_last_first(&object.destroy_particle_systems, rules);
-        if entity
-            .building
-            .destroy_smoke_particle_system
-            .system()
-            .is_some()
-            || smoke.is_empty()
-            || Simulation::damage_particle_owner_height(resolved_terrain, entity) <= -10
-        {
-            return None;
-        }
+    let Some((coords, system_types)) =
+        substrate
+            .entities
+            .get_with_status(building_id)
+            .and_then(|(entity, status)| {
+                let object = interner.object_type(entity.type_ref(), rules)?;
+                let smoke = smoke_types_last_first(&object.destroy_particle_systems, rules);
+                if entity
+                    .building
+                    .destroy_smoke_particle_system
+                    .system()
+                    .is_some()
+                    || smoke.is_empty()
+                    || Simulation::damage_particle_owner_height(
+                        resolved_terrain,
+                        entity,
+                        status.on_bridge(),
+                    ) <= -10
+                {
+                    return None;
+                }
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let offset = object.destroy_smoke_offset;
         let coords = IVec3::new(
@@ -1589,8 +1638,12 @@ mod tests {
             let mut entity = GameEntity::test_default(id, name, "A", 3, 3);
             entity.set_type_ref_for_test(sim.interner.intern(name));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.health.set_for_test(20);
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(20);
             let before = sim.scenario_rng.logical_state();
             update_damage_spark_after_ai(
                 &mut sim.substrate,
@@ -1635,7 +1688,6 @@ mod tests {
                 GameEntity::test_default(id, "TEST", "A", (x >> 8) as u16, (y >> 8) as u16);
             entity.set_type_ref_for_test(sim.interner.intern("TEST"));
             entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.health.set_for_test(40);
             entity
                 .position
                 .set_sub_x_for_test(SimFixed::from_num(x & 255));
@@ -1643,16 +1695,30 @@ mod tests {
                 .position
                 .set_sub_y_for_test(SimFixed::from_num(y & 255));
             entity.position.set_exact_z_leptons_for_test(Some(z));
-            entity.set_on_bridge(input["on_bridge"].as_bool().unwrap());
+            let on_bridge = input["on_bridge"].as_bool().unwrap();
             let mut cell = test_flat_cell(entity.position.rx(), entity.position.ry());
             cell.level = input["level"].as_u64().unwrap() as u8;
             cell.slope_type = input["slope"].as_u64().unwrap() as u8;
             sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
             assert_eq!(
-                Simulation::damage_particle_owner_height(&sim.map.resolved_terrain, &entity),
+                Simulation::damage_particle_owner_height(
+                    &sim.map.resolved_terrain,
+                    &entity,
+                    on_bridge,
+                ),
                 row["output"]["height"].as_i64().unwrap() as i32
             );
             sim.substrate.entities.insert(entity);
+            sim.substrate
+                .entities
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(40);
+            sim.substrate
+                .entities
+                .status_mut_for_test(id)
+                .unwrap()
+                .set_on_bridge_for_test(on_bridge);
             let before_rng = sim.scenario_rng.logical_state();
             sim.maintain_damage_smoke_after_receive(
                 id,

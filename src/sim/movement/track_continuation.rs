@@ -87,11 +87,11 @@ pub(crate) fn begin_track_end_continuation(
     family: TrackFamily,
     rules: &RuleSet,
 ) -> Result<bool, String> {
-    let Some(entity) = entities.get(id) else {
+    let Some((entity, status)) = entities.get_with_status(id) else {
         return Ok(false);
     };
     // 4B0583..4B058C: a dead owner returns the Process.
-    if !entity.lifecycle.object_alive() {
+    if !status.is_object_alive() {
         return Ok(false);
     }
     // 4B0592: a selector still set keeps its track (common tail 4B078C).
@@ -211,8 +211,14 @@ fn reaim_drive_infantry_navcom(
         rules,
     );
     let terrain = resolved_terrain;
-    if let Some(entity) = entity_store.get_mut(id) {
-        super::navcom::refresh_drive_destination_coord(entity, coord, terrain, binary_frame);
+    if let Some((entity, status)) = entity_store.get_mut_with_status(id) {
+        super::navcom::refresh_drive_destination_coord(
+            entity,
+            *status,
+            coord,
+            terrain,
+            binary_frame,
+        );
     }
     Ok(())
 }
@@ -231,23 +237,34 @@ pub(super) fn crush_pursuit_coordinate(
     rules: &RuleSet,
 ) -> crate::sim::components::DriveCoord {
     let own_cell = (mover.position.rx(), mover.position.ry());
-    let mover_facts = entities.mover_facts(mover.stable_id()).unwrap_or_default();
     if (predicted.x / 256, predicted.y / 256) != (i32::from(own_cell.0), i32::from(own_cell.1))
         || mover.category() != EntityCategory::Unit
-        || mover.mission.effective().known() != Some(crate::sim::mission::MissionType::Move)
+    {
+        return predicted;
+    }
+    let Some(mover_slot) = entities.slot_of(mover.stable_id()) else {
+        return predicted;
+    };
+    let mover_core = entities.core_at(mover_slot);
+    let mover_facts = mover_core.mover_facts();
+    let mover_mission = entities.mission_at(mover_slot);
+    if mover_mission.effective().known() != Some(crate::sim::mission::MissionType::Move)
         || !(mover_facts.regular_crusher() || mover_facts.omni_crusher())
     {
         return predicted;
     }
-    let Some(victim) = target.object_id().and_then(|id| entities.get(id)) else {
+    let Some((victim, victim_status)) = target
+        .object_id()
+        .and_then(|id| entities.get_with_status(id))
+    else {
         return predicted;
     };
     if victim.category() == EntityCategory::Infantry
-        && victim.is_active()
-        && !victim.lifecycle.in_limbo()
+        && victim_status.is_active()
+        && !victim_status.in_limbo()
         && !victim.is_falling_down()
         && victim.active_tube().is_none()
-        && victim.on_bridge() == mover.on_bridge()
+        && victim_status.on_bridge() == mover_core.status().on_bridge()
         && victim.locomotor.as_ref().is_some_and(|loco| {
             loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk
         })

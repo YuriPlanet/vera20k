@@ -381,6 +381,7 @@ impl App {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
     ) -> Result<()> {
+        crate::app::frontend::status_screen::apply_import_events(startup.asset_import_mut());
         let error = frontend
             .main_menu
             .ensure_shell_error(|| crate::i18n::tr("VERA:MenuResourcesMissing"))
@@ -610,10 +611,6 @@ impl App {
                 if crate::util::folder_picker::cancel_import() {
                     state.startup.asset_import_mut().cancel_copy();
                 }
-                state.platform.window.request_redraw();
-            }
-            Action::CloseImport => {
-                state.startup.asset_import_mut().close();
                 state.platform.window.request_redraw();
             }
             Action::OpenGameFolder => {

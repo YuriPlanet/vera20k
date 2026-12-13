@@ -37,10 +37,15 @@ fn create_overlap(rules: &RuleSet, count: usize, dog_cell: (u16, u16)) -> (Simul
         let id = sim
             .spawn_object("DESO", "Americans", rx, ry, 0, rules)
             .unwrap();
-        let actor = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
+        let (actor, mut hot) = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(id)
+            .unwrap();
         actor.mission_leaf.set_infantry_doing_verified(27).unwrap();
         let frame = 13 + index as u32;
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Guard),
             suspended: MissionId::NONE,
             queued: MissionId::NONE,
@@ -105,9 +110,8 @@ fn create_overlap(rules: &RuleSet, count: usize, dog_cell: (u16, u16)) -> (Simul
         sim.test_parts()
             .substrate
             .entities
-            .get(dog)
+            .health(dog)
             .unwrap()
-            .health
             .current(),
         100
     );
@@ -142,9 +146,8 @@ fn overlapping_stock_fields_apply_one_combined_damage_packet() {
         sim.test_parts()
             .substrate
             .entities
-            .get(dog)
+            .health(dog)
             .unwrap()
-            .health
             .current(),
         100 - sample["base_damage"].as_i64().unwrap() as i32,
         "the stock aggregate reaches one concrete Infantry receiver"
@@ -232,7 +235,7 @@ fn saved_deso_fields_decay_on_the_first_resumed_frame() {
         sample["level_bits"]
     );
     assert_eq!(
-        parts.substrate.entities.get(dog).unwrap().health.current(),
+        parts.substrate.entities.health(dog).unwrap().current(),
         100 - sample["base_damage"].as_i64().unwrap() as i32
     );
 }
@@ -303,8 +306,8 @@ fn stock_dog_survives_first_pulse_from_three_real_deso_fields() {
             .test_parts()
             .substrate
             .entities
-            .get(dog)
-            .map(|actor| actor.health.current());
+            .health(dog)
+            .map(|health| health.current());
         assert_eq!(
             health,
             Some(expected_health),
@@ -317,9 +320,8 @@ fn stock_dog_survives_first_pulse_from_three_real_deso_fields() {
                     sim.test_parts()
                         .substrate
                         .entities
-                        .get(dog)
+                        .health(dog)
                         .unwrap()
-                        .health
                         .current(),
                     expected_health,
                     "the survivor is not hit between application boundaries"
@@ -330,8 +332,8 @@ fn stock_dog_survives_first_pulse_from_three_real_deso_fields() {
                 sim.test_parts()
                     .substrate
                     .entities
-                    .get(dog)
-                    .is_none_or(|actor| actor.health.current() <= 0),
+                    .health(dog)
+                    .is_none_or(|health| health.current() <= 0),
                 "the next pulse kills the one-HP survivor through the real receiver"
             );
         }

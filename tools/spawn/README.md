@@ -92,6 +92,10 @@ by every `-SPAWN` launch, one human against computer houses included
 * `VERA20K_SPAWN_LEAVE_AT_FRAME=N` presses Leave once the match has reached
   simulation frame N, then Continue on the score page, so the game ends by
   itself after a set stretch of the match.
+* `VERA20K_SPAWN_CAMERA_CELL=X,Y` centers the opening view of a measured
+  match on that map cell. It requires `VERA20K_SPAWN_FRAME_COST` and keeps
+  the normal zoom, fog of war and player seat. An invalid cell leaves the
+  opening camera unchanged.
 * `VERA20K_SPAWN_FRAME_COST=N` counts, from simulation frame N on, what the
   match costs the game's main thread, in that thread's own CPU time, so a wait
   for the display or for a tick on the simulation thread costs nothing.

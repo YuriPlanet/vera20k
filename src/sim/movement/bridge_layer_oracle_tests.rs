@@ -21,7 +21,7 @@ fn native_bridge_fresh_drive_ship_queries_survive_snapshot() {
         let mut sim = Simulation::new();
         sim.interner = crate::sim::intern::test_interner();
         sim.map.resolved_terrain = Some(terrain.clone());
-        let mut entity = candidate(input, 1, "DEFENDER");
+        let (mut entity, hot) = candidate(input, 1, "DEFENDER");
         // Drive4AF540/Ship69EC50, including base55A6C0, initialize a null
         // retained head. The Rust owner stores that fresh payload lazily.
         if let Some(loco) = entity.locomotor.as_mut() {
@@ -30,7 +30,7 @@ fn native_bridge_fresh_drive_ship_queries_survive_snapshot() {
         if let Some(loco) = entity.locomotor.as_mut() {
             let _ = loco.install_ship_state_for_test(None);
         };
-        sim.substrate.entities.insert(entity);
+        sim.substrate.entities.insert_with_hot_for_test(entity, hot);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 1, 0, context, 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
@@ -93,9 +93,10 @@ fn native_bridge_layers_match_all_416_original_rows() {
         } else {
             let mut sim = Simulation::new();
             sim.map.resolved_terrain = Some(terrain.clone());
+            let (entity, hot) = candidate(input, 1, "DEFENDER");
             sim.substrate
                 .entities
-                .insert(candidate(input, 1, "DEFENDER"));
+                .insert_with_hot_for_test(entity, hot);
             foot_navigation_coordinate(
                 &sim.substrate.entities,
                 sim.map.resolved_terrain.as_ref(),

@@ -3,6 +3,30 @@
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
   "generated": "2026-12-13",
   "files": {
+    "en/phobos-sell-buildup-length.md": {
+      "status": "ok",
+      "note": "AI review: Phobos BuildingClass_AnimationAI_SellBuildup at 0x4511D6, the rulesmd.ini BuildingType key and its 23 default, the archive-less Selling gate, stock and Phobos-off behaviour, the rules digest and VERA owners checked",
+      "hash": "68e8e71afdafb22fe5418e317470dec9e9ff48664bf61daa36591c10bf70f17e",
+      "updated": "2026-12-13T14:50:38Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-sell-buildup-length.md": {
+      "status": "ok",
+      "note": "AI review: German translation of the reviewed English page; the hook, key location, default, sale gate and VERA owners checked",
+      "hash": "2422cb5d2ddaa95ae5f23cdd1fe9e515d62d8f2506b40e37d75894dd42791eb5",
+      "updated": "2026-12-13T14:50:38Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-sell-buildup-length.md": {
+      "status": "ok",
+      "note": "AI review: Chinese translation of the reviewed English page; the hook, key location, default, sale gate and VERA owners checked",
+      "hash": "8a2a9a6ac973f95717c7719eb56042ecf118e3509edad3c8eb60a5f71519c10e",
+      "updated": "2026-12-13T14:50:38Z",
+      "ai": true,
+      "human": false
+    },
     "en/phobos-pose-dir-split.md": {
       "status": "ok",
       "note": "AI review: Phobos PoseDir.Production/PoseDir.Field wired into the existing GetLandingDir branches and production exits, incl. ExtendedAircraftMissions, HoverPad PadAircraft spawn, rules digest and VERA owners; custom landing-directions owns LandingDir/docking",
@@ -1080,6 +1104,30 @@
       "note": "AI review: checked the 0x7410BB hook, U13's saved-error return at 0x741300, the Vehicle-only UnitTypeExt read, global/type fallback, OmniFire 0x736E6E, the fixed-Vehicle gate, config hash and tests",
       "hash": "021932bb8a10b1cca0e62356e24e84c3c13e47e0ef6fd2f46b3bb656ce1a8a82",
       "updated": "2026-12-12T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-zshape-point-move-buildup.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos BuildingClass_Draw_ZShapePointMove 0x43D6E5, Apply 0x43D6EF, Skip 0x43D712, the ART read Body.cpp:375, ArtEntry::z_shape_point_move_on_buildup, the draw helper, focused tests and docs",
+      "hash": "262c9189eba0b1a5351fa730f0d0d3893c166c93b82f101b70009dc6b34b96f9",
+      "updated": "2026-12-13T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-zshape-point-move-buildup.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos BuildingClass_Draw_ZShapePointMove 0x43D6E5, Apply 0x43D6EF, Skip 0x43D712, the ART read Body.cpp:375, ArtEntry::z_shape_point_move_on_buildup, the draw helper, focused tests and docs",
+      "hash": "00ff640b172926243eaf1e668f1393c0918191f983c288b861306721f051c106",
+      "updated": "2026-12-13T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-zshape-point-move-buildup.md": {
+      "status": "ok",
+      "note": "AI review: checked Phobos BuildingClass_Draw_ZShapePointMove 0x43D6E5, Apply 0x43D6EF, Skip 0x43D712, the ART read Body.cpp:375, ArtEntry::z_shape_point_move_on_buildup, the draw helper, focused tests and docs",
+      "hash": "eab11dfb8d27073a79be0925c86c96cbe291755bf210afbd00c46fa2a0354ca2",
+      "updated": "2026-12-13T00:00:00Z",
       "ai": true,
       "human": false
     }

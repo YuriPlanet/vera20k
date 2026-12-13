@@ -394,21 +394,28 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
 
         let saved = Some(TargetKind::Entity(100));
         let mut listener = GameEntity::test_default(20, "MTNK", "Americans", 2, 2);
-        listener
-            .attack_target
-            .set_for_test(Some(TargetKind::Cell(8, 8)));
         listener.seldom.suspended_attack_target.set_for_test(saved);
-        listener.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Attack),
-            suspended: MissionId::from_known(MissionType::Guard),
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
         world.substrate.entities.insert(listener);
+        let (_, mut listener_hot) = world
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(20)
+            .unwrap();
+        listener_hot
+            .mission_mut()
+            .apply_test_fixture(MissionTestFixture {
+                current: MissionId::from_known(MissionType::Attack),
+                suspended: MissionId::from_known(MissionType::Guard),
+                queued: MissionId::NONE,
+                movement_bypass_latch: 0,
+                handler_state: 0,
+                mission_start_frame: 0,
+                ai_counter: 0,
+                dispatch_timer: MissionDispatchTimer::at_frame(0),
+            });
+        listener_hot
+            .attack_target_mut()
+            .set_for_test(Some(TargetKind::Cell(8, 8)));
         if present {
             // Explicit admission controls, not a simulated death/limbo
             // transition. Terrain remains in its real owning store.
@@ -451,18 +458,18 @@ fn cell_expiry_restores_terrain_target_independently_of_damage_collection() {
             None,
             "{label}"
         );
-        let listener = world.substrate.entities.get(20).unwrap();
+        let listener_mission = world.substrate.entities.mission(20).unwrap();
         assert_eq!(
-            listener.attack_target.target(),
+            world.substrate.entities.attack_target_of(20),
             admitted.then_some(saved.unwrap()),
             "{label}"
         );
         assert_eq!(
-            listener.mission.current(),
+            listener_mission.current(),
             MissionId::from_known(MissionType::Guard),
             "{label}"
         );
-        assert_eq!(listener.mission.suspended(), MissionId::NONE, "{label}");
+        assert_eq!(listener_mission.suspended(), MissionId::NONE, "{label}");
         assert_eq!(
             result.cell_target_detaches,
             vec![CellTargetDetach {
@@ -622,9 +629,9 @@ fn gsi_04_07_damage_receiver_pipeline_source_admission_and_house_snapshot() {
             ids,
             captured_houses,
             [
-                entities.get(1).unwrap().health.current(),
-                entities.get(2).unwrap().health.current(),
-                entities.get(3).unwrap().health.current(),
+                entities.health(1).unwrap().current(),
+                entities.health(2).unwrap().current(),
+                entities.health(3).unwrap().current(),
             ],
         )
     }
@@ -706,12 +713,16 @@ fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
         let mut source = GameEntity::test_default(1, "SOURCE", "SourceHouse", 5, 5);
         source.set_type_ref_for_test(source_type);
         source.set_category_for_test(EntityCategory::Aircraft);
-        source.lifecycle.set_cell_marked_for_test(true);
         source.position.set_sub_x_for_test(SimFixed::from_num(128));
         source.position.set_sub_y_for_test(SimFixed::from_num(128));
         source.position.set_z_for_test(4);
         source.position.set_exact_z_leptons_for_test(Some(4 * 256));
         entities.insert(source);
+        entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         let bucket = crate::sim::occupancy::air_spatial_bucket_index(5, 5, 10, 10);
         entities.set_air_membership(1, Some(bucket), 1);
 
@@ -809,12 +820,15 @@ fn bridge_layer_test_fixture() -> (
 
     let ground = GameEntity::test_default(1, "MTNK", "Soviet", 5, 5);
     let mut bridge = GameEntity::test_default(2, "MTNK", "Soviet", 5, 5);
-    bridge.set_on_bridge(true);
     bridge.position.set_z_for_test(4);
 
     let mut entities = EntityStore::new();
     entities.insert(ground);
     entities.insert(bridge);
+    entities
+        .status_mut_for_test(2)
+        .unwrap()
+        .set_on_bridge_for_test(true);
 
     let mut occupancy = OccupancyGrid::new();
     prepend_ground(&mut occupancy, 5, 5, 1);

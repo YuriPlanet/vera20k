@@ -50,14 +50,14 @@ pub(crate) fn apply_foot_radiation(
     if !radiation_delay_admits(world.session.binary_frame(), rules) {
         return None;
     }
-    let entity = world.substrate.entities.get(stable_id)?;
+    let (entity, core) = world.substrate.entities.get_with_core(stable_id)?;
     // NPATCH (#2950, NPExt changelog item 38): an infantryman already at
     // Health 0 is a corpse in his InfDeath=1/2 death sequence; native
     // TechnoClass::ReceiveDamage reports Dead again (0x0070202E), so
     // radiation re-ran the death ladder. The corpse takes no radiation.
     if rules.spares_dead_infantry_from_radiation()
         && entity.category() == EntityCategory::Infantry
-        && entity.health.current() <= 0
+        && !core.is_alive()
     {
         return None;
     }
@@ -69,23 +69,21 @@ pub(crate) fn apply_foot_radiation(
             .object_type(entity.type_ref(), rules)
             .and_then(|object| object.promotion_abilities())
             .is_some_and(|abilities| abilities.rad_immune(entity.veterancy.raw()));
-    let immune_to_radiation = world
-        .substrate
-        .entities
-        .mover_facts(stable_id)
-        .is_some_and(|facts| facts.immune_to_radiation());
+    let immune_to_radiation = core.mover_facts().immune_to_radiation();
+    let status = core.status();
     if !matches!(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-    ) || !entity.lifecycle.object_alive()
+    ) || !status.is_object_alive()
         || entity.temporal.chain_head().is_some()
         || entity.module_immune(Radiation, rad_immune || immune_to_radiation)
         || crate::sim::movement::air_movement::is_high_flying(
             entity,
+            status,
             world.map.resolved_terrain.as_ref(),
             Some((rules, &world.interner)),
         )
-        || entity.lifecycle.in_limbo()
+        || status.in_limbo()
     {
         return None;
     }
@@ -212,12 +210,7 @@ pub(crate) fn apply_foot_radiation(
                 if receipt.is_some() {
                     last_receipt = receipt;
                 }
-                if !world
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .is_some_and(|entity| entity.lifecycle.object_alive())
-                {
+                if !world.substrate.entities.is_object_alive(stable_id) {
                     break 'groups;
                 }
                 if level >= remain {
@@ -441,13 +434,13 @@ pub(crate) fn apply_building_radiation(
         return None;
     }
     let (origin, foundation, exempt) = {
-        let entity = world.substrate.entities.get(stable_id)?;
+        let (entity, status) = world.substrate.entities.get_with_status(stable_id)?;
         if entity.category() != EntityCategory::Structure
-            || !entity.lifecycle.object_alive()
-            || entity.lifecycle.in_limbo()
-            || entity.is_warped_out()
+            || !status.is_object_alive()
+            || status.in_limbo()
+            || status.is_warped_out()
             || entity.temporal.chain_head().is_some()
-            || entity.ai_frozen()
+            || entity.ai_frozen(status)
         {
             return None;
         }
@@ -540,12 +533,7 @@ pub(crate) fn apply_building_radiation(
                 if receipt.is_some() {
                     last_receipt = receipt;
                 }
-                if !world
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .is_some_and(|entity| entity.lifecycle.object_alive())
-                {
+                if !world.substrate.entities.is_object_alive(stable_id) {
                     break 'cells;
                 }
                 if level >= remain {

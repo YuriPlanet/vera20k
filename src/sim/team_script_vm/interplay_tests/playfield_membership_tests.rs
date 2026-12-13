@@ -101,13 +101,13 @@ fn reinforcement_scene(
         .stable_id();
     let (team, _) = sim.team_script_vm().team_for_member(actor).unwrap();
     assert!(!inside(&sim, actor), "the authored origin is off-playfield");
-    let entity = sim.entities().get(actor).unwrap();
+    let status = sim.entities().status(actor).unwrap();
     assert!(
-        !entity.in_playfield(),
+        !status.in_playfield(),
         "Unlimbo establishes false naturally"
     );
-    assert!(entity.lifecycle.object_alive());
-    assert!(!entity.lifecycle.in_limbo());
+    assert!(status.is_object_alive());
+    assert!(!status.in_limbo());
     Some((sim, retail.rules, overlays, team, actor))
 }
 
@@ -143,7 +143,7 @@ fn authored_reinforcement_crosses_then_foot_ai_admits_before_the_next_process() 
                     "Hold/Translate cruise, phase {phase}"
                 );
                 assert!(
-                    !entity.in_playfield(),
+                    !sim.entities().in_playfield(actor),
                     "a cruising cell change is not a native PerCell membership writer"
                 );
                 crossed = true;
@@ -155,7 +155,7 @@ fn authored_reinforcement_crosses_then_foot_ai_admits_before_the_next_process() 
             "the real Team script must fly the Rocketeer inside"
         );
         tick(&mut sim, &rules, &overlays);
-        assert_eq!(sim.entities().get(actor).unwrap().in_playfield(), balloon);
+        assert_eq!(sim.entities().in_playfield(actor), balloon);
 
         for _ in 0..360 {
             if sim.team_script_vm().vm().team(team).is_none() {
@@ -168,11 +168,11 @@ fn authored_reinforcement_crosses_then_foot_ai_admits_before_the_next_process() 
             "Move/24/EOF completes"
         );
         assert!(sim.team_script_vm().team_for_member(actor).is_none());
-        let entity = sim.entities().get(actor).unwrap();
-        assert!(entity.lifecycle.object_alive());
-        assert!(!entity.lifecycle.in_limbo());
+        let status = sim.entities().status(actor).unwrap();
+        assert!(status.is_object_alive());
+        assert!(!status.in_limbo());
         assert!(
-            entity.in_playfield(),
+            status.in_playfield(),
             "the nonballoon lands through real PerCell"
         );
         sim.occupancy()

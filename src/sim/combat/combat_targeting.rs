@@ -156,7 +156,7 @@ pub(crate) fn greatest_threat_for_entity(
     fire_world: Option<super::greatest_threat::ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,
 ) -> super::greatest_threat::ThreatScanOutcome {
-    let Some(entity) = entities.get(attacker_id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(attacker_id) else {
         return super::greatest_threat::ThreatScanOutcome::default();
     };
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
@@ -165,7 +165,13 @@ pub(crate) fn greatest_threat_for_entity(
     // Dummy target: no current target when acquiring fresh.
     let snapshot = AttackerSnapshot {
         scan_mission: mask,
-        ..build_attacker_snapshot(entity, TargetKind::Entity(0), None)
+        ..build_attacker_snapshot(
+            entity,
+            entities.body_facing_at(slot),
+            entities.mission_at(slot),
+            TargetKind::Entity(0),
+            None,
+        )
     };
     super::greatest_threat::greatest_threat(
         entities,
@@ -253,6 +259,7 @@ pub(crate) fn retaliation_weapon_index(
     let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
     let source_as_target = techno_target_facts(
         source,
+        entities.status(source.stable_id()).unwrap_or_default(),
         source_type,
         terrain,
         allied,
@@ -263,7 +270,11 @@ pub(crate) fn retaliation_weapon_index(
     what_weapon_should_i_use(
         rules,
         victim_type,
-        &attacker_facts(victim, victim_type),
+        &attacker_facts(
+            victim,
+            entities.mission(victim.stable_id()).unwrap_or_default(),
+            victim_type,
+        ),
         Some(&source_as_target),
         |index| {
             super::combat_weapon::get_weapon(victim, victim_type, index, entities, rules, interner)
@@ -299,16 +310,18 @@ pub(crate) fn should_retaliate(
     use crate::rules::object_type::Ability;
     let entities = entity_store;
     let interner = string_interner;
-    let (Some(victim), Some(source)) = (entities.get(victim_id), entities.get(source_id)) else {
+    let (Some((victim_slot, victim)), Some(source)) =
+        (entities.get_in_hot_slot(victim_id), entities.get(source_id))
+    else {
         return false;
     };
+    let victim_core = entities.core_at(victim_slot);
+    let victim_target = victim_core.attack_target().target();
+    let victim_status = victim_core.status();
+    let victim_mission = entities.mission_at(victim_slot);
     // The receiver asks only in its surviving arms; a victim the represented
     // lifecycle already retired cannot be one.
-    if !victim.is_alive()
-        || victim.death.is_dying()
-        || !victim.lifecycle.object_alive()
-        || victim.lifecycle.in_limbo()
-    {
+    if !victim_status.reachable_in_cell_list(victim_core.is_alive()) {
         return false;
     }
     let (Some(victim_type), Some(source_type)) = (
@@ -342,8 +355,8 @@ pub(crate) fn should_retaliate(
     // has a Target; `0x00708867` the mission's `Retaliate=`.
     if capture_manager_is_full(entities, interner, victim.stable_id(), rules)
         || victim.spawn_manager().is_some()
-        || ((human || rules.npatch_fixes()) && victim.attack_target.target().is_some())
-        || crate::sim::mission::control::current_control(rules, &victim.mission)
+        || ((human || rules.npatch_fixes()) && victim_target.is_some())
+        || crate::sim::mission::control::current_control(rules, &victim_mission)
             .is_some_and(|entry| !entry.retaliate)
     {
         return false;
@@ -438,7 +451,7 @@ pub(crate) fn should_retaliate(
         // Let the hit itself identify a neutral attacker during that order.
         if !rules.general.player_return_fire && victim.category() != EntityCategory::Structure {
             use crate::sim::mission::MissionType;
-            match victim.mission.current().known() {
+            match victim_mission.current().known() {
                 Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Patrol) => {}
                 Some(MissionType::Move)
                     if victim.seldom.mega_mission.is_attack_move()
@@ -464,7 +477,7 @@ pub(crate) fn should_retaliate(
         .get(&victim.owner())
         .and_then(|house| house.enemy_house());
     if !human
-        && let Some(TargetKind::Entity(current_id)) = victim.attack_target.target()
+        && let Some(TargetKind::Entity(current_id)) = victim_target
         && let (Some(current_score), Some(source_score)) = (
             calculate_ai_threat_score(
                 entities,
@@ -554,25 +567,22 @@ pub(crate) fn slave_miner_should_return_fire(
     }
     let entities = entity_store;
     let interner = string_interner;
-    let (Some(victim), Some(source)) = (entities.get(victim_id), entities.get(source_id)) else {
+    let Some((victim, core, mission)) = entities.get_with_core_and_mission(victim_id) else {
         return false;
     };
-    if !victim.is_alive()
-        || victim.death.is_dying()
-        || !victim.lifecycle.object_alive()
-        || victim.lifecycle.in_limbo()
-        || victim.constructing_or_selling()
+    let Some((source, source_core)) = entities.get_with_core(source_id) else {
+        return false;
+    };
+    if !core.status().reachable_in_cell_list(core.is_alive())
+        || mission.is_constructing_or_selling()
         || matches!(
-            victim.mission.queued().known(),
+            mission.queued().known(),
             Some(
                 crate::sim::mission::MissionType::Selling
                     | crate::sim::mission::MissionType::Construction
             )
         )
-        || !source.is_alive()
-        || source.death.is_dying()
-        || !source.lifecycle.object_alive()
-        || source.lifecycle.in_limbo()
+        || !source_core.status().reachable_in_cell_list(source_core.is_alive())
     {
         return false;
     }
@@ -580,11 +590,11 @@ pub(crate) fn slave_miner_should_return_fire(
         // A mobile miner must be on a mission that runs the passive scan
         // to release the target once it leaves range.
         EntityCategory::Unit => matches!(
-            victim.mission.current().known(),
+            mission.current().known(),
             Some(crate::sim::mission::MissionType::Move | crate::sim::mission::MissionType::Guard)
         ),
         EntityCategory::Structure => matches!(
-            victim.mission.current().known(),
+            mission.current().known(),
             Some(
                 crate::sim::mission::MissionType::Guard
                     | crate::sim::mission::MissionType::Sticky
@@ -606,7 +616,7 @@ pub(crate) fn slave_miner_should_return_fire(
         return false;
     };
     if !victim_type.can_retaliate
-        || victim.attack_target.target().is_some()
+        || core.attack_target().target().is_some()
         || victim.parasite.eater() == Some(source_id)
     {
         return false;
@@ -872,9 +882,9 @@ pub(crate) fn mark_slave_miner_return_fire_acquired(
     target_id: u64,
     attacker_id: u64,
 ) {
-    if entities.get(target_id).is_some_and(|entity| {
+    if entities.get_with_core(target_id).is_some_and(|(entity, core)| {
         entity.category() == EntityCategory::Unit
-            && entity.attack_target.target() == Some(TargetKind::Entity(attacker_id))
+            && core.attack_target().target() == Some(TargetKind::Entity(attacker_id))
     }) && let Some(scan) = entities.passive_scan_mut(target_id)
     {
         scan.mark_acquired();
@@ -897,6 +907,8 @@ pub(super) fn retaliation_score_refuses(current: MaskedX87Value, attacker: Maske
 /// field reads.
 pub(crate) fn build_attacker_snapshot(
     entity: &GameEntity,
+    body_facing: crate::sim::movement::FacingClass,
+    mission: crate::sim::mission::MissionCom,
     target: TargetKind,
     garrison: Option<GarrisonSnapshot>,
 ) -> AttackerSnapshot {
@@ -914,9 +926,9 @@ pub(crate) fn build_attacker_snapshot(
         type_id: entity.type_ref(),
         veterancy: entity.veterancy.rank(),
         barrel_facing: entity.barrel_facing,
-        hull_facing: entity.body_facing,
+        hull_facing: body_facing,
         garrison,
-        scan_mission: threat_range::scan_mission_for(entity),
+        scan_mission: threat_range::scan_mission_for(mission),
         building_shot: None,
     }
 }

@@ -228,7 +228,7 @@ fn native_loop_consumption_rotates_head_and_updates_pending() {
 #[test]
 fn edit_append_commit_preserves_missions_and_shares_same_frame_nodes() {
     let (mut sim, rules, owner) = fixture();
-    let before = sim.substrate.entities.get(1).unwrap().mission.clone();
+    let before = sim.substrate.entities.mission(1).unwrap();
     append(&mut sim, &rules, owner, 1, (12, 15));
     append(&mut sim, &rules, owner, 2, (12, 15));
     assert_eq!(sim.planning.nodes.len(), 1);
@@ -240,7 +240,7 @@ fn edit_append_commit_preserves_missions_and_shares_same_frame_nodes() {
             .collect::<Vec<_>>(),
         vec![1, 2]
     );
-    assert_eq!(sim.substrate.entities.get(1).unwrap().mission, before);
+    assert_eq!(sim.substrate.entities.mission(1).unwrap(), before);
     assert!(
         planning_paths(
             &sim.substrate.entities,
@@ -326,8 +326,12 @@ fn fixture() -> (Simulation, RuleSet, InternedId) {
             actor,
             crate::map::entities::EntityCategory::Unit,
         );
-        let entity = sim.substrate.entities.get_mut(actor).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(false);
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(actor)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         entity.seldom.in_logic_vector.set_for_test(true);
         entity.locomotor = Some(
             crate::sim::movement::locomotor::LocomotorState::from_object_type(
@@ -490,9 +494,8 @@ fn custom_snapshot_resumes_a_shared_plan_through_source_scoped_commands() {
     for actor in [1, 2] {
         sim.substrate
             .entities
-            .get_mut(actor)
+            .mission_mut_for_test(actor)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     }
     append_shared(&mut sim, &rules, primary, 0, 1, (12, 15));
@@ -517,13 +520,18 @@ fn native_commit_admission_rows_match_production_mission_and_target_query() {
     for row in rows["commit_admissions"].as_array().unwrap() {
         let (mut sim, rules, owner) = fixture();
         append(&mut sim, &rules, owner, 1, (12, 15));
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.mission.set_current_for_test(
-            crate::sim::mission::MissionId::from_raw(row["mission"].as_i64().unwrap() as i32),
-            0,
-        );
-        entity
-            .attack_target
+        sim.substrate
+            .entities
+            .mission_mut_for_test(1)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_raw(row["mission"].as_i64().unwrap() as i32),
+                0,
+            );
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
             .set_for_test(match row["target_kind"].as_str().unwrap() {
                 "none" => None,
                 "cell" => Some(crate::sim::combat::TargetKind::Cell(10, 12)),
@@ -587,9 +595,8 @@ fn guard_commit_consumes_first_node_stages_deliberate_and_retains_next_node() {
     append(&mut sim, &rules, owner, 1, (16, 15));
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -603,7 +610,7 @@ fn guard_commit_consumes_first_node_stages_deliberate_and_retains_next_node() {
     assert_eq!(path.nodes.len(), 1);
     assert_eq!(path.pending, -1);
     assert_eq!(path.current.as_ref().unwrap().payload()[22], 2);
-    let mission = &sim.substrate.entities.get(1).unwrap().mission;
+    let mission = sim.substrate.entities.mission(1).unwrap();
     assert_eq!(
         mission.current().known(),
         Some(crate::sim::mission::MissionType::Deliberate)
@@ -687,9 +694,8 @@ fn ownership_transfer_detaches_path_preserves_generated_event_and_restores_snaps
     for (actor, mission) in [(1, MissionType::Guard), (2, MissionType::Move)] {
         sim.substrate
             .entities
-            .get_mut(actor)
+            .mission_mut_for_test(actor)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(mission), 0);
     }
     sim.session.set_binary_frame_for_test(4);
@@ -839,9 +845,8 @@ fn same_batch_commit_precedes_staged_edit_and_next_batch_commit_starts_path() {
     sim.session.set_binary_frame_for_test(4);
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -1684,9 +1689,8 @@ fn planned_force_attack_preserves_admitted_friendly_target_through_native_dispat
     );
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -1732,9 +1736,8 @@ fn planned_force_attack_preserves_admitted_friendly_target_through_native_dispat
     assert_eq!(
         sim.substrate
             .entities
-            .get(1)
+            .attack_target(1)
             .unwrap()
-            .attack_target
             .target(),
         Some(crate::sim::combat::TargetKind::Entity(2))
     );
@@ -1834,9 +1837,8 @@ fn captured_actor_path_commits_for_current_house_and_preserves_original_issuer()
     );
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             0,
@@ -2296,9 +2298,8 @@ fn closed_move_patrol_dispatches_attack_move_through_the_production_receiver() {
     }
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
     apply(&mut sim, &rules, commit);
@@ -2442,13 +2443,13 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
         actor.current_leg.as_ref().unwrap().target
     );
     {
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .mission
-            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
-        entity
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(2)));
+        let (entity, mission) = sim.substrate.entities.get_mut_with_mission(1).unwrap();
+        mission.set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
         entity.seldom.mega_mission =
             MegaMission::for_test(true, Some(TargetKind::Cell(16, 15)), None, true);
     }
@@ -2468,10 +2469,12 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
         None,
     );
     let actor = &graph.actors[0];
+    let (target_entity, target_status) = sim.substrate.entities.get_with_status(2).unwrap();
     assert_eq!(
         actor.current_leg.as_ref().unwrap().target,
         crate::sim::movement::ground_pose::object_get_coords(
-            sim.substrate.entities.get(2).unwrap(),
+            target_entity,
+            target_status.on_bridge(),
             None
         )
     );
@@ -2543,9 +2546,8 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
     );
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     let graph = planning_draw_graph(
         &sim.substrate.entities,
@@ -2768,10 +2770,12 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
         (2, false, (24, 15)),
         (3, true, (30, 15)),
     ] {
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(target.0, target.1)));
@@ -2798,20 +2802,27 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
 
     // Idle Guard and idle AreaGuard draw nothing even when selected.
     {
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(1)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     }
     assert!(sim.planning_draw_graph(owner, None, None).actors.is_empty());
 
     {
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(1)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::AreaGuard), 0);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(None);
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
         entity.navigation.set_nav_com_for_test(None);
-        entity.attack_target.set_for_test(None);
     }
     assert!(sim.planning_draw_graph(owner, None, None).actors.is_empty());
 
@@ -2835,10 +2846,12 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
 
     // Attack-Move without an active target shows the AttackMove badge on current_leg.
     {
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(1)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(26, 20)));
@@ -2860,13 +2873,17 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
     // Attack-Move while engaging an enemy shows current_leg to the target and
     // mega_leg to the Attack-Move destination with the AttackMove badge.
     {
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(1)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
-        entity
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(3)));
+        let entity = sim.substrate.entities.get_mut(1).unwrap();
         entity.seldom.mega_mission =
             MegaMission::for_test(true, Some(TargetKind::Cell(26, 20)), None, true);
     }
@@ -2875,6 +2892,7 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
     let actor = &graph.actors[0];
     let enemy_coord = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(3).unwrap(),
+        sim.substrate.entities.on_bridge(3),
         None,
     );
     assert_eq!(actor.current_leg.as_ref().unwrap().target, enemy_coord);
@@ -2890,8 +2908,12 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
 
     // A selected moving unit in limbo emits only the destination marker.
     {
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(true);
+        sim.substrate
+            .entities
+            .status_mut_for_test(1)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(true);
     }
     let graph = sim.planning_draw_graph(owner, None, None);
     assert_eq!(graph.actors.len(), 1);
@@ -2925,9 +2947,8 @@ fn deliberate_waiting_unit_draws_popped_order_leg_even_after_last_node() {
     apply(&mut sim, &rules, order);
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
 
     // Committing pops the sole node and puts the unit into Deliberate while
@@ -2936,7 +2957,7 @@ fn deliberate_waiting_unit_draws_popped_order_leg_even_after_last_node() {
     apply(&mut sim, &rules, commit);
     assert!(sim.planning.paths[&1].nodes.is_empty());
     assert_eq!(
-        sim.substrate.entities.get(1).unwrap().mission.current().known(),
+        sim.substrate.entities.mission(1).unwrap().current().known(),
         Some(MissionType::Deliberate)
     );
 
@@ -2962,9 +2983,8 @@ fn deliberate_waiting_unit_draws_popped_order_leg_even_after_last_node() {
     append(&mut sim, &rules, owner, 2, (20, 15));
     sim.substrate
         .entities
-        .get_mut(2)
+        .mission_mut_for_test(2)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
     apply(&mut sim, &rules, commit);
@@ -3020,9 +3040,9 @@ fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_ru
     for id in [4, 5] {
         sim.substrate
             .entities
-            .get_mut(id)
+            .status_mut_for_test(id)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
     }
 
@@ -3034,23 +3054,29 @@ fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_ru
     sim.change_owner(3, enemy);
 
     for (id, dest) in [(1, (15, 16)), (2, (19, 20)), (5, (28, 29))] {
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(dest.0, dest.1)));
         entity.seldom.selection.select();
     }
     {
-        let structure = sim.substrate.entities.get_mut(4).unwrap();
-        structure
-            .mission
+        sim.substrate
+            .entities
+            .mission_mut_for_test(4)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
-        structure
-            .attack_target
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(4)
+            .unwrap()
             .set_for_test(Some(TargetKind::Entity(3)));
+        let structure = sim.substrate.entities.get_mut(4).unwrap();
         structure.seldom.selection.select();
     }
 
@@ -3066,6 +3092,7 @@ fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_ru
     );
     let enemy_coord = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(3).unwrap(),
+        sim.substrate.entities.on_bridge(3),
         None,
     );
     assert_eq!(
@@ -3081,9 +3108,8 @@ fn selected_structures_aircraft_allies_and_custom_grants_follow_active_action_ru
     for idle in [MissionType::Guard, MissionType::AreaGuard] {
         sim.substrate
             .entities
-            .get_mut(4)
+            .mission_mut_for_test(4)
             .unwrap()
-            .mission
             .set_current_for_test(MissionId::from_known(idle), 0);
         let ids: Vec<_> = sim
             .planning_draw_graph(owner, None, None)
@@ -3156,9 +3182,8 @@ fn deliberate_edge_cases_cover_token_fallback_dead_target_and_no_token() {
     super::initialize_planning_token(&mut sim.planning, 1);
     sim.substrate
         .entities
-        .get_mut(1)
+        .mission_mut_for_test(1)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Deliberate), 0);
 
     // Actor 2: popped planned Attack targeting actor 3, then actor 3 is removed ->
@@ -3178,9 +3203,8 @@ fn deliberate_edge_cases_cover_token_fallback_dead_target_and_no_token() {
     apply(&mut sim, &rules, order);
     sim.substrate
         .entities
-        .get_mut(2)
+        .mission_mut_for_test(2)
         .unwrap()
-        .mission
         .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
     apply(&mut sim, &rules, commit);
@@ -3194,10 +3218,16 @@ fn deliberate_edge_cases_cover_token_fallback_dead_target_and_no_token() {
         crate::map::entities::EntityCategory::Unit,
     );
     {
-        let entity = sim.substrate.entities.get_mut(4).unwrap();
-        entity.lifecycle.set_in_limbo_for_test(false);
-        entity
-            .mission
+        sim.substrate
+            .entities
+            .status_mut_for_test(4)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(4)
+            .unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Deliberate), 0);
     }
 
@@ -3207,6 +3237,7 @@ fn deliberate_edge_cases_cover_token_fallback_dead_target_and_no_token() {
     for (&actor_id, draw) in [1u64, 2u64].iter().zip(&graph.actors) {
         let own = crate::sim::movement::ground_pose::object_get_coords(
             sim.substrate.entities.get(actor_id).unwrap(),
+            sim.substrate.entities.on_bridge(actor_id),
             None,
         );
         let leg = draw.current_leg.as_ref().expect("fallback leg");
@@ -3214,4 +3245,102 @@ fn deliberate_edge_cases_cover_token_fallback_dead_target_and_no_token() {
         assert_eq!(leg.target, own);
         assert!(draw.connection.is_none());
     }
+}
+
+#[test]
+fn shared_waypoint_cost() {
+    use std::time::Instant;
+    for count in [128u64, 2048, 20_000] {
+        let (mut sim, rules, owner) = fixture();
+        for actor in 4..=count {
+            assert_eq!(sim.substrate.allocate_stable_id(), actor);
+            crate::sim::world::lifecycle_tests::insert_entity(
+                &mut sim,
+                actor,
+                crate::map::entities::EntityCategory::Unit,
+            );
+            sim.substrate
+                .entities
+                .status_mut_for_test(actor)
+                .unwrap()
+                .lifecycle_mut_for_test()
+                .set_in_limbo_for_test(false);
+        }
+        let selected: Vec<_> = (1..=count).collect();
+        let admitted = sim.planning_selection_has_capacity(owner, &selected);
+        assert!(admitted);
+        let start = Instant::now();
+        for &actor in &selected {
+            append(&mut sim, &rules, owner, actor, (12, 15));
+        }
+        let first = start.elapsed();
+        assert_eq!(
+            sim.planning_selection_check(&selected),
+            super::PlanningSelectionCheck::Admit
+        );
+        let check = start.elapsed() - first;
+        for &actor in &selected {
+            append(&mut sim, &rules, owner, actor, (13, 15));
+        }
+        let second = start.elapsed() - first - check;
+        assert_eq!(sim.planning.nodes.len(), 2);
+        assert!(
+            selected
+                .iter()
+                .all(|actor| sim.planning.paths[actor].nodes.len() == 2)
+        );
+        eprintln!(
+            "waypoint actors={count} admitted={admitted} first={first:?} check={check:?} extend={second:?}"
+        );
+    }
+}
+
+#[test]
+fn shared_control_budgets_are_per_actor_house() {
+    let (mut sim, rules, owner) = shared_plan_world();
+    sim.planning.house_charges[1] = 19_999;
+    assert!(!sim.planning_selection_has_capacity(owner, &[1, 2]));
+    assert!(sim.planning_selection_has_capacity(owner, &[1, 3]));
+    append_shared(&mut sim, &rules, owner, 0, 1, (12, 15));
+    assert_eq!(sim.planning.house_charges[1], 20_000);
+    assert!(sim.planning_selection_has_capacity(owner, &[1]));
+    assert!(!sim.planning_selection_has_capacity(owner, &[2]));
+}
+
+#[test]
+fn a_full_queue_retains_the_generated_leg_until_it_can_be_published() {
+    let (mut sim, rules, owner) = fixture();
+    for actor in [1, 2] {
+        append(&mut sim, &rules, owner, actor, (12, 15));
+        sim.substrate
+            .entities
+            .mission_mut(actor)
+            .unwrap()
+            .set_current_for_test(
+                crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+                0,
+            );
+    }
+    sim.dispatch_reserved_slots.total = crate::sim::command_queue::SINGLE_PLAYER_DOLIST_CAPACITY;
+    let commit = sim.encode_plan_commit_record(owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    assert_eq!(sim.planning.pending_publication.len(), 2);
+    assert_eq!(sim.pending_commands.native_len(), 0);
+    sim.dispatch_reserved_slots = Default::default();
+    sim.session.set_binary_frame_for_test(6);
+    sim.publish_planning_commands_for_test();
+    assert!(sim.planning.pending_publication.is_empty());
+    let sent: Vec<_> = sim
+        .pending_commands
+        .iter()
+        .map(|command| {
+            let record = command.record().unwrap();
+            assert_eq!(record.frame_stamp(), 10);
+            let (mission, flag) =
+                crate::sim::command::MegaMissionRecord::decode_planned(record).unwrap();
+            assert_eq!(flag, 2);
+            mission.source_id
+        })
+        .collect();
+    assert_eq!(sent, [1, 2]);
 }

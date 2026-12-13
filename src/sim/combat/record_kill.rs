@@ -512,10 +512,11 @@ fn record_kill_and_award(
         None
     };
     // 702FF0 awards experience before 703003..7031DC book the House fields.
-    if let Some(victim) = entities.get_mut(victim_id) {
+    if let Some((victim, victim_health)) = entities.get_mut_with_health(victim_id) {
         let count_killer = !victim.tracking_facts().dont_score();
         record_kill_credit(
             victim,
+            *victim_health,
             houses,
             killer_owner,
             points,
@@ -542,8 +543,8 @@ fn module_fatal_without_damage(
         return None;
     }
     let health = entities
-        .get(victim_id)
-        .map(|victim| victim.health.current())
+        .health(victim_id)
+        .map(super::Health::current)
         .filter(|&health| health > 0)?;
     let killer = match source {
         KillSource::Techno(Some(killer)) => killer,
@@ -814,12 +815,7 @@ impl crate::sim::world::Simulation {
     ) {
         if source.is_present() {
             for kind in [6, 4] {
-                if self
-                    .substrate
-                    .entities
-                    .get(victim)
-                    .is_some_and(|victim| victim.lifecycle.object_alive())
-                {
+                if self.substrate.entities.is_object_alive(victim) {
                     self.dispatch_object_tag_event(
                         victim,
                         kind,
@@ -835,11 +831,7 @@ impl crate::sim::world::Simulation {
         // test below, so for every class, while the object is alive.
         if context.rules().ares()
             && let KillSource::House(Some(house)) = source
-            && self
-                .substrate
-                .entities
-                .get(victim)
-                .is_some_and(|victim| victim.lifecycle.object_alive())
+            && self.substrate.entities.is_object_alive(victim)
         {
             self.dispatch_object_ares_event(
                 victim,
@@ -852,10 +844,10 @@ impl crate::sim::world::Simulation {
         //after its earlier6/4 callbacks have already returned. Original
         //Unit vt7F5C70+2C ->746E20 returns1; Aircraft vt7E22A4+2C
         //->41C180 returns2 (the shared multiplayer_checksum RTTI mapping).
-        let Some(entity) = self.substrate.entities.get(victim) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(victim) else {
             return;
         };
-        if !entity.lifecycle.object_alive() || entity.category() == EntityCategory::Unit {
+        if !status.is_object_alive() || entity.category() == EntityCategory::Unit {
             return;
         }
         // Ares 3.0 TechnoClass_RegisterDestruction_Trigger (10050650, hook
@@ -876,12 +868,7 @@ impl crate::sim::world::Simulation {
             if kind == 7 && !source.is_present() {
                 continue;
             }
-            if self
-                .substrate
-                .entities
-                .get(victim)
-                .is_some_and(|victim| victim.lifecycle.object_alive())
-            {
+            if self.substrate.entities.is_object_alive(victim) {
                 self.dispatch_object_tag_event(
                     victim,
                     kind,
@@ -944,6 +931,7 @@ pub use vera20k_sim_world::sim::combat::KillRecord;
 /// remains a separate presentation residual.
 fn record_kill_credit(
     victim: &mut crate::sim::game_entity::GameEntity,
+    victim_health: super::Health,
     houses: &mut crate::sim::houses::Houses,
     killer_owner: Option<InternedId>,
     points: i32,
@@ -952,7 +940,7 @@ fn record_kill_credit(
     callback: KillCallback,
 ) {
     let mark_recorded = callback == KillCallback::Terminal
-        || victim.health.current() == 0
+        || victim_health.current() == 0
         || killer_owner.is_some()
         || victim.crash.is_crashing();
     victim

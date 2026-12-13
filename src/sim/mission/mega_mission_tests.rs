@@ -149,7 +149,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
     let owner = sim.interner.intern("Owner");
     let enemy = sim.interner.intern("Enemy");
     let type_ref = sim.interner.intern(owner_type);
-    let mut entity = GameEntity::new_at_frame_zero_for_test(
+    let (mut entity, mut entity_hot) = GameEntity::new_at_frame_zero_for_test(
         OWNER,
         5,
         5,
@@ -163,16 +163,18 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
         0,
         category != EntityCategory::Infantry,
     );
-    entity.mission.apply_test_fixture(MissionTestFixture {
-        current: mission(int(&state["mission"]))?,
-        suspended: MissionId::NONE,
-        queued: mission(int(&state["queued_mission"]))?,
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: 0,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::at_frame(0),
-    });
+    entity_hot
+        .mission_mut_for_test()
+        .apply_test_fixture(MissionTestFixture {
+            current: mission(int(&state["mission"]))?,
+            suspended: MissionId::NONE,
+            queued: mission(int(&state["queued_mission"]))?,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
     // Queue_Mission's readiness reads the Locomotor's moving state.
     let mut locomotor = LocomotorState::for_test_kind(match category {
         EntityCategory::Unit => LocomotorKind::Drive,
@@ -182,16 +184,22 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
         assert!(locomotor.install_drive_state_for_test(Some(Default::default())));
     }
     entity.locomotor = Some(locomotor);
-    entity
-        .attack_target
-        .set_for_test(target(int(&state["current_target"]))?);
+    let current_target = target(int(&state["current_target"]))?;
     entity.seldom.mega_mission = mega_mission(state, unread_mission)?;
-    sim.substrate.entities.insert(entity);
+    let entity_id = entity.stable_id();
+    sim.substrate
+        .entities
+        .insert_with_hot_for_test(entity, entity_hot);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(entity_id)
+        .unwrap()
+        .set_for_test(current_target);
     let target_type = sim.interner.intern("U00");
     for id in 2..=4 {
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 30 + id as u16,
                 30,
@@ -239,19 +247,20 @@ fn compare_after(sim: &Simulation, row: &Value, unread_mission: Option<i64>, con
         mission(int(&state["mission"])).unwrap(),
         mission(int(&state["queued_mission"])).unwrap(),
     ];
+    let entity_mission = sim.substrate.entities.mission(OWNER).unwrap();
     match queued_mission(row) {
         // Queue_Mission(m, 1) leaves m queued or, ready, current.
         Some(queued) => {
             let queued = MissionId::from_known(queued);
             if !before.contains(&queued) {
                 assert!(
-                    entity.mission.queued() == queued || entity.mission.current() == queued,
+                    entity_mission.queued() == queued || entity_mission.current() == queued,
                     "{context}: queued {queued:?}"
                 );
             }
         }
         None => assert_eq!(
-            [entity.mission.current(), entity.mission.queued()],
+            [entity_mission.current(), entity_mission.queued()],
             before,
             "{context}: no queue"
         ),
@@ -273,7 +282,7 @@ fn compare_after(sim: &Simulation, row: &Value, unread_mission: Option<i64>, con
                 let target = target(int(&event["args"][0]))
                     .unwrap_or_else(|| panic!("{context}: target token"));
                 assert_eq!(
-                    entity.attack_target.target(),
+                    sim.substrate.entities.attack_target_of(OWNER),
                     target,
                     "{context}: Assign_Target"
                 );
@@ -493,10 +502,12 @@ fn extended_aircraft_holds_at_arrival_target_handler() {
         );
         entity.set_type_ref_for_test(type_ref);
         entity.seldom.mega_mission = MegaMission::attack_move(destination);
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(99)));
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(99)));
         let step = foot_arrival_step(
             &sim.substrate.occupancy,
             &sim.substrate.entities,

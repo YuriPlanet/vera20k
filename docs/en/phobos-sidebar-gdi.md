@@ -2,13 +2,16 @@
 layout: default
 title: "Optional Phobos sidebar positions"
 lang: en
+support:
+  - extension: Phobos
+    state: not-ported
+    optional: true
 ---
 
 # Optional Phobos sidebar positions
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-choose the hardcoded sidebar coordinate table per side, independently of the
-SIDE MIX artwork.
+Phobos lets each side choose its sidebar positions independently of the SIDE artwork.
+VERA20K does not support this setting yet.
 
 ```ini
 [SOMESIDE]                    ; side section in rulesmd.ini
@@ -36,7 +39,9 @@ aperture (MapAreaX 16, MapAreaY 49 from `One_Time @ 0x00652CF0`) is the same
 for both tables; `RebuildRadarSurfaces` (`0x006546FD`) and `RadarClass::Draw`
 (`0x00653427`) place the picture from it.
 
-## Where VERA20K owns it
+## Inactive implementation notes
+
+The notes below describe code outside the current game. Neither a launch option nor a map can activate it.
 
 - `rules/ruleset.rs` — `side_gdi_positions`, read from each side's section in
   `[Sides]` order, with the first-side default and configuration hash.

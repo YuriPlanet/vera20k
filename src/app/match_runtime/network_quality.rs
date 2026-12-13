@@ -406,14 +406,16 @@ impl NetworkQualityStats {
                 start_hash: (!delivery.started && !self.start_parts.is_empty()).then(|| {
                     self.start_parts
                         .iter()
-                        .map(|&(part, digest)| (part, format!("{digest:016x}")))
+                        .map(|&(part, digest)| (part, crate::net::live_commands::part_hex(digest)))
                         .collect()
                 }),
                 desync_hash: (delivery.desync_frame.is_some() && !self.desync_parts.is_empty())
                     .then(|| {
                         self.desync_parts
                             .iter()
-                            .map(|&(part, digest)| (part, format!("{digest:016x}")))
+                            .map(|&(part, digest)| {
+                                (part, crate::net::live_commands::part_hex(digest))
+                            })
                             .collect()
                     }),
             },

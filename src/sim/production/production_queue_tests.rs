@@ -83,9 +83,8 @@ fn busy_factory_exit_mission(
 ) {
     sim.substrate
         .entities
-        .get_mut(building)
+        .mission_mut_for_test(building)
         .unwrap()
-        .mission
         .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
             current: crate::sim::mission::MissionId::from_known(mission),
             suspended: crate::sim::mission::MissionId::NONE,
@@ -179,27 +178,29 @@ fn assert_busy_factory_exit_receiver(
     product: u64,
     receiver: u64,
 ) {
-    let producer = sim.substrate.entities.get(receiver).unwrap();
+    let (producer, producer_hot) = sim.substrate.entities.get_with_hot(receiver).unwrap();
+    let producer_status = producer_hot.status();
     let expected = crate::sim::movement::building_exit_coordinate(
         crate::sim::movement::ground_pose::position_world_coord(&producer.position),
         rules.object(sim.resolve(producer.type_ref())).unwrap(),
         || {
             crate::sim::movement::ground_pose::object_get_coords(
                 producer,
+                producer_status.on_bridge(),
                 sim.map.resolved_terrain.as_ref(),
             )
         },
     );
-    let placed = sim.substrate.entities.get(product).unwrap();
+    let (placed, placed_status) = sim.substrate.entities.get_with_status(product).unwrap();
     assert_eq!(
         crate::sim::movement::ground_pose::position_world_coord(&placed.position),
         expected,
         "the existing coordinate owner uses the chosen receiver's supplied pose"
     );
     assert_eq!(placed.archive_target(), producer.archive_target());
-    assert!(!placed.lifecycle.in_limbo());
+    assert!(!placed_status.in_limbo());
     assert_eq!(
-        producer.mission.queued().known(),
+        producer_hot.mission().queued().known(),
         Some(crate::sim::mission::MissionType::Unload)
     );
 }
@@ -261,9 +262,9 @@ fn busy_factory_exit_failed_chosen_receiver_returns_once_and_restores_attachment
         // the caller incorrectly attempts another eligible candidate.
         sim.substrate
             .entities
-            .get_mut(product)
+            .status_mut_for_test(product)
             .unwrap()
-            .lifecycle
+            .lifecycle_mut_for_test()
             .set_cell_marked_for_test(true);
         let registry = sim.production.factories().clone();
         let credits = sim.houses[&owner].economy().credits();
@@ -277,8 +278,8 @@ fn busy_factory_exit_failed_chosen_receiver_returns_once_and_restores_attachment
             busy_factory_exit_attempt(&mut sim, &rules, owner, product),
             None
         );
-        let held = sim.substrate.entities.get(product).unwrap();
-        assert!(held.lifecycle.in_limbo());
+        let (held, held_status) = sim.substrate.entities.get_with_status(product).unwrap();
+        assert!(held_status.in_limbo());
         assert_eq!(
             held.archive_target(),
             sim.substrate.entities.get(3).unwrap().archive_target(),
@@ -497,10 +498,10 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                 )
                 .unwrap();
             assert!(labels.insert(*label, id).is_none());
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
             entity.position.put_location(coord(&native["xyz"]));
             entity.set_archive_target(archive(&native["archive_cell"]));
-            entity.mission.apply_test_fixture(MissionTestFixture {
+            mission.apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(int(&native["current"])),
                 suspended: MissionId::NONE,
                 queued: MissionId::from_raw(int(&native["queued"])),
@@ -553,12 +554,16 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                     );
             }
         }
-        let actor = sim.substrate.entities.get_mut(product).unwrap();
+        let (actor, mut actor_hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(product)
+            .unwrap();
         actor
             .position
             .put_location(coord(&before["product"]["position"]));
         actor.set_archive_target(archive(&before["product_archive_cell"]));
-        actor.mission.apply_test_fixture(MissionTestFixture {
+        actor_hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_raw(int(&before["product"]["mission"])),
             suspended: MissionId::NONE,
             queued: MissionId::from_raw(int(&before["product"]["queued"])),
@@ -578,7 +583,10 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
             // delayed result, restoration and RNG. Mark/lifecycle parity for
             // this different refusal cause is explicitly excluded.
             assert_eq!(before["product"]["marked"], 0);
-            actor.lifecycle.set_cell_marked_for_test(true);
+            actor_hot
+                .status_mut()
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
         // Native before is post-constructor. Import that declared boundary;
         // this compares ExitObject, not Factory construction/charge or release.
@@ -593,9 +601,8 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                 json!(
                     sim.substrate
                         .entities
-                        .get(*id)
+                        .mission(*id)
                         .unwrap()
-                        .mission
                         .effective()
                         .raw()
                 ),
@@ -687,7 +694,8 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
         assert_eq!(sim.next_stable_object_id(), next_id);
         assert!(sim.production.is_primary_factory(labels["source"]));
         for (label, id) in &labels {
-            let entity = sim.substrate.entities.get(*id).unwrap();
+            let (entity, hot) = sim.substrate.entities.get_with_hot(*id).unwrap();
+            let mission = hot.mission();
             let native = &after["producers"][label];
             assert_eq!(
                 native["attachment"],
@@ -702,10 +710,10 @@ fn busy_factory_exit_original_rows_compare_receiver_archive_restoration_and_rng(
                 archive_cell(entity.archive_target()),
                 native["archive_cell"]
             );
-            assert_eq!(json!(entity.mission.current().raw()), native["current"]);
-            assert_eq!(json!(entity.mission.queued().raw()), native["queued"]);
+            assert_eq!(json!(mission.current().raw()), native["current"]);
+            assert_eq!(json!(mission.queued().raw()), native["queued"]);
             assert_eq!(
-                json!(entity.mission.effective().raw()),
+                json!(mission.effective().raw()),
                 row["effective_after"][label]
             );
         }
@@ -771,6 +779,116 @@ fn ready_infantry_prefix_world(
     );
     sim.queue_command(future.clone());
     (sim, owner, future)
+}
+
+fn phobos_barracks_exit_cell_rules(exit_cell: &str) -> RuleSet {
+    let ini = format!(
+        "[Countries]\n0=Americans\n[InfantryTypes]\n0=E1\n\
+         [VehicleTypes]\n0=MTNK\n[AircraftTypes]\n[BuildingTypes]\n0=GAPILE\n\
+         [E1]\nCost=200\nStrength=100\nSpeed=4\nTechLevel=1\nOwner=Americans\n\
+         [MTNK]\nCost=700\nStrength=300\nSpeed=6\nTechLevel=1\nOwner=Americans\n\
+         [GAPILE]\nOwner=Americans\nFactory=InfantryType\nGDIBarracks=yes\n\
+         BarracksExitCell={exit_cell}\n"
+    );
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&ini),
+        &IniFile::from_str("[GAPILE]\nFoundation=1x1\n"),
+    )
+    .expect("barracks exit cell rules")
+}
+
+fn dock_cell_for_infantry(
+    sim: &Simulation,
+    rules: &RuleSet,
+    product: u64,
+    offered: (i16, i16),
+) -> Option<(u16, u16)> {
+    crate::sim::docking::building_dock::building_dock_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        1,
+        product,
+        offered,
+        rules,
+    )
+}
+
+#[test]
+fn phobos_barracks_exit_cell_replaces_the_stock_preferred_cells() {
+    let rules = phobos_barracks_exit_cell_rules("1,0");
+    let (sim, _, _) = ready_infantry_prefix_world(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    let product = super::factory_lifecycle::active_entity_id(
+        &sim.substrate.entities,
+        &sim.production,
+        owner,
+        ProductionCategory::Infantry,
+    )
+    .expect("the armed E1");
+    assert_eq!(
+        dock_cell_for_infantry(&sim, &rules, product, (0, 0)),
+        Some((15, 14)),
+        "BarracksExitCell=1,0 selects nw + (1,0), not the GDIBarracks (1,2) cell"
+    );
+}
+
+#[test]
+fn refused_phobos_barracks_exit_cell_skips_the_stock_flag_cells() {
+    // The building occupies its own cell, so the authored (0,0) offset is
+    // refused. The stock GDIBarracks cell (15,16) is clear, but Phobos'
+    // hook resumes after all three flag tests; the offered cell wins.
+    let rules = phobos_barracks_exit_cell_rules("0,0");
+    let (sim, _, _) = ready_infantry_prefix_world(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    let product = super::factory_lifecycle::active_entity_id(
+        &sim.substrate.entities,
+        &sim.production,
+        owner,
+        ProductionCategory::Infantry,
+    )
+    .expect("the armed E1");
+    assert_eq!(
+        dock_cell_for_infantry(&sim, &rules, product, (14, 16)),
+        Some((14, 16)),
+        "a refused custom cell must not fall back to GDIBarracks"
+    );
+}
+
+#[test]
+fn phobos_off_keeps_the_stock_flag_cells() {
+    let mut rules = phobos_barracks_exit_cell_rules("1,0");
+    rules.set_phobos_for_test(false);
+    assert!(!rules.phobos());
+    let (sim, _, _) = ready_infantry_prefix_world(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    let product = super::factory_lifecycle::active_entity_id(
+        &sim.substrate.entities,
+        &sim.production,
+        owner,
+        ProductionCategory::Infantry,
+    )
+    .expect("the armed E1");
+    assert_eq!(
+        dock_cell_for_infantry(&sim, &rules, product, (0, 0)),
+        Some((15, 16)),
+        "with Phobos off the GDIBarracks cell still wins over BarracksExitCell"
+    );
 }
 
 #[test]
@@ -844,14 +962,7 @@ fn full_local_outlist_drops_strip_place_and_replay_keeps_it_dropped() {
             .iter()
             .all(|command| matches!(command.payload, Command::Stop { .. }))
     );
-    assert!(
-        live.substrate
-            .entities
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(live.substrate.entities.in_limbo(held));
     assert_eq!(live.pending_command_snapshot(), [future.clone()]);
 
     // Playback has no saturated local queue. The recorded admitted batch
@@ -871,15 +982,7 @@ fn full_local_outlist_drops_strip_place_and_replay_keeps_it_dropped() {
         .unwrap();
     assert_eq!(replay_output.take_admitted_commands(), admitted);
     assert_eq!(replay_output.tick.state_hash, output.tick.state_hash);
-    assert!(
-        replay
-            .substrate
-            .entities
-            .get(held)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(replay.substrate.entities.in_limbo(held));
 
     // Strip consumed its completion link even though append failed. It must
     // not retry that PLACE after the next transfer reopens the local queue.
@@ -899,14 +1002,7 @@ fn full_local_outlist_drops_strip_place_and_replay_keeps_it_dropped() {
             )
             .unwrap();
         assert!(next.take_admitted_commands().is_empty());
-        assert!(
-            sim.substrate
-                .entities
-                .get(held)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(sim.substrate.entities.in_limbo(held));
         assert_eq!(sim.pending_command_snapshot(), [future.clone()]);
     }
 }
@@ -975,7 +1071,8 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
             .unwrap()
             .entity_id
             .unwrap();
-        let building = sim.substrate.entities.get(object).unwrap();
+        let (building, building_core) = sim.substrate.entities.get_with_core(object).unwrap();
+        let building_status = building_core.status();
         let ctor = control["boundaries"]
             .as_array()
             .unwrap()
@@ -983,7 +1080,7 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
             .find(|boundary| boundary["label"] == "held_ctor_complete_gapowr")
             .unwrap();
         assert_eq!(
-            i64::from(building.health.current()),
+            i64::from(building_core.health().current()),
             ctor["state"]["building"]["health"].as_i64().unwrap()
         );
         assert_eq!(
@@ -992,7 +1089,7 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
                 .as_i64()
                 .unwrap()
         );
-        assert!(building.lifecycle.in_limbo() && !building.lifecycle.cell_marked());
+        assert!(building_status.in_limbo() && !building_status.cell_marked());
         assert!(!building.seldom.in_logic_vector.is_member());
         if control["input"]["equal_sample_control"] == true {
             // Same isolated health-sampling rung as the native equality control;
@@ -1102,7 +1199,7 @@ fn cancelled_constructor_building_runs_shared_destructor_without_uninit() {
         if let Some(observer) = observer {
             let actor = sim.substrate.entities.get(observer).unwrap();
             assert!(
-                actor.attack_target.target().is_none(),
+                sim.substrate.entities.attack_target_of(observer).is_none(),
                 "43BD67 expiry clears Target"
             );
             let passive = sim
@@ -1320,7 +1417,8 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
             sim.object_placement_scope_depth(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
+            &sim.substrate.entities,
+            &sim.substrate.slave_managers,
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
@@ -1352,8 +1450,8 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
             crate::sim::ai_base_building::BuildingExit::Placed,
             "human {human}"
         );
-        let unit = sim.substrate.entities.get(product).unwrap();
-        assert!(!unit.lifecycle.in_limbo());
+        let (unit, unit_hot) = sim.substrate.entities.get_with_hot(product).unwrap();
+        assert!(!unit_hot.status().in_limbo());
         let at = (unit.position.rx(), unit.position.ry());
         assert!(
             (12..12 + width).contains(&at.0) && (12..12 + height).contains(&at.1),
@@ -1366,14 +1464,17 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
         assert!(!unit.has_live_contact_with(1));
         assert_eq!(unit.seldom.tether.partner(), None);
         if human {
-            assert_eq!(unit.mission.queued().known(), Some(MissionType::Move));
+            assert_eq!(unit_hot.mission().queued().known(), Some(MissionType::Move));
             assert_eq!(unit.archive_target(), None);
             assert_eq!(
                 rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
                 rng
             );
         } else {
-            assert_eq!(unit.mission.queued().known(), Some(MissionType::AreaGuard));
+            assert_eq!(
+                unit_hot.mission().queued().known(),
+                Some(MissionType::AreaGuard)
+            );
             assert!(
                 matches!(unit.archive_target(), Some(TargetKind::Cell(..))),
                 "{:?}",
@@ -1439,7 +1540,10 @@ fn local_strip_raw_place_preserves_remote_change_and_shared_hash() {
             .with_production_strip(&visits)
             .with_production_request_cleared(&mut clear),
     );
-    assert_eq!(*cleared.borrow(), [local.type_id]);
+    assert_eq!(
+        *cleared.borrow(),
+        [local.category.build_type(local.type_id)]
+    );
     let raw = sim.network_command_queues().local_records().unwrap()[0].clone();
     let place = PlaceRecord::decode(&raw).unwrap();
     assert_eq!(

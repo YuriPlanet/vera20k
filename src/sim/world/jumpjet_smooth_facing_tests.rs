@@ -52,7 +52,7 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
 
     let facing = |sim: &Simulation| {
         let frame = sim.session().binary_frame();
-        sim.entities().get(hawk).unwrap().body_facing.current(frame)
+        sim.entities().body_facing_current(hawk, frame).unwrap()
     };
     let landed = |sim: &Simulation| {
         let entity = sim.entities().get(hawk).unwrap();
@@ -104,9 +104,9 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
         &mut sim,
         Command::UnloadPassengers { transport_id: hawk },
         &|sim| {
-            let entity = sim.entities().get(hawk).unwrap();
+            let (entity, hot) = sim.entities().get_with_hot(hawk).unwrap();
             entity.passenger_role().passenger_count() == 0
-                && entity.mission.current().known() == Some(MissionType::Guard)
+                && hot.mission().current().known() == Some(MissionType::Guard)
         },
     );
     run(&mut sim, move_to(20, 18), &landed);

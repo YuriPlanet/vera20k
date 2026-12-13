@@ -607,7 +607,9 @@ pub fn combo_centred_text_rect(rect: RectPx, scale: ShellScale) -> RectPx {
 pub fn combo_swatch_rect(rect: RectPx, scale: ShellScale) -> RectPx {
     scale.derive_rect(rect, |rect| {
         let w = rect.w - COMBO_ARROW_RESERVE_W - COMBO_SWATCH_INSET * 2;
-        let h = COMBO_FACE_H - COMBO_SWATCH_INSET * 2;
+        // Compact room rows can be shorter than the retail combo face.
+        // Size the fill from the actual row so it stays inside the bevel.
+        let h = rect.h.min(COMBO_FACE_H) - COMBO_SWATCH_INSET * 2;
         RectPx::new(
             rect.x + COMBO_SWATCH_INSET,
             rect.y + COMBO_SWATCH_INSET,
@@ -791,17 +793,18 @@ fn wide_frame(screen_w: u32, screen_h: u32) -> Option<WideFrame> {
 
 /// The wide chooser's gap between its lists and the map preview, the
 /// preview's height, and the gap above the author's name.
-const WIDE_CHOOSER_GAP: i32 = 28;
+const WIDE_CHOOSER_GAP: i32 = 24;
 const WIDE_CHOOSER_PREVIEW_H: i32 = 230;
 const WIDE_CHOOSER_AUTHOR_GAP: i32 = 8;
-/// How many rows longer than the 4:3 page's its lists are, down into the room
-/// above the lower strip.
-const WIDE_CHOOSER_MORE_ROWS: i32 = 4;
+/// How many rows longer than the 4:3 page's its lists are, leaving room for
+/// the aligned search and filter bar above the lower strip.
+const WIDE_CHOOSER_MORE_ROWS: i32 = 2;
 
 /// VERA's wide `0x6B` (`[VERA] WideMainMenu=`), in the windows where `0x102`
 /// is wide ([`compute_wide_layout`]): its panel where that page has it, with
-/// the monitor and heading, then the two lists, longer, and beside them a
-/// large map preview over the author's name.
+/// the monitor and heading, then the two lists, longer, with the search and
+/// filter bar underneath, and beside them a large map preview over the
+/// dimensions and author credit.
 pub fn compute_wide_choose_map_layout(
     screen_w: u32,
     screen_h: u32,
@@ -815,10 +818,16 @@ pub fn compute_wide_choose_map_layout(
         *list = list.translate(dx, 0);
         list.h += longer;
     }
-    page.map_search = page.map_search.translate(dx, 0);
-    page.map_filters = page.map_filters.map(|rect| rect.translate(dx, 0));
+    page.map_search = page.map_search.translate(dx, longer);
+    page.map_filters = page.map_filters.map(|rect| rect.translate(dx, longer));
 
-    page.preview = wide_side_preview(left);
+    let preview_x = page.map_list.x + page.map_list.w + WIDE_CHOOSER_GAP;
+    page.preview = RectPx::new(
+        preview_x,
+        page.mode_list.y,
+        left + WIDE_W - preview_x,
+        WIDE_CHOOSER_PREVIEW_H,
+    );
     let menu = crate::ui::main_menu_shell::compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
     page.title = menu.title;
     page.status_help = page.status_help.translate(-spare, 0);
@@ -844,18 +853,19 @@ pub fn compute_wide_choose_map_layout(
     Some(page.scaled_rects(scale))
 }
 
-/// The large map preview beside the wide chooser's lists, in the shell's
-/// 800x600 pixels, which the pages it leads to keep in its place.
+/// The wide Setups and Random Map pages retain their existing preview
+/// placement, independent of the width of the chooser's map title column.
 fn wide_side_preview(left: i32) -> RectPx {
-    let page = compute_choose_map_modal_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
-    let lists_w = page.map_list.x + page.map_list.w - page.mode_list.x;
-    let x = left + lists_w + WIDE_CHOOSER_GAP;
-    let y = page.map_search.y;
-    RectPx::new(x, y, left + WIDE_W - x, WIDE_CHOOSER_PREVIEW_H)
+    const PREVIEW_OFFSET: i32 = 486;
+    RectPx::new(
+        left + PREVIEW_OFFSET,
+        127,
+        WIDE_W - PREVIEW_OFFSET,
+        WIDE_CHOOSER_PREVIEW_H,
+    )
 }
 
-/// Where VERA's wide Setups has its map preview while the panel keeps its
-/// monitor: where the chooser has it.
+/// Where wide Setups shows its preview while the panel keeps its monitor.
 pub fn compute_wide_side_preview(screen_w: u32, screen_h: u32) -> Option<RectPx> {
     let WideFrame { scale, left, .. } = wide_frame(screen_w, screen_h)?;
     Some(scale.scale_rect(wide_side_preview(left)))
@@ -988,35 +998,38 @@ fn opponent_scrollbar_rect(rows: &SkirmishRowRects, shown: usize) -> RectPx {
     )
 }
 
-/// VERA: the search box's height, and how far it pushes the map list's top
-/// down: the box and the two frames between them. The box's top is flush
-/// with the game-type list's.
-const MAP_SEARCH_H: i32 = 17;
-const MAP_SEARCH_LIST_SHIFT: i32 = MAP_SEARCH_H + 3;
-
-/// VERA: both lists and their headings are 20 px (a tenth) wider than
-/// `0x6B`'s, for long map names. The game-type column grows to the left and
-/// the map column to the right, so the gap between them stays.
-const LIST_WIDEN: i32 = 20;
-
-fn widen_left(rect: RectPx) -> RectPx {
-    RectPx::new(rect.x - LIST_WIDEN, rect.y, rect.w + LIST_WIDEN, rect.h)
-}
+// Keep the filter faces at the artwork's native width on both shell sizes.
+const CHOOSE_MAP_FILTER_W: i32 = 118;
+const CHOOSE_MAP_FILTER_GAP: i32 = 8;
+/// VERA: the credit band under the preview bezel (two lines tall so long
+/// author names wrap cleanly instead of squeezing into one cramped line).
+const CHOOSE_MAP_AUTHOR_SHIFT_Y: i32 = -5;
+const CHOOSE_MAP_AUTHOR_H: i32 = 33;
 
 /// VERA: the selected map's author under the chooser's preview.
 pub const CHOOSE_MAP_AUTHOR: u16 = 0x7133;
 
 pub fn compute_choose_map_modal_layout(screen_w: u32, screen_h: u32) -> ChooseMapModalLayout {
     let (screen_w, screen_h) = (screen_w as i32, screen_h as i32);
-    // `0x6B`'s map list window; VERA's search box takes its top.
-    let map_list = child_window(225, 78, 130, 211);
-    let mut mode_list = widen_left(child_window(77, 78, 130, 211));
-    let width = (mode_list.w - 6) / 2;
-    let map_filters =
-        [0, width + 6].map(|dx| RectPx::new(mode_list.x + dx, mode_list.y, width, COMBO_FACE_H));
-    mode_list.y += COMBO_FACE_H + 3;
-    mode_list.h -= COMBO_FACE_H + 3;
-    let map_list = RectPx::new(map_list.x, map_list.y, map_list.w + LIST_WIDEN, map_list.h);
+    // The 640 shell has its own unscaled art. Keep the lists inside the
+    // left canvas and leave whole rows above the search and filter bar.
+    let compact = (screen_w, screen_h) == (640, 480);
+    let (left, mode_w, map_w, rows) = if compact {
+        (20, 162, 252, 15)
+    } else {
+        (56, 188, 314, 19)
+    };
+    let list_h = rows * ListMetrics::RETAIL.row_h + 1;
+    let mode_list = RectPx::new(left, 104, mode_w, list_h);
+    let map_list = RectPx::new(left + mode_w + 18, mode_list.y, map_w, list_h);
+    let total_w = map_list.x + map_list.w - left;
+    let bar_y = mode_list.y + list_h + 12;
+    let filter_pitch = CHOOSE_MAP_FILTER_W + CHOOSE_MAP_FILTER_GAP;
+    let map_search = RectPx::new(left, bar_y, total_w - 2 * filter_pitch, COMBO_FACE_H);
+    let map_filters = [0, 1].map(|i| {
+        let x = map_search.x + map_search.w + CHOOSE_MAP_FILTER_GAP + i * filter_pitch;
+        RectPx::new(x, bar_y, CHOOSE_MAP_FILTER_W, COMBO_FACE_H)
+    });
 
     let mut rects = layout_data::place(
         "0x6B",
@@ -1024,9 +1037,29 @@ pub fn compute_choose_map_modal_layout(screen_w: u32, screen_h: u32) -> ChooseMa
         screen_w,
         screen_h,
     );
-    // VERA's author line sits two pixels above `0x102`'s game type.
+    if compact {
+        for (id, x, width) in [
+            (0x7130, left, total_w),
+            (0x7131, mode_list.x, mode_list.w),
+            (0x7132, map_list.x, map_list.w),
+        ] {
+            if let Some(heading) = rects.get(id) {
+                rects.insert(id, RectPx::new(x, heading.y, width, heading.h));
+            }
+        }
+    }
+    // VERA's dimensions/author band sits centred in the dark metal recess
+    // between the preview bezel and the Use Map tile.
     if let Some(author) = rects.get(CHOOSE_MAP_AUTHOR) {
-        rects.insert(CHOOSE_MAP_AUTHOR, author.translate(0, -2));
+        rects.insert(
+            CHOOSE_MAP_AUTHOR,
+            RectPx::new(
+                author.x,
+                author.y + CHOOSE_MAP_AUTHOR_SHIFT_Y,
+                author.w,
+                CHOOSE_MAP_AUTHOR_H,
+            ),
+        );
     }
     let at = |id| rects.get(id).unwrap_or_default();
     ChooseMapModalLayout {
@@ -1035,13 +1068,8 @@ pub fn compute_choose_map_modal_layout(screen_w: u32, screen_h: u32) -> ChooseMa
         dialog: RectPx::new(0, 0, screen_w, screen_h),
         mode_list,
         map_filters,
-        map_list: RectPx::new(
-            map_list.x,
-            map_list.y + MAP_SEARCH_LIST_SHIFT,
-            map_list.w,
-            map_list.h - MAP_SEARCH_LIST_SHIFT,
-        ),
-        map_search: RectPx::new(map_list.x, map_list.y, map_list.w, MAP_SEARCH_H),
+        map_list,
+        map_search,
         title: at(0x694),
         status_help: at(0x695),
         preview: at(0x468),
@@ -1374,6 +1402,17 @@ mod tests {
     }
 
     #[test]
+    fn compact_combo_swatch_stays_inside_the_row_and_arrow_reserve() {
+        let rect = RectPx::new(40, 70, 34, 20);
+        let swatch = combo_swatch_rect(rect, crate::ui::shell::geom::RETAIL_SCALE);
+
+        assert_eq!(swatch, RectPx::new(42, 72, 10, 16));
+        assert!(swatch.x >= rect.x && swatch.y >= rect.y);
+        assert!(swatch.x + swatch.w <= rect.x + rect.w - super::COMBO_ARROW_RESERVE_W);
+        assert!(swatch.y + swatch.h <= rect.y + rect.h);
+    }
+
+    #[test]
     fn checkbox_icon_and_text_rects_follow_owner_draw_constants() {
         let rect = RectPx::new(71, 286, 150, 16);
 
@@ -1393,24 +1432,52 @@ mod tests {
 
         assert_eq!(layout.screen, RectPx::new(0, 0, 800, 600));
         assert_eq!(layout.dialog, RectPx::new(0, 0, 800, 600));
-        // VERA: 20 px wider than `0x6B`'s 196, to the left.
-        assert_eq!(layout.mode_list, RectPx::new(96, 154, 216, 317));
-        assert_eq!(layout.map_filters[0], RectPx::new(96, 127, 105, 24));
-        assert_eq!(layout.map_filters[1], RectPx::new(207, 127, 105, 24));
-        // VERA: the search box takes the top 20 px of `0x6B`'s 344 px list.
-        assert_eq!(layout.map_list, RectPx::new(338, 147, 216, 324));
+        // VERA: both lists align top and bottom on 19 exact rows, centred on
+        // the 632-wide canvas with a wider Game Map column for long titles.
+        assert_eq!(layout.mode_list, RectPx::new(56, 104, 188, 362));
+        assert_eq!(layout.map_list, RectPx::new(262, 104, 314, 362));
+        // Search and size/player filters share one 24-px bar flush beneath
+        // the lists, with exact combo_face_118 widths on both filters.
+        assert_eq!(layout.map_search, RectPx::new(56, 478, 268, 24));
+        assert_eq!(layout.map_filters[0], RectPx::new(332, 478, 118, 24));
+        assert_eq!(layout.map_filters[1], RectPx::new(458, 478, 118, 24));
         assert_eq!(layout.rect(0x6C5), RectPx::new(644, 199, 156, 42));
         assert_eq!(layout.rect(0x583), RectPx::new(644, 241, 156, 42));
         assert_eq!(layout.rect(0x5C0), RectPx::new(644, 535, 156, 42));
         assert_eq!(layout.title, RectPx::new(635, 3, 163, 17));
-        assert_eq!(layout.rect(0x7130), RectPx::new(120, 33, 386, 20));
-        assert_eq!(layout.rect(0x7131), RectPx::new(96, 98, 215, 16));
-        assert_eq!(layout.rect(0x7132), RectPx::new(338, 98, 215, 16));
-        // The box's top aligns with the filters; its frame meets the map list's.
-        assert_eq!(layout.map_search, RectPx::new(338, 127, 216, 17));
+        assert_eq!(layout.rect(0x7130), RectPx::new(56, 33, 520, 20));
+        assert_eq!(layout.rect(0x7131), RectPx::new(56, 78, 188, 18));
+        assert_eq!(layout.rect(0x7132), RectPx::new(262, 78, 314, 18));
+        assert_eq!(
+            layout.rect(super::CHOOSE_MAP_AUTHOR),
+            RectPx::new(650, 162, 136, 33)
+        );
         assert_eq!(layout.rect(0x7120), RectPx::new(644, 283, 156, 42));
         assert_eq!(layout.status_help, RectPx::new(10, 578, 456, 21));
         assert_eq!(layout.preview, RectPx::new(644, 37, 144, 112));
+    }
+
+    #[test]
+    fn choose_map_compact_shell_keeps_controls_clear_of_panel_and_status_strip() {
+        let layout = compute_choose_map_modal_layout(640, 480);
+        for rect in [
+            layout.mode_list,
+            layout.map_list,
+            layout.map_search,
+            layout.map_filters[0],
+            layout.map_filters[1],
+            layout.rect(0x7130),
+            layout.rect(0x7131),
+            layout.rect(0x7132),
+        ] {
+            assert!(rect.x >= 0 && rect.x + rect.w <= 640 - super::RIGHT_PANEL_WIDTH);
+            assert!(rect.y >= 0 && rect.y + rect.h <= 480 - crate::ui::shell::geom::LOWER_STRIP_H);
+        }
+        assert!(layout.map_search.y > layout.map_list.y + layout.map_list.h);
+        assert_eq!(
+            layout.map_filters[1].x + layout.map_filters[1].w,
+            layout.map_list.x + layout.map_list.w
+        );
     }
 
     #[test]
@@ -1419,19 +1486,51 @@ mod tests {
 
         assert_eq!(layout.screen, RectPx::new(0, 0, 1024, 768));
         assert_eq!(layout.dialog, RectPx::new(0, 0, 1024, 768));
-        // VERA: 20 px wider than `0x6B`'s 196, to the left.
-        assert_eq!(layout.mode_list, RectPx::new(96, 154, 216, 317));
-        assert_eq!(layout.map_filters[0], RectPx::new(96, 127, 105, 24));
-        assert_eq!(layout.map_filters[1], RectPx::new(207, 127, 105, 24));
-        assert_eq!(layout.map_list, RectPx::new(338, 147, 216, 324));
+        assert_eq!(layout.mode_list, RectPx::new(56, 104, 188, 362));
+        assert_eq!(layout.map_list, RectPx::new(262, 104, 314, 362));
+        assert_eq!(layout.map_search, RectPx::new(56, 478, 268, 24));
+        assert_eq!(layout.map_filters[0], RectPx::new(332, 478, 118, 24));
+        assert_eq!(layout.map_filters[1], RectPx::new(458, 478, 118, 24));
         assert_eq!(layout.rect(0x6C5), RectPx::new(756, 283, 156, 42));
         assert_eq!(layout.rect(0x583), RectPx::new(756, 325, 156, 42));
         assert_eq!(layout.rect(0x5C0), RectPx::new(756, 619, 156, 42));
         assert_eq!(layout.title, RectPx::new(747, 87, 163, 17));
-        assert_eq!(layout.rect(0x7130), RectPx::new(120, 33, 386, 20));
-        assert_eq!(layout.rect(0x7131), RectPx::new(96, 98, 215, 16));
-        assert_eq!(layout.rect(0x7132), RectPx::new(338, 98, 215, 16));
+        assert_eq!(layout.rect(0x7130), RectPx::new(56, 33, 520, 20));
+        assert_eq!(layout.rect(0x7131), RectPx::new(56, 78, 188, 18));
+        assert_eq!(layout.rect(0x7132), RectPx::new(262, 78, 314, 18));
+        assert_eq!(
+            layout.rect(super::CHOOSE_MAP_AUTHOR),
+            RectPx::new(762, 246, 136, 33)
+        );
         assert_eq!(layout.status_help, RectPx::new(122, 662, 456, 21));
         assert_eq!(layout.preview, RectPx::new(756, 121, 144, 112));
+    }
+
+    #[test]
+    fn choose_map_wide_and_scaled_layouts_align_lists_filters_and_preview() {
+        let scaled = crate::ui::shell::geom::fit_window(1600, 900, compute_choose_map_modal_layout);
+        let wide = super::compute_wide_choose_map_layout(1600, 900).expect("1600x900 wide");
+        for layout in [&scaled, &wide] {
+            assert_eq!(layout.mode_list.y, layout.map_list.y);
+            assert_eq!(layout.mode_list.h, layout.map_list.h);
+            assert!(layout.map_list.w > layout.mode_list.w);
+            assert_eq!(layout.map_search.x, layout.mode_list.x);
+            assert_eq!(
+                layout.map_filters[1].x + layout.map_filters[1].w,
+                layout.map_list.x + layout.map_list.w,
+            );
+            assert_eq!(layout.map_search.y, layout.map_filters[0].y);
+            assert_eq!(layout.map_search.y, layout.map_filters[1].y);
+            assert_eq!(layout.map_search.h, layout.map_filters[0].h);
+            assert_eq!(layout.map_search.h, layout.map_filters[1].h);
+            assert!(layout.map_search.y > layout.map_list.y + layout.map_list.h);
+            assert!(layout.map_search.y + layout.map_search.h < layout.status_help.y);
+            for filter in layout.map_filters {
+                assert_eq!(layout.scale.base_rect(filter).w, super::CHOOSE_MAP_FILTER_W);
+            }
+        }
+        assert_eq!(wide.preview.y, wide.mode_list.y);
+        assert!(wide.preview.x > wide.map_list.x + wide.map_list.w);
+        assert!(wide.rect(super::CHOOSE_MAP_AUTHOR).y > wide.preview.y + wide.preview.h);
     }
 }

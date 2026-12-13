@@ -460,9 +460,9 @@ mod tests {
             let source_house = sim.entities().get(source).unwrap().owner();
             sim.substrate
                 .entities
-                .get_mut(target)
+                .status_mut_for_test(target)
                 .unwrap()
-                .deactivated
+                .deactivated_mut_for_test()
                 .set_for_test(true);
             for step in row["steps"].as_array().unwrap() {
                 match step["action"].as_str().unwrap() {
@@ -560,19 +560,16 @@ mod tests {
                     "limbo_on" | "limbo_off" => sim
                         .substrate
                         .entities
-                        .get_mut(target)
+                        .status_mut_for_test(target)
                         .unwrap()
-                        .lifecycle
+                        .lifecycle_mut_for_test()
                         .set_in_limbo_for_test(step["action"] == "limbo_on"),
                     "cloak_on" | "cloak_off" => {
                         sim.substrate
                             .entities
                             .get_mut(target)
                             .unwrap()
-                            .cloak
-                            .get_or_insert_with(|| {
-                                Box::new(crate::sim::cloak_disguise::CloakRuntime::new(0))
-                            })
+                            .cloak_or_insert_for_test(0)
                             .set_state_for_test(if step["action"] == "cloak_on" { 1 } else { 0 });
                     }
                     "pointer_expiry" => {
@@ -954,9 +951,10 @@ mod receiver {
             rules,
         );
         for target in targets {
-            let Some(victim) = substrate.entities.get(target) else {
+            let Some((victim, core)) = substrate.entities.get_with_core(target) else {
                 continue;
             };
+            let status = core.status();
             let Some(kind) = interner.object_type(victim.type_ref(), rules) else {
                 continue;
             };
@@ -968,9 +966,9 @@ mod receiver {
                     victim.owner(),
                 )
             });
-            if victim.lifecycle.in_limbo()
-                || !victim.lifecycle.object_alive()
-                || victim.health.current() <= 0
+            if status.in_limbo()
+                || !status.is_object_alive()
+                || !core.is_alive()
                 || !extension.can_affect_house(
                     source_house.is_some(),
                     source_house == Some(victim.owner()),
@@ -1411,10 +1409,10 @@ mod receiver {
         target: u64,
         rules: &RuleSet,
     ) {
-        let Some(victim) = substrate.entities.get(target) else {
+        let Some((victim, status)) = substrate.entities.get_with_status(target) else {
             return;
         };
-        if victim.lifecycle.in_limbo()
+        if status.in_limbo()
             || victim.chrono_warp_latch()
             || victim.passenger_role().inside_transport_id().is_some()
         {
@@ -1430,7 +1428,7 @@ mod receiver {
         }
         let own_origin = EffectOrigin::for_type(victim);
         let own_settings = own_origin.settings(rules, &*interner);
-        let deactivated = victim.deactivated.is_offline();
+        let deactivated = status.is_offline();
         let hidden = matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2));
         if !victim.seldom.ares.attach_effects.entries.is_empty()
             && hidden != victim.seldom.ares.attach_effects.animations_hidden

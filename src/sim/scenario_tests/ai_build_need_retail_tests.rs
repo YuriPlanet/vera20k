@@ -39,11 +39,14 @@ impl Drop for ManageObservation {
 fn gatherers(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Vec<u64> {
     sim.entities()
         .iter_sorted()
-        .filter(|(_, entity)| {
+        .filter(|&(id, entity)| {
             entity.owner() == owner
-                && entity.is_active()
-                && entity.is_alive()
-                && !entity.lifecycle.in_limbo()
+                && sim
+                    .entities()
+                    .get_with_hot(id)
+                    .is_some_and(|(_, hot)| {
+                        hot.status().is_active() && !hot.status().in_limbo() && hot.is_alive()
+                    })
                 && sim
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| object.resource_gatherer)
@@ -213,9 +216,9 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 let held_candidates: Vec<_> = sim
                     .entities()
                     .iter_sorted()
-                    .filter(|(_, entity)| {
+                    .filter(|&(id, entity)| {
                         entity.owner() == owner
-                            && entity.lifecycle.in_limbo()
+                            && sim.entities().in_limbo(id)
                             && sim
                                 .object_type(entity.type_ref(), rules)
                                 .is_some_and(|object| object.resource_gatherer)
@@ -227,9 +230,9 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                 war_factory = sim
                     .entities()
                     .iter_sorted()
-                    .find(|(_, entity)| {
+                    .find(|&(id, entity)| {
                         entity.owner() == owner
-                            && !entity.lifecycle.in_limbo()
+                            && !sim.entities().in_limbo(id)
                             && sim
                                 .object_type(entity.type_ref(), rules)
                                 .is_some_and(|object| object.weapons_factory)
@@ -309,9 +312,9 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     );
                     lost = true;
                 } else if !attack {
-                    let miner = sim.entities().get(id).unwrap();
+                    let (miner, miner_hot) = sim.entities().get_with_hot(id).unwrap();
                     assert_eq!(
-                        miner.health.current(),
+                        miner_hot.health().current(),
                         sim.object_type(miner.type_ref(), rules).unwrap().strength,
                         "healthy control miner at {step}"
                     );
@@ -326,9 +329,9 @@ fn stock_soviet_miner_loss_admits_recovery_and_returns_to_income() {
                     sim.entities().get(held.unwrap()).is_none(),
                     "held miner was abandoned"
                 );
-                let factory = sim.entities().get(war_factory.unwrap()).unwrap();
+                let factory_mission = sim.entities().mission(war_factory.unwrap()).unwrap();
                 assert_eq!(
-                    factory.mission.current(),
+                    factory_mission.current(),
                     MissionId::from_known(MissionType::Selling)
                 );
                 let house = &sim.test_parts().houses[&owner];

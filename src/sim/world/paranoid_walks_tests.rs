@@ -161,8 +161,11 @@ fn paranoid_leaves_a_held_dummy_cell_where_native_does() {
                 .unwrap()
         });
         let target = Some(crate::sim::combat::TargetKind::Cell(200, 200));
-        let entity = sim.substrate.entities.get_mut(tank).unwrap();
-        entity.attack_target.set_for_test(target);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(tank)
+            .unwrap()
+            .set_for_test(target);
     });
 }
 

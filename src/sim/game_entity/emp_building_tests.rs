@@ -34,8 +34,10 @@ fn finished(
 
 /// The EMP warhead's pre-effect detonating at `id`'s centre, `source` firing.
 fn pulse(sim: &mut Simulation, rules: &RuleSet, source: u64, id: u64) {
+    let (entity, status) = sim.entities().get_with_status(id).unwrap();
     let centre = crate::sim::movement::ground_pose::object_get_coords(
-        sim.entities().get(id).unwrap(),
+        entity,
+        status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     sim.apply_ares_emp_detonation(
@@ -65,8 +67,10 @@ fn ares_emp_reaches_a_unit_through_area_damage() {
     let (mut sim, _grid) = scene(&rules, false);
     let source = spawn(&mut sim, &rules, "MTNK", "Russians", 4, 4);
     let victim = spawn(&mut sim, &rules, "MTNK", "Americans", 16, 12);
+    let (victim_entity, victim_status) = sim.entities().get_with_status(victim).unwrap();
     let centre = crate::sim::movement::ground_pose::object_get_coords(
-        sim.entities().get(victim).unwrap(),
+        victim_entity,
+        victim_status.on_bridge(),
         sim.map.resolved_terrain.as_ref(),
     );
     let warhead_ref = sim.interner.intern("EMPWH");

@@ -5,14 +5,18 @@ use std::path::Path;
 #[test]
 #[ignore = "slow; authored retail Battle load and standalone replay reconstruction"]
 fn authored_ai_match_reconstructs_and_checks_actual_command_hashes() {
-    authored_match_reconstructs(crate::skirmish_launch::AiDifficulty::Normal, false, false);
+    authored_match_reconstructs(crate::skirmish_launch::BATTLE_MODE_ID);
 }
 
-fn authored_match_reconstructs(
-    difficulty: crate::skirmish_launch::AiDifficulty,
-    previous: bool,
-    legacy_rules: bool,
-) {
+#[test]
+#[ignore = "slow, authored retail Free for All and standalone replay reconstruction"]
+fn authored_free_for_all_match_reconstructs() {
+    const FREE_FOR_ALL: i32 = 2;
+    authored_match_reconstructs(FREE_FOR_ALL);
+}
+
+fn authored_match_reconstructs(mode_id: i32) {
+    let difficulty = crate::skirmish_launch::AiDifficulty::Normal;
     use crate::sim::world::{FrameEffects, TickLane};
     let root = std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("retail RA2_DIR"));
     let mut launch = crate::headless_scenario::battle_session(
@@ -20,15 +24,7 @@ fn authored_match_reconstructs(
         &[(crate::skirmish_launch::LaunchCountry::Russia, difficulty)],
     );
     launch.humans[0].name = "ReplayGuest".to_owned();
-    if previous {
-        launch
-            .previous_vera_slots
-            .push(launch.opponents[0].raw_slot_index);
-    }
-    launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(
-        crate::skirmish_launch::BATTLE_MODE_ID,
-    )
-    .unwrap();
+    launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(mode_id).unwrap();
     let assets = crate::assets::asset_manager::AssetManager::new(
         &root,
         crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
@@ -41,16 +37,9 @@ fn authored_match_reconstructs(
         std::sync::Arc::clone(audio.eva()),
     )
     .unwrap();
-    let mode = crate::sim::scenario_session::ScenarioGameMode::Wol;
-    let mut descriptor =
+    let descriptor =
         crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
             .unwrap();
-    if legacy_rules {
-        descriptor = descriptor.with_rule_policy(
-            mode.stock_rule_policy(Some(launch.mode.class))
-                .with_vera_commander_player_rules(false),
-        );
-    }
     let cold = crate::headless_scenario::load_with_launch_and_ini(
         &root,
         "XMP03T4.MAP",
@@ -151,9 +140,7 @@ fn authored_match_reconstructs(
     )
     .unwrap();
     let marker = serde_json::to_value(&startup).unwrap();
-    let commander = difficulty == crate::skirmish_launch::AiDifficulty::Vera && !previous;
-    let expected = commander.then(|| serde_json::json!([launch.opponents[0].raw_slot_index]));
-    assert_eq!(marker.get("vera_commander_slots"), expected.as_ref());
+    assert!(marker.get("vera_commander_slots").is_none());
     let mut log = ReplayLog::new(ReplayHeader {
         version: REPLAY_VERSION,
         tick_hz: 45,
@@ -255,19 +242,25 @@ fn authored_match_reconstructs(
     assert_eq!(verified.final_tick, 32);
     assert_eq!(verified.final_state_hash, scene.sim().state_hash());
     // A -SPAWN replay's map exists only beside the replay file.
-    let beside = std::env::temp_dir().join(format!(
-        "vera20k-replay-{}-{}-{previous}",
-        std::process::id(),
-        difficulty.as_i32()
-    ));
-    std::fs::create_dir_all(&beside).unwrap();
-    let map = beside.join("XMP03T4.MAP");
+    let beside = tempfile::tempdir().unwrap();
+    let map = beside.path().join("XMP03T4.MAP");
     std::fs::write(&map, assets.get("XMP03T4.MAP").unwrap()).unwrap();
-    let verified = crate::headless_scenario::verify_replay(&root, &decoded, map.to_str());
-    // Remove the map this test wrote, then its now-empty directory.
-    std::fs::remove_file(&map).unwrap();
-    std::fs::remove_dir(&beside).unwrap();
-    assert_eq!(verified.unwrap().final_state_hash, scene.sim().state_hash());
+    let verified =
+        crate::headless_scenario::verify_replay(&root, &decoded, Some(map.to_str().unwrap()))
+            .unwrap();
+    assert_eq!(verified.checked_hashes, 33);
+    assert_eq!(verified.final_state_hash, scene.sim().state_hash());
+    // A different byte stream must be rejected even if the changed
+    // line has no gameplay effect and the installed map still matches.
+    let mut changed = std::fs::read(&map).unwrap();
+    changed.extend_from_slice(b"\r\n; replay identity control\r\n");
+    std::fs::write(&map, changed).unwrap();
+    assert!(
+        crate::headless_scenario::verify_replay(&root, &decoded, Some(map.to_str().unwrap()))
+            .unwrap_err()
+            .to_string()
+            .contains("replay map bytes differ")
+    );
     let mut corrupted = decoded;
     corrupted.ticks[10].state_hash = Some(1);
     assert!(
@@ -277,7 +270,6 @@ fn authored_match_reconstructs(
             .contains("state hash mismatch")
     );
 }
-
 
 #[test]
 fn standalone_replay_rejects_missing_startup_before_opening_assets() {
@@ -295,4 +287,54 @@ fn standalone_replay_rejects_missing_startup_before_opening_assets() {
             .to_string()
             .contains("no standalone startup")
     );
+}
+
+#[test]
+#[ignore = "slow, loads two retail map payloads from independent loose directories"]
+fn loose_map_copies_keep_scenario_identity_and_distinguish_other_content() {
+    use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+    use crate::sim::snapshot::GameSnapshot;
+
+    let root = std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("retail RA2_DIR"));
+    let assets = AssetManager::new(&root, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let load = |dir: &Path, file: &str, name: &str| {
+        let path = dir.join(file);
+        std::fs::write(&path, assets.get(name).unwrap()).unwrap();
+        let scene = crate::headless_scenario::load(&root, path.to_str().unwrap(), 901).unwrap();
+        assert_eq!(scene.sim().session().map_name(), file);
+        let (bytes, digest) = scene.source.physical_identity().unwrap();
+        let map_hash = scene.map.ini.content_hash();
+        let rules_hash = scene.runtime.resources.rules.simulation_config_hash();
+        let state = scene.sim().state_hash();
+        let save = GameSnapshot::save_validated(scene.sim(), map_hash, rules_hash, "loose map", 0);
+        (
+            (bytes, digest.to_owned()),
+            map_hash,
+            rules_hash,
+            state,
+            save,
+        )
+    };
+    let name = "observation.map";
+    let (source, map, rules, state, save) = load(first.path(), name, "XMP03T4.MAP");
+    let (copy, copy_map, copy_rules, copy_state, _) = load(second.path(), name, "XMP03T4.MAP");
+    assert_eq!(source, copy);
+    assert_eq!(map, copy_map);
+    assert_eq!(rules, copy_rules);
+    assert_eq!(state, copy_state);
+    let restored = GameSnapshot::load_validated(&save, copy_map, copy_rules, name).unwrap();
+    assert_eq!(restored.sim.session().map_name(), name);
+
+    let (same, _, _, renamed, _) = load(second.path(), "renamed.map", "XMP03T4.MAP");
+    assert_eq!(same, source);
+    assert_ne!(renamed, state);
+    assert!(GameSnapshot::load_validated(&save, map, rules, "renamed.map").is_err());
+
+    let (other, other_map, _, other_state, _) = load(second.path(), name, "XMP29U2.MAP");
+    assert_ne!(other.1, source.1);
+    assert_ne!(other_map, map);
+    assert_ne!(other_state, state);
+    assert!(GameSnapshot::load_validated(&save, other_map, rules, name).is_err());
 }

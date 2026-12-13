@@ -1863,10 +1863,11 @@ fn alert_super_weapon_defense(
         return;
     }
     let defended = first_yard
-        .and_then(|yard| substrate.entities.get(yard))
-        .map(|yard| {
+        .and_then(|yard| substrate.entities.get_with_status(yard))
+        .map(|(yard, status)| {
             let coords = crate::sim::movement::ground_pose::object_get_coords(
                 yard,
+                status.on_bridge(),
                 resolved_terrain.as_ref(),
             );
             ((coords.x / 256) as u16, (coords.y / 256) as u16)

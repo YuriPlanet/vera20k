@@ -21,15 +21,12 @@
 //!
 //! The remapped signed bytes are stored biased by [`ZSHAPE_TEXEL_BIAS`] in an
 //! `R8Unorm` texture of the frame's size that `zsprite_shader.wgsl` reads
-//! with `textureLoad` at `world_pos - zshape_origin`. CC_Draw_Shape clips the
-//! body to this frame before format dispatch; the shader also seeds from that
-//! intersection.
-//!
-//! RESIDUAL: when the frame starts inside the body, Blit_Clip's equal-size
-//! branch (`0x007BBE20`, lead skip `0x00437AC4`) keeps the body's first
-//! column and row at its origin, trims the far side and reads z bytes from
-//! before the frame row, where VERA cuts the body to the frame. Retail
-//! BUILDNGZ starts at least 38 px left of and 222 px above every retail body.
+//! with `textureLoad` at `world_pos - zshape_origin`. The overlap with
+//! the depth frame supplies the draw size and depth seed. The body keeps
+//! its draw point. Compressed frames keep the first row and column there,
+//! while raw frames begin at the overlap in the source image. A frozen
+//! urban building can extend above or to the left of its depth frame.
+//! Samples beyond the frame data use a neutral adjustment.
 
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::shp_file::ShpFile;

@@ -2,6 +2,8 @@
 //! the production rules reader: both are Aircraft-only, nullable, and the key
 //! itself is what switches Phobos on.
 use crate::rules::ini_parser::IniFile;
+use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::ruleset::RuleSet;
 
 fn aircraft(global: &str, techno: &str) -> RuleSet {
@@ -53,6 +55,166 @@ fn only_aircraft_sections_are_readers() {
 
     let off = aircraft("Phobos=no\n", "SpawnDistanceFromTarget=5\n");
     assert!(!off.phobos());
+}
+
+#[test]
+fn edge_modes_are_aircraft_only_nullable_enums() {
+    let rules = aircraft(
+        "AircraftSpawnFromEdge=closest\nAircraftRetreatToEdge=random\n",
+        "SpawnFromEdge=random\nRetreatToEdge=closest\n",
+    );
+    assert_eq!(
+        rules.general.aircraft_spawn_from_edge,
+        AircraftEdgeMode::Closest
+    );
+    assert_eq!(
+        rules.general.aircraft_retreat_to_edge,
+        AircraftEdgeMode::Random
+    );
+    let ty = rules.object("TEST").expect("TEST type");
+    assert_eq!(ty.spawn_from_edge, Some(AircraftEdgeMode::Random));
+    assert_eq!(ty.retreat_to_edge, Some(AircraftEdgeMode::Closest));
+    assert_eq!(
+        rules.aircraft_edge_mode("TEST", false),
+        AircraftEdgeMode::Random,
+        "the type overrides the global spawn edge"
+    );
+    assert_eq!(
+        rules.aircraft_edge_mode("TEST", true),
+        AircraftEdgeMode::Closest,
+        "the type overrides the global retreat edge"
+    );
+
+    let cleared = aircraft("", "SpawnFromEdge=none\nRetreatToEdge=<default>\n");
+    let ty = cleared.object("TEST").expect("TEST type");
+    assert_eq!(ty.spawn_from_edge, None);
+    assert_eq!(ty.retreat_to_edge, None);
+
+    let invalid = aircraft(
+        "AircraftSpawnFromEdge=bogus\nAircraftRetreatToEdge=closest\n",
+        "SpawnFromEdge=bogus\n",
+    );
+    assert_eq!(
+        invalid.general.aircraft_spawn_from_edge,
+        AircraftEdgeMode::Owner,
+        "an unknown global enum keeps owner"
+    );
+    assert_eq!(
+        invalid.general.aircraft_retreat_to_edge,
+        AircraftEdgeMode::Closest
+    );
+    assert_eq!(
+        invalid.aircraft_edge_mode("TEST", false),
+        AircraftEdgeMode::Owner,
+        "a rejected type value falls back to the global"
+    );
+
+    let vehicle = vehicle("", "SpawnFromEdge=random\nRetreatToEdge=random\n");
+    let ty = vehicle.object("TEST").expect("TEST type");
+    assert_eq!(ty.spawn_from_edge, None);
+    assert_eq!(ty.retreat_to_edge, None);
+    assert!(!vehicle.phobos(), "a Vehicle section is not an edge reader");
+}
+
+#[test]
+fn global_edge_values_keep_the_valueable_read_semantics_across_layers() {
+    for token in ["none", "<none>", "<default>", "bogus"] {
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nAircraftSpawnFromEdge=closest\nAircraftRetreatToEdge=random\n",
+        ));
+        layers.push(
+            RulesLayerKind::LangRule,
+            IniFile::from_str(&format!(
+                "[General]\nAircraftSpawnFromEdge={token}\nAircraftRetreatToEdge={token}\n"
+            )),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("layered rules");
+        assert_eq!(
+            rules.general.aircraft_spawn_from_edge,
+            AircraftEdgeMode::Closest,
+            "{token} must keep the earlier global spawn edge"
+        );
+        assert_eq!(
+            rules.general.aircraft_retreat_to_edge,
+            AircraftEdgeMode::Random,
+            "{token} must keep the earlier global retreat edge"
+        );
+    }
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nAircraftSpawnFromEdge=closest\nAircraftRetreatToEdge=random\n",
+    ));
+    layers.push(
+        RulesLayerKind::LangRule,
+        IniFile::from_str(
+            "[General]\nAircraftSpawnFromEdge=owner\nAircraftRetreatToEdge=closest\n",
+        ),
+    );
+    let rules = RuleSet::from_rules_layers(&layers).expect("layered rules");
+    assert_eq!(
+        rules.general.aircraft_spawn_from_edge,
+        AircraftEdgeMode::Owner,
+        "a valid later global value replaces the earlier one"
+    );
+    assert_eq!(
+        rules.general.aircraft_retreat_to_edge,
+        AircraftEdgeMode::Closest
+    );
+}
+
+#[test]
+fn edge_modes_are_ignored_while_phobos_is_off() {
+    let rules = aircraft(
+        "Phobos=no\n",
+        "SpawnFromEdge=closest\nRetreatToEdge=closest\n",
+    );
+    assert!(!rules.phobos());
+    assert_eq!(
+        rules.aircraft_edge_mode("TEST", false),
+        AircraftEdgeMode::Owner
+    );
+    assert_eq!(
+        rules.aircraft_edge_mode("TEST", true),
+        AircraftEdgeMode::Owner
+    );
+}
+
+#[test]
+fn the_digest_covers_aircraft_edge_overrides() {
+    let base = aircraft("Phobos=yes\n", "");
+    let mut spawn = base.clone();
+    spawn.object_list[0].spawn_from_edge = Some(AircraftEdgeMode::Closest);
+    assert_ne!(
+        base.simulation_config_hash(),
+        spawn.simulation_config_hash(),
+        "a per-type spawn edge changes the digest while Phobos plays"
+    );
+
+    let mut retreat = base.clone();
+    retreat.object_list[0].retreat_to_edge = Some(AircraftEdgeMode::Random);
+    assert_ne!(
+        base.simulation_config_hash(),
+        retreat.simulation_config_hash(),
+        "a per-type retreat edge changes the digest while Phobos plays"
+    );
+
+    let mut global = base.clone();
+    global.general.aircraft_spawn_from_edge = AircraftEdgeMode::Closest;
+    assert_ne!(
+        base.simulation_config_hash(),
+        global.simulation_config_hash(),
+        "a global edge changes the digest while Phobos plays"
+    );
+
+    let mut off = spawn.clone();
+    off.set_phobos_for_test(false);
+    let mut off_without = off.clone();
+    off_without.object_list[0].spawn_from_edge = None;
+    assert_eq!(
+        off.simulation_config_hash(),
+        off_without.simulation_config_hash(),
+        "the edge override is ignored while Phobos is off"
+    );
 }
 
 #[test]

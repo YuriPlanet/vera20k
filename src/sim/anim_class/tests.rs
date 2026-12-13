@@ -268,9 +268,8 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
     let (mut sim, rules, building_id) = damage_fire_fixture(false);
     sim.substrate
         .entities
-        .get_mut(building_id)
+        .health_mut_for_test(building_id)
         .unwrap()
-        .health
         .set_for_test(50);
     update_building_damage_fire(
         sim.object_placement_scope_depth(),
@@ -401,7 +400,7 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
         let owner_id = sim.substrate.allocate_stable_id();
         let owner_name = sim.interner.intern("HOUSE");
         let type_ref = sim.interner.intern("UNIT");
-        let mut owner = GameEntity::new_at_frame_zero_for_test(
+        let (mut owner, owner_hot) = GameEntity::new_at_frame_zero_for_test(
             owner_id,
             10,
             10,
@@ -418,7 +417,7 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
         owner.position.set_sub_x_for_test(SimFixed::from_num(128));
         owner.position.set_sub_y_for_test(SimFixed::from_num(128));
         owner.position.set_exact_z_leptons_for_test(Some(0));
-        sim.substrate.entities.insert(owner);
+        sim.substrate.entities.insert_pair((owner, owner_hot));
         let type_id = sim.interner.intern("A");
         let id = spawn_anim_at_world(
             sim.object_placement_scope_depth(),
@@ -707,7 +706,7 @@ fn damage_fire_fixture_with_offsets(
         sim.interner.intern(name);
     }
     let id = sim.substrate.allocate_stable_id();
-    let mut building = GameEntity::new_at_frame_zero_for_test(
+    let (mut building, building_hot) = GameEntity::new_at_frame_zero_for_test(
         id,
         10,
         10,
@@ -725,7 +724,7 @@ fn damage_fire_fixture_with_offsets(
         .seldom
         .type_facts
         .set_foundation_for_test("4x4".to_string().into());
-    sim.substrate.entities.insert(building);
+    sim.substrate.entities.insert_pair((building, building_hot));
     sim.reveal(id);
     (sim, rules, id)
 }
@@ -1454,9 +1453,8 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
     let (mut sim, rules, building_id) = damage_fire_fixture(false);
     sim.substrate
         .entities
-        .get_mut(building_id)
+        .health_mut_for_test(building_id)
         .unwrap()
-        .health
         .set_for_test(50);
     update_building_damage_fire(
         sim.object_placement_scope_depth(),

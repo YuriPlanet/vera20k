@@ -79,8 +79,11 @@ fn a_seat_map_walk_leaves_a_held_dummy_cell_alone() {
             )
         });
         let target = Some(crate::sim::combat::TargetKind::Cell(200, 200));
-        let entity = sim.substrate.entities.get_mut(tank).unwrap();
-        entity.attack_target.set_for_test(target);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(tank)
+            .unwrap()
+            .set_for_test(target);
         reactors.push(reactor);
     }
     let (_, seen, russians) = &worlds[0];

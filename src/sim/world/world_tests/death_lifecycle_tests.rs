@@ -40,9 +40,13 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         let mut carrier = GameEntity::test_default(10, "BOOMER", "Soviet", 8, 5);
         carrier.set_owner_for_test(enemy);
         carrier.set_type_ref_for_test(sim.interner.intern("BOOMER"));
-        carrier.health.set_for_test(carrier_hp);
         carrier.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
         sim.substrate.entities.insert(carrier);
+        sim.substrate
+            .entities
+            .health_mut_for_test(10)
+            .unwrap()
+            .set_for_test(carrier_hp);
         let _ = sim.reveal(10);
 
         let mut passenger = GameEntity::test_default(11, "PASSENGER", "Soviet", 8, 5);
@@ -69,8 +73,12 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         listener.set_owner_for_test(owner);
         listener.set_type_ref_for_test(sim.interner.intern("LISTENER"));
         listener.set_is_voxel_for_test(false);
-        listener.health.set_for_test(300);
         sim.substrate.entities.insert(listener);
+        sim.substrate
+            .entities
+            .health_mut_for_test(30)
+            .unwrap()
+            .set_for_test(300);
         let _ = sim.reveal(30);
 
         let mut nested_fatal = GameEntity::test_default_of_category(
@@ -84,8 +92,12 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         nested_fatal.set_owner_for_test(owner);
         nested_fatal.set_type_ref_for_test(sim.interner.intern("LISTENER"));
         nested_fatal.set_is_voxel_for_test(false);
-        nested_fatal.health.set_for_test(107);
         sim.substrate.entities.insert(nested_fatal);
+        sim.substrate
+            .entities
+            .health_mut_for_test(31)
+            .unwrap()
+            .set_for_test(107);
         let _ = sim.reveal(31);
 
         let mut attacker = GameEntity::test_default(20, "SHOOTER", "Americans", 6, 5);
@@ -93,13 +105,15 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         attacker.set_type_ref_for_test(sim.interner.intern("SHOOTER"));
         sim.substrate.entities.insert(attacker);
         let _ = sim.reveal(20);
-        let attacker = sim.substrate.entities.get_mut(20).unwrap();
-        attacker
-            .attack_target
+        let (attacker, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(20)
+            .unwrap();
+        hot.attack_target_mut()
             .set_for_test(Some(TargetKind::Entity(10)));
         attacker.seldom.radio_contacts.insert(10);
-        attacker
-            .mission
+        hot.mission_mut()
             .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
                 current: crate::sim::mission::MissionId::from_known(
                     crate::sim::mission::MissionType::Attack,
@@ -149,17 +163,17 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
         vec![11, 31, 10]
     );
     for id in [11, 31, 10] {
-        let entity = fatal.substrate.entities.get(id).unwrap();
+        let (entity, core) = fatal.substrate.entities.get_with_core(id).unwrap();
+        let status = core.status();
         // KillPassengers (`0x00707CB0`) stores no Health: the passenger
         // keeps its own through RecordKill and UnInit.
         let health = if id == 11 { 100 } else { 0 };
-        assert_eq!(entity.health.current(), health, "object {id}");
-        assert!(!entity.lifecycle.object_alive());
+        assert_eq!(core.health().current(), health, "object {id}");
+        assert!(!status.is_object_alive());
         assert!(!entity.seldom.in_logic_vector.is_member());
     }
-    let listener = fatal.substrate.entities.get(30).unwrap();
     assert_eq!(
-        listener.health.current(),
+        fatal.substrate.entities.health(30).unwrap().current(),
         193,
         "wood Verses scales 214 to 107"
     );
@@ -175,6 +189,7 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
     // runs `ObjectClass::UnInit` (`0x005F6625` clears `IsAlive +0x90`) before
     // the `0x00442905` re-test, so `NotifyUnderAttack` never runs for it.
     assert!(result.consequences.effects().under_attack_events.is_empty());
+    let listener_owner = fatal.substrate.entities.get(30).unwrap().owner();
     assert_eq!(
         fatal
             .sound_events
@@ -190,12 +205,12 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        [(listener.owner(), false, 8, 5)]
+        [(listener_owner, false, 8, 5)]
     );
     assert!(!fatal.substrate.occupancy.contains_entity(8, 5, 10));
     let attacker = fatal.substrate.entities.get(20).unwrap();
     assert!(!attacker.seldom.radio_contacts.contains(10));
-    assert!(attacker.attack_target.target().is_none());
+    assert!(fatal.substrate.entities.attack_target_of(20).is_none());
     assert!(
         result
             .consequences
@@ -244,8 +259,10 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
     assert!(boundary.substrate.pending_delete.is_empty());
     assert!(boundary.substrate.occupancy.contains_entity(8, 5, 10));
     for id in [30, 31] {
-        let listener = boundary.substrate.entities.get(id).unwrap();
-        assert_eq!(listener.health.current(), if id == 30 { 300 } else { 107 });
+        assert_eq!(
+            boundary.substrate.entities.health(id).unwrap().current(),
+            if id == 30 { 300 } else { 107 }
+        );
     }
     assert!(
         boundary_result
@@ -266,7 +283,7 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
             .passengers(),
         vec![11]
     );
-    assert!(boundary.substrate.entities.get(11).unwrap().is_alive());
+    assert!(boundary.substrate.entities.is_alive(11));
     assert!(
         boundary
             .substrate
@@ -358,7 +375,7 @@ fn gsi_04_11_missile_outer_anim_precedes_per_cell_ore_reduction() {
     sim.process_rocket(1, &rules, &mut crate::sim::world::FrameEffects::default());
 
     assert!(
-        !sim.substrate.entities.get(1).unwrap().is_object_alive(),
+        !sim.substrate.entities.is_object_alive(1),
         "Detonate UnInits the missile"
     );
     assert_eq!(
@@ -417,14 +434,14 @@ fn mutual_same_tick_death_both_dying_then_flushed() {
     assert!(
         a.substrate
             .entities
-            .get(1)
-            .is_some_and(|e| e.death.is_dying())
+            .status(1)
+            .is_some_and(crate::sim::entity_store::HotStatus::is_dying)
     );
     assert!(
         a.substrate
             .entities
-            .get(2)
-            .is_some_and(|e| e.death.is_dying())
+            .status(2)
+            .is_some_and(crate::sim::entity_store::HotStatus::is_dying)
     );
     // Drain order = death (enqueue) order, deterministic.
     assert_eq!(a.substrate.pending_delete.object_ids(), vec![1, 2]);
@@ -500,8 +517,8 @@ fn sale_death_is_ignored_before_ordinary_tail_drain() {
         bld.seldom
             .type_facts
             .set_foundation_for_test("2x2".to_string().into());
-        bld.health = Health::new(750);
         sim.unlimbo(bld);
+        *sim.substrate.entities.health_mut_for_test(id).unwrap() = Health::new(750);
     }
 
     // Tick 1: power registers both plants.
@@ -523,8 +540,8 @@ fn sale_death_is_ignored_before_ordinary_tail_drain() {
     assert!(
         sim.substrate
             .entities
-            .get(1)
-            .is_some_and(|plant| plant.building_down()),
+            .get_with_hot(1)
+            .is_some_and(|(plant, hot)| plant.building_down(hot.mission())),
         "the sale packs the plant up"
     );
 
@@ -577,13 +594,11 @@ fn combat_death_after_its_repair_visit_is_freed_at_end_of_tick() {
     sim.input_delay_ticks = 0;
     let grid = PathGrid::test_all_passable(64, 64);
 
-    let mut atk = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
+    let atk = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
     // The fixture `MTNK` authors no `Turret=`, so the native body gate
     // (`UnitClass::GetFireError @ 0x00740FD0` step 17) compares its HULL
     // `+0x388`. Face it east at the building so the death/drain ordering under
     // test happens on the first tick instead of after a turn-to-fire.
-    atk.body_facing.snap(0x4000, 0);
-    atk.health = Health::new(300);
     // Damaged, auto-repairing enemy building MTNK destroys this tick in the
     // object pass.
     let mut bld =
@@ -591,7 +606,6 @@ fn combat_death_after_its_repair_visit_is_freed_at_end_of_tick() {
     bld.seldom
         .type_facts
         .set_foundation_for_test("1x1".to_string().into());
-    bld.health = Health::new(50);
     bld.building.repairing.set_for_test(true);
     sim.interner = crate::sim::intern::test_interner();
     let russia = sim.interner.intern("Russia");
@@ -599,13 +613,19 @@ fn combat_death_after_its_repair_visit_is_freed_at_end_of_tick() {
         .register(HouseState::new(russia, 0, None, false, 1000, 10));
     sim.substrate.entities.insert(atk);
     sim.substrate.entities.insert(bld);
+    *sim.substrate.entities.health_mut_for_test(1).unwrap() = Health::new(300);
+    *sim.substrate.entities.health_mut_for_test(2).unwrap() = Health::new(50);
     sim.reveal_entity_with_rules(1, &rules);
     sim.reveal_entity_with_rules(2, &rules);
     sim.substrate
         .entities
-        .get_mut(1)
+        .body_facing_mut_for_test(1)
         .unwrap()
-        .attack_target
+        .snap(0x4000, 0);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
         .set_for_test(Some(TargetKind::Entity(2)));
 
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 100);

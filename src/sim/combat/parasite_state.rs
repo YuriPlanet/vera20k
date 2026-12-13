@@ -193,13 +193,64 @@ impl ParasiteState {
 
 /// Per-unit parasite ownership, attached eater link, launch lock, paralysis,
 /// and reselect-after-limbo memo.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(from = "FootParasiteWire<ParasiteState>")]
 pub struct FootParasite {
-    class: Option<Box<ParasiteState>>,
+    // Movement reads the clock for every driver. Ordinary units never
+    // need the linked state, even when their clock has been restarted.
+    paralysis: CdTimer,
+    links: Option<Box<Links>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Links {
+    class: Option<ParasiteState>,
+    eater: Option<u64>,
+    launch_lock: u32,
+    limbo_reselect: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename = "FootParasite")]
+struct FootParasiteWire<T> {
+    class: Option<T>,
     eater: Option<u64>,
     launch_lock: u32,
     paralysis: CdTimer,
     limbo_reselect: bool,
+}
+
+impl serde::Serialize for FootParasite {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        FootParasiteWire {
+            class: self.class(),
+            eater: self.eater(),
+            launch_lock: self.launch_lock(),
+            paralysis: self.paralysis,
+            limbo_reselect: self.limbo_reselect(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl From<FootParasiteWire<ParasiteState>> for FootParasite {
+    fn from(record: FootParasiteWire<ParasiteState>) -> Self {
+        let linked = record.class.is_some()
+            || record.eater.is_some()
+            || record.launch_lock != 0
+            || record.limbo_reselect;
+        Self {
+            paralysis: record.paralysis,
+            links: linked.then(|| {
+                Box::new(Links {
+                    class: record.class,
+                    eater: record.eater,
+                    launch_lock: record.launch_lock,
+                    limbo_reselect: record.limbo_reselect,
+                })
+            }),
+        }
+    }
 }
 
 impl FootParasite {
@@ -211,47 +262,53 @@ impl FootParasite {
     }
 
     pub fn class(&self) -> Option<&ParasiteState> {
-        self.class.as_deref()
+        self.links.as_ref()?.class.as_ref()
     }
 
     pub fn class_mut(&mut self) -> Option<&mut ParasiteState> {
-        self.class.as_deref_mut()
+        self.links.as_mut()?.class.as_mut()
     }
 
     pub fn eater(&self) -> Option<u64> {
-        self.eater
+        self.links.as_ref()?.eater
     }
 
     pub fn attach_eater(&mut self, owner: u64) {
-        self.eater = Some(owner);
+        self.links.get_or_insert_default().eater = Some(owner);
     }
 
     pub fn clear_eater(&mut self) {
-        self.eater = None;
+        if let Some(links) = self.links.as_mut() {
+            links.eater = None;
+        }
     }
 
     pub fn is_infested(&self) -> bool {
-        self.eater.is_some()
+        self.eater().is_some()
     }
 
     pub fn launch_lock(&self) -> u32 {
-        self.launch_lock
+        self.links.as_ref().map_or(0, |links| links.launch_lock)
     }
 
     pub fn arm_launch_lock(&mut self, frame: u32) {
-        self.launch_lock = frame.wrapping_add(LAUNCH_LOCK_FRAMES);
+        self.links.get_or_insert_default().launch_lock = frame.wrapping_add(LAUNCH_LOCK_FRAMES);
     }
 
     pub fn limbo_reselect(&self) -> bool {
-        self.limbo_reselect
+        self.links
+            .as_ref()
+            .is_some_and(|links| links.limbo_reselect)
     }
 
     pub fn mark_limbo_reselect(&mut self) {
-        self.limbo_reselect = true;
+        self.links.get_or_insert_default().limbo_reselect = true;
     }
 
     pub fn clear_limbo_reselect(&mut self) {
-        self.limbo_reselect = false;
+        if let Some(links) = self.links.as_mut() {
+            links.limbo_reselect = false;
+        }
     }
 
     pub fn suppress_parasite(&mut self, frame: u32, duration: i32) {
@@ -273,7 +330,7 @@ impl FootParasite {
     }
 
     pub fn allocate_class(&mut self, frame: u32) {
-        self.class = Some(Box::new(ParasiteState::constructed(frame)));
+        self.links.get_or_insert_default().class = Some(ParasiteState::constructed(frame));
     }
 
     pub fn end_paralysis(&mut self, frame: u32) {
@@ -301,7 +358,10 @@ impl FootParasite {
 impl FootParasite {
     pub fn set_eater_for_test(&mut self, eater: Option<u64>) {
         crate::sim::authority_tokens::NameNote::fixture();
-        self.eater = eater;
+        match eater {
+            Some(owner) => self.attach_eater(owner),
+            None => self.clear_eater(),
+        }
     }
 
     pub fn set_paralysis_for_test(&mut self, paralysis: CdTimer) {

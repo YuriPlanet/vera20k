@@ -311,8 +311,8 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
         let alive = sim
             .substrate
             .entities
-            .get(victim)
-            .is_some_and(|unit| unit.health.current() > 0);
+            .health(victim)
+            .is_some_and(|health| health.current() > 0);
         assert_eq!(
             alive,
             index < 3,

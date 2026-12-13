@@ -55,86 +55,126 @@ fn intern_in_sim(sim_runtime: &mut SimHost, s: &str) -> InternedId {
         .unwrap_or_default()
 }
 
-/// VERA `PerFactoryQueues=yes`: the queue category of `type_id` while the
-/// match plays per-factory queues, whose orders name the selected factories
-/// of that category (`presentation::per_factory_bar::command_scope`).
-fn per_factory_category(
-    sim_runtime: &SimHost,
+/// Keep the selected type array through the production record and any
+/// per-factory scope. Name-only commands remain readable for old replays.
+fn schedule_cameo(
+    bus: &mut CommandBus<'_>,
+    sounds: &mut UiSounds,
     type_id: &str,
-) -> Option<crate::sim::production::ProductionCategory> {
-    if !super::per_factory::scoped_orders(sim_runtime) {
-        return None;
+    category: crate::sim::production::ProductionCategory,
+    event: crate::sim::command::ProductionEvent,
+    scope: Option<Vec<u64>>,
+    repeat: bool,
+    copies: u32,
+) {
+    let Some(owner) = bus.command_owner() else {
+        return;
+    };
+    let Some(runtime) = bus.sim_runtime.runtime() else {
+        return;
+    };
+    let sim = &runtime.simulation;
+    let Some(id) = sim.interner().get(type_id) else {
+        return;
+    };
+    let command = if let Some(scope_buildings) = scope {
+        use crate::sim::command::ProductionEvent;
+        let ordinary = sim
+            .interner()
+            .object_type(id, &runtime.resources.rules)
+            .is_some_and(|kind| crate::sim::production::category_for_object(kind) == category);
+        match event {
+            ProductionEvent::Suspend => Command::SuspendProductionAtFactory {
+                category,
+                scope_buildings,
+                type_id: Some(id),
+            },
+            ProductionEvent::Produce if ordinary => Command::QueueProductionAtFactory {
+                type_id: id,
+                scope_buildings,
+                repeat,
+            },
+            ProductionEvent::Abandon | ProductionEvent::AbandonAll if ordinary => {
+                Command::CancelProductionAtFactory {
+                    type_id: id,
+                    scope_buildings,
+                    all: event == ProductionEvent::AbandonAll,
+                }
+            }
+            _ => Command::CameoAtFactory {
+                type_id: id,
+                category,
+                event,
+                scope_buildings,
+                repeat,
+            },
+        }
+    } else {
+        let Some(owner_id) = sim.interner().get(&owner) else {
+            return;
+        };
+        let Some(record) = sim.encode_cameo_record(
+            owner_id,
+            event,
+            category.build_type(id),
+            &runtime.resources.rules,
+        ) else {
+            return;
+        };
+        Command::SynchronizedRecord { record }
+    };
+    for _ in 0..copies.max(1) {
+        bus.schedule(sounds, &owner, command.clone());
     }
-    super::per_factory::rules(sim_runtime)
-        .and_then(|rules| rules.object(type_id))
-        .map(crate::sim::production::category_for_object)
 }
 
-/// Queue `repeat` builds of `type_id` as `repeat` ordinary PRODUCE events.
-///
-/// `repeat` comes from [`crate::app::input::sidebar_eva::shift_queue_repeat`],
-/// which reads the configured `[VERA] ShiftQueueCount=`; its default lives with
-/// the profile that owns the setting.
-///
-/// Each copy is the same deterministic command, so several of them replay and
-/// hash exactly like repeated clicks. All of them carry the current tick, so
-/// they execute in one frame and in issue order.
+fn selected_scope(
+    input: &MatchInputState,
+    bus: &CommandBus<'_>,
+    category: crate::sim::production::ProductionCategory,
+) -> Option<Vec<u64>> {
+    super::per_factory::scoped_orders(bus.sim_runtime)
+        .then(|| super::per_factory::command_scope(bus.sim_runtime, input, category))
+}
+
 pub fn queue_build_by_type(
     input: &MatchInputState,
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
     type_id: &str,
-    repeat: u32,
+    category: crate::sim::production::ProductionCategory,
+    copies: u32,
 ) {
-    let Some(owner) = bus.command_owner() else {
-        return;
-    };
-    let type_interned = intern_in_sim(bus.sim_runtime, type_id);
-    let scope = per_factory_category(bus.sim_runtime, type_id)
-        .map(|category| super::per_factory::command_scope(bus.sim_runtime, input, category));
-    for _ in 0..repeat.max(1) {
-        let command = match &scope {
-            Some(scope) => Command::QueueProductionAtFactory {
-                type_id: type_interned,
-                scope_buildings: scope.clone(),
-                repeat: false,
-            },
-            None => Command::QueueProduction {
-                type_id: type_interned,
-            },
-        };
-        bus.schedule(sounds, &owner, command);
-    }
-    log::info!(
-        "Build command queued: owner={} type={} count={} issue_frame=current",
-        owner,
+    let scope = selected_scope(input, bus, category);
+    schedule_cameo(
+        bus,
+        sounds,
         type_id,
-        repeat.max(1)
+        category,
+        crate::sim::command::ProductionEvent::Produce,
+        scope,
+        false,
+        copies,
     );
 }
 
-/// VERA `PerFactoryQueues=yes`: one PRODUCE of `type_id` for the factories in
-/// `scope` (empty for ALL). `repeat` marks a build repeat's top-up, which the
-/// simulation refuses without a sound.
 pub fn queue_build_in_scope(
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
     type_id: &str,
+    category: crate::sim::production::ProductionCategory,
     scope: Vec<u64>,
     repeat: bool,
 ) {
-    let Some(owner) = bus.command_owner() else {
-        return;
-    };
-    let type_interned = intern_in_sim(bus.sim_runtime, type_id);
-    bus.schedule(
+    schedule_cameo(
+        bus,
         sounds,
-        &owner,
-        Command::QueueProductionAtFactory {
-            type_id: type_interned,
-            scope_buildings: scope,
-            repeat,
-        },
+        type_id,
+        category,
+        crate::sim::command::ProductionEvent::Produce,
+        Some(scope),
+        repeat,
+        1,
     );
 }
 
@@ -143,41 +183,18 @@ pub fn suspend_build(
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
     type_id: &str,
+    category: crate::sim::production::ProductionCategory,
 ) {
-    let Some(owner) = bus.command_owner() else {
-        return;
-    };
-    if let Some(category) = per_factory_category(bus.sim_runtime, type_id) {
-        let scope = super::per_factory::command_scope(bus.sim_runtime, input, category);
-        let type_interned = intern_in_sim(bus.sim_runtime, type_id);
-        bus.schedule(
-            sounds,
-            &owner,
-            Command::SuspendProductionAtFactory {
-                category,
-                scope_buildings: scope,
-                type_id: Some(type_interned),
-            },
-        );
-        log::info!("Per-factory build hold command queued: owner={owner} type={type_id}");
-        return;
-    }
-    let record = bus.sim_runtime.runtime().and_then(|runtime| {
-        let sim = &runtime.simulation;
-        sim.encode_production_record(
-            sim.interner().get(&owner)?,
-            crate::sim::command::ProductionEvent::Suspend,
-            sim.interner().get(type_id)?,
-            &runtime.resources.rules,
-        )
-    });
-    if let Some(record) = record {
-        bus.schedule(sounds, &owner, Command::SynchronizedRecord { record });
-    }
-    log::info!(
-        "Build hold command queued: owner={} type={} issue_frame=current",
-        owner,
-        type_id
+    let scope = selected_scope(input, bus, category);
+    schedule_cameo(
+        bus,
+        sounds,
+        type_id,
+        category,
+        crate::sim::command::ProductionEvent::Suspend,
+        scope,
+        false,
+        1,
     );
 }
 
@@ -186,30 +203,17 @@ pub fn cancel_build_by_type(
     bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
     type_id: &str,
+    category: crate::sim::production::ProductionCategory,
     all: bool,
 ) {
-    let Some(owner) = bus.command_owner() else {
-        return;
+    use crate::sim::command::ProductionEvent;
+    let event = if all {
+        ProductionEvent::AbandonAll
+    } else {
+        ProductionEvent::Abandon
     };
-    let type_interned = intern_in_sim(bus.sim_runtime, type_id);
-    let command = match per_factory_category(bus.sim_runtime, type_id) {
-        Some(category) => Command::CancelProductionAtFactory {
-            type_id: type_interned,
-            scope_buildings: super::per_factory::command_scope(bus.sim_runtime, input, category),
-            all,
-        },
-        None => Command::CancelProductionByType {
-            type_id: type_interned,
-            all,
-        },
-    };
-    bus.schedule(sounds, &owner, command);
-    log::info!(
-        "Build cancel-by-type queued: owner={} type={} all={} issue_frame=current",
-        owner,
-        type_id,
-        all
-    );
+    let scope = selected_scope(input, bus, category);
+    schedule_cameo(bus, sounds, type_id, category, event, scope, false, 1);
 }
 
 /// Stable id of the visible object selected by the tactical object picker.
@@ -1884,7 +1888,7 @@ mod tests {
             .register(HouseState::new(local, 0, None, false, 0, 10));
         sim.session_mut_for_test().set_tick_for_test(123);
         sim.session_mut_for_test().set_binary_frame_for_test(77);
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             42,
             1,
             1,
@@ -1898,8 +1902,10 @@ mod tests {
             5,
             false,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        sim.entities_mut_for_test().insert(entity);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
 
         // A cell the Megamission record cannot hold shows the ordinary Move
         // takes its bytes: the codec refuses it and nothing is queued.

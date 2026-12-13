@@ -106,6 +106,11 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{PlacementEvidence, Simulation};
 
+/// VERA: the most building types a computer keeps behind its current choice.
+/// The player queue is bounded by `MaximumQueuedObjects`; this AI-only tail
+/// is deliberately small so a base plan cannot flood one yard.
+const AI_BUILDING_QUEUE_CAPACITY: usize = 4;
+
 /// The computer's production state on its House.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HouseAiProduction {
@@ -132,6 +137,14 @@ pub struct HouseAiProduction {
     /// `AiFactorySlot` order. None is the null pointer.
     #[serde(default)]
     parallel_factories: [Option<u64>; 5],
+    /// VERA: building types the computer's base planner keeps after its
+    /// current choice while `[General] BuildingProductionQueue=` is on.
+    /// Stock `Choose_Building` requests one at a time, so this is empty in
+    /// a game without the switch.
+    #[serde(default)]
+    queued_buildings: [i32; AI_BUILDING_QUEUE_CAPACITY],
+    #[serde(default)]
+    queued_buildings_len: u8,
 }
 
 impl Default for HouseAiProduction {
@@ -144,6 +157,8 @@ impl Default for HouseAiProduction {
             naval_allowed: true,
             parallel_reservations: [0; 5],
             parallel_factories: [None; 5],
+            queued_buildings: [0; AI_BUILDING_QUEUE_CAPACITY],
+            queued_buildings_len: 0,
         }
     }
 }
@@ -162,6 +177,10 @@ impl Hash for HouseAiProduction {
         if self.parallel_factories != [None; 5] {
             b"phobos-parallel-ai-factories-v1".hash(hasher);
             self.parallel_factories.hash(hasher);
+        }
+        if self.queued_buildings_len != 0 {
+            b"vera-ai-building-queue-v1".hash(hasher);
+            self.queued_buildings[..self.queued_len()].hash(hasher);
         }
     }
 }
@@ -303,10 +322,68 @@ impl HouseAiProduction {
         self.building_choice
     }
 
-    /// The building exit (`0x00444F3F`, `0x0044531F`) and a computer house's
-    /// abandoned building (`FactoryClass::AbandonProduction`, `0x004CA0DD`).
+    /// A computer house's abandoned building (`FactoryClass::AbandonProduction`,
+    /// `0x004CA0DD`) and any external reset. The building exit goes through
+    /// [`Self::advance_building_choice`] instead, which may promote VERA's AI
+    /// building tail. Dropping the choice also drops that tail, so an external
+    /// reset cannot later promote a stale type.
     pub(crate) fn clear_building_choice(&mut self) {
         self.building_choice = -1;
+        self.queued_buildings_len = 0;
+    }
+
+    /// VERA: complete the current choice and promote the next building the
+    /// base planner queued under `BuildingProductionQueue=`. Without the
+    /// option this is the stock clear.
+    pub(crate) fn advance_building_choice(&mut self, queue_depth: bool) {
+        let len = self.queued_len();
+        if !queue_depth || len == 0 {
+            self.clear_building_choice();
+            return;
+        }
+        self.building_choice = self.queued_buildings[0];
+        self.queued_buildings.copy_within(1..len, 0);
+        self.queued_buildings[len - 1] = 0;
+        self.queued_buildings_len = (len - 1) as u8;
+    }
+
+    /// VERA: append a planned building behind the current choice when the
+    /// option is on. Returns false when the tail is full or already holds it.
+    pub(crate) fn push_queued_building(&mut self, type_index: i32) -> bool {
+        let len = self.queued_len();
+        if len >= AI_BUILDING_QUEUE_CAPACITY || self.queued_buildings[..len].contains(&type_index) {
+            return false;
+        }
+        self.queued_buildings[len] = type_index;
+        self.queued_buildings_len = (len + 1) as u8;
+        true
+    }
+
+    /// VERA: drop queued types whose plan node is no longer open. A base-plan
+    /// edit, a filled node or a removed node can leave a type behind; the
+    /// factory would otherwise build it without a plan node.
+    pub(crate) fn retain_queued_buildings(&mut self, mut keep: impl FnMut(i32) -> bool) {
+        let mut kept = [0; AI_BUILDING_QUEUE_CAPACITY];
+        let mut kept_len = 0;
+        for index in 0..self.queued_len() {
+            let type_index = self.queued_buildings[index];
+            if keep(type_index) {
+                kept[kept_len] = type_index;
+                kept_len += 1;
+            }
+        }
+        self.queued_buildings = kept;
+        self.queued_buildings_len = kept_len as u8;
+    }
+
+    pub(crate) fn queued_buildings(&self) -> &[i32] {
+        &self.queued_buildings[..self.queued_len()]
+    }
+
+    /// A save's `queued_buildings_len` is external data; clamp it before
+    /// slicing or indexing the fixed tail.
+    fn queued_len(&self) -> usize {
+        usize::from(self.queued_buildings_len).min(AI_BUILDING_QUEUE_CAPACITY)
     }
 
     /// `BuildingClass::Factory_AI`'s refused naval building (`0x00450220`).
@@ -773,6 +850,51 @@ fn unit_choice_is_harvester(
         .is_some_and(|index| index == house.ai_unit_choices().get(UnitChoiceKind::Unit))
 }
 
+/// VERA: the next concrete node a computer keeps behind its current building
+/// when `[General] BuildingProductionQueue=` is on. The plan node stays open;
+/// only its type joins the AI tail, which
+/// [`HouseAiProduction::advance_building_choice`] promotes after the current
+/// building leaves the yard.
+fn queue_next_planned_building(
+    substrate: &ObjectSubstrate,
+    houses: &mut Houses,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+    owner: InternedId,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if let Some(house) = houses.get_mut(&owner) {
+        house.prune_ai_building_queue();
+    }
+    let Some(house) = houses.get(&owner) else {
+        return;
+    };
+    let current = house.ai_production().building_choice;
+    let queued = house.ai_production().queued_buildings();
+    let naval_allowed = house.ai_production().naval_allowed;
+    let candidate = house
+        .base_plan()
+        .nodes()
+        .iter()
+        .find(|node| {
+            node.type_or_control >= 0
+                && !node.filled
+                && node.type_or_control != current
+                && !queued.contains(&node.type_or_control)
+                && !node_satisfied(substrate, overlays, rules, owner, node, registry)
+                && rules
+                    .building_type_at(node.type_or_control)
+                    .is_some_and(|ty| naval_allowed || !ty.naval)
+        })
+        .map(|node| node.type_or_control);
+    let Some(type_index) = candidate else {
+        return;
+    };
+    if let Some(house) = houses.get_mut(&owner) {
+        house.ai_production_mut().push_queued_building(type_index);
+    }
+}
+
 /// `HouseClass::AI_Choose_Building @ 0x004FE3E0`.
 pub(crate) fn choose_building(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -801,13 +923,22 @@ pub(crate) fn choose_building(
     let Some(house) = houses.get(&owner) else {
         return;
     };
+    let player_rules = house.commander_uses_player_rules(session.rule_policy());
     // `0x004FE3E9..0x004FE416`: a choice already waits, the house has no
     // Construction Yard (`+0x60`, the ConYards count), or no node is open.
-    if house.ai_production().building_choice != -1 || house.build_const_order().is_empty() {
+    if house.ai_production().building_choice != -1 {
+        // VERA: with `BuildingProductionQueue=`, keep the base planner
+        // running behind the current choice. Stock still waits for the
+        // yard's factory before choosing another node.
+        if rules.general.building_production_queue && !player_rules {
+            queue_next_planned_building(substrate, houses, overlays, rules, owner, registry);
+        }
+        return;
+    }
+    if house.build_const_order().is_empty() {
         return;
     }
     let naval_allowed = house.ai_production().naval_allowed;
-    let player_rules = house.commander_uses_player_rules(session.rule_policy());
     // VERA improvement: a VERA AI house with money to spare plans another war
     // factory as its next building ([`vera_extra_factory`]).
     if let Some((at, factory)) = vera_extra_factory(
@@ -1609,7 +1740,10 @@ pub(crate) fn exit_building(
         true,
     );
     if let Some(house) = sim.houses.get_mut(&owner) {
-        house.ai_production_mut().clear_building_choice();
+        house.prune_ai_building_queue();
+        house
+            .ai_production_mut()
+            .advance_building_choice(rules.general.building_production_queue);
     }
     // `0x0042EB20` with the product type's index (`+0xDF8`): the node or none.
     let node = rules.building_type_index(&ty.id).and_then(|index| {
@@ -1913,10 +2047,11 @@ fn open_site(
     }
     // A distant expansion or an allied construction area may be the first
     // part of this house's build area to reach a usable shore.
-    substrate.entities.iter_sorted().find_map(|(_, provider)| {
+    substrate.entities.iter_sorted().find_map(|(id, provider)| {
+        let status = substrate.entities.status(id)?;
         if provider.category() != EntityCategory::Structure
-            || provider.lifecycle.in_limbo()
-            || provider.death.is_dying()
+            || status.in_limbo()
+            || status.is_dying()
         {
             return None;
         }
@@ -2144,11 +2279,11 @@ fn place_building(
     // The choice clear at `0x0044531F` compares the product with the choice
     // the exit cleared at its start; nothing in between sets it.
     let now = sim.session.binary_frame();
-    if let Some(building) = sim.substrate.entities.get_mut(product)
-        && building.mission.current() == MissionId::NONE
-        && building.mission.queued() == MissionId::from_known(MissionType::Construction)
+    if let Some((building, mission)) = sim.substrate.entities.get_mut_with_mission(product)
+        && mission.current() == MissionId::NONE
+        && mission.queued() == MissionId::from_known(MissionType::Construction)
     {
-        crate::sim::mission::authority::commence_entity_mission(building, now);
+        crate::sim::mission::authority::commence_entity_mission(building, mission, now);
     }
     // Ares BuildingClass_KickOutUnit_Firewall (10014A50, hook 0x445355):
     // a firestorm wall section fills the gaps to the sections it links to.
@@ -2304,14 +2439,14 @@ pub(crate) fn con_yard_count(
     owner: InternedId,
 ) -> usize {
     entities
-        .iter_sorted()
-        .filter(|(_, entity)| {
+        .values_with_status()
+        .filter(|(entity, status)| {
             entity.owner() == owner
                 && entity.category() == EntityCategory::Structure
-                && entity.lifecycle.object_alive()
-                && !entity.in_limbo()
+                && status.is_object_alive()
+                && !status.in_limbo()
         })
-        .filter(|(_, entity)| {
+        .filter(|(entity, _)| {
             interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|ty| ty.construction_yard)

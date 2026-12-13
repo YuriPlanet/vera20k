@@ -320,11 +320,11 @@ fn a_property_poll_fires_on_the_transition_only() {
     ticks(&mut scene, 3);
     assert_eq!(received(&scene), 0, "above half health");
     let sim = scene.sim();
-    let entity = sim.entities().get(victim).expect("victim");
+    let (entity, entity_hot) = sim.entities().get_with_hot(victim).expect("victim");
     let strength = entity_object_type(sim.interner(), entity, &scene.runtime.resources.rules)
         .expect("type")
         .strength;
-    let damage = entity.health.current() - strength * 2 / 5;
+    let damage = entity_hot.health().current() - strength * 2 / 5;
     hit(&mut scene, victim, damage);
     ticks(&mut scene, 2);
     assert_eq!(received(&scene), 1);
@@ -363,9 +363,8 @@ fn a_self_damaging_trigger_chain_stops_at_its_depth_cap() {
         scene
             .sim()
             .entities()
-            .get(victim)
+            .health(victim)
             .expect("victim lives")
-            .health
             .current()
     };
     let before = health(&scene);
@@ -428,9 +427,8 @@ fn a_watch_inside_a_chain_neither_counts_nor_waits() {
         scene
             .sim()
             .entities()
-            .get(victim)
+            .health(victim)
             .expect("victim lives")
-            .health
             .current()
     };
     let before = health(&scene);
@@ -502,9 +500,8 @@ fn a_lethal_hit_raises_fatal_damage() {
     let health = scene
         .sim()
         .entities()
-        .get(victim)
+        .health(victim)
         .expect("victim")
-        .health
         .current();
     hit(&mut scene, victim, health.saturating_mul(4));
     scene.tick();

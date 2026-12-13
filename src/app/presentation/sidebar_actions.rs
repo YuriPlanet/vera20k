@@ -158,7 +158,7 @@ fn hovered_unit_cameo(
         .iter()
         .find(|item| !item.is_superweapon && item.rect.contains(x, y))?;
     let category = rules
-        .object(&item.type_id)
+        .object_in_category(item.queue_category.object_category(), &item.type_id)
         .map(crate::sim::production::category_for_object)?;
     if sidebar_eva::is_structure_strip(category) {
         return None;
@@ -235,7 +235,11 @@ pub fn sidebar_cameo_wheel(
             .match_presentation
             .sidebar_mut().projection_mut()
             .model
-            .cameo_factory(sim, sim.interner().get(&owner)?, type_iid?)
+            .cameo_factory(
+                sim,
+                sim.interner().get(&owner)?,
+                category.build_type(type_iid?),
+            )
             .map(|factory| factory.cameo_state())
     });
     let request = type_iid.and_then(|id| {
@@ -243,7 +247,7 @@ pub fn sidebar_cameo_wheel(
             .match_presentation
             .sidebar_mut().projection_mut()
             .model
-            .cameo_request(id)
+            .cameo_request(category.build_type(id))
     });
     let click = sidebar_eva::cameo_wheel(
         &queue,
@@ -255,7 +259,10 @@ pub fn sidebar_cameo_wheel(
         at_build_limit,
     );
     if matches!(click.order, Some(sidebar_eva::CameoOrder::Abandon { .. })) {
-        match_state.input.build_repeat_mut().stop(&type_id);
+        match_state
+            .input
+            .build_repeat_mut()
+            .stop(&type_id, category);
     }
     let mut sounds = UiSounds::default();
     if click.sound {
@@ -308,7 +315,7 @@ pub fn sidebar_cameo_wheel(
                 &runtime.simulation,
                 &runtime.resources.rules,
                 owner,
-                type_iid,
+                category.build_type(type_iid),
                 click,
             );
         if own.is_none() && matches!(click.order, Some(sidebar_eva::CameoOrder::Abandon { .. })) {
@@ -316,7 +323,7 @@ pub fn sidebar_cameo_wheel(
                 .match_presentation
                 .sidebar_mut().projection_mut()
                 .model
-                .clear_production_request(type_iid);
+                .clear_production_request(category.build_type(type_iid));
         }
     }
     match click.order {
@@ -329,7 +336,7 @@ pub fn sidebar_cameo_wheel(
                 shell_rules,
                 settings,
             );
-            queue_build_by_type(input, &mut bus, &mut sounds, &type_id, 1);
+            queue_build_by_type(input, &mut bus, &mut sounds, &type_id, category, 1);
         }
         Some(sidebar_eva::CameoOrder::Abandon { all }) => {
             let (input, _, mut bus) = match_state.input_command_bus(
@@ -340,7 +347,7 @@ pub fn sidebar_cameo_wheel(
                 shell_rules,
                 settings,
             );
-            cancel_build_by_type(input, &mut bus, &mut sounds, &type_id, all);
+            cancel_build_by_type(input, &mut bus, &mut sounds, &type_id, category, all);
         }
         _ => {}
     }
@@ -585,8 +592,12 @@ fn centre_placement_on_factory(
     use crate::app::match_runtime::sim_tick::FoundationCentre;
     let Some(cell) = match_state.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
-        let location =
-            crate::sim::movement::ground_pose::object_location(sim.entities().get(factory)?, None);
+        let (entity, status) = sim.entities().get_with_status(factory)?;
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            None,
+        );
         Some((
             crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
             crate::util::lepton::lepton_to_cell_packed(location.y) as u16,
@@ -817,6 +828,7 @@ pub fn sidebar_cameo_press(
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     type_id: &str,
+    category: crate::sim::production::ProductionCategory,
     press: sidebar_eva::CameoPress,
     at_build_limit: bool,
     shift: bool,
@@ -827,7 +839,7 @@ pub fn sidebar_cameo_press(
         shell_rules,
         match_state.sim_runtime.rules(),
     )
-    .and_then(|rules| rules.object(type_id))
+    .and_then(|rules| rules.object_in_category(category.object_category(), type_id))
     .map(crate::sim::production::category_for_object) else {
         return;
     };
@@ -891,7 +903,7 @@ pub fn sidebar_cameo_press(
             .match_presentation
             .sidebar_mut().projection_mut()
             .model
-            .cameo_factory(sim, owner_id, tid)
+            .cameo_factory(sim, owner_id, category.build_type(tid))
             .map(|factory| {
                 (
                     factory.cameo_state(),
@@ -938,7 +950,7 @@ pub fn sidebar_cameo_press(
                 .match_presentation
                 .sidebar_mut().projection_mut()
                 .model
-                .cameo_request(type_id)
+                .cameo_request(category.build_type(type_id))
         }),
         press,
         at_build_limit,
@@ -968,19 +980,19 @@ pub fn sidebar_cameo_press(
             )
         });
     let repeat = match_state.input.build_repeat_mut();
-    if ctrl_repeat && repeat.stop(type_id) {
+    if ctrl_repeat && repeat.stop(type_id, category) {
         sounds.push(UiSound::GuiBuild);
         return;
     }
     match click.order {
         Some(sidebar_eva::CameoOrder::Produce) if ctrl_repeat => {
-            repeat.toggle(type_id, repeat_scope);
+            repeat.toggle(type_id, category, repeat_scope);
         }
         Some(sidebar_eva::CameoOrder::Abandon { .. }) => {
-            repeat.stop(type_id);
+            repeat.stop(type_id, category);
         }
         _ if click.then_abandon.is_some() => {
-            repeat.stop(type_id);
+            repeat.stop(type_id, category);
         }
         _ => {}
     }
@@ -1042,7 +1054,7 @@ pub fn sidebar_cameo_press(
                 &runtime.simulation,
                 &runtime.resources.rules,
                 owner,
-                type_id,
+                category.build_type(type_id),
                 click,
             );
     }
@@ -1120,11 +1132,11 @@ pub fn sidebar_cameo_press(
                         settings,
                     );
                     for queued in &jumped {
-                        cancel_build_by_type(input, &mut bus, sounds, queued, false);
+                        cancel_build_by_type(input, &mut bus, sounds, queued, category, false);
                     }
-                    queue_build_by_type(input, &mut bus, sounds, type_id, copies);
+                    queue_build_by_type(input, &mut bus, sounds, type_id, category, copies);
                     for queued in &jumped {
-                        queue_build_by_type(input, &mut bus, sounds, queued, 1);
+                        queue_build_by_type(input, &mut bus, sounds, queued, category, 1);
                     }
                 }
                 None => {
@@ -1136,7 +1148,7 @@ pub fn sidebar_cameo_press(
                         shell_rules,
                         settings,
                     );
-                    queue_build_by_type(input, &mut bus, sounds, type_id, repeat);
+                    queue_build_by_type(input, &mut bus, sounds, type_id, category, repeat);
                 }
             }
         }
@@ -1149,11 +1161,11 @@ pub fn sidebar_cameo_press(
                 shell_rules,
                 settings,
             );
-            suspend_build(input, &mut bus, sounds, type_id);
+            suspend_build(input, &mut bus, sounds, type_id, category);
             // Select6AB1D4 plays GUIBuildSound again before this ABANDON.
             if let Some(all) = click.then_abandon {
                 sounds.push(UiSound::GuiBuild);
-                cancel_build_by_type(input, &mut bus, sounds, type_id, all);
+                cancel_build_by_type(input, &mut bus, sounds, type_id, category, all);
             }
         }
         Some(sidebar_eva::CameoOrder::Abandon { all }) => {
@@ -1165,7 +1177,7 @@ pub fn sidebar_cameo_press(
                 shell_rules,
                 settings,
             );
-            cancel_build_by_type(input, &mut bus, sounds, type_id, all);
+            cancel_build_by_type(input, &mut bus, sounds, type_id, category, all);
         }
         Some(sidebar_eva::CameoOrder::Place) => {
             // Select6AB30D plays GUIBuildSound before ObjectFindFactory5F5C20
@@ -1202,7 +1214,7 @@ pub fn sidebar_cameo_press(
                         shell_rules,
                         settings,
                     );
-                    cancel_build_by_type(input, &mut bus, sounds, type_id, false);
+                    cancel_build_by_type(input, &mut bus, sounds, type_id, category, false);
                 }
                 push_local_eva(
                     &mut match_state.match_audio,
@@ -1220,7 +1232,7 @@ pub fn sidebar_cameo_press(
                     let rules = &runtime.resources.rules;
                     let mut selection = crate::sim::production::ProductionSelection::for_type(
                         rules,
-                        rules.object(type_id)?,
+                        rules.object_in_category(category.object_category(), type_id)?,
                     )?;
                     selection.type_index = -1;
                     //6AB3D9 reads the clicked type's Naval; EBP retains its

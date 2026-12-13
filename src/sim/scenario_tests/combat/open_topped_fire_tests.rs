@@ -215,7 +215,7 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
         gis.iter()
             .map(|&id| {
                 let entities = &fortress.scenario.sim().test_parts().substrate.entities;
-                entities.get(id).unwrap().attack_target.target()
+                entities.attack_target_of(id)
             })
             .collect()
     };
@@ -236,8 +236,15 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     retail_frame(&mut fortress.scenario, Vec::new());
     assert_eq!(targets(&fortress), vec![None; 5], "out of reach on Guard");
     for &id in &gis {
-        let gi = fortress.scenario.sim().test_parts().substrate.entities.get(id).unwrap();
-        assert_eq!(gi.mission.current().known(), Some(MissionType::Guard));
+        let gi_mission = fortress
+            .scenario
+            .sim()
+            .test_parts()
+            .substrate
+            .entities
+            .mission(id)
+            .unwrap();
+        assert_eq!(gi_mission.current().known(), Some(MissionType::Guard));
     }
 
     let mut previous = distance(&fortress, bfrt, apocalypse);
@@ -288,9 +295,8 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     let passive = |fortress: &Fortress| {
         gis.iter().all(|&id| {
             let entities = &fortress.scenario.sim().test_parts().substrate.entities;
-            let gi = entities.get(id).unwrap();
             entities.passive_scan(id).unwrap().acquired()
-                && gi.attack_target.target() == Some(TargetKind::Entity(apocalypse))
+                && entities.attack_target_of(id) == Some(TargetKind::Entity(apocalypse))
         })
     };
     for _ in 0..120 {
@@ -304,14 +310,16 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     let stop_order = order(&fortress, Command::Stop { entity_id: bfrt });
     retail_frame(&mut fortress.scenario, vec![stop_order]);
     assert_eq!(targets(&fortress), vec![None; 5], "Stop clears the riders");
-    let transport = fortress
-        .scenario
-        .sim()
-        .test_parts().substrate
-        .entities
-        .get(bfrt)
-        .unwrap();
-    assert!(transport.attack_target.target().is_none());
+    assert!(
+        fortress
+            .scenario
+            .sim()
+            .test_parts()
+            .substrate
+            .entities
+            .attack_target_of(bfrt)
+            .is_none()
+    );
 }
 
 /// A loaded Battle Fortress force-fired at the ground: the order hands the
@@ -331,7 +339,7 @@ fn retail_dustbowl_battle_fortress_riders_force_fire_at_the_ground() {
         gis.iter()
             .map(|&id| {
                 let entities = &fortress.scenario.sim().test_parts().substrate.entities;
-                entities.get(id).unwrap().attack_target.target()
+                entities.attack_target_of(id)
             })
             .collect()
     };
@@ -441,7 +449,10 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
         let [rider, transport] =
             [gi, bfrt].map(|id| sim.test_parts().substrate.entities.get(id).expect("object lives"));
         assert!(inside(&fortress), "frame {frame}: still inside");
-        assert!(rider.lifecycle.in_limbo(), "frame {frame}: in limbo");
+        assert!(
+            sim.test_parts().substrate.entities.in_limbo(gi),
+            "frame {frame}: in limbo"
+        );
         assert_eq!(
             position_world_coord(&rider.position),
             arrival,
@@ -669,11 +680,11 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
             .scenario
             .runtime
             .simulation
-            .test_parts_mut().substrate
+            .test_parts_mut()
+            .substrate
             .entities
-            .get_mut(target)
+            .mission_mut_for_test(target)
             .unwrap()
-            .mission
             .set_current_for_test(
                 crate::sim::mission::MissionId::from_known(MissionType::Sleep),
                 0,
@@ -681,11 +692,11 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
         let original_health = fortress
             .scenario
             .sim()
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .entities
-            .get(target)
+            .health(target)
             .unwrap()
-            .health
             .current();
         let mut frozen = false;
         let mut stop_issued = false;
@@ -718,26 +729,29 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                             .wrapping_mul(256),
                     "release must follow the production retail distance limit"
                 );
-                let victim = fortress
+                let (victim, victim_hot) = fortress
                     .scenario
                     .sim()
-                    .test_parts().substrate
+                    .test_parts()
+                    .substrate
                     .entities
-                    .get(target)
+                    .get_with_hot(target)
                     .unwrap();
-                assert!(!victim.ai_frozen());
-                assert_eq!(victim.health.current(), original_health);
+                assert!(!victim.ai_frozen(victim_hot.status()));
+                assert_eq!(victim_hot.health().current(), original_health);
                 completed = true;
                 break;
             }
             retail_frame(&mut fortress.scenario, pending.take().into_iter().collect());
             let sim = fortress.scenario.sim();
-            let actor = sim.test_parts().substrate.entities.get(rider).unwrap();
+            let (actor, actor_hot) = sim.test_parts().substrate.entities.get_with_hot(rider).unwrap();
             if actor.temporal.warp_target() == Some(target) {
                 assert!(!actor.is_warping_in());
-                let victim = sim.test_parts().substrate.entities.get(target).unwrap();
-                assert!(victim.ai_frozen());
-                assert_eq!(victim.health.current(), original_health);
+                let (victim, victim_hot) =
+                    sim.test_parts().substrate.entities.get_with_hot(target).unwrap();
+                let victim_status = victim_hot.status();
+                assert!(victim.ai_frozen(victim_status));
+                assert_eq!(victim_hot.health().current(), original_health);
                 frozen = true;
                 if !stop_issued {
                     pending = Some(order(
@@ -748,13 +762,25 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     ));
                     stop_issued = true;
                 }
-                if stop_issued && actor.attack_target.target().is_none() && !stop_observed {
+                if stop_issued
+                    && sim
+                        .test_parts()
+                        .substrate
+                        .entities
+                        .attack_target_of(actor.stable_id())
+                        .is_none()
+                    && !stop_observed
+                {
                     assert_eq!(
-                        actor.attack_target.target().is_none(),
+                        sim.test_parts()
+                            .substrate
+                            .entities
+                            .attack_target_of(actor.stable_id())
+                            .is_none(),
                         native_stop["target_is_null"].as_bool().unwrap()
                     );
                     assert_eq!(
-                        i64::from(actor.mission.current().raw()),
+                        i64::from(actor_hot.mission().current().raw()),
                         native_stop["mission"].as_i64().unwrap()
                     );
                     assert_eq!(
@@ -762,7 +788,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                         native_stop["temporal_target"].as_u64().unwrap() != 0
                     );
                     assert_eq!(
-                        victim.ai_frozen(),
+                        victim.ai_frozen(victim_status),
                         native_stop["victim_warped"].as_bool().unwrap()
                     );
                     stop_observed = true;
@@ -781,12 +807,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     }
                 }
             }
-            if sim
-                .test_parts().substrate
-                .entities
-                .get(target)
-                .is_none_or(|victim| !victim.lifecycle.object_alive())
-            {
+            if !sim.test_parts().substrate.entities.is_object_alive(target) {
                 assert!(
                     !release_by_moving,
                     "the range-release scenario must preserve a living victim"
@@ -799,9 +820,12 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                 println!(
                     "chrono frame {frame}: warp={} mission={:?} queued={:?} target={:?} beam={:?} fraction={:?} doing={:?}",
                     actor.is_warping_in(),
-                    actor.mission.current(),
-                    actor.mission.queued(),
-                    actor.attack_target,
+                    actor_hot.mission().current(),
+                    actor_hot.mission().queued(),
+                    sim.test_parts()
+                        .substrate
+                        .entities
+                        .attack_target(actor.stable_id()),
                     actor.temporal.warp_target(),
                     actor.foot_speed.applied_fraction(),
                     actor.mission_leaf.as_infantry().map(|leaf| leaf.doing())

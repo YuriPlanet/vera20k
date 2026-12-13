@@ -141,7 +141,9 @@ pub(crate) fn production_queued_ask(
         return None;
     }
     let (Some(type_id), Some(house)) = (
-        rules.type_handle(&object.id).map(|handle| handle.0),
+        rules
+            .type_handle_in_category(object.category, &object.id)
+            .map(|handle| handle.0),
         houses.index_of(owner),
     ) else {
         return None;
@@ -217,7 +219,9 @@ pub(crate) fn module_refuses_production(
         houses
             .index_of(owner)
             .and_then(|index| u32::try_from(index).ok()),
-        rules.type_handle(&object.id).map(|handle| handle.0),
+        rules
+            .type_handle_in_category(object.category, &object.id)
+            .map(|handle| handle.0),
     ) else {
         return false;
     };
@@ -241,7 +245,9 @@ pub(crate) fn module_grants_production(
         houses
             .index_of(owner)
             .and_then(|index| u32::try_from(index).ok()),
-        rules.type_handle(&object.id).map(|handle| handle.0),
+        rules
+            .type_handle_in_category(object.category, &object.id)
+            .map(|handle| handle.0),
     ) else {
         return false;
     };

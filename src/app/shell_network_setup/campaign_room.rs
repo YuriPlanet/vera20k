@@ -672,6 +672,20 @@ fn choice(value: i32, text: String) -> crate::ui::multiplayer_setup::SetupChoice
     }
 }
 
+/// Find the selector value without depending on the translated title or
+/// the custom campaigns preceding installed missions in the room catalog.
+pub fn installed_campaign_choice(protocol: &NetworkSetupProtocol, first_map: &str) -> Option<i32> {
+    let index = protocol.campaign_catalog.iter().position(|entry| {
+        entry.installed_label.is_some()
+            && entry
+                .manifest
+                .stages
+                .first()
+                .is_some_and(|stage| stage.map.eq_ignore_ascii_case(first_map))
+    })?;
+    i32::try_from(index + 1).ok()
+}
+
 pub(super) fn setup_selectors(
     entries: &[CampaignSeries],
     room: Option<&CampaignRoom>,
@@ -1219,6 +1233,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn installed_campaign_choice_ignores_custom_duplicates_and_translated_names() {
+        use crate::ui::multiplayer_setup::{SetupDialog, SetupFlavor};
+        let mut protocol = NetworkSetupProtocol::new(
+            SetupDialog {
+                host: true,
+                flavor: SetupFlavor::Lan,
+                modern: false,
+            },
+            false,
+        );
+        for (id, label) in [("custom", None), ("installed/0", Some("TITLE"))] {
+            protocol.campaign_catalog.push(CampaignSeries {
+                id: id.into(),
+                manifest: CampaignManifest::read(
+                    "campaign.ini",
+                    &b"[Stage First]\nMap=All01umd.map\n"[..],
+                )
+                .unwrap(),
+                installed_label: label.map(str::to_owned),
+            });
+        }
+        let selectors = setup_selectors(&protocol.campaign_catalog, None, true, "Spiel", |_, _| {
+            "Alliierte".into()
+        });
+        let installed = &selectors[0].choices[2];
+        assert_eq!(installed.text, "Alliierte");
+        assert_eq!(
+            installed_campaign_choice(&protocol, "ALL01UMD.MAP"),
+            Some(installed.value)
+        );
+        assert_eq!(installed_campaign_choice(&protocol, "Other.map"), None);
     }
 
     #[test]

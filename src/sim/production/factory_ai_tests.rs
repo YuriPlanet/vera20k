@@ -87,13 +87,13 @@ impl Fixture {
         self.sim
             .substrate
             .entities
-            .values()
-            .find(|e| {
-                !e.death.is_dying()
-                    && !e.lifecycle.in_limbo()
+            .values_with_status()
+            .find(|(e, status)| {
+                !status.is_dying()
+                    && !status.in_limbo()
                     && self.sim.interner.resolve(e.type_ref()) == "PLAIN"
             })
-            .map(|e| (e.position.rx(), e.position.ry()))
+            .map(|(e, _)| (e.position.rx(), e.position.ry()))
     }
 }
 
@@ -679,15 +679,7 @@ fn brutal_vera_finishes_its_partly_paid_tank_at_a_surviving_factory() {
         PRODUCTION_STEPS
     );
     ai_limit_visit(&mut f, backup);
-    assert!(
-        !f.sim
-            .substrate
-            .entities
-            .get(product)
-            .unwrap()
-            .lifecycle
-            .in_limbo()
-    );
+    assert!(!f.sim.substrate.entities.in_limbo(product));
     assert_eq!(f.sim.houses[&f.owner].economy().spent_credits(), 900);
 }
 
@@ -989,31 +981,14 @@ fn finished_structures_use_the_stock_or_ares_ready_cameo_power_rule() {
                 .go_building_offline(yard, &f.rules, &mut FrameEffects::default())
         );
         ai_limit_visit(&mut f, yard);
-        assert_eq!(
-            f.sim
-                .substrate
-                .entities
-                .get(product)
-                .unwrap()
-                .lifecycle
-                .in_limbo(),
-            ares
-        );
+        assert_eq!(f.sim.substrate.entities.in_limbo(product), ares);
         if ares {
             assert!(
                 f.sim
                     .go_building_online(yard, &f.rules, &mut FrameEffects::default())
             );
             ai_limit_visit(&mut f, yard);
-            assert!(
-                !f.sim
-                    .substrate
-                    .entities
-                    .get(product)
-                    .unwrap()
-                    .lifecycle
-                    .in_limbo()
-            );
+            assert!(!f.sim.substrate.entities.in_limbo(product));
         }
     }
 }
@@ -1092,8 +1067,8 @@ fn brutal_vera_retries_a_shipyard_and_uses_a_legal_shore() {
         ai_limit_visit(&mut f, yard);
         assert!(f.sim.houses[&f.owner].ai_production().naval_allowed());
         if shore {
-            let entity = f.sim.substrate.entities.get(queued).unwrap();
-            assert!(!entity.lifecycle.in_limbo());
+            let (entity, status) = f.sim.substrate.entities.get_with_status(queued).unwrap();
+            assert!(!status.in_limbo());
             let cell = (entity.position.rx() as i16, entity.position.ry() as i16);
             assert!(cell.0 >= 15 && cell != (22, 22), "shipyard cell {cell:?}");
             assert!(before.player_build_area_admits(
@@ -1181,9 +1156,9 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
         claim(&mut f, vera20k_wasm_ext_abi::DOMAIN_PRODUCTION as u8);
         finish(&mut f);
         ai_limit_visit(&mut f, yard);
-        let placed = f.sim.substrate.entities.get(ordered).unwrap();
+        let (placed, placed_status) = f.sim.substrate.entities.get_with_status(ordered).unwrap();
         assert!(
-            !placed.lifecycle.in_limbo(),
+            !placed_status.in_limbo(),
             "the commander finishes its earlier order"
         );
         let cell = (placed.position.rx(), placed.position.ry());
@@ -1204,15 +1179,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
         finish(&mut f);
         ai_limit_visit(&mut f, yard);
         assert_eq!(current(&f), Some(scripted));
-        assert!(
-            f.sim
-                .substrate
-                .entities
-                .get(scripted)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(f.sim.substrate.entities.in_limbo(scripted));
         place_production_with_overlays(
             &mut f.sim,
             &f.rules,
@@ -1225,15 +1192,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
             &mut FrameEffects::default(),
         )
         .expect("the explicit placement order delivers the module's building");
-        assert!(
-            !f.sim
-                .substrate
-                .entities
-                .get(scripted)
-                .unwrap()
-                .lifecycle
-                .in_limbo()
-        );
+        assert!(!f.sim.substrate.entities.in_limbo(scripted));
     });
 }
 
@@ -1353,9 +1312,8 @@ fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
             !f.sim
                 .substrate
                 .entities
-                .get(product)
+                .status(product)
                 .expect("the restored factory delivered the same tank")
-                .lifecycle
                 .in_limbo()
         );
         assert!(!ai_limit_holds(&f, factory));
@@ -1515,9 +1473,9 @@ fn npatch_exit_holds_a_constructing_war_factory_with(npatch: bool, fix: bool) {
     f.sim
         .substrate
         .entities
-        .get_mut(tank)
+        .status_mut_for_test(tank)
         .unwrap()
-        .lifecycle
+        .lifecycle_mut_for_test()
         .set_in_limbo_for_test(true);
     let exit = crate::sim::production::production_queue::exit_produced_object(
         &mut f.sim,
@@ -1534,13 +1492,7 @@ fn npatch_exit_holds_a_constructing_war_factory_with(npatch: bool, fix: bool) {
         "an unfinished war factory holds its finished vehicle"
     );
     assert!(
-        f.sim
-            .substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .lifecycle
-            .in_limbo(),
+        f.sim.substrate.entities.in_limbo(tank),
         "the vehicle stays held for a later exit"
     );
 }

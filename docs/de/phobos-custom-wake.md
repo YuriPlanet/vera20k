@@ -81,6 +81,12 @@ Standardwerten gelesen. Originaldaten behalten daher die bisherigen
 Drive/Hover/Ship-Wachen und erhalten keine Walk-Wache. Die Typschlüssel
 überschreiben nur, was der aktuelle Fortbewegungstyp sonst täte.
 
+In Yuris Rache 1.001 kann ein Riesenkrake auch ein Ziel ohne `Naval=yes`
+auf dem Wasser packen. Dabei erscheint die Originalgrafik `SQDG` in den
+Spielerfarben des Kraken. Die richtungsabhängigen Feueranimationen wie
+`SQDG_N` enden, sobald der Krake zum Angriff abtaucht. `Wake.Grapple`
+ändert die Wellen um das Ziel.
+
 ## Native Stellen
 
 - Drive: `0x4B079D` liest `MakesWake`, `0x4B0828` ist der No-Wake-Zweig,

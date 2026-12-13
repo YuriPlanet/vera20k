@@ -102,7 +102,7 @@ fn retail_gas_harms_both_houses_but_respects_virus_poison_immunity() {
             return;
         };
         let bystander = sim.spawn_object(kind, owner, 12, 12, 64, &rules).unwrap();
-        let before = sim.entities().get(bystander).unwrap().health.current();
+        let before = sim.entities().health(bystander).unwrap().current();
         // Advance only production particle dispatch: the bystander remains
         // in the cloud and cannot acquire damage from ordinary combat AI.
         for _ in 0..30 {
@@ -110,7 +110,7 @@ fn retail_gas_harms_both_houses_but_respects_virus_poison_immunity() {
             session.set_binary_frame_for_test(session.binary_frame() + 1);
             super::system_ai::tick_particle_systems(&mut sim, &rules);
         }
-        let after = sim.entities().get(bystander).unwrap().health.current();
+        let after = sim.entities().health(bystander).unwrap().current();
         if immune {
             assert_eq!(after, before, "VIRUS is ImmuneToPoison");
         } else {
@@ -145,9 +145,8 @@ fn gas_damage_can_append_animal_death_particle_to_the_ticking_system() {
     // ordinary poison receiver and the NotHuman temporary-animation branch.
     sim.substrate
         .entities
-        .get_mut(victim)
+        .health_mut_for_test(victim)
         .unwrap()
-        .health
         .set_for_test(1);
     let c = crate::sim::movement::ground_pose::position_world_coord(
         &sim.entities().get(victim).unwrap().position,
@@ -192,8 +191,8 @@ fn gas_damage_can_append_animal_death_particle_to_the_ticking_system() {
     );
     assert!(
         sim.entities()
-            .get(victim)
-            .is_none_or(|e| e.health.current() <= 1)
+            .health(victim)
+            .is_none_or(|h| h.current() <= 1)
     );
 }
 

@@ -144,8 +144,8 @@ fn dispatch(runtime: &mut crate::sim::runtime::SimRuntime, miner: u64) -> Option
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let entity = runtime.simulation.entities().get(miner).unwrap();
-        if entity.mission.dispatch_timer().delay() != 0 {
+        let (entity, hot) = runtime.simulation.entities().get_with_hot(miner).unwrap();
+        if hot.mission().dispatch_timer().delay() != 0 {
             return match entity.navigation.nav_com() {
                 Some(NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
                 None => None,

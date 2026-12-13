@@ -307,9 +307,8 @@ fn unarmed_computer_engineer_returns_its_house_lost_building() {
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(1);
     let actor = sim.substrate.entities.get(engineer).unwrap();
     let object = rules.object("ENGINEER").unwrap();
@@ -359,9 +358,8 @@ fn unarmed_engineer_scans_holds_nothing_and_clears_the_latch() {
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(1);
     sim.substrate
         .entities
@@ -413,9 +411,8 @@ fn unarmed_engineer_takes_a_damaged_own_building_in_guard_range() {
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(1);
     assert_eq!(
         pick(
@@ -450,9 +447,8 @@ fn human_engineer_scans_nothing_even_with_a_lost_building() {
         .unwrap();
     sim.substrate
         .entities
-        .get_mut(building)
+        .health_mut_for_test(building)
         .unwrap()
-        .health
         .set_for_test(1);
     sim.houses
         .get_mut(&owner)

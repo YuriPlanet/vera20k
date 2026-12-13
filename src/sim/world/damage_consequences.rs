@@ -629,7 +629,7 @@ mod muzzle_anim_tests {
         let id = sim.substrate.allocate_stable_id();
         sim.substrate
             .entities
-            .insert(GameEntity::new_at_frame_zero_for_test(
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
                 id,
                 10,
                 10,
@@ -779,6 +779,23 @@ mod muzzle_anim_tests {
             &sim.substrate.anims,
             id
         ));
+
+        // A squid leaves the map as soon as its weapon fires. It stays
+        // alive inside the target, but the directional launch art must end.
+        let mut launched = sim.clone();
+        launched.techno_limbo_with_rules(tank, &rules);
+        let status = launched.substrate.entities.status(tank).unwrap();
+        assert!(status.in_limbo() && status.is_object_alive());
+        assert_eq!(launched.presentation_anims().count(), 0);
+        assert_eq!(launched.anim(id).unwrap().owner_entity(), None);
+        assert!(crate::sim::anim_class::presentation_anim_orphaned(
+            &launched.substrate.entities,
+            &launched.substrate.anims,
+            id
+        ));
+        launched.reveal(tank);
+        assert_eq!(launched.presentation_anims().count(), 0);
+        assert_eq!(sim.presentation_anims().count(), 1);
 
         sim.uninit_with_rules(tank, &rules);
         assert!(crate::sim::anim_class::presentation_anim_orphaned(

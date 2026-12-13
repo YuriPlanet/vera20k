@@ -106,10 +106,10 @@ pub(crate) fn find_naval_base_placement(
         i32::from(height).wrapping_add(2),
     );
     for &yard_id in house.build_const_order() {
-        let Some(yard) = entities.get(yard_id) else {
+        let Some((yard, status)) = entities.get_with_status(yard_id) else {
             continue;
         };
-        if !live_build_const(yard) {
+        if !live_build_const(yard, status) {
             continue;
         }
         let yard_cell = (i32::from(yard.position.rx()), i32::from(yard.position.ry()));
@@ -139,7 +139,7 @@ pub(crate) fn find_naval_base_placement(
             continue;
         };
         if candidate != (0, 0)
-            && yard_distance_accepts(yard, rules, candidate, resolved_terrain)
+            && yard_distance_accepts(yard, status.on_bridge(), rules, candidate, resolved_terrain)
         {
             return Some(candidate);
         }
@@ -169,16 +169,20 @@ fn first_buildable_shipyard<'a>(
     )
 }
 
-fn live_build_const(yard: &crate::sim::game_entity::GameEntity) -> bool {
+fn live_build_const(
+    yard: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
     yard.category() == EntityCategory::Structure
         && yard.seldom.type_facts.build_const_eligible()
-        && yard.lifecycle.object_alive()
-        && !yard.lifecycle.in_limbo()
-        && yard.lifecycle.cell_marked()
+        && status.is_object_alive()
+        && !status.in_limbo()
+        && status.cell_marked()
 }
 
 fn yard_distance_accepts(
     yard: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
     rules: &RuleSet,
     candidate: (u16, u16),
     terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
@@ -189,7 +193,8 @@ fn yard_distance_accepts(
     let Some(center) = crate::sim::cell_rect::CellRef::Real(cell).center_coordinate() else {
         return false;
     };
-    let yard_coord = crate::sim::movement::ground_pose::object_get_coords(yard, Some(terrain));
+    let yard_coord =
+        crate::sim::movement::ground_pose::object_get_coords(yard, on_bridge, Some(terrain));
     let distance = crate::util::native_x87::distance_3d_leptons(
         [center.x, center.y, center.z],
         [yard_coord.x, yard_coord.y, yard_coord.z],
@@ -216,13 +221,13 @@ fn first_yard_distance_accepts(
     let Some(&yard_id) = house.build_const_order().first() else {
         return true;
     };
-    let Some(yard) = entities.get(yard_id) else {
+    let Some((yard, status)) = entities.get_with_status(yard_id) else {
         return false;
     };
-    if !live_build_const(yard) {
+    if !live_build_const(yard, status) {
         return false;
     }
-    yard_distance_accepts(yard, rules, candidate, terrain)
+    yard_distance_accepts(yard, status.on_bridge(), rules, candidate, terrain)
 }
 
 #[cfg(all(test, tests_sim_h_o))]

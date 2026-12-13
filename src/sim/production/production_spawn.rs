@@ -110,6 +110,7 @@ pub(super) fn dock_exit(
     overlays: Option<&OverlayGrid>,
     ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
+    arm: ExitArm,
     producer_id: u64,
     mover: u64,
     offered: (i16, i16),
@@ -139,8 +140,13 @@ pub(super) fn dock_exit(
     )?;
     let producer = entities.get(producer_id)?;
     let producer_type = entity_object_type(interner, producer, rules)?;
-    let (coordinate, facing) =
-        dock_exit_coordinate_and_facing(producer, producer_type, (cell.0 as i16, cell.1 as i16));
+    let (coordinate, facing) = dock_exit_coordinate_and_facing(
+        producer,
+        producer_type,
+        (cell.0 as i16, cell.1 as i16),
+        arm,
+        rules,
+    );
     Some(DockExit {
         coordinate,
         facing,
@@ -153,13 +159,18 @@ pub(super) fn dock_exit(
 /// arms compute alike. The angle uses the unshrunk dock centre and
 /// Building447AC0's foundation centre; each outside component moves one
 /// cell inward before physical Unlimbo. Exact preferred cells alone add
-/// their type's rules-side ExitCoord.
+/// their type's rules-side ExitCoord; Phobos
+/// `BuildingClass_ExitObject_BarracksExitCell` (`0x444B83`) adds `ExitCoord`
+/// to the Infantry arm's dock whenever `BarracksExitCell` is set. The generic
+/// and land arms keep their stock ExitCoord tests.
 /// Native goldens: basic-factory-exit-geometry-research/geometry-primary.json,
 /// observation570630adeb29995ecc943d42d84f7659d19a02ae8c55ac5296b499e637ce87ba.
 fn dock_exit_coordinate_and_facing(
     producer: &crate::sim::game_entity::GameEntity,
     producer_type: &crate::rules::object_type::ObjectType,
     dock: (i16, i16),
+    arm: ExitArm,
+    rules: &RuleSet,
 ) -> (crate::sim::components::DriveCoord, u8) {
     use crate::sim::{components::DriveCoord, movement::ground_pose};
     let location = ground_pose::position_world_xy(&producer.position);
@@ -188,7 +199,10 @@ fn dock_exit_coordinate_and_facing(
         y: centre(inward(dock.1, nw.1, height)),
         z: 0,
     };
-    if (producer_type.gdi_barracks() && dock == (nw.0.wrapping_add(1), nw.1.wrapping_add(2)))
+    if (arm == ExitArm::Infantry
+        && rules.phobos()
+        && producer_type.phobos_barracks_exit_cell.is_some())
+        || (producer_type.gdi_barracks() && dock == (nw.0.wrapping_add(1), nw.1.wrapping_add(2)))
         || (producer_type.nod_barracks() && dock == (nw.0.wrapping_add(2), nw.1.wrapping_add(2)))
         || (producer_type.yuri_barracks() && dock == (nw.0.wrapping_add(2), nw.1.wrapping_add(1)))
     {
@@ -452,11 +466,7 @@ fn naval_rally_fast_path_cell(
         .get(candidate.0, candidate.1)
         .into_iter()
         .flat_map(|cell| cell.iter_layer(MovementLayer::Ground))
-        .any(|occupant| {
-            entities
-                .get(occupant.entity_id)
-                .is_some_and(|entity| entity.is_active())
-        });
+        .any(|occupant| entities.is_active(occupant.entity_id));
     if has_eligible_active_object {
         return None;
     }
@@ -589,8 +599,13 @@ mod tests {
                 "{}: fixture preserves each native nonzero-byte predicate",
                 row["name"]
             );
-            let (coordinate, facing) =
-                dock_exit_coordinate_and_facing(&producer, producer_type, dock);
+            let (coordinate, facing) = dock_exit_coordinate_and_facing(
+                &producer,
+                producer_type,
+                dock,
+                ExitArm::Infantry,
+                &rules,
+            );
             assert_eq!(
                 [coordinate.x, coordinate.y, coordinate.z],
                 [
@@ -619,6 +634,136 @@ mod tests {
         }
         assert_eq!(compared, 26);
         assert_eq!(storage_residuals, 2);
+    }
+
+    #[test]
+    fn phobos_barracks_exit_cell_applies_exit_coord_to_the_infantry_arm() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::components::DriveCoord;
+        use crate::sim::game_entity::GameEntity;
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[BuildingTypes]\n0=BARR\n[BARR]\nFactory=InfantryType\n\
+                 BarracksExitCell=1,0\nExitCoord=512,256,0\n",
+            ),
+            &IniFile::from_str("[BARR]\nFoundation=3x2\n"),
+        )
+        .expect("custom barracks rules");
+        let producer_type = rules.object("BARR").unwrap();
+        assert!(!producer_type.gdi_barracks());
+        assert_eq!(producer_type.phobos_barracks_exit_cell, Some([1, 0]));
+        let mut producer = GameEntity::test_default_of_category(
+            1,
+            "BARR",
+            "Americans",
+            14,
+            14,
+            crate::map::entities::EntityCategory::Structure,
+        );
+        producer
+            .seldom
+            .type_facts
+            .set_foundation_for_test("3x2".into());
+        producer.position.put_location(DriveCoord {
+            x: 14 << 8,
+            y: 14 << 8,
+            z: 0,
+        });
+        // The custom cell is inside the 3x2 foundation, unlike the stock
+        // GDIBarracks cell (nw.x + 1, nw.y + 2).
+        let (coordinate, _) = dock_exit_coordinate_and_facing(
+            &producer,
+            producer_type,
+            (15, 14),
+            ExitArm::Infantry,
+            &rules,
+        );
+        assert_eq!(
+            [coordinate.x, coordinate.y, coordinate.z],
+            [4480, 3968, 0],
+            "ExitCoord applies to the Infantry arm's selected custom dock"
+        );
+        for arm in [ExitArm::Generic, ExitArm::Land] {
+            let (coordinate, _) =
+                dock_exit_coordinate_and_facing(&producer, producer_type, (15, 14), arm, &rules);
+            assert_eq!(
+                [coordinate.x, coordinate.y, coordinate.z],
+                [3968, 3712, 0],
+                "{arm:?} keeps the stock ExitCoord tests"
+            );
+        }
+
+        let stock = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[BuildingTypes]\n0=BARR\n[BARR]\nFactory=InfantryType\nExitCoord=512,256,0\n",
+            ),
+            &IniFile::from_str("[BARR]\nFoundation=3x2\n"),
+        )
+        .expect("stock barracks rules");
+        assert_eq!(
+            stock.object("BARR").unwrap().phobos_barracks_exit_cell,
+            None
+        );
+        let (coordinate, _) = dock_exit_coordinate_and_facing(
+            &producer,
+            stock.object("BARR").unwrap(),
+            (15, 14),
+            ExitArm::Infantry,
+            &stock,
+        );
+        assert_eq!(
+            [coordinate.x, coordinate.y, coordinate.z],
+            [3968, 3712, 0],
+            "without the key the dock is not a stock preferred cell"
+        );
+    }
+
+    #[test]
+    fn phobos_barracks_exit_cell_is_ignored_when_phobos_is_off() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::components::DriveCoord;
+        use crate::sim::game_entity::GameEntity;
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[BuildingTypes]\n0=BARR\n[BARR]\nFactory=InfantryType\n\
+                 BarracksExitCell=1,0\nExitCoord=512,256,0\n",
+            ),
+            &IniFile::from_str("[BARR]\nFoundation=3x2\n"),
+        )
+        .expect("custom barracks rules");
+        rules.set_phobos_for_test(false);
+        assert!(!rules.phobos());
+        let producer_type = rules.object("BARR").unwrap();
+        assert_eq!(producer_type.phobos_barracks_exit_cell, Some([1, 0]));
+        let mut producer = GameEntity::test_default_of_category(
+            1,
+            "BARR",
+            "Americans",
+            14,
+            14,
+            crate::map::entities::EntityCategory::Structure,
+        );
+        producer
+            .seldom
+            .type_facts
+            .set_foundation_for_test("3x2".into());
+        producer.position.put_location(DriveCoord {
+            x: 14 << 8,
+            y: 14 << 8,
+            z: 0,
+        });
+        let (coordinate, _) = dock_exit_coordinate_and_facing(
+            &producer,
+            producer_type,
+            (15, 14),
+            ExitArm::Infantry,
+            &rules,
+        );
+        assert_eq!(
+            [coordinate.x, coordinate.y, coordinate.z],
+            [3968, 3712, 0],
+            "with Phobos off the stock ExitCoord tests decide"
+        );
     }
 
     fn test_playfield_bounds() -> crate::sim::cell_rect::PlayfieldBounds {
@@ -759,10 +904,10 @@ mod tests {
             ),
             Some(stable_id)
         );
-        let entity = sim.substrate.entities.get(stable_id).unwrap();
+        let (entity, status) = sim.substrate.entities.get_with_status(stable_id).unwrap();
         // Original Foot4D9C60 changes only caller-local query outputs;
         // initialized native bridge_clear_ground_input retains OnBridge0.
-        assert!(!entity.on_bridge());
+        assert!(!status.on_bridge());
         assert_eq!(entity.position.exact_z_leptons(), Some(312));
         assert_eq!(
             sim.substrate.raw_cell_occupation.ground_bits(8, 8) & 0x20,

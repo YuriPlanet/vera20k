@@ -101,6 +101,7 @@ use crate::ui::multiplayer_setup::{SetupAction, SetupColumn};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod battle;
+mod campaign;
 mod cooperative;
 mod failure;
 mod latency;
@@ -264,16 +265,17 @@ impl AiActivity {
             .context("AI diagnostic owner")?;
         let house = sim.houses().get(&owner).context("AI diagnostic House")?;
         let saved_house = serde_json::to_value(house)?;
-        let entities = sim.entities().values_sorted().filter(|entity| entity.owner() == owner)
-            .map(|entity| {
+        let entities = sim.entities().iter_with_hot().filter(|&(_, entity, _)| entity.owner() == owner)
+            .map(|(id, entity, hot)| {
                 let saved_entity = serde_json::to_value(entity)?;
-                Ok(json!({"id":entity.stable_id(),"type":sim.interner().resolve(entity.type_ref()),
-                    "alive":entity.is_alive(),"limbo":entity.in_limbo(),"health":entity.health.current(),
-                    "position":entity.position,"mission":entity.mission.current().raw(),
-                    "queued_mission":entity.mission.queued().raw(),"handler_state":entity.mission.handler_state(),
-                    "dispatch_timer":entity.mission.dispatch_timer(),
+                let mission = hot.mission();
+                Ok(json!({"id":id,"type":sim.interner().resolve(entity.type_ref()),
+                    "alive":hot.is_alive(),"limbo":hot.status().in_limbo(),"health":hot.health().current(),
+                    "position":entity.position,"mission":mission.current().raw(),
+                    "queued_mission":mission.queued().raw(),"handler_state":mission.handler_state(),
+                    "dispatch_timer":mission.dispatch_timer(),
                     "destination":entity.navigation.nav_com(),"pending_deploy":saved_entity.get("mcv_deploy_pending"),
-                    "logic_registered":sim.logic_order().contains(&entity.stable_id())}))
+                    "logic_registered":sim.logic_order().contains(&id)}))
             }).collect::<Result<Vec<Value>>>()?;
         Ok(
             json!({"native_frame":sim.session().binary_frame(),"first_native_frame":self.first_frame,
@@ -325,9 +327,9 @@ impl AiActivity {
         );
         ensure!(
             sim.entities()
-                .values_sorted()
-                .filter(|entity| entity.is_alive()
-                    && !entity.in_limbo()
+                .iter_with_core()
+                .filter(|&(_, entity, core)| core.is_alive()
+                    && !core.status().in_limbo()
                     && matches!(
                         entity.category(),
                         crate::map::entities::EntityCategory::Infantry
@@ -350,9 +352,11 @@ impl AiActivity {
             self.first_frame = frame;
             self.initial_entities = sim
                 .entities()
-                .values_sorted()
-                .filter(|entity| entity.owner() == owner && entity.is_alive() && !entity.in_limbo())
-                .map(|entity| entity.stable_id())
+                .iter_with_core()
+                .filter(|&(_, entity, core)| {
+                    entity.owner() == owner && core.is_alive() && !core.status().in_limbo()
+                })
+                .map(|(id, _, _)| id)
                 .collect();
         }
         for factory in sim.production().factories().iter_insertion_ordered() {
@@ -373,11 +377,11 @@ impl AiActivity {
         }
         if initialized
             && self.activity.is_none()
-            && let Some(entity) = sim.entities().values_sorted().find(|entity| {
+            && let Some((_, entity, _)) = sim.entities().iter_with_core().find(|&(id, entity, core)| {
                 entity.owner() == owner
-                    && entity.is_alive()
-                    && !entity.in_limbo()
-                    && !self.initial_entities.contains(&entity.stable_id())
+                    && core.is_alive()
+                    && !core.status().in_limbo()
+                    && !self.initial_entities.contains(&id)
             })
         {
             self.activity = Some(json!({"kind":"new_ai_entity","native_frame":frame,
@@ -562,6 +566,7 @@ impl LiveLanCapture {
                 | LanTarget::OnlineQuitHost
                 | LanTarget::OnlineCoopHost
                 | LanTarget::LiveHost
+                | LanTarget::LiveCampaignHost
                 | LanTarget::LiveTimeoutHost
                 | LanTarget::LiveQuitHost
                 | LanTarget::LiveDesyncHost
@@ -576,7 +581,11 @@ impl LiveLanCapture {
         if let Some(frames) = self.frame_budget {
             return frames;
         }
-        if self.battle.is_some() {
+        if self.shared_campaign() {
+            // The first Allied mission locks input while the camera tour
+            // runs. Observe the scripted opening and the orders after it.
+            2100
+        } else if self.battle.is_some() {
             // Includes paid GI rally/combat, building repair and sale with an
             // unfinished Factory queue, natural crew and cleanup. Every frame
             // still belongs to normal production pacing/pathing/combat.
@@ -917,6 +926,9 @@ impl LiveLanCapture {
     }
 
     fn event(&mut self, frame: u32, action: &str) {
+        if self.shared_campaign() {
+            eprintln!("LAN campaign {:?} render {frame}: {action}", self.target);
+        }
         log::debug!("live LAN {:?} render {frame}: {action}", self.target);
         self.route
             .push(json!({"render_frame":frame,"action":action}));
@@ -934,7 +946,8 @@ impl LiveLanCapture {
     /// so the battle asks for one frame per render. A co-op win holds both
     /// processes at one frame, which a pass of several frames would overshoot.
     pub(super) fn observes_every_frame(&self) -> bool {
-        self.battle.is_some()
+        self.shared_campaign()
+            || self.battle.is_some()
             || self
                 .cooperative
                 .as_ref()
@@ -989,9 +1002,15 @@ impl LiveLanCapture {
                     runtime.simulation.pending_network_interruption()
                 );
             }
-            if rendered == PresentedShell::NetworkSetup {
+            if rendered == PresentedShell::NetworkSetup && !self.shared_campaign() {
                 self.observe_map_admission(&owners.frontend, owners.match_state.session)?;
             }
+        }
+        if self.shared_campaign() && rendered == PresentedShell::FullscreenMovie {
+            entry::fullscreen_movie_key(host, winit::keyboard::KeyCode::Escape, true);
+            entry::fullscreen_movie_key(host, winit::keyboard::KeyCode::Escape, false);
+            self.event(frame, "skipped the mission movie with Escape");
+            return Ok(());
         }
         if let Some(mut rounds) = self.rounds.take() {
             let controls = rounds.controls(self);
@@ -1221,13 +1240,17 @@ impl LiveLanCapture {
                     let owners = host.owners();
                     setup_settled(&owners.frontend, owners.shell_layout, true)
                 } {
-                    self.prepare_host_setup(
-                        host,
-                        selected.as_deref(),
-                        self.expected_players,
-                        None,
-                        None,
-                    )?;
+                    if self.shared_campaign() {
+                        self.select_campaign(host)?;
+                    } else {
+                        self.prepare_host_setup(
+                            host,
+                            selected.as_deref(),
+                            self.expected_players,
+                            None,
+                            None,
+                        )?;
+                    }
                     true
                 } else {
                     false
@@ -1246,7 +1269,7 @@ impl LiveLanCapture {
                     setup_settled(&owners.frontend, owners.shell_layout, true)
                 } =>
             {
-                if self.select_start(host, self.isolation_start())? {
+                if !self.shared_campaign() && self.select_start(host, self.isolation_start())? {
                     return Ok(());
                 }
                 let ready = {
@@ -1262,7 +1285,12 @@ impl LiveLanCapture {
                                 session.network_player_ready(index)
                                     && session.network_map_status(index) == Some(1)
                             })
-                            && self.choices_made(session, self.isolation_start().is_some())
+                            && if self.shared_campaign() {
+                                session.campaign_room().is_some()
+                                    && launch.humans.iter().all(|human| !human.is_observer())
+                            } else {
+                                self.choices_made(session, self.isolation_start().is_some())
+                            }
                             && (!self.waits_for_spectator()
                                 || self.guest_watched
                                     && launch.humans.iter().all(|human| !human.is_observer()))
@@ -1283,9 +1311,11 @@ impl LiveLanCapture {
                 // The guest's game accepts the received options and map by
                 // itself, and again after each host change, so the run stays
                 // in editable setup until the host starts.
-                self.select_country(host)?;
-                self.select_start(host, self.isolation_start())?;
-                self.switch_sides(host, frame)?;
+                if !self.shared_campaign() {
+                    self.select_country(host)?;
+                    self.select_start(host, self.isolation_start())?;
+                    self.switch_sides(host, frame)?;
+                }
             }
             Phase::Loading | Phase::GuestSetup
                 if *host.owners().frontend.chrome.screen() == GameScreen::InGame =>
@@ -1297,9 +1327,18 @@ impl LiveLanCapture {
                         "loaded LAN match has no real command transport"
                     );
                     self.startup = Some(startup_receipt(owners.frontend.wol, &owners.match_state)?);
+                    if self.shared_campaign() {
+                        self.campaign_start(&owners.match_state)?;
+                    }
                     if let Some(run) = self.cooperative.as_mut() {
                         run.match_loaded(owners.match_state.session);
                     }
+                }
+                if self.shared_campaign() {
+                    host.owners_mut()
+                        .match_state
+                        .match_diagnostics
+                        .begin_command_observation();
                 }
                 self.event(
                     frame,
@@ -1559,7 +1598,9 @@ impl LiveLanCapture {
         );
         // Observe the frame this render admitted before another pass can
         // admit the next one. A lent runtime publishes no entities.
-        if self.battle.is_some() && host.owners().match_state.sim_runtime.is_lent() {
+        if (self.battle.is_some() || self.shared_campaign())
+            && host.owners().match_state.sim_runtime.is_lent()
+        {
             if !host.owners_mut().match_state.sim_runtime.pass_may_run(true) {
                 return Ok(());
             }
@@ -1582,10 +1623,20 @@ impl LiveLanCapture {
                     }
                     simulation.session().binary_frame()
                 };
-                self.observe_simple_input_applications(
-                    owners.match_state.match_diagnostics,
-                    observed_frame,
-                )?;
+                if self.shared_campaign() {
+                    for observation in owners
+                        .match_state
+                        .match_diagnostics
+                        .take_command_observations()?
+                    {
+                        self.campaign_command(owners.match_state.session, observation)?;
+                    }
+                } else {
+                    self.observe_simple_input_applications(
+                        owners.match_state.match_diagnostics,
+                        observed_frame,
+                    )?;
+                }
             }
             let simulation = &owners
                 .match_state
@@ -1605,7 +1656,7 @@ impl LiveLanCapture {
                 && let Some(actor) = self.actor
                 && !owners.match_state.sim_runtime.is_lent()
             {
-                let entity = simulation.entities().get(actor).with_context(|| {
+                let (entity, hot) = simulation.entities().get_with_hot(actor).with_context(|| {
                     format!(
                         "commanded actor {actor} disappeared at native frame {committed}; last_seen={}; ai_activity={}",
                         json!(self.actor_last_seen),
@@ -1615,8 +1666,8 @@ impl LiveLanCapture {
                 self.actor_last_seen = Some(json!({"native_frame":committed,
                     "type":simulation.interner().resolve(entity.type_ref()),
                     "owner":simulation.interner().resolve(entity.owner()),
-                    "health":entity.health.current(),"alive":entity.is_alive(),
-                    "position":entity.position,"mission":entity.mission.current().raw(),
+                    "health":hot.health().current(),"alive":hot.health().is_alive(),
+                    "position":entity.position,"mission":hot.mission().current().raw(),
                     "destination":entity.navigation.nav_com()}));
                 self.observed_movement |= self
                     .origin
@@ -1768,10 +1819,12 @@ impl LiveLanCapture {
             }
             return Ok(());
         }
-        if committed >= 10 && self.actor.is_none() {
+        if self.shared_campaign() {
+            self.campaign_inputs(host, committed, frame)?;
+        } else if committed >= 10 && self.actor.is_none() {
             self.issue_move(host, committed)?;
         }
-        if committed >= 80 && !self.stopped {
+        if !self.shared_campaign() && committed >= 80 && !self.stopped {
             let actor = self.actor.context("local move actor")?;
             battle::mobile_stop_with_keyboard(host, actor)?;
             self.stopped = true;
@@ -1791,7 +1844,7 @@ impl LiveLanCapture {
             // The survivor must arm from its own committed prefix: the
             // finishing guest may exit at300 before sending frame300's
             // advertisement. The pair receipt compares both300-frame rings.
-            && (self.failure.is_some()
+            && (self.failure.is_some() || self.shared_campaign()
                 // Sequenced delivery has independent reader cursors, rather
                 // than native peer frame advertisements. The pair runner
                 // compares both clients' actual committed prefix receipts.
@@ -2077,7 +2130,7 @@ impl LiveLanCapture {
             "process_id":std::process::id(),
             "participant_count":self.startup.as_ref().and_then(|startup|startup["sources"].as_array()).map_or(self.expected_players,Vec::len),
             "configured_participant_count":self.expected_players,"active_participant_count":live.map(|live|live.peers().len()+1),"cpu_count":usize::from(self.ai.is_some()),
-            "active_mobile_count":sim.entities().values_sorted().filter(|entity|entity.is_alive() && !entity.in_limbo() && matches!(entity.category(),crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).count(),
+            "active_mobile_count":sim.entities().iter_with_core().filter(|&(_, entity, core)|core.is_alive() && !core.status().in_limbo() && matches!(entity.category(),crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).count(),
             "required_frames":self.required_frames(),"battle":self.battle.as_ref().map(|battle| battle.receipt(match_state, rules)).transpose()?,
             "failure":self.failure.as_ref().map(|failure| failure.receipt()),"mass_input":self.mass.as_ref().map(mass::MassInput::receipt),
             "ai_activity":self.ai.as_ref().map(AiActivity::receipt).transpose()?,
@@ -2089,9 +2142,14 @@ impl LiveLanCapture {
             "actions":self.actions,"actor_last_seen":self.actor_last_seen,"observed_movement":self.observed_movement,"stopped_position":self.stop_observation.position(),"stop_settled_at_frame":self.stop_observation.settled.as_ref().map(|(frame,_)|frame),"route":self.route,
             "final_native_frame":sim.session().binary_frame(),"checksum_failure":format!("{:?}",sim.pending_network_failure()),
             "sent_commands":live.map(|live| live.sent_commands()),"peers":live.map(|live| live.peers().iter().map(|peer| json!({"house":peer.house_id(),"frame":peer.frame(),"advertised_commands":peer.advertised_commands(),"received_commands":peer.received_commands()})).collect::<Vec<_>>()),
-            "mobile_objects":sim.entities().values_sorted().filter(|entity| matches!(entity.category(), crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).map(|entity| json!({"id":entity.stable_id(),"owner":sim.interner().resolve(entity.owner()),"position":entity.position,"alive":entity.is_alive()})).collect::<Vec<_>>() });
+            "mobile_objects":sim.entities().iter_with_core().filter(|&(_, entity, _)| matches!(entity.category(), crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).map(|(id, entity, core)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),"position":entity.position,"alive":core.is_alive()})).collect::<Vec<_>>() });
         receipt["latency"] = json!(self.latency.as_ref().map(latency::LatencyCapture::receipt));
         receipt["setup_catalog"] = json!(self.setup_catalog);
+        if self.shared_campaign() {
+            receipt["scope"] =
+                json!("Installed campaign, host Move and guest Stop on one shared unit over LAN");
+            receipt["campaign"] = json!(match_state.session.campaign_room());
+        }
         receipt["gameplay_rules"] = json!(match_state.sim_runtime.runtime().map(|runtime| {
             let rules = &runtime.resources.rules;
             json!({"tiberium_types":rules.tiberium_types.len(),
@@ -2188,6 +2246,11 @@ fn terminal_simulation_receipt(
 
 fn local_owner(session: &MatchSession) -> Result<String> {
     let launch = session.network_setup().context("network setup")?;
+    if session.campaign_room().is_some() {
+        return session
+            .network_source_owner(launch.local_player_index)
+            .context("campaign player House");
+    }
     crate::sim::scenario_bootstrap::normalized_launch_slots(launch)
         .into_iter()
         .find(|slot| slot.is_controlled_by(launch.local_player_index))

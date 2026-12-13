@@ -657,19 +657,20 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
     ) -> bool {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return false;
         };
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+        let on_bridge = status.on_bridge();
         let location = crate::sim::components::DriveCoord {
             x,
             y,
             z: crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
+                on_bridge,
                 resolved_terrain.as_ref(),
             ),
         };
-        let on_bridge = entity.on_bridge();
         Self::object_raw_receiver_at(
             substrate,
             path_grid,
@@ -808,18 +809,19 @@ impl Simulation {
         // `InfantryClass::ReceiveDamage 0x0051810E..0x0051812E`, before the
         // death ladder: Queue_Mission(-1) (refused), Queue_Mission(Guard),
         // Commence. The corpse sits on Guard until it is removed.
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
+        if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
+                mission,
                 crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
             );
         }
         let now = self.session.binary_frame();
         let _ = self.substrate.mission_commence_exact(id, now);
-        let entity = self
+        let (entity, status) = self
             .substrate
             .entities
-            .get(id)
+            .get_with_status(id)
             .expect("fatal Infantry retained for postlude");
         debug_assert_eq!(entity.category(), EntityCategory::Infantry);
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
@@ -828,6 +830,7 @@ impl Simulation {
             y,
             z: crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
+                status.on_bridge(),
                 self.map.resolved_terrain.as_ref(),
             ),
         };
@@ -846,6 +849,7 @@ impl Simulation {
                 matches!(arm, InfantryDeathArm::Table(_))
                     && crate::sim::movement::air_movement::current_fly_height(
                         entity,
+                        status.on_bridge(),
                         self.map.resolved_terrain.as_ref(),
                     ) < 10
             })
@@ -1289,8 +1293,11 @@ mod corpse_tests {
 
     /// The killing hit's Die1 arm: Health 0, then `Do_Action(11, 1, 0)`.
     fn kill_with_die1(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.health.set_for_test(0);
+        sim.substrate
+            .entities
+            .health_mut_for_test(id)
+            .unwrap()
+            .set_for_test(0);
         sim.begin_infantry_death_sequence(id, InfantryDeathSequence::Die1, rules);
     }
 
@@ -1331,22 +1338,14 @@ mod corpse_tests {
             sim.session.set_binary_frame_for_test(frame);
             sim.advance_tick(&[], Some(&rules), None, None, 100);
             assert!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|corpse| corpse.lifecycle.object_alive()),
+                sim.substrate.entities.is_object_alive(id),
                 "frame {frame}: no application yet"
             );
         }
         assert_eq!(nukedie(&sim), 0);
         sim.session.set_binary_frame_for_test(16);
         sim.advance_tick(&[], Some(&rules), None, None, 100);
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .is_none_or(|corpse| !corpse.lifecycle.object_alive())
-        );
+        assert!(!sim.substrate.entities.is_object_alive(id));
         assert_eq!(nukedie(&sim), 1);
     }
 
@@ -1380,10 +1379,7 @@ mod corpse_tests {
             sim.session.set_binary_frame_for_test(frame);
             sim.advance_tick(&[], Some(&rules), None, None, 100);
             assert!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|corpse| corpse.lifecycle.object_alive()),
+                sim.substrate.entities.is_object_alive(id),
                 "frame {frame}: the corpse stays in its own death animation"
             );
         }
@@ -1472,16 +1468,17 @@ mod corpse_tests {
                 },
             );
             sim.commit_noncombat_aoe_hits(&rules, None, &[hit], &mut FrameEffects::default());
-            let entity = sim.substrate.entities.get(id).unwrap();
-            assert_eq!(entity.health.current(), 0, "{warhead}");
+            let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
+            let status = core.status();
+            assert_eq!(core.health().current(), 0, "{warhead}");
             assert_eq!(sim.anims().count(), 0, "{warhead}: no InfDeath anim");
             let doing = entity.mission_leaf.as_infantry().unwrap().doing();
             if inf_death == 0 {
-                assert!(!entity.lifecycle.object_alive(), "{warhead}: UnInit");
+                assert!(!status.is_object_alive(), "{warhead}: UnInit");
                 assert!(sim.substrate.pending_delete.contains_object(&id));
                 assert_ne!(doing, 11, "{warhead}: no Die1");
             } else {
-                assert!(entity.lifecycle.object_alive(), "the Die1 corpse stays");
+                assert!(status.is_object_alive(), "the Die1 corpse stays");
                 assert!(!sim.substrate.pending_delete.contains_object(&id));
                 assert_eq!(doing, 11);
             }

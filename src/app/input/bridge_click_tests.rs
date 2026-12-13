@@ -94,7 +94,7 @@ fn commandable_movers() -> (Simulation, crate::sim::intern::InternedId, [u64; 2]
         (43, "E1", EntityCategory::Infantry),
     ] {
         let type_ref = sim.intern(type_name);
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
             id,
             60,
             60,
@@ -108,8 +108,10 @@ fn commandable_movers() -> (Simulation, crate::sim::intern::InternedId, [u64; 2]
             5,
             false,
         );
-        entity.lifecycle.set_in_limbo_for_test(false);
-        sim.entities_mut_for_test().insert(entity);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
     }
     (sim, owner, [42, 43])
 }
@@ -336,10 +338,10 @@ fn follow_clicked_goal(
             )
             .expect("fixture frame must complete");
         assert!(output.tick.frame_committed, "the retail frame must commit");
-        let entity = scenario
+        let (entity, entity_status) = scenario
             .sim()
             .entities()
-            .get(entity_id)
+            .get_with_status(entity_id)
             .expect("mover alive");
         if frame == 0 {
             assert!(output.tick.executed_commands > 0);
@@ -375,7 +377,7 @@ fn follow_clicked_goal(
             // Body Cell entry can precede paid-head retirement by several
             // frames. Check the state used by the next actual Move order.
             assert_eq!(
-                entity.on_bridge(),
+                entity_status.on_bridge(),
                 expected_on_bridge,
                 "clicked goal {goal:?} must select the intended movement plane"
             );
@@ -390,7 +392,7 @@ fn follow_clicked_goal(
             println!(
                 "retail click {point:?} -> {goal:?}: arrived after {} frames, on_bridge={}",
                 frame + 1,
-                entity.on_bridge()
+                entity_status.on_bridge()
             );
             arrived = true;
             break;
@@ -507,13 +509,13 @@ fn ordinary_walk_cell_input_reaches_near_bank_and_valid_high_bridge() {
                 break;
             }
         }
-        let e = sim.entities().get(actor).unwrap();
+        let (e, e_status) = sim.entities().get_with_status(actor).unwrap();
         assert_eq!(
             (e.position.rx(), e.position.ry()),
             chosen,
             "bridge={bridge}"
         );
-        assert_eq!(e.on_bridge(), bridge);
+        assert_eq!(e_status.on_bridge(), bridge);
         assert!(
             e.locomotor.as_ref().unwrap().step_head().is_none(),
             "arrival must retire its paid head"

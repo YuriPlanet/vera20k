@@ -569,19 +569,23 @@ fn a_strike_damages_a_building() {
         5,
         EntityCategory::Structure,
     );
-    building.lifecycle.set_in_limbo_for_test(false);
-    building.lifecycle.set_cell_marked_for_test(true);
     building.set_owner_for_test(sim.interner.intern("Soviet"));
     building.set_type_ref_for_test(sim.interner.intern("GAPOWR"));
-    building.health = Health::new(150);
     sim.substrate.entities.insert(building);
+    let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(10).unwrap();
+    *hot.health_mut() = Health::new(150);
+    let status = hot.status_mut();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
 
     strike(&mut sim, &rules, (5, 5), None);
 
-    let building = sim.substrate.entities.get(10).expect("building remains");
-    assert_eq!(building.health.current(), 50);
+    let (building, core) = sim.substrate.entities.get_with_core(10).expect("building remains");
+    assert_eq!(core.health().current(), 50);
     assert!(matches!(
-        building.health.compare_ratio(
+        core.health().compare_ratio(
             sim.interner
                 .object_type(building.type_ref(), &rules)
                 .unwrap()

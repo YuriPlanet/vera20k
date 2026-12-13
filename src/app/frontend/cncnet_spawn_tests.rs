@@ -890,3 +890,46 @@ fn house_bots_seat_a_bot_with_its_digest() {
     let lower = bots.replace("Multi3", "multi3");
     assert!(SpawnRequest::parse(&(SKIRMISH.to_owned() + &lower)).is_err());
 }
+
+/// docs/en/spawn.md "Start probe": a preview reads the launch and its map as
+/// the launch does, without the relay grant a lobby renders it before it
+/// grants one, and never as a room.
+#[test]
+fn a_preview_reads_the_launch_without_its_transport() {
+    use crate::map::source::test_support::TestDirectory;
+    let directory = TestDirectory::new("spawn-preview");
+    directory.write("spawnmap.ini", b"[Basic]\nName=Test\n");
+    directory.write(
+        "spawn.ini",
+        network_spawn(2, 1, &relay_section(1, 0b11)).as_bytes(),
+    );
+    let placeholder = "[Relay]\nAddress=127.0.0.1:1\nMatchId=preview\nPlayerId=preview\n\
+                       Ticket=preview\nPacketKey=preview\nPayloadKey=preview\n\
+                       OrderingCertificate=preview\nServiceUrl=https://match.example.com/\n\
+                       Token=preview\n";
+    directory.write("preview.ini", network_spawn(2, 1, placeholder).as_bytes());
+    assert!(SpawnRequest::read(&directory.path().join("preview.ini")).is_err());
+    let read = SpawnRequest::read(&directory.path().join("spawn.ini")).unwrap();
+    let preview = SpawnRequest::read_preview(&directory.path().join("preview.ini")).unwrap();
+    preview.check_room_read().unwrap();
+    let (SpawnGame::Network(read), SpawnGame::Network(preview)) = (read.game, preview.game) else {
+        panic!("network launches")
+    };
+    assert!(matches!(preview.transport, SpawnTransport::Preview));
+    assert_eq!(
+        preview.session.selected_map_file,
+        read.session.selected_map_file
+    );
+    assert_eq!(
+        preview.session.local_player_index,
+        read.session.local_player_index
+    );
+    assert_eq!(preview.session.humans.len(), read.session.humans.len());
+    assert_eq!(preview.session.mode.id, read.session.mode.id);
+
+    let room = placeholder.replacen("[Relay]\n", "[Relay]\nRoom=room.json\n", 1);
+    directory.write("room-preview.ini", network_spawn(2, 1, &room).as_bytes());
+    let refused =
+        SpawnRequest::read_preview(&directory.path().join("room-preview.ini")).unwrap_err();
+    assert!(format!("{refused:#}").contains("cannot play [Relay] Room"));
+}

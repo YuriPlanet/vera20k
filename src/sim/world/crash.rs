@@ -32,13 +32,14 @@
 //! Jumpjet kill and fall to its notice.
 
 use crate::map::entities::EntityCategory;
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::air_movement::current_fly_height;
 use crate::sim::rocking::RockingState;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use crate::util::fixed_math::SimFixed;
-use crate::util::native_x87::{NativeF64Bits, X87Chop53};
+use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
 
 use super::{Simulation, UninitContext};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -84,8 +85,30 @@ const SIDEWAYS_SPREAD: NativeF64Bits = NativeF64Bits::from_bits(0x3fc3_3333_3333
 const SPIN_TENTH: NativeF64Bits = NativeF64Bits::from_bits(0x3fb9_9999_9999_999a);
 
 /// The spin rates Crash stores as f32 (`fstp dword`, chop): `r / 0x7FFFFFFE`
-/// (`0x007E3570`) times the spread, plus the floor.
-fn spin_rate(draw: i32, spread: NativeF64Bits, floor: Option<NativeF64Bits>) -> SimFixed {
+/// (`0x007E3570`) times the spread, plus the floor. Phobos
+/// `CrashSpin.Multiplier` (hook `0x4DECBB`, `Ext/Techno/Hooks.Misc.cpp:980-997`)
+/// scales the whole double product before this store chop, so the multiplier
+/// is folded here rather than into the fixed-point result.
+fn spin_rate(
+    draw: i32,
+    spread: NativeF64Bits,
+    floor: Option<NativeF64Bits>,
+    multiplier: Option<NativeF64Bits>,
+) -> SimFixed {
+    SimFixed::from_num(f32::from_bits(
+        spin_rate_bits(draw, spread, floor, multiplier).bits(),
+    ))
+}
+
+/// [`spin_rate`]'s f32 store value, exposed to its sibling test module: the
+/// fixed-point conversion quantizes, so a doubled stored value is not a
+/// reliable check of where the multiplier was applied.
+pub(super) fn spin_rate_bits(
+    draw: i32,
+    spread: NativeF64Bits,
+    floor: Option<NativeF64Bits>,
+    multiplier: Option<NativeF64Bits>,
+) -> NativeF32Bits {
     let unit = X87Chop53::mul(
         X87Chop53::load_i32(draw),
         X87Chop53::load_f64(crate::util::native_random::RANDOM_RANGED_UNIT_SCALE)
@@ -101,8 +124,13 @@ fn spin_rate(draw: i32, spread: NativeF64Bits, floor: Option<NativeF64Bits>) -> 
             X87Chop53::load_f64(floor).expect("the spin floor is a finite constant"),
         );
     }
-    let stored = X87Chop53::store_f32(value).expect("a spin rate is a finite f32");
-    SimFixed::from_num(f32::from_bits(stored.bits()))
+    if let Some(multiplier) = multiplier {
+        value = X87Chop53::mul(
+            value,
+            X87Chop53::load_f64(multiplier).expect("a spin multiplier is a finite constant"),
+        );
+    }
+    X87Chop53::store_f32(value).expect("a spin rate is a finite f32")
 }
 
 /// `FootClass+0x425`, the crash latch, and `+0x426`, the latch as the
@@ -164,7 +192,8 @@ impl Simulation {
     /// Then, for every crash: the latch (`+0x425`), OVER_OUT to contact 0
     /// (vtable `+0x274(3)`), the Stun (vtable `+0x3A0`), KillPassengers
     /// (`0x00707CB0`), the three Scenario spin draws unless the object is
-    /// Infantry or `Unsorted::IKnowWhatImDoing` (`[0x00A8E7AC]`) is raised,
+    /// Infantry, `Unsorted::IKnowWhatImDoing` (`[0x00A8E7AC]`) is raised, or
+    /// a Phobos `CrashSpin.Multiplier <= 0` replaces the whole spin block,
     /// and `Detach_All(false)`'s announcement (`0x007258D0`, `dl = 0`).
     ///
     /// Original instructions `0x004DEBD3..0x004DEC5F` raise38 with an
@@ -179,40 +208,30 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return false;
         };
-        if current_fly_height(entity, self.map.resolved_terrain.as_ref()) <= 0 {
+        let status = core.status();
+        if current_fly_height(
+            entity,
+            status.on_bridge(),
+            self.map.resolved_terrain.as_ref(),
+        ) <= 0
+        {
             return false;
         }
-        if entity.health.current() > 0 {
+        if core.health().current() > 0 {
             let mut context = UninitContext::new(rules).with_effects(frame_effects);
             if attacker.is_some() {
                 self.dispatch_object_tag_event(id, 38, Some(id), None, context.reborrow());
             }
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.is_object_alive())
-            {
+            if self.substrate.entities.is_object_alive(id) {
                 self.dispatch_object_tag_event(id, 41, Some(id), None, context.reborrow());
             }
-            if attacker.is_some()
-                && self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|entity| entity.is_object_alive())
-            {
+            if attacker.is_some() && self.substrate.entities.is_object_alive(id) {
                 self.dispatch_object_tag_event(id, 41, Some(id), attacker, context.reborrow());
             }
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_none_or(|entity| !entity.is_object_alive())
-            {
+            if !self.substrate.entities.is_object_alive(id) {
                 return true;
             }
             // `0x004DEC4C`: RecordKill(attacker) books the kill and the loss
@@ -225,18 +244,13 @@ impl Simulation {
                 crate::sim::combat::KillCallback::Terminal,
                 context,
             );
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_none_or(|entity| !entity.is_object_alive())
-            {
+            if !self.substrate.entities.is_object_alive(id) {
                 return true;
             }
-            if let Some(entity) = self.substrate.entities.get_mut(id)
+            if let Some((entity, health)) = self.substrate.entities.get_mut_with_health(id)
                 && !entity.lift.swap_active()
             {
-                entity.health.set(0);
+                health.set(0);
             }
         }
         if let Some(entity) = self.substrate.entities.get_mut(id) {
@@ -276,22 +290,49 @@ impl Simulation {
         } else {
             true
         };
+        // Phobos `CrashSpin.Multiplier` (hook 0x4DECBB,
+        // `Ext/Techno/Hooks.Misc.cpp:978-999`): both rates scale by the
+        // multiplier and `<= 0` replaces the whole block with SkipGameCode,
+        // so the three draws do not happen either. Only a positive, finite
+        // value enters; an invalid value leaves the retail answer rather than
+        // panicking in the x87 store.
+        let crash_spin_multiplier = self
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| {
+                if entity
+                    .locomotor
+                    .as_ref()
+                    .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Fly)
+                {
+                    self.object_type(entity.type_ref(), rules)
+                        .map(|object| rules.crash_spin_multiplier_for(object))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(1.0);
+        let spin_multiplier = (crash_spin_multiplier.is_finite() && crash_spin_multiplier > 0.0)
+            .then(|| NativeF64Bits::from_bits(f64::from(crash_spin_multiplier).to_bits()));
         if self
             .substrate
             .entities
             .get(id)
             .is_some_and(|entity| entity.category() != EntityCategory::Infantry)
             && crash_spin
+            && spin_multiplier.is_some()
             && !object_placement_scope_active(self.object_placement_scope.depth())
         {
             let sideways = self.scenario_rng.next_range_i32_inclusive(0, 0x7FFF_FFFE);
             let sign = self.scenario_rng.next_range_i32_inclusive(0, 1);
             let forwards = self.scenario_rng.next_range_i32_inclusive(0, 0x7FFF_FFFE);
-            let mut vel_sideways = spin_rate(sideways, SIDEWAYS_SPREAD, Some(SPIN_TENTH));
+            let mut vel_sideways =
+                spin_rate(sideways, SIDEWAYS_SPREAD, Some(SPIN_TENTH), spin_multiplier);
             if sign == 0 {
                 vel_sideways = -vel_sideways;
             }
-            let vel_forwards = spin_rate(forwards, SPIN_TENTH, None);
+            let vel_forwards = spin_rate(forwards, SPIN_TENTH, None, spin_multiplier);
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 RockingState::spin_for_crash(&mut entity.rocking, vel_sideways, vel_forwards);
             }
@@ -353,13 +394,16 @@ pub(super) fn fly_crash_fall(
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let terrain = map.resolved_terrain.as_ref();
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
-    if entity.health.current() != 0 || current_fly_height(entity, terrain) == 0 {
+    let status = core.status();
+    if core.health().current() != 0 || current_fly_height(entity, status.on_bridge(), terrain) == 0
+    {
         return false;
     }
-    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    let location =
+        crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
     // `0x004CD70C..0x004CD736`: the cell of the unchanged XY, divided
     // toward zero.
     let cell = ((location.x / 256) as i16, (location.y / 256) as i16);
@@ -433,10 +477,10 @@ pub(super) fn fly_crash_fall(
             None,
         );
     }
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return false;
     };
-    current_fly_height(entity, map.resolved_terrain.as_ref()) <= 0
+    current_fly_height(entity, status.on_bridge(), map.resolved_terrain.as_ref()) <= 0
 }
 
 impl Simulation {
@@ -670,12 +714,13 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits};
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return false;
         };
+        let status = core.status();
         let combat = &rules.combat_damage;
         let base = if combat.current_strength_damage {
-            entity.health.current()
+            core.health().current()
         } else {
             self.object_type(entity.type_ref(), rules)
                 .map_or(0, |object| object.strength)
@@ -690,10 +735,12 @@ impl Simulation {
         let attacker = entity.seldom.drop_credit.manipulated_by().unwrap_or(id);
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
+            status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
+            status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
         let weapon = combat
@@ -959,11 +1006,13 @@ pub(crate) fn aircraft_crash_smoke(
 ) {
     use crate::util::native_x87::MaskedX87Ordering::{Less, Unordered};
     let terrain = resolved_terrain.as_ref();
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some((entity, core)) = substrate.entities.get_with_core(id) else {
         return;
     };
+    let status = core.status();
+    let health = core.health();
     // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets here.
-    if entity.category() != EntityCategory::Aircraft || !entity.lifecycle.object_alive() {
+    if entity.category() != EntityCategory::Aircraft || !status.is_object_alive() {
         return;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -971,15 +1020,12 @@ pub(crate) fn aircraft_crash_smoke(
     };
     // Stock's `test ah,1` (`0x0041509A`) takes an unordered ratio (0/0)
     // as red; Ares' `fcompi`/`jbe` (`0x10047BA6..0x10047BAA`) does not.
-    let red = match entity
-        .health
-        .compare_ratio(object.strength, rules.general.condition_red)
-    {
+    let red = match health.compare_ratio(object.strength, rules.general.condition_red) {
         Less => true,
         Unordered => !rules.ares(),
         _ => false,
     };
-    if !red || current_fly_height(entity, terrain) <= 0 {
+    if !red || current_fly_height(entity, status.on_bridge(), terrain) <= 0 {
         return;
     }
     // Ares AircraftClass_Update_DamageSmoke (Ares.dll 10047B60, hook
@@ -989,7 +1035,7 @@ pub(crate) fn aircraft_crash_smoke(
         let Some(smoke) = object
             .techno_combat()
             .damage()
-            .smoke(entity.health.current() > 0)
+            .smoke(health.current() > 0)
         else {
             return;
         };
@@ -998,7 +1044,7 @@ pub(crate) fn aircraft_crash_smoke(
         (
             // `0x004150EF..0x00415102`: `AnimTypeClass::Find` of the literal.
             crate::rules::effect_asset_catalog::AIRCRAFT_SMOKE_ANIM,
-            if entity.health.current() != 0 { 10 } else { 80 },
+            if health.current() != 0 { 10 } else { 80 },
         )
     };
     let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);

@@ -134,11 +134,20 @@ impl DemandQueue {
             .count()
     }
 
-    /// Number of waiting orders of `owner` for `type_id`, counted toward build limits.
-    pub fn count(&self, owner: InternedId, type_id: InternedId) -> i32 {
+    /// Waiting orders count toward the limit of their own object type.
+    pub fn count(
+        &self,
+        owner: InternedId,
+        category: ProductionCategory,
+        type_id: InternedId,
+    ) -> i32 {
         self.0
             .iter()
-            .filter(|demand| demand.owner == owner && demand.type_id == type_id)
+            .filter(|demand| {
+                demand.owner == owner
+                    && demand.category.object_category() == category.object_category()
+                    && demand.type_id == type_id
+            })
             .count() as i32
     }
 
@@ -157,6 +166,7 @@ impl DemandQueue {
     pub fn cancel_matching(
         &mut self,
         owner: InternedId,
+        category: ProductionCategory,
         type_id: InternedId,
         normalized_scope: &[u64],
         all: bool,
@@ -164,6 +174,7 @@ impl DemandQueue {
         let shown = |demand: &Demand| {
             demand.owner == owner
                 && demand.type_id == type_id
+                && demand.category == category
                 && demand.visible_in(normalized_scope)
         };
         if all {

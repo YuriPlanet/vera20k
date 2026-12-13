@@ -6,13 +6,13 @@
 //! would. Skirmish has no closed seats: a row set to None is an open seat.
 
 use crate::map::scenario_menu::MapMenuEntry;
-use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition, LaunchTeam, NATIVE_TEAMS};
+use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition, LaunchTeam};
 use crate::ui::team_tools::{
     PRESETS, SeatAction, SeatCounts, TeamPreset, TeamTool, ToolRefusal, balance_teams,
     preset_teams, seat_actions,
 };
 
-use super::combos::apply_combo_selection;
+use super::combos::{apply_combo_selection, skirmish_team_count};
 use super::launch::shell_team;
 use super::{
     SkirmishAiRowType, SkirmishComboId, SkirmishComboItem, SkirmishShellState, selected_player_rows,
@@ -95,12 +95,13 @@ pub(super) fn team_menu_items(
     let item = |tool, refusal| SkirmishComboItem::TeamTool { tool, refusal };
     let colors = (teams_in_use(&rows).len() < 2).then_some(ToolRefusal::TwoTeamsNeeded);
     let balance = (rows.len() < 2).then_some(ToolRefusal::NoAi);
+    let teams = skirmish_team_count(state, maps);
     let presets = PRESETS.into_iter().map(|preset| {
         let refusal = preset_teams(
             preset,
             &seats(&rows),
             state.selected_mode_must_ally,
-            NATIVE_TEAMS,
+            teams,
         )
         .err();
         item(TeamTool::Preset(preset), refusal)
@@ -157,7 +158,7 @@ pub fn apply_team_preset(
         preset,
         &seats(&rows),
         state.selected_mode_must_ally,
-        NATIVE_TEAMS,
+        skirmish_team_count(state, maps),
     ) else {
         return false;
     };

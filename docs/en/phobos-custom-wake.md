@@ -75,6 +75,12 @@ shown above, so stock data keeps the same Drive/Hover/Ship wakes and adds no
 Walk wake. The type keys only override what the active locomotor would
 otherwise do.
 
+In Yuri’s Revenge 1.001, a Giant Squid can grapple a target on water even
+when that target lacks `Naval=yes`. The grapple uses the stock `SQDG`
+artwork and the squid’s house colours. The directional `SQDG_N` and related
+firing animations end when the squid leaves the map to grab the target.
+`Wake.Grapple` changes the ripples around the victim.
+
 ## Native sites
 
 - Drive: `0x4B079D` reads `MakesWake`, `0x4B0828` is its no-wake arm, and

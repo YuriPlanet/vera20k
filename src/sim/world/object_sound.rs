@@ -627,8 +627,8 @@ fn object_sound_location(
     terrain_objects: &TerrainObjectStore,
     id: u64,
 ) -> Option<AnimWorldCoord> {
-    if let Some(entity) = entities.get(id) {
-        return (!entity.lifecycle.in_limbo())
+    if let Some((entity, status)) = entities.get_with_status(id) {
+        return (!status.in_limbo())
             .then(|| crate::sim::world::Simulation::movement_sound_world(entity));
     }
     let terrain = terrain_objects

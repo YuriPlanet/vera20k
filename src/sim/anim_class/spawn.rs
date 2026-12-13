@@ -2272,9 +2272,8 @@ pub(crate) enum AnimConstructorInput {
     /// whose only reader caps the fall rate (`ObjectFall`); trigger: a Techno
     /// that starts falling within a few frames of firing; effect: it falls at
     /// the ordinary rate; frequency: rare (a bridge collapsing under a firing
-    /// unit). It ends with its owner's UnInit, where gamemd detaches it in
-    /// place; an owner that enters Limbo (a transport, a garrison) keeps it
-    /// drawing until its own end, a few frames.
+    /// unit). The presentation owner index retires an attached effect at
+    /// detach time, including entry into a transport or a garrison.
     Presentation,
 }
 

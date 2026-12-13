@@ -619,7 +619,12 @@ pub(crate) fn settle_abandoned(
     {
         match UnitChoiceKind::of(category, naval, rules.npatch()) {
             Some(kind) => house.ai_unit_choices_mut().clear(kind),
-            None => house.ai_production_mut().clear_building_choice(),
+            None => {
+                house.prune_ai_building_queue();
+                house
+                    .ai_production_mut()
+                    .advance_building_choice(rules.general.building_production_queue);
+            }
         }
     }
     call_follow_ups.push(crate::sim::world::CallFollowUp::AbandonTail {
@@ -859,14 +864,14 @@ pub(in crate::sim) fn cancel_production_notes<'k>(
     };
     let owner_id = interner.intern_key(owner.into());
     let abandonment = HouseFactoryAbandonment::capture(entities, production, owner_id, category);
-    let building_queue = rules.general.building_production_queue;
+    let structure_abandon = rules.phobos() || rules.general.building_production_queue;
     let outcome = production.edit_factories().cancel_one(
         owner_id,
         category,
         type_id,
         all,
         build_cat,
-        building_queue,
+        structure_abandon,
     );
     match outcome {
         CancelOutcome::NoMatch => false,
@@ -1275,10 +1280,9 @@ pub fn ready_building_entity_for_owner(
     owner: InternedId,
     type_id: InternedId,
 ) -> Option<u64> {
-    let object_type = sim.object_type(type_id, rules)?;
-    if object_type.category != ObjectCategory::Building {
-        return None;
-    }
+    let object_type =
+        sim.interner
+            .object_type_in_category(type_id, ObjectCategory::Building, rules)?;
     let category = production_category_for_object(object_type);
     ready_object(
         &sim.substrate.entities,
@@ -2123,7 +2127,7 @@ pub fn validate_restored_factory_state(
                 "constructed identity belongs to multiple factories",
             ));
         }
-        let entity = entities.get(entity_id).ok_or_else(|| {
+        let (entity, status) = entities.get_with_status(entity_id).ok_or_else(|| {
             fail(
                 owner,
                 "constructed identity is absent from the entity store",
@@ -2153,8 +2157,8 @@ pub fn validate_restored_factory_state(
         // Factory admission validates retained identity and membership, without
         // inferring health or death flags. Terminal-state admission separately
         // validates the object's lifecycle handoff.
-        if !entity.lifecycle.in_limbo()
-            || entity.lifecycle.cell_marked()
+        if !status.in_limbo()
+            || status.cell_marked()
             || entity.seldom.in_logic_vector.is_member()
         {
             return Err(fail(

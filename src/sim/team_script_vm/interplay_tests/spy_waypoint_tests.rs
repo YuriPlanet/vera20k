@@ -25,7 +25,7 @@ fn enter_power_plant(runtime: &mut SimRuntime, team: u64, spy: u64, cell: (u16, 
     let plant = sim
         .spawn_object("GAPOWR", &owner_name, cell.0, cell.1, 0, rules)
         .unwrap();
-    let health = sim.entities().get(plant).unwrap().health;
+    let health = sim.entities().health(plant).unwrap();
     let mut captured = false;
     let mut effects = 0;
     for _ in 0..600 {
@@ -43,8 +43,8 @@ fn enter_power_plant(runtime: &mut SimRuntime, team: u64, spy: u64, cell: (u16, 
                 if *target == owner && *infiltrator == attacker
         )).count();
         let sim = &runtime.simulation;
-        if let Some(actor) = sim.entities().get(spy) {
-            captured |= actor.mission.current().known() == Some(MissionType::Capture);
+        if let Some(mission) = sim.entities().mission(spy) {
+            captured |= mission.current().known() == Some(MissionType::Capture);
         } else {
             break;
         }
@@ -62,7 +62,7 @@ fn enter_power_plant(runtime: &mut SimRuntime, team: u64, spy: u64, cell: (u16, 
     let emptied = sim.team_script_vm().vm().team(team).unwrap();
     assert!(emptied.members().next().is_none() && emptied.altered_for_test());
     assert_eq!(sim.entities().get(plant).unwrap().owner(), owner);
-    assert_eq!(sim.entities().get(plant).unwrap().health, health);
+    assert_eq!(sim.entities().health(plant).unwrap(), health);
     assert!(sim.power_states()[&owner].blackout_remaining(sim.session().binary_frame()) > 0);
     // Ordinary House visits apply and expire the retail duration, with no
     // timer seeding. The same power owner serves AI and player commands.
@@ -222,7 +222,7 @@ fn expired_spy_target_advances_without_discovering_its_replacement() {
         "NULL advances to EOF"
     );
     assert!(sim.team_script_vm().team_for_member(spy).is_none());
-    assert!(sim.entities().get(spy).unwrap().lifecycle.object_alive());
+    assert!(sim.entities().is_object_alive(spy));
     assert_eq!(sim.entities().get(replacement).unwrap().owner(), owner);
     assert_eq!(
         sim.power_states()[&owner].blackout_remaining(sim.session().binary_frame()),

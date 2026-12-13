@@ -49,9 +49,13 @@ fn fixture() -> (Simulation, RuleSet) {
         mover.set_owner_for_test(owner);
         mover.set_type_ref_for_test(sim.intern(name));
         mover.set_category_for_test(category);
-        mover.set_in_playfield(true);
         mover.locomotor = Some(LocomotorState::for_test_kind(kind));
         sim.substrate.entities.insert(mover);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .set_in_playfield_for_test(true);
     }
     (sim, rules)
 }
@@ -180,6 +184,92 @@ fn east(sim: &Simulation, height: i32) -> InfantryEntryArgs {
         height,
         previous_cell: Some(cell(sim, SOURCE)),
     }
+}
+
+#[test]
+fn shared_traffic_matches_raw_claims_and_friendly_groups() {
+    let (mut sim, rules) = fixture();
+    let fresh = InfantryEntryArgs {
+        previous_cell: None,
+        ..east(&sim, 0)
+    };
+    let check = |sim: &Simulation| {
+        for id in [ENGINEER, TRUCK] {
+            let (fast, full) = step(sim, &rules, id, fresh);
+            assert_eq!(fast.map(Ok), Some(full), "mover {id}");
+        }
+    };
+    sim.substrate.raw_cell_occupation.mark_ground(16, 15, 0x20);
+    check(&sim);
+    for id in 100..=102 {
+        let mut unit = GameEntity::test_default(id, "ENGINEER", "Americans", 16, 15);
+        unit.set_owner_for_test(sim.intern("Americans"));
+        unit.set_type_ref_for_test(sim.intern("ENGINEER"));
+        unit.set_category_for_test(EntityCategory::Infantry);
+        sim.substrate.entities.insert(unit);
+        sim.substrate.occupancy.add(
+            16,
+            15,
+            id,
+            MovementLayer::Ground,
+            None,
+            CellListInsertion::from_category(EntityCategory::Infantry),
+        );
+        check(&sim);
+    }
+    // With both houses represented the original list ordering matters.
+    let mut enemy = GameEntity::test_default(103, "TRUCK", "Russians", 16, 15);
+    enemy.set_owner_for_test(sim.intern("Russians"));
+    enemy.set_type_ref_for_test(sim.intern("TRUCK"));
+    enemy.set_category_for_test(EntityCategory::Unit);
+    sim.substrate.entities.insert(enemy);
+    sim.substrate.occupancy.add(
+        16,
+        15,
+        103,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::from_category(EntityCategory::Unit),
+    );
+    assert!(step(&sim, &rules, TRUCK, fresh).0.is_none());
+}
+
+#[test]
+fn fresh_steps_infer_the_backstep_only_on_safe_interior_ground() {
+    let (mut sim, rules) = fixture();
+    let fresh = InfantryEntryArgs {
+        previous_cell: None,
+        ..east(&sim, 0)
+    };
+    for direction in 0..8 {
+        for id in [ENGINEER, TRUCK] {
+            let args = InfantryEntryArgs { direction, ..fresh };
+            let (fast, full) = step(&sim, &rules, id, args);
+            assert_eq!(
+                fast.map(Ok),
+                Some(full),
+                "mover {id}, direction {direction}"
+            );
+        }
+    }
+    let mut blocker = GameEntity::test_default(92, "TRUCK", "Russians", 16, 15);
+    blocker.set_owner_for_test(sim.intern("Russians"));
+    blocker.set_type_ref_for_test(sim.intern("TRUCK"));
+    blocker.set_category_for_test(EntityCategory::Unit);
+    sim.substrate.entities.insert(blocker);
+    sim.substrate.occupancy.add(
+        16,
+        15,
+        92,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::from_category(EntityCategory::Unit),
+    );
+    let (fast, full) = step(&sim, &rules, TRUCK, fresh);
+    assert_eq!(fast.map(Ok), Some(full));
+    terrain_cell(&mut sim, SOURCE).bridge_facts.raw_flags = 0x100;
+    assert_eq!(step(&sim, &rules, TRUCK, fresh).0, None);
+    assert_eq!(step_to(&sim, &rules, TRUCK, (0, 15), fresh).0, None);
 }
 
 /// Open ground, a plain overlay, a zero land row (which a tethered Infantry
@@ -561,4 +651,57 @@ fn entry_cell_kept_objects_order_matches_live_across_inline_and_multi_cases() {
             },
         ]
     );
+}
+
+#[test]
+fn shared_prices_match_entry_for_subcell_and_vehicle_reservations() {
+    use crate::sim::occupancy::RawCellKey;
+    let (mut sim, rules) = fixture();
+    let friendly = sim.intern("Americans");
+    let hostile = sim.intern("Russians");
+    let key = RawCellKey::Real(16, 15);
+    let args = InfantryEntryArgs {
+        previous_cell: None,
+        ..east(&sim, 0)
+    };
+    for count in 0..=4 {
+        if count > 0 {
+            let id = 100 + count;
+            let mut u = GameEntity::test_default(id, "ENGINEER", "Americans", 16, 15);
+            u.set_owner_for_test(friendly);
+            u.set_type_ref_for_test(sim.intern("ENGINEER"));
+            u.set_category_for_test(EntityCategory::Infantry);
+            sim.substrate.entities.insert(u);
+            sim.substrate.occupancy.add(
+                16,
+                15,
+                id,
+                MovementLayer::Ground,
+                None,
+                CellListInsertion::from_category(EntityCategory::Infantry),
+            );
+        }
+        for owner in [None, Some(friendly), Some(hostile)] {
+            for bits in [0, 4, 8, 16, 12, 20, 24, 28, 32, 36, 60] {
+                let raw = &mut sim.substrate.raw_cell_occupation;
+                raw.write_occupant(key, MovementLayer::Ground, 0x3f, None, false);
+                raw.write_occupant(key, MovementLayer::Ground, bits, owner, true);
+                for id in [ENGINEER, TRUCK] {
+                    let (fast, full) = step(&sim, &rules, id, args);
+                    if let Some(price) = fast {
+                        assert_eq!(
+                            Ok(price),
+                            full,
+                            "count={count} bits={bits} owner={owner:?} mover={id}"
+                        );
+                    } else {
+                        assert!(
+                            count > 1 && owner == Some(hostile),
+                            "expected a price for count={count} bits={bits} owner={owner:?} mover={id}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

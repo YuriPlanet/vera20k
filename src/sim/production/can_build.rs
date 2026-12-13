@@ -695,14 +695,14 @@ fn specific_prerequisite_on_map(
         .buildings()
         .iter()
         .rev()
-        .filter_map(|&id| entities.get(id))
-        .find(|building| {
-            !building.lifecycle.in_limbo()
+        .filter_map(|&id| entities.get_with_hot(id))
+        .find(|(building, hot)| {
+            !hot.status().in_limbo()
                 && building.building_online()
-                && building.mission.current() != selling
-                && building.mission.queued() != selling
+                && hot.mission().current() != selling
+                && hot.mission().queued() != selling
         })
-        .is_some_and(|building| {
+        .is_some_and(|(building, _)| {
             building
                 .building_upgrades()
                 .types()
@@ -860,6 +860,7 @@ fn build_limit(
                 .holders_insertion_ordered()
                 .any(|(_, factory)| {
                     factory.owner() == owner
+                        && factory.category().object_category() == obj.category
                         && factory.object().is_some_and(|object| {
                             object.type_id == type_id && object.entity_id.is_some()
                         })
@@ -1474,6 +1475,7 @@ impl FactorySearch {
 struct FactoryCandidate<'a> {
     id: u64,
     building: &'a crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
     building_type: &'a ObjectType,
     factory_type: FactoryType,
 }
@@ -1493,15 +1495,17 @@ fn factory_candidates<'a>(
         .buildings()
         .iter()
         .filter_map(move |&id| {
-            let building = entities.get(id)?;
+            let (building, hot) = entities.get_with_hot(id)?;
+            let status = hot.status();
             let building_type = entity_object_type(interner, building, rules)?;
             let factory_type = building_type.factory_type()?;
-            (!building.lifecycle.in_limbo()
-                && building.mission.effective() != selling
-                && building.mission.queued() != selling)
+            (!status.in_limbo()
+                && hot.mission().effective() != selling
+                && hot.mission().queued() != selling)
                 .then_some(FactoryCandidate {
                     id,
                     building,
+                    status,
                     building_type,
                     factory_type,
                 })
@@ -1672,6 +1676,7 @@ fn scan_factories<'a>(
     for FactoryCandidate {
         id,
         building,
+        status,
         building_type,
         factory_type: building_factory_type,
     } in candidates
@@ -1718,9 +1723,7 @@ fn scan_factories<'a>(
                 }
                 //10020E73..10020E92 preserves offline availability separately
                 // from an earlier online candidate; it cannot downgrade one.
-                if require_online
-                    && (!building.building_online() || building.deactivated.is_offline())
-                {
+                if require_online && (!building.building_online() || status.is_offline()) {
                     if !matches!(
                         candidate,
                         FactorySearch::Online(_) | FactorySearch::Primary(_)
@@ -1830,10 +1833,10 @@ pub(crate) fn initialize_factory_primary(
     rules: &RuleSet,
     id: u64,
 ) {
-    let Some(building) = entities.get(id) else {
+    let Some((building, status)) = entities.get_with_status(id) else {
         return;
     };
-    if building.category() != EntityCategory::Structure || building.lifecycle.in_limbo() {
+    if building.category() != EntityCategory::Structure || status.in_limbo() {
         return;
     }
     let Some(ty) = entity_object_type(interner, building, rules) else {
@@ -1851,12 +1854,14 @@ pub(crate) fn initialize_factory_primary(
             .buildings()
             .iter()
             .any(|&candidate_id| {
-                entities.get(candidate_id).is_some_and(|candidate| {
-                    !candidate.lifecycle.in_limbo()
-                        && production.is_primary_factory(candidate_id)
-                        && entity_object_type(interner, candidate, rules)
-                            .is_some_and(|candidate_type| same_primary_group(candidate_type, ty))
-                })
+                entities
+                    .get_with_status(candidate_id)
+                    .is_some_and(|(candidate, candidate_status)| {
+                        !candidate_status.in_limbo()
+                            && production.is_primary_factory(candidate_id)
+                            && entity_object_type(interner, candidate, rules)
+                                .is_some_and(|candidate_type| same_primary_group(candidate_type, ty))
+                    })
             })
     });
     if !keep {
@@ -1936,11 +1941,13 @@ pub(crate) fn toggle_factory_primary(
             .iter()
             .copied()
             .filter(|&peer| {
-                entities.get(peer).is_some_and(|candidate| {
-                    !candidate.lifecycle.in_limbo()
-                        && entity_object_type(interner, candidate, rules)
-                            .is_some_and(|peer_type| same_primary_group(peer_type, ty))
-                })
+                entities
+                    .get_with_status(peer)
+                    .is_some_and(|(candidate, candidate_status)| {
+                        !candidate_status.in_limbo()
+                            && entity_object_type(interner, candidate, rules)
+                                .is_some_and(|peer_type| same_primary_group(peer_type, ty))
+                    })
             })
             .collect();
         for peer in peers {

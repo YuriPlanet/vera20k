@@ -15,7 +15,7 @@ type Point = (u16, u16);
 
 #[derive(Clone, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub(super) struct Entry {
-    files: FileApproach,
+    pub(super) files: FileApproach,
     owner: InternedId,
     goal: Point,
     start: u32,
@@ -69,10 +69,6 @@ impl Entry {
         )
     }
 
-    fn full_deck(&self) -> bool {
-        self.files.approach == FileApproachKind::Offset && self.files.deck_length().is_some()
-    }
-
     fn group(&self) -> Group {
         Group(
             self.owner,
@@ -88,7 +84,7 @@ impl Entry {
             self.files.wave,
             // The first rows across a deck may now be headed for different
             // columns. Keep servicing the front of each incoming file first.
-            Reverse(if self.full_deck() {
+            Reverse(if self.files.full_deck() {
                 -i32::from(self.files.behind)
             } else {
                 self.files.forward
@@ -151,12 +147,12 @@ impl Entry {
         })
     }
 
-    fn matches(&self, actor: &GameEntity) -> bool {
+    fn matches(&self, entities: &EntityStore, actor: &GameEntity) -> bool {
         actor.owner() == self.owner
             && actor.navigation.nav_com() == Some(NavTargetRef::cell(self.goal.0, self.goal.1))
-            && super::corridor_move(actor)
+            && super::corridor_move(entities, actor)
             && actor.unit_follower().is_none()
-            && (!actor.on_bridge() || self.full_deck())
+            && (!entities.on_bridge(actor.stable_id()) || self.files.full_deck())
             && actor
                 .locomotor
                 .as_ref()
@@ -173,8 +169,16 @@ impl Entry {
     /// React to the loss of this crossing once, when retiring its file.
     /// A partner losing a different lane may release our turn order but
     /// leaves our path usable. Ignore an old assignment after a redirect.
-    pub(super) fn reroute_after(&self, actor: &GameEntity, grid: &PathGrid) -> Option<usize> {
-        if !self.matches(actor) || actor.active_tube().is_some() || self.files.crossing_open(grid) {
+    pub(super) fn reroute_after(
+        &self,
+        entities: &EntityStore,
+        actor: &GameEntity,
+        grid: &PathGrid,
+    ) -> Option<usize> {
+        if !self.matches(entities, actor)
+            || actor.active_tube().is_some()
+            || self.files.crossing_open(grid)
+        {
             return None;
         }
         let ahead = -self.distance_past(actor);
@@ -200,11 +204,11 @@ impl Entry {
         };
         let Some(grid) = grid else { return false };
         let (a, b) = (self.files.left, self.files.right);
-        self.matches(actor)
+        self.matches(entities, actor)
             && self.files.crossing_open(grid)
             // Keep the front-to-back order while moving onto the landing.
-            && (!self.full_deck()
-                || self.files.deck_length().is_some_and(|last| self.distance_past(actor) <= last + 3))
+            && (!self.files.full_deck()
+                || self.files.on_landing(grid, self.goal, self.distance_past(actor)))
             // The rest of a broad front can keep its service order
             // when a different lane closes. The two sides of a paired
             // merge depend on each other and must be released together.
@@ -221,8 +225,9 @@ impl Entry {
 }
 
 impl PathBatch {
-    /// Slow only a driver closing on a slower vehicle in its own deck
-    /// lane. The ordered movement pass still checks every cell claim.
+    /// A file can start closing up before the deck and continue on the
+    /// far ramp. Look only along this lane and on the same movement layer.
+    /// The ordered movement pass still checks every cell claim.
     pub(crate) fn deck_budget(
         &self,
         id: u64,
@@ -238,15 +243,22 @@ impl PathBatch {
         let Some(entry) = self.files.get(&id) else {
             return budget;
         };
-        let Some(last) = entry.files.deck_length() else {
+        let Some(limit) = entry.files.landing_limit() else {
             return budget;
         };
         let Some(actor) = entities.get(id) else {
             return budget;
         };
-        if !actor.on_bridge() || !entry.matches(actor) || entry.distance_past(actor) >= last - 1 {
+        let depth = entry.distance_past(actor);
+        if depth >= limit || !entry.matches(entities, actor) {
             return budget;
         }
+        let on_deck = entities.on_bridge(id);
+        let layer = if on_deck {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        };
         let (dx, dy) = entry.files.direction;
         let (dx, dy) = (i32::from(dx), i32::from(dy));
         let [x, y] = ground_pose::position_world_xy(&actor.position);
@@ -259,7 +271,7 @@ impl PathBatch {
             let Some(cell) = occupancy.get(tx, ty) else {
                 continue;
             };
-            for peer in cell.iter_layer(MovementLayer::Bridge) {
+            for peer in cell.iter_layer(layer) {
                 if peer.entity_id == id || peer.is_building {
                     continue;
                 }
@@ -267,9 +279,10 @@ impl PathBatch {
                     continue;
                 };
                 if leader.owner() != actor.owner()
-                    || !leader.on_bridge()
+                    || entities.on_bridge(peer.entity_id) != on_deck
                     || !self.files.get(&peer.entity_id).is_some_and(|ahead| {
-                        ahead.files.direction == entry.files.direction && ahead.matches(leader)
+                        ahead.files.direction == entry.files.direction
+                            && ahead.matches(entities, leader)
                     })
                 {
                     continue;
@@ -279,7 +292,13 @@ impl PathBatch {
                 if gap < 0 || ((u - x) * dy - (v - y) * dx).abs() > 100 {
                     continue;
                 }
-                return following_budget(budget, speeds.owner_current_speed(leader), gap);
+                let lead = speeds.owner_current_speed(leader);
+                // Only pace a rolling queue on open ground. A stationary
+                // blocker there may need to be passed on either side.
+                if (!on_deck && lead <= 0) || (lead > 0 && gap == 0) {
+                    return budget;
+                }
+                return following_budget(budget, lead, gap, on_deck || depth >= 0);
             }
         }
         budget
@@ -289,13 +308,18 @@ impl PathBatch {
         self.files.contains_key(&id)
     }
 
-    pub(crate) fn rolling_file(&self, actor: &GameEntity) -> bool {
+    pub(crate) fn rolling_file(&self, entities: &EntityStore, actor: &GameEntity) -> bool {
         self.files
             .get(&actor.stable_id())
-            .is_some_and(|entry| entry.matches(actor))
+            .is_some_and(|entry| entry.matches(entities, actor))
     }
 
-    pub(crate) fn merging(&self, actor: &GameEntity, direction: (i32, i32)) -> bool {
+    pub(crate) fn merging(
+        &self,
+        entities: &EntityStore,
+        actor: &GameEntity,
+        direction: (i32, i32),
+    ) -> bool {
         self.files.get(&actor.stable_id()).is_some_and(|entry| {
             let (dx, dy) = entry.files.direction;
             entry.files.approach == FileApproachKind::Pair
@@ -303,7 +327,7 @@ impl PathBatch {
                 && entry.files.wave > 0
                 && direction == (i32::from(dx), i32::from(dy))
                 && entry.distance_past(actor) < 0
-                && entry.matches(actor)
+                && entry.matches(entities, actor)
         })
     }
 
@@ -346,34 +370,47 @@ impl PathBatch {
         }
     }
 
-    pub(crate) fn file_waiting(&self, actor: &GameEntity, frame: u32) -> bool {
+    pub(crate) fn file_waiting(
+        &self,
+        entities: &EntityStore,
+        actor: &GameEntity,
+        frame: u32,
+    ) -> bool {
         self.files.get(&actor.stable_id()).is_some_and(|entry| {
             frame.wrapping_sub(entry.start) < entry.hold
                 && entry.distance_past(actor) < 0
-                && entry.matches(actor)
+                && entry.matches(entities, actor)
         })
     }
 
-    pub(crate) fn follows_file(&self, actor: &GameEntity) -> bool {
+    pub(crate) fn follows_file(&self, entities: &EntityStore, actor: &GameEntity) -> bool {
         self.files.get(&actor.stable_id()).is_some_and(|entry| {
             let clear = match entry.files.approach {
                 FileApproachKind::Single => 5,
                 FileApproachKind::Counterflow => 3,
                 _ => 0,
             };
-            entry.distance_past(actor) < clear && entry.matches(actor)
+            entry.distance_past(actor) < clear && entry.matches(entities, actor)
         })
     }
 }
 
-/// Keep roughly one diagonal cell of clearance. Taper the approach
-/// over about ten ticks, allowing for eleven leptons per seven points.
-/// A driver already moving no faster than the leader keeps its budget.
-pub(super) fn following_budget(budget: i32, lead: i32, gap: i32) -> i32 {
-    const CLEARANCE: i32 = 360;
+/// Limit closing speed so the extra gap takes about ten ticks to use
+/// up (eleven leptons per seven movement points). A rolling file needs
+/// one cell plus a small buffer. Keep the wider margin for a stopped lead.
+pub(super) fn following_budget(budget: i32, lead: i32, gap: i32, in_lane: bool) -> i32 {
+    const ROLLING: i32 = 256 + 48;
+    const STOPPED: i32 = 360;
     const POINT: i32 = 7;
+    // A close pair at equal speeds otherwise reaches consecutive cell
+    // centres too soon. Ease back by at most two points once in line.
+    if in_lane && budget == lead && budget > POINT {
+        let trim = ((256 + 64 - gap) / 16).clamp(0, 2);
+        return (budget - trim).max(POINT);
+    }
     if budget <= lead {
         return budget;
     }
-    budget.min(lead.saturating_add((gap - CLEARANCE) / 16).max(POINT))
+    let clearance = if lead > 0 { ROLLING } else { STOPPED };
+    budget.min(lead.saturating_add((gap - clearance) / 16).max(POINT))
 }

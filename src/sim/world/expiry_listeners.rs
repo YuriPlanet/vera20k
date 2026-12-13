@@ -8,7 +8,8 @@
 //! nothing. [`Simulation::entity_expiry_holds`] and the other stores'
 //! `expiry_names` describe the fields each callback compares.
 //!
-//! The index re-reads objects from each store's touch log. Of the entities it
+//! Particle systems provide their own external links. The index reads the
+//! other stores' touch logs. Of the entities it
 //! names, only those noted since ([`EntityStore::take_unread_names`]): an
 //! entity field takes an id only through a writer that notes its entity
 //! (`GameEntity::note_names`), so an entity left out holds at most what the
@@ -24,7 +25,7 @@ use super::Simulation;
 use super::substrate::ObjectKind;
 use crate::sim::anim_class::{AnimStore, AnimTouchReader, is_local_anim_id};
 use crate::sim::entity_store::EntityStore;
-use crate::sim::particles::{ParticleSystemStore, ParticleTouchReader};
+use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::spawn_manager::SpawnManagerStore;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -80,7 +81,6 @@ fn named(names: &mut Vec<u64>, held: impl IntoIterator<Item = Option<u64>>) -> b
 pub struct ExpiryListeners {
     entities: StoreIndex,
     anims: StoreIndex,
-    particle_systems: StoreIndex,
     projectiles: StoreIndex,
     waves: StoreIndex,
     terrain: StoreIndex,
@@ -170,19 +170,6 @@ impl ExpiryListeners {
         self.anims.reread(&ids, |id, names| {
             anims.get(id).map(|anim| named(names, anim.expiry_names()))
         });
-        // The other listeners hold only a few ids: reading them costs
-        // less than handing them to the worker pool.
-        let ids = self.particle_systems.rereads(
-            particle_systems.take_touched(ParticleTouchReader::ExpiryListeners),
-            particle_systems.len(),
-            usize::MAX,
-            || particle_systems.iter().map(|(&id, _)| id).collect(),
-        );
-        self.particle_systems.reread(&ids, |id, names| {
-            particle_systems
-                .get(id)
-                .map(|system| named(names, system.expiry_names()))
-        });
         self.refresh_projectiles(projectiles);
         let ids = self
             .waves
@@ -212,16 +199,26 @@ impl ExpiryListeners {
         found.dedup();
         let mut reached: Vec<(u64, ObjectKind)> = Vec::with_capacity(found.len() + 1);
         for id in found {
-            if entities.get(id).is_some_and(|entity| {
-                Simulation::entity_expiry_listener_acts(entity, id, expired, spawn_managers)
+            if entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
+                Simulation::entity_expiry_listener_acts(
+                    entity,
+                    entities.attack_target_at(slot),
+                    id,
+                    expired,
+                    spawn_managers,
+                )
             }) {
                 reached.push((id, ObjectKind::Entity));
             } else {
                 self.entities.reread(&[id], |id, names| {
-                    entities.get(id).map(|entity| {
-                        Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| {
-                            names.push(name)
-                        })
+                    entities.get_in_hot_slot(id).map(|(slot, entity)| {
+                        Simulation::entity_expiry_holds(
+                            entity,
+                            entities.attack_target_at(slot),
+                            id,
+                            spawn_managers,
+                            |name| names.push(name),
+                        )
                     })
                 });
             }
@@ -231,13 +228,20 @@ impl ExpiryListeners {
         }
         for (index, kind) in [
             (&self.anims, ObjectKind::Anim),
-            (&self.particle_systems, ObjectKind::ParticleSystem),
             (&self.projectiles, ObjectKind::Projectile),
             (&self.waves, ObjectKind::Wave),
             (&self.terrain, ObjectKind::Terrain),
         ] {
             index.extend_reaching(expired, kind, &mut reached);
         }
+        // The global broadcast has resolved a separately stored body.
+        // Attached particles only participate in their system's local
+        // removal callback. Their IDs cannot alias a live external object.
+        reached.extend(
+            particle_systems
+                .external_listeners(expired)
+                .map(|id| (id, ObjectKind::ParticleSystem)),
+        );
         // Object ids are unique across stores; an entity can be reached more
         // than one way.
         reached.sort_unstable_by_key(|&(id, _)| id);
@@ -255,7 +259,13 @@ impl ExpiryListeners {
         let mut reached: Vec<(u64, ObjectKind)> = stores
             .entities
             .par_select(|id, entity| {
-                Simulation::entity_expiry_listener_acts(entity, id, expired, stores.spawn_managers)
+                Simulation::entity_expiry_listener_acts(
+                    entity,
+                    stores.entities.attack_target(id).unwrap_or_default(),
+                    id,
+                    expired,
+                    stores.spawn_managers,
+                )
             })
             .into_iter()
             .map(|id| (id, ObjectKind::Entity))
@@ -312,8 +322,14 @@ impl ExpiryListeners {
                 entities.keys_sorted()
             });
         self.entities.reread_pooled(&ids, |id, names| {
-            entities.get(id).map(|entity| {
-                Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| names.push(name))
+            entities.get_in_hot_slot(id).map(|(slot, entity)| {
+                Simulation::entity_expiry_holds(
+                    entity,
+                    entities.attack_target_at(slot),
+                    id,
+                    spawn_managers,
+                    |name| names.push(name),
+                )
             })
         });
     }
@@ -661,25 +677,50 @@ mod tests {
 
     /// Retarget a stored entity through the class setter's store.
     fn retarget(entities: &mut EntityStore, id: u64, target: u64) {
-        let entity = entities.get_mut(id).unwrap();
+        let (entity, attack_target) = entities.get_mut_with_attack_target(id).unwrap();
         let note = entity.note_names();
-        entity
-            .attack_target
-            .set(Some(TargetKind::Entity(target)), note);
+        attack_target.set(Some(TargetKind::Entity(target)), note);
     }
 
-    fn attacker(id: u64, target: u64) -> GameEntity {
-        let mut entity = GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Entity(target)));
-        entity
+    fn attacker(id: u64, target: u64) -> (GameEntity, crate::sim::entity_store::HotRow) {
+        let entity = GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
+        let base = crate::sim::entity_store::HotRow::constructed(0, 100);
+        let mut attack_target = crate::sim::combat::TarCom::default();
+        attack_target.set_for_test(Some(TargetKind::Entity(target)));
+        let hot = crate::sim::entity_store::HotRow::from_parts(
+            base.body_frame_counter(),
+            base.unit_firing_counter(),
+            base.unit_death_counter(),
+            base.estimated_health(),
+            base.turret_rotation_latch(),
+            base.last_fire_frame(),
+            base.turret_rotate_latch(),
+            base.airstrike_tint(),
+            base.mover_facts(),
+            base.move_sound(),
+            base.passive_scan(),
+            base.produce_cash(),
+            base.turret_anim_frame(),
+            base.cached_spatial_threat(),
+            base.foot_occupation_enabled(),
+            base.ion_blast_lift_pixels(),
+            base.flashing(),
+            base.stage(),
+            base.rearm_timer(),
+            base.body_facing(),
+            attack_target,
+            base.status(),
+            base.health(),
+            base.mission(),
+        );
+        (entity, hot)
     }
 
     #[test]
     fn the_index_reaches_what_asking_every_entity_reaches() {
         let mut entities = EntityStore::new();
-        entities.insert(attacker(1, 3));
+        let (e1, hot1) = attacker(1, 3);
+        entities.insert_with_hot_for_test(e1, hot1);
         let mut controller = GameEntity::test_default(2, "YURI", "Russians", 12, 12);
         controller.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
             3,
@@ -688,9 +729,9 @@ mod tests {
         )));
         entities.insert(controller);
         entities.insert(GameEntity::test_default(3, "HTNK", "Russians", 14, 14));
-        let mut docked = attacker(4, 3);
+        let (mut docked, docked_hot) = attacker(4, 3);
         docked.mark_live_contact_with(3);
-        entities.insert(docked);
+        entities.insert_with_hot_for_test(docked, docked_hot);
         let mut infested = GameEntity::test_default(6, "HTNK", "Russians", 16, 16);
         infested.parasite.set_eater_for_test(Some(8));
         entities.insert(infested);
@@ -709,7 +750,8 @@ mod tests {
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 4, 6]);
         assert_eq!(reach(&mut index, &mut stores, 4), [1, 4, 6]);
         // An entity inserted after the index was built.
-        stores.entities.insert(attacker(5, 3));
+        let (e5, hot5) = attacker(5, 3);
+        stores.entities.insert_with_hot_for_test(e5, hot5);
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 4, 5, 6]);
         // A removed entity reaches nothing and is no listener itself.
         stores.entities.remove(4);

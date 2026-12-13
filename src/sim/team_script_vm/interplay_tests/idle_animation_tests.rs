@@ -87,7 +87,7 @@ fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
         "Script13 reaches EOF"
     );
     assert!(sim.team_script_vm().team_for_member(member).is_none());
-    assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
+    assert!(sim.entities().is_object_alive(member));
 }
 
 #[test]
@@ -219,5 +219,5 @@ fn campaign_triggered_team_plays_both_idle_variants_then_releases_its_member() {
     assert!(first && second, "both parsed Script13 commands execute");
     assert!(sim.team_script_vm().vm().team(observed.unwrap()).is_none());
     assert!(sim.team_script_vm().team_for_member(member).is_none());
-    assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
+    assert!(sim.entities().is_object_alive(member));
 }

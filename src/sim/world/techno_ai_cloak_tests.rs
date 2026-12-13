@@ -176,11 +176,15 @@ fn chrono_warp_surfaces_a_fully_cloaked_sub() {
     sim.substrate.update_cloak(id, |cloak| {
         cloak.establish_unlimbo_fully_cloaked();
     });
-    sim.substrate
+    let (entity, status) = sim
+        .substrate
         .entities
-        .get_mut(id)
-        .unwrap()
-        .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(99));
+        .get_mut_with_status_for_test(id)
+        .unwrap();
+    entity.set_temporal_for_test(
+        status,
+        crate::sim::temporal::TemporalState::warped_by_for_test(99),
+    );
     tick_stock_cloak_producer(
         &mut sim,
         id,
@@ -258,10 +262,8 @@ fn the_weapon_rearm_countdown_blocks_the_next_auto_cloak() {
     let (mut sim, rules, id) = spawned_sub();
     sim.substrate
         .entities
-        .get_mut(id)
+        .rearm_timer_mut_for_test(id)
         .unwrap()
-        .seldom
-        .rearm_timer
         .set_for_test(crate::sim::timer::CdTimer::started(0, 20));
 
     for frame in 0..20 {

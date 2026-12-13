@@ -43,14 +43,14 @@ fn live_shot<'r>(
     rules: &'r RuleSet,
     id: u64,
 ) -> Option<(i32, Option<AdmittedFire<'r>>)> {
-    let entity = entities.get(id)?;
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
     let obj = interner.object_type(entity.type_ref(), rules)?;
-    let target = entity.attack_target.target();
+    let target = entities.attack_target_at(slot).target();
     let (_, selected) = combat_weapon::select_weapon_against(
         rules,
         entity,
         obj,
-        &combat_weapon::attacker_facts(entity, obj),
+        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -85,7 +85,13 @@ fn live_shot<'r>(
         None => None,
     };
     let shot = coordinates.map(|(target_coords, target_type_ref)| AdmittedFire {
-        snap: build_attacker_snapshot(entity, target.unwrap(), None),
+        snap: build_attacker_snapshot(
+            entity,
+            entities.body_facing_at(slot),
+            entities.mission_at(slot),
+            target.unwrap(),
+            None,
+        ),
         obj,
         selected,
         target_coords,
@@ -106,11 +112,14 @@ pub(super) fn visit(
     out: &mut CombatEmit,
     under_attack_events: &mut Vec<UnderAttackEvent>,
 ) {
-    let Some(entity) = world.substrate.entities.get(id) else {
+    let Some((slot, entity)) = world.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    let Some(state) =
-        crate::sim::aircraft::attack_state(entity).filter(|state| (4..=9).contains(state))
+    let Some(state) = crate::sim::aircraft::attack_state(
+        entity,
+        world.substrate.entities.mission_at(slot),
+    )
+    .filter(|state| (4..=9).contains(state))
     else {
         return;
     };
@@ -123,7 +132,7 @@ pub(super) fn visit(
     let facts = StrikeFacts {
         state,
         target: crate::sim::combat::target_present(
-            entity.attack_target.target(),
+            world.substrate.entities.attack_target_at(slot).target(),
             &world.substrate.entities,
             &world.terrain_objects,
         ),
@@ -149,16 +158,14 @@ pub(super) fn visit(
         firing_force_scatter: rules.firing_force_scatter_for(obj),
     };
     let visit = strike_visit(&facts, &mut host);
-    let entity = world.substrate.entities.get_mut(id).unwrap();
-    entity.mission.set_handler_state(u32::from(visit.state));
+    let (entity, mission) = world.substrate.entities.get_mut_with_mission(id).unwrap();
+    mission.set_handler_state(u32::from(visit.state));
     if let Some(latch) = visit.latch
         && entity.mission_leaf.as_aircraft().is_some()
     {
         entity.mission_leaf.set_aircraft_action_latch(latch);
     }
-    entity
-        .mission
-        .write_dispatch_epilogue(binary_frame as i32, visit.delay);
+    mission.write_dispatch_epilogue(binary_frame as i32, visit.delay);
 }
 
 /// The receiver's side of a strike visit.
@@ -187,11 +194,7 @@ impl CombatStrike<'_, '_, '_> {
     /// Target (`+0x2B4`), read live as `AircraftClass::Mission_Attack`
     /// (`0x00417FE0`)'s strike states read it.
     fn target(&self) -> Option<TargetKind> {
-        self.world
-            .substrate
-            .entities
-            .get(self.id())
-            .and_then(|entity| entity.attack_target.target())
+        self.world.substrate.entities.attack_target_of(self.id())
     }
 
     /// `vt+0x2E4` SelectWeapon(Target) with the live target, and the question
@@ -201,7 +204,7 @@ impl CombatStrike<'_, '_, '_> {
         ask: impl FnOnce(&fire_error_world::FireSubject<'_>) -> T,
     ) -> Option<T> {
         let world = &*self.world;
-        let firer = world.substrate.entities.get(self.id())?;
+        let (slot, firer) = world.substrate.entities.get_in_hot_slot(self.id())?;
         let target = self.target()?;
         let cells = world
             .map
@@ -212,7 +215,11 @@ impl CombatStrike<'_, '_, '_> {
             self.rules,
             firer,
             self.obj,
-            &combat_weapon::attacker_facts(firer, self.obj),
+            &combat_weapon::attacker_facts(
+                firer,
+                world.substrate.entities.mission_at(slot),
+                self.obj,
+            ),
             Some(&target),
             &world.substrate.entities,
             &world.terrain_objects,
@@ -363,13 +370,24 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     /// fixture without one stands in with its body.
     fn facing(&mut self) -> u16 {
         let frame = self.strike.binary_frame;
-        self.entity().map_or(0, |entity| {
-            entity
-                .barrel_facing
-                .as_ref()
-                .unwrap_or(&entity.body_facing)
-                .current(frame)
-        })
+        let id = self.strike.id();
+        self.strike
+            .world
+            .substrate
+            .entities
+            .get_in_hot_slot(id)
+            .map_or(0, |(slot, entity)| {
+                entity.barrel_facing.map_or_else(
+                    || {
+                        self.strike
+                            .world
+                            .substrate
+                            .entities
+                            .body_facing_current_at(slot, frame)
+                    },
+                    |barrel| barrel.current(frame),
+                )
+            })
     }
 
     fn coords(&mut self) -> ProjectileCoord {
@@ -451,10 +469,14 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
 
     fn location(&mut self) -> ProjectileCoord {
         let world = &*self.strike.world;
-        self.entity()
-            .map_or(ProjectileCoord::new(0, 0, 0), |entity| {
+        world
+            .substrate
+            .entities
+            .get_with_status(self.strike.id)
+            .map_or(ProjectileCoord::new(0, 0, 0), |(entity, status)| {
                 let location = crate::sim::movement::ground_pose::object_location(
                     entity,
+                    status.on_bridge(),
                     world.map.resolved_terrain.as_ref(),
                 );
                 ProjectileCoord::new(location.x, location.y, location.z)
@@ -489,12 +511,13 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     fn reveal_area(&mut self, client: InternedId, final_pass: bool) {
         let strike = &mut *self.strike;
         let world = &mut *strike.world;
-        let Some(entity) = world.substrate.entities.get(strike.id) else {
+        let Some((entity, status)) = world.substrate.entities.get_with_status(strike.id) else {
             return;
         };
         let owner = entity.owner();
         let location = crate::sim::movement::ground_pose::object_location(
             entity,
+            status.on_bridge(),
             world.map.resolved_terrain.as_ref(),
         );
         let radius = strike
@@ -585,9 +608,9 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
             return;
         };
         let frame = self.binary_frame;
-        if let Some(entity) = world.substrate.entities.get_mut(id) {
-            entity.ensure_fly_secondary_facing();
-            entity.body_facing.set(desired, frame);
+        if let Some((entity, body_facing)) = world.substrate.entities.get_mut_with_body_facing(id) {
+            entity.ensure_fly_secondary_facing(*body_facing);
+            body_facing.set(desired, frame);
             if let Some(secondary) = entity.barrel_facing.as_mut() {
                 secondary.set(desired, frame);
             }

@@ -20,7 +20,7 @@
 /// hull on every odd shot, and 48 stock weapons author `Burst=`.
 pub fn flh_lateral_for_burst(lateral: i32, burst_index: u8) -> i32 {
     if burst_index % 2 == 1 {
-        -lateral
+        lateral.wrapping_neg()
     } else {
         lateral
     }
