@@ -611,6 +611,53 @@ fn disabling_building_radio_link_sync_owner_keeps_the_miner_at_the_refinery() {
 }
 
 #[test]
+fn disabling_building_radio_link_sync_owner_by_type_keeps_the_miner_at_the_refinery() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    let before = sample(&s, s.miner);
+    assert!(before.unloading);
+    assert!(before.tethered);
+    let type_id = s
+        .sim
+        .interner
+        .resolve(s.sim.substrate.entities.get(s.refinery).unwrap().type_ref())
+        .to_string();
+    s.rules
+        .object_mut_for_test(&type_id)
+        .expect("refinery type")
+        .phobos_building_radio_link_sync_owner = Some(false);
+    s.rules.set_phobos_for_test(true);
+    assert!(s.rules.general.phobos_building_radio_link_sync_owner);
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.refinery).unwrap().owner(),
+        russians
+    );
+    assert_eq!(
+        s.sim.substrate.entities.get(s.miner).unwrap().owner(),
+        owner,
+        "a false BuildingType override disables the take-along"
+    );
+    let after = sample(&s, s.miner);
+    assert!(after.unloading, "the ROGER contact is not sent away");
+    assert!(after.tethered);
+    assert_eq!(after.contact, Some(s.refinery));
+}
+
+#[test]
 fn disabling_building_radio_link_sync_owner_continues_with_the_next_contact() {
     let mut s = returning_scene();
     run_until_unloading(&mut s);

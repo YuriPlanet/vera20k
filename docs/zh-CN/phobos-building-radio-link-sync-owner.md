@@ -47,5 +47,5 @@ BuildingRadioLink.SyncOwner=      ; 布尔值，默认继承 [General]
 打开 Phobos。`<default>` 和 `none` 会清除按建筑覆盖。
 `[General] Phobos=no` 与玩家端的 Phobos 设置都会保持原版行为。
 
-原生钩子：`BuildingClass_SetOwiningHouse_SyncLinkedOwner` `0x4485DB`
+原生钩子：`BuildingClass_SetOwningHouse_SyncLinkedOwner` `0x4485DB`
 （`SkipGameCode 0x4486C8`）。

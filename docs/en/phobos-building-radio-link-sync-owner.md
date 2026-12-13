@@ -52,5 +52,5 @@ another type is ignored and does not enable Phobos. `<default>` and `none`
 clear the type override. `[General] Phobos=no` and the player's Phobos setting
 keep the vanilla behavior.
 
-Native hook: `BuildingClass_SetOwiningHouse_SyncLinkedOwner` `0x4485DB`
+Native hook: `BuildingClass_SetOwningHouse_SyncLinkedOwner` `0x4485DB`
 (`SkipGameCode 0x4486C8`).

@@ -55,5 +55,5 @@ Phobos nicht. `<default>` und `none` löschen die typweise Übersteuerung.
 `[General] Phobos=no` und die Phobos-Einstellung des Spielers erzwingen das
 Originalverhalten.
 
-Native Hook: `BuildingClass_SetOwiningHouse_SyncLinkedOwner` `0x4485DB`
+Native Hook: `BuildingClass_SetOwningHouse_SyncLinkedOwner` `0x4485DB`
 (`SkipGameCode 0x4486C8`).

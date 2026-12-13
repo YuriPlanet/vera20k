@@ -1657,6 +1657,17 @@ fn simulation_config_hash_covers_building_radio_link_sync_owner() {
         type_only.simulation_config_hash(),
         "a BuildingType-only false override enters the Phobos identity"
     );
+
+    let mut type_stock = make();
+    type_stock
+        .object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_building_radio_link_sync_owner = Some(true);
+    assert_eq!(
+        base.simulation_config_hash(),
+        type_stock.simulation_config_hash(),
+        "an explicit true override leaves the stock identity unchanged"
+    );
 }
 
 #[test]
