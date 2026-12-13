@@ -110,7 +110,11 @@
 //! cells (a BuildingType's `BarracksExitCell`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
-//! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
+//! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and the grinder
+//! permissions and extras (a BuildingType's `Grinding.AllowAllies`,
+//! `Grinding.AllowOwner`, `Grinding.AllowTypes`, `Grinding.DisallowTypes`,
+//! `Grinding.PlayDieSound`, `Grinding.Sound`, `Grinding.Weapon` and
+//! `Grinding.Weapon.RequiredCredits`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
 //! `ShowSpawnsPips`), crate improvements (`[CrateRules]` `CrateOnlyOnLand`,

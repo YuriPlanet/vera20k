@@ -80,6 +80,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Paradrop drop delays](phobos-paradrop-delays.md) (`ParadropDelay` and `ParadropEndDelay` between a paradrop plane's drops)
 - [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
 - [Refinery active animations](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` fills the ordinary building slots)
+- [Grinder extras](phobos-grinder-extras.md) (admission, sound, the accumulated-refund weapon, and the refund display removed in Build #36)
 - [ZShapePointMove during buildup](phobos-zshape-point-move-buildup.md) (`ZShapePointMove.OnBuildup` keeps the z-shape offset while a building is built or sold)
 - [Custom sell buildup length](phobos-sell-buildup-length.md) (`SellBuildupLength` changes how many buildup frames a sold `UndeploysInto=` building plays)
 - [Veinholes and weeds](phobos-veins-weeds.md) (`Weeder=` harvesting and storage, the sidebar weed total, `UseWeeds` Supers, and TS veinhole growth, shrink, mouth states, gas puffs and attack animations)

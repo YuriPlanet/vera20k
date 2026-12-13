@@ -675,14 +675,37 @@ pub(crate) fn can_load(
         .mission(building_id)
         .is_some_and(|mission| mission.is_constructing_or_selling())
         || building.in_construction_bstate()
-        || (!payload.ignore_dock_capacity
-            && !absorbs
-            && tunnel.is_none()
-            && !building.seldom.radio_contacts.has_free_or(from))
         || (unit_type.movement_zone != crate::rules::locomotor_type::MovementZone::Amphibious
             && building_type.naval != unit_type.naval)
         || unit_type.balloon_hover
         || !building.building_online()
+    {
+        return CanLoad::Answer(RadioResponse::Negatory);
+    }
+    // Phobos 0x43C30A: after the allied/naval/mission/power tests, a
+    // `Grinding=` receiver answers from `CanGrindTechno` before the stock
+    // contact, Ares passenger-list and class arms. A `no` master switch keeps
+    // the stock path below.
+    if rules.phobos() && building_type.grinding {
+        return CanLoad::Answer(
+            if crate::sim::building_entry::can_grind_techno(
+                entities,
+                interner,
+                alliances,
+                building_id,
+                from,
+                rules,
+            ) {
+                RadioResponse::Roger
+            } else {
+                RadioResponse::Negatory
+            },
+        );
+    }
+    if !payload.ignore_dock_capacity
+        && !absorbs
+        && tunnel.is_none()
+        && !building.seldom.radio_contacts.has_free_or(from)
     {
         return CanLoad::Answer(RadioResponse::Negatory);
     }
