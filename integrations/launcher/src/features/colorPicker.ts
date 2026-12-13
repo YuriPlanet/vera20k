@@ -29,6 +29,16 @@ let activeAnchor: HTMLElement | null = null;
 let activeItems: Array<{ btn: HTMLButtonElement; action: () => void }> = [];
 let highlightedIdx = -1;
 let globalListenersBound = false;
+const suppressedRestoreScrolls = new Map<Element, { top: number; left: number }>();
+
+export interface OpenColorPickerSnapshot {
+  anchor: HTMLElement;
+  id: string | null;
+  dataAttr: { name: string; value: string } | null;
+  wasFocused: boolean;
+  scrollTop: number;
+  ancestorScrolls: Map<Element, { top: number; left: number }>;
+}
 
 function esc(s: string): string {
   return String(s)
@@ -36,6 +46,32 @@ function esc(s: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function guardMenuWheel(el: HTMLElement, e: WheelEvent): void {
+  if (e.ctrlKey) return;
+  const maxScroll = el.scrollHeight - el.clientHeight;
+  if (e.deltaY === 0) {
+    if (e.deltaX !== 0) e.preventDefault();
+    return;
+  }
+  if (maxScroll <= 0) {
+    e.preventDefault();
+    return;
+  }
+  const atTop = e.deltaY < 0 && el.scrollTop <= 0;
+  const atBottom = e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 0.5;
+  if (atTop || atBottom) {
+    e.preventDefault();
+    return;
+  }
+  if (e.deltaMode === 0) {
+    const nextTop = el.scrollTop + e.deltaY;
+    if (nextTop < 0 || nextTop > maxScroll) {
+      e.preventDefault();
+      el.scrollTop = Math.max(0, Math.min(maxScroll, nextTop));
+    }
+  }
 }
 
 function ensureMenuEl(): HTMLDivElement {
@@ -48,6 +84,7 @@ function ensureMenuEl(): HTMLDivElement {
     if (e.target !== el) e.preventDefault();
     e.stopPropagation();
   });
+  el.addEventListener('wheel', (e) => guardMenuWheel(el, e), { passive: false });
   document.body.appendChild(el);
   menuEl = el;
   return el;
@@ -84,7 +121,9 @@ export function closeColorPickerMenu(): void {
   }
   activeItems = [];
   highlightedIdx = -1;
+  suppressedRestoreScrolls.clear();
   if (menuEl) {
+    menuEl.style.animation = '';
     menuEl.classList.add('hidden');
     menuEl.innerHTML = '';
   }
@@ -94,6 +133,103 @@ export function closeColorPickerMenuIfDetached(): void {
   if (activeAnchor && !activeAnchor.isConnected) {
     closeColorPickerMenu();
   }
+}
+
+function snapshotAncestorScrolls(el: HTMLElement): Map<Element, { top: number; left: number }> {
+  const scrolls = new Map<Element, { top: number; left: number }>();
+  let ancestor = el.parentElement;
+  while (ancestor) {
+    if (ancestor.scrollTop > 0 || ancestor.scrollLeft > 0) {
+      scrolls.set(ancestor, { top: ancestor.scrollTop, left: ancestor.scrollLeft });
+    }
+    ancestor = ancestor.parentElement;
+  }
+  return scrolls;
+}
+
+export function captureOpenColorPicker(container: HTMLElement): OpenColorPickerSnapshot | null {
+  if (!activeAnchor || !activeAnchor.isConnected || !container.contains(activeAnchor)) {
+    return null;
+  }
+  const id = activeAnchor.id || null;
+  let dataAttr: { name: string; value: string } | null = null;
+  if (!id) {
+    for (const attr of Array.from(activeAnchor.attributes)) {
+      if (attr.name.startsWith('data-') && attr.name !== 'data-color-menu-open') {
+        dataAttr = { name: attr.name, value: attr.value };
+        break;
+      }
+    }
+  }
+  return {
+    anchor: activeAnchor,
+    id,
+    dataAttr,
+    wasFocused: Boolean(document.activeElement && activeAnchor.contains(document.activeElement)),
+    scrollTop: menuEl ? menuEl.scrollTop : 0,
+    ancestorScrolls: snapshotAncestorScrolls(activeAnchor),
+  };
+}
+
+function findMatchingReplacementAnchor(
+  container: HTMLElement,
+  snapshot: OpenColorPickerSnapshot
+): HTMLElement | null {
+  if (snapshot.id) {
+    const byId = document.getElementById(snapshot.id);
+    return byId instanceof HTMLElement && container.contains(byId) ? byId : null;
+  }
+  if (snapshot.dataAttr) {
+    const { name, value } = snapshot.dataAttr;
+    for (const cand of Array.from(container.querySelectorAll<HTMLElement>(`[${name}]`))) {
+      if (cand.getAttribute(name) === value) return cand;
+    }
+  }
+  return null;
+}
+
+function isEnabledAnchor(el: HTMLElement): boolean {
+  return !(el instanceof HTMLButtonElement && el.disabled) && !el.hasAttribute('disabled');
+}
+
+export function restoreOrCloseColorPicker(
+  container: HTMLElement,
+  snapshot: OpenColorPickerSnapshot | null
+): void {
+  if (!activeAnchor) return;
+  if (activeAnchor.isConnected) return;
+  if (snapshot && snapshot.anchor === activeAnchor && menuEl && menuEl.isConnected && !menuEl.classList.contains('hidden')) {
+    const replacement = findMatchingReplacementAnchor(container, snapshot);
+    if (replacement && isEnabledAnchor(replacement)) {
+      if (snapshot.wasFocused) {
+        replacement.focus({ preventScroll: true });
+      }
+      activeAnchor = replacement;
+      replacement.setAttribute('data-color-menu-open', 'true');
+      replacement.setAttribute('aria-expanded', 'true');
+      menuEl.style.animation = 'none';
+      positionMenu(replacement, menuEl);
+      menuEl.scrollTop = snapshot.scrollTop;
+      suppressedRestoreScrolls.clear();
+      let ancestor = replacement.parentElement;
+      while (ancestor) {
+        const prev = snapshot.ancestorScrolls.get(ancestor);
+        if (
+          ancestor.scrollTop > 0 ||
+          ancestor.scrollLeft > 0 ||
+          (prev && (prev.top !== ancestor.scrollTop || prev.left !== ancestor.scrollLeft))
+        ) {
+          suppressedRestoreScrolls.set(ancestor, {
+            top: ancestor.scrollTop,
+            left: ancestor.scrollLeft,
+          });
+        }
+        ancestor = ancestor.parentElement;
+      }
+      return;
+    }
+  }
+  closeColorPickerMenu();
 }
 
 function ensureGlobalListeners(): void {
@@ -181,6 +317,18 @@ function ensureGlobalListeners(): void {
       ) {
         return;
       }
+      if (target instanceof Element) {
+        const suppressed = suppressedRestoreScrolls.get(target);
+        if (suppressed) {
+          suppressedRestoreScrolls.delete(target);
+          if (
+            Math.abs(target.scrollTop - suppressed.top) <= 1 &&
+            Math.abs(target.scrollLeft - suppressed.left) <= 1
+          ) {
+            return;
+          }
+        }
+      }
       closeColorPickerMenu();
     },
     true
@@ -250,6 +398,7 @@ export function openColorPickerMenu(opts: OpenColorPickerOptions): void {
   opts.anchor.setAttribute('aria-expanded', 'true');
 
   const el = ensureMenuEl();
+  el.style.animation = '';
   const classicColors = opts.colors.filter((c) => c.index < RETAIL_COLOR_COUNT);
   const extraColors = opts.colors.filter((c) => c.index >= RETAIL_COLOR_COUNT);
 

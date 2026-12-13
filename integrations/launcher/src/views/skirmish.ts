@@ -613,7 +613,8 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   stage.querySelectorAll<HTMLButtonElement>('[data-sk-color-btn]').forEach((el) => {
     el.onclick = (e) => {
       e.stopPropagation();
-      const s = sk.seats.find((x) => x.id === el.dataset.skColorBtn);
+      const seatId = el.dataset.skColorBtn;
+      const s = sk.seats.find((x) => x.id === seatId);
       if (!s) return;
       const usedByOthers = new Set(sk.seats.filter((x) => x.id !== s.id).map((x) => x.colorIndex));
       openColorPickerMenu({
@@ -628,15 +629,16 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
         extendedHeading: L('More Colors', '更多颜色', 'Weitere Farben', 'สีเพิ่มเติม', 'Thêm màu'),
         inUseLabel: L('In use', '已使用', 'Belegt', 'ถูกใช้แล้ว', 'Đang dùng'),
         onSelectColor: (pickedIndex) => {
-          if (s.colorIndex === pickedIndex) return;
-          const prevColor = s.colorIndex;
-          if (sk.seats.length <= colors.length) {
-            const other = sk.seats.find((x) => x.id !== s.id && x.colorIndex === pickedIndex);
+          const liveSeat = state.skirmish.seats.find((x) => x.id === seatId);
+          if (!liveSeat || liveSeat.colorIndex === pickedIndex) return;
+          const prevColor = liveSeat.colorIndex;
+          if (state.skirmish.seats.length <= colors.length) {
+            const other = state.skirmish.seats.find((x) => x.id !== liveSeat.id && x.colorIndex === pickedIndex);
             if (other) {
               other.colorIndex = prevColor;
             }
           }
-          s.colorIndex = pickedIndex;
+          liveSeat.colorIndex = pickedIndex;
           scheduleSkirmishPersist();
           renderAll();
         },

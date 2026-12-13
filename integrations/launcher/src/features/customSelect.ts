@@ -19,9 +19,27 @@ let menuEl: HTMLDivElement | null = null;
 let activeSelect: HTMLSelectElement | null = null;
 let activeOptionButtons: HTMLButtonElement[] = [];
 let activeOptionEntries: SelectEntry[] = [];
+let activeMenuSignature = '';
 let highlightedIdx = -1;
 let typeaheadBuf = '';
 let typeaheadTimer: number | null = null;
+const suppressedRestoreScrolls = new Map<Element, { top: number; left: number }>();
+
+export interface OpenCustomSelectSnapshot {
+  select: HTMLSelectElement;
+  id: string | null;
+  dataAttr: { name: string; value: string } | null;
+  wasFocused: boolean;
+  scrollTop: number;
+  highlightedValue: string | undefined;
+  ancestorScrolls: Map<Element, { top: number; left: number }>;
+}
+
+interface OpenCustomSelectOptions {
+  preserveScrollTop?: number;
+  preserveHighlightValue?: string;
+  suppressAnimation?: boolean;
+}
 
 function esc(s: string): string {
   return String(s)
@@ -29,6 +47,32 @@ function esc(s: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function guardMenuWheel(el: HTMLElement, e: WheelEvent): void {
+  if (e.ctrlKey) return;
+  const maxScroll = el.scrollHeight - el.clientHeight;
+  if (e.deltaY === 0) {
+    if (e.deltaX !== 0) e.preventDefault();
+    return;
+  }
+  if (maxScroll <= 0) {
+    e.preventDefault();
+    return;
+  }
+  const atTop = e.deltaY < 0 && el.scrollTop <= 0;
+  const atBottom = e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 0.5;
+  if (atTop || atBottom) {
+    e.preventDefault();
+    return;
+  }
+  if (e.deltaMode === 0) {
+    const nextTop = el.scrollTop + e.deltaY;
+    if (nextTop < 0 || nextTop > maxScroll) {
+      e.preventDefault();
+      el.scrollTop = Math.max(0, Math.min(maxScroll, nextTop));
+    }
+  }
 }
 
 function ensureMenuEl(): HTMLDivElement {
@@ -42,6 +86,7 @@ function ensureMenuEl(): HTMLDivElement {
     if (e.target !== el) e.preventDefault();
     e.stopPropagation();
   });
+  el.addEventListener('wheel', (e) => guardMenuWheel(el, e), { passive: false });
   document.body.appendChild(el);
   menuEl = el;
   return el;
@@ -54,13 +99,16 @@ export function closeCustomSelectMenu(): void {
   }
   activeOptionButtons = [];
   activeOptionEntries = [];
+  activeMenuSignature = '';
   highlightedIdx = -1;
   typeaheadBuf = '';
+  suppressedRestoreScrolls.clear();
   if (typeaheadTimer !== null) {
     window.clearTimeout(typeaheadTimer);
     typeaheadTimer = null;
   }
   if (menuEl) {
+    menuEl.style.animation = '';
     menuEl.classList.add('hidden');
     menuEl.innerHTML = '';
   }
@@ -70,6 +118,155 @@ export function closeCustomSelectMenuIfDetached(): void {
   if (activeSelect && !activeSelect.isConnected) {
     closeCustomSelectMenu();
   }
+}
+
+function snapshotAncestorScrolls(el: HTMLElement): Map<Element, { top: number; left: number }> {
+  const scrolls = new Map<Element, { top: number; left: number }>();
+  let ancestor = el.parentElement;
+  while (ancestor) {
+    if (ancestor.scrollTop > 0 || ancestor.scrollLeft > 0) {
+      scrolls.set(ancestor, { top: ancestor.scrollTop, left: ancestor.scrollLeft });
+    }
+    ancestor = ancestor.parentElement;
+  }
+  return scrolls;
+}
+
+export function captureOpenCustomSelect(container: HTMLElement): OpenCustomSelectSnapshot | null {
+  if (!activeSelect || !activeSelect.isConnected || !container.contains(activeSelect)) {
+    return null;
+  }
+  const id = activeSelect.id || null;
+  let dataAttr: { name: string; value: string } | null = null;
+  if (!id) {
+    for (const attr of Array.from(activeSelect.attributes)) {
+      if (
+        attr.name.startsWith('data-') &&
+        attr.name !== 'data-dropdown-open' &&
+        attr.name !== 'data-dropdown-max-height'
+      ) {
+        dataAttr = { name: attr.name, value: attr.value };
+        break;
+      }
+    }
+  }
+  return {
+    select: activeSelect,
+    id,
+    dataAttr,
+    wasFocused: Boolean(document.activeElement && activeSelect.contains(document.activeElement)),
+    scrollTop: menuEl ? menuEl.scrollTop : 0,
+    highlightedValue: highlightedIdx >= 0 ? activeOptionEntries[highlightedIdx]?.value : undefined,
+    ancestorScrolls: snapshotAncestorScrolls(activeSelect),
+  };
+}
+
+function findMatchingReplacementSelect(
+  container: HTMLElement,
+  snapshot: OpenCustomSelectSnapshot
+): HTMLSelectElement | null {
+  if (snapshot.id) {
+    const byId = document.getElementById(snapshot.id);
+    return byId instanceof HTMLSelectElement && container.contains(byId) ? byId : null;
+  }
+  if (snapshot.dataAttr) {
+    const { name, value } = snapshot.dataAttr;
+    for (const cand of Array.from(container.querySelectorAll<HTMLSelectElement>('select'))) {
+      if (cand.getAttribute(name) === value) return cand;
+    }
+  }
+  return null;
+}
+
+function buildMenuSignature(
+  select: HTMLSelectElement,
+  entries: readonly SelectEntry[],
+  hasSelectableSelected: boolean
+): string {
+  const isMono = select.classList.contains('font-mono') ? '1' : '0';
+  const selCol = hasSelectableSelected ? '1' : '0';
+  return `${isMono}:${selCol}:${entries
+    .map(
+      (e) =>
+        `${e.kind}\x1f${e.label}\x1f${e.value ?? ''}\x1f${e.flag ?? ''}\x1f${e.disabled ? '1' : '0'}\x1f${e.selected ? '1' : '0'}`
+    )
+    .join('\x1e')}`;
+}
+
+function recordSuppressedAncestorScrolls(
+  el: HTMLElement,
+  preRenderScrolls: ReadonlyMap<Element, { top: number; left: number }>
+): void {
+  suppressedRestoreScrolls.clear();
+  let ancestor = el.parentElement;
+  while (ancestor) {
+    const prev = preRenderScrolls.get(ancestor);
+    if (
+      ancestor.scrollTop > 0 ||
+      ancestor.scrollLeft > 0 ||
+      (prev && (prev.top !== ancestor.scrollTop || prev.left !== ancestor.scrollLeft))
+    ) {
+      suppressedRestoreScrolls.set(ancestor, {
+        top: ancestor.scrollTop,
+        left: ancestor.scrollLeft,
+      });
+    }
+    ancestor = ancestor.parentElement;
+  }
+}
+
+export function restoreOrCloseCustomSelect(
+  container: HTMLElement,
+  snapshot: OpenCustomSelectSnapshot | null
+): void {
+  if (!activeSelect) return;
+  if (activeSelect.isConnected) return;
+  if (snapshot && snapshot.select === activeSelect) {
+    const replacement = findMatchingReplacementSelect(container, snapshot);
+    if (replacement && isEnhanceableSelect(replacement)) {
+      const { entries, hasSelectableSelected } = collectEntries(replacement);
+      const optionEntries = entries.filter((e) => e.kind === 'option');
+      if (!optionEntries.length) {
+        closeCustomSelectMenu();
+        return;
+      }
+      const nextSig = buildMenuSignature(replacement, entries, hasSelectableSelected);
+      if (
+        menuEl &&
+        menuEl.isConnected &&
+        !menuEl.classList.contains('hidden') &&
+        nextSig === activeMenuSignature &&
+        optionEntries.length === activeOptionEntries.length
+      ) {
+        if (snapshot.wasFocused) {
+          replacement.focus({ preventScroll: true });
+        }
+        activeSelect = replacement;
+        replacement.setAttribute('data-dropdown-open', 'true');
+        activeOptionEntries = optionEntries;
+        menuEl.style.animation = 'none';
+        positionMenu(replacement, menuEl);
+        menuEl.scrollTop = snapshot.scrollTop;
+        recordSuppressedAncestorScrolls(replacement, snapshot.ancestorScrolls);
+        return;
+      }
+      if (snapshot.wasFocused) {
+        replacement.focus({ preventScroll: true });
+      }
+      openCustomSelectMenu(replacement, {
+        preserveScrollTop: snapshot.scrollTop,
+        preserveHighlightValue: snapshot.highlightedValue,
+        suppressAnimation: true,
+      });
+      if (activeSelect !== replacement) {
+        closeCustomSelectMenu();
+        return;
+      }
+      recordSuppressedAncestorScrolls(replacement, snapshot.ancestorScrolls);
+      return;
+    }
+  }
+  closeCustomSelectMenu();
 }
 
 function collectEntries(select: HTMLSelectElement): { entries: SelectEntry[]; hasSelectableSelected: boolean } {
@@ -211,24 +408,31 @@ function isEnhanceableSelect(select: HTMLSelectElement): boolean {
   return !select.disabled && !select.multiple && size <= 1;
 }
 
-export function openCustomSelectMenu(select: HTMLSelectElement): void {
+export function openCustomSelectMenu(
+  select: HTMLSelectElement,
+  opts?: OpenCustomSelectOptions
+): void {
   if (!isEnhanceableSelect(select)) return;
   const { entries, hasSelectableSelected } = collectEntries(select);
   const optionEntries = entries.filter((e) => e.kind === 'option');
   if (!optionEntries.length) return;
 
+  suppressedRestoreScrolls.clear();
   if (activeSelect && activeSelect !== select) {
     activeSelect.removeAttribute('data-dropdown-open');
   }
   activeSelect = select;
+  activeMenuSignature = buildMenuSignature(select, entries, hasSelectableSelected);
   select.setAttribute('data-dropdown-open', 'true');
 
   const el = ensureMenuEl();
+  el.style.animation = opts?.suppressAnimation ? 'none' : '';
   const isMono = select.classList.contains('font-mono');
   el.classList.toggle('font-mono', isMono);
 
   let optIdx = 0;
   let initialHighlight = -1;
+  highlightedIdx = -1;
   activeOptionEntries = [];
   const hasAnyFlag = optionEntries.some((e) => isFlagCode(e.flag));
 
@@ -274,6 +478,24 @@ export function openCustomSelectMenu(select: HTMLSelectElement): void {
 
   positionMenu(select, el);
 
+  if (opts?.preserveScrollTop !== undefined) {
+    el.scrollTop = opts.preserveScrollTop;
+    let preservedIdx = -1;
+    if (opts.preserveHighlightValue !== undefined) {
+      preservedIdx = activeOptionEntries.findIndex(
+        (e) => !e.disabled && e.value === opts.preserveHighlightValue
+      );
+    }
+    if (preservedIdx < 0) {
+      preservedIdx =
+        initialHighlight >= 0 ? initialHighlight : activeOptionEntries.findIndex((e) => !e.disabled);
+    }
+    if (preservedIdx >= 0) {
+      setHighlight(preservedIdx, false);
+    }
+    return;
+  }
+
   if (initialHighlight < 0) {
     initialHighlight = activeOptionEntries.findIndex((e) => !e.disabled);
   }
@@ -298,8 +520,8 @@ export function installCustomSelects(): void {
         if (activeSelect === select) {
           closeCustomSelectMenu();
         } else {
-          openCustomSelectMenu(select);
           select.focus({ preventScroll: true });
+          openCustomSelectMenu(select);
         }
         return;
       }
@@ -410,6 +632,26 @@ export function installCustomSelects(): void {
       if (!activeSelect) return;
       const target = e.target as Node | null;
       if (menuEl && target && (target === menuEl || menuEl.contains(target))) return;
+      if (
+        target &&
+        target !== document &&
+        target !== document.documentElement &&
+        !(target instanceof Element && target.contains(activeSelect))
+      ) {
+        return;
+      }
+      if (target instanceof Element) {
+        const suppressed = suppressedRestoreScrolls.get(target);
+        if (suppressed) {
+          suppressedRestoreScrolls.delete(target);
+          if (
+            Math.abs(target.scrollTop - suppressed.top) <= 1 &&
+            Math.abs(target.scrollLeft - suppressed.left) <= 1
+          ) {
+            return;
+          }
+        }
+      }
       closeCustomSelectMenu();
     },
     true
