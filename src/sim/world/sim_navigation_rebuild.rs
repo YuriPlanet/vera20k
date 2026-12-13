@@ -1000,7 +1000,7 @@ impl Simulation {
         damage: i32,
         rules: &RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-    ) {
+    ) -> Vec<(u16, u16)> {
         apply_wall_damage(
             self.playfield_bounds(),
             self.substrate.wall_buildings(&self.interner, rules),
@@ -1020,7 +1020,9 @@ impl Simulation {
 
 /// Direct Cell480CB0 caller, retaining its receiver across synchronous
 /// callbacks. Unit73B056 uses the same transaction host as AreaDamage;
-/// the latter's additional outer detach belongs to its own caller.
+/// the latter's additional outer detach belongs to its own caller. Returns
+/// the wall cells the call destroyed, for the caller's detach sweep under
+/// `RuleSet::detaches_destroyed_wall_targets`.
 pub(crate) fn apply_wall_damage(
     playfield_bounds: Option<PlayfieldBounds>,
     buildings: crate::sim::cell_kernel::WallBuildings<'_>,
@@ -1034,9 +1036,9 @@ pub(crate) fn apply_wall_damage(
     target: crate::sim::overlay_grid::WallPointerTarget,
     damage: i32,
     overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-) {
+) -> Vec<(u16, u16)> {
     let Some(grid) = overlay_grid_owner.as_mut() else {
-        return;
+        return Vec::new();
     };
     let collapse_isolated_fences = buildings.rules.general.collapse_isolated_fences;
     let mut host = SimulationWallRuntimeHost {
@@ -1047,7 +1049,7 @@ pub(crate) fn apply_wall_damage(
         bridge_state,
         playfield_bounds,
     };
-    let _ = damage_wall_overlay_with_runtime_host(
+    damage_wall_overlay_with_runtime_host(
         grid,
         overlay_registry,
         resolved_terrain.as_mut(),
@@ -1056,5 +1058,6 @@ pub(crate) fn apply_wall_damage(
         &mut *rng,
         Some(&mut host),
         collapse_isolated_fences,
-    );
+    )
+    .destroyed_cells
 }

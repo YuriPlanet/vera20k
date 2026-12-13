@@ -1280,6 +1280,25 @@ impl RuleSet {
         self.npatch_fixes() || self.fixes_original_bugs()
     }
 
+    /// Whether every wall cell that a blast, a crusher or a sonic wave
+    /// destroys runs the cell-target detach sweep (`0x0070D4A0`,
+    /// `Simulation::stop_all_targeting_target`): under
+    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
+    /// it (Phobos does, hooks `0x480EF6` and
+    /// `0x4808A9`..`0x480952`). Natively only `MapClass::DamageArea` sweeps,
+    /// and only its own spread cells (`0x004896B2..0x004896BA`);
+    /// `CellClass::DestroyOverlay` (`0x00480EF3..0x00480F03`) and the
+    /// isolated-wall removal of `PostDestructionWallCleanup`
+    /// (`0x004808A2..0x0048095F`) clear the overlay without it, so a unit
+    /// force-firing a wall that a neighbour's destruction, a crusher or a
+    /// wave removed keeps firing at the empty ground. AreaDamage's own sweep
+    /// stays (Phobos drops it), as it also covers a non-wall overlay that
+    /// vanishes.
+    #[inline]
+    pub fn detaches_destroyed_wall_targets(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a built Psychic Sensor stamps its detection circles and its
     /// removal takes back exactly those, as NPatch's fix (issue #2972):
     /// under NPatch's fixes, or under [`Self::fixes_original_bugs`] where

@@ -433,6 +433,21 @@ pub(crate) fn collect_area(
                 .cell_target_detaches
                 .extend(_receipt.cell_detaches);
         }
+        // Fix Original Gameplay Bugs: the walls this cell's damage removed
+        // beyond it (cardinal chain, isolated cleanup) owe the same sweep,
+        // which DestroyOverlay and PostDestructionWallCleanup never make
+        // (Phobos 0x480EF6, 0x4808A9).
+        if rules.detaches_destroyed_wall_targets() {
+            for (rx, ry) in spread_cell.destroyed_walls_beyond(detached_cell) {
+                let _receipt =
+                    world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects);
+                #[cfg(any(test, feature = "test-support"))]
+                collector
+                    .result
+                    .cell_target_detaches
+                    .extend(_receipt.cell_detaches);
+            }
+        }
         collector.capture_cell(
             &spread_cell,
             &world.substrate.entities,
