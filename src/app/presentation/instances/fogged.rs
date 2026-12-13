@@ -280,7 +280,14 @@ fn frozen_building_pieces(
         };
         if zshape {
             let origin = native_z::zshape_origin(
-                native_z::FOGGED_ZSHAPE_ANCHOR,
+                // The original fog mask can cut across a tall building.
+                // With fixes enabled, place the mask as for a live building
+                // while drawing only the remembered frame.
+                if input.rules.fixes_original_bugs() {
+                    native_z::ZSHAPE_ANCHOR
+                } else {
+                    native_z::FOGGED_ZSHAPE_ANCHOR
+                },
                 (x as i32, y as i32),
                 object.foundation.dimensions(),
                 art.map_or((0, 0), |art| art.z_shape_point_move),
@@ -586,6 +593,26 @@ mod tests {
             pieces[3].instance.z_adjust,
             11.0 - crate::util::native_x87::adjust_for_z_standard(104) as f32
         );
+
+        let mut fixed_rules = rules.clone();
+        fixed_rules.general.fix_original_bugs = true;
+        let corrected = frozen_building_pieces(
+            &FrozenDrawInputs {
+                rules: &fixed_rules,
+                ..input
+            },
+            selected[0].1,
+        );
+        assert_eq!(corrected[0].instance.zshape_origin, [x - 198.0, y - 446.0]);
+        assert_eq!(corrected.len(), pieces.len());
+        for (fixed, original) in corrected.iter().zip(&pieces) {
+            assert_eq!(fixed.target, original.target);
+            assert_eq!(fixed.instance.position, original.instance.position);
+            assert_eq!(fixed.instance.depth, original.instance.depth);
+            if fixed.target != ObjectTexture::ShpPage(0) {
+                assert_eq!(fixed.instance.zshape_origin, original.instance.zshape_origin);
+            }
+        }
 
         let mut raised = selected[0].1.clone();
         raised.level = 36;
