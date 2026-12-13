@@ -420,10 +420,8 @@ fn page_rows(
     top
 }
 
-/// The button a page holds under its rows: General's Check for Updates where
-/// the build has an updater, and Interface's Edit Layout. Not retail: the
-/// column has no tile left for them, so each sits under its page's boxes, the
-/// size of Sound Options' Play and Stop (`0xD6`, MNBTTN type 3).
+/// Buttons that don't fit in the column sit below the page's rows and
+/// use the size of Sound Options' Play and Stop (`0xD6`, MNBTTN type 3).
 fn page_button(
     category: Category,
     end: i32,
@@ -432,6 +430,8 @@ fn page_button(
     let id = match category {
         Category::General if HAS_CHECK_FOR_UPDATES => LauncherButton::CheckForUpdates,
         Category::Interface => LauncherButton::EditLayout,
+        #[cfg(target_os = "android")]
+        Category::Controls => LauncherButton::ResetPlacementOffset,
         _ => return None,
     };
     Some((Control::Button(id), px(dlu_rect(ROW_X, end + 6, 83, 15))))
@@ -598,6 +598,8 @@ impl LauncherOptionsLayout {
 
     pub fn button_on_page(&self, button: LauncherButton) -> bool {
         match button {
+            #[cfg(target_os = "android")]
+            LauncherButton::ResetPlacementOffset => true,
             LauncherButton::InGameKeyboard | LauncherButton::InGameSound => !self.has_match_tabs(),
             LauncherButton::CheckForUpdates
             | LauncherButton::EditLayout
@@ -688,7 +690,8 @@ impl LauncherOptionsLayout {
             })
             .collect();
         let end = page_rows(controls, &settings, first_row, px);
-        controls.extend(page_button(category, end, px));
+        let action = page_button(category, end, px);
+        controls.extend(action);
         if category == Category::Display && HAS_SET_WINDOW_SIZE {
             // Reserve a second column beside Zoom even at 640x480.
             let caption = Control::Label(PageLabel::Localized(SET_WINDOW_SIZE_LABEL));
@@ -722,7 +725,13 @@ impl LauncherOptionsLayout {
             _ => None,
         };
         if let Some(id) = shortcut {
-            controls.push((Control::Button(id), px(dlu_rect(ROW_X, end + 13, 83, 15))));
+            // On Android, put the network game's Keyboard shortcut beside Reset.
+            let (x, y) = if action.is_some() {
+                (ROW_X + 90, end + 6)
+            } else {
+                (ROW_X, end + 13)
+            };
+            controls.push((Control::Button(id), px(dlu_rect(x, y, 83, 15))));
         }
         layout
     }
@@ -1068,6 +1077,8 @@ impl OptionsDialogState {
             LauncherButton::InGameBack => "GUI:Back",
             LauncherButton::CheckForUpdates => "VERA:CheckForUpdates",
             LauncherButton::EditLayout => "VERA:LayoutEdit",
+            #[cfg(target_os = "android")]
+            LauncherButton::ResetPlacementOffset => "VERA:ResetPlacementOffset",
             LauncherButton::SetWindowSize => {
                 let (width, height) = self.launch_window_size;
                 return Cow::Owned(format!("{width}x{height}"));
@@ -1308,6 +1319,8 @@ impl OptionsDialogState {
             // Its help starts with "in a match", so the greyed button
             // says why as well.
             LauncherButton::EditLayout => "VERA:EditLayoutHelp",
+            #[cfg(target_os = "android")]
+            LauncherButton::ResetPlacementOffset => "VERA:ResetPlacementOffsetHelp",
             LauncherButton::Exit(LauncherParentResult::Mods) => {
                 crate::ui::mods_shell::BUTTON_HELP_KEY
             }
@@ -1619,6 +1632,16 @@ impl OptionsDialogState {
             LauncherButton::InGameBack => return self.select_category(Category::GameControls),
             LauncherButton::CheckForUpdates => return self.request_update_check(),
             LauncherButton::EditLayout => LauncherOptionsEvent::EditLayoutRequested,
+            #[cfg(target_os = "android")]
+            LauncherButton::ResetPlacementOffset => {
+                for (axis, value) in LauncherTrackbarId::OFFSET_AXES
+                    .into_iter()
+                    .zip(super::DEFAULT_PLACEMENT_OFFSET)
+                {
+                    self.set_trackbar_position(axis, (value - axis.value_base()) as u8);
+                }
+                return;
+            }
             LauncherButton::SetWindowSize => LauncherOptionsEvent::SetWindowSizeRequested,
             LauncherButton::InGameKeyboard => LauncherOptionsEvent::InGameKeyboardRequested,
             LauncherButton::InGameSound => LauncherOptionsEvent::InGameSoundRequested,
@@ -1899,13 +1922,31 @@ mod tests {
             assert!(npatch.y + npatch.h < phobos.y);
             let checks: Vec<_> = layout
                 .settings()
-                .filter_map(|(setting, rect)| {
-                    matches!(setting, Setting::Checkbox(_)).then_some(rect)
+                .filter_map(|(setting, rect)| match setting {
+                    Setting::Checkbox(id) => Some((id, rect)),
+                    _ => None,
                 })
                 .collect();
-            assert_eq!(checks.len(), 5 + usize::from(cfg!(target_os = "android")));
-            for rect in checks {
-                assert_eq!((rect.x, rect.w), (hd.x, hd.w));
+            assert_eq!(
+                checks.len(),
+                5 + 4 * usize::from(cfg!(target_os = "android"))
+            );
+            for (id, rect) in checks {
+                #[cfg(target_os = "android")]
+                if id == LauncherCheckboxId::ClassicTouch {
+                    assert_eq!(rect.x, phobos.x);
+                    assert!(rect.y >= phobos.y + phobos.h);
+                    assert!(disjoint(
+                        rect,
+                        button(&layout, LauncherButton::ResetPlacementOffset)
+                    ));
+                    for axis in LauncherTrackbarId::OFFSET_AXES {
+                        let track = layout.trackbar_rect(axis).unwrap();
+                        assert!(track.y + track.h <= layout.status_help.y);
+                    }
+                    continue;
+                }
+                assert_eq!((rect.x, rect.w), (hd.x, hd.w), "{id:?}");
                 assert!(npatch.y <= rect.y && rect.y + rect.h < hd.y);
             }
 
@@ -1923,6 +1964,11 @@ mod tests {
                 let popup = dialog.shell_popup(&layout).unwrap();
                 assert_eq!(popup.combo, id);
                 assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
+                #[cfg(target_os = "android")]
+                assert!(disjoint(
+                    popup.rect,
+                    button(&layout, LauncherButton::ResetPlacementOffset)
+                ));
                 for (other, rect) in layout.settings() {
                     if other != Setting::List(id) {
                         assert!(
@@ -2050,6 +2096,39 @@ mod tests {
         dialog.shell_mouse_down(x, y, &layout);
         dialog.shell_mouse_up(x, y, &layout);
         dialog.drain_output()
+    }
+
+    #[cfg(target_os = "android")]
+    #[test]
+    fn classic_touch_reset_works_in_both_pause_menus() {
+        use super::super::DEFAULT_PLACEMENT_OFFSET;
+        use LauncherButton as B;
+        use LauncherCheckboxId as Check;
+        use LauncherOptionsEvent as Event;
+
+        for internet in [false, true] {
+            let mut dialog = state();
+            dialog.set_in_game_controls(String::new(), Vec::new(), 0);
+            dialog.select_category(Category::Controls);
+            let layout = in_game((640, 480), Category::Controls, internet);
+            assert!(layout.button_on_page(B::ResetPlacementOffset));
+            assert!(!dialog.button_enabled(B::ResetPlacementOffset));
+            dialog.set_checkbox(Check::TouchControls, false);
+            dialog.set_checkbox(Check::ClassicTouch, true);
+            for axis in LauncherTrackbarId::OFFSET_AXES {
+                dialog.set_trackbar_position(axis, 0);
+            }
+            dialog.drain_output();
+            let result = click_in_game(&mut dialog, B::ResetPlacementOffset, internet);
+            assert_eq!(
+                result.events.last(),
+                Some(&Event::PlacementOffsetChanged(DEFAULT_PLACEMENT_OFFSET))
+            );
+            assert_eq!(
+                click_in_game(&mut dialog, B::InGameKeyboard, internet).events,
+                [Event::InGameKeyboardRequested]
+            );
+        }
     }
 
     #[test]
