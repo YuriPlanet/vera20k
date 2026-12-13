@@ -854,6 +854,7 @@ impl Simulation {
         let rof = crate::sim::combat::world_fire::snapshot_get_rof(
             scenario_rng,
             &*substrate,
+            interner,
             houses,
             rules,
             &snap,

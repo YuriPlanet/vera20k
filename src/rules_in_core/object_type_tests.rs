@@ -834,3 +834,61 @@ fn phobos_custom_pip_frames_and_offsets_bind_and_open_the_switch() {
     assert_eq!(object.spawns_pip_size(), Some([1, -2]));
     assert_eq!(object.spawns_pip_offset(), [7, -8]);
 }
+
+#[test]
+fn building_occupancy_rof_multipliers_and_bunker_sounds_are_nullable() {
+    use crate::rules::ini_parser::IniFile;
+
+    let ini = IniFile::from_str(
+        "[BuildingTypes]\n0=BUNK\n[VehicleTypes]\n0=TANK\n\
+         [BUNK]\nStrength=100\n\
+         OccupyDamageMultiplier=1.5\nOccupyROFMultiplier=2.5\n\
+         BunkerDamageMultiplier=.75\nBunkerROFMultMultiplier=3\n\
+         BunkerWallsUpSound=TypeBunkerUp\nBunkerWallsDownSound=TypeBunkerDown\n\
+         [TANK]\nStrength=100\n\
+         OccupyDamageMultiplier=9\nOccupyROFMultiplier=9\n\
+         BunkerDamageMultiplier=9\nBunkerROFMultMultiplier=9\n\
+         BunkerWallsUpSound=BadBunkerUp\nBunkerWallsDownSound=BadBunkerDown\n",
+    );
+    let section = ini.section("BUNK").unwrap();
+    let building = crate::rules::object_type::ObjectType::from_ini_section(
+        "BUNK",
+        section,
+        crate::rules::object_type::ObjectCategory::Building,
+    );
+    assert_eq!(building.occupy_damage_multiplier(), Some(1.5));
+    assert_eq!(building.occupy_rof_multiplier(), Some(2.5));
+    assert_eq!(building.bunker_damage_multiplier(), Some(0.75));
+    assert_eq!(building.bunker_rof_multiplier(), Some(3.0));
+    assert_eq!(building.bunker_walls_up_sound(), Some("TypeBunkerUp"));
+    assert_eq!(building.bunker_walls_down_sound(), Some("TypeBunkerDown"));
+
+    // These are BuildingTypeExt keys. The same names in a Vehicle section
+    // must stay unread rather than leaking into a vehicle's fire stages.
+    let tank = crate::rules::object_type::ObjectType::from_ini_section(
+        "TANK",
+        ini.section("TANK").unwrap(),
+        crate::rules::object_type::ObjectCategory::Vehicle,
+    );
+    assert_eq!(tank.occupy_damage_multiplier(), None);
+    assert_eq!(tank.occupy_rof_multiplier(), None);
+    assert_eq!(tank.bunker_damage_multiplier(), None);
+    assert_eq!(tank.bunker_rof_multiplier(), None);
+    assert_eq!(tank.bunker_walls_up_sound(), None);
+    assert_eq!(tank.bunker_walls_down_sound(), None);
+
+    let cleared_ini = IniFile::from_str(
+        "[BUNK]\nStrength=100\n\
+         OccupyROFMultiplier=<default>\nBunkerROFMultMultiplier=<none>\n\
+         BunkerWallsUpSound=\nBunkerWallsDownSound=<default>\n",
+    );
+    let cleared = crate::rules::object_type::ObjectType::from_ini_section(
+        "BUNK",
+        cleared_ini.section("BUNK").unwrap(),
+        crate::rules::object_type::ObjectCategory::Building,
+    );
+    assert_eq!(cleared.occupy_rof_multiplier(), None);
+    assert_eq!(cleared.bunker_rof_multiplier(), None);
+    assert_eq!(cleared.bunker_walls_up_sound(), None);
+    assert_eq!(cleared.bunker_walls_down_sound(), None);
+}

@@ -613,6 +613,8 @@ impl RuleSet {
                             object.open_topped_check_transport_disable_weapons(),
                             object.occupy_damage_multiplier(),
                             object.bunker_damage_multiplier(),
+                            object.occupy_rof_multiplier(),
+                            object.bunker_rof_multiplier(),
                             object.open_topped_damage_multiplier(),
                             object.open_transport_damage_multiplier(),
                             object.immune_to_crit(),

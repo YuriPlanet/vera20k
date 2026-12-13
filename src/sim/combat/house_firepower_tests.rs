@@ -2,22 +2,34 @@
 //! Arithmetic expected values come from the existing original fire/estimator
 //! corpora; these checks cover the binding of that owner to both call sites.
 
+use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::{CountryDifficultyBiases, RuleSet};
+use crate::sim::combat::Health;
+use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::world::Simulation;
 use crate::util::native_x87::NativeF64Bits;
 
 fn scene(damage: i32, firepower: u64) -> (Simulation, RuleSet) {
+    scene_with_general("", damage, firepower)
+}
+
+fn scene_with_general(general: &str, damage: i32, firepower: u64) -> (Simulation, RuleSet) {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[General]\nVeteranCombat=1\nVeteranArmor=1\n\
+        "[General]\n{general}VeteranCombat=1\nVeteranArmor=1\n\
          [CombatDamage]\nMaxDamage=2147483647\n\
+         OccupyDamageMultiplier=2\nOccupyROFMultiplier=1\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [VehicleTypes]\n0=MTNK\n[InfantryTypes]\n0=E1\n\
+         [BuildingTypes]\n0=GARR\n1=BUNK\n\
          [MTNK]\nStrength=100\nPrimary=Gun\nVeteranAbilities=FIREPOWER\n\
          [E1]\nStrength=100\nArmor=plate\nVeteranAbilities=STRONGER\n\
-         [Gun]\nDamage={damage}\nWarhead=WH\nProjectile=P\n\
+         [GARR]\nStrength=100\nCanBeOccupied=yes\nCanOccupyFire=yes\n\
+         MaxNumberOccupants=5\nOccupyDamageMultiplier=3\nOccupyROFMultiplier=2\n\
+         [BUNK]\nStrength=100\nBunkerDamageMultiplier=5\nBunkerROFMultMultiplier=5\n\
+         [Gun]\nDamage={damage}\nROF=100\nBurst=0\nWarhead=WH\nProjectile=P\n\
          [P]\nInviso=yes\n\
          [WH]\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
     ))).unwrap();
@@ -152,6 +164,229 @@ fn threat_estimate_uses_the_attacking_house_firepower() {
         ),
         row["result_i32"].as_i64().unwrap() as i32
     );
+}
+
+#[test]
+fn per_type_occupy_damage_multiplier_replaces_the_global_stage() {
+    let (sim, rules) = scene(100, 1f64.to_bits());
+    let mut snap = super::super::build_attacker_snapshot(
+        sim.substrate.entities.get(1).unwrap(),
+        super::super::TargetKind::Entity(2),
+        None,
+    );
+    snap.veterancy = 0;
+    let actual = super::fireat_damage(
+        &sim.substrate.entities,
+        &sim.houses,
+        &rules,
+        &snap,
+        rules.object("GARR").unwrap(),
+        rules.weapon("Gun").unwrap(),
+        true,
+    );
+    // [CombatDamage] OccupyDamageMultiplier=2; GARR's own key is 3.
+    assert_eq!(actual, 300);
+}
+
+#[test]
+fn per_type_bunker_damage_multiplier_replaces_the_global_stage() {
+    let (mut sim, rules) = scene(100, 1f64.to_bits());
+    let owner = sim.interner.intern("Americans");
+    let type_id = sim.interner.intern("BUNK");
+    sim.substrate
+        .entities
+        .insert(GameEntity::new_at_frame_zero_for_test(
+            3,
+            10,
+            10,
+            0,
+            0,
+            owner,
+            Health::new(1000),
+            type_id,
+            EntityCategory::Structure,
+            0,
+            5,
+            false,
+        ));
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .bunker
+        .set_bunker_link_for_test(BunkerLink::Installed(3));
+    let mut snap = super::super::build_attacker_snapshot(
+        sim.substrate.entities.get(1).unwrap(),
+        super::super::TargetKind::Entity(2),
+        None,
+    );
+    snap.veterancy = 0;
+    let actual = super::fireat_damage_with_bunker(
+        &sim.substrate.entities,
+        &sim.houses,
+        &rules,
+        &snap,
+        rules.object("MTNK").unwrap(),
+        rules.weapon("Gun").unwrap(),
+        rules.object("BUNK").unwrap(),
+    );
+    // BUNK's BunkerDamageMultiplier=5 overrides [CombatDamage]'s 1.0.
+    assert_eq!(actual, 500);
+}
+
+#[test]
+fn per_type_bunker_rof_multiplier_replaces_the_global_stage() {
+    let (mut sim, rules) = scene(100, 1f64.to_bits());
+    let owner = sim.interner.intern("Americans");
+    let type_id = sim.interner.intern("BUNK");
+    sim.substrate
+        .entities
+        .insert(GameEntity::new_at_frame_zero_for_test(
+            3,
+            10,
+            10,
+            0,
+            0,
+            owner,
+            Health::new(1000),
+            type_id,
+            EntityCategory::Structure,
+            0,
+            5,
+            false,
+        ));
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .bunker
+        .set_bunker_link_for_test(BunkerLink::Installed(3));
+    let snap = super::super::build_attacker_snapshot(
+        sim.substrate.entities.get(1).unwrap(),
+        super::super::TargetKind::Entity(2),
+        None,
+    );
+    let rof = super::snapshot_get_rof(
+        &mut sim.scenario_rng,
+        &sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        &snap,
+        rules.object("MTNK").unwrap(),
+        rules.weapon("Gun"),
+        Default::default(),
+        0,
+    );
+    // BUNK's BunkerROFMultMultiplier=5 overrides [CombatDamage]'s 1.0; the
+    // fixed seed contributes the same small jitter the existing ROF test sees.
+    assert!((20..=22).contains(&rof), "BUNK ROF override: {rof}");
+}
+
+#[test]
+fn per_type_occupy_rof_multiplier_replaces_the_global_stage() {
+    let (mut sim, rules) = scene(100, 1f64.to_bits());
+    let mut snap = super::super::build_attacker_snapshot(
+        sim.substrate.entities.get(1).unwrap(),
+        super::super::TargetKind::Entity(2),
+        Some(super::super::GarrisonSnapshot {
+            fire_index: 0,
+            occupant_count: 2,
+        }),
+    );
+    snap.veterancy = 0;
+    let rof = super::snapshot_get_rof(
+        &mut sim.scenario_rng,
+        &sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        &snap,
+        rules.object("GARR").unwrap(),
+        rules.weapon("Gun"),
+        Default::default(),
+        0,
+    );
+    // ROF=100, two occupants, then GARR's OccupyROFMultiplier=2.
+    assert_eq!(rof, 25);
+}
+
+#[test]
+fn per_type_occupancy_overrides_require_the_phobos_switch() {
+    let (mut sim, rules) = scene_with_general("Phobos=no\n", 100, 1f64.to_bits());
+    assert!(!rules.phobos());
+    let mut snap = super::super::build_attacker_snapshot(
+        sim.substrate.entities.get(1).unwrap(),
+        super::super::TargetKind::Entity(2),
+        Some(super::super::GarrisonSnapshot {
+            fire_index: 0,
+            occupant_count: 2,
+        }),
+    );
+    snap.veterancy = 0;
+
+    let damage = super::fireat_damage(
+        &sim.substrate.entities,
+        &sim.houses,
+        &rules,
+        &snap,
+        rules.object("GARR").unwrap(),
+        rules.weapon("Gun").unwrap(),
+        true,
+    );
+    // GARR's OccupyDamageMultiplier=3 stays dormant; the global 2 applies.
+    assert_eq!(damage, 200);
+
+    let rof = super::snapshot_get_rof(
+        &mut sim.scenario_rng,
+        &sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        &snap,
+        rules.object("GARR").unwrap(),
+        rules.weapon("Gun"),
+        Default::default(),
+        0,
+    );
+    // GARR's OccupyROFMultiplier=2 stays dormant; the global 1 applies.
+    assert!((50..=52).contains(&rof), "dormant type ROF: {rof}");
+
+    let owner = sim.interner.intern("Americans");
+    let type_id = sim.interner.intern("BUNK");
+    sim.substrate
+        .entities
+        .insert(GameEntity::new_at_frame_zero_for_test(
+            3,
+            10,
+            10,
+            0,
+            0,
+            owner,
+            Health::new(1000),
+            type_id,
+            EntityCategory::Structure,
+            0,
+            5,
+            false,
+        ));
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .bunker
+        .set_bunker_link_for_test(BunkerLink::Installed(3));
+    let damage = super::fireat_damage_with_bunker(
+        &sim.substrate.entities,
+        &sim.houses,
+        &rules,
+        &snap,
+        rules.object("MTNK").unwrap(),
+        rules.weapon("Gun").unwrap(),
+        rules.object("BUNK").unwrap(),
+    );
+    // BUNK's BunkerDamageMultiplier=5 stays dormant; the global 1 applies.
+    assert_eq!(damage, 100);
 }
 
 #[test]

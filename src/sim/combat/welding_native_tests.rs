@@ -895,6 +895,7 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
             let rof = fireat_get_rof(
                 &mut sim.scenario_rng,
                 &sim.substrate,
+                &sim.interner,
                 &sim.houses,
                 rules,
                 &snap,
@@ -905,6 +906,7 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
             let tail_rof = fireat_get_rof(
                 &mut sim.scenario_rng,
                 &sim.substrate,
+                &sim.interner,
                 &sim.houses,
                 rules,
                 &snap,

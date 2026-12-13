@@ -1078,6 +1078,30 @@ impl ObjectType {
         self.bunker_damage_multiplier
     }
 
+    /// Phobos `BuildingTypeExt::BuildingOccupyROFMult`; `None` inherits
+    /// `[CombatDamage] OccupyROFMultiplier=`.
+    pub fn occupy_rof_multiplier(&self) -> Option<f32> {
+        self.occupy_rof_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingBunkerROFMult`; `None` inherits
+    /// `[CombatDamage] BunkerROFMultiplier=`.
+    pub fn bunker_rof_multiplier(&self) -> Option<f32> {
+        self.bunker_rof_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BunkerWallsUpSound`; `None` inherits
+    /// `[AudioVisual] BunkerWallsUpSound=`.
+    pub fn bunker_walls_up_sound(&self) -> Option<&str> {
+        self.bunker_walls_up_sound.as_deref()
+    }
+
+    /// Phobos `BuildingTypeExt::BunkerWallsDownSound`; `None` inherits
+    /// `[AudioVisual] BunkerWallsDownSound=`.
+    pub fn bunker_walls_down_sound(&self) -> Option<&str> {
+        self.bunker_walls_down_sound.as_deref()
+    }
+
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`; `None` inherits
     /// `[CombatDamage] OpenToppedDamageMultiplier=`.
     pub fn open_topped_damage_multiplier(&self) -> Option<f32> {
@@ -1883,6 +1907,8 @@ impl ObjectType {
             &self.leave_water_sound,
             &self.packup_sound,
             &self.enter_transport_sound,
+            &self.bunker_walls_up_sound,
+            &self.bunker_walls_down_sound,
             &self.leave_transport_sound,
             &self.chrono_in_sound,
             &self.chrono_out_sound,
