@@ -871,7 +871,6 @@ pub(crate) use spotlight::spotlight_object_coord;
 pub(crate) use spotlight::validate_restored_spotlights;
 pub(crate) use techno_ai::ScanBatch;
 pub(crate) use techno_ai::anim_bounce_update;
-pub(crate) use techno_ai::answer_batched_direct_scans;
 pub(crate) use techno_ai::ares_prism_breaks_support;
 pub(crate) use techno_ai::ares_prism_shot_damage_add;
 pub use techno_ai::batch_target_scans;

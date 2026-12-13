@@ -23,8 +23,8 @@
 //! plus a tiny `group_overrides` table updated whenever `team_recruit` recruits
 //! a member and assigns its `object_group`.
 //!
-//! Workers decide when teams run and which ones need the recruit index.
-//! Their rows stay in pass order. An ongoing patrol can consume only its
+//! Each worker owns a range of team slots, including the centers and
+//! target searches due in that range. The results stay in pass order. An ongoing patrol can consume only its
 //! center update while every member still holds its orders.
 //!
 //! ## Dependency rules
@@ -59,9 +59,13 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::DebugTools;
 use crate::sim::world::FirestormHouses;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::techno_ai::{PatrolReads, PatrolScans};
+
+mod pages;
+use pages::Orders;
 use crate::util::lookup_hash::LookupMap;
 
-/// Read-only narrow-component view consumed by [`prepare_team_pass`].
+/// Read-only narrow-component view consumed by [`prepare_live_teams`].
 pub(crate) struct TeamPrepView<'a> {
     pub(super) playfield_bounds: Option<PlayfieldBounds>,
     pub(super) object_placement_scope_depth: u32,
@@ -102,8 +106,7 @@ pub(super) struct CenterPlan {
 /// Precomputed per-pass team centers and per-`(owner, class)` recruit index.
 #[derive(Default)]
 pub(crate) struct TeamPassPrep {
-    /// Guard scans in pass order, including leaders an earlier team could
-    /// replace. The scan owner checks each answer before use.
+    #[cfg(all(test, tests_sim_teams))]
     pub(super) patrol_leaders: Vec<u64>,
     recruit_buckets: LookupMap<(InternedId, EntityCategory), RecruitBucket>,
     group_overrides: LookupMap<u64, i32>,
@@ -124,9 +127,7 @@ pub(crate) struct TeamPassPrep {
 /// the definitions it reads ([`can_wait_definition_writes`]) are as they were.
 #[derive(Default)]
 struct TeamTurns {
-    /// Aligned with the immutable pass order, including holes. Removing a
-    /// team or compacting the live array never shifts a worker's answers.
-    answers: Vec<Option<TeamOrder>>,
+    orders: Orders,
     definition_writes: (u64, u64),
 }
 
@@ -140,14 +141,23 @@ struct TeamOrder {
 }
 
 impl TeamPassPrep {
+    /// This frozen slot range survives removals and array compaction.
+    pub(super) fn turn_count(&self) -> usize {
+        self.turns.orders.len()
+    }
+
+    pub(super) fn team_at(&self, at: usize) -> Option<u64> {
+        self.turns.orders.ticket(at).map(|ticket| ticket.id)
+    }
+
     /// Whether the team at `at` in the pass updates this frame, as it
     /// answered at the pass's start, if it is still as it was then.
     pub(super) fn turn(&self, at: usize, teams: &TeamScriptVm) -> Option<bool> {
         let turns = &self.turns;
-        let order = turns.answers.get(at)?.as_ref()?;
+        let order = turns.orders.ticket(at)?;
         let unchanged = teams.teams.write_stamp(&order.id) == Some(order.stamp)
             && can_wait_definition_writes(teams) == turns.definition_writes;
-        unchanged.then_some(order.runs)
+        unchanged.then(|| turns.orders.runs(at))
     }
 
     #[inline]
@@ -176,8 +186,8 @@ impl TeamPassPrep {
         occupancy: &OccupancyGrid,
         raw: &RawCellOccupationGrid,
     ) -> Option<CenterPlan> {
-        let order = self.turns.answers.get(at)?.as_ref()?;
-        let plan = order.center?;
+        let order = self.turns.orders.ticket(at)?;
+        let plan = self.turns.orders.center(at)?;
         if !plan.patrol_continues
             || order.id != id
             || !self.world_unchanged(entities, occupancy, raw)
@@ -213,11 +223,11 @@ impl TeamPassPrep {
         if is_action_10 && self.any_recruited {
             return None;
         }
-        let order = self.turns.answers.get_mut(at)?.as_mut()?;
+        let order = self.turns.orders.ticket(at)?;
         if order.id != team_id {
             return None;
         }
-        let mut plan = order.center.take()?;
+        let mut plan = self.turns.orders.take_center(at)?;
         if teams.teams.write_stamp(&team_id) != Some(order.stamp) {
             return None;
         }
@@ -305,16 +315,36 @@ impl TeamPassPrep {
     }
 }
 
-/// Build the parallel per-pass team center cache and recruit candidate index,
-/// with each team's answer to whether it updates this frame.
-pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> TeamPassPrep {
+/// Scan the live slots on workers. A team never needs to be looked up by
+/// ID just to bind its own turn, and holes require no scheduling record.
+pub(super) fn prepare_live_teams(
+    view: &TeamPrepView<'_>,
+    reads: Option<&PatrolReads<'_>>,
+) -> (TeamPassPrep, PatrolScans) {
+    let teams = &view.teams.teams;
+    prepare_range(view, teams.slot_count(), |at| teams.stamped_at(at), reads)
+}
+
+#[cfg(all(test, tests_sim_teams))]
+pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, ids: &[u64]) -> TeamPassPrep {
+    prepare_range(view, ids.len(), |at| {
+        let id = ids[at];
+        let (team, stamp) = view.teams.teams.stamped(id)?;
+        Some((id, team, stamp))
+    }, None).0
+}
+
+fn prepare_range<'a>(
+    view: &TeamPrepView<'_>,
+    count: usize,
+    lookup: impl Fn(usize) -> Option<(u64, &'a super::TeamScriptState, u64)> + Sync,
+    reads: Option<&PatrolReads<'_>>,
+) -> (TeamPassPrep, PatrolScans) {
     let binary_frame = view.session.binary_frame();
     let current_frame = binary_frame as i32;
     let patrol_period = view.rules.general.patrol_scan_frames();
-    // One job per team. Slow center queries and cheap schedule checks
-    // share the pool, and neither phase hands out mutable team records.
-    let answers = crate::sim::parallel::map(team_ids, |&team_id| {
-        let (team, stamp) = view.teams.teams.stamped(team_id)?;
+    let planned = Orders::compute(count, reads, |at| {
+        let (team_id, team, stamp) = lookup(at)?;
         let runs = team_own_turn(view.scans_batched, binary_frame, team_id)
             || !team_update_can_wait(view.session, view.teams, view.houses, team);
         let mut order = TeamOrder {
@@ -402,14 +432,8 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         Some(order)
     });
     let mut recruit_key_list: Vec<(InternedId, EntityCategory)> = Vec::new();
-    let mut patrol_leaders = Vec::new();
-    for order in answers.iter().flatten() {
-        if let Some(leader) = order.patrol_leader {
-            patrol_leaders.push(leader);
-        }
-        if order.recruits
-            && let Some(team) = view.teams.teams.get(&order.id)
-        {
+    for id in planned.recruits {
+        if let Some(team) = view.teams.teams.get(&id) {
             let entries = view.teams.task_force_entries(team);
             for (slot, entry) in entries.iter().enumerate() {
                 if entry_short(entry.count, team.slot_counts[slot]) {
@@ -461,8 +485,9 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         recruit_buckets.insert(key, bucket);
     }
 
-    TeamPassPrep {
-        patrol_leaders,
+    let prepared = TeamPassPrep {
+        #[cfg(all(test, tests_sim_teams))]
+        patrol_leaders: planned.leaders,
         recruit_buckets,
         group_overrides: LookupMap::default(),
         entity_len: view.entities.len(),
@@ -472,10 +497,11 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         any_recruited: false,
         valid: true,
         turns: TeamTurns {
-            answers,
+            orders: planned.orders,
             definition_writes: can_wait_definition_writes(view.teams),
         },
-    }
+    };
+    (prepared, planned.scans)
 }
 
 /// A formed ground patrol may already be carrying out every order.
@@ -1476,14 +1502,20 @@ mod tests {
             action_id: 16,
             argument: 2,
         };
-        let (mut sim, teams, ..) = formed_teams(&rules, 0x97, 17, vec![action]);
+        let (mut sim, teams, ..) = formed_teams(&rules, 0x97, 75, vec![action]);
         sim.batch_target_scans();
         let dummy = sim.effective_shared_cell_dummy();
         let period = rules.general.patrol_scan_frames();
         let mut scanned = 0;
         for frame in 0..=period.unsigned_abs().min(1024) + 4 {
             sim.session_mut_for_test().set_binary_frame_for_test(frame);
-            let prep = prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);
+            let prep = sim.plan_team_patrols(&rules, None, |world, reads| {
+                prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads)
+            });
+            assert_eq!(
+                (0..prep.turn_count()).filter_map(|at| prep.team_at(at)).collect::<Vec<_>>(),
+                teams
+            );
             let due = due_patrol_leaders(
                 0,
                 sim.entities(),
@@ -1728,13 +1760,7 @@ mod tests {
         let dummy = sim.effective_shared_cell_dummy();
         let mut prep = prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);
         let live_at = teams.iter().position(|&id| id == live_team).unwrap();
-        assert!(
-            prep.turns.answers[live_at]
-                .as_ref()
-                .unwrap()
-                .center
-                .is_some()
-        );
+        assert!(prep.turns.orders.center(live_at).is_some());
 
         // Running `team_recalc` on the empty team destroys it cleanly and leaves
         // `live_team`'s precomputed center valid and consumable.

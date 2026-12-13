@@ -455,36 +455,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         Some([c.x, c.y, c.z])
     };
     let run_direct = |sim: &mut Simulation| {
-        answer_batched_direct_scans(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.display,
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.bombs,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &*sim.team_script_vm,
-            &sim.houses,
-            &mut sim.scan_batch,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.power_states,
-            &[scanner],
-            ScanMission::Guard,
-            &rules,
-            None,
-        );
+        sim.answer_team_patrol_scans(&[scanner], &rules, None);
     };
     run_direct(&mut sim);
     let taken = take_batched_scan(
@@ -629,36 +600,10 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     // Negative control: Hunt picks beyond weapon range by design
     // (`check_range == false`), so a rearming Foot Hunt scan still reuses its
     // out-of-range batched pick even if the pick moves further away.
-    answer_batched_direct_scans(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.display,
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.bombs,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.active_wave_links,
-        &*sim.team_script_vm,
-        &sim.houses,
-        &mut sim.scan_batch,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.power_states,
-        &[scanner],
-        ScanMission::Hunt,
-        &rules,
-        None,
-    );
+    sim.plan_team_patrols(&rules, None, |_, reads| {
+        let answer = reads.unwrap().direct(scanner, ScanMission::Hunt);
+        ((), PatrolScans(answer.into_iter().collect()))
+    });
     sim.substrate
         .entities
         .get_mut(enemy)
@@ -748,36 +693,7 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         ))
     };
     let run_direct = |sim: &mut Simulation| {
-        answer_batched_direct_scans(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.display,
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.bombs,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &*sim.team_script_vm,
-            &sim.houses,
-            &mut sim.scan_batch,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.power_states,
-            &[turret],
-            ScanMission::Guard,
-            &rules,
-            None,
-        );
+        sim.answer_team_patrol_scans(&[turret], &rules, None);
     };
     let take_one = |sim: &mut Simulation| {
         take_batched_scan(

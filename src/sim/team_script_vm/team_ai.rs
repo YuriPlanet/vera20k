@@ -354,19 +354,17 @@ impl SimTeamAi for Simulation {
             .session()
             .rule_policy()
             .unfilled_team_timeout(rules.general.dissolve_unfilled_team_delay);
-        let teams: Vec<u64> = self.team_script_vm().vm().teams.keys().copied().collect();
         let dummy = self.effective_shared_cell_dummy();
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
-        let mut prep =
-            super::parallel_team::prepare_team_pass(&self.team_prep_view(rules, &dummy), &teams);
-        if self.target_scans_batched() {
-            // The read phase has not changed the world. Start the scan pass
-            // here so its write stamps cover all ordered team turns.
-            self.answer_team_patrol_scans(&prep.patrol_leaders, rules, registry);
-        }
-        for (at, &team_id) in teams.iter().enumerate() {
+        let mut prep = self.plan_team_patrols(rules, registry, |world, reads| {
+            super::parallel_team::prepare_live_teams(&world.team_prep_view(rules, &dummy), reads)
+        });
+        for at in 0..prep.turn_count() {
+            let Some(team_id) = prep.team_at(at) else {
+                continue;
+            };
             // A stable team which is waiting takes no world access at all.
             let answer = prep.turn(at, self.team_script_vm().vm());
             if answer == Some(false) && !crate::sim::live_read_check_enabled() {

@@ -203,6 +203,17 @@ impl TeamArray {
         team_at(&self.slots, &self.slot_of, id)
     }
 
+    /// The immutable range exposed to team planning workers. Empty slots
+    /// keep the same index until the pass releases this borrow.
+    pub(super) fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(super) fn stamped_at(&self, at: usize) -> Option<(u64, &TeamScriptState, u64)> {
+        let slot = self.slots.get(at)?;
+        Some((slot.id, slot.team.as_ref()?, slot.written.max(self.all_written)))
+    }
+
     /// One lookup binds a worker's decision to this exact team version.
     pub(super) fn stamped(&self, id: u64) -> Option<(&TeamScriptState, u64)> {
         let slot = self.slots.get(*self.slot_of.get(&id)? as usize)?;

@@ -38,7 +38,7 @@
 //! with mask 1 around a copy of its Location when its team's scan is due.
 //! With batching on, the step first finds the leaders whose scan is due as
 //! the teams stand (`Simulation::due_patrol_leaders`) and answers their scans
-//! ([`Simulation::answer_batched_direct_scans`]); the direct call
+//! ([`Simulation::plan_team_patrols`]); the direct call
 //! (`direct_greatest_threat`, [`ScanCall::Direct`]) takes its answer under
 //! the same rules, and the step drops the rest when it ends, before the
 //! object pass begins. The step's other direct calls, actions 0 and 57's,
@@ -830,90 +830,129 @@ pub(in crate::sim::world) fn install_scan_answers(
     }
 }
 
-/// Answer the direct Greatest_Threat calls with `mask` that `scanners`
-/// are due to make in the step about to run (`direct_greatest_threat`:
-/// around each one's Location) side by side, as the team step does for
-/// its patrolling leaders; the calls take them as the pass's turns take
-/// theirs.
-pub(crate) fn answer_batched_direct_scans(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    display: &DisplayLayers,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    bombs: &crate::sim::bomb::BombList,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    type_tech_levels: &TypeTechLevels,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    rng: &SimRng,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    active_wave_links: &ActiveWaveLinks,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    scan_batch_slot: &mut Option<crate::sim::world::ScanBatch>,
-    zone_grid: Option<&ZoneGrid>,
-    path_grid: Option<&PathGrid>,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    power_states: &PowerStates,
-    scanners: &[u64],
-    mask: ScanMission,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-) {
-    let Some(scans) = batched_scans(
-        scan_batch_slot.as_ref(),
-        terrain,
-        session.binary_frame(),
-        rules,
-        overlay_registry,
-    ) else {
-        return;
-    };
-    let answers = crate::sim::parallel::filter_map_indices(scanners.len(), |index| {
-        let id = scanners[index];
-        let (entity, status) = entities.get_with_status(id)?;
-        scans.scan(
-            playfield_bounds,
-            playfield_size_height,
-            display,
-            occupancy,
-            raw_occupation,
-            entities,
-            bombs,
-            voxel_anims,
-            interner,
-            type_tech_levels,
-            terrain_objects,
-            session,
-            rng,
-            fog,
-            alliances,
-            active_wave_links,
-            teams,
-            houses,
-            zone_grid,
-            path_grid,
-            terrain,
-            overlays,
-            power_states,
+/// The team scheduler only supplies leader IDs. The targeting system
+/// owns both the read dependencies and the temporary answers.
+pub struct PatrolReads<'a> {
+    scans: PassScans<'a>,
+    world: TurnScanInputs<'a>,
+}
+
+/// A worker's direct scans in team order. Only the targeting system can
+/// create or consume an individual answer.
+#[derive(Default)]
+pub struct PatrolScans(Vec<ScanAnswer>);
+
+impl PatrolScans {
+    pub fn append(&mut self, mut other: Self) {
+        if self.0.is_empty() {
+            *self = other;
+        } else {
+            self.0.append(&mut other.0);
+        }
+    }
+}
+
+impl PatrolReads<'_> {
+    pub fn guard(&self, id: u64, out: &mut PatrolScans) {
+        if let Some(answer) = self.direct(id, ScanMission::Guard) {
+            out.0.push(answer);
+        }
+    }
+
+    fn direct(&self, id: u64, mask: ScanMission) -> Option<ScanAnswer> {
+        let w = &self.world;
+        let (entity, status) = w.entities.get_with_status(id)?;
+        self.scans.scan(
+            w.playfield_bounds,
+            w.playfield_size_height,
+            w.display,
+            w.occupancy,
+            w.raw_occupation,
+            w.entities,
+            w.bombs,
+            w.voxel_anims,
+            w.interner,
+            w.type_tech_levels,
+            w.terrain_objects,
+            w.session,
+            w.rng,
+            w.fog,
+            w.alliances,
+            w.active_wave_links,
+            w.teams,
+            w.houses,
+            w.zone_grid,
+            w.path_grid,
+            w.terrain,
+            w.overlays,
+            w.power_states,
             id,
             entity,
             ScanCall::Direct,
-            || Some((mask, Some(direct_scan_coord(terrain, entity, status.on_bridge())))),
+            || Some((mask, Some(direct_scan_coord(w.terrain, entity, status.on_bridge())))),
         )
-    });
-    install_scan_answers(
-        &mut *scan_batch_slot,
-        answers,
-        entities.current_pass(),
-        houses.writes(),
-        session.binary_frame(),
-    );
+    }
+}
+
+impl Simulation {
+    /// Share a frozen targeting index with the team planning workers.
+    /// No worker changes the scanner, an order, a timer or the live RNG.
+    /// The caller merges pages in team order before the first team update.
+    pub fn plan_team_patrols<T>(
+        &mut self,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        prepare: impl FnOnce(&Self, Option<&PatrolReads<'_>>) -> (T, PatrolScans),
+    ) -> T {
+        if self.scan_batch.is_none() {
+            return prepare(self, None).0;
+        }
+        self.substrate.entities.begin_pass();
+        let Some(scans) = batched_scans(
+            self.scan_batch.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            registry,
+        ) else {
+            return prepare(self, None).0;
+        };
+        self.substrate.occupancy.prepare_target_grid(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+        );
+        let (prepared, answers) = prepare(
+            self,
+            Some(&PatrolReads {
+                scans,
+                world: self.turn_scan_inputs(),
+            }),
+        );
+        self.substrate.occupancy.finish_target_grid();
+        install_scan_answers(
+            &mut self.scan_batch,
+            answers.0,
+            self.substrate.entities.current_pass(),
+            self.houses.writes(),
+            self.session.binary_frame(),
+        );
+        prepared
+    }
+
+    /// Answer a known list of leaders independently of team scheduling.
+    pub fn answer_team_patrol_scans(
+        &mut self,
+        leaders: &[u64],
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
+        self.plan_team_patrols(rules, registry, |_, reads| {
+            let answers = crate::sim::parallel::filter_map_indices(leaders.len(), |i| {
+                reads?.direct(leaders[i], ScanMission::Guard)
+            });
+            ((), PatrolScans(answers))
+        });
+    }
 }
 
 /// The pass or step is over: drop the answers no scan took.
