@@ -1129,6 +1129,7 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
     let object = presentation.anim(anim).unwrap();
     let unit_record = phobos_deploying_anim_unit(object, &frame, &rules)
         .expect("the retained DeployAnim is the Unit's");
+    assert!(unit_record.has_deploy_anim());
     assert_eq!(
         shp_colour_word(unit_record, &presentation, &rules, || false),
         rules.color_add.phobos_word(1, false) | rules.color_add.phobos_word(4, false)

@@ -534,7 +534,7 @@ pub(crate) fn shp_visitor<'a>(
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| object.deploying_anim_keep_unit_visible)
             });
-            if entity.unit_deploying() && !keep_visible && entity.deploy_anim().is_some() {
+            if entity.unit_deploying() && !keep_visible && entity.has_deploy_anim() {
                 return;
             }
             super::units::drawn_model_id(

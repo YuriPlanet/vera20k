@@ -287,7 +287,8 @@ impl StatusFacts {
 struct Answers {
     is_fully_deployed: bool,
     unit_deploying: bool,
-    deploy_anim: Option<crate::sim::anim_class::AnimId>,
+    // Body visibility only needs presence. The frame keeps animation ids sparsely for lighting.
+    has_deploy_anim: bool,
     current_turret_index: i32,
     is_falling_down: bool,
     is_warped_out: bool,
@@ -325,7 +326,7 @@ impl Answers {
         Self {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
-            deploy_anim: entity.deploy_anim(),
+            has_deploy_anim: entity.deploy_anim().is_some(),
             current_turret_index: entity.current_turret_index(),
             is_falling_down: entity.is_falling_down(),
             is_warped_out: entity.is_warped_out(),
@@ -985,8 +986,8 @@ impl ObjectRecord {
         self.answers.unit_deploying
     }
 
-    pub(crate) fn deploy_anim(&self) -> Option<crate::sim::anim_class::AnimId> {
-        self.answers.deploy_anim
+    pub(crate) fn has_deploy_anim(&self) -> bool {
+        self.answers.has_deploy_anim
     }
 
     pub(crate) fn current_turret_index(&self) -> i32 {
