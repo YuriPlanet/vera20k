@@ -86,14 +86,12 @@ export function stripMapExtLower(fileName: string): string {
 
 export interface LocalMapLookupIndex {
   byNormPath: Map<string, LocalMapEntry>;
-  byLowerFile: Map<string, LocalMapEntry[]>;
   byStem: Map<string, LocalMapEntry[]>;
   byLowerName: Map<string, LocalMapEntry[]>;
 }
 
 export function buildLocalMapIndex(localMaps: readonly LocalMapEntry[]): LocalMapLookupIndex {
   const byNormPath = new Map<string, LocalMapEntry>();
-  const byLowerFile = new Map<string, LocalMapEntry[]>();
   const byStem = new Map<string, LocalMapEntry[]>();
   const byLowerName = new Map<string, LocalMapEntry[]>();
   const push = (map: Map<string, LocalMapEntry[]>, key: string, entry: LocalMapEntry) => {
@@ -103,11 +101,10 @@ export function buildLocalMapIndex(localMaps: readonly LocalMapEntry[]): LocalMa
   };
   for (const m of localMaps) {
     byNormPath.set(normalizePathForCompare(m.path), m);
-    push(byLowerFile, m.filename.toLowerCase(), m);
     push(byStem, stripMapExtLower(m.filename), m);
     push(byLowerName, m.name.trim().toLowerCase(), m);
   }
-  return { byNormPath, byLowerFile, byStem, byLowerName };
+  return { byNormPath, byStem, byLowerName };
 }
 
 export function findLocalMapForOnlineEntry(
@@ -125,25 +122,23 @@ export function findLocalMapForOnlineEntry(
 
   const targetStem = stripMapExtLower(om.fileName);
   const shaLower = om.sha256.trim().toLowerCase();
-  // Prefer content-disambiguated `<stem>-<sha8>.map` ahead of exact/stem filenames on collisions.
+  // Two packs can have same-size variants under the same name. Only an
+  // inspected map's content hash can break that tie. Otherwise offer Download.
+  const resolveCandidates = (candidates: LocalMapEntry[]) => {
+    if (candidates.length === 1) return candidates[0];
+    return candidates.find(m =>
+      (state.mapCardPreviews[m.path]?.sha256 || state.hdPreviews[m.path]?.sha256) === shaLower
+    ) ?? null;
+  };
   if (/^[0-9a-f]{64}$/.test(shaLower)) {
-    const shaCandidates = idx.byStem.get(`${targetStem}-${shaLower.slice(0, 8)}`);
-    const byShaStem = shaCandidates?.find(matchesSize);
-    if (byShaStem) return byShaStem;
+    const suffixed = idx.byStem.get(`${targetStem}-${shaLower.slice(0, 8)}`)?.filter(matchesSize);
+    if (suffixed?.length) return resolveCandidates(suffixed);
   }
-
-  const fileCandidates = idx.byLowerFile.get(om.fileName.toLowerCase());
-  const byFile = fileCandidates?.find(matchesSize);
-  if (byFile) return byFile;
-
-  const stemCandidates = idx.byStem.get(targetStem);
-  const byStem = stemCandidates?.find(matchesSize);
-  if (byStem) return byStem;
-
+  const byStem = idx.byStem.get(targetStem)?.filter(matchesSize);
+  if (byStem?.length) return resolveCandidates(byStem);
   if (om.installed) {
-    const nameCandidates = idx.byLowerName.get(om.name.trim().toLowerCase());
-    const byName = nameCandidates?.find(matchesSize) || nameCandidates?.[0];
-    if (byName) return byName;
+    const byName = idx.byLowerName.get(om.name.trim().toLowerCase())?.filter(matchesSize);
+    if (byName?.length) return resolveCandidates(byName);
   }
   return null;
 }
@@ -894,7 +889,7 @@ export function renderMapLibrary(stage: HTMLElement, ctx: MapLibraryViewContext)
         state.librarySearch = '';
         state.onlineMapSize = state.onlineMapPlayers = 'all';
       }
-      rememberView('online', state.onlineMapCategory === 'choice' ? 'choice' : 'all');
+      rememberView('online', state.onlineMapCategory);
       state.onlineMapVisibleLimit = 60;
       renderAll();
     };

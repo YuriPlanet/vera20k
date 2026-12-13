@@ -1438,7 +1438,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       });
     };
 
-    const browse = browser.bind(root, () => {
+    const browse = browser.bind(root, previewPath, () => {
       renderList();
       renderPreviewPane(true);
     });
@@ -1672,7 +1672,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         });
       };
 
-      const browse = browser.bind(root, () => {
+      const browse = browser.bind(root, previewPath, () => {
         renderLocalList();
         renderPreviewPane(true);
       });

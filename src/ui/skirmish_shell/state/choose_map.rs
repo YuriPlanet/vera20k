@@ -440,9 +440,19 @@ impl ChooseMapModalState {
         {
             return;
         }
+        // A saved online category belongs to the expandable Online Maps row.
+        // Only expand it when this room admits the library.
+        let mut fallback = CHOICE;
+        if previous.is_some_and(|id| SkirmishModeSelection::from(id).online_category().is_some())
+            && self.mode_rows.contains(&ONLINE_MAPS_ROW.into())
+        {
+            self.selected_mode = ONLINE_MAPS_ROW.into();
+            self.sync_online_category_rows(layout);
+            fallback = ONLINE_MAPS_ROW;
+        }
         let target = previous
             .filter(|id| self.mode_rows.contains(&(*id).into()))
-            .unwrap_or(CHOICE);
+            .unwrap_or(fallback);
         self.select_mode(target, modes, records, layout);
         if target == CHOICE
             && self.map_row_count() == 0
@@ -1412,6 +1422,23 @@ mod tests {
             assert_eq!(modal.filtered_record_indices, [0]);
             assert_eq!(modal.accept_selection().unwrap().mode.id, 9);
         }
+        let mut reopened = ChooseMapModalState::open(
+            ChooseMapContext::Network {
+                observer: false,
+                clan_room: false,
+                tournament_room: false,
+            },
+            1,
+            None,
+            &modes,
+            &records,
+            &layout,
+        );
+        reopened.add_online_maps_row();
+        reopened.set_online_categories(modal.online_folders.clone());
+        reopened.open_collections(Some(modal.selected_mode.id), &modes, &records, &layout);
+        assert_eq!(reopened.selected_mode, modal.selected_mode);
+        assert_eq!(reopened.filtered_record_indices, [0]);
         modal.set_search("Mainland".into(), &modes, &records, &layout);
         assert!(modal.accept_selection().is_none());
         assert!(modal.select_mode(ONLINE_MAPS_ROW, &modes, &records, &layout));

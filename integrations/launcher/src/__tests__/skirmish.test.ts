@@ -1018,6 +1018,8 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     resetSize.dispatchEvent(new Event('change'));
     expect(document.querySelector('[data-ml-online-cat="navalwar"]')?.textContent).toContain('1');
     document.querySelector<HTMLButtonElement>('[data-ml-online-cat="navalwar"]')!.click();
+    const { createInitialLauncherState } = await import('../state/store');
+    expect(createInitialLauncherState().onlineMapCategory).toBe('navalwar');
     expect(document.getElementById('main-stage')!.textContent).toContain('Pacific Armada');
     expect(document.getElementById('main-stage')!.textContent).not.toContain('Red Alert Duel');
     // Reset category and test player filter
@@ -1382,6 +1384,20 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
         modifiedEpochMs: 1700000000000,
       },
     ];
+    const { findLocalMapForOnlineEntry } = await import('../views/mapLibrary');
+    const copy = { ...app.state.localMaps[0], path: '/Maps/Pack A/duel.map' };
+    const variant = { ...copy, path: '/Maps/Pack B/duel.map' };
+    const entry = {
+      sha256: shaMismatch, fileName: 'duel.map', name: 'Duel', byteLength: 50000,
+      players: 2, categories: [], installed: false,
+    };
+    app.state.localMaps.push(copy, variant);
+    expect(findLocalMapForOnlineEntry(entry)).toBeNull();
+    app.state.mapCardPreviews[variant.path] = {
+      path: variant.path, sha256: shaMismatch, kind: 'none', dataUrl: null, markers: [],
+    };
+    expect(findLocalMapForOnlineEntry(entry)?.path).toBe(variant.path);
+    app.state.localMaps.splice(-2);
     app.state.mapCardPreviews['/Maps/duel-aabbccdd.map'] = {
       path: '/Maps/duel-aabbccdd.map',
       sha256: shaCollide,
