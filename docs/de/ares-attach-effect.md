@@ -58,7 +58,7 @@ Bodensprengkopfpanzerungseffekte nutzen den vorhandenen Crate-Multiplikatorbesit
 
 `AttachEffect.TemporalHidesAnim=yes` blendet die Animation aus, während ein Chrono-Legionär oder ein anderer Angreifer das Ziel aus der Zeit entfernt. Der Effekt und seine Modifikatoren bleiben erhalten. Endet der Angriff vorzeitig, stellt das Ziel seine Animationen beim nächsten normalen Update wieder her. Das gilt für Effekte von Objekttypen und Sprengköpfen.
 
-Die halbe Distanz bei der Erfassung von Luftzielen und die Rundung von Entfernungen mit Nachkommastellen sind noch offen. Zufallswerte zieht die Animation bei ihrer Erstellung. Ein manueller Spieltest steht noch aus.
+Bei Flugzeugen in der Luft zählt die halbe Entfernung. An der Reichweitengrenze kann die Rundung bei Entfernungen mit Nachkommastellen noch abweichen. Zufallswerte zieht die Animation bei ihrer Erstellung. Ein manueller Spieltest steht noch aus.
 
 ## Selbsteffekte und vorübergehende Tarnbarkeit
 

@@ -183,8 +183,8 @@ The effect and its stat modifiers remain attached. If the attack stops,
 the target recreates its animations when it resumes its normal updates.
 This applies to both type and warhead effects.
 
-Airborne half-distance collection remains open. The
-shared collector retains its documented fractional-distance rounding issue.
+The range check counts half the distance for airborne aircraft. Rounding at
+fractional distances may still differ at the edge of the effect.
 The animation constructor owns any random draws. Manual playtesting is pending.
 
 ## Self effects and temporary cloakability

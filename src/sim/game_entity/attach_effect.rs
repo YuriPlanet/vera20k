@@ -707,7 +707,8 @@ mod tests {
              AttachEffect.TemporalHidesAnim=yes\nAttachEffect.FirepowerMultiplier=2\n\
              [PULSE]\nCellSpread=.7\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              AffectsAllies=yes\nAttachEffect.Duration=5\nAttachEffect.Animation=SMOKE\n\
-             AttachEffect.TemporalHidesAnim=yes\nAttachEffect.ArmorMultiplier=2\n\
+             AttachEffect.AnimResetOnReapply=yes\nAttachEffect.TemporalHidesAnim=yes\n\
+             AttachEffect.ArmorMultiplier=2\n\
              [VISIBLE]\nCellSpread=.7\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              AffectsAllies=yes\nAttachEffect.Duration=5\nAttachEffect.Animation=SMOKE\n\
              AttachEffect.TemporalHidesAnim=no\n\
@@ -787,6 +788,7 @@ mod tests {
         assert!(both.iter().all(|&id| sim.object_is_pending_delete(id)));
         sim.process_pending_delete();
         assert!(both.iter().all(|&id| sim.anim(id).is_none()));
+        // Even a forced reset must wait until the temporal attack ends.
         hit(&mut sim, "PULSE");
         assert_eq!(smoke(&sim), [visible]);
         let building = sim.entities().get(target).unwrap();
@@ -802,7 +804,7 @@ mod tests {
         visit(&mut sim);
         let recreated = smoke(&sim);
         assert_eq!(recreated.len(), 3);
-        assert!(recreated.iter().all(|id| !both.contains(id)));
+        assert!(recreated.iter().all(|id| !all.contains(id)));
     }
 
     #[test]
