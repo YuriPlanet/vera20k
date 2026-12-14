@@ -562,25 +562,6 @@ impl MatchSession {
         }
     }
 
-    /// VERA: a room's players (people seated to play, and AI) and the places
-    /// it has for them: every row where teammates share bases
-    /// ([`Self::network_shares_bases`]), else the map's seats.
-    pub fn network_player_places(&self) -> Option<(usize, usize)> {
-        let launch = self.network_setup()?;
-        let playing = launch
-            .humans
-            .iter()
-            .filter(|human| human.raw_slot_index.is_some() && !human.is_observer())
-            .count()
-            + launch.opponents.len();
-        let places = if self.network_shares_bases() {
-            NETWORK_PLAYER_SLOT_COUNT
-        } else {
-            usize::from(self.network_player_row_limit())
-        };
-        Some((playing, places))
-    }
-
     /// A VERA room's Max players, players and spectators together, which
     /// its host sets in the team bar's Room size.
     pub fn network_people_limit(&self) -> Option<u8> {

@@ -442,7 +442,7 @@ fn a_spectators_caption_runs_to_its_watch_button_in_a_half_column() {
             join_enabled: true,
         };
         headers[0] = Some(header(SetupGroup::Team(0), "Team A (1)"));
-        let caption = "Spectators (0)   Players 1/2";
+        let caption = "Spectators (0)";
         headers[1] = Some(header(SetupGroup::Spectators, caption));
         let place = |item, span| RosterPlace {
             item,
