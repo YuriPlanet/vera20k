@@ -326,6 +326,10 @@ pub struct MatchInputState {
     /// The browser touch HUD's force-fire button: the next order is given as
     /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
     touch_force_fire: bool,
+    /// The command bar's attack-move toggle (VERA): while on, every order
+    /// that would move attack-moves, as if the attack-move chord were held;
+    /// the chord itself still works.
+    attack_move_mode: bool,
     /// The cursor position came from a touch, not a hardware pointer. VERA
     /// internal: edge auto-scroll needs a pointer that can leave the band, and
     /// a lifted finger leaves the synthetic cursor parked. The next real
@@ -1095,7 +1099,26 @@ impl MatchInputState {
     }
 
     pub fn queued_order_mode(&self) -> crate::app::types::OrderMode {
+        if self.attack_move_mode {
+            return crate::app::types::OrderMode::AttackMove;
+        }
         self.queued_order_mode
+    }
+
+    /// Whether the attack-move chord is armed for
+    /// the next click, apart from the mode.
+    pub fn attack_move_chord(&self) -> bool {
+        self.queued_order_mode == crate::app::types::OrderMode::AttackMove
+    }
+
+    /// The attack-move mode of the command bar's
+    /// toggle.
+    pub fn attack_move_mode(&self) -> bool {
+        self.attack_move_mode
+    }
+
+    pub fn toggle_attack_move_mode(&mut self) {
+        self.attack_move_mode = !self.attack_move_mode;
     }
 
     pub fn set_queued_order_mode(&mut self, mode: crate::app::types::OrderMode) {
@@ -1346,6 +1369,7 @@ impl MatchInputState {
             minimap_drag: false,
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
             touch_force_fire: false,
+            attack_move_mode: false,
             cursor_from_touch: false,
             selection_state: BandBoxState::new(),
             selection_order: Vec::new(),
@@ -1651,6 +1675,8 @@ impl MatchInputState {
     /// New-scenario installation discards references into the outgoing world.
     pub fn reset_targeting_for_new_world(&mut self) {
         self.reset_cheer_clock();
+        // The command bar's attack-move mode is the match's.
+        self.attack_move_mode = false;
         self.planning.reset();
         self.formation_line = Default::default();
         self.move_together_key = None;
@@ -1903,6 +1929,31 @@ mod double_click_tests {
         // A Shift-click between two plain clicks ends the chain.
         assert!(!input.note_tactical_selection_click(false, shortly(15), point));
         assert!(!input.note_tactical_selection_click(true, shortly(20), point));
+    }
+
+    /// The command bar's attack-move toggle holds
+    /// through the latch reset that ends each order; the chord does not.
+    #[test]
+    fn attack_move_mode_outlasts_the_order_latches_and_the_chord_does_not() {
+        use crate::app::types::OrderMode;
+        let mut input = MatchInputState::new(Default::default());
+        assert_eq!(input.queued_order_mode(), OrderMode::Move);
+        input.toggle_attack_move_mode();
+        assert!(input.attack_move_mode());
+        assert_eq!(input.queued_order_mode(), OrderMode::AttackMove);
+        assert!(!input.attack_move_chord());
+        input.reset_order_latches();
+        assert_eq!(input.queued_order_mode(), OrderMode::AttackMove);
+        input.set_queued_order_mode(OrderMode::AttackMove);
+        assert!(input.attack_move_chord());
+        input.reset_order_latches();
+        assert!(!input.attack_move_chord());
+        input.toggle_attack_move_mode();
+        assert_eq!(input.queued_order_mode(), OrderMode::Move);
+        // A new match starts without it.
+        input.toggle_attack_move_mode();
+        input.reset_targeting_for_new_world();
+        assert!(!input.attack_move_mode());
     }
 }
 
