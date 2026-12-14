@@ -3441,6 +3441,7 @@ fn finish_simulation_frame(
                         .record_logic_visit();
                 }
                 LifecycleOutput::LaserUpdate { frame } => {
+                    let _laser = state.process_assets.shared_cell_dummy.detach();
                     let runtime = state.match_state.sim_runtime.runtime();
                     let lasers = state
                         .match_state
@@ -3540,6 +3541,10 @@ fn finish_simulation_frame(
         // Main_Tick runs PlanMgr_Process_Frame after the frame's events
         // (0x0055DEA4); its input tail follows their lifecycle outputs.
         if frame_committed {
+            // Local post-tick input policies (planning, ferry, guard zone,
+            // auto repair, primary rotation) read the live world and queue
+            // ordinary commands; keep off-map lookups private to this pass.
+            let _input = state.process_assets.shared_cell_dummy.detach();
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),

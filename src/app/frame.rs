@@ -630,6 +630,7 @@ impl App {
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
             {
+                let _mobile_hud = state.process_assets.shared_cell_dummy.detach();
                 loop {
                     let step = {
                         let frontend = state
@@ -802,6 +803,7 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         {
+            let _mobile_hud = state.process_assets.shared_cell_dummy.detach();
             loop {
                 let step = {
                     let frontend = state
@@ -2073,46 +2075,51 @@ impl App {
         // Client extension modules (`ui.wasm`): their events and render call
         // follow the frame's service, so the picture judged below shows what
         // they changed and their console lines join this frame's messages.
-        let module_commands = {
-            let frontend = state
-                .frontend
-                .presentation_view(state.match_state.session_mode());
-            let mut ctx = crate::app::ui_modules::UiModuleCtx {
-                platform: &state.platform,
-                config: &state.config,
-                renderer: &state.renderer,
-                diag: &state.diag,
-                frontend,
-                match_state: state.match_state.presentation_mut(),
-                shell_rules: &state.shell_rules,
-                process_assets: &state.process_assets,
-                strings: &state.strings,
-                sfx_player: &mut state.audio.sfx_player,
-                settings: &state.settings,
+        // Hold the fallback cell detached so local UI-module queries, effects,
+        // and button commands never stamp canonical simulation state.
+        {
+            let _ui_modules = state.process_assets.shared_cell_dummy.detach();
+            let module_commands = {
+                let frontend = state
+                    .frontend
+                    .presentation_view(state.match_state.session_mode());
+                let mut ctx = crate::app::ui_modules::UiModuleCtx {
+                    platform: &state.platform,
+                    config: &state.config,
+                    renderer: &state.renderer,
+                    diag: &state.diag,
+                    frontend,
+                    match_state: state.match_state.presentation_mut(),
+                    shell_rules: &state.shell_rules,
+                    process_assets: &state.process_assets,
+                    strings: &state.strings,
+                    sfx_player: &mut state.audio.sfx_player,
+                    settings: &state.settings,
+                };
+                crate::app::ui_modules::render_frame(&mut ctx)
             };
-            crate::app::ui_modules::render_frame(&mut ctx)
-        };
-        for command in module_commands {
-            crate::app::in_game_dispatch::run_button_command(
-                &mut state.platform,
-                &state.config,
-                &mut state.renderer,
-                &mut state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
-                &state.shell_rules,
-                &state.process_assets,
-                &mut state.strings,
-                &mut state.audio,
-                &mut state.persistence,
-                &mut state.settings,
-                command,
-                false,
-            );
+            for command in module_commands {
+                crate::app::in_game_dispatch::run_button_command(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.strings,
+                    &mut state.audio,
+                    &mut state.persistence,
+                    &mut state.settings,
+                    command,
+                    false,
+                );
+            }
         }
         // Native polls timed pause before Logic, then Manage55DDA5 afterwards.
         // Retain that admission: Action110 can enter a new hold during Logic.

@@ -2006,7 +2006,7 @@ pub fn select_best_for_action(
             [centre(cx), centre(cy), 0]
         }
         ActionDistanceTarget::Object(id) => {
-            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
             let coords = crate::sim::movement::ground_pose::target_get_coords(
                 combat::TargetKind::Entity(id),
                 sim.entities(),
