@@ -48,7 +48,7 @@ Launch
     │   │   │     No Harvester Auto-Attack【[Skirmish] NoHarvesterAutoAttack】, Terrain Deformation【[VERA] TerrainDeformation】,
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
     │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】,
-    │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional profile controls
+    │   │   │     Unit Rebalance【[VERA] UnitRebalance】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional profile controls
     │   │   │     (Tech Level (1–10)【[Skirmish] TechLevel】, Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
     │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】;
     │   │   │     any control with a non-default live value is also surfaced automatically);
@@ -99,7 +99,7 @@ Launch
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
     │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options
     │       └─ Superweapon Limit, Destroyable Bridges, In-game Allying, No Yuri, No France, No Spy, No Stolen Tech,
-    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs; Main Options
+    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance; Main Options
     │       【retail items in [LAN] or [WonlinePref]; VERA's additions this run only】
     │
     ├─ Movies & Credits: Sneak Peeks, Play Movies → movie list (Play Movie/Back), View Credits, Main Menu

@@ -24,7 +24,7 @@ the Skirmish **Game Options** box into named presets you can switch between or s
 Three starter profiles are always available:
 
 - **Default** (`default`): your normal `VERA.INI` base layer with a streamlined
-  11-control Skirmish Game Options box (keeping **Tech Level**, **Superweapon Limit**,
+  12-control Skirmish Game Options box (keeping **Tech Level**, **Superweapon Limit**,
   and the per-superweapon **Superweapons** page tucked away unless enabled or modified).
   Ordinary changes you make in Options or Skirmish stay in `VERA.INI`; you can
   customize its Skirmish menu or add explicit overrides in **Customize**, click **Copy
@@ -37,7 +37,7 @@ Three starter profiles are always available:
 - **Skirmish Sandbox** (`skirmish-sandbox`): a read-only preset for chaotic offline
   Skirmish matches (high superweapon and upgrade crate limits, extra upgrade crates,
   terrain deformation, cheat codes, auto repair, building production queue, and all
-  16 Skirmish Game Options controls pinned).
+  17 Skirmish Game Options controls pinned).
 
 Editing a read-only built-in profile in **Customize** — or changing a Skirmish Game
 Option or an Options setting owned by the active preset — automatically forks it into a
@@ -128,7 +128,7 @@ using the same JSON v1 format (export or copy any `<slug>.veraprofile.json` from
 Local HUD, widget, visual, and control preferences from your active Play Profile apply
 everywhere, including online matches. Skirmish rule settings apply to offline Skirmish;
 the shared `[VERA]` rule keys (`SuperweaponLimit`, `TerrainDeformation`,
-`BuildingProductionQueue`, and `FixOriginalBugs`) also seed the initial defaults when
+`BuildingProductionQueue`, `FixOriginalBugs`, and `UnitRebalance`) also seed the initial defaults when
 you host a LAN or custom online room (where the host can adjust them in Room Game
 Options). Quick Match always uses standardized rules.
 

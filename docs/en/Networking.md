@@ -1217,8 +1217,13 @@ game handles the same way.
 `host_rules.fix_original_bugs` (`true`, left out while off). Its rules data fixes and its
 `[General] FixOriginalBugs=yes` land in the scenario root, so the network rules digest
 covers it. An older guest cannot read options that carry it, and an older LAN guest is
-refused at the build check. The host's game drops this switch first on refusal,
-so a lobby that supports Retail can keep the selected pathfinder.
+refused at the build check.
+
+Unit Rebalance came after that, as `host_rules.unit_rebalance` (`true`, left out while off).
+It merges optional unit balance tweaks onto unmodified retail unit/weapon sections in the
+scenario root (leaving custom mod and map overrides intact), so the network rules digest
+covers it. On refusal from an older lobby, the host drops `unit_rebalance` first and then
+`fix_original_bugs`, so a lobby that supports Retail can keep the selected pathfinder.
 
 Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the

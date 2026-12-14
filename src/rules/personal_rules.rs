@@ -473,9 +473,9 @@ fn unit_rebalance(root: &IniFile) -> String {
 
     if int_matches("APOC", "Strength", 800) {
         push("APOC", "Strength", "950");
-    }
-    if absent("APOC", "OpportunityFire") {
-        push("APOC", "OpportunityFire", "yes");
+        if absent("APOC", "OpportunityFire") {
+            push("APOC", "OpportunityFire", "yes");
+        }
     }
     if int_matches("120mmx", "Damage", 100) {
         push("120mmx", "Damage", "115");
@@ -486,9 +486,9 @@ fn unit_rebalance(root: &IniFile) -> String {
 
     if int_matches("TTNK", "Strength", 300) {
         push("TTNK", "Strength", "350");
-    }
-    if absent("TTNK", "OpportunityFire") {
-        push("TTNK", "OpportunityFire", "yes");
+        if absent("TTNK", "OpportunityFire") {
+            push("TTNK", "OpportunityFire", "yes");
+        }
     }
     if double_matches("TankBolt", "Range", 4.0) {
         push("TankBolt", "Range", "5");
@@ -1025,12 +1025,15 @@ mod tests {
         assert_eq!(on.2, 19);
         assert_eq!((on.3, on.4), (true, true));
 
-        // A mod's custom values stay untouched when they differ from retail.
+        // A mod's custom values stay untouched when they differ from retail
+        // (including omitting OpportunityFire on a re-stat'd unit).
         let modded = RETAIL_REBALANCE_UNITS
-            .replace("Strength=800", "Strength=1200\nOpportunityFire=no")
+            .replace("Strength=800", "Strength=1200")
+            .replace("Strength=300", "Strength=420")
             .replace("Range=18", "Range=22");
         let on_mod = scenario(modded.as_bytes(), &IniFile::empty(), true);
         assert_eq!(on_mod.0, (1200, false, 115, 115));
+        assert_eq!(on_mod.1, (420, false, 5, 6));
         assert_eq!(on_mod.2, 22);
 
         // Map rules still override the scenario root.

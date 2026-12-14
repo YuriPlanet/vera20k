@@ -3651,6 +3651,9 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
             .into(),
         );
     }
+    if control == UNIT_REBALANCE {
+        return Some(game_options::UNIT_REBALANCE_HELP.into());
+    }
     let host = dialog.host;
     if control == AUTO_READY {
         return Some("VERA:AutoReadyHelp".into());

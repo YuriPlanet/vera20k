@@ -111,8 +111,13 @@ fn superweapon_row_of_slider(id: i32) -> Option<usize> {
         .filter(|index| superweapon_slider_id(*index) == id)
 }
 
-/// Maximum checkboxes shown on a single Game Options page.
+/// Maximum checkboxes shown on a page with two or more sliders (where the
+/// Upgrade Crate Limit slider sits below the checkbox rows).
 const CHECKBOXES_PER_PAGE: usize = 10;
+
+/// Maximum checkboxes shown on a page with zero or one slider (6 rows x 2
+/// columns fits cleanly above the bottom margin, keeping Default single-page).
+const COMPACT_CHECKBOXES_PER_PAGE: usize = 12;
 
 /// The Tech Level slider of this box and of the room's Game Options, over
 /// the levels `[MultiplayerDialogSettings] TechLevel` holds in retail (10)
@@ -516,10 +521,23 @@ impl GameOptionsBox {
         self.superweapons.as_ref()
     }
 
+    fn page_0_checkbox_cap(&self) -> usize {
+        if self.visible_sliders().count() <= 1 {
+            COMPACT_CHECKBOXES_PER_PAGE
+        } else {
+            CHECKBOXES_PER_PAGE
+        }
+    }
+
     /// Number of regular option pages (sliders + checkboxes).
     pub fn regular_page_count(&self) -> usize {
         let checkboxes = self.visible_checkboxes().count();
-        checkboxes.div_ceil(CHECKBOXES_PER_PAGE).max(1)
+        let first = self.page_0_checkbox_cap();
+        if checkboxes <= first {
+            1
+        } else {
+            1 + (checkboxes - first).div_ceil(COMPACT_CHECKBOXES_PER_PAGE)
+        }
     }
 
     /// Whether the dedicated per-superweapon overrides page is appended as the
@@ -595,16 +613,20 @@ impl GameOptionsBox {
         }
     }
 
-    /// Checkboxes displayed on the active page (up to [`CHECKBOXES_PER_PAGE`]).
+    /// Checkboxes displayed on the active page.
     pub fn page_checkboxes(&self) -> Vec<GameOptionsControl> {
         if self.on_superweapons_page() {
             return Vec::new();
         }
-        let start = self.page() * CHECKBOXES_PER_PAGE;
-        self.visible_checkboxes()
-            .skip(start)
-            .take(CHECKBOXES_PER_PAGE)
-            .collect()
+        let first = self.page_0_checkbox_cap();
+        let (start, take) = match self.page() {
+            0 => (0, first),
+            page => (
+                first + (page - 1) * COMPACT_CHECKBOXES_PER_PAGE,
+                COMPACT_CHECKBOXES_PER_PAGE,
+            ),
+        };
+        self.visible_checkboxes().skip(start).take(take).collect()
     }
 
     /// The slider's position: Superweapon Limit's is 1 while off, else the
@@ -1020,12 +1042,12 @@ pub struct GameOptionsLayout {
     two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
     /// Wide single-column checkbox rects directly below 1 top slider.
     one_slider_single_column_checkboxes: [RectPx; 5],
-    /// Two-column checkbox grid directly below 1 top slider.
-    one_slider_two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
+    /// Two-column checkbox grid directly below 1 top slider (6 rows x 2 cols).
+    one_slider_two_column_checkboxes: [RectPx; COMPACT_CHECKBOXES_PER_PAGE],
     /// Top-aligned single-column checkbox rects for sliderless pages (e.g. Classic YR / Page 2).
     top_single_column_checkboxes: [RectPx; 5],
-    /// Top-aligned two-column checkbox rects for sliderless pages.
-    top_two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
+    /// Top-aligned two-column checkbox rects for sliderless pages (6 rows x 2 cols).
+    top_two_column_checkboxes: [RectPx; COMPACT_CHECKBOXES_PER_PAGE],
     /// Canonical checkboxes top-aligned when all 10 default checkboxes appear with 0 sliders.
     top_canonical_checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
     /// Centered message shown when a profile hides every control.
@@ -1170,11 +1192,13 @@ impl GameOptionsLayout {
                 mid_left(2),
                 mid_left(3),
                 mid_left(4),
+                mid_left(5),
                 mid_right(0),
                 mid_right(1),
                 mid_right(2),
                 mid_right(3),
                 mid_right(4),
+                mid_right(5),
             ],
             top_single_column_checkboxes: [
                 top_wide(0),
@@ -1189,11 +1213,13 @@ impl GameOptionsLayout {
                 top_left(2),
                 top_left(3),
                 top_left(4),
+                top_left(5),
                 top_right(0),
                 top_right(1),
                 top_right(2),
                 top_right(3),
                 top_right(4),
+                top_right(5),
             ],
             top_canonical_checkboxes: [
                 top_left(0),
@@ -1259,7 +1285,7 @@ impl GameOptionsLayout {
                 out.checkboxes.push((control, rect));
             }
         } else {
-            let slots = match slider_count {
+            let slots: &[RectPx] = match slider_count {
                 0 => &self.top_two_column_checkboxes,
                 1 => &self.one_slider_two_column_checkboxes,
                 _ => &self.two_column_checkboxes,
@@ -1737,6 +1763,27 @@ mod tests {
         assert_eq!(open.1.game_options().unwrap().page(), 1);
         assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::PageDown));
         assert_eq!(open.1.game_options().unwrap().page(), 2);
+    }
+
+    #[test]
+    fn default_visibility_stays_single_page_and_toggles_unit_rebalance() {
+        let mut open = Open::new(MatchRules::default());
+        assert_eq!(open.1.game_options().unwrap().page_count(), 1);
+        let rect = layout()
+            .placement_for(open.1.game_options().unwrap())
+            .checkbox_rect(GameOptionsControl::UnitRebalance)
+            .unwrap();
+        let check = checkbox_icon_rect(rect, layout().scale);
+        let (x, y) = (check.x + 2, check.y + 2);
+        open.at(Pointer::Move, x, y);
+        assert_eq!(
+            hovered(open.0.gui()).and_then(GameOptionsControl::status_help_key),
+            Some(UNIT_REBALANCE_HELP),
+        );
+        assert!(!open.rules().unit_rebalance);
+        assert_eq!(open.mouse_down(x, y), [PageCue::Checkbox]);
+        assert!(!open.mouse_up(x, y));
+        assert!(open.rules().unit_rebalance);
     }
 
     #[test]
