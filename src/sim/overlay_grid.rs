@@ -10,7 +10,9 @@
 use crate::map::authored_overlay::{FinalizedOverlayCell, FinalizedOverlayPayload};
 use crate::map::overlay::{OverlayDataPack, OverlayEntry};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::overlay_types::{OverlayTypeRegistry, clears_tiberium_on_slope};
+use crate::rules::overlay_types::{
+    NO_OVERLAY_ID, OverlayId, OverlayTypeRegistry, clears_tiberium_on_slope,
+};
 use crate::sim::intern::InternedId;
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 use crate::util::direction::DIRECTION_DELTAS;
@@ -19,7 +21,7 @@ use crate::util::native_x87::object_distance;
 /// The overlay index `BuildingClass::AfterDestruction` stamps on a destroyed
 /// building's foundation (`MOV [ESI+0x44],0xEF` at `0x0044202C`). Retail
 /// `[OverlayTypes]` puts `RUBBLE_OVERLAY` (`IsRubble=yes`) there.
-pub const RUBBLE_OVERLAY_INDEX: u8 = 0xEF;
+pub const RUBBLE_OVERLAY_INDEX: OverlayId = 0xEF;
 
 /// Building facts consumed by the one-shot map-wall owner reconstruction pass.
 /// Callers preserve BuildingClass allocation order in this slice.
@@ -35,12 +37,17 @@ pub struct MapWallOwnerCandidate {
 }
 
 /// Per-cell mutable overlay state — mirrors CellClass +0x44 / +0x11E.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Default,
-)]
+///
+/// The save wire keeps an `Option<u8>` low byte in `overlay_id`'s place and
+/// stores the high byte in `overlay_id_high`, a field every writer before the
+/// 65535-overlay-id change lacked. A converted cell therefore gains one zero
+/// byte and keeps its id: the old byte could only hold 0..=254. `Serialize`
+/// and `Deserialize` are written by hand for that pair; the field here stays
+/// a `u16` id so every reader keeps using it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct OverlayCell {
     /// Overlay type index into OverlayTypeRegistry. None = no overlay.
-    pub overlay_id: Option<u8>,
+    pub overlay_id: Option<OverlayId>,
     /// Multi-purpose data byte:
     /// - Ore/gems (Tiberium=true): density 0-11 (SHP frame index)
     /// - Walls (Wall=true): (damage_level << 4) | connectivity_bitmask
@@ -65,20 +72,47 @@ pub struct OverlayCell {
 }
 
 impl OverlayCell {
+    /// The saved field names, in wire order. `overlay_id_high` sits directly
+    /// after the low byte so a conversion inserts it without moving the id.
+    const SAVED_FIELDS: &'static [&'static str] = &[
+        "overlay_id",
+        "overlay_id_high",
+        "overlay_data",
+        "wall_owner",
+        "rubble_building_type",
+    ];
+
+    /// The low and high bytes the wire stores for this cell's id.
+    fn saved_id_bytes(self) -> (Option<u8>, Option<u8>) {
+        match self.overlay_id {
+            Some(id) => (
+                Some(id.to_le_bytes()[0]),
+                if id > u16::from(u8::MAX) {
+                    Some(id.to_le_bytes()[1])
+                } else {
+                    None
+                },
+            ),
+            None => (None, None),
+        }
+    }
+
     /// This cell's state hash record. `rubble_building_type` has no
     /// simulation reader (see its note), so the hash leaves it out.
     #[inline]
-    pub fn hash_record(&self) -> [u8; 8] {
+    pub fn hash_record(&self) -> [u8; 9] {
         let Self {
             overlay_id,
             overlay_data,
             wall_owner,
             rubble_building_type: _,
         } = *self;
+        let [id0, id1] = overlay_id.unwrap_or(0).to_le_bytes();
         let [o0, o1, o2, o3] = wall_owner.map_or(0, InternedId::index).to_le_bytes();
         [
             u8::from(overlay_id.is_some()),
-            overlay_id.unwrap_or(0),
+            id0,
+            id1,
             overlay_data,
             u8::from(wall_owner.is_some()),
             o0,
@@ -89,33 +123,100 @@ impl OverlayCell {
     }
 }
 
-/// Per-overlay-ID cell counts and 256-bit presence mask for O(1) map-wide
+impl serde::Serialize for OverlayCell {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        if self.overlay_id == Some(NO_OVERLAY_ID) {
+            return Err(serde::ser::Error::custom(
+                "overlay id 65535 is the no-overlay sentinel",
+            ));
+        }
+        let (low, high) = self.saved_id_bytes();
+        let mut cell = serializer.serialize_struct("OverlayCell", Self::SAVED_FIELDS.len())?;
+        cell.serialize_field(Self::SAVED_FIELDS[0], &low)?;
+        cell.serialize_field(Self::SAVED_FIELDS[1], &high)?;
+        cell.serialize_field(Self::SAVED_FIELDS[2], &self.overlay_data)?;
+        cell.serialize_field(Self::SAVED_FIELDS[3], &self.wall_owner)?;
+        cell.serialize_field(Self::SAVED_FIELDS[4], &self.rubble_building_type)?;
+        cell.end()
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OverlayCell {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Fields;
+
+        impl<'de> serde::de::Visitor<'de> for Fields {
+            type Value = OverlayCell;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an overlay cell")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let low: Option<u8> = seq.next_element()?.unwrap_or(None);
+                let high: Option<u8> = seq.next_element()?.unwrap_or(None);
+                let overlay_data: u8 = seq.next_element()?.unwrap_or(0);
+                let wall_owner: Option<InternedId> = seq.next_element()?.unwrap_or(None);
+                let rubble_building_type: Option<InternedId> = seq.next_element()?.unwrap_or(None);
+                let overlay_id = low.map(|low| u16::from(high.unwrap_or(0)) << 8 | u16::from(low));
+                if overlay_id == Some(NO_OVERLAY_ID) {
+                    return Err(serde::de::Error::custom(
+                        "overlay id 65535 is the no-overlay sentinel",
+                    ));
+                }
+                Ok(OverlayCell {
+                    overlay_id,
+                    overlay_data,
+                    wall_owner,
+                    rubble_building_type,
+                })
+            }
+        }
+
+        deserializer.deserialize_struct("OverlayCell", OverlayCell::SAVED_FIELDS, Fields)
+    }
+}
+
+/// Per-overlay-ID cell counts and 65536-bit presence mask for O(1) map-wide
 /// wall/crate checks. Derived cache; never serialized or hashed.
 #[derive(Debug, Clone)]
 struct OverlayPresence {
-    counts: [u32; 256],
-    present_ids: [u64; 4],
+    counts: Vec<u32>,
+    present_ids: Vec<u64>,
+    /// One past the highest word `present_ids` has ever set, so a map-wide
+    /// mask test walks the ids the map actually places instead of all 1024
+    /// words: plain-cell facts ask this per cell, and a map's ore alone
+    /// never intersects a wall/crate mask. Only grows; a cleared id leaves
+    /// its zeroed word in the walked prefix.
+    present_words: usize,
 }
 
 impl Default for OverlayPresence {
     fn default() -> Self {
         Self {
-            counts: [0; 256],
-            present_ids: [0; 4],
+            counts: vec![0; usize::from(u16::MAX) + 1],
+            present_ids: vec![0; (usize::from(u16::MAX) + 1).div_ceil(64)],
+            present_words: 0,
         }
     }
 }
 
 impl OverlayPresence {
     #[inline]
-    fn add(&mut self, id: u8) {
+    fn add(&mut self, id: OverlayId) {
         let idx = usize::from(id);
         self.counts[idx] += 1;
         self.present_ids[idx >> 6] |= 1u64 << (idx & 63);
+        self.present_words = self.present_words.max((idx >> 6) + 1);
     }
 
     #[inline]
-    fn remove(&mut self, id: u8) -> bool {
+    fn remove(&mut self, id: OverlayId) -> bool {
         let idx = usize::from(id);
         let Some(next) = self.counts[idx].checked_sub(1) else {
             return false;
@@ -128,12 +229,12 @@ impl OverlayPresence {
     }
 
     #[inline]
-    fn matches_mask(&self, mask: &[u64; 4]) -> bool {
-        ((self.present_ids[0] & mask[0])
-            | (self.present_ids[1] & mask[1])
-            | (self.present_ids[2] & mask[2])
-            | (self.present_ids[3] & mask[3]))
-            != 0
+    fn matches_mask(&self, mask: &[u64]) -> bool {
+        let words = self.present_words.min(mask.len());
+        self.present_ids[..words]
+            .iter()
+            .zip(&mask[..words])
+            .any(|(&present, &masked)| present & masked != 0)
     }
 }
 
@@ -281,7 +382,7 @@ impl OverlayGrid {
     }
 
     #[inline]
-    fn note_overlay_change(&mut self, old: Option<u8>, new: Option<u8>) {
+    fn note_overlay_change(&mut self, old: Option<OverlayId>, new: Option<OverlayId>) {
         if old == new {
             return;
         }
@@ -316,6 +417,22 @@ impl OverlayGrid {
         self.presence
             .as_deref()
             .is_none_or(|p| p.matches_mask(registry.wall_or_crate_mask()))
+    }
+
+    /// Whether any cell currently holds a collapsed ordinary bridge cap overlay
+    /// (IDs 100, 101 for low bridges and 231, 232 for high ordinary bridges).
+    /// Conservatively answers `true` if presence tracking was invalidated.
+    #[inline]
+    pub fn has_collapsed_ordinary_bridge(&self) -> bool {
+        const MASK: [u64; 4] = [
+            0,
+            (1u64 << (100 - 64)) | (1u64 << (101 - 64)),
+            0,
+            (1u64 << (231 - 192)) | (1u64 << (232 - 192)),
+        ];
+        self.presence
+            .as_deref()
+            .is_none_or(|p| p.matches_mask(&MASK))
     }
 
     /// Borrow the exact live CellClass identity/state pair for one load-time
@@ -517,7 +634,7 @@ impl OverlayGrid {
         let Some(idx) = index_of(self.width, self.height, rx, ry) else {
             return false;
         };
-        let overlay_id = (overlay_byte != u8::MAX).then_some(overlay_byte);
+        let overlay_id = (overlay_byte != u8::MAX).then_some(OverlayId::from(overlay_byte));
         let old = self.cells[idx].overlay_id;
         if old == overlay_id {
             return false;
@@ -744,7 +861,7 @@ impl OverlayGrid {
     }
 
     /// Remove overlay from cell entirely. Returns previous overlay_id if any.
-    pub fn clear_overlay(&mut self, rx: u16, ry: u16) -> Option<u8> {
+    pub fn clear_overlay(&mut self, rx: u16, ry: u16) -> Option<OverlayId> {
         self.bump_mutation_epoch();
         let idx = index_of(self.width, self.height, rx, ry)?;
         let prev = self.cells[idx].overlay_id;
@@ -755,7 +872,7 @@ impl OverlayGrid {
     }
 
     /// Place overlay at cell.
-    pub fn place_overlay(&mut self, rx: u16, ry: u16, overlay_id: u8, data: u8) {
+    pub fn place_overlay(&mut self, rx: u16, ry: u16, overlay_id: OverlayId, data: u8) {
         self.bump_mutation_epoch();
         if let Some(idx) = index_of(self.width, self.height, rx, ry) {
             let prev = self.cells[idx].overlay_id;
@@ -782,7 +899,7 @@ impl OverlayGrid {
         registry: &OverlayTypeRegistry,
         rx: u16,
         ry: u16,
-        overlay_id: u8,
+        overlay_id: OverlayId,
     ) -> bool {
         let wrote = self
             .write_identity_fields(resolved_terrain, registry, (rx, ry), overlay_id, None)
@@ -843,7 +960,7 @@ impl OverlayGrid {
         resolved_terrain: Option<&mut ResolvedTerrainGrid>,
         registry: &OverlayTypeRegistry,
         (rx, ry): (u16, u16),
-        overlay_id: u8,
+        overlay_id: OverlayId,
         overlay_data: Option<u8>,
     ) -> Option<usize> {
         let idx = index_of(self.width, self.height, rx, ry)?;
@@ -910,12 +1027,7 @@ impl OverlayGrid {
     /// Write only the raw `CellClass::OverlayData` byte and emit the setter's
     /// immediate radar-dirty event. High-bridge setters do this even when the
     /// target cell has no overlay identity yet.
-    pub fn write_crate_mark_data_field(
-        &mut self,
-        rx: u16,
-        ry: u16,
-        overlay_data: u8,
-    ) -> bool {
+    pub fn write_crate_mark_data_field(&mut self, rx: u16, ry: u16, overlay_data: u8) -> bool {
         if !self.write_literal_bridge_state(rx, ry, overlay_data) {
             return false;
         }
@@ -925,12 +1037,7 @@ impl OverlayGrid {
 
     /// Literal47E040 +11E store, including cells without an overlay. Its
     /// caller owns the later fallout/radar sequence; no Recalc receipt here.
-    pub fn write_literal_bridge_state(
-        &mut self,
-        rx: u16,
-        ry: u16,
-        overlay_data: u8,
-    ) -> bool {
+    pub fn write_literal_bridge_state(&mut self, rx: u16, ry: u16, overlay_data: u8) -> bool {
         let Some(idx) = index_of(self.width, self.height, rx, ry) else {
             return false;
         };
@@ -1054,7 +1161,7 @@ impl OverlayGrid {
         &mut self,
         rx: u16,
         ry: u16,
-        overlay_id: u8,
+        overlay_id: OverlayId,
         data: u8,
         owner: InternedId,
     ) {
@@ -1066,7 +1173,7 @@ impl OverlayGrid {
     /// Initialize a test wall fixture before assigning its owner. Runtime
     /// OverlayClass::Mark uses `write_mark_identity` to retain cell state.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn stamp_wall_identity(&mut self, rx: u16, ry: u16, overlay_id: u8, data: u8) {
+    pub fn stamp_wall_identity(&mut self, rx: u16, ry: u16, overlay_id: OverlayId, data: u8) {
         self.bump_mutation_epoch();
         if let Some(idx) = index_of(self.width, self.height, rx, ry) {
             let prev = self.cells[idx].overlay_id;
@@ -1089,7 +1196,7 @@ impl OverlayGrid {
     }
 
     /// Clear type/data while retaining the wall owner.
-    fn clear_overlay_preserving_owner(&mut self, rx: u16, ry: u16) -> Option<u8> {
+    fn clear_overlay_preserving_owner(&mut self, rx: u16, ry: u16) -> Option<OverlayId> {
         self.bump_mutation_epoch();
         let idx = index_of(self.width, self.height, rx, ry)?;
         let prev = self.cells[idx].overlay_id;
@@ -1548,6 +1655,7 @@ pub fn damage_wall_overlay_with_terrain(
         resolved_terrain,
         WallPointerTarget::Real(rx, ry),
         damage,
+        200,
         rng,
         None,
         false,
@@ -1562,6 +1670,7 @@ pub fn damage_wall_overlay_with_runtime_host(
     mut resolved_terrain: Option<&mut ResolvedTerrainGrid>,
     target: WallPointerTarget,
     damage: i32,
+    adjacent_wall_damage: i32,
     rng: &mut crate::sim::rng::SimRng,
     mut host: Option<&mut dyn WallDamageTransactionHost>,
     collapse_isolated_fences: bool,
@@ -1578,6 +1687,7 @@ pub fn damage_wall_overlay_with_runtime_host(
         &mut host,
         target.into(),
         damage,
+        adjacent_wall_damage,
         rng,
         collapse_isolated_fences,
         &mut result,
@@ -1592,6 +1702,7 @@ fn damage_wall_recursive(
     host: &mut Option<&mut dyn WallDamageTransactionHost>,
     target: NativeRuntimeOverlayCell,
     damage: i32,
+    adjacent_wall_damage: i32,
     rng: &mut crate::sim::rng::SimRng,
     collapse_isolated_fences: bool,
     result: &mut WallDamageResult,
@@ -1675,7 +1786,8 @@ fn damage_wall_recursive(
                     resolved_terrain,
                     host,
                     neighbor_target,
-                    200,
+                    adjacent_wall_damage,
+                    adjacent_wall_damage,
                     rng,
                     collapse_isolated_fences,
                     result,
@@ -1797,7 +1909,7 @@ pub struct RuntimeWallCleanupVisit {
 /// PostDestructionWallCleanup @ 0x00480630 also hardcodes CYCL/BARB/FENC rows,
 /// but retail never sets those types Wall=yes; the outer wall gate keeps those
 /// TS/mod-only rows dormant. Only the three active-retail rows belong here.
-fn auto_destruct_threshold(overlay_id: u8, full_byte: u8) -> bool {
+fn auto_destruct_threshold(overlay_id: OverlayId, full_byte: u8) -> bool {
     match overlay_id {
         0x00 => matches!(full_byte, 0x10 | 0x20), // GASAND
         0x02 => matches!(full_byte, 0x20 | 0x30), // GAWALL
@@ -1845,7 +1957,7 @@ fn native_runtime_overlay_target_state(
     grid: &OverlayGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     target: NativeRuntimeOverlayCell,
-) -> (Option<u8>, u8) {
+) -> (Option<OverlayId>, u8) {
     match target {
         NativeRuntimeOverlayCell::Real(rx, ry) => {
             let cell = grid.cell(rx, ry);
@@ -1856,7 +1968,7 @@ fn native_runtime_overlay_target_state(
                 return (None, 0);
             };
             let (identity, state) = terrain.shared_cell_dummy().overlay_identity_state();
-            (u8::try_from(identity).ok(), state)
+            (OverlayId::try_from(identity).ok(), state)
         }
     }
 }
@@ -2312,10 +2424,7 @@ fn index_of(width: u16, height: u16, rx: u16, ry: u16) -> Option<usize> {
 /// binds its registry. Its land is retail `[Clear]`, so `0x004834A0`'s wall
 /// test, not a missing land row, is what refuses a mover.
 #[cfg(any(test, feature = "test-support"))]
-pub fn test_wall_overlays(
-    terrain: &mut ResolvedTerrainGrid,
-    cells: &[(u16, u16)],
-) -> OverlayGrid {
+pub fn test_wall_overlays(terrain: &mut ResolvedTerrainGrid, cells: &[(u16, u16)]) -> OverlayGrid {
     let registry = OverlayTypeRegistry::from_ini(
         &crate::rules::ini_parser::IniFile::from_str(&format!(
             "[OverlayTypes]\n0=TESTWALL\n[TESTWALL]\nWall=yes\n{}",
@@ -2836,7 +2945,7 @@ NoUseTileLandType=no
         grid: &mut OverlayGrid,
         terrain: &mut ResolvedTerrainGrid,
         registry: &OverlayTypeRegistry,
-        overlay_id: u8,
+        overlay_id: OverlayId,
         cells: &[(u16, u16)],
     ) {
         terrain.set_overlay_types_for_test(registry);
@@ -2846,13 +2955,8 @@ NoUseTileLandType=no
             let _ = grid.recalculate_runtime_cell(terrain, registry, (rx, ry));
         }
         for &(rx, ry) in cells {
-            let _ = recompute_wall_connectivity_at_with_terrain(
-                grid,
-                registry,
-                Some(terrain),
-                rx,
-                ry,
-            );
+            let _ =
+                recompute_wall_connectivity_at_with_terrain(grid, registry, Some(terrain), rx, ry);
         }
         grid.take_dirty_cells();
     }
@@ -2863,7 +2967,13 @@ NoUseTileLandType=no
         let cafncp = registry.id_for_name("CAFNCP").unwrap();
         let mut grid = OverlayGrid::new(12, 12);
         let mut terrain = clear_terrain_grid(12, 12);
-        seed_wall_cells(&mut grid, &mut terrain, &registry, cafncp, &[(5, 5), (6, 5), (7, 5)]);
+        seed_wall_cells(
+            &mut grid,
+            &mut terrain,
+            &registry,
+            cafncp,
+            &[(5, 5), (6, 5), (7, 5)],
+        );
 
         let mut rng = crate::sim::rng::SimRng::new(1);
         let _ = damage_wall_overlay_with_runtime_host(
@@ -2872,6 +2982,7 @@ NoUseTileLandType=no
             Some(&mut terrain),
             WallPointerTarget::Real(5, 5),
             -1,
+            200,
             &mut rng,
             None,
             false,
@@ -2882,6 +2993,7 @@ NoUseTileLandType=no
             Some(&mut terrain),
             WallPointerTarget::Real(6, 5),
             -1,
+            200,
             &mut rng,
             None,
             false,
@@ -2891,6 +3003,79 @@ NoUseTileLandType=no
         assert_eq!(grid.cell(6, 5).overlay_id, None);
         assert_eq!(grid.cell(7, 5).overlay_id, Some(cafncp));
         assert_eq!(grid.cell(7, 5).overlay_data, 0x00);
+    }
+
+    /// GAWALL with three damage stages, as retail art.ini gives it. The chain
+    /// pass only runs on the penultimate stage, so the fixture needs
+    /// `DamageLevels=` from the art layer rather than the default 1.
+    fn cardinal_chain_registry() -> OverlayTypeRegistry {
+        use crate::rules::ini_parser::IniFile;
+
+        let ini = IniFile::from_str(&format!(
+            "[OverlayTypes]\n\
+             0=GAWALL\n\
+             [GAWALL]\nWall=yes\nStrength=300\n\
+             {}",
+            crate::map::resolved_terrain::TEST_RETAIL_CLEAR_INI
+        ));
+        let art = IniFile::from_str("[GAWALL]\nDamageLevels=3\n");
+        OverlayTypeRegistry::from_ini(&ini, Some(&art))
+    }
+
+    #[test]
+    fn adjacent_wall_damage_controls_cardinal_chain() {
+        let registry = cardinal_chain_registry();
+        let gawall = registry.id_for_name("GAWALL").unwrap();
+        assert_eq!(
+            registry.flags(gawall).map(|flags| flags.damage_levels),
+            Some(3),
+            "the chain pass needs a penultimate stage"
+        );
+
+        // Two hits exactly at Strength skip the random gate, so the centre
+        // reaches its penultimate stage deterministically; only that second
+        // hit runs the cardinal pass with AdjacentWallDamage.
+        let chain = |adjacent_wall_damage: i32, seed: u64| {
+            let mut grid = OverlayGrid::new(12, 12);
+            let mut terrain = clear_terrain_grid(12, 12);
+            seed_wall_cells(
+                &mut grid,
+                &mut terrain,
+                &registry,
+                gawall,
+                &[(5, 5), (6, 5)],
+            );
+            let mut rng = crate::sim::rng::SimRng::new(seed);
+            for _ in 0..2 {
+                let _ = damage_wall_overlay_with_runtime_host(
+                    &mut grid,
+                    &registry,
+                    Some(&mut terrain),
+                    WallPointerTarget::Real(5, 5),
+                    300,
+                    adjacent_wall_damage,
+                    &mut rng,
+                    None,
+                    false,
+                );
+            }
+            (*grid.cell(5, 5), *grid.cell(6, 5))
+        };
+
+        // Zero chain damage never passes the neighbour's Strength gate, so it
+        // keeps its pristine damage stage.
+        let (centre, neighbour) = chain(0, 4);
+        assert_eq!(centre.overlay_id, Some(gawall));
+        assert_eq!(centre.overlay_data >> 4, 2);
+        assert_eq!(neighbour.overlay_id, Some(gawall));
+        assert_eq!(neighbour.overlay_data >> 4, 0);
+
+        // A chain value above Strength is accepted and advances the neighbour.
+        let (centre, neighbour) = chain(301, 5);
+        assert_eq!(centre.overlay_id, Some(gawall));
+        assert_eq!(centre.overlay_data >> 4, 2);
+        assert_eq!(neighbour.overlay_id, Some(gawall));
+        assert_eq!(neighbour.overlay_data >> 4, 1);
     }
 
     #[test]
@@ -2907,7 +3092,13 @@ NoUseTileLandType=no
         // and retained wall-neighbor counts.
         let mut grid = OverlayGrid::new(12, 12);
         let mut terrain = clear_terrain_grid(12, 12);
-        seed_wall_cells(&mut grid, &mut terrain, &registry, cafncp, &[(5, 5), (6, 5), (7, 5)]);
+        seed_wall_cells(
+            &mut grid,
+            &mut terrain,
+            &registry,
+            cafncp,
+            &[(5, 5), (6, 5), (7, 5)],
+        );
         grid.set_wall_owner(7, 5, owner);
 
         let mut rng = crate::sim::rng::SimRng::new(2);
@@ -2917,6 +3108,7 @@ NoUseTileLandType=no
             Some(&mut terrain),
             WallPointerTarget::Real(5, 5),
             -1,
+            200,
             &mut rng,
             None,
             true,
@@ -2933,6 +3125,7 @@ NoUseTileLandType=no
             Some(&mut terrain),
             WallPointerTarget::Real(6, 5),
             -1,
+            200,
             &mut rng,
             None,
             true,
@@ -2951,13 +3144,20 @@ NoUseTileLandType=no
         // Middle crush: crushing (6,5) of (5,5)-(6,5)-(7,5) collapses both ends.
         let mut grid = OverlayGrid::new(12, 12);
         let mut terrain = clear_terrain_grid(12, 12);
-        seed_wall_cells(&mut grid, &mut terrain, &registry, cafncp, &[(5, 5), (6, 5), (7, 5)]);
+        seed_wall_cells(
+            &mut grid,
+            &mut terrain,
+            &registry,
+            cafncp,
+            &[(5, 5), (6, 5), (7, 5)],
+        );
         let middle = damage_wall_overlay_with_runtime_host(
             &mut grid,
             &registry,
             Some(&mut terrain),
             WallPointerTarget::Real(6, 5),
             -1,
+            200,
             &mut rng,
             None,
             true,
@@ -2999,13 +3199,20 @@ NoUseTileLandType=no
         // Non-crushable concrete wall (GAWALL) is immune even when option is on.
         let mut grid = OverlayGrid::new(12, 12);
         let mut terrain = clear_terrain_grid(12, 12);
-        seed_wall_cells(&mut grid, &mut terrain, &registry, gawall, &[(5, 5), (6, 5)]);
+        seed_wall_cells(
+            &mut grid,
+            &mut terrain,
+            &registry,
+            gawall,
+            &[(5, 5), (6, 5)],
+        );
         let _ = damage_wall_overlay_with_runtime_host(
             &mut grid,
             &registry,
             Some(&mut terrain),
             WallPointerTarget::Real(5, 5),
             -1,
+            200,
             &mut rng,
             None,
             true,
@@ -3032,6 +3239,7 @@ NoUseTileLandType=no
             Some(&mut terrain),
             WallPointerTarget::Real(5, 5),
             -1,
+            200,
             &mut rng,
             None,
             true,
@@ -3123,5 +3331,42 @@ NoUseTileLandType=no
         let _ = grid.cell_mut_for_test(0, 0);
         assert!(grid.has_any_wall(&registry));
         assert!(grid.has_any_wall_or_crate(&registry));
+    }
+
+    #[test]
+    fn overlay_presence_sees_walls_above_the_retail_byte_range() {
+        use crate::rules::ini_parser::IniFile;
+
+        // 301 registered types put the wall at id 300, past the 256-bit mask
+        // retail ids fit. Ore sits on the map first, as on an ordinary map,
+        // so the wall/crate scan cannot stop at the first placed id.
+        let types: String = (0..=300)
+            .map(|index| format!("{index}=TYPE{index}\n"))
+            .collect();
+        let ini = IniFile::from_str(&format!(
+            "[OverlayTypes]\n{types}\
+             [TYPE299]\nTiberium=yes\n\
+             [TYPE300]\nWall=yes\nStrength=300\n\
+             {}",
+            crate::map::resolved_terrain::TEST_RETAIL_CLEAR_INI
+        ));
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let ore = registry.id_for_name("TYPE299").unwrap();
+        let wall = registry.id_for_name("TYPE300").unwrap();
+        assert!(usize::from(wall) > usize::from(u8::MAX));
+
+        let mut grid = OverlayGrid::new(8, 8);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
+        grid.place_overlay(1, 1, ore, 5);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
+
+        grid.place_overlay(2, 2, wall, 0);
+        assert!(grid.has_any_wall(&registry));
+        assert!(grid.has_any_wall_or_crate(&registry));
+        grid.clear_overlay(2, 2);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
     }
 }

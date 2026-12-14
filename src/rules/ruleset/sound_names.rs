@@ -211,7 +211,7 @@ impl RuleSet {
             ])
             .flatten()
             .map(String::as_str);
-        let overlays = (0..=u8::MAX)
+        let overlays = (0..u16::MAX)
             .filter_map(|id| self.overlay_registry.flags(id))
             .filter_map(|overlay| overlay.crush_sound.as_deref());
         self.sound_names = SoundNames::build(

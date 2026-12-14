@@ -455,9 +455,14 @@ impl<'r> DefenseChoice<'r> {
             .map(|enemy| enemy.tracking().force_values());
         let fudge = house.difficulty_value(&rules.general.ai_force_prediction_fudge);
         let (x, y) = house.base_plan_center();
-        let candidates = Self::candidate_pool(rules, house.side_index(), |object| {
+        let mut candidates = Self::candidate_pool(rules, house.side_index(), |object| {
             type_tech_levels.get(object)
         });
+        // VERA AI's commander leaves out the tank bunkers it would not fill
+        // (`SkipTankBunkers=`).
+        if house.commander_skips_tank_bunkers(rules) {
+            candidates.retain(|&(object, _)| !object.bunker);
+        }
         Some(Self {
             rules,
             center: (x as i16, y as i16),

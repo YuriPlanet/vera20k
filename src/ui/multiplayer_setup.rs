@@ -177,6 +177,9 @@ const ROSTER_W: i32 = 751;
 const ROSTER_CELLS: [(i32, i32); 5] = [(52, 202), (258, 244), (506, 74), (584, 74), (662, 74)];
 const ROSTER_CAPTION_W: i32 = 240;
 const ROSTER_ADD_AI: (i32, i32) = (258, 155);
+/// The gap a header keeps between its caption and the part after it: Add AI
+/// in the full layout, else the Join (or Watch) button.
+const ROSTER_CAPTION_GAP: i32 = ROSTER_ADD_AI.0 - ROSTER_CAPTION_W;
 /// Where a roster row's lists begin: the status, rank and ping slots fill the
 /// row's fixed gutter before it, and only the lists narrow with the column.
 const ROSTER_ROW_LEFT: i32 = 52;
@@ -2339,19 +2342,29 @@ impl MultiplayerSetupLayout {
             let columns = self.roster_columns.span(place.span);
             let (x, y) = (columns.x, place.y);
             if place.header {
-                self.combos[position][0] = rect(x, y, columns.caption_w, ROSTER_HEADER_H);
                 let (dx, w) = columns.add_ai;
                 // The Join (or Watch) button: as wide as its word, kept just
                 // inside the group box's right edge, centred on the header.
-                let label = headers
-                    .get(position)
-                    .and_then(|header| header.as_ref())
-                    .and_then(|header| header.join.as_deref());
+                let header = headers.get(position).and_then(|header| header.as_ref());
+                let label = header.and_then(|header| header.join.as_deref());
                 let join_w = columns.join_w(label);
                 let join_x = x + columns.w + ROSTER_BOX_MARGIN.0 + ROSTER_BOX_RIGHT_EXTRA
                     - ROSTER_JOIN_INSET
                     - join_w;
                 let join_y = y + (ROSTER_HEADER_H - ROSTER_JOIN_H).div_euclid(2);
+                // A box with Add AI (a team's or the one box) keeps its
+                // caption before it. Any other caption, such as the
+                // spectators', runs on to the
+                // button, or to the column's end where there is none, so a
+                // half column does not squeeze it.
+                let caption_w = match header.map(|header| header.group) {
+                    None | Some(SetupGroup::Team(_) | SetupGroup::Players) => columns.caption_w,
+                    Some(_) => {
+                        let end = label.map_or(x + columns.w, |_| join_x - ROSTER_CAPTION_GAP);
+                        (end - x).max(columns.caption_w)
+                    }
+                };
+                self.combos[position][0] = rect(x, y, caption_w, ROSTER_HEADER_H);
                 self.header_controls[position] = (
                     rect(join_x, join_y, join_w, ROSTER_JOIN_H),
                     rect(x + dx, y, w, ROSTER_HEADER_H),

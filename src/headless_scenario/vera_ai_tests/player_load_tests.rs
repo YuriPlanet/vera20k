@@ -5,12 +5,12 @@
 //! Chrono Legionnaire's warp-in timer (Phobos P103, Teleport Load
 //! `0x00719CBC`).
 
-use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
 use crate::headless_scenario::{HeadlessScenario, attach_snapshot_drivers};
 use crate::rules::retail_ini_fixture::retail_scenario_assets;
 use crate::sim::command::Command;
 use crate::sim::movement::teleport_movement::TeleportPhase;
 use crate::sim::runtime::SimRuntime;
+use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
 use crate::sim::world::{FrameEffects, SnapshotProcessState, TickLane};
 
 const MAP: &str = "amazon.mmx";
@@ -53,7 +53,9 @@ fn step(runtime: &mut SimRuntime) {
 }
 
 /// Every crate overlay on the map: cell, overlay id and data byte.
-fn crate_overlays(runtime: &SimRuntime) -> Vec<((u16, u16), u8, u8)> {
+fn crate_overlays(
+    runtime: &SimRuntime,
+) -> Vec<((u16, u16), crate::rules::overlay_types::OverlayId, u8)> {
     let sim = &runtime.simulation;
     let registry = runtime.resources.rules.overlay_registry();
     let grid = sim.overlay_grid().unwrap();

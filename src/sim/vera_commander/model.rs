@@ -373,7 +373,7 @@ impl Profile {
     }
 
     /// Infantry's profile as it fires out of the building `shell` it
-    /// occupies (`Occupier=`; `CanOccupyFire=`): the weapon its
+    /// occupies (`Occupier=`; [`ObjectType::occupants_fire`]): the weapon its
     /// `OccupyWeapon=` names, else its own first, at
     /// `OccupyDamageMultiplier=` times the damage and `OccupyROFMultiplier=`
     /// times as often, as far as an occupied building reaches
@@ -382,14 +382,25 @@ impl Profile {
     /// five GIs fires five machine guns of 30 damage every 12 frames, six
     /// cells out. None for infantry that does not occupy buildings or hurts
     /// nothing from there.
+    ///
+    /// In RA2 Mode the building fires its own Primary instead
+    /// (`AlliedOccupyW`, 30 damage every 15 frames, 7 cells), once per
+    /// occupant and at its plain damage, as the sim's garrison gun does
+    /// (`combat_weapon::get_weapon_record`): Red Alert 2 has no
+    /// `OccupyWeapon=` or `OccupyDamageMultiplier=`.
     fn occupying(object: &ObjectType, shell: &ObjectType, rules: &RuleSet) -> Option<Self> {
         if !object.occupier || object.category != ObjectCategory::Infantry {
             return None;
         }
-        let weapon = object
-            .occupy_weapon
-            .clone()
-            .or_else(|| object.weapon_list.first().cloned().flatten())?;
+        let ra2 = rules.ra2();
+        let weapon = if ra2 {
+            shell.weapon_list.first().cloned().flatten()?
+        } else {
+            object
+                .occupy_weapon
+                .clone()
+                .or_else(|| object.weapon_list.first().cloned().flatten())?
+        };
         let mut armed = object.clone();
         armed.weapon_list = vec![Some(weapon)];
         let mut profile = Self::arming(&armed, rules, Some(0));
@@ -403,8 +414,11 @@ impl Profile {
         profile.flies = false;
         let garrison = &rules.garrison_rules;
         // Percent, rounded: like the warheads' verses, floats read once.
-        let damage =
-            (f64::from(garrison.occupy_damage_multiplier).clamp(0.0, 10.0) * 100.0).round() as i64;
+        let damage = if ra2 {
+            100
+        } else {
+            (f64::from(garrison.occupy_damage_multiplier).clamp(0.0, 10.0) * 100.0).round() as i64
+        };
         let rate = if garrison.occupy_rof_multiplier > 0.0 {
             (f64::from(garrison.occupy_rof_multiplier).clamp(0.1, 10.0) * 100.0).round() as i64
         } else {
@@ -476,7 +490,8 @@ impl Profile {
             occupy_fire: object.category == ObjectCategory::Building
                 && object.can_be_occupied
                 && object.occupants_fire()
-                && object.max_number_occupants > 0,
+                && object.max_number_occupants > 0
+                && (!rules.ra2() || Self::ra2_garrison_gun_usable(object, rules)),
             occupants_most: i32::try_from(object.max_number_occupants).unwrap_or(0),
             zone: object.movement_zone,
             factory: object.factory_type(),
@@ -535,7 +550,9 @@ impl Profile {
         let stage = usize::from(
             object.is_gattling && object.weapon_list.get(2).is_some_and(Option::is_some),
         ) * 2;
-        // A single weapon counts as no deployed one.
+        // A single weapon counts as no deployed one. An occupiable building's
+        // own weapon slots are its RA2 garrison guns, fired only per occupant
+        // (`Profile::occupying`) and never while empty.
         let arms: Vec<(usize, &Option<String>)> = match only {
             Some(index) => object
                 .weapon_list
@@ -543,6 +560,9 @@ impl Profile {
                 .map(|weapon| (usize::MAX, weapon))
                 .into_iter()
                 .collect(),
+            None if object.category == ObjectCategory::Building && object.can_be_occupied => {
+                Vec::new()
+            }
             None => object
                 .weapon_list
                 .iter()
@@ -764,6 +784,27 @@ impl Profile {
         profile
     }
 
+    /// In RA2 Mode, an occupiable building fires its own Primary weapon once
+    /// per occupant; without a usable Primary weapon it cannot fire when
+    /// occupied.
+    fn ra2_garrison_gun_usable(object: &ObjectType, rules: &RuleSet) -> bool {
+        let Some(weapon) = object
+            .weapon_list
+            .first()
+            .and_then(|name| name.as_deref())
+            .and_then(|name| rules.weapon(name))
+        else {
+            return false;
+        };
+        !weapon.never_use
+            && weapon.damage > 0
+            && weapon
+                .warhead
+                .as_deref()
+                .and_then(|name| rules.warhead(name))
+                .is_some()
+    }
+
     pub(crate) fn hits_ground(&self) -> bool {
         self.vs_ground.iter().any(|&value| value > 0)
     }
@@ -895,7 +936,7 @@ impl Profiles {
         for &(shell_id, shell) in objects.iter().filter(|(_, object)| {
             object.category == ObjectCategory::Building
                 && object.can_be_occupied
-                && object.can_occupy_fire
+                && object.occupants_fire()
                 && object.max_number_occupants > 0
         }) {
             for &(member_id, member) in &infantry {

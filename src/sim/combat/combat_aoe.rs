@@ -518,6 +518,9 @@ pub(crate) struct AoECollector {
     /// VERA improvement (`[General] CollapseIsolatedFences=`, default true):
     /// post-destruction collapse of newly isolated crushable wall/fence posts.
     collapse_isolated_fences: bool,
+    /// `[CombatDamage] AdjacentWallDamage=`, read once at the entry: the
+    /// cardinal chain damage must not change under the collector.
+    adjacent_wall_damage: i32,
     /// [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`]:
     /// the `HarvesterUnit=` types while ScenarioFlags bit 0x800 is set.
     truce_harvesters: Vec<crate::sim::intern::InternedId>,
@@ -565,10 +568,13 @@ impl AoESpreadCell {
     }
 }
 
-fn retained_overlay(target: WallPointerTarget, context: &AoELayerContext<'_>) -> Option<u8> {
+fn retained_overlay(
+    target: WallPointerTarget,
+    context: &AoELayerContext<'_>,
+) -> Option<crate::rules::overlay_types::OverlayId> {
     match target {
         WallPointerTarget::Real(rx, ry) => context.overlay_grid.as_deref()?.cell(rx, ry).overlay_id,
-        WallPointerTarget::SharedDummy => u8::try_from(
+        WallPointerTarget::SharedDummy => crate::rules::overlay_types::OverlayId::try_from(
             context
                 .terrain
                 .as_deref()?
@@ -733,6 +739,7 @@ impl AoECollector {
             native_occupancy: native_occupancy.is_some(),
             ares: rules.ares(),
             collapse_isolated_fences: rules.general.collapse_isolated_fences,
+            adjacent_wall_damage: rules.adjacent_wall_damage(),
             truce_harvesters,
             result,
         })
@@ -797,6 +804,7 @@ impl AoECollector {
             warhead,
             buildings,
             self.collapse_isolated_fences,
+            self.adjacent_wall_damage,
             layer_context,
             cell_prelude,
             &mut self.result,
@@ -1096,6 +1104,7 @@ fn route_wall_before_cell_objects(
     warhead: &WarheadType,
     buildings: Option<crate::sim::cell_kernel::WallBuildings<'_>>,
     collapse_isolated_fences: bool,
+    adjacent_wall_damage: i32,
     context: &mut AoELayerContext<'_>,
     cell_prelude: &mut Option<&mut dyn AoECellPrelude>,
     _result: &mut AoEDamageResult,
@@ -1132,6 +1141,7 @@ fn route_wall_before_cell_objects(
             context.terrain.as_deref_mut(),
             target,
             routed_damage,
+            adjacent_wall_damage,
             rng,
             Some(&mut host),
             collapse_isolated_fences,
@@ -1390,11 +1400,8 @@ fn push_entity_aoe_damage(
             });
         [x, y, z]
     } else {
-        let location = crate::sim::movement::ground_pose::object_location(
-            entity,
-            status.on_bridge(),
-            terrain,
-        );
+        let location =
+            crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         [location.x, location.y, location.z]
     };
     let distance_leptons = if entity.category() == EntityCategory::Structure && center_cell {

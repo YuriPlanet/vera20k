@@ -166,40 +166,41 @@ fn random_map_preview_cells(
         _ => Default::default(),
     };
     let format = crate::render::native_surface_format::RGB565;
-    let overlay_radar = |id: u8, stage: u8, ground: ([u8; 3], [u8; 3])| {
-        let flags = preview_rules?.rules.overlay_registry().flags(id)?;
-        let declared = format.pack_rgb8(flags.radar_color.unwrap_or([0; 3]));
-        let header = format.pack_rgb8(headers.get(&(id, stage)).copied().unwrap_or([0; 3]));
-        let (source, amount) = if flags.tiberium {
-            let source = if declared > 5 { declared } else { header };
-            (
-                source,
-                if stage < 2 {
-                    25
-                } else if stage < 5 {
-                    50
-                } else {
-                    75
-                },
-            )
-        } else {
-            let source = if header > 5 { header } else { declared };
-            if source == 0 {
-                return None;
+    let overlay_radar =
+        |id: crate::rules::overlay_types::OverlayId, stage: u8, ground: ([u8; 3], [u8; 3])| {
+            let flags = preview_rules?.rules.overlay_registry().flags(id)?;
+            let declared = format.pack_rgb8(flags.radar_color.unwrap_or([0; 3]));
+            let header = format.pack_rgb8(headers.get(&(id, stage)).copied().unwrap_or([0; 3]));
+            let (source, amount) = if flags.tiberium {
+                let source = if declared > 5 { declared } else { header };
+                (
+                    source,
+                    if stage < 2 {
+                        25
+                    } else if stage < 5 {
+                        50
+                    } else {
+                        75
+                    },
+                )
+            } else {
+                let source = if header > 5 { header } else { declared };
+                if source == 0 {
+                    return None;
+                }
+                (source, 100)
+            };
+            if amount == 100 {
+                let rgb = format.unpack_rgb8(source);
+                return Some((rgb, rgb));
             }
-            (source, 100)
+            // 6414E4 narrows the first mix against Cell's low/right word;
+            // 64166E/64167F mix again against its high(0)/low halves.
+            let first = format.mix_packed_rgb16(source, format.pack_rgb8(ground.1), amount);
+            let left = format.mix_packed_rgb16(source, 0, amount);
+            let right = format.mix_packed_rgb16(source, first, amount);
+            Some((format.unpack_rgb8(left), format.unpack_rgb8(right)))
         };
-        if amount == 100 {
-            let rgb = format.unpack_rgb8(source);
-            return Some((rgb, rgb));
-        }
-        // 6414E4 narrows the first mix against Cell's low/right word;
-        // 64166E/64167F mix again against its high(0)/low halves.
-        let first = format.mix_packed_rgb16(source, format.pack_rgb8(ground.1), amount);
-        let left = format.mix_packed_rgb16(source, 0, amount);
-        let right = format.mix_packed_rgb16(source, first, amount);
-        Some((format.unpack_rgb8(left), format.unpack_rgb8(right)))
-    };
     // This is a fresh derived projection of the generator's chronological
     // placements and fixed type foundations, discarded after each preview.
     // MapPlaceDown5684BB / CellAddContent47E91C prepend Terrain. The only
@@ -263,8 +264,6 @@ fn random_map_preview_cells(
     }
     cells
 }
-
-
 
 /// Colour and rasterise a map, with red start markers baked in at `markers`
 /// (`preview::marker_waypoints`; empty for none). The resolver reads theater
@@ -330,9 +329,7 @@ pub struct AcceptedRmgStartStaging {
 impl AcceptedRmgStartStaging {
     /// A guest's staging: Full_Init copies the host's `'W'` cells into
     /// waypoints 0..7 for a random map (`0x006873E6..0x0068740E`).
-    pub fn from_scenario_staging(
-        staging: &crate::map::preview::ScenarioStartStaging,
-    ) -> Self {
+    pub fn from_scenario_staging(staging: &crate::map::preview::ScenarioStartStaging) -> Self {
         Self {
             starts: staging
                 .defined_cells()
@@ -1100,16 +1097,14 @@ pub fn start_random_map_generation(
     let Some(asset_manager) = manager else {
         return false;
     };
-    let mode_rules = match crate::rules::retail_sources::select_mode_ini(
-        asset_manager,
-        mode_file.as_deref(),
-    ) {
-        Ok(mode) => mode,
-        Err(error) => {
-            log::warn!("Random-map preview mode unavailable: {error}");
-            return false;
-        }
-    };
+    let mode_rules =
+        match crate::rules::retail_sources::select_mode_ini(asset_manager, mode_file.as_deref()) {
+            Ok(mode) => mode,
+            Err(error) => {
+                log::warn!("Random-map preview mode unavailable: {error}");
+                return false;
+            }
+        };
     if map_storage_decision.reinitialize
         && let Some(owner) = native_rules.as_deref_mut()
         && let Some(runtime) = sim_runtime.write_sim(SimWrite::Lifecycle)
@@ -1668,9 +1663,7 @@ pub fn handle_random_map_setup_mouse_up(
                                 if made_by == this {
                                     ("VERA:RandomMapExtraCodeTaken", "Code read")
                                 } else {
-                                    log::info!(
-                                        "Map code from VERA20k {made_by}; this is {this}"
-                                    );
+                                    log::info!("Map code from VERA20k {made_by}; this is {this}");
                                     (
                                         "VERA:RandomMapExtraCodeOtherVersion",
                                         "Code read. It is from another VERA20k version, so the map may differ",

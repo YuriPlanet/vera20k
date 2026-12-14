@@ -396,6 +396,21 @@ fn edit_target<R>(
                 )
             },
         ),
+        (
+            ImeTarget::PlayProfiles,
+            crate::app::shell_play_profiles::ime_edit_rect(
+                &renderer.gpu,
+                frontend.chrome.screen(),
+                frontend.chrome.shell_route(),
+                &frontend.play_profiles,
+                dialogs,
+                shell_layout,
+                crate::app::frontend::shell_transition::blocks_shell_input(
+                    &frontend.slide_context(),
+                    exit,
+                ),
+            ),
+        ),
     ]
     .into_iter()
     .find_map(|(target, rect)| rect.map(|rect| (target, rect)))
@@ -679,8 +694,7 @@ struct GuiEdit {
     text: String,
     /// The caret, in characters, as `Prop::Caret` holds it.
     caret: usize,
-    /// The edit's rectangle in window pixels; zero for the Choose Map search
-    /// line, which the host paints itself.
+    /// The edit's rectangle in window pixels.
     rect: RectPx,
     /// The edit hides its text (a password box).
     secret: bool,
@@ -712,6 +726,8 @@ enum GuiScreen {
     /// The Mods page's name dialog (New Mod, Rename Mod), which focuses its
     /// edit when it opens.
     ModName,
+    /// The Play Profiles page's inline search / rename edit bar.
+    PlayProfiles,
 }
 
 #[cfg(target_os = "android")]
@@ -729,6 +745,7 @@ impl GuiScreen {
                 | Self::WolLobby
                 | Self::Skirmish
                 | Self::ChooseMap
+                | Self::PlayProfiles
         )
     }
 }
@@ -802,6 +819,11 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         InputLayer::Screen(ScreenPage::Wol) => Some((GuiScreen::WolPages, shell.gui())),
         InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
             Some((GuiScreen::ModName, shell.gui()))
+        }
+        InputLayer::Screen(ScreenPage::PlayProfiles)
+            if state.frontend.play_profiles.shows_edit_box() =>
+        {
+            Some((GuiScreen::PlayProfiles, shell.gui()))
         }
         InputLayer::Screen(ScreenPage::LoadSavedGame) => Some((
             GuiScreen::LoadSavedGame,
@@ -1072,6 +1094,42 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 text,
             );
         }
+        GuiScreen::PlayProfiles => {
+            if let Some(action) = crate::app::shell_play_profiles::handle_play_profiles_key(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.shell_art,
+                &mut state.shell_layout,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.match_state.match_presentation,
+                &mut state.frontend.play_profiles,
+                &mut state.dialogs,
+                &mut state.process_assets,
+                &state.strings,
+                &mut state.settings,
+                code,
+                text,
+            ) {
+                crate::app::shell_play_profiles::finish_play_profiles_action(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.audio,
+                    &state.settings,
+                    action,
+                );
+            }
+        }
     }
 }
 
@@ -1266,21 +1324,6 @@ fn commit(state: &mut AppState, text: &str) {
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {
-            #[cfg(target_os = "horizon")]
-            {
-                let seed = state.platform.ime.take_horizon_seed();
-                if text == seed {
-                    return;
-                }
-                let clear_len = state
-                    .frontend
-                    .skirmish_shell_state
-                    .choose_map_modal()
-                    .map_or(0, |modal| modal.search.chars().count());
-                for _ in 0..clear_len {
-                    crate::app::App::choose_map_search_backspace(state);
-                }
-            }
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
@@ -1308,6 +1351,31 @@ fn commit(state: &mut AppState, text: &str) {
                         | crate::app::input::precedence::ScreenPage::Skirmish
                 )
             );
+            #[cfg(target_os = "horizon")]
+            {
+                let seed = state.platform.ime.take_horizon_seed();
+                if text == seed {
+                    return;
+                }
+                crate::app::shell_skirmish::choose_map_search_input(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.dialogs,
+                    &state.maps,
+                    on_choose_map_screen,
+                    vera20k_gui::InputEvent::Key(vera20k_gui::Key::End),
+                );
+                let clear_len = state
+                    .frontend
+                    .skirmish_shell_state
+                    .choose_map_modal()
+                    .map_or(0, |modal| modal.search.chars().count());
+                for _ in 0..clear_len {
+                    crate::app::App::choose_map_search_backspace(state);
+                }
+            }
             crate::app::shell_skirmish::choose_map_search_text(
                 &state.platform,
                 &state.renderer,
@@ -1395,6 +1463,26 @@ fn commit(state: &mut AppState, text: &str) {
             #[cfg(not(target_os = "horizon"))]
             let _ = target;
             crate::app::App::saved_game_key(state, None, Some(text));
+        }
+        #[cfg(not(target_os = "android"))]
+        Some(ImeTarget::PlayProfiles) => {
+            let _ = crate::app::shell_play_profiles::handle_play_profiles_key(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.shell_art,
+                &mut state.shell_layout,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.match_state.match_presentation,
+                &mut state.frontend.play_profiles,
+                &mut state.dialogs,
+                &mut state.process_assets,
+                &state.strings,
+                &mut state.settings,
+                None,
+                Some(text),
+            );
         }
         #[cfg(target_os = "android")]
         Some(ImeTarget::Gui) => gui_key(state, None, Some(text)),

@@ -1372,7 +1372,15 @@ impl MultiplayerShellRuntime {
         assignments.resolve_local_color(&mut self.scenario_rng);
         assignments.resolve_ai(&mut self.scenario_rng, &mut draw_country)?;
         pack_snapshot_options(&mut self.snapshot, state);
-        let resolved = assignments.finish();
+        let mut resolved = assignments.finish();
+        // `staged_session` intentionally starts with no AI rows until
+        // `pack_ai_assignments` runs after the local-country draw. Carry over
+        // the input session's per-seat AI controller metadata (Wasm bot seats
+        // and explicit AI profile/controller overrides) now that the resolved
+        // opponent slots are in place.
+        resolved
+            .copy_ai_controller_metadata_from(session)
+            .map_err(CooperativeError::InvalidBotSeat)?;
         self.validate_network_countries(&resolved)?;
 
         // Native Start/Back refreshes these cached SessionClass fields before
@@ -1639,6 +1647,64 @@ impl MultiplayerShellRuntime {
     /// Cooperative5C31A5 later maps0→Easy,1→Normal,other→Hard.
     pub fn set_cooperative_difficulty(&mut self, difficulty: i32) {
         self.cooperative_difficulty = difficulty;
+    }
+
+    /// Effective saved Skirmish Game Options (`SessionOptions`), preferring
+    /// `[Last Setup]` when present and otherwise falling back to `[Skirmish]`'s
+    /// process snapshot.
+    pub fn effective_skirmish_session(&self) -> Option<crate::skirmish_launch::SessionOptions> {
+        self.last_setup
+            .as_ref()
+            .map(|last| last.setup.session)
+            .or(self.snapshot.session)
+    }
+
+    /// Update Skirmish Game Options changed outside the Skirmish screen (for
+    /// example by switching or editing a Play Profile) in both the cached
+    /// process snapshot and `[Last Setup]` so opening Skirmish now or after a
+    /// restart keeps the profile's rules.
+    pub fn sync_skirmish_session_options(
+        &mut self,
+        session: crate::skirmish_launch::SessionOptions,
+    ) {
+        self.snapshot.session = Some(session);
+        if !session.bases {
+            self.snapshot.short_game = false;
+        }
+        if let Some(last) = self.last_setup.as_mut() {
+            last.setup.session = session;
+            if !session.bases {
+                last.setup.short_game = false;
+            }
+            let updated = last.clone();
+            self.update_setups_file(|file| saved_setups::write_last_setup(file, &updated));
+        }
+    }
+
+    /// Apply only the specific Skirmish Game Option keys touched by startup
+    /// Play Profile reconciliation, preserving any untouched defaults loaded
+    /// from the mod's `[MultiplayerDialogSettings]` or existing `[Last Setup]`.
+    pub fn apply_skirmish_session_overrides(
+        &mut self,
+        overrides: &crate::app::persistence::play_profiles::ReconciledSkirmishPatch,
+    ) {
+        if overrides.is_empty() {
+            return;
+        }
+        if let Some(session) = self.snapshot.session.as_mut() {
+            overrides.apply_to(session);
+            if overrides.clears_short_game() {
+                self.snapshot.short_game = false;
+            }
+        }
+        if let Some(last) = self.last_setup.as_mut() {
+            overrides.apply_to(&mut last.setup.session);
+            if overrides.clears_short_game() {
+                last.setup.short_game = false;
+            }
+            let updated = last.clone();
+            self.update_setups_file(|file| saved_setups::write_last_setup(file, &updated));
+        }
     }
 
     /// Apply all snapshot keys to one in-memory buffer and perform one write.
@@ -3404,5 +3470,173 @@ WOLTaunts=junk
             ),
             Err(CooperativeError::NoEligibleRandomCountries)
         ));
+    }
+
+    #[test]
+    fn play_profile_session_sync_updates_snapshot_and_last_setup_before_skirmish_opens() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera-profile-skirmish-sync-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        use crate::map::skirmish_scenarios::SkirmishScenarioRecord;
+        let catalog =
+            ScenarioCatalog::from_records(vec![SkirmishScenarioRecord::from_map_menu_entry(
+                0,
+                &map(),
+            )]);
+        let mut rt = runtime(
+            MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+            3,
+        );
+        rt.ini_path = Some(dir.join("VERA.INI"));
+        let mut shell = SkirmishShellState::default();
+        rt.open_skirmish_page(&mut shell, &catalog, &[mode()]);
+
+        // Record an initial `[Last Setup]` with stock defaults (ExtraUpgradeCrates=false).
+        let setup = SkirmishSavedSetup::capture(&shell, &[map()]);
+        rt.last_setup = Some(saved_setups::LastSetup {
+            map: saved_setups::map_key(&map().file_name),
+            ra2: crate::util::ra2_launch::enabled(),
+            setup,
+        });
+
+        // Switch Play Profile from Options -> Skirmish Sandbox values.
+        let sandbox_session = crate::skirmish_launch::SessionOptions {
+            tech_level: 10,
+            extra_upgrade_crates: true,
+            upgrade_crate_limit: 64,
+            bases: true,
+            fog_of_war: false,
+            multi_engineer: false,
+            harvester_truce: false,
+            no_harvester_auto_attack: true,
+        };
+        rt.sync_skirmish_session_options(sandbox_session);
+        assert_eq!(rt.effective_skirmish_session(), Some(sandbox_session));
+
+        // Opening Skirmish hydrates the profile's rules instead of reverting to prior Last Setup.
+        let mut reopened = SkirmishShellState::default();
+        rt.open_skirmish_page(&mut reopened, &catalog, &[mode()]);
+        assert_eq!(*reopened.session(), sandbox_session);
+
+        // Persisted `SkirmishSetups.ini` also reflects the updated session across restarts.
+        let setups_bytes = std::fs::read(dir.join("SkirmishSetups.ini")).unwrap();
+        let disk_last = saved_setups::read_last_setup(&setups_bytes).unwrap();
+        assert_eq!(disk_last.setup.session, sandbox_session);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_shell_transaction_preserves_bot_seats_and_ai_slot_overrides() {
+        use crate::skirmish_launch::{BotSeat, LaunchHumanRole};
+
+        let mut active_runtime = runtime(
+            MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+            0x6369,
+        );
+        let mut shell = SkirmishShellState::default();
+        shell.set_player_observer(true);
+
+        // Matches the reported setup: Observer + Bot on row 1 (random country/colour)
+        // + VERA AI on row 2, plus a non-contiguous bot on row 4.
+        let mut session = SkirmishLaunchSession::from_rows(
+            SkirmishLaunchMode::from_game_mode(&mode()),
+            Some("test.mmx".to_string()),
+            vec![crate::skirmish_launch::SkirmishHumanSlot {
+                raw_slot_index: Some(0),
+                name: "Observer".to_string(),
+                slot: SkirmishLocalSlot {
+                    country: LaunchCountry::America,
+                    country_random: false,
+                    color_index: crate::rules::skirmish_colors::OBSERVER_PRIORITY,
+                    color_random: false,
+                    start_position: LaunchStartPosition::Auto,
+                    team: LaunchTeam::None,
+                },
+                role: LaunchHumanRole::from_observer(true),
+            }],
+            0,
+            vec![
+                SkirmishAiSlot {
+                    raw_slot_index: 1,
+                    country: LaunchCountry::Russia,
+                    country_random: true,
+                    color_index: 1,
+                    color_random: true,
+                    start_position: LaunchStartPosition::Auto,
+                    team: LaunchTeam::None,
+                    difficulty: AiDifficulty::Normal,
+                },
+                SkirmishAiSlot {
+                    raw_slot_index: 2,
+                    country: LaunchCountry::America,
+                    country_random: false,
+                    color_index: 2,
+                    color_random: false,
+                    start_position: LaunchStartPosition::Auto,
+                    team: LaunchTeam::None,
+                    difficulty: AiDifficulty::Vera,
+                },
+                SkirmishAiSlot {
+                    raw_slot_index: 4,
+                    country: LaunchCountry::Yuri,
+                    country_random: false,
+                    color_index: 4,
+                    color_random: false,
+                    start_position: LaunchStartPosition::Auto,
+                    team: LaunchTeam::None,
+                    difficulty: AiDifficulty::Normal,
+                },
+            ],
+            SkirmishLaunchOptions::default(),
+        );
+        let bot1 = BotSeat {
+            raw_slot_index: 1,
+            file: "ai-bot.wasm".to_string(),
+            sha256: "efbcc78ddbf4c8e2c29553cffca6a11dcc1f945cb102b9c45ca885044be95dec".to_string(),
+        };
+        let bot4 = BotSeat {
+            raw_slot_index: 4,
+            file: "second-bot.wasm".to_string(),
+            sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        };
+        session
+            .set_bot_seats(vec![bot4.clone(), bot1.clone()])
+            .expect("valid bot seats");
+        session.mod_ai_slots = vec![2];
+        session.original_ai_slots = vec![2];
+        session.legacy_commander_slots = vec![2];
+        session.previous_vera_slots = vec![2];
+
+        let resolved = active_runtime
+            .close_shell_transaction(&shell, &[map()], &[mode()], &session)
+            .expect("close_shell_transaction with bots");
+
+        assert!(!resolved.opponents[0].country_random);
+        assert!(!resolved.opponents[0].color_random);
+        assert_eq!(resolved.bot_seats(), &[bot1.clone(), bot4.clone()]);
+        assert_eq!(
+            resolved.bot_houses(),
+            vec![
+                (&bot1, "Computer1".to_string()),
+                (&bot4, "Computer3".to_string()),
+            ]
+        );
+        assert_eq!(resolved.mod_ai_slots, vec![2]);
+        assert_eq!(resolved.original_ai_slots, vec![2]);
+        assert_eq!(resolved.legacy_commander_slots, vec![2]);
+        assert_eq!(resolved.previous_vera_slots, vec![2]);
+
+        // Mutating `mod_ai_slots` to conflict with an existing bot seat must
+        // fail closed instead of silently dropping bot seats.
+        session.mod_ai_slots.push(1);
+        let err = active_runtime
+            .close_shell_transaction(&shell, &[map()], &[mode()], &session)
+            .expect_err("conflicting bot and mod AI seat must fail closed");
+        assert!(matches!(err, CooperativeError::InvalidBotSeat(_)));
     }
 }

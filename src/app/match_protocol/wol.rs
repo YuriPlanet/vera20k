@@ -72,6 +72,9 @@ pub struct WolLoginAccepted {
     /// VERA: the lobby takes the host's Auto-ready in a room's options
     /// (`auto_ready_option`, docs/en/lobby-protocol.md "Auto-ready").
     pub auto_ready_option: bool,
+    /// VERA: the lobby carries the host's call for Accept
+    /// (`start_prompt`, docs/en/lobby-protocol.md "Start prompt").
+    pub start_prompt: bool,
 }
 
 /// One ladder record (`0x6C` bytes) of the ladder sink

@@ -515,7 +515,12 @@ fn start_factory(
     }
     // A legacy building-owned factory can start a retained choice without
     // calling CanBuild again.
-    if super::can_build::brutal_vera_bans_civilian(&sim.houses, owner, object)
+    if super::can_build::brutal_vera_bans_civilian(
+        &sim.houses,
+        sim.session.rule_policy(),
+        owner,
+        object,
+    )
         || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
     {
         clear_rejected_choice(

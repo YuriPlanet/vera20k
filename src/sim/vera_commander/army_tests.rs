@@ -2940,6 +2940,7 @@ fn engineers_single_claim_tech_shun_stalled_and_fallback_to_repair_or_base() {
         &mut orders,
         Some(&dangers),
         None,
+        &Default::default(),
         &mut log,
     );
     let cap_targets: Vec<(u64, u64)> = orders
@@ -2983,6 +2984,7 @@ fn engineers_single_claim_tech_shun_stalled_and_fallback_to_repair_or_base() {
         &mut orders2,
         Some(&dangers),
         None,
+        &Default::default(),
         &mut log,
     );
     assert!(hut_given_up(&state, oil_id, later), "stalled tech building must be shunned");
@@ -3074,6 +3076,7 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
         &mut orders,
         Some(&dangers_empty),
         None,
+        &Default::default(),
         &mut log,
     );
     assert_eq!(state.hut_trips.get(&10).map(|t| (t.hut, t.nearer_at)), Some((500, 200)));
@@ -3091,6 +3094,7 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
         &mut orders_mid,
         Some(&dangers_empty),
         None,
+        &Default::default(),
         &mut log,
     );
     assert_eq!(
@@ -3113,6 +3117,7 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
         &mut orders_stall,
         Some(&dangers_empty),
         None,
+        &Default::default(),
         &mut log,
     );
     assert!(hut_given_up(&state, 500, stall_frame), "stalled repair building must be shunned");
@@ -3158,6 +3163,7 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
         &mut cap_orders,
         None,
         None,
+        &Default::default(),
         &mut cap_log,
     );
     assert!(
@@ -3219,6 +3225,7 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
         &mut fb_orders,
         Some(&fb_dangers),
         None,
+        &Default::default(),
         &mut fb_log,
     );
     assert_eq!(
@@ -3309,6 +3316,7 @@ fn engineers_repair_filters_and_hunt_or_ifv_handoff() {
         &mut orders,
         None,
         None,
+        &Default::default(),
         &mut log,
     );
     assert_eq!(

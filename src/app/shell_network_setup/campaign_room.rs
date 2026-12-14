@@ -613,6 +613,7 @@ pub fn resume_after_wol_result<'a>(
             session_mode,
             process_assets,
             strings,
+            false,
         )?;
     }
     Ok(())

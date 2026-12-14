@@ -128,7 +128,7 @@ impl TerrainPixels {
 /// pictures' ore and gem marks (`app::map_picture`). Only Ore against Gem
 /// reads the stock three-character name family.
 pub fn overlay_classification(
-    overlay_id: u8,
+    overlay_id: crate::rules::overlay_types::OverlayId,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> OverlayClassification {
     let flags = overlay_registry.and_then(|registry| registry.flags(overlay_id));
@@ -156,7 +156,7 @@ pub fn overlay_classification(
 pub fn minimap_overlay_datum(
     rx: u16,
     ry: u16,
-    overlay_id: u8,
+    overlay_id: crate::rules::overlay_types::OverlayId,
     frame: u8,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     rules: Option<&RuleSet>,
@@ -243,7 +243,9 @@ pub(super) fn radar_colors_for_tmp_metadata(
     (color, color)
 }
 
-pub(super) fn structural_bridge_radar_color(colors: &HashMap<(u8, u8), [u8; 3]>) -> [u8; 3] {
+pub(super) fn structural_bridge_radar_color(
+    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+) -> [u8; 3] {
     colors.get(&(24, 0)).copied().unwrap_or([0, 0, 0])
 }
 
@@ -251,7 +253,7 @@ pub(super) fn structural_bridge_radar_color(colors: &HashMap<(u8, u8), [u8; 3]>)
 /// `CellClass::GetRadarColor @ 0x0047C060`.
 pub(super) fn overlay_radar_color(
     datum: MinimapOverlayDatum,
-    colors: &HashMap<(u8, u8), [u8; 3]>,
+    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
 ) -> Option<[u8; 3]> {
     let MinimapCellRadarSource::Overlay {
         overlay_id,
@@ -306,7 +308,7 @@ pub(super) fn current_cell_radar_source(
     structural_bridge_present: bool,
     overlay: Option<MinimapOverlayDatum>,
     structural_bridge_color: [u8; 3],
-    colors: &HashMap<(u8, u8), [u8; 3]>,
+    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
 ) -> Option<([u8; 3], OverlayClassification)> {
     if terrain_object_present {
         Some(([200, 200, 160], OverlayClassification::TerrainObject))
@@ -527,7 +529,7 @@ mod radar_color_tests {
     }
 
     fn overlay(
-        overlay_id: u8,
+        overlay_id: crate::rules::overlay_types::OverlayId,
         frame: u8,
         is_tiberium: bool,
         has_cell_anim: bool,

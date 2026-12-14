@@ -137,6 +137,8 @@ struct FootSearchEntry<'a> {
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
+    /// Who counts as friendly traffic for a corridor driver.
+    friends: (&'a HouseAlliances, &'a StringInterner),
     group: super::path_batch::GroupRoute,
     approach_zones: Option<&'a ZoneMap>,
     /// A Unit whose type is `Passive=`.
@@ -189,6 +191,50 @@ pub(super) enum MoverLift {
     Emulated,
 }
 
+impl FootSearchEntry<'_> {
+    /// Where the vehicle in a cell is heading. `any_friend` also counts
+    /// allied players, and a vehicle ordered to an object by that
+    /// object's own cell.
+    fn corridor_heading(
+        &self,
+        pos: (u16, u16),
+        layer: MovementLayer,
+        any_friend: bool,
+    ) -> Option<(u16, u16)> {
+        use crate::sim::components::NavTargetRef;
+        let (id, owner) = self.corridor_vehicle?;
+        let (alliances, interner) = self.friends;
+        self.occupancy
+            .get(pos.0, pos.1)?
+            .iter_layer(layer)
+            .find_map(|m| {
+                if m.entity_id == id || m.is_building {
+                    return None;
+                }
+                // A scan around the driver visits many cells. Find each
+                // occupant by its slot, and filter on the category and
+                // owner columns.
+                let (slot, e) = self.entities.get_with_slot_hint(m.slot, m.entity_id)?;
+                if self.entities.category_at(slot) != EntityCategory::Unit {
+                    return None;
+                }
+                let other = self.entities.owner_at(slot);
+                if other != owner && !(any_friend && alliances.is_allied(interner, owner, other)) {
+                    return None;
+                }
+                match e.navigation.nav_com() {
+                    Some(NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                    None => Some(pos),
+                    Some(NavTargetRef::Object { id }) if any_friend => {
+                        let target = &self.entities.get(id)?.position;
+                        Some((target.rx(), target.ry()))
+                    }
+                    Some(NavTargetRef::Object { .. }) => None,
+                }
+            })
+    }
+}
+
 impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     fn corridor_window(&self) -> Option<u16> {
         self.corridor_window
@@ -203,25 +249,11 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     }
 
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
-        use crate::sim::components::NavTargetRef;
-        let (id, owner) = self.corridor_vehicle?;
-        self.occupancy
-            .get(pos.0, pos.1)?
-            .iter_layer(layer)
-            .find_map(|m| {
-                if m.entity_id == id || m.is_building {
-                    return None;
-                }
-                let e = self.entities.get(m.entity_id)?;
-                if e.category() != EntityCategory::Unit || e.owner() != owner {
-                    return None;
-                }
-                match e.navigation.nav_com() {
-                    Some(NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
-                    None => Some(pos),
-                    _ => None,
-                }
-            })
+        self.corridor_heading(pos, layer, false)
+    }
+
+    fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+        self.corridor_heading(pos, layer, true)
     }
 
     fn passage(
@@ -495,16 +527,24 @@ pub fn astar_code2_chain(
             return clears(chain);
         };
         let mut found_entity: Option<(Option<crate::sim::entity_store::EntitySlot>, u64)> = None;
+        // Phobos `CellClass_CheckPassability_PassableTerrain` (0x483DDF):
+        // an `IsPassable` Terrain object counts as completely passable.
+        let terrain_blocks = || {
+            terrain_objects
+                .id_at_canonical(cell.0, cell.1)
+                .is_some_and(|id| {
+                    terrain_objects
+                        .get(id)
+                        .is_none_or(|terrain| !terrain.is_passable())
+                })
+        };
         if let Some(cell_occ) = occupancy.get(cell.0, cell.1) {
             for occ in cell_occ.iter_layer(layer) {
                 // Native Ground cell-list order: non-building entities ->
                 // ground terrain objects -> building entities. A terrain
                 // object is no Foot and jams the chain before any trailing
                 // building is reached or recorded in `chain.named`.
-                if occ.is_building
-                    && layer == MovementLayer::Ground
-                    && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
-                {
+                if occ.is_building && layer == MovementLayer::Ground && terrain_blocks() {
                     return Ok(chain);
                 }
                 if Some(occ.entity_id) == unlisted {
@@ -518,9 +558,7 @@ pub fn astar_code2_chain(
         let Some((slot_hint, id)) = found_entity else {
             // No entity preceded it on the Ground layer; a terrain object is
             // no Foot and jams the chain.
-            if layer == MovementLayer::Ground
-                && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
-            {
+            if layer == MovementLayer::Ground && terrain_blocks() {
                 return Ok(chain);
             }
             return clears(chain);
@@ -1691,6 +1729,7 @@ pub(super) fn foot_core_search(
         passive_unit: actor.category() == EntityCategory::Unit
             && object.is_some_and(|object| object.passive),
         keep_searching,
+        friends: (alliances, interner),
     };
     let searched = request.search_with(
         goal,

@@ -347,6 +347,7 @@ mod admission;
 use super::combat_weapon::is_armed;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::{ExtModules, module_claims};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -386,6 +387,13 @@ pub(crate) use vera20k_sim_world::sim::combat::BaseDefenseResponseState;
 /// house's suspended teams' idle entries apply before the responder scan
 /// ([`respond_to_base_attack_scan`]), and the notes are left for the
 /// caller, which applies them right after the call.
+///
+/// VERA: the victim's house does not respond when a Wasm module claims its
+/// `Forces` (RFC 0001 6i) or VERA AI's commander leads its units. Both
+/// place the house's units by order, and the response would retask up to
+/// six of them, whatever they were ordered to do, as Rescue or Area Guard.
+/// The gate sits with the commander's, before the team suspension, the
+/// responders' draws and the attacker's cooldown.
 pub(crate) fn respond_to_base_attack(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -407,6 +415,7 @@ pub(crate) fn respond_to_base_attack(
     map: &WorldMap,
     power_states: &PowerStates,
     triggers: &mut TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     victim_id: u64,
     attacker_id: u64,
@@ -438,6 +447,13 @@ pub(crate) fn respond_to_base_attack(
         // HouseClass::IsControlledByHuman @ 0x0050B730 also rejects campaign
         // PlayerControl, before suspension, responder RNG and cooldown writes.
         || owner_is_human(session, houses, victim_owner)
+        // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
+        || module_claims(
+            houses,
+            ext_modules,
+            victim_owner,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
+        )
         || houses
             .get(&victim_owner)
             .is_some_and(|house| house.commander_controls_units(rules))

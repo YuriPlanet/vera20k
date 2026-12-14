@@ -316,8 +316,10 @@ mod native {
             } else if key.ends_with(".zip") {
                 contains_zip = true;
                 Part::new(path, &name, Kind::Zip)
-            } else if matches!(key.as_str(), "mod.ini" | "veraui.ini" | "mod-files.txt")
-                || super::is_mod_strings_file(&name)
+            } else if matches!(
+                key.as_str(),
+                "mod.ini" | "veraui.ini" | "veraprofile.json" | "mod-files.txt"
+            ) || super::is_mod_strings_file(&name)
             {
                 metadata.push((path, PathBuf::from(name)));
                 continue;
@@ -1287,6 +1289,7 @@ mod tests {
             root.path(),
             &[
                 ("mod.ini", b"[Mod]\nName=Packaged"),
+                ("veraprofile.json", b"{\"version\":1}\n"),
                 ("strings.ini", b"[Strings]\nGUI:Ok=Fine\n"),
                 ("strings.th.ini", b"[Strings]\nGUI:Ok=OK\n"),
             ],
@@ -1294,6 +1297,10 @@ mod tests {
         let folder = ModFolder::open(root.path(), None).unwrap();
         assert!(folder.is_prepared());
         assert_eq!(fs::read(folder.join("rulesmd.ini")).unwrap(), b"[General]\n");
+        assert_eq!(
+            fs::read(folder.join("veraprofile.json")).unwrap(),
+            b"{\"version\":1}\n"
+        );
         assert_eq!(
             fs::read(folder.join("strings.ini")).unwrap(),
             b"[Strings]\nGUI:Ok=Fine\n"

@@ -90,7 +90,7 @@ impl MinimapPlayfieldProjection {
         grid: &TerrainGrid,
         resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: &str,
         bounds: Option<PlayfieldBounds>,
         current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,

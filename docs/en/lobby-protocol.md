@@ -159,6 +159,7 @@ Commands and their payloads:
 | `kick` | `{name,keep_out?}` |
 | `ladder` | `{names:[name]}` |
 | `balance` | `{}` |
+| `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 
 `chat` reaches the other members of the sender's room, or with `visit:true` of the lobby
 they visit, and with `to` only those it names, by exact name; it succeeds when `to` names
@@ -307,6 +308,7 @@ Event kinds and payloads:
 | `kicked` | `{channel:<Channel>,user:<Member>,by:<Member>}` |
 | `ladder` | `{season,records:[{name,points,os,rank,wins,losses,disconnects}],high_scores:[{name,points,rank}]}` |
 | `balance` | `{teams:[{name,team}]}` |
+| `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 | `error` | `{code,message}` |
 
 A `chat` event's `sent_at` is the Unix time in seconds the service sent it. Games
@@ -402,7 +404,8 @@ The client stages a Start click while it publishes the final assignments from
 its existing assignment owner. It does not send `start` with an earlier revision.
 A changed publication clears every prior ready/map acknowledgement, and each
 guest's client accepts the final displayed settings by itself once it has the
-verified map; players never ready up by hand. Only after the matching options
+verified map; players ready up by hand only before Start, in a room whose host
+turned [Auto-ready](#auto-ready) off. Only after the matching options
 revision and every fresh acknowledgement arrive does the retained Start request
 reach the server. A local optimistic choice cannot be accepted before its host
 options echo. While the request is staged, the host's client holds its own
@@ -689,6 +692,10 @@ address. It may name the player's address in `Vera-Client-Address` together with
 per-address limits on the named address. Without a `GATEWAY_KEY` of at least 32
 characters, or with another key, the named address is ignored and the request's own
 address counts. A gateway refuses to start with a key shorter than 32 characters.
+With that key and no `Vera-Client-Address`, the gateway itself reads the relays the
+lobby knows (`POST /v1/gateway/relays`, in `tools/wasm/gateway/README.md`). Its players
+get a relay an operator added while the lobby runs only once it has said it forwards
+there.
 
 A client that names a version ([sign-in headers](#sign-in-headers)) older than 0.2.7 is
 refused at sign-in with 426
@@ -719,8 +726,8 @@ Where the join could not tell, since one of the games names no build, `VersionMi
 with both agreement `version` strings goes to the room once when a member's `ready` or
 `map_status` names another one than the host's, since such a room cannot start.
 A member on the host's build whose `rules_digest` differs from the host's makes the room
-hear one line naming them (`LobbyRulesMismatch`, which has only `name`). As the CnCNet
-client compares a joining player's files with the host's at once, such a member is named
+hear one line naming them (`LobbyRulesMismatch`, which has only `name`). A joining
+player's rules are compared against the host's at once, so such a member is named
 as soon as they and the host have sent `ready` or `map_status` for the room's settings,
 which every game does when the settings reach it. With a generated map (`random_map`)
 both must also have reported `map_status` 1: before it, its game names the rules without
@@ -751,7 +758,7 @@ six file names, then `LobbyMoreFiles` with the `count` left). A mod or Ares sett
 differs when the other side has another or none; file names compare ignoring case, and
 when the other side changes no files, every file of the named side's `count` differs.
 Games without a key show its English `text`. VERA shows these lines, and the version and
-build lines above, in red, as the CnCNet client shows its modified-files warning; a game
+build lines above, in red to highlight modified-files warnings; a game
 before it shows them as the lobby's other lines.
 
 Each `join` of the public channel gives the joining session one `chat` line from the
@@ -895,11 +902,33 @@ field stays out of `launch.options`, which games read strictly.
 | missing or `true` | Accepts each revision as soon as it can, as before this switch. Its Accept, in the host's Start place, only shows Accept or Ready, greyed. |
 | `false` | Waits for its player: Accept (or the ready star on its own row) sends `ready`, the button then reads Ready, pressed, and a second click sends `ready:false`. A chat line tells the player once each time the host switches it. |
 
+Nothing the host publishes from Start on carries `auto_ready`, also while its switch is
+off. Start's final settings are a new revision, which clears every ready, and they only
+resolve what the room already agreed to (the Random picks), so each guest's game accepts
+them by itself and the start does not wait for a second click; a guest cannot take its ready
+back while the start is under way. If that start ends with the room still open (the host
+aborts its countdown, the lobby refuses it, or it times out), the host publishes its options
+once more with `auto_ready:false`: the guests are told again and accept by hand again.
+
 The lobby checks only the field's type and passes it on with the options; readiness and the
 start check are the same as in any room. A game from before the field ignores it and accepts
 by itself. A lobby without `auto_ready_option` gets no field, and the host's Auto-ready
 stays ticked and greyed. Quick Match rooms never carry it. A LAN host's Auto-ready rides in
 its options the same way (`auto_ready`, missing is on).
+
+## Start prompt
+
+A lobby that lists `start_prompt` in the sign-in's `features` carries the host's call for
+Accept, the online form of the original game's LAN start prompt. In VERA's room the host's
+Start stays pressable to such a lobby: a press while anyone has not accepted the current
+options starts nothing, sends `start_prompt` with an empty payload and tells the host whom
+it waits for. Only the room's host may send it (403 otherwise). The lobby sends an empty
+`start_prompt` event to each other member who has not accepted the room's current revision,
+never to the host, and may drop a prompt that comes within a few seconds of the last one.
+A guest's game shows the line that asks for Accept and, in another window, calls its player
+(a taskbar flash, a Dock bounce or an urgency hint). A game that does not know the event
+ignores it. To a lobby without the feature, the host's Start stays greyed until everyone is
+ready.
 
 ## Watching
 

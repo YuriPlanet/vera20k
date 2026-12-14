@@ -137,20 +137,20 @@ pub fn cell_render_state(
         .unwrap_or(if state <= 8 { Axis::NS } else { Axis::EW });
     let render = match overlay {
         0x4A..=0x4D => DamageState::Healthy {
-            variant: overlay - 0x4A,
+            variant: (overlay - 0x4A) as u8,
         },
         0x4E..=0x52 => DamageState::Damaged,
         0x53..=0x56 => DamageState::Healthy {
-            variant: overlay - 0x53,
+            variant: (overlay - 0x53) as u8,
         },
         0x57..=0x5B => DamageState::Damaged,
         0x64 | 0x65 => return None,
         0xCD..=0xD0 => DamageState::Healthy {
-            variant: overlay - 0xCD,
+            variant: (overlay - 0xCD) as u8,
         },
         0xD1..=0xD5 => DamageState::Damaged,
         0xD6..=0xD9 => DamageState::Healthy {
-            variant: overlay - 0xD6,
+            variant: (overlay - 0xD6) as u8,
         },
         0xDA..=0xDE => DamageState::Damaged,
         0xE7 | 0xE8 | 0xFF => return None,

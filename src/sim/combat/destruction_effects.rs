@@ -775,8 +775,7 @@ pub(crate) fn unit_sinks_on_death(
     // default with a strict `Weight >` comparison; the retail FCOMP gate
     // keeps `>=`. Choose the default per switch so a Phobos game matches the
     // extension without changing stock play.
-    let phobos_default_sinks =
-        type_gate && object.weight > rules.general.ship_sinking_weight;
+    let phobos_default_sinks = type_gate && object.weight > rules.general.ship_sinking_weight;
     let sinks = if rules.phobos() {
         object
             .sinkable()
@@ -1534,6 +1533,100 @@ impl Simulation {
             building.building.no_survivor.mark();
         }
     }
+}
+
+/// Phobos `TerrainTypeExt::PlayDestroyEffects` (`Ext/TerrainType/Body.cpp`),
+/// reached by `TerrainClass_TakeDamage_NowDead_Add @ 0x0071BB2C`. It plays
+/// `DestroySound=` positionally first, then constructs one `DestroyAnim=`
+/// entry chosen by `ScenarioClass::Random.RandomRanged(0, len - 1)`. Only
+/// the per-game Phobos switch consumes either field.
+pub(crate) fn play_terrain_destroy_effects(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    receiver_fixture: &ReceiverFixture,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    effect_anims: &EffectAnims,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    type_name: &str,
+    coord: AnimWorldCoord,
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(terrain_type) = rules.terrain_object_type_case_insensitive(type_name) else {
+        return;
+    };
+    let ext = &terrain_type.phobos_terrain_ext;
+    if let Some(sound_id) = ext.destroy_sound.as_deref()
+        && super::world_receiver::callbacks_enabled(receiver_fixture)
+        && super::world_receiver::sound_enabled_in(receiver_fixture)
+    {
+        sounds.emit(SimSoundEvent::VocAtCoord {
+            sound_id: rules.sound_name(sound_id),
+            coordinate: crate::sim::components::DriveCoord {
+                x: coord.x,
+                y: coord.y,
+                z: coord.z,
+            },
+            flags: 0,
+        });
+    }
+    if ext.destroy_anim.is_empty() {
+        return;
+    }
+    let Some(anim) = ext
+        .destroy_anim
+        .get(rng.next_range_i32_inclusive(0, ext.destroy_anim.len() as i32 - 1) as usize)
+    else {
+        return;
+    };
+    let anim = anim.clone();
+    let mut anims = Vec::new();
+    emit_death_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        receiver_fixture,
+        sounds,
+        projectiles,
+        waves,
+        houses,
+        effect_anims,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        &mut anims,
+        &anim,
+        DeathAnimSpawn::at(coord, 0),
+    );
 }
 
 /// One Scenario `Next() % count` pick from a non-empty anim list.

@@ -73,6 +73,7 @@ fn respond(sim: &mut Simulation, rules: &RuleSet) {
         &sim.map,
         &sim.power_states,
         &mut sim.trigger_runtime,
+        &sim.ext_modules,
         rules,
         1,
         2,
@@ -545,4 +546,101 @@ fn commander_control_suppresses_native_base_defense_response() {
             .or(defender_mission.queued().known()),
         Some(MissionType::Rescue | MissionType::AreaGuard)
     ));
+}
+
+/// A computer house whose `Forces` a Wasm module claims (RFC 0001 6i), as a
+/// bot seat's are, places its units by order: its building under attack
+/// calls no defender, draws nothing and arms no cooldown, as with VERA AI's
+/// commander. The native AI's house, and one whose module claims only the
+/// other domains, still send the defender to Rescue or Area Guard.
+#[test]
+fn a_module_driven_house_calls_no_base_defense_response() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::combat::BaseDefenseResponseCallSite;
+    use crate::sim::mission::MissionType;
+    use vera20k_wasm_ext_abi::{DOMAIN_ALL, DOMAIN_FORCES, Status};
+
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nComputerBaseDefenseResponse=3\nBaseDefenseDelay=0.25\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=POWR\n\
+         [InfantryTypes]\n0=E1\n[Warheads]\n0=SA\n\
+         [POWR]\nStrength=500\nCost=800\n\
+         [E1]\nStrength=125\nSpeed=4\nSight=5\nThreatPosed=10\nPrimary=M60\n\
+         [M60]\nDamage=15\nROF=20\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    for (claim, responds) in [
+        (0, true),
+        (DOMAIN_ALL & !DOMAIN_FORCES, true),
+        (DOMAIN_FORCES, false),
+        (DOMAIN_ALL, false),
+    ] {
+        let mut sim = rival_arena(&rules, 7);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let victim = sim
+            .spawn_object("POWR", "Russians", 8, 8, 0, &rules)
+            .unwrap();
+        let defender = sim
+            .spawn_object("E1", "Russians", 14, 14, 0, &rules)
+            .unwrap();
+        let attacker = sim
+            .spawn_object("E1", "Americans", 10, 8, 0, &rules)
+            .unwrap();
+        if claim != 0 {
+            assert_eq!(
+                sim.claim_for_test("Russians", claim as u8, &rules),
+                Status::Ok
+            );
+        }
+        let mission = |sim: &Simulation| {
+            let mission = sim.entities().mission(defender).unwrap();
+            (mission.current(), mission.queued())
+        };
+        let before = (mission(&sim), sim.scenario_rng.state());
+        sim.respond_to_base_attack(
+            &rules,
+            BaseDefenseResponseCallSite::BuildingPrelude,
+            victim,
+            attacker,
+        );
+        sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+        let frame = sim.session.binary_frame() as i32;
+        let cooled = sim
+            .entities()
+            .get(attacker)
+            .unwrap()
+            .seldom
+            .base_defense_response
+            .cooldown_expired(frame);
+        if responds {
+            assert_eq!(
+                sim.entities().attack_target_of(defender),
+                Some(TargetKind::Entity(attacker)),
+                "claim {claim:#b}"
+            );
+            let (current, queued) = mission(&sim);
+            assert!(
+                matches!(
+                    current.known().or(queued.known()),
+                    Some(MissionType::Rescue | MissionType::AreaGuard)
+                ),
+                "claim {claim:#b}"
+            );
+        } else {
+            assert_eq!(
+                sim.entities().attack_target_of(defender),
+                None,
+                "claim {claim:#b}"
+            );
+            assert_eq!(
+                (mission(&sim), sim.scenario_rng.state()),
+                before,
+                "claim {claim:#b}: no order, no draw"
+            );
+            assert!(cooled, "claim {claim:#b}: no cooldown");
+        }
+    }
 }

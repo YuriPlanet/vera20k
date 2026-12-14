@@ -6,6 +6,7 @@
 
 use crate::render::locomotor_visual::HighTerrainLift;
 use crate::util::config::GameConfig;
+use crate::util::play_profiles::ActiveModProfile;
 
 /// The loaded `VERA.INI`, read-only after start-up.
 pub struct Config {
@@ -14,6 +15,9 @@ pub struct Config {
     /// fails. Set once at process start from `GameConfig::load()`; not
     /// mutated afterwards.
     game_config: Option<GameConfig>,
+    /// Active mod context (and optional mod-shipped `veraprofile.json`) for
+    /// Play Profiles, read once at start-up and immutable for the launch.
+    active_mod_profile: Option<ActiveModProfile>,
     /// Keep external option writers out until this game session closes.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     profile_lock: Option<std::fs::File>,
@@ -24,9 +28,15 @@ impl Config {
     pub fn new(game_config: Option<GameConfig>) -> Self {
         Self {
             game_config,
+            active_mod_profile: None,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             profile_lock: None,
         }
+    }
+
+    pub fn with_active_mod_profile(mut self, active_mod_profile: Option<ActiveModProfile>) -> Self {
+        self.active_mod_profile = active_mod_profile;
+        self
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -39,6 +49,11 @@ impl Config {
     /// executable-root discovery failed.
     pub fn game_config(&self) -> Option<&GameConfig> {
         self.game_config.as_ref()
+    }
+
+    /// Active mod context and optional shipped Play Profile for this launch.
+    pub fn active_mod_profile(&self) -> Option<&ActiveModProfile> {
+        self.active_mod_profile.as_ref()
     }
 
     /// Client presentation preference; the simulation never reads this option.

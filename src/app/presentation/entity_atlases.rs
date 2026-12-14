@@ -31,10 +31,7 @@ pub fn atlas_check_finds_miss(
 
 /// The presentation-owned light transaction's pass work
 /// ([`MatchLighting::after_pass`](crate::app::presentation::lighting::MatchLighting::after_pass)).
-pub fn refresh_cell_lighting(
-    sim_runtime: &SimHost,
-    presentation: &mut MatchPresentationState,
-) {
+pub fn refresh_cell_lighting(sim_runtime: &SimHost, presentation: &mut MatchPresentationState) {
     let Some(runtime) = sim_runtime.runtime() else {
         return;
     };
@@ -42,10 +39,11 @@ pub fn refresh_cell_lighting(
         return;
     };
     let detail_level = presentation.in_game_options().detail_level;
-    presentation
-        .effects_mut()
-        .lighting_mut()
-        .after_pass(terrain, &runtime.simulation, detail_level);
+    presentation.effects_mut().lighting_mut().after_pass(
+        terrain,
+        &runtime.simulation,
+        detail_level,
+    );
 }
 
 /// Admit the voxel models and grow the SHP atlas when the atlas check finds a
@@ -138,7 +136,10 @@ pub fn upsert_occupied_overlay_render_entries(
     presentation: &mut MatchPresentationState,
     candidates: Vec<crate::map::overlay::OverlayEntry>,
 ) {
-    let synced = presentation.map_view_mut().overlays_mut().upsert_occupied(candidates);
+    let synced = presentation
+        .map_view_mut()
+        .overlays_mut()
+        .upsert_occupied(candidates);
     if synced != 0 {
         log::trace!(
             "Synced {} occupied cells from OverlayGrid to state.overlays",
@@ -166,7 +167,12 @@ mod tests {
     use super::upsert_overlay_entries;
     use crate::map::overlay::OverlayEntry;
 
-    fn entry(rx: u16, ry: u16, overlay_id: u8, frame: u8) -> OverlayEntry {
+    fn entry(
+        rx: u16,
+        ry: u16,
+        overlay_id: crate::rules::overlay_types::OverlayId,
+        frame: u8,
+    ) -> OverlayEntry {
         OverlayEntry {
             rx,
             ry,

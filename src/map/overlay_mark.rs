@@ -24,7 +24,7 @@ use crate::map::bridge_facts::{BridgeStampFamily, high_bridge_stamp_for_overlay}
 use crate::map::cell_index::NativeCellIdentity;
 use crate::rules::crate_rules::CrateRules;
 use crate::rules::locomotor_type::SpeedType;
-use crate::rules::overlay_types::{OverlayTypeFlags, OverlayTypeRegistry};
+use crate::rules::overlay_types::{OverlayId, OverlayTypeFlags, OverlayTypeRegistry};
 use crate::rules::terrain_rules::LandType;
 use crate::rules::tiberium_type::{TiberiumTypeId, TiberiumTypeRegistry};
 use crate::util::direction::DIRECTION_DELTAS;
@@ -35,14 +35,14 @@ pub const NO_OVERLAY: i32 = -1;
 const MARK_MAX_SLOPE: u8 = 4;
 /// `0x005FC5DD`: the one identity the slope gate admits on any slope
 /// (retail `VEINHOLEDUMMY`).
-const MARK_STEEP_SLOPE_EXCEPTION_ID: u8 = 0xB2;
+const MARK_STEEP_SLOPE_EXCEPTION_ID: OverlayId = 0xB2;
 /// `0x005FC65D`: the TS veinhole identity (retail `USELESS`).
-const VEINHOLE_ID: u8 = 0xA7;
+const VEINHOLE_ID: OverlayId = 0xA7;
 /// `0x005FC6C5`: the TS veins identity (retail `DUMMYOLD`).
-const VEINS_ID: u8 = 0x7E;
+const VEINS_ID: OverlayId = 0x7E;
 /// `0x005FD044`: the identity whose ordinary admission rereads the slope
 /// after `0x004834A0` (retail `TIB01`).
-const SLOPE_RECHECK_ID: u8 = 0x66;
+const SLOPE_RECHECK_ID: OverlayId = 0x66;
 /// `0x005FD171..0x005FD177`: the CellAnim's offset from the Overlay's
 /// Location on both X and Y.
 const CELL_ANIM_OFFSET_LEPTONS: i32 = 0x180;
@@ -50,7 +50,7 @@ const CELL_ANIM_OFFSET_LEPTONS: i32 = 0x180;
 /// `OverlayClass::Mark @ 0x005FC5CD..0x005FC5E3`: the common unsigned slope
 /// gate on `CellClass+0x11C`, before every derived arm. Literal `0xB2` is
 /// exempt.
-const fn overlay_mark_accepts_slope(overlay_id: u8, slope: u8) -> bool {
+const fn overlay_mark_accepts_slope(overlay_id: OverlayId, slope: u8) -> bool {
     slope <= MARK_MAX_SLOPE || overlay_id == MARK_STEEP_SLOPE_EXCEPTION_ID
 }
 
@@ -60,9 +60,9 @@ const fn overlay_mark_accepts_slope(overlay_id: u8, slope: u8) -> bool {
 /// comparison of types is an index comparison here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MarkCrateImages {
-    pub water: Option<u8>,
-    pub crate_img: Option<u8>,
-    pub wood: Option<u8>,
+    pub water: Option<OverlayId>,
+    pub crate_img: Option<OverlayId>,
+    pub wood: Option<OverlayId>,
 }
 
 impl MarkCrateImages {
@@ -81,7 +81,7 @@ impl MarkCrateImages {
 #[derive(Clone, Copy)]
 pub struct OverlayMarkRequest<'a> {
     /// `OverlayTypeClass+0x294` (ArrayIndex) of `OverlayClass+0xAC`.
-    pub overlay_id: u8,
+    pub overlay_id: OverlayId,
     pub flags: &'a OverlayTypeFlags,
     /// The packed cell `this->vt+0x1B8` reports (`0x005FC5A6`).
     pub cell: (i16, i16),
@@ -157,7 +157,7 @@ pub trait OverlayMarkHost {
     fn write_identity(
         &mut self,
         cell: NativeCellIdentity,
-        overlay_id: u8,
+        overlay_id: OverlayId,
     ) -> Result<(), Self::Error>;
     /// The literal `CellClass+0x11E` store, with or without an identity.
     fn write_data(&mut self, cell: NativeCellIdentity, data: u8) -> Result<(), Self::Error>;
@@ -286,7 +286,7 @@ pub fn mark_overlay<H: OverlayMarkHost>(
     // 0x005FD079..0x005FD099: an existing Overrides=yes overlay keeps the
     // cell, outside the bracket only.
     let overridden = !scenario_init
-        && u8::try_from(host.identity(anchor))
+        && OverlayId::try_from(host.identity(anchor))
             .ok()
             .and_then(|existing| request.registry.flags(existing))
             .is_some_and(|existing| existing.overrides);
@@ -323,7 +323,7 @@ pub fn mark_overlay<H: OverlayMarkHost>(
         })?;
         let tiberium = match (
             request.tiberium_types,
-            u8::try_from(host.identity(anchor)).ok(),
+            OverlayId::try_from(host.identity(anchor)).ok(),
         ) {
             (Some(types), Some(identity)) => request
                 .registry
@@ -364,7 +364,7 @@ fn germinate<H: OverlayMarkHost>(
     let Some(tiberium_types) = request.tiberium_types else {
         return Ok(());
     };
-    let receiver = u8::try_from(host.identity(anchor)).ok();
+    let receiver = OverlayId::try_from(host.identity(anchor)).ok();
     let origin = host.coord(anchor);
     let germinated = crate::map::tiberium_cell::spread_cell_germinate_without_randomization(
         tiberium_types,
@@ -374,7 +374,7 @@ fn germinate<H: OverlayMarkHost>(
         |coord| {
             let neighbor = host.cell(coord);
             (
-                u8::try_from(host.identity(neighbor)).ok(),
+                OverlayId::try_from(host.identity(neighbor)).ok(),
                 host.data(neighbor),
             )
         },
@@ -390,7 +390,7 @@ fn germinate<H: OverlayMarkHost>(
 fn mark_wall<H: OverlayMarkHost>(
     host: &mut H,
     anchor: NativeCellIdentity,
-    id: u8,
+    id: OverlayId,
 ) -> Result<OverlayMarkOutcome, H::Error> {
     if !host.wall_clear_to_build(anchor)? {
         return Ok(OverlayMarkOutcome::WallRefused);
@@ -466,7 +466,8 @@ const LOW_BRIDGE_CROSS_ROWS: [[(i16, i16); 3]; 2] =
     [[(-1, 0), (0, 0), (1, 0)], [(0, -1), (0, 0), (0, 1)]];
 
 impl LowBridgeTables {
-    fn for_trigger(id: u8) -> Option<(&'static Self, usize)> {
+    fn for_trigger(id: OverlayId) -> Option<(&'static Self, usize)> {
+        let id = u8::try_from(id).ok()?;
         [&WOOD_LOW_BRIDGE, &CONCRETE_LOW_BRIDGE]
             .into_iter()
             .find(|tables| (tables.first..=tables.first + 3).contains(&id))
@@ -514,7 +515,7 @@ fn mark_low_bridge<H: OverlayMarkHost>(
     let mut target = start;
     for data in 0..3u8 {
         let cell = host.cell(target);
-        host.write_identity(cell, tables.fixed[trigger])?;
+        host.write_identity(cell, OverlayId::from(tables.fixed[trigger]))?;
         host.write_data(cell, data)?;
         host.recalc(cell)?;
         target = step(target, row_direction);
@@ -550,7 +551,10 @@ fn mark_low_bridge<H: OverlayMarkHost>(
         for (data, delta) in LOW_BRIDGE_CROSS_ROWS[cross].into_iter().enumerate() {
             let cell = host.cell(offset(work, delta));
             let variant = (host.next_scenario_raw() & 3) as u8;
-            host.write_identity(cell, tables.body_base[cross].wrapping_add(variant))?;
+            host.write_identity(
+                cell,
+                OverlayId::from(tables.body_base[cross].wrapping_add(variant)),
+            )?;
             host.write_data(cell, data as u8)?;
             host.recalc(cell)?;
         }
@@ -566,7 +570,7 @@ mod tests {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Call {
-        Identity((i16, i16), u8),
+        Identity((i16, i16), OverlayId),
         Data((i16, i16), u8),
         Draw,
         Passable(SpeedType, bool),
@@ -680,7 +684,7 @@ mod tests {
         fn write_identity(
             &mut self,
             cell: NativeCellIdentity,
-            overlay_id: u8,
+            overlay_id: OverlayId,
         ) -> Result<(), Self::Error> {
             self.calls
                 .push(Call::Identity(self.coord(cell), overlay_id));
@@ -793,7 +797,7 @@ mod tests {
         (registry, tiberium_types): &(OverlayTypeRegistry, TiberiumTypeRegistry),
         crate_images: MarkCrateImages,
         cell: (i16, i16),
-        overlay_id: u8,
+        overlay_id: OverlayId,
     ) -> Result<OverlayMarkOutcome, &'static str> {
         let request = OverlayMarkRequest {
             overlay_id,

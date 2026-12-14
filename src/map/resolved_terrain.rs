@@ -35,6 +35,7 @@ use crate::map::theater::{self, TheaterData, TileKey, TilesetLookup};
 use crate::map::tile_variant_selector::TileVariantSelectionContext;
 use crate::map::tube_facts::{NativeTubeCellIndex, TubeFact, TubeId};
 use crate::map::tubes::NativeMapTubeReceipt;
+use crate::rules::overlay_types::OverlayId;
 use crate::rules::overlay_types::{
     OverlayTypeFlags, OverlayTypeRegistry, clears_tiberium_on_slope, retained_overlay_land,
     uses_early_recalc_land_branch,
@@ -92,6 +93,7 @@ pub use native_cell::{NativeCellQuery, SharedCellDummy, SharedCellDummySnapshot}
 use recalc_catalog::BridgeRecalcCatalog;
 pub use recalc_catalog::BridgeRecalcCatalogError;
 pub use saved_terrain::{SavedCellLandValues, SavedTerrainError, SavedTerrainTemplate};
+pub use terrain_cells::HotTerrainCell;
 #[cfg(any(test, feature = "test-support"))]
 pub use tests::{
     bridge_constructor_terrain, install_bridge_batch_test_catalog,
@@ -100,7 +102,6 @@ pub use tests::{
     install_tunnel_repair_test_catalog, install_water_repair_test_catalog,
     install_water_repair_test_catalog_with_rules,
 };
-pub use terrain_cells::HotTerrainCell;
 pub use tubes::NativeTubeRegistryBindError;
 
 /// Exact overlay portion of RecalcZoneType. `Some(GROUND)` is the terminal
@@ -195,6 +196,11 @@ pub(crate) fn recalc_zone_type_for_wheel_block(
     } else if terrain_object_occupation == Some(7) {
         zone_class::WALL
     } else if terrain_object_occupation.is_some() {
+        // `RecalcZoneType @ 0x00483C80` picks the Building column from the
+        // cell's Terrain pointer, not from its occupation dword, so a Phobos
+        // `IsPassable` Terrain whose bits `0x71C110` zeroed still lands here.
+        // Passability comes from `CellClass_CheckPassability @ 0x483DDF`,
+        // which reads the zeroed bits, not from this cached zone.
         zone_class::BUILDING
     } else {
         zone_class::GROUND
@@ -233,7 +239,7 @@ pub enum BridgeDirection {
 impl BridgeDirection {
     /// The direction of a bridge overlay class: BRIDGE1/BRIDGEB1 (24/237) run
     /// EW, BRIDGE2/BRIDGEB2 (25/238) NS, and every other bridge overlay is low.
-    pub fn from_overlay_id(overlay_id: u8) -> Self {
+    pub fn from_overlay_id(overlay_id: OverlayId) -> Self {
         match overlay_id {
             24 | 237 => Self::EastWest,
             25 | 238 => Self::NorthSouth,
@@ -255,7 +261,7 @@ pub struct BridgeLayer {
 impl BridgeLayer {
     /// A high deck sits four levels above `level` (HighBridgeHeight=4); a low
     /// deck sits at ground level.
-    pub fn for_overlay(overlay_id: u8, level: u8) -> Self {
+    pub fn for_overlay(overlay_id: OverlayId, level: u8) -> Self {
         let direction = BridgeDirection::from_overlay_id(overlay_id);
         let deck_level = match direction {
             BridgeDirection::Low => level,
@@ -523,7 +529,8 @@ pub fn scheduler_anim_roots(
     //Overlay Mark's CellAnim must already use the ordinary bound Anim owner.
     roots.extend(
         (0..overlay_registry.len())
-            .filter_map(|index| u8::try_from(index).ok())
+            .filter_map(|index| OverlayId::try_from(index).ok())
+            .filter(|&id| id != crate::rules::overlay_types::NO_OVERLAY_ID)
             .filter_map(|id| overlay_registry.flags(id))
             .filter(|flags| flags.tiberium)
             .filter_map(|flags| flags.cell_anim.as_deref())
@@ -1256,8 +1263,8 @@ fn overlay_passability_flags(registry: Option<&OverlayTypeRegistry>) -> Vec<Over
     let Some(registry) = registry else {
         return Vec::new();
     };
-    // `OverlayCell` stores the `+0x44` identity as a byte.
-    (0..=u8::MAX)
+    // `OverlayCell` stores the `+0x44` identity as a word in the wide format.
+    (0..u16::MAX)
         .map_while(|id| registry.flags(id))
         .map(|flags| OverlayPassability {
             wall: flags.wall,
@@ -1998,6 +2005,35 @@ mod mutation_epoch_tests {
         let stable = grid.mutation_epoch();
         grid.set_terrain_object_occupation((5, 5), Some(1));
         assert_eq!(grid.mutation_epoch(), stable);
+    }
+
+    /// Phobos `IsPassable` keeps the Terrain in the cell but zeroes its bits
+    /// (`0x71C110`), and the cell reads as completely passable (`0x483DDF`).
+    /// `RecalcZoneType @ 0x00483C80` still files the cell under Building,
+    /// because that column comes from the Terrain pointer and not its dword;
+    /// only the passability readers consult the zeroed bits.
+    #[test]
+    fn zero_terrain_occupation_keeps_the_building_zone_but_stops_blocking() {
+        let mut grid =
+            ResolvedTerrainGrid::from_cells(1, 1, vec![ResolvedTerrainCell::clear_for_test(0, 0)]);
+        let land_zone = grid.cell(0, 0).unwrap().zone_type;
+        assert_eq!(land_zone, zone_class::GROUND);
+
+        grid.set_terrain_object_occupation((0, 0), Some(0));
+        let cell = grid.cell(0, 0).unwrap();
+        assert_eq!(
+            cell.terrain_object_occupation,
+            Some(0),
+            "the cell must still report a Terrain for the radar colour"
+        );
+        assert!(!cell.terrain_object_blocks);
+        assert!(!cell.ground_walk_blocked);
+        assert_eq!(cell.zone_type, zone_class::BUILDING);
+
+        grid.set_terrain_object_occupation((0, 0), Some(4));
+        assert_eq!(grid.cell(0, 0).unwrap().zone_type, zone_class::BUILDING);
+        grid.set_terrain_object_occupation((0, 0), Some(7));
+        assert_eq!(grid.cell(0, 0).unwrap().zone_type, zone_class::WALL);
     }
 }
 

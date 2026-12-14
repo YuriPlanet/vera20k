@@ -283,6 +283,7 @@ impl WolCapture {
                         owners.match_state.sim_runtime.rules(),
                     );
                     crate::app::shell_network_setup::poll(
+                        &mut *owners.platform,
                         owners.config,
                         owners.renderer,
                         route,

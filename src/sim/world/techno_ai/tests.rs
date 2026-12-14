@@ -609,6 +609,7 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
+                &sim.ext_modules,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
                 1,
@@ -630,6 +631,73 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
             MissionType::Hunt
         };
         assert_eq!(step(&mut sim), (false, 0, false, Some(calm)), "{human}");
+    }
+}
+
+/// A computer house whose `Forces` a Wasm module claims (RFC 0001 6i), as a
+/// bot seat's are, places its units by order: its berserk object calms down
+/// into Guard, as a player's does, instead of the computer's Hunt
+/// (`0x006F9F0D..0x006F9F6E`). The native AI's house, and one whose module
+/// claims only the other domains, still hunt.
+#[test]
+fn a_module_driven_berserk_object_calms_down_into_guard() {
+    use vera20k_wasm_ext_abi::{DOMAIN_ALL, DOMAIN_FORCES, Status};
+
+    let rules = passive_rules();
+    for (claim, calm) in [
+        (0, MissionType::Hunt),
+        (DOMAIN_ALL & !DOMAIN_FORCES, MissionType::Hunt),
+        (DOMAIN_FORCES, MissionType::Guard),
+        (DOMAIN_ALL, MissionType::Guard),
+    ] {
+        let mut sim = Simulation::new();
+        insert_scannable(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            "Soviet",
+            "MTNK",
+            EntityCategory::Unit,
+        );
+        let soviet = sim.interner.intern("Soviet");
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                soviet, 0, None, false, 0, 10,
+            ));
+        if claim != 0 {
+            assert_eq!(
+                sim.claim_for_test("Soviet", claim as u8, &rules),
+                Status::Ok
+            );
+        }
+        let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+        let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
+        hot.mission_mut().apply_test_fixture(fixture);
+        actor.berserk.set_active_for_test(true);
+        actor.berserk.set_timer_for_test(1);
+        berserk_step(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ext_modules,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            1,
+            &rules,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
+        let (actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+        assert!(!actor.berserk.is_active(), "claim {claim:#b}");
+        assert_eq!(
+            actor_hot.mission().queued().known(),
+            Some(calm),
+            "claim {claim:#b}"
+        );
     }
 }
 

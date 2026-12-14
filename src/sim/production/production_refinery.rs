@@ -72,26 +72,26 @@ pub(crate) fn building_free_unit_site(
             if entity.category() != EntityCategory::Structure || status.is_dying() {
                 return None;
             }
-        let object = interner.object_type(entity.type_ref(), rules)?;
-        let human = houses
-            .get(&entity.owner())
-            .is_some_and(|house| house.uses_player_rules(session.rule_policy()));
-        if human
-            && entity.production_start_price() != 0
-            && entity.production_start_price() <= rules.type_cost(object)
-        {
-            return None;
-        }
-        let (width, height) = entity.seldom.type_facts.foundation().dimensions();
-        Some(FreeUnitSite {
-            owner: entity.owner(),
-            building_type: entity.type_ref(),
-            rx: entity.position.rx(),
-            ry: entity.position.ry(),
-            width,
-            height,
+let object = interner.object_type(entity.type_ref(), rules)?;
+            let human = houses
+                .get(&entity.owner())
+                .is_some_and(|house| house.uses_player_economy_or_combat_rules(session.rule_policy()));
+            if human
+                && entity.production_start_price() != 0
+                && entity.production_start_price() <= rules.type_cost(object)
+            {
+                return None;
+            }
+            let (width, height) = entity.seldom.type_facts.foundation().dimensions();
+            Some(FreeUnitSite {
+                owner: entity.owner(),
+                building_type: entity.type_ref(),
+                rx: entity.position.rx(),
+                ry: entity.position.ry(),
+                width,
+                height,
+            })
         })
-    })
 }
 
 /// A building's owner, type, cell and foundation, for its FreeUnit.
@@ -326,12 +326,9 @@ fn refund_free_unit(
     owner_id: InternedId,
     unit_type: &str,
 ) -> i32 {
-    let refund = match (
-        rules.object(unit_type),
-        houses.get(&owner_id),
-        Simulation::house_cost_factors(houses, owner_id),
-    ) {
-        (Some(object), Some(house), Some(factors)) => {
+    let refund = match (rules.object(unit_type), houses.get(&owner_id)) {
+        (Some(object), Some(house)) => {
+            let factors = house.cost_factors_for(object);
             super::type_refund(rules, object, house, &factors, session.rule_policy(), true)
         }
         _ => return 0,

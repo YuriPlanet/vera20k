@@ -343,7 +343,7 @@ impl RuleSet {
         assets: &crate::assets::asset_manager::AssetManager,
         theater_ext: &str,
         theater_name: &str,
-    ) -> std::collections::BTreeSet<u8> {
+    ) -> std::collections::BTreeSet<crate::rules::overlay_types::OverlayId> {
         crate::rules::effect_asset_catalog::resolved_overlay_shp_ids(
             self.overlay_registry(),
             &self.effect_assets,
@@ -587,7 +587,9 @@ impl RuleSet {
         self.buildup_assets.insert_sell_rate_for_test(type_id, rate);
     }
 
-    /// Raw SHP header count used by `TerrainClass::AI` midpoint timing.
+    /// Raw SHP header count `TerrainClass::AI` reads: stock's spawner
+    /// midpoint, Phobos's animated `Stage` reset and the `Frames / 2`
+    /// collapse end.
     pub fn terrain_spawner_frame_count(&self, name: &str) -> Option<u16> {
         self.terrain_assets.frame_count(name)
     }

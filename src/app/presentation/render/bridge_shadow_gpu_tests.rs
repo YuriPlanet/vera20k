@@ -274,7 +274,7 @@ struct RetailBridgeFixture {
     theater: crate::map::theater::TheaterData,
     rules: crate::rules::ruleset::RuleSet,
     registry: OverlayTypeRegistry,
-    names: BTreeMap<u8, String>,
+    names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
 }
 
 impl RetailBridgeFixture {

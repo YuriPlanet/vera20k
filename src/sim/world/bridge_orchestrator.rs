@@ -78,6 +78,7 @@ use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::bridge_state::ramp_repair::{self, Family as HutBridgeFamily};
 use crate::sim::bridge_state::{Axis, BridgeDamageEvent, DispatchPath};
 use crate::sim::bridge_state::{ordinary, rim};
+use crate::sim::cell_rect::NativeStartBounds;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 #[cfg(test)]
@@ -91,7 +92,6 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
-use crate::sim::cell_rect::NativeStartBounds;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -380,7 +380,7 @@ fn hut_destroy_5x5_scan(center: (u16, u16)) -> impl Iterator<Item = (u16, u16)> 
 /// dispatcher proves these are opposite for the bridge overlay subranges:
 /// `0xCD`/`0x4A` families route to `CollapseBridge_EW_*`, which steps in X.
 fn find_destroy_overlay_seed(
-    overlay_at: &impl Fn(u16, u16) -> Option<u8>,
+    overlay_at: &impl Fn(u16, u16) -> Option<crate::rules::overlay_types::OverlayId>,
     scan: &[(u16, u16)],
     family: HutBridgeFamily,
 ) -> Option<(u16, u16, Axis)> {
@@ -393,7 +393,7 @@ fn find_destroy_overlay_seed(
 }
 
 fn canonicalize_hut_destroy_seed(
-    overlay_at: &impl Fn(u16, u16) -> Option<u8>,
+    overlay_at: &impl Fn(u16, u16) -> Option<crate::rules::overlay_types::OverlayId>,
     family: HutBridgeFamily,
     matched: (u16, u16),
     physical_axis: Axis,
@@ -484,7 +484,7 @@ fn bridge_overlay_at(
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     rx: u16,
     ry: u16,
-) -> Option<u8> {
+) -> Option<crate::rules::overlay_types::OverlayId> {
     // Every bridge writer publishes CellClass+44 synchronously; hut searches
     // read that authority.
     resolved_terrain.and_then(|terrain| terrain.cell(rx, ry))?;
@@ -643,7 +643,10 @@ fn apply_hut_damage_retries(host: &mut BridgeDamageDrivers<'_>, target: (i16, i1
     }
 }
 
-fn physical_span_axis_for_destroy_overlay(family: HutBridgeFamily, overlay: u8) -> Option<Axis> {
+fn physical_span_axis_for_destroy_overlay(
+    family: HutBridgeFamily,
+    overlay: crate::rules::overlay_types::OverlayId,
+) -> Option<Axis> {
     let walker_axis = ordinary::axis(i32::from(overlay), family)?;
     match walker_axis {
         Axis::NS => Some(Axis::EW),
@@ -822,7 +825,10 @@ fn spawn_hut_walker_pre_destroy_effects(
     }
 }
 
-fn hut_walker_terminal_cap(family: HutBridgeFamily, physical_axis: Axis) -> u8 {
+fn hut_walker_terminal_cap(
+    family: HutBridgeFamily,
+    physical_axis: Axis,
+) -> crate::rules::overlay_types::OverlayId {
     match (family, physical_axis) {
         (HutBridgeFamily::High, Axis::EW) => 0xE7,
         (HutBridgeFamily::High, Axis::NS) => 0xE8,
@@ -860,7 +866,10 @@ fn measure_extent(
     count
 }
 
-fn in_bridge_band(family: HutBridgeFamily, overlay: u8) -> bool {
+fn in_bridge_band(
+    family: HutBridgeFamily,
+    overlay: crate::rules::overlay_types::OverlayId,
+) -> bool {
     ordinary::member(i32::from(overlay), family)
 }
 
@@ -1385,7 +1394,7 @@ mod tests {
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
         cells: &[(u16, u16)],
-        overlay: u8,
+        overlay: crate::rules::overlay_types::OverlayId,
     ) {
         let terrain = resolved_terrain.expect("seeded terrain");
         let (width, height) = (terrain.width(), terrain.height());
@@ -1397,7 +1406,9 @@ mod tests {
     }
 
     /// A hut-scan overlay reader over the listed CellClass+44 identities.
-    fn overlay_lookup(cells: &[((u16, u16), u8)]) -> impl Fn(u16, u16) -> Option<u8> + '_ {
+    fn overlay_lookup(
+        cells: &[((u16, u16), crate::rules::overlay_types::OverlayId)],
+    ) -> impl Fn(u16, u16) -> Option<crate::rules::overlay_types::OverlayId> + '_ {
         move |x, y| {
             cells
                 .iter()
@@ -1574,7 +1585,7 @@ mod tests {
     #[test]
     fn cabhut_seed_canonicalization_follows_in_band_back_lanes() {
         type Case<'a> = (
-            &'a [((u16, u16), u8)],
+            &'a [((u16, u16), crate::rules::overlay_types::OverlayId)],
             HutBridgeFamily,
             (u16, u16, Axis),
             &'a str,

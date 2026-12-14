@@ -254,7 +254,17 @@ fall between two of those think together on the next one.
   with. A nearby threat can reopen the barracks. Spare cash permits a
   larger infantry budget on land (`RichInfantryCredits=`). On an island
   it builds land units only while its transports have room for
-  them, and units that swim or hover over the water at any time. It builds
+  them, and units that swim or hover over the water at any time. VERA AI
+  (`RepairableReach=yes` in `vera_ai_adaptive.ini`; the historical
+  commanders keep it off) counts a way cut by a fallen bridge as a way it
+  opens while an engineer can get to the bridge's repair hut (one on the
+  far bank only does not count), or while the bridge's ends are still to be
+  looked at for a hut, and a way cut by walls as one its army breaks
+  through: it goes on building land units and plans as on a land map, and
+  only where nothing it can fix opens the way does it turn to the island
+  plan. It also looks at the land way at every think, not once in 900
+  frames, and once the way opens it tries again the buildings its attacks
+  found it could not get at (`ReachRefresh=`). It builds
   more refineries as the match goes on and, once it has its first
   refineries, a war factory and money to spare (or active economy and army
   under `SmartMacro=`), a radar, a battle lab and economy multipliers such as
@@ -282,13 +292,66 @@ fall between two of those think together on the next one.
   refinery of it already serves (ore within 6 cells of a refinery's middle);
   the ore's worth as it lies now and each ore mine or gem drill there counted
   as 2000. With no site worth 1500, the original search places it. Yuri's
-  slave miners deploy where they dig, as before. An engineer goes for a tech
+  slave miners deploy where they dig, as before. VERA AI (`TechSiting=yes`
+  in `vera_ai_adaptive.ini`; the historical commanders keep it off) puts a
+  tech building, one that neither makes units nor defends, nor gathers, nor
+  serves units (radar, battle lab, ore purifier, industrial plant, spy
+  satellite, cloning vats, superweapons, and a power plant that explodes when
+  it dies, as the Nuclear Reactor does), where it is safest from what it
+  knows: among the sites within 20 cells of its base's middle where its
+  player could build it with a cell free round it, the one farthest past its
+  base's middle from the enemy bases it has seen and the start places it has
+  not, out of reach of enemy ships from the water where enemy ships can come
+  (8 cells, or the longest that the enemy ships it has seen fire on land, up
+  to 14), three cells clear of its construction yards, factories and
+  refineries (half its death weapon's spread, and clear of its other tech
+  buildings, for one that explodes), away from enemy units it saw near its
+  base lately, near its defenses and not far from its middle. With
+  `TechWalls=yes` it then walls such a building in with its side's wall (not a
+  Cloning Vats, whose clones walk out of it), the walls right after the
+  building in its plan, where it can legally build the wall, every cell round
+  it takes a wall, the next ring is passable and open, no door or dock building
+  lies within three cells, no wall of its own lies in line close enough to join
+  the ring, and it has its posts' cost and 2000 to spare. It builds the posts
+  first, the corners and a cell every `GuardRange=` along each side, and their
+  free fill puts up the rest; a cell the fill missed is built after. A wall
+  whose ring is closed or whose protected building is gone is not put up
+  elsewhere, nor one that would stand, or fill, beside a door or dock, and a
+  building it sites later keeps a cell free of those walls. VERA AI
+  (`HarvesterRoute=yes` in `vera_ai_adaptive.ini`; the historical commanders
+  keep it off) chooses
+  the ore field for each trip of its War and Chrono Miners: each time one
+  sets out empty, has stood idle 450 frames, or works/searches on a field left
+  with less than it has room for while under half full, it goes to the known
+  field (in sight under Fog of War, or explored outside hostile gaps otherwise)
+  that brings the most per frame for that trip, not to the nearest ore.
+  A trip is the bales it would
+  load there times their worth (gems twice ore, by `Value=`) over the drive
+  there, the loading and the drive back to its nearest refinery (a Chrono
+  Miner jumps back), less what its other harvesters there take first and less
+  when more of them work the field than it has room for. A field that would
+  not fill half its hold is no goal, and a harvester setting out keeps its
+  field unless another brings a fifth more. It leaves out ore within an enemy
+  defense's reach and 3 cells more, within 16 cells of an enemy building it
+  knows or, while some enemy has no building it knows, of a start place it
+  has not seen, away from its base near enemy fighters it saw lately, where
+  two of its harvesters were lost in the last 8100 frames (until 5400 frames
+  after the last), and ore its harvesters cannot drive to. With no such
+  field it leaves them to their own search. What it notes for this (trips,
+  idle time, recent losses) is not saved; a loaded game rebuilds the trips
+  from where its harvesters are headed. An engineer goes for a tech
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
   bridge may be a shorter way in (`MendWays=`). An engineer that comes no
   nearer to a bridge's repair hut for 1800 frames gives that hut up, and its
-  engineers leave it for 9000 frames. Its factories weigh the
+  engineers leave it for 9000 frames. VERA AI (`MendRoutes=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off) mends
+  first the bridge that opens the most: the way to the enemy, then a bridge
+  that joins its home to an ore field it knows, one of its refineries or
+  its miners, however far from its base; with the way to the enemy cut at
+  a fallen bridge whose repair hut it has not seen, it trains an engineer
+  and sends it to look for the hut at the bridge's end. Its factories weigh the
   enemy's fliers as a front of their own, by their share of the enemy units
   it knows, so a fleet of Kirovs draws anti-aircraft by its size
   (`AirFront=`), and weigh the army's edge on each front by its square
@@ -387,6 +450,9 @@ fall between two of those think together on the next one.
   garrisons. It fills its own bunkers first, then sends one infantryman to
   take over nearby empty civilian buildings that change hands when occupied
   (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
+  VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
+  leaves tank bunkers out of its base defenses: it does not drive its
+  vehicles into them, so they would stand empty (`SkipTankBunkers=`).
   Its attack-moving infantry passes empty civilian buildings along the route.
 - **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
   spy is hidden from the commander and from every unit and defense of its

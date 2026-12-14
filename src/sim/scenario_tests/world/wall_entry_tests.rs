@@ -108,7 +108,7 @@ fn wall_fixture() -> (
 }
 
 /// A wall as the map loader leaves it: the overlay cell and the bridge facts.
-fn map_wall(sim: &mut Simulation, overlay: u8, data: u8) {
+fn map_wall(sim: &mut Simulation, overlay: crate::rules::overlay_types::OverlayId, data: u8) {
     sim.test_parts_mut().map
         .overlay_grid
         .as_mut()

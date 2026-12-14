@@ -143,7 +143,7 @@ pub type AgreedIni =
 /// The VERA.INI keys whose values a launcher's network match plays and its
 /// rules digest covers: the launch settings (Ares, Kratos, NPatch, Phobos, RA2
 /// Mode)
-/// and the player's own rule switches that match plays (`cncnet::start_spawn`,
+/// and the player's own rule switches that match plays (`spawn_launch::start_spawn`,
 /// which leaves the Building Production Queue and Original AI off). A new
 /// VERA.INI setting that changes the digest is named here in the same change.
 pub fn agreed_ini(

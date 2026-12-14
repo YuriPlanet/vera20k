@@ -12,6 +12,7 @@ use crate::map::overlay_mark::{
     OverlayMarkRequest, mark_overlay,
 };
 use crate::rules::locomotor_type::SpeedType;
+use crate::rules::overlay_types::OverlayId;
 use crate::sim::overlay_mark_host::tint_overlay_cell_anim;
 use crate::sim::world::cell_content::cell_overlay;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -35,8 +36,11 @@ impl LivePublication<'_> {
             );
         }
         let registry = self.rules.overlay_registry();
+        // Bridge body identities stay native bytes; the registry speaks the
+        // widened OverlayId.
+        let overlay_id = crate::rules::overlay_types::OverlayId::from(overlay);
         let flags = registry
-            .flags(overlay)
+            .flags(overlay_id)
             .ok_or("missing bridge OverlayType")?;
         // Mark's wall arm asks Is_Clear_To_Build and the wall owners, which
         // this publication does not host. Active RULESMD's BRIDGE1/2 and
@@ -94,7 +98,7 @@ impl LivePublication<'_> {
             .dirty_cells
             .mark_tactical((lookup.0 as u16, lookup.1 as u16));
         let request = OverlayMarkRequest {
-            overlay_id: overlay,
+            overlay_id,
             flags,
             cell: lookup,
             location: [world[0], world[1], 0],
@@ -190,7 +194,7 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
         self.publication.state(cell)
     }
 
-    fn write_identity(&mut self, cell: Cell, overlay_id: u8) -> Result<(), String> {
+    fn write_identity(&mut self, cell: Cell, overlay_id: OverlayId) -> Result<(), String> {
         let registry = self.registry;
         let Some((x, y)) = self.publication.real_coord(cell) else {
             self.publication

@@ -57,6 +57,10 @@ pub enum SkirmishLeave {
     ChooseMap,
     /// Immediately toggle the wide Skirmish preview layout.
     SwitchLayout,
+    /// Switch the active Play Profile live from the Skirmish Profile dropdown.
+    SwitchProfile(String),
+    /// Open the Play Profiles page directly (returning to Skirmish on Back).
+    OpenPlayProfiles,
 }
 
 /// Ensure the Skirmish shell chrome texture atlas matches the active profile.
@@ -328,7 +332,7 @@ pub fn choose_map_search_text(
     )
 }
 
-/// Typed text or Backspace for the search line of a Choose Map that takes keys;
+/// Typed text or edit keys for the search line of a Choose Map that takes keys;
 /// false when none does.
 pub fn choose_map_search_input(
     platform: &PlatformState,
@@ -361,6 +365,41 @@ pub fn choose_map_search_input(
         &layout,
         (maps.modes(), maps.catalog().records()),
         event,
+        &|text| renderer.bit_font.text_width(text),
+    );
+    platform.window.request_redraw();
+    true
+}
+
+/// Focus Choose Map's search box and select all of its text.
+pub fn choose_map_search_select_all(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &SkirmishShellState,
+    dialogs: &mut DialogController,
+    on_choose_map_screen: bool,
+) -> bool {
+    if choose_map_search_ime_rect(
+        platform,
+        renderer,
+        chrome,
+        skirmish_shell,
+        on_choose_map_screen,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    let layout = choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
+    let Some(modal) = skirmish_shell.choose_map_modal() else {
+        return false;
+    };
+    crate::ui::skirmish_shell::choose_map_page::select_all_search(
+        dialogs,
+        modal,
+        &layout,
+        &|text| renderer.bit_font.text_width(text),
     );
     platform.window.request_redraw();
     true
@@ -434,7 +473,6 @@ pub fn teardown_skirmish_shell(
     skirmish_shell.set_choose_map_modal(None);
     skirmish_shell.set_validation_modal(None);
     skirmish_shell.set_game_options(None);
-    skirmish_shell.set_superweapons(None);
     skirmish_shell.set_random_map_setup_modal(None);
     skirmish_shell.set_setups_browser(None);
     blur_player_name(dialogs);
@@ -445,6 +483,7 @@ pub fn teardown_skirmish_shell(
 #[must_use]
 pub fn handle_skirmish_shell_action(
     window: &crate::app::state::PlatformWindow,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -452,6 +491,7 @@ pub fn handle_skirmish_shell_action(
     dialogs: &mut DialogController,
     maps: &Maps,
     shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
     action: SkirmishShellAction,
@@ -474,7 +514,13 @@ pub fn handle_skirmish_shell_action(
         }
         SkirmishShellAction::ChooseMap => Some(SkirmishLeave::ChooseMap),
         SkirmishShellAction::GameOptions => {
-            open_skirmish_game_options(window, skirmish_shell, options_profile);
+            open_skirmish_game_options(
+                window,
+                config,
+                skirmish_shell,
+                process_assets,
+                options_profile,
+            );
             None
         }
         SkirmishShellAction::Setups => {
@@ -520,20 +566,47 @@ pub fn switch_skirmish_layout(
 /// Open VERA's Game Options box over Skirmish.
 fn open_skirmish_game_options(
     window: &crate::app::state::PlatformWindow,
+    config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
+    process_assets: &ProcessAssets,
     options_profile: &RetailOptionsProfile,
 ) {
     use crate::ui::skirmish_shell::game_options::{GameOptionsBox, MatchRules};
+    use crate::ui::skirmish_shell::superweapons::SuperweaponPage;
     let rules = MatchRules {
         superweapon_limit: options_profile.superweapon_limit(),
         terrain_deformation: options_profile.terrain_deformation(),
         fix_original_bugs: options_profile.fix_original_bugs(),
         retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
+        original_ai: options_profile.original_ai(),
+        building_production_queue: options_profile.building_production_queue(),
+        auto_repair: options_profile.auto_repair(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
     };
-    skirmish_shell.set_game_options(Some(GameOptionsBox::new(rules)));
+    let settings_dir = config
+        .game_config()
+        .map(|cfg| cfg.paths.settings_dir());
+    let visible = crate::app::persistence::play_profiles::visible_skirmish_controls(
+        settings_dir,
+        config.active_mod_profile(),
+        options_profile,
+        skirmish_shell.session(),
+    );
+    let entries = process_assets.superweapon_entries();
+    let superweapons = (!entries.is_empty()).then(|| {
+        SuperweaponPage::new(
+            &entries,
+            options_profile.superweapon_limits(),
+            rules.superweapon_limit,
+        )
+    });
+    skirmish_shell.set_game_options(Some(GameOptionsBox::with_visible_and_superweapons(
+        rules,
+        visible,
+        superweapons,
+    )));
     window.request_redraw();
 }
 
@@ -552,6 +625,8 @@ pub fn close_skirmish_game_options(
     if dialogs.top_id() == Some(crate::ui::skirmish_shell::game_options::DIALOG) {
         dialogs.pop();
     }
+    let before_settings = settings.clone();
+    let before_session = *skirmish_shell.session();
     let rules = open.rules;
     skirmish_shell.set_session(rules.session);
     skirmish_shell.set_short_game(rules.short_game);
@@ -560,13 +635,19 @@ pub fn close_skirmish_game_options(
         settings.terrain_deformation(),
         settings.fix_original_bugs(),
         settings.retail_pathfinding(),
+        settings.original_ai(),
+        settings.building_production_queue(),
     ) != (
         rules.superweapon_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
         rules.retail_pathfinding,
+        rules.original_ai,
+        rules.building_production_queue,
     );
-    let changed = shared_rules_changed || settings.skirmish_cheats() != rules.skirmish_cheats;
+    let mut changed = shared_rules_changed
+        || settings.skirmish_cheats() != rules.skirmish_cheats
+        || settings.auto_repair() != rules.auto_repair;
     settings.keep_skirmish_rules(
         rules.superweapon_limit,
         rules.terrain_deformation,
@@ -574,20 +655,70 @@ pub fn close_skirmish_game_options(
         rules.retail_pathfinding,
         rules.skirmish_cheats,
     );
+    settings.set_skirmish_rule_switches(
+        rules.original_ai,
+        rules.building_production_queue,
+        rules.auto_repair,
+    );
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
         process_assets.set_fix_original_bugs(rules.fix_original_bugs);
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
+        process_assets.set_original_ai(rules.original_ai);
+        process_assets.set_building_production_queue(rules.building_production_queue);
     }
-    if changed {
-        crate::app::persistence::options::persist_options_profile(config, settings);
+    if let Some(superweapons) = open.superweapons()
+        && superweapons.is_dirty()
+    {
+        let mut merged = settings.superweapon_limits().clone();
+        superweapons.apply_to(&mut merged);
+        if *settings.superweapon_limits() != merged {
+            settings.set_superweapon_limits(merged.clone());
+            process_assets.set_superweapon_limits(&merged);
+            changed = true;
+        }
     }
-    skirmish_shell.statics_mut().hover("", Instant::now());
+    let forked_name = config
+        .game_config()
+        .map(|cfg| cfg.paths.settings_dir())
+        .and_then(|settings_dir| {
+            crate::app::persistence::play_profiles::sync_skirmish_game_options_into_active_profile(
+                settings_dir,
+                config.active_mod_profile(),
+                &before_settings,
+                &before_session,
+                settings,
+                &rules.session,
+            )
+        });
+    let session_changed = rules.session != before_session;
+    if (changed || session_changed || forked_name.is_some())
+        && let Some(cfg) = config.game_config()
+        && let Err(error) = crate::app::persistence::play_profiles::commit_options_and_skirmish(
+            cfg.paths.settings_dir(),
+            settings,
+            &rules.session,
+        )
+    {
+        log::warn!("Failed to persist Skirmish Game Options to VERA.INI: {error}");
+    }
+    if let Some(name) = forked_name {
+        crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+            config.game_config().map(|cfg| cfg.paths.settings_dir()),
+            config.active_mod_profile(),
+            skirmish_shell,
+            settings,
+        );
+        let notice = crate::i18n::tr_fill("VERA:ProfileNoticeCloned", &[("name", &name)]);
+        skirmish_shell.statics_mut().hover(&notice, Instant::now());
+    } else {
+        skirmish_shell.statics_mut().hover("", Instant::now());
+    }
     platform.window.request_redraw();
 }
 
-/// Handle a fresh Enter or Escape over the Game Options or Superweapons box.
+/// Handle a fresh Enter, Escape, or page-turn key over the Game Options box.
 pub fn skirmish_game_options_key(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -600,27 +731,8 @@ pub fn skirmish_game_options_key(
     settings: &mut RetailOptionsProfile,
     key: vera20k_gui::Key,
 ) {
-    use crate::ui::skirmish_shell::{game_options, superweapons};
+    use crate::ui::skirmish_shell::game_options;
     let page = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
-    if skirmish_shell.superweapons().is_some() {
-        let close = superweapons::key(
-            dialogs,
-            skirmish_shell,
-            &superweapons::SuperweaponLayout::over(&page),
-            key,
-        );
-        if close {
-            close_skirmish_superweapons(
-                platform,
-                config,
-                skirmish_shell,
-                dialogs,
-                process_assets,
-                settings,
-            );
-        }
-        return;
-    }
     let close = game_options::key(
         dialogs,
         skirmish_shell,
@@ -636,51 +748,9 @@ pub fn skirmish_game_options_key(
             process_assets,
             settings,
         );
+    } else {
+        platform.window.request_redraw();
     }
-}
-
-fn open_skirmish_superweapons(
-    skirmish_shell: &mut SkirmishShellState,
-    process_assets: &ProcessAssets,
-    options_profile: &RetailOptionsProfile,
-) {
-    use crate::ui::skirmish_shell::superweapons::{SuperweaponBox, SuperweaponPage};
-    let Some(open) = skirmish_shell.game_options_mut() else {
-        return;
-    };
-    open.open_superweapons = false;
-    let followed = open.rules.superweapon_limit;
-    let entries = process_assets.superweapon_entries();
-    if entries.is_empty() {
-        return;
-    }
-    let page = SuperweaponPage::new(&entries, options_profile.superweapon_limits(), followed);
-    skirmish_shell.set_superweapons(Some(SuperweaponBox::new(page)));
-}
-
-/// Close the Superweapons page and persist its limits.
-pub fn close_skirmish_superweapons(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    skirmish_shell: &mut SkirmishShellState,
-    dialogs: &mut DialogController,
-    process_assets: &mut ProcessAssets,
-    options_profile: &mut RetailOptionsProfile,
-) {
-    use crate::ui::skirmish_shell::superweapons;
-    let Some(open) = skirmish_shell.superweapons_slot_mut().take() else {
-        return;
-    };
-    if dialogs.top_id() == Some(superweapons::DIALOG) {
-        dialogs.pop();
-    }
-    let values = open.page().values();
-    if *options_profile.superweapon_limits() != values {
-        options_profile.set_superweapon_limits(values.clone());
-        process_assets.set_superweapon_limits(&values);
-        crate::app::persistence::options::persist_options_profile(config, options_profile);
-    }
-    platform.window.request_redraw();
 }
 
 pub fn route_game_options_mouse(
@@ -699,47 +769,12 @@ pub fn route_game_options_mouse(
     settings: &mut RetailOptionsProfile,
     at: Pointer,
 ) -> bool {
-    use crate::ui::skirmish_shell::{game_options, superweapons};
-    let page = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
-    let (x, y) = input.cursor_px();
-    if skirmish_shell.superweapons().is_some() {
-        let (cues, close) = superweapons::pointer(
-            dialogs,
-            skirmish_shell,
-            &superweapons::SuperweaponLayout::over(&page),
-            at,
-            x,
-            y,
-        );
-        sounds.extend(cues.into_iter().map(UiSound::from));
-        if close {
-            close_skirmish_superweapons(
-                platform,
-                config,
-                skirmish_shell,
-                dialogs,
-                process_assets,
-                settings,
-            );
-        }
-        platform.window.request_redraw();
-        if at != Pointer::Down {
-            update_skirmish_shell_status_help(
-                &platform.window,
-                shell_art,
-                skirmish_shell,
-                dialogs,
-                maps,
-                strings,
-                x,
-                y,
-            );
-        }
-        return true;
-    }
+    use crate::ui::skirmish_shell::game_options;
     if skirmish_shell.game_options().is_none() {
         return false;
     }
+    let page = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
+    let (x, y) = input.cursor_px();
     let (cues, close) = game_options::pointer(
         dialogs,
         skirmish_shell,
@@ -758,12 +793,6 @@ pub fn route_game_options_mouse(
             process_assets,
             settings,
         );
-    } else if skirmish_shell
-        .game_options()
-        .as_ref()
-        .is_some_and(|open| open.open_superweapons)
-    {
-        open_skirmish_superweapons(skirmish_shell, process_assets, settings);
     }
     platform.window.request_redraw();
     if at != Pointer::Down {
@@ -1328,6 +1357,7 @@ pub fn choose_map_pointer(
         at,
         x,
         y,
+        &|text| renderer.bit_font.text_width(text),
     );
     skirmish_aux.set_choose_map_last_mode_row(last_mode_row);
     sounds.extend(pointer_out.cues.into_iter().map(UiSound::from));
@@ -1692,9 +1722,10 @@ pub fn answer_choose_map_prompt(
     }
 }
 
-/// A printable key or Backspace while Choose Map shows edits its search line.
+/// Printable text, shortcuts (`Ctrl`/`Cmd`+`A`/`V`), or edit keys while Choose
+/// Map shows edit its search line.
 pub fn choose_map_search_key(
-    platform: &PlatformState,
+    platform: &mut PlatformState,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -1706,8 +1737,78 @@ pub fn choose_map_search_key(
     if !event.state.is_pressed() {
         return false;
     }
-    if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
-        let backspace = vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace);
+    if choose_map_search_ime_rect(
+        platform,
+        renderer,
+        chrome,
+        skirmish_shell,
+        on_choose_map_screen,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    let modifiers = platform.modifiers.live();
+    let shortcut = modifiers.control_key() || modifiers.super_key();
+    let alt = modifiers.alt_key();
+    if shortcut && !alt {
+        let shortcut_action = match &event.logical_key {
+            winit::keyboard::Key::Character(ch) if ch.eq_ignore_ascii_case("a") => Some('a'),
+            winit::keyboard::Key::Character(ch) if ch.eq_ignore_ascii_case("v") => Some('v'),
+            winit::keyboard::Key::Character(ch) if ch.is_ascii() => None,
+            _ => match event.physical_key {
+                PhysicalKey::Code(KeyCode::KeyA) => Some('a'),
+                PhysicalKey::Code(KeyCode::KeyV) => Some('v'),
+                _ => None,
+            },
+        };
+        return match shortcut_action {
+            Some('a') => choose_map_search_select_all(
+                platform,
+                renderer,
+                chrome,
+                skirmish_shell,
+                dialogs,
+                on_choose_map_screen,
+            ),
+            Some('v') => {
+                if let Some(clip) = platform.clipboard.text() {
+                    let pasted: String = clip.chars().filter(|ch| !ch.is_control()).collect();
+                    if !pasted.is_empty() {
+                        return choose_map_search_text(
+                            platform,
+                            renderer,
+                            chrome,
+                            skirmish_shell,
+                            dialogs,
+                            maps,
+                            on_choose_map_screen,
+                            &pasted,
+                        );
+                    }
+                }
+                true
+            }
+            _ => false,
+        };
+    }
+    let search_engaged = crate::ui::skirmish_shell::choose_map_page::search_focused(dialogs)
+        || skirmish_shell
+            .choose_map_modal()
+            .is_some_and(|modal| !modal.search.is_empty());
+    let edit_key = match event.physical_key {
+        PhysicalKey::Code(KeyCode::Backspace) => Some(vera20k_gui::Key::Backspace),
+        PhysicalKey::Code(KeyCode::Delete) => Some(vera20k_gui::Key::Delete),
+        PhysicalKey::Code(KeyCode::ArrowLeft) => Some(vera20k_gui::Key::Left),
+        PhysicalKey::Code(KeyCode::ArrowRight) => Some(vera20k_gui::Key::Right),
+        PhysicalKey::Code(KeyCode::Home) => Some(vera20k_gui::Key::Home),
+        PhysicalKey::Code(KeyCode::End) => Some(vera20k_gui::Key::End),
+        _ => None,
+    };
+    if let Some(key) = edit_key {
+        if !search_engaged {
+            return false;
+        }
         return choose_map_search_input(
             platform,
             renderer,
@@ -1716,7 +1817,7 @@ pub fn choose_map_search_key(
             dialogs,
             maps,
             on_choose_map_screen,
-            backspace,
+            vera20k_gui::InputEvent::Key(key),
         );
     }
     let typed = event.text.as_deref().unwrap_or_default();
@@ -2062,6 +2163,26 @@ pub fn skirmish_page_pointer(
         y,
     );
     sounds.extend(cues.into_iter().map(UiSound::from));
+    match skirmish_shell.menu_pick() {
+        Some(crate::ui::skirmish_shell::MenuPick::Profile(index)) => {
+            let _ = skirmish_shell.take_menu_pick();
+            platform.window.request_redraw();
+            if let Some(id) = skirmish_shell
+                .profile_choices()
+                .get(index)
+                .map(|choice| choice.id.clone())
+            {
+                return Some(SkirmishLeave::SwitchProfile(id));
+            }
+            return None;
+        }
+        Some(crate::ui::skirmish_shell::MenuPick::CustomizeProfiles) => {
+            let _ = skirmish_shell.take_menu_pick();
+            platform.window.request_redraw();
+            return Some(SkirmishLeave::OpenPlayProfiles);
+        }
+        _ => {}
+    }
     super::shell_skirmish_team_menus::run_skirmish_menu_pick(
         platform,
         config,
@@ -2075,6 +2196,7 @@ pub fn skirmish_page_pointer(
     let action = action?;
     handle_skirmish_shell_action(
         &platform.window,
+        config,
         renderer,
         chrome,
         skirmish_shell,
@@ -2082,6 +2204,7 @@ pub fn skirmish_page_pointer(
         dialogs,
         maps,
         shell_rules,
+        process_assets,
         strings,
         options_profile,
         action,
@@ -2116,7 +2239,17 @@ pub fn handle_skirmish_shell_mouse_wheel(
     if skirmish_shell.choose_map_modal().is_some() {
         return handle_choose_map_wheel(renderer, chrome, skirmish_shell, dialogs, cursor, lines);
     }
-    if skirmish_shell.validation_modal().is_some() || skirmish_shell.game_options().is_some() {
+    if let Some(open) = skirmish_shell.game_options_mut() {
+        if open.page_count() > 1 {
+            if lines < 0.0 {
+                open.next_page();
+            } else if lines > 0.0 {
+                open.prev_page();
+            }
+        }
+        return true;
+    }
+    if skirmish_shell.validation_modal().is_some() {
         return true;
     }
     let layout = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);

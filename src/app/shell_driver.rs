@@ -351,6 +351,7 @@ impl App {
         if state.frontend.chrome.shell_route() == ShellRoute::Skirmish {
             super::shell_main_menu::enter_native_skirmish_from_single_player(
                 &state.platform.window,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -801,7 +802,8 @@ impl App {
             Some(
                 result @ (LauncherParentResult::Back
                 | LauncherParentResult::Keyboard
-                | LauncherParentResult::Mods),
+                | LauncherParentResult::Mods
+                | LauncherParentResult::Profiles),
             ) => {
                 state.frontend.main_menu.set_options_dialog(Some(dialog));
                 Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
@@ -919,7 +921,9 @@ impl App {
         result: LauncherParentResult,
     ) {
         frontend.main_menu.set_options_reopen_at(match result {
-            LauncherParentResult::Keyboard | LauncherParentResult::Mods => frontend
+            LauncherParentResult::Keyboard
+            | LauncherParentResult::Mods
+            | LauncherParentResult::Profiles => frontend
                 .main_menu
                 .options_dialog()
                 .map(|dialog| dialog.category()),
@@ -1903,6 +1907,7 @@ impl App {
             Action::None => {}
             Action::Skirmish => super::shell_main_menu::enter_native_skirmish_from_single_player(
                 &state.platform.window,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -2824,7 +2829,7 @@ impl App {
                 &mut frontend.main_menu,
                 strings,
             );
-            crate::app::persistence::options::persist_options_profile(config, settings);
+            crate::app::persistence::options::persist_options_profile_mut(config, settings);
         }
     }
 
@@ -3327,6 +3332,38 @@ impl App {
                     &mut state.settings,
                 );
             }
+            SkirmishLeave::SwitchProfile(target_id) => {
+                super::shell_play_profiles::switch_profile_by_id_from_skirmish(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.shell_art,
+                    &mut state.shell_layout,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.match_presentation,
+                    &state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &mut state.process_assets,
+                    &mut state.settings,
+                    &target_id,
+                );
+            }
+            SkirmishLeave::OpenPlayProfiles => {
+                super::shell_play_profiles::open_play_profiles_page(
+                    &state.config,
+                    &state.renderer.gpu,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.skirmish_shell_state,
+                    &state.frontend.multiplayer_shell_runtime,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.settings,
+                    crate::app::play_profiles::PlayProfilesReturn::Skirmish,
+                );
+            }
         }
     }
 
@@ -3564,7 +3601,7 @@ impl App {
         match state.frontend.skirmish_shell_state.top_dialog() {
             Some(SkirmishShellDialog::Skirmish) => {
                 let mut sounds = UiSounds::default();
-                let taken = super::shell_skirmish::route_game_options_mouse(
+                let handled = super::shell_skirmish::route_game_options_mouse(
                     &state.platform,
                     &state.config,
                     &state.renderer,
@@ -3593,7 +3630,7 @@ impl App {
                     &mut state.audio.sfx_player,
                     sounds,
                 );
-                return taken;
+                return handled;
             }
             Some(SkirmishShellDialog::SeedBrowser) => match down {
                 Some(down) => {
