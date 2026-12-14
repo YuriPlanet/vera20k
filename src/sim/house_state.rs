@@ -14,9 +14,9 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::economy::Economy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
-use vera20k_sim_world::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
 use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
+use vera20k_sim_world::sim::snapshot::retired_driver::{Discarded, SavedDriverPolicy};
 
 /// Native per-house AI difficulty index stored by `HouseClass`.
 ///
@@ -1406,12 +1406,26 @@ impl HouseState {
     }
 
     /// The House factors TechnoType `Cost_Of` (`0x00711F00`) reads: its
-    /// country's `Cost*Mult=` and its FactoryPlant products.
+    /// country's `Cost*Mult=` and its FactoryPlant products. The restricted
+    /// plant factor is neutral until a target type resolves it.
     pub fn cost_factors(&self) -> crate::rules::ruleset::HouseCostFactors {
         crate::rules::ruleset::HouseCostFactors {
             country: self.country_cost_mults.0,
             factory_plant: self.base_projection.factory_plant_factors(),
+            restricted_factory_plant: crate::util::native_x87::NativeF32Bits::ONE,
         }
+    }
+
+    /// [`Self::cost_factors`] with the Phobos restricted-plant factor for
+    /// `object`: the target-type-dependent half of `Cost_Of` (`0x711F39`).
+    pub(crate) fn cost_factors_for(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> crate::rules::ruleset::HouseCostFactors {
+        let mut factors = self.cost_factors();
+        factors.restricted_factory_plant =
+            self.base_projection.restricted_factory_plant_factor(object);
+        factors
     }
 
     // ---- Sub-owners: their own operations carry the rules ----------------
@@ -4706,5 +4720,14 @@ impl HouseState {
     /// [`Self::set_ai_triggers_active`] for a fixture's house.
     pub fn set_ai_triggers_active_for_test(&mut self, active: bool) {
         self.set_ai_triggers_active(active)
+    }
+}
+
+impl crate::rules::ruleset::HouseCostFactorSource for HouseState {
+    fn factors_for(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> crate::rules::ruleset::HouseCostFactors {
+        self.cost_factors_for(object)
     }
 }

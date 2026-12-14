@@ -1555,6 +1555,27 @@ impl ObjectType {
         self.power_plant_damage_factor
     }
 
+    /// Phobos `ExcludeFromMultipleFactoryBonus=`.
+    pub const fn exclude_from_multiple_factory_bonus(&self) -> bool {
+        self.exclude_from_multiple_factory_bonus
+    }
+
+    /// Phobos `FactoryPlant.AllowTypes=`, in authored order.
+    pub fn factory_plant_allow_types(&self) -> &[String] {
+        &self.factory_plant_allow_types
+    }
+
+    /// Phobos `FactoryPlant.DisallowTypes=`, in authored order.
+    pub fn factory_plant_disallow_types(&self) -> &[String] {
+        &self.factory_plant_disallow_types
+    }
+
+    /// Phobos `FactoryPlant.MaxCount=`; a negative value means no per-type
+    /// limit.
+    pub const fn factory_plant_max_count(&self) -> i32 {
+        self.factory_plant_max_count
+    }
+
     /// Building GetSensorRange4566B0. The caller supplies retained+268 and
     /// GetCurrentWeapon70E1A0's resolved range; Option already represents the
     /// null WeaponStruct/WeaponType test70E240. No General.GapRadius fallback.

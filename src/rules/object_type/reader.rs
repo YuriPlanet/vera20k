@@ -2164,6 +2164,36 @@ phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 // TechnoType is ignored and does not turn Phobos on.
                 1.0
             },
+            exclude_from_multiple_factory_bonus: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_bool("ExcludeFromMultipleFactoryBonus", false))
+            } else {
+                false
+            },
+            factory_plant_allow_types: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("FactoryPlant.AllowTypes", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            factory_plant_disallow_types: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("FactoryPlant.DisallowTypes", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            factory_plant_max_count: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_int("FactoryPlant.MaxCount", -1))
+            } else {
+                -1
+            },
         }
     }
 }

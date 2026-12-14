@@ -3434,6 +3434,21 @@ pub struct ObjectType {
     /// health-scaling factor for a power plant's output, default 1.0 (the
     /// stock curve).
     power_plant_damage_factor: f64,
+    /// Phobos `ExcludeFromMultipleFactoryBonus=` (`Valueable<bool>`, default
+    /// false): a `Factory=` building with this set stays in the House's raw
+    /// factory counters but is removed from `GetFactoryCount` (Phobos hook
+    /// `0x00500910`), so it does not grant a `MultipleFactory=` speed bonus.
+    exclude_from_multiple_factory_bonus: bool,
+    /// Phobos `FactoryPlant.AllowTypes=`: TechnoType IDs this plant applies
+    /// to. An empty list allows every type not named by
+    /// `FactoryPlant.DisallowTypes=`.
+    factory_plant_allow_types: Vec<String>,
+    /// Phobos `FactoryPlant.DisallowTypes=`: TechnoType IDs this plant does
+    /// not apply to.
+    factory_plant_disallow_types: Vec<String>,
+    /// Phobos `FactoryPlant.MaxCount=`: how many buildings of this type may
+    /// contribute, `-1` (the default) for no limit.
+    factory_plant_max_count: i32,
 }
 
 /// One entry of the native ability table.
