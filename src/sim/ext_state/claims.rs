@@ -84,6 +84,11 @@
 //!     (`house_strategy::sell_off_and_hunt`, `phobos_last_legs_actions`);
 //!   - the regroup after an MCV deploys (`move_ground_forces_to_base`, the
 //!     hook at `0x739920`, in `world_spawn`'s deploy);
+//!   - the base defense response (`TechnoClass::RespondToBaseAttack @
+//!     0x00708080`, `combat::base_defense_response`), beside VERA AI's
+//!     commander gate: no team suspension, responder draws, Rescue or Area
+//!     Guard orders or attacker cooldown, so the house's units keep their
+//!     orders when its base is attacked;
 //!   - where the units' missions place them for the house: the computer
 //!     infantry's idle stance pick (`InfantryClass::Enter_Idle_Mode`
 //!     `0x0051CCB9..0x0051CD75`, which then takes the units' own rule),
@@ -91,7 +96,19 @@
 //!     Area Guard's move of a post off an own building (`0x004D6B8D`), the
 //!     computer's repair seek (`UnitClass::AI` `0x0073671F`) and a captured
 //!     unit's fate (`CaptureManagerClass::DecideUnitFate @ 0x004723B0`, whose
-//!     roll is still drawn; the unit keeps its orders as a human's does).
+//!     roll is still drawn; the unit keeps its orders as a human's does),
+//!     and the Hunt `FootClass::Mission_Capture` queues for a capturer or C4
+//!     unit with no target (`0x004D4C14..0x004D4C6B`, `mission::capture`):
+//!     a `CaptureBuilding` or `PlantC4` order heads for its building with no
+//!     target, as a player's does;
+//!   - the computer's Hunt for the house's units, which take a human house's
+//!     arm instead: a unit calming down from berserk Guards
+//!     (`TechnoClass::AI_Update` `0x006F9F0D..0x006F9F6E`,
+//!     `techno_ai::berserk_step`); a building's survivors Move, a vehicle's
+//!     crewman Guards and the passengers leaving a destroyed or sold
+//!     building or a destroyed transport neither hunt nor join its team
+//!     (`crew_survival`, grounded Ares survivors included); a vehicle its
+//!     driver takes Guards (Ares, `vehicle_theft`). None of these arms draws.
 //! - `Abilities` (the computer-only arms of the unit missions that act for
 //!   the house AI):
 //!   - the AI auto-deploy of `Deployer=` infantry (Infantry Guard
@@ -120,8 +137,11 @@
 //!   (occupants leaving under fire) and units' automatic deployment stay the
 //!   units' own. Computer-owned targeting that picks a building for an
 //!   engineer (`greatest_threat`) is target acquisition and stays.
-//! - A capturer's Hunt after capture (`mission::capture`) and the base
-//!   defense response (`combat::base_defense_response`) are not gated.
+//! - Other computer arms that send a house's units hunting are not gated
+//!   yet: the riders of an AI paradrop (including airborne parachuting Ares
+//!   survivors) and of an Ares unit delivery, Psychic Dominator minions,
+//!   Ares EMP recovery, a unit a Magnetron drops, an ambusher once
+//!   discovered.
 //! - A frozen team of a house that claimed `Forces` is not dissolved while
 //!   the claim lasts, even when emptied.
 

@@ -81,8 +81,8 @@ use vera20k_wasm_ext::{
 
 // Re-export pure state types and submodules from `vera20k-sim::sim::ext_state`.
 pub use crate::sim::ext_state::{
-    BOT_FRAME_BUDGET, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided, DynHasher,
-    ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
+    BOT_FRAME_BUDGET, BotHelp, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided,
+    DynHasher, ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
     FRAME_BUDGET, HOUSE_REF_BIT, LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME,
     MAX_UNITS_PER_FRAME, MIN_BUDGET, MODULE_HANDLE_BIT, Modifier, ModifierOp, ModifierStore,
     ModuleEvent, ModuleOffer, ModuleSource, ONCE_BUDGET, PageDigests, PendingOrder, REF_GLOBAL,
@@ -108,6 +108,7 @@ pub mod messages;
 pub mod orders;
 pub mod projectiles;
 mod props;
+mod random;
 mod rules;
 mod supers;
 mod triggers;
@@ -292,6 +293,8 @@ pub(crate) struct ExtRuntime {
     /// (frame, notifications sent) per source, for
     /// [`MAX_NOTIFIES_PER_FRAME`].
     pub(crate) notify_count: [(u32, u32); 2],
+    /// What each bot did for its own house ([`BotHelp`]), in slot order.
+    pub(crate) bot_help: Vec<(ModuleSource, BotHelp)>,
 }
 
 impl ExtRuntimeBackend for ExtRuntime {
@@ -308,6 +311,10 @@ impl ExtRuntimeBackend for ExtRuntime {
 
     fn last_frame_ops(&self) -> Vec<u64> {
         self.slots.iter().map(|s| s.last_frame_ops).collect()
+    }
+
+    fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)> {
+        self.bot_help.clone()
     }
 
     fn snapshot_slots(&self) -> Vec<SavedSlot> {
@@ -609,6 +616,24 @@ impl Host<'_, '_> {
             ModuleSource::Bot(seat) => self.sim.ext_modules().claims().bot_house(seat),
             _ => None,
         }
+    }
+
+    /// Counts a call with which the calling bot helped its own house
+    /// ([`BotHelp`]); nothing for the mod's and the map's modules.
+    fn count_bot_help(&mut self, count: impl FnOnce(&mut BotHelp)) {
+        if !self.source.is_bot() {
+            return;
+        }
+        let source = self.source;
+        let helped = &mut ext_runtime_mut(self.sim.ext_modules_mut()).bot_help;
+        let at = match helped.binary_search_by_key(&source, |(source, _)| *source) {
+            Ok(at) => at,
+            Err(at) => {
+                helped.insert(at, (source, BotHelp::default()));
+                at
+            }
+        };
+        count(&mut helped[at].1);
     }
 
     /// Compare the full reference so a high house index cannot alias the
@@ -947,7 +972,7 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn random(&mut self, lo: i32, hi: i32) -> i32 {
-        self.rng.next_range_i32_inclusive(lo, hi)
+        random::module_random(self.rng, lo, hi)
     }
 
     /// Appendix 1.1 `log`: a line in the in-game log. It goes to the game's
@@ -1055,7 +1080,14 @@ impl SimHost for Host<'_, '_> {
             match name {
                 "ControlDomains" => return self.write_control_domains(index, value),
                 "IgnorePrerequisites" | "InstantProduction" => {
-                    return self.write_house_controls(index, name, value);
+                    let written = self.write_house_controls(index, name, value);
+                    if value != 0 && matches!(written, Ok(Status::Ok)) {
+                        self.count_bot_help(|help| match name {
+                            "IgnorePrerequisites" => help.ignore_prerequisites += 1,
+                            _ => help.instant_production += 1,
+                        });
+                    }
+                    return written;
                 }
                 _ => {}
             }
@@ -1230,7 +1262,14 @@ impl SimHost for Host<'_, '_> {
             trigger_house: None,
             source: self.source,
         };
-        run_action(self.sim, kind, target, params, context)
+        let done = run_action(self.sim, kind, target, params, context);
+        if kind == ACTION_ADD_MONEY && matches!(done, Ok((_, Status::Ok))) {
+            self.count_bot_help(|help| {
+                help.add_money += 1;
+                help.add_money_credits = help.add_money_credits.saturating_add(params.value);
+            });
+        }
+        done
     }
 
     fn trigger_create(
@@ -1394,6 +1433,9 @@ const READABLE: &[&str] = &[
     "OnMap",
     "UnderConstruction",
     "Parasite",
+    // Bridges (props.rs, cells.rs; RFC 0001 0.6.0).
+    "OnBridge",
+    "BridgeDeck",
     // Objects past the first set (props.rs).
     "Cloaked",
     "NearbyEnemyCount",

@@ -4,8 +4,8 @@
 use serde_json::json;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
-use super::cncnet::ExternalLaunchReport;
 use super::external_launch::{ExternalLaunch, ExternalMatchResult};
+use super::spawn_launch::ExternalLaunchReport;
 use super::{App, AppState, Instant};
 
 impl App {

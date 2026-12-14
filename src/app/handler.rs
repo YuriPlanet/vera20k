@@ -2687,9 +2687,9 @@ impl App {
                     && let Err(error) = Self::start_spawn_session(&mut state, request)
                 {
                     let rules_mismatch = error
-                        .downcast_ref::<crate::app::frontend::cncnet_spawn::RulesMismatch>()
+                        .downcast_ref::<crate::app::frontend::spawn_ini::RulesMismatch>()
                         .and_then(|mismatch| mismatch.parts.clone());
-                    let error = format!("CnCNet startup failed: {error:#}");
+                    let error = format!("Spawn startup failed: {error:#}");
                     log::error!("{error}");
                     // docs/en/spawn.md: the page keeps its engine and may start
                     // another launch; the report follows the Ready status.
@@ -2773,7 +2773,7 @@ impl App {
                 }
                 log::error!("Failed to initialize: {:#}", err);
                 if self.spawn_request.is_some() || self.replay_request.is_some() {
-                    self.startup_failure = Some(format!("CnCNet initialization failed: {err:#}"));
+                    self.startup_failure = Some(format!("Spawn initialization failed: {err:#}"));
                 } else if cfg!(not(all(target_arch = "wasm32", target_os = "unknown")))
                     && self.shell_capture.is_none()
                     && self.hidden_run.is_none()
@@ -2951,7 +2951,7 @@ impl ApplicationHandler for App {
                 }),
             self.spawn_request
                 .as_ref()
-                .and_then(crate::app::frontend::cncnet_spawn::SpawnRequest::room_ra2_mode),
+                .and_then(crate::app::frontend::spawn_ini::SpawnRequest::room_ra2_mode),
             game_folder_setup
                 .then(super::app_bundle::own_game_folder)
                 .flatten(),

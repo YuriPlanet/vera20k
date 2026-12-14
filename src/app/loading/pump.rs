@@ -3364,7 +3364,7 @@ fn fail_loading_with(
         state
             .external_launch
             .replace_failure(campaign_notice.map_or_else(
-                || format!("CnCNet map loading failed: {err:#}"),
+                || format!("Spawn map loading failed: {err:#}"),
                 crate::i18n::tr,
             ));
         crate::app::App::return_to_main_menu(state);
