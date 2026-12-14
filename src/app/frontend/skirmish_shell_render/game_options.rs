@@ -90,6 +90,17 @@ pub(super) fn push_game_options_box(
         sprites.extend(ok.lane(Material::Controls).copied());
         texts.extend(ok.texts);
     }
+    let superweapons_id = GameOptionsControl::Superweapons.id();
+    let profiles_id = GameOptionsControl::Profiles.id();
+    let prev_id = GameOptionsControl::PrevPage.id();
+    let next_id = GameOptionsControl::NextPage.id();
+    let art_of = |id: i32| {
+        if id == superweapons_id || id == profiles_id || id == prev_id || id == next_id {
+            Some(ButtonArt::ModalSliced)
+        } else {
+            None
+        }
+    };
     let widgets = paint_gui_with(
         ime,
         bit_font,
@@ -102,7 +113,11 @@ pub(super) fn push_game_options_box(
         root,
         scale,
         &[],
-        Default::default(),
+        GuiStyle {
+            art_of: Some(&art_of),
+            grey_disabled_sliced_buttons: true,
+            ..Default::default()
+        },
     );
     sprites.extend(widgets.lane(Material::Controls).copied());
     texts.extend(widgets.texts);

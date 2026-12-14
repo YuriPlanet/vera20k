@@ -441,10 +441,22 @@ pub fn teardown_skirmish_shell(
     shell_art.clear_map_preview();
 }
 
+/// Outcome of routing one mouse event to Skirmish's Game Options / Superweapons popup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameOptionsMouseResult {
+    /// Neither popup was open; caller should handle the Skirmish page underneath.
+    NotHandled,
+    /// Popup consumed the event.
+    Handled,
+    /// Player pressed the Profiles button (Game Options already saved & closed).
+    OpenProfiles,
+}
+
 /// Handle a Skirmish page button action; returns any slide-out or host effect.
 #[must_use]
 pub fn handle_skirmish_shell_action(
     window: &crate::app::state::PlatformWindow,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -474,7 +486,7 @@ pub fn handle_skirmish_shell_action(
         }
         SkirmishShellAction::ChooseMap => Some(SkirmishLeave::ChooseMap),
         SkirmishShellAction::GameOptions => {
-            open_skirmish_game_options(window, skirmish_shell, options_profile);
+            open_skirmish_game_options(window, config, skirmish_shell, options_profile);
             None
         }
         SkirmishShellAction::Setups => {
@@ -520,6 +532,7 @@ pub fn switch_skirmish_layout(
 /// Open VERA's Game Options box over Skirmish.
 fn open_skirmish_game_options(
     window: &crate::app::state::PlatformWindow,
+    config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -530,10 +543,20 @@ fn open_skirmish_game_options(
         fix_original_bugs: options_profile.fix_original_bugs(),
         retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
+        original_ai: options_profile.original_ai(),
+        building_production_queue: options_profile.building_production_queue(),
+        auto_repair: options_profile.auto_repair(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
     };
-    skirmish_shell.set_game_options(Some(GameOptionsBox::new(rules)));
+    let settings_dir = config
+        .game_config()
+        .map(|cfg| cfg.paths.settings_dir());
+    let visible = crate::app::persistence::play_profiles::visible_skirmish_controls(
+        settings_dir,
+        options_profile,
+    );
+    skirmish_shell.set_game_options(Some(GameOptionsBox::with_visible(rules, visible)));
     window.request_redraw();
 }
 
@@ -560,13 +583,19 @@ pub fn close_skirmish_game_options(
         settings.terrain_deformation(),
         settings.fix_original_bugs(),
         settings.retail_pathfinding(),
+        settings.original_ai(),
+        settings.building_production_queue(),
     ) != (
         rules.superweapon_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
         rules.retail_pathfinding,
+        rules.original_ai,
+        rules.building_production_queue,
     );
-    let changed = shared_rules_changed || settings.skirmish_cheats() != rules.skirmish_cheats;
+    let changed = shared_rules_changed
+        || settings.skirmish_cheats() != rules.skirmish_cheats
+        || settings.auto_repair() != rules.auto_repair;
     settings.keep_skirmish_rules(
         rules.superweapon_limit,
         rules.terrain_deformation,
@@ -574,14 +603,28 @@ pub fn close_skirmish_game_options(
         rules.retail_pathfinding,
         rules.skirmish_cheats,
     );
+    settings.set_skirmish_rule_switches(
+        rules.original_ai,
+        rules.building_production_queue,
+        rules.auto_repair,
+    );
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
         process_assets.set_fix_original_bugs(rules.fix_original_bugs);
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
+        process_assets.set_original_ai(rules.original_ai);
+        process_assets.set_building_production_queue(rules.building_production_queue);
     }
     if changed {
         crate::app::persistence::options::persist_options_profile(config, settings);
+    }
+    if let Some(settings_dir) = config.game_config().map(|cfg| cfg.paths.settings_dir()) {
+        crate::app::persistence::play_profiles::sync_live_edits_into_active_profile(
+            settings_dir,
+            settings,
+            &rules.session,
+        );
     }
     skirmish_shell.statics_mut().hover("", Instant::now());
     platform.window.request_redraw();
@@ -698,7 +741,7 @@ pub fn route_game_options_mouse(
     sounds: &mut UiSounds,
     settings: &mut RetailOptionsProfile,
     at: Pointer,
-) -> bool {
+) -> GameOptionsMouseResult {
     use crate::ui::skirmish_shell::{game_options, superweapons};
     let page = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
     let (x, y) = input.cursor_px();
@@ -735,10 +778,10 @@ pub fn route_game_options_mouse(
                 y,
             );
         }
-        return true;
+        return GameOptionsMouseResult::Handled;
     }
     if skirmish_shell.game_options().is_none() {
-        return false;
+        return GameOptionsMouseResult::NotHandled;
     }
     let (cues, close) = game_options::pointer(
         dialogs,
@@ -749,7 +792,22 @@ pub fn route_game_options_mouse(
         y,
     );
     sounds.extend(cues.into_iter().map(UiSound::from));
+    let mut open_profiles = false;
     if close {
+        close_skirmish_game_options(
+            platform,
+            config,
+            skirmish_shell,
+            dialogs,
+            process_assets,
+            settings,
+        );
+    } else if skirmish_shell
+        .game_options()
+        .as_ref()
+        .is_some_and(|open| open.open_profiles)
+    {
+        open_profiles = true;
         close_skirmish_game_options(
             platform,
             config,
@@ -778,7 +836,11 @@ pub fn route_game_options_mouse(
             y,
         );
     }
-    true
+    if open_profiles {
+        GameOptionsMouseResult::OpenProfiles
+    } else {
+        GameOptionsMouseResult::Handled
+    }
 }
 
 /// Validate and pack the Skirmish launch session; returns the session when
@@ -1990,6 +2052,7 @@ pub fn skirmish_page_pointer(
     let action = action?;
     handle_skirmish_shell_action(
         &platform.window,
+        config,
         renderer,
         chrome,
         skirmish_shell,

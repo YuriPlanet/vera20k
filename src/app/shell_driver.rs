@@ -3563,7 +3563,7 @@ impl App {
         match state.frontend.skirmish_shell_state.top_dialog() {
             Some(SkirmishShellDialog::Skirmish) => {
                 let mut sounds = UiSounds::default();
-                let taken = super::shell_skirmish::route_game_options_mouse(
+                let outcome = super::shell_skirmish::route_game_options_mouse(
                     &state.platform,
                     &state.config,
                     &state.renderer,
@@ -3592,7 +3592,7 @@ impl App {
                     &mut state.audio.sfx_player,
                     sounds,
                 );
-                return taken;
+                return outcome != super::shell_skirmish::GameOptionsMouseResult::NotHandled;
             }
             Some(SkirmishShellDialog::SeedBrowser) => match down {
                 Some(down) => {
