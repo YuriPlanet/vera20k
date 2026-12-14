@@ -926,6 +926,66 @@ impl ObjectType {
             turret_anim_y: section.read_int("TurretAnimY", 0),
             turret_anim_z_adjust: section.read_int("TurretAnimZAdjust", 0),
             turret_anim_y_sort: section.read_int("TurretAnimYSort", 0),
+            // Phobos BuildingTypeExt::ExtData::LoadFromINIFile.
+            // `TurretAnim` frame counts are `Valueable<int>` reads: an
+            // invalid pass keeps the earlier layer's value. Counts clamp to
+            // the SHP frame-index range; rates clamp to at least one game
+            // frame so a zero/negative rate advances like the native
+            // `++tick >= rate` test.
+            turret_anim_idle_frames: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_ares_int("TurretAnim.IdleFrames", 1)
+                        .clamp(0, 0xFFFF)
+                })
+            } else {
+                1
+            },
+            turret_anim_low_power_idle_frames: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_ares_int("TurretAnim.LowPowerIdleFrames", 0)
+                        .clamp(0, 0xFFFF)
+                })
+            } else {
+                0
+            },
+            turret_anim_firing_frames: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_ares_int("TurretAnim.FiringFrames", 0)
+                        .clamp(0, 0xFFFF)
+                })
+            } else {
+                0
+            },
+            turret_anim_low_power_firing_frames: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_ares_int("TurretAnim.LowPowerFiringFrames", 0)
+                        .clamp(0, 0xFFFF)
+                })
+            } else {
+                0
+            },
+            turret_anim_idle_rate: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_ares_int("TurretAnim.IdleRate", 1)
+                        .clamp(1, 0xFFFF)
+                })
+            } else {
+                1
+            },
+            turret_anim_firing_rate: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_ares_int("TurretAnim.FiringRate", 1)
+                        .clamp(1, 0xFFFF)
+                })
+            } else {
+                1
+            },
             // Native order after TurretAnimIsVoxel (0x00464647): the
             // `BarrelAnimIsVoxel` bool (0x00464661), the VoxelBarrelFile name
             // this port does not read (0x0046467E, retained above), then the
