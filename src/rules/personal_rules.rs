@@ -80,8 +80,9 @@ pub struct PersonalRules {
     fix_original_bugs: bool,
     /// VERA optional gameplay balance: the Unit Rebalance box (`[VERA]
     /// UnitRebalance=` in VERA.INI, Skirmish and Multiplayer Game Options).
-    /// Applies [`unit_rebalance`] overrides to retail unit/weapon sections in
-    /// the scenario root while leaving custom mod or map overrides intact.
+    /// Applies [`unit_rebalance`] overrides to retail unit, weapon, warhead,
+    /// and projectile sections in the scenario root while leaving custom mod
+    /// or map overrides intact.
     /// A network room plays its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     /// Left out while off, so stock replays and digests stay unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -455,7 +456,10 @@ fn original_data_fixes(root: &IniFile) -> String {
 ///   `special_1` (Terror Drones) 2% -> 100%.
 /// - Homing missiles (`[AirToGroundMissile]`, `[AAHeatSeeker]`,
 ///   `[AAHeatSeeker2]`): `Arm` 2 -> 150 so guided missiles track moving
-///   targets instead of detonating early on the stale launch position.
+///   ground and non-`Aircraft` air targets (e.g. vehicles, Rocketeers, Kirovs,
+///   Siege Choppers, Nighthawks, Floating Discs) without detonating early on
+///   the stale launch position; fixed-wing `Aircraft` targets retain retail's
+///   zero-arm launch behavior.
 fn unit_rebalance(root: &IniFile) -> String {
     let mut changes: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
     let mut push = |section: &'static str, key: &'static str, value: &'static str| match changes
@@ -1040,8 +1044,8 @@ mod tests {
         [TNKD]\nPrimary=SABOT\nElitePrimary=SABOTE\nStrength=400\nSpeed=5\nROT=5\n\
         [SABOT]\nDamage=150\nROF=70\nRange=5\nWarhead=UltraAP\n\
         [SABOTE]\nDamage=175\nROF=60\nRange=6.75\nWarhead=UltraAPE\n\
-        [UltraAP]\nVerses=2%,2%,2%,100%,40%,100%,2%,2%,2%,2%,100%\n\
-        [UltraAPE]\nVerses=2%,2%,2%,100%,50%,100%,2%,2%,2%,100%,100%\n\
+        [UltraAP]\nVerses=2%,2%,2%,100%,40%,100%,2%,2%,2%,2%,100% ; can only be used on armor\n\
+        [UltraAPE]\nVerses=2%,2%,2%,100%,50%,100%,2%,2%,2%,100%,100% ; can only be used on armor\n\
         [BEAG]\nPrimary=Maverick2\nStrength=200\n\
         [Maverick2]\nDamage=200\nROF=10\nRange=6\nProjectile=AirToGroundMissile\nSpeed=70\n\
         [AirToGroundMissile]\nArm=2\nROT=100\nAG=yes\n\
@@ -1148,6 +1152,27 @@ mod tests {
         assert_eq!(on_map.3.0, 380);
         assert_eq!(on_map.3.2, 1408);
         assert_eq!(on_map.4.0, 4);
+
+        // If an edition carries 2% for `special_1` on `[UltraAPE]`, it is
+        // lifted to 100% too while preserving the 50% medium-armor entry.
+        let legacy_elite = RETAIL_REBALANCE_UNITS.replace(
+            "Verses=2%,2%,2%,100%,50%,100%,2%,2%,2%,100%,100%",
+            "Verses=2%,2%,2%,100%,50%,100%,2%,2%,2%,2%,100%",
+        );
+        let mut owner = sources(legacy_elite.as_bytes())
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        owner.set_unit_rebalance(true);
+        let (rules, _, _, _) = owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+            )
+            .unwrap()
+            .into_parts();
+        let ultra_ape = rules.warhead("UltraAPE").unwrap();
+        assert_eq!((ultra_ape.verses_f64[4] * 100.0).round() as i32, 50);
+        assert_eq!((ultra_ape.verses_f64[9] * 100.0).round() as i32, 100);
     }
 
     /// The experimental per-factory queues reach the simulation as the
