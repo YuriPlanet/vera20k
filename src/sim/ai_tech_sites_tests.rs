@@ -269,6 +269,62 @@ fn vera_ai_puts_its_battle_lab_on_the_far_side_of_its_base_from_the_enemy() {
         let gap = gap_between(at, (3, 3), &keep(other, (3, 3)));
         assert!(gap >= CORE_GAP, "{gap} cells clear of the {name}");
     }
+    // With the enemy in the west, the lab goes east.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    remember_enemy_base(&mut sim, owner, (2, 31));
+    let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");
+    assert!(
+        at.0 + 1 > 31,
+        "the lab {at:?} stands east of the base's middle, away from the enemy in the west"
+    );
+}
+
+#[test]
+fn vera_ai_puts_its_battle_lab_by_its_defences_and_away_from_raiders() {
+    let rules = tech_rules();
+    // Nothing known of the enemy: the lab goes by its pillbox in the south-east.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    sim.spawn_object("PILL", "Russians", 38, 38, 0, &rules)
+        .unwrap();
+    let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");
+    let middle = (at.0 + 1, at.1 + 1);
+    assert!(
+        distance(middle, (38, 38)) <= DEFENSE_NEAR,
+        "the lab {middle:?} stands by the pillbox"
+    );
+    // An enemy tank seen just now north of the base's middle: the lab goes
+    // out of its reach.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    let enemy = sim.interner.get("Americans").unwrap();
+    let tank = sim.interner.intern("TANK");
+    let frame = sim.session.binary_frame();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .memory
+        .objects
+        .insert(
+            900_002,
+            Remembered {
+                owner: enemy,
+                type_id: tank,
+                cell: (31, 22),
+                hp: 300,
+                seen: frame,
+                building: false,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    let _ = owner;
+    let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");
+    let middle = (at.0 + 1, at.1 + 1);
+    assert!(
+        distance(middle, (31, 22)) >= RAID_REACH,
+        "the lab {middle:?} stands out of the raider's reach"
+    );
 }
 
 #[test]
@@ -459,6 +515,15 @@ fn vera_ai_walls_its_battle_lab_in_and_the_walls_go_where_it_planned_them() {
     }
     // A wall finished after the ring closed is abandoned, not put elsewhere.
     assert_eq!(build(&mut sim, &rules, "WALL", Some(&registry)), None);
+    let walls_anywhere = |sim: &Simulation| {
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
+        (0..grid.height())
+            .flat_map(|y| (0..grid.width()).map(move |x| (x, y)))
+            .filter(|&(x, y)| grid.cell(x, y).overlay_id == Some(wall_overlay))
+            .map(|(x, y)| (i32::from(x), i32::from(y)))
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(walls_anywhere(&sim), ring.iter().copied().collect());
     let grid = sim.map.overlay_grid.as_ref().unwrap();
     for (x, y) in ring {
         let cell = grid.cell(x as u16, y as u16);
@@ -468,6 +533,42 @@ fn vera_ai_walls_its_battle_lab_in_and_the_walls_go_where_it_planned_them() {
             "a wall of its own at ({x}, {y})"
         );
     }
+}
+
+#[test]
+fn a_wall_whose_cell_is_taken_goes_up_nowhere_else() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    let at = build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
+    let ring = ring_cells(at, (3, 3), 1);
+    // A power plant goes up on the ring's north-west corner after the plan.
+    sim.spawn_object(
+        "POWR",
+        "Russians",
+        (at.0 - 2) as u16,
+        (at.1 - 2) as u16,
+        0,
+        &rules,
+    )
+    .unwrap();
+    for _ in 0..2 * ring.len() {
+        let _ = build(&mut sim, &rules, "WALL", Some(&registry));
+    }
+    let wall_overlay = registry.id_for_name("WALL").unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
+    let walls: BTreeSet<(i32, i32)> = (0..grid.height())
+        .flat_map(|y| (0..grid.width()).map(move |x| (x, y)))
+        .filter(|&(x, y)| grid.cell(x, y).overlay_id == Some(wall_overlay))
+        .map(|(x, y)| (i32::from(x), i32::from(y)))
+        .collect();
+    let _ = owner;
+    assert!(!walls.is_empty(), "the open cells take their walls");
+    assert!(
+        walls.iter().all(|cell| ring.contains(cell)),
+        "every wall {walls:?} stands on the ring"
+    );
+    assert!(!walls.contains(&(at.0 - 1, at.1 - 1)));
 }
 
 #[test]
