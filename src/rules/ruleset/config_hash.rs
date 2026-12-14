@@ -80,6 +80,51 @@ impl RuleSet {
         // The separately saved global89EA40 table can differ for identical
         // current INI text after earlier Process passes or a load.
         self.terrain_rules.hash(&mut hasher);
+        // Phobos chrono presentation and per-type Teleport settings change
+        // animation cadence, chosen anims and delays. The tag exists only for
+        // a Phobos game so stock digests stay unchanged.
+        if self.phobos() {
+            b"phobos-chrono-teleport-v1".hash(&mut hasher);
+            self.general
+                .phobos_chrono_sparkle_display_delay
+                .hash(&mut hasher);
+            self.general
+                .phobos_chrono_sparkle_building_display_positions
+                .hash(&mut hasher);
+            self.general
+                .phobos_chrono_sphere_pre_delay
+                .hash(&mut hasher);
+            self.general.phobos_chrono_sphere_delay.hash(&mut hasher);
+            for object in &self.object_list {
+                if !object.phobos_warp_out.is_empty()
+                    || !object.phobos_warp_in.is_empty()
+                    || !object.phobos_chronoshift_warp_out.is_empty()
+                    || !object.phobos_chronoshift_warp_in.is_empty()
+                    || !object.phobos_warp_away.is_empty()
+                    || object.phobos_chrono_trigger.is_some()
+                    || object.phobos_chrono_distance_factor.is_some()
+                    || object.phobos_chrono_minimum_delay.is_some()
+                    || object.phobos_chrono_range_minimum.is_some()
+                    || object.phobos_chrono_delay.is_some()
+                    || object.phobos_chrono_sphere_pre_delay.is_some()
+                    || object.phobos_chrono_sphere_delay.is_some()
+                {
+                    object.id.to_ascii_uppercase().hash(&mut hasher);
+                    object.phobos_warp_out.hash(&mut hasher);
+                    object.phobos_warp_in.hash(&mut hasher);
+                    object.phobos_chronoshift_warp_out.hash(&mut hasher);
+                    object.phobos_chronoshift_warp_in.hash(&mut hasher);
+                    object.phobos_warp_away.hash(&mut hasher);
+                    object.phobos_chrono_trigger.hash(&mut hasher);
+                    object.phobos_chrono_distance_factor.hash(&mut hasher);
+                    object.phobos_chrono_minimum_delay.hash(&mut hasher);
+                    object.phobos_chrono_range_minimum.hash(&mut hasher);
+                    object.phobos_chrono_delay.hash(&mut hasher);
+                    object.phobos_chrono_sphere_pre_delay.hash(&mut hasher);
+                    object.phobos_chrono_sphere_delay.hash(&mut hasher);
+                }
+            }
+        }
         // ReadAudioVisual669A60/669A99/669FC3 can retain different fixed
         // sound references for identical current INI text after a reset/load.
         b"global-sound-references-v1".hash(&mut hasher);

@@ -1810,6 +1810,22 @@ pub struct GeneralRules {
     /// (ChronoRangeMinimum= in [General]). Default 0.
     pub chrono_range_minimum: i32,
 
+    // -- Phobos chrono presentation and Chronosphere delays --
+    /// Phobos `[General] ChronoSparkleDisplayDelay=` (`RulesExt`, `Valueable<int>`
+    /// default 24): frames between `ChronoSparkle1` instances on a warping
+    /// object and between a warping building's slot sparkles.
+    pub phobos_chrono_sparkle_display_delay: i32,
+    /// Phobos `[General] ChronoSparkleBuildingDisplayPositions=` (`Valueable<
+    /// ChronoSparkleDisplayPosition>` default `occupantslots`): bit 1 the
+    /// building itself, 2 its current occupants' ports, 4 every occupant slot.
+    pub phobos_chrono_sparkle_building_display_positions: u8,
+    /// Phobos `[General] ChronoSpherePreDelay=` (`Valueable<int>` default 60):
+    /// frames a Chronosphere-sphered unit waits before the warp starts.
+    pub phobos_chrono_sphere_pre_delay: i32,
+    /// Phobos `[General] ChronoSphereDelay=` (`Valueable<int>` default 0):
+    /// extra warp-in frames after a Chronosphere-sphered unit's state machine.
+    pub phobos_chrono_sphere_delay: i32,
+
     /// Rules+F3C: PurifierBonus ReadDouble66FC70 -> FSTP float66FC75.
     /// Caller73E42B/522DCD multiplies count, these bits, then cargo amount.
     pub purifier_bonus: NativeF32Bits,
@@ -2814,6 +2830,10 @@ impl Default for GeneralRules {
             chrono_trigger: true,
             chrono_minimum_delay: 16,
             chrono_range_minimum: 0,
+            phobos_chrono_sparkle_display_delay: 24,
+            phobos_chrono_sparkle_building_display_positions: 0x4,
+            phobos_chrono_sphere_pre_delay: 60,
+            phobos_chrono_sphere_delay: 0,
             purifier_bonus: NativeF32Bits::from_bits(0x3E80_0000),
             ai_virtual_purifiers: [4, 2, 0],
             disabled_disguise_detection_percent: Vec::new(),
@@ -2999,6 +3019,34 @@ pub fn ambient_change_terms(rate: f64, step: f64) -> (bool, i32, i32) {
 /// omit the key.
 pub fn read_cliff_back_impassability(general: Option<&IniSection>) -> u8 {
     general.map_or(0, |general| general.read_int("CliffBackImpassability", 0)) as u8
+}
+
+/// Phobos `Valueable<ChronoSparkleDisplayPosition>` read: comma-separated
+/// `building`, `occupants`, `occupantslots` or `all`, exact-case-insensitive
+/// tokens with no surrounding-space trim (Phobos `strtok_s` over `,` only).
+/// Any unknown token rejects the whole value and keeps the previous setting,
+/// as Phobos' reader returns false.
+fn read_chrono_sparkle_positions(section: &IniSection, key: &str, current: u8) -> u8 {
+    const BUILDING: u8 = 0x1;
+    const OCCUPANTS: u8 = 0x2;
+    const OCCUPANT_SLOTS: u8 = 0x4;
+    const ALL: u8 = 0xFF;
+    section.read_string_with(key, 0x100, current, |current, raw| {
+        let mut parsed = 0u8;
+        for token in raw.split(',') {
+            if token.is_empty() {
+                continue;
+            }
+            match token.to_ascii_lowercase().as_str() {
+                "building" => parsed |= BUILDING,
+                "occupants" => parsed |= OCCUPANTS,
+                "occupantslots" => parsed |= OCCUPANT_SLOTS,
+                "all" => parsed |= ALL,
+                _ => return current,
+            }
+        }
+        parsed
+    })
 }
 
 /// Phobos `Valueable<AnimTypeClass*>` read for `DefaultLandingAnim`: an
@@ -4333,6 +4381,16 @@ impl GeneralRules {
             chrono_trigger: general.read_bool("ChronoTrigger", true),
             chrono_minimum_delay: general.read_int("ChronoMinimumDelay", 16),
             chrono_range_minimum: general.read_int("ChronoRangeMinimum", 0),
+            phobos_chrono_sparkle_display_delay: phobos_read(|| {
+                general.read_int("ChronoSparkleDisplayDelay", 24)
+            }),
+            phobos_chrono_sparkle_building_display_positions: phobos_read(|| {
+                read_chrono_sparkle_positions(general, "ChronoSparkleBuildingDisplayPositions", 0x4)
+            }),
+            phobos_chrono_sphere_pre_delay: phobos_read(|| {
+                general.read_int("ChronoSpherePreDelay", 60)
+            }),
+            phobos_chrono_sphere_delay: phobos_read(|| general.read_int("ChronoSphereDelay", 0)),
             purifier_bonus: general.read_double_to_float("PurifierBonus", defaults.purifier_bonus),
             // An IntVector (`0x00475D70`) indexed by difficulty.
             ai_virtual_purifiers: general

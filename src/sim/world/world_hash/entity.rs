@@ -715,6 +715,10 @@ pub(super) fn hash_entity_owed(
         0x284_u32.hash(hasher);
         entity.chrono_warp_delay().hash(hasher);
     }
+    if entity.seldom.warp_in_extra_delay > 0 {
+        b"phobos-warp-in-extra-delay-v1".hash(hasher);
+        entity.seldom.warp_in_extra_delay.hash(hasher);
+    }
     // Tiberian Sun's limpets (`sim::limpet`), which Firestorm's sync CRC
     // folds (`Object_CRC 0x00638F4E`); tagged like +0x1F8.
     if entity.seldom.limpets.is_attached() {
