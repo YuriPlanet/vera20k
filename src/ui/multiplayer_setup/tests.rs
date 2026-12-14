@@ -421,6 +421,63 @@ fn a_header_join_button_is_word_sized_and_inside_its_box() {
     );
 }
 
+/// In a room whose groups stand two abreast, a header without Add AI (the
+/// spectators') runs its caption on to its Watch button instead of keeping
+/// the half column's narrowed caption width; a team's keeps it.
+#[test]
+fn a_spectators_caption_runs_to_its_watch_button_in_a_half_column() {
+    // The reported room's client area, and a wide one with room to spare.
+    for (width, height) in [(1419, 793), (2560, 1080)] {
+        let mut layout =
+            MultiplayerSetupLayout::new(dialog(true, SetupFlavor::Wol, true), width, height, true);
+        let pairs = layout.roster_frame().pairs;
+        assert!(pairs, "{width}x{height} stands groups two abreast");
+        let mut headers: [Option<SetupHeader>; MODERN_SETUP_ROWS] = std::array::from_fn(|_| None);
+        let header = |group, caption: &str| SetupHeader {
+            group,
+            member_colors: Vec::new(),
+            caption: caption.into(),
+            join: Some("Watch".into()),
+            join_help: None,
+            join_enabled: true,
+        };
+        headers[0] = Some(header(SetupGroup::Team(0), "Team A (1)"));
+        let caption = "Spectators (0)   Players 1/2";
+        headers[1] = Some(header(SetupGroup::Spectators, caption));
+        let place = |item, span| RosterPlace {
+            item,
+            y: ROSTER_TOP,
+            header: true,
+            blank: false,
+            first_in_group: false,
+            last_in_group: false,
+            span,
+        };
+        let places = [place(0, RosterSpan::Left), place(1, RosterSpan::Right)];
+        layout.arrange_roster(&places, &headers);
+
+        let scale = layout.page.scale;
+        let narrowed = |span| {
+            let half = layout.roster_columns.span(span);
+            let caption = RectPx::new(half.x, ROSTER_TOP, half.caption_w, ROSTER_HEADER_H);
+            scale.scale_rect(caption).w
+        };
+        let team = layout.combos[0][0];
+        let spectators = layout.combos[1][0];
+        let watch = layout.header_controls[1].0;
+        let kept = narrowed(RosterSpan::Left);
+        assert_eq!(team.w, kept, "a team keeps its caption before Add AI");
+        assert!(
+            spectators.w > narrowed(RosterSpan::Right),
+            "the spectators' caption {spectators:?} is wider than the half column caption"
+        );
+        assert!(
+            spectators.x + spectators.w < watch.x,
+            "the caption {spectators:?} ends before Watch {watch:?}"
+        );
+    }
+}
+
 /// The name inset stays the same with locale flags enabled because the
 /// room no longer draws player country flags.
 #[test]
