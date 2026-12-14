@@ -175,7 +175,7 @@ pub(super) fn strike_air(
 /// Cells past its strikes' splash (`CellSpread=`) that a target keeps from
 /// its own buildings (`AirLessons=`): a building's middle cell stands up to
 /// two cells from its edge.
-const SPLASH_MARGIN: i32 = 2;
+pub(super) const SPLASH_MARGIN: i32 = 2;
 /// Frames after its order to strike within which a strike aircraft lost
 /// counts as lost on that strike (`AirLessons=`).
 const STRIKE_LOSS_FRAMES: u32 = 1800;
@@ -196,7 +196,12 @@ pub(crate) fn air_marks(state: &ArmyState, frame: u32) -> impl Iterator<Item = (
 /// Whether its strikes leave the target at `cell` be (`AirLessons=`): one
 /// of its own buildings stands within `splash` cells, or its fliers were
 /// lost within `DROP_FAIL_CELLS` of it lately.
-fn strike_spared(view: &View, cell: (u16, u16), splash: i32, marks: &[(u16, u16)]) -> bool {
+pub(super) fn strike_spared(
+    view: &View,
+    cell: (u16, u16),
+    splash: i32,
+    marks: &[(u16, u16)],
+) -> bool {
     view.own
         .iter()
         .any(|own| own.kind.building() && distance_sq(own.cell, cell) <= splash * splash)
@@ -278,7 +283,9 @@ fn strike_by_ways(
     dangers: &Dangers,
     log: &mut Vec<String>,
 ) {
-    sorties::fly(sim, dangers, profiles, view, memory, state, orders, strike);
+    sorties::fly(
+        sim, dangers, profiles, view, memory, tuning, state, orders, strike,
+    );
     // Ready: armed and on the ground.
     let ready: Vec<&Own> = strike
         .iter()
@@ -290,11 +297,18 @@ fn strike_by_ways(
     } else {
         ready.len() * 2 < strike.len()
     };
-    if min_ready || ready.is_empty() {
+    // Where its fliers were lost lately (`AirLessons=`): its strikes keep
+    // away, go only all together, and need better odds by a step a mark.
+    let marks: Vec<(u16, u16)> = if tuning.air_lessons {
+        air_marks(state, view.frame).collect()
+    } else {
+        Vec::new()
+    };
+    if min_ready || ready.is_empty() || (!marks.is_empty() && ready.len() < strike.len()) {
         return;
     }
     let Some(plan) = sorties::plan(
-        sim, rules, view, memory, profiles, tuning, state, dangers, &ready, intruders,
+        sim, rules, view, memory, profiles, tuning, state, dangers, &ready, intruders, &marks,
     ) else {
         return;
     };
@@ -309,7 +323,7 @@ fn strike_by_ways(
             plan.loss
         ));
     }
-    sorties::launch(state, orders, &ready, &plan);
+    sorties::launch(tuning, state, orders, &ready, &plan);
 }
 
 /// Cells behind the middle of the army that terror drones keep, and how far

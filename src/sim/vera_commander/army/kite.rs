@@ -27,30 +27,32 @@ pub(super) fn step_back(
     fliers: &[((u16, u16), &Profile)],
 ) -> Option<(u16, u16)> {
     let mut nearest: Option<(i32, (u16, u16), i32)> = None;
-    let (mut ax, mut ay) = (0i64, 0i64);
+    let (mut ax, mut ay) = (0i128, 0i128);
+    let air_range = own.air_range;
     for &(at, flier) in fliers {
-        let danger = flier.ground_range + KITE_MARGIN;
+        let danger = flier.ground_range.saturating_add(KITE_MARGIN);
         if own.rate_vs(flier) <= 0
             || flier.rate_vs(own) <= 0
             || flier.speed >= own.speed
-            || own.range <= danger
+            || air_range <= danger
         {
             continue;
         }
         let d = distance_sq(cell, at);
-        if d > danger * danger {
+        let danger_sq = i64::from(danger) * i64::from(danger);
+        if i64::from(d) > danger_sq {
             continue;
         }
         // Away from each threatening flier, the nearer the stronger.
-        let weight = i64::from(danger * danger - d + 1);
-        ax += (i64::from(cell.0) - i64::from(at.0)) * weight;
-        ay += (i64::from(cell.1) - i64::from(at.1)) * weight;
+        let weight = i128::from(danger_sq - i64::from(d) + 1);
+        ax += (i128::from(cell.0) - i128::from(at.0)) * weight;
+        ay += (i128::from(cell.1) - i128::from(at.1)) * weight;
         if nearest.is_none_or(|(best, _, _)| d < best) {
             nearest = Some((d, at, danger));
         }
     }
     let (_, at, danger) = nearest?;
-    let standoff = (danger + KITE_STANDOFF).min(own.range - 1);
+    let standoff = danger.saturating_add(KITE_STANDOFF).min(air_range - 1);
     // Right under it, any way out will do: towards cell (0, 0), or away
     // from it at the map's edge.
     if ax == 0 && ay == 0 {
@@ -58,19 +60,19 @@ pub(super) fn step_back(
         ay = if at.1 > 0 { -1 } else { 1 };
     }
     // In 1024ths of a cell, so a short direction keeps its length.
-    let (ax, ay) = (ax * 1024, ay * 1024);
-    let length = isqrt64(ax * ax + ay * ay).max(1);
-    let scale = i64::from(standoff);
-    let x = i64::from(at.0) + (ax * scale + length / 2 * ax.signum()) / length;
-    let y = i64::from(at.1) + (ay * scale + length / 2 * ay.signum()) / length;
+    let (ax, ay) = (ax.saturating_mul(1024), ay.saturating_mul(1024));
+    let length = isqrt128(ax.saturating_mul(ax).saturating_add(ay.saturating_mul(ay))).max(1);
+    let scale = i128::from(standoff);
+    let x = i128::from(at.0) + (ax * scale + length / 2 * ax.signum()) / length;
+    let y = i128::from(at.1) + (ay * scale + length / 2 * ay.signum()) / length;
     Some((
-        x.clamp(0, i64::from(u16::MAX)) as u16,
-        y.clamp(0, i64::from(u16::MAX)) as u16,
+        x.clamp(0, i128::from(u16::MAX)) as u16,
+        y.clamp(0, i128::from(u16::MAX)) as u16,
     ))
 }
 
 /// The integer square root of `value`, rounded down.
-fn isqrt64(value: i64) -> i64 {
+fn isqrt128(value: i128) -> i128 {
     if value <= 0 {
         return 0;
     }

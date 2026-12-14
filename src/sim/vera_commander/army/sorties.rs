@@ -63,12 +63,21 @@ pub(super) fn plan<'a>(
     dangers: &Dangers,
     ready: &[&Own],
     intruders: &[&Seen],
+    marks: &[(u16, u16)],
 ) -> Option<StrikePlan<'a>> {
     let lead = profiles.get(ready.first()?.type_id)?;
     let air = force_of(ready, profiles);
     let from = centroid(ready)?;
     let fire = dangers.fire_at(profiles, lead);
     let air_hp = air.hp.max(1);
+    // How near its own buildings its strikes' splash may fall (`AirLessons=`).
+    let splash = ready
+        .iter()
+        .filter_map(|unit| profiles.get(unit.type_id))
+        .map(|profile| profile.splash)
+        .max()
+        .unwrap_or(0)
+        + strikes::SPLASH_MARGIN;
     // Every target, by what a strike that gets there whole would win.
     let mut options: Vec<(i64, &Seen, i64, i64)> = Vec::new();
     for object in &view.seen {
@@ -76,6 +85,9 @@ pub(super) fn plan<'a>(
             continue;
         };
         if matches!(profile.kind, Kind::Other) || object.invulnerable {
+            continue;
+        }
+        if tuning.air_lessons && strikes::strike_spared(view, object.cell, splash, marks) {
             continue;
         }
         let sortie: i64 = ready
@@ -132,9 +144,17 @@ pub(super) fn plan<'a>(
         let Some(way) = way else {
             continue;
         };
-        let over = over_target(memory, profiles, &air, air_hp, object.cell);
+        let over = over_target(
+            memory,
+            profiles,
+            &air,
+            air_hp,
+            object.cell,
+            tuning.air_lessons,
+        );
         let (gain, loss) = weigh(worth, sortie, i64::from(object.hp), air.value, way.lost, over);
-        if gain <= loss {
+        let required = loss.saturating_mul(1 + marks.len() as i64);
+        if gain <= required {
             continue;
         }
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
@@ -186,14 +206,23 @@ fn over_target(
     air: &Force,
     air_hp: i64,
     to: (u16, u16),
+    air_lessons: bool,
 ) -> i64 {
+    const COVER_RADIUS_MAX: i32 = 512;
     let mut cover = Force::default();
     for other in memory.objects.values() {
         if let Some(profile) = profiles.get(other.type_id)
             && profile.hits_air()
-            && distance_sq(other.cell, to) <= (profile.range + 1).pow(2)
         {
-            cover.add(other.type_id, profile, other.hp);
+            let range = if air_lessons {
+                profile.air_range
+            } else {
+                profile.range
+            };
+            let reach = range.clamp(0, COVER_RADIUS_MAX) + 1;
+            if distance_sq(other.cell, to) <= reach * reach {
+                cover.add(other.type_id, profile, other.hp);
+            }
         }
     }
     cover.anti_air_vs(air, profiles) * DWELL_FRAMES / air_hp.max(1)
@@ -202,6 +231,7 @@ fn over_target(
 /// Sends `ready` on the strike `plan` chose: at the target when the way
 /// runs straight there, else to the way's first turn.
 pub(super) fn launch(
+    tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     ready: &[&Own],
@@ -211,6 +241,7 @@ pub(super) fn launch(
     let from = centroid(ready).unwrap_or(plan.target.cell);
     match plan.way.next_from(from, TURN_NEAR) {
         Some(turn) if turn != plan.target.cell => orders.move_to(state, ready, turn),
+        _ if tuning.air_lessons => orders.strike(state, ready, plan.target),
         _ => orders.attack(state, ready, plan.target),
     }
 }
@@ -246,7 +277,7 @@ pub(super) fn leg(state: &ArmyState, unit: &Own, target: Option<u64>, known: boo
     let sent_at = state
         .orders
         .get(&unit.id)
-        .is_some_and(|last| last.kind == ATTACK && last.target == target);
+        .is_some_and(|last| matches!(last.kind, ATTACK | STRIKE_ATTACK) && last.target == target);
     if !known || sent_at {
         return FlightLeg::CalledOff;
     }
@@ -259,12 +290,17 @@ pub(super) fn leg(state: &ArmyState, unit: &Own, target: Option<u64>, known: boo
 /// the last turn before home it lets the aircraft be: the engine lands it.
 /// A target no longer known, or one a jet near it may not attack (a unit
 /// out of sight: a player cannot click it), calls the strike off.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
 pub(super) fn fly(
     sim: &Simulation,
     dangers: &Dangers,
     profiles: &Profiles,
     view: &View,
     memory: &Memory,
+    tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     strike: &[&Own],
@@ -299,7 +335,11 @@ pub(super) fn fly(
                 continue;
             }
             if strikable {
-                orders.issue_attack(state, &[unit], target);
+                if tuning.air_lessons {
+                    orders.issue_strike(state, &[unit], target);
+                } else {
+                    orders.issue_attack(state, &[unit], target);
+                }
                 continue;
             }
             now = FlightLeg::CalledOff;

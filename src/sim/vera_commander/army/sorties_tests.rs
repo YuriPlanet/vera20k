@@ -529,3 +529,82 @@ fn a_jet_whose_move_ended_short_of_its_turn_is_sent_on_again() {
     arena.view.own[0].mission = Some(MissionType::Move);
     assert!(arena.strike(&air_routes(), &mut state).is_empty());
 }
+
+/// With both `AirRoutes=` and `AirLessons=` on, routed strikes record
+/// `STRIKE_ATTACK` (so `note_strike_losses` tracks them), `leg` recognizes
+/// `STRIKE_ATTACK` when aborted, and `plan` respects loss marks, all-ready
+/// holds, and own-building splash margins.
+#[test]
+fn air_routes_and_air_lessons_work_together() {
+    let both = BrainTuning {
+        air_routes: true,
+        air_lessons: true,
+        ..BrainTuning::default()
+    };
+
+    // 1. Direct launch records STRIKE_ATTACK, and `leg` treats it as CalledOff
+    // if the jet stops attacking with full ammo.
+    let mut arena = arena(&[(1, (10, 10)), (2, (11, 10))]);
+    arena.sees(50, "TANK", (40, 40));
+    let mut state = ArmyState::default();
+    let sent = arena.strike(&both, &mut state);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(state.orders.get(&1).map(|o| o.kind), Some(STRIKE_ATTACK));
+    let mut jet = arena.view.own[0].clone();
+    jet.airborne = true;
+    jet.mission = Some(MissionType::Move);
+    assert_eq!(leg(&state, &jet, Some(50), true), FlightLeg::CalledOff);
+
+    // 2. Final attack run from `fly` also records STRIKE_ATTACK.
+    let (mut air_arena, mut air_state) = in_the_air();
+    air_arena.sees(50, "POWR", (72, 72));
+    air_arena.view.seen.clear();
+    let sent = air_arena.strike(&both, &mut air_state);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        air_state.orders.get(&1).map(|o| o.kind),
+        Some(STRIKE_ATTACK)
+    );
+
+    // 3. A recent loss mark spares nearby targets and holds back partial
+    // readiness until all strike aircraft are ready.
+    let mut marked = super::tests::arena(&[(1, (10, 10)), (2, (11, 10))]);
+    marked.sees(50, "POWR", (70, 70));
+    marked.sees(51, "POWR", (20, 90));
+    let mut state = ArmyState::default();
+    state.drop_fails.push(((70, 70), 250));
+    // Partial readiness (1 airborne, 1 ready): holds back while marked.
+    marked.view.own[1].airborne = true;
+    assert!(marked.strike(&both, &mut state).is_empty());
+    // All ready: skips the marked target (50) and strikes the clear one (51).
+    marked.view.own[1].airborne = false;
+    marked.strike(&both, &mut state);
+    assert_eq!(state.strike_target, Some(51));
+
+    // 4. A target beside an own building is spared when `AirLessons=` is on.
+    let mut close = super::tests::arena(&[(1, (10, 10)), (2, (11, 10))]);
+    let powr = close.sim.interner().get("POWR").unwrap();
+    close.view.own.push(Own {
+        id: 99,
+        type_id: powr,
+        kind: Kind::Building,
+        cell: (40, 40),
+        hp: 750,
+        mission: None,
+        in_team: false,
+        category: EntityCategory::Building,
+        ammo_full: true,
+        airborne: false,
+        on_bridge: false,
+        passengers: 0,
+        cargo: Vec::new(),
+        docked: false,
+        deployed: false,
+        deploy_transitioning: false,
+        disguised_as_enemy: false,
+        invulnerable: false,
+    });
+    close.sees(50, "TANK", (41, 40));
+    let mut state = ArmyState::default();
+    assert!(close.strike(&both, &mut state).is_empty());
+}

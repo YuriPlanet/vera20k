@@ -554,6 +554,10 @@ impl<'a> Orders<'a> {
         self.issue_attack_kind(state, units, STRIKE_ATTACK, enemy.id);
     }
 
+    pub(super) fn issue_strike(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
+        self.issue_attack_kind(state, units, STRIKE_ATTACK, target);
+    }
+
     fn issue_attack(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
         self.issue_attack_kind(state, units, ATTACK, target);
     }
