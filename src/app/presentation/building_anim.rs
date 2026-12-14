@@ -561,7 +561,9 @@ pub fn set_local_tactical_radar(
     let Some(rt) = match_state.sim_runtime.runtime() else {
         return;
     };
-    let available = available || rt.simulation.session().replay_observer();
+    let available = available
+        || rt.simulation.session().replay_observer()
+        || rt.simulation.session().watcher_observes();
     let presentation = &mut match_state.match_presentation;
     let (has_radar, radar_anim) = presentation.radar_mut().tactical_radar_parts_mut();
     if let Some(sound) = set_tactical_radar(

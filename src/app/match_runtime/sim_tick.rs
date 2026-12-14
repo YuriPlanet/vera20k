@@ -75,6 +75,10 @@ pub fn prepare_replay_recording(
     process_assets: &ProcessAssets,
 ) {
     if let Some(rt) = sim_runtime.runtime() {
+        let _ = match_diagnostics.get_or_begin_replay(rt);
+        if !match_diagnostics.replay_startup_needed() {
+            return;
+        }
         use crate::sim::replay::ReplayLaunchInput;
         let campaign = session.network_authored_start();
         let launch = campaign
@@ -85,7 +89,6 @@ pub fn prepare_replay_recording(
                     .or_else(|| startup.offline_launch())
                     .map(ReplayLaunchInput::Slots)
             });
-        let _ = match_diagnostics.get_or_begin_replay(rt);
         match_diagnostics.retain_replay_startup(
             rt,
             launch,

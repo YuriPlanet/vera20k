@@ -210,9 +210,14 @@ impl LiveRoundFlow {
                 .is_some_and(|runtime| runtime.simulation.session().watcher()),
             "the watched match started as a player's world"
         );
+        let initial_view = shown_view(match_state.sim_runtime)?;
         ensure!(
-            !match_state.control.sandbox_full_visibility(),
-            "the watched match started on the whole map, not its followed player's sight"
+            initial_view == OBSERVER_VIEW,
+            "the watched match started on {initial_view}, not {OBSERVER_VIEW}"
+        );
+        ensure!(
+            match_state.control.sandbox_full_visibility(),
+            "the watched match started without the whole map in Observer Mode"
         );
         let native = native_frame(match_state.sim_runtime)?;
         run.delay_seconds = Some(delay);
@@ -288,9 +293,14 @@ impl LiveRoundFlow {
             if run.frames_after < FRAMES_AFTER_CATCH_UP {
                 return Ok(());
             }
-            // Tab goes through the other players and the observer's sidebar back
-            // to the player it started with.
-            (native, shown_view(owners.match_state.sim_runtime)?)
+            // Every watched match starts in Observer Mode; Tab cycles through
+            // each active player's view and returns to Observer Mode.
+            let start = shown_view(owners.match_state.sim_runtime)?;
+            ensure!(
+                start == OBSERVER_VIEW,
+                "expected watched match to stay on {OBSERVER_VIEW} before Tab, got {start}"
+            );
+            (native, start)
         };
         let mut views: Vec<String> = Vec::new();
         while views.last() != Some(&start) {
@@ -321,15 +331,19 @@ impl LiveRoundFlow {
             views.push(view);
         }
         ensure!(
-            views.iter().any(|view| view == OBSERVER_VIEW),
-            "Tab never showed the observer's sidebar: {}",
+            views.last().map(String::as_str) == Some(OBSERVER_VIEW),
+            "Tab did not return to {OBSERVER_VIEW}: {}",
             views.join(" -> ")
         );
+        let player_views: std::collections::BTreeSet<&str> = views
+            .iter()
+            .map(String::as_str)
+            .filter(|view| *view != OBSERVER_VIEW)
+            .collect();
         ensure!(
-            views
-                .iter()
-                .any(|view| view != &start && view != OBSERVER_VIEW),
-            "Tab followed nobody else; the match needs two players still in it"
+            player_views.len() >= 2,
+            "Tab followed fewer than two players ({:?}); the match needs two players still in it",
+            player_views
         );
         self.record(
             frame,
@@ -477,7 +491,7 @@ impl LiveRoundFlow {
         Ok(
             json!({"target":"online-live-watch","account":config.account,"host":config.host,
             "service_boundary":"normal WOL UI, deployed HTTPS lobby and its watch grant, the relay's delayed stream to a watcher, production loading and frame boundary",
-            "scope":"a third account finds the host's running match in the lobby's watch list, loads it as a watcher with its followed player's sight, catches up to the delayed present, plays 300 frames more without a stop, goes through the players (each with their own sight) and the observer's sidebar (the whole map) with Tab, moves the view with a right drag and leaves with Escape to the lobby and the settled Main Menu; no result or cross-client checksum claim beyond the watcher's own check",
+            "scope":"a third account finds the host's running match in the lobby's watch list, loads it as a watcher starting on the observer's sidebar (the whole map), catches up to the delayed present, plays 300 frames more without a stop, cycles through the players (each with their own sight) and back to the observer's sidebar (the whole map) with Tab, moves the view with a right drag and leaves with Escape to the lobby and the settled Main Menu; no result or cross-client checksum claim beyond the watcher's own check",
             "watch":{"match_id":run.match_id,"delay_seconds":run.delay_seconds,
                 "first_native_frame":run.first_frame,"catch_up_seen":run.catch_up_seen,
                 "caught_up_native_frame":run.caught_up_frame,

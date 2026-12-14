@@ -2160,7 +2160,9 @@ fn phobos_insignia_type<'r>(
     disguised: bool,
 ) -> Option<&'r crate::rules::object_type::ObjectType> {
     let globals = rules.phobos_draw_globals();
-    let is_observer = observer_id.is_some_and(|player| sim.session().is_observer_house(player));
+    let is_observer = sim.session().watcher_observes()
+        || sim.session().replay_observer()
+        || observer_id.is_some_and(|player| sim.session().is_observer_house(player));
     let allied_with_player = |owner: crate::sim::intern::InternedId| {
         observer_id.is_some_and(|player| {
             sim.house_alliances()
@@ -2329,6 +2331,8 @@ fn ares_insignia_visible(
     show_enemy: bool,
 ) -> bool {
     show_enemy
+        || sim.session().watcher_observes()
+        || sim.session().replay_observer()
         || viewer.is_some_and(|viewer| {
             sim.house_alliances()
                 .is_allied(sim.interner(), owner, viewer)
@@ -2473,6 +2477,8 @@ fn power_off_marker_admitted(sim: &crate::sim::world::Simulation, entity: &Objec
     entity.category() == EntityCategory::Structure
         && entity.hud.toggled_off()
         && (sim.house_is_human_player(entity.owner())
+            || session.watcher_observes()
+            || session.replay_observer()
             || session
                 .current_house()
                 .is_some_and(|player| session.is_observer_house(player)))
