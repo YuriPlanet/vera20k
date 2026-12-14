@@ -2362,6 +2362,21 @@ impl Simulation {
                 None,
             );
             self.ext_modules.begin_command_group();
+            match self.house_connect_group(&order) {
+                Some(Ok(widened)) => order = widened,
+                Some(Err(())) => {
+                    for command in &order {
+                        self.raise_module_command_outcome(
+                            rules,
+                            frame_effects,
+                            command,
+                            Err(crate::sim::command::CommandRefusal::Other),
+                        );
+                    }
+                    continue;
+                }
+                None => {}
+            }
             for command in &order {
                 spawned |= self
                     .apply_one_due_command(
@@ -2609,6 +2624,17 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 .houses
                 .get(&house.owner)
                 .is_some_and(|state| state.event_dispatch_eligible())
+    }
+
+    /// The plan dispatches (planning flag 2) of a computer House's paths,
+    /// which only a Wasm module's house orders give it (RFC 0001 6g).
+    /// They are generated on every machine, never received
+    /// (`admit_received`), so no peer can send one for a computer House.
+    fn admits_ineligible(&self, _house: CommandDispatchHouse, entry: &QueuedCommand) -> bool {
+        !self.sim.ext_modules.is_empty()
+            && entry
+                .record()
+                .is_some_and(super::planning::planning_dispatch_record)
     }
 
     fn late_entry(&mut self, _house: CommandDispatchHouse, _entry: &QueuedCommand) {}

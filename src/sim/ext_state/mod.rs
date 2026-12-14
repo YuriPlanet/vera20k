@@ -497,6 +497,7 @@ impl ExtRuntimeSlot {
 pub type TakeDueOrdersFn = fn(
     &EntityStore,
     &StringInterner,
+    &ScenarioSession,
     &mut Houses,
     &mut ExtModules,
     u32,
@@ -1247,6 +1248,7 @@ impl Simulation {
             Some(vtable) => (vtable.take_due_orders)(
                 &self.substrate.entities,
                 &self.interner,
+                &self.session,
                 &mut self.houses,
                 &mut self.ext_modules,
                 binary_frame,

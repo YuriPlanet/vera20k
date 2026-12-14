@@ -2,7 +2,9 @@
 //! house: a module's orders raise `Commanded` on the units that took them
 //! and `OrderRefused` with the receiver's reason for the ones refused, and
 //! the commands the table gained (`Harvest`, `Enter`, `TakeProduct`,
-//! `SuspendProduction`) reach the receiver.
+//! `SuspendProduction`) reach the receiver. A module plans a looping path
+//! with `PlanWaypoint`, `PlanConnect` and `PlanCommit`, as the house's player
+//! would in Planning Mode.
 
 use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED};
 use vera20k_wasm_ext::{NAME_TECHNO_TYPE, refuse_reason};
@@ -230,4 +232,241 @@ fn module_orders_raise_commanded_and_order_refused() {
     assert_eq!(take.value2, refuse_reason::NOT_READY);
     let suspend = find(EVENT_ORDER_REFUSED, 0, 10);
     assert_eq!((suspend.value2, suspend.id), (refuse_reason::OTHER, -1));
+}
+
+/// An open ground cell near `(x + dx, y + dy)`: walkable and empty.
+fn open_cell(scene: &HeadlessScenario, (x, y): (u16, u16), dx: i32, dy: i32) -> (u16, u16) {
+    let sim = scene.sim();
+    (0..49)
+        .filter_map(|n| {
+            let cx = u16::try_from(i32::from(x) + dx + n % 7 - 3).ok()?;
+            let cy = u16::try_from(i32::from(y) + dy + n / 7 - 3).ok()?;
+            let walkable = sim.path_grid().is_some_and(|grid| grid.is_walkable(cx, cy));
+            let empty = sim.occupancy().get(cx, cy).is_none_or(|cell| {
+                cell.is_empty_on(crate::sim::movement::locomotor::MovementLayer::Ground)
+            });
+            (walkable && empty).then_some((cx, cy))
+        })
+        .min_by_key(|&(cx, cy)| {
+            (i32::from(cx) - i32::from(x) - dx).abs() + (i32::from(cy) - i32::from(y) - dy).abs()
+        })
+        .expect("an open cell near the waypoint")
+}
+
+/// The scene, the house reference, the tank and waypoints A, B, C.
+type PlannedPatrol = (HeadlessScenario, i64, u64, [(u16, u16); 3]);
+
+/// A battle whose computer house a map module drives: it claims every
+/// domain of the house (so its native AI leaves the tank alone), and the
+/// module plans a path for a new tank of the house in its first frame:
+/// waypoints A, B and C (Move), a connect back to A, and the commit.
+fn planned_patrol() -> Option<PlannedPatrol> {
+    let mut scene = scenario_with_computer()?;
+    let (house, tank, start) = spawn_for_computer(&mut scene, "MTNK");
+    let a = open_cell(&scene, start, 7, 0);
+    let b = open_cell(&scene, start, 7, 7);
+    let c = open_cell(&scene, start, 0, 7);
+    let orders = [
+        order(28, cell_ref(a.0, a.1), 0, &[tank]),
+        order(28, cell_ref(b.0, b.1), 0, &[tank]),
+        order(28, cell_ref(c.0, c.1), 0, &[tank]),
+        // A click on the path's last waypoint closes no loop.
+        order(29, cell_ref(c.0, c.1), 0, &[tank]),
+        order(29, cell_ref(a.0, a.1), 0, &[tank]),
+        order(30, 0, 0, &[]),
+    ];
+    let computer = house_ref(house);
+    let module = module(computer, &[tank], &orders);
+    let crate::sim::runtime::SimRuntime {
+        simulation: sim,
+        resources,
+    } = &mut scene.runtime;
+    let name = sim
+        .interner()
+        .resolve(sim.houses().order()[house])
+        .to_string();
+    assert_eq!(
+        sim.claim_for_test(&name, vera20k_wasm_ext::DOMAIN_ALL as u8, &resources.rules),
+        vera20k_wasm_ext::Status::Ok
+    );
+    sim.install_ext_module(&resources.rules, ModuleSource::Map, &module)
+        .expect("module installs");
+    Some((scene, computer, tank, [a, b, c]))
+}
+
+/// The waypoints (indices into `points`) a unit comes within a cell of, in
+/// order, over at most `frames` frames or until `count` are seen.
+fn visits(
+    scene: &mut HeadlessScenario,
+    unit: u64,
+    points: &[(u16, u16)],
+    frames: u32,
+    count: usize,
+) -> Vec<usize> {
+    let mut seen: Vec<usize> = Vec::new();
+    for _ in 0..frames {
+        scene.tick();
+        let entity = scene.sim().entities().get(unit).expect("the unit lives");
+        let at = (entity.position.rx(), entity.position.ry());
+        let near = points.iter().position(|&(x, y)| {
+            (i32::from(x) - i32::from(at.0)).abs() <= 1
+                && (i32::from(y) - i32::from(at.1)).abs() <= 1
+        });
+        if let Some(index) = near
+            && seen.last() != Some(&index)
+        {
+            seen.push(index);
+            if seen.len() >= count {
+                break;
+            }
+        }
+    }
+    seen
+}
+
+/// A module plans a looping path as the house's player would in Planning
+/// Mode (waypoints A, B, C, a click on C, which is refused as the path's
+/// last waypoint, then a click back on A, then leaving Planning Mode): the
+/// tank drives A, B, C and round again, and each planning order raises
+/// `Commanded` or `OrderRefused` with its command number and waypoint.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_module_planned_path_runs_its_waypoints_in_order_and_loops() {
+    let Some((mut scene, _, tank, [a, b, c])) = planned_patrol() else {
+        return;
+    };
+    // The frame that issues the orders.
+    scene.tick();
+    let m = memory(&scene);
+    let issued: Vec<i32> = (0..6).map(|i| i32_at(&m, 256 + 4 * i)).collect();
+    assert_eq!(issued, [0; 6], "every order queues");
+    let seen = visits(&mut scene, tank, &[a, b, c], 6000, 7);
+    assert_eq!(seen, [0, 1, 2, 0, 1, 2, 0], "the path's legs, twice round");
+    assert_eq!(scene.sim().ext_modules().status()[0].1, None);
+    let got = records(&scene);
+    let commanded: Vec<(i64, i64)> = got
+        .iter()
+        .filter(|r| r.kind == EVENT_COMMANDED && r.subject == tank as i64)
+        .map(|r| (r.value, r.cell))
+        .collect();
+    assert_eq!(
+        commanded,
+        [
+            (28, cell_ref(a.0, a.1)),
+            (28, cell_ref(b.0, b.1)),
+            (28, cell_ref(c.0, c.1)),
+            (29, cell_ref(a.0, a.1)),
+        ],
+        "one Commanded per planning order, none for the path's own legs: {got:?}"
+    );
+    let serials: std::collections::BTreeSet<i64> = got
+        .iter()
+        .filter(|r| r.kind == EVENT_COMMANDED)
+        .map(|r| r.value2)
+        .collect();
+    assert_eq!(serials.len(), 4, "each order its own serial");
+    let refused: Vec<(i64, i64, i64, i64)> = got
+        .iter()
+        .filter(|r| r.kind == EVENT_ORDER_REFUSED)
+        .map(|r| (r.subject, r.value, r.cell, r.value2))
+        .collect();
+    assert_eq!(
+        refused,
+        [(tank as i64, 29, cell_ref(c.0, c.1), refuse_reason::OTHER)],
+        "{got:?}"
+    );
+}
+
+/// The same planned path plays the same on every run: two runs keep equal
+/// state hashes each frame, and so do two runs resumed from one save made
+/// while the planning orders wait for their command step. A resumed run
+/// drives the path as the live run does.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_module_planned_path_plays_alike_on_every_run_and_after_a_save() {
+    // Four loaded matches and two save loads: more than libtest's stack.
+    crate::test_fixture::on_game_stack(plays_alike_on_every_run_and_after_a_save);
+}
+
+fn plays_alike_on_every_run_and_after_a_save() {
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    let Some((mut live, _, tank, points)) = planned_patrol() else {
+        return;
+    };
+    let (mut twin, ..) = planned_patrol().expect("second load");
+    // The frame that issues the orders; they wait in the module's slot.
+    live.tick();
+    twin.tick();
+    assert_eq!(live.sim().state_hash(), twin.sim().state_hash());
+    let bytes = GameSnapshot::save_validated(
+        live.sim(),
+        0,
+        live.runtime.resources.rules.simulation_config_hash(),
+        "planning orders queued",
+        0,
+    );
+    let resume = || {
+        let mut resumed = scenario_with_computer().expect("another load");
+        let mut snapshot = GameSnapshot::load(&bytes).expect("save loads");
+        crate::headless_scenario::attach_snapshot_drivers(&mut snapshot);
+        let (restored, _) = snapshot
+            .restore_player_world(
+                crate::sim::world::SnapshotProcessState::Live(live.sim()),
+                &resumed.runtime.resources.rules,
+                resumed.sim().resolved_terrain().expect("terrain").clone(),
+                *resumed.sim().terrain_speed_config(),
+                PlayerSaveCells::FixtureBaseline,
+            )
+            .expect("player world restores");
+        resumed.runtime.simulation = restored;
+        resumed
+    };
+    let mut resumed = resume();
+    let mut resumed_twin = resume();
+    assert_eq!(
+        resumed.sim().state_hash(),
+        resumed_twin.sim().state_hash(),
+        "at the load"
+    );
+    // The load itself re-registers planning tokens and seat sight, so the
+    // resumed runs compare with the live one by what the tank does.
+    let drive = |scene: &HeadlessScenario| {
+        let sim = scene.sim();
+        let entity = sim.entities().get(tank).expect("the tank lives");
+        (
+            (entity.position.rx(), entity.position.ry()),
+            sim.entities().mission(tank).map(|m| m.current()),
+            sim.houses()
+                .order()
+                .iter()
+                .flat_map(|&house| sim.planning_paths(house))
+                .map(|path| (path.actor_id, path.cells, path.loop_start))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut seen: Vec<usize> = Vec::new();
+    for frame in 1..=2000 {
+        live.tick();
+        twin.tick();
+        resumed.tick();
+        resumed_twin.tick();
+        assert_eq!(
+            twin.sim().state_hash(),
+            live.sim().state_hash(),
+            "the twin run at frame {frame}"
+        );
+        assert_eq!(
+            resumed_twin.sim().state_hash(),
+            resumed.sim().state_hash(),
+            "the resumed runs at frame {frame}"
+        );
+        let now = drive(&live);
+        assert_eq!(drive(&resumed), now, "the resumed run at frame {frame}");
+        if let Some(index) = points.iter().position(|&p| p == now.0)
+            && seen.last() != Some(&index)
+        {
+            seen.push(index);
+        }
+    }
+    assert!(seen.len() >= 3, "the tank drove its path: {seen:?}");
 }

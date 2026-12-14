@@ -6,7 +6,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
-use crate::sim::command::Command;
+use crate::sim::command::{Command, MegaMissionTarget};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
@@ -66,6 +66,15 @@ pub enum OrderCommand {
     Harvest(u16, u16),
     /// A factory kind, an index of `FACTORY_KINDS` (2..5).
     TakeProduct(u32),
+    /// A Planning Mode waypoint (`PlanWaypoint`): the order of the command
+    /// the waypoint gives, its target the waypoint.
+    PlanWaypoint(Box<OrderCommand>),
+    /// A Planning Mode click on the waypoint at a cell (`PlanConnect`).
+    PlanConnectCell(u16, u16),
+    /// A Planning Mode click on the waypoint on an object (`PlanConnect`).
+    PlanConnectObject(u64),
+    /// Leaving Planning Mode (`PlanCommit`).
+    PlanCommit,
 }
 
 /// One command as module events describe it (appendix 4.3 `Commanded` and
@@ -264,6 +273,21 @@ pub fn command_request(
             request(26, entity_id, other, cell)
         }
         Command::PlaceProducedMobile { .. } => house(27, None, -1),
+        // Planning Mode's append, connect and commit; a path's own
+        // dispatches and node deletes have no number.
+        Command::PlanningRecord { ref record } => {
+            let (number, actor, target) = crate::sim::world::planning_record_request(record)?;
+            let (other, cell) = match target {
+                MegaMissionTarget::Object { id } => (u64::try_from(id).ok()?, None),
+                // The cell words go bit for bit, as the MEGAMISSION arm's.
+                MegaMissionTarget::Cell { x, y } => (0, Some((x as u16, y as u16))),
+                MegaMissionTarget::Null => (0, None),
+            };
+            match actor {
+                Some(actor) => request(number, actor, other, cell),
+                None => house(number, cell, -1),
+            }
+        }
         Command::SynchronizedRecord { ref record } => {
             let command = house_record_command(
                 playfield_bounds,

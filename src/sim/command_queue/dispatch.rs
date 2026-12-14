@@ -204,6 +204,13 @@ pub trait DoListHost<T: DoListEvent> {
         house.dispatch_eligible
     }
 
+    /// Whether `entry` of a House that is not eligible runs all the same
+    /// (VERA extension; natively none does): a Wasm module's computer
+    /// House, whose planned paths dispatch through this list.
+    fn admits_ineligible(&self, _house: CommandDispatchHouse, _entry: &T) -> bool {
+        false
+    }
+
     fn before_entry(&mut self, _house: CommandDispatchHouse, _entry: &T, _is_late: bool) {}
 
     fn late_entry(&mut self, house: CommandDispatchHouse, entry: &T);
@@ -492,9 +499,7 @@ impl<T: DoListEvent, const CAPACITY: usize> DoList<T, CAPACITY> {
         }
 
         for &house in houses {
-            if !host.house_is_eligible(house) {
-                continue;
-            }
+            let eligible = host.house_is_eligible(house);
             let mut staged = Vec::new();
             let mut staged_late = Vec::new();
             let stage_capacity = if mode == CommandDispatchMode::SinglePlayer {
@@ -513,6 +518,7 @@ impl<T: DoListEvent, const CAPACITY: usize> DoList<T, CAPACITY> {
                 let (opcode, is_late) = if let Some(record) = entry.native_record() {
                     if record.house_id() != house.house_id
                         || record.frame_stamp() > clock.native_frame
+                        || !eligible && !host.admits_ineligible(house, entry)
                     {
                         continue;
                     }
@@ -524,7 +530,10 @@ impl<T: DoListEvent, const CAPACITY: usize> DoList<T, CAPACITY> {
                     let header = entry
                         .semantic_header()
                         .expect("a semantic queue entry must provide its scheduling header");
-                    if header.owner != house.owner || header.execute_tick > clock.execute_tick {
+                    if !eligible
+                        || header.owner != house.owner
+                        || header.execute_tick > clock.execute_tick
+                    {
                         continue;
                     }
                     // A semantic fallback has no native Event+3 stamp. Keep its

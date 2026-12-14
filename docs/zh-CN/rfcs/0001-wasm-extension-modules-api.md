@@ -1601,8 +1601,13 @@ Ares 和 Phobos 的键尚未分类。
 | 25 | `Enter` | 对象 | — | 单位 |
 | 26 | `Harvest` | 格子 | — | 采矿车 |
 | 27 | `TakeProduct` | — | 工厂种类（`Factory.<Kind>` 的序号：0 `Building` … 5 `Aircraft`） | 无 |
+| 28 | `PlanWaypoint` | `value` 中的命令所要的目标；`Guard` 为对象或格子 | 路点的命令：0 `Move`、1 `MoveToObject`、3 `Attack`、4 `AttackMove`、5 `Guard`、17 `CaptureBuilding`、18 `PlantC4`、21 `ForceAttackCell`、25 `Enter` 或 26 `Harvest` | 单位 |
+| 29 | `PlanConnect` | 该所属方已计划的路点所在的格子或对象 | — | 单位 |
+| 30 | `PlanCommit` | — | — | 无 |
 
 `Scatter` 让单位向旁边让开一小段，和散开键一样。`TogglePrimaryFactory` 切换工厂的主工厂标记，和点击一座非主工厂一样。`Enter` 登上运输载具，或进入碉堡、维修厂、矿石精炼厂、回收厂（Grinder），和点击目标一样。
+
+`PlanWaypoint`、`PlanConnect` 和 `PlanCommit` 是玩家的计划模式，只用于 `order`（[RFC 第 6g 节](0001-wasm-extension-modules.md#6g-所属方指令)）。`PlanWaypoint` 在每个单位的路径上加一个路点，和在计划模式中用 `value` 里的命令点击一样：单位在那里执行这条命令，然后走向下一个路点。`PlanConnect` 是点击一个已计划的路点：在单位自己的路径上就在那里闭合成循环，没有路径的单位则从这个路点起加入那条路径。`PlanCommit` 退出计划模式：所属方的路径开始执行。
 
 ## 9. 版本 1 清单
 
