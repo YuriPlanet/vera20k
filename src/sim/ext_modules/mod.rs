@@ -431,8 +431,8 @@ pub static DRIVER: ExtDriverVTable = ExtDriverVTable {
         sim.apply_module_offer_impl(rules, effects, handle, holder, offer);
     },
     take_due_orders: orders::take_due_orders,
-    raise_command_outcome: |sim, rules, effects, command, outcome| {
-        sim.raise_module_command_outcome_impl(rules, effects, command, outcome);
+    raise_command_outcome: |sim, rules, effects, sender, command, outcome| {
+        sim.raise_module_command_outcome_impl(rules, effects, sender, command, outcome);
     },
     receive_message: messages::receive_module_message,
     restore: restore_ext_modules,

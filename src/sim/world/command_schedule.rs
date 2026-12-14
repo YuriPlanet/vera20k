@@ -1576,7 +1576,7 @@ impl Simulation {
                     .status(id)
                     .is_some_and(|status| status.on_bridge() != before)
             });
-        self.raise_module_command_outcome(rules, frame_effects, cmd, outcome);
+        self.raise_module_command_outcome(rules, frame_effects, sender, cmd, outcome);
         (applied, spawned_entity)
     }
 }
@@ -2369,6 +2369,7 @@ impl Simulation {
                         self.raise_module_command_outcome(
                             rules,
                             frame_effects,
+                            CommandSender::HouseOrder,
                             command,
                             Err(crate::sim::command::CommandRefusal::Other),
                         );

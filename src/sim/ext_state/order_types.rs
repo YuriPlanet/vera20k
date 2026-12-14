@@ -134,6 +134,7 @@ impl WaypointCommand {
 /// `OrderRefused`, 4.5 `CommandAllowed`): its appendix 8.3 number, its
 /// actors (none for a house-wide command), the target object and cell,
 /// and for a house-wide command the type it names (−1 for none).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandRequest {
     pub number: i32,
     pub actors: Vec<u64>,

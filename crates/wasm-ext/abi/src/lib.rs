@@ -306,6 +306,18 @@ pub mod refuse_reason {
     pub const RATE_LIMITED: i64 = 10;
 }
 
+/// `CommandIssuer` (appendix 8.3, enum 28): `Commanded`'s `id`.
+pub mod command_issuer {
+    /// Player input (or, in the simulation, a local client module's order
+    /// arriving on the player's command stream).
+    pub const PLAYER: i32 = 0;
+    /// A local client module's `client_send_order`, tagged locally on
+    /// `SimEvent` delivery (never enters simulation state or wire format).
+    pub const CLIENT_MODULE: i32 = 1;
+    /// A simulation or bot module's `order` (or house-order commander).
+    pub const SIM_MODULE: i32 = 2;
+}
+
 /// `EngageResult` (appendix 8.3, enum 27): the `Engage` property.
 pub const ENGAGE_OK: i64 = 0;
 pub const ENGAGE_ILLEGAL: i64 = 1;

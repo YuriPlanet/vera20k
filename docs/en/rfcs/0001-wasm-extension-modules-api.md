@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/rfcs/0001-wasm-extension-modules-api.md)
 
-Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.6.3, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
+Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.6.4, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 
 ## Contents
 
@@ -648,7 +648,7 @@ These events fire at safe points. **Object + weapon** also permits binding to we
 | 1013 | `TransportExited` | As `TransportEntered` (garrison: `value` occupants left inside) | After exit completes; a garrison occupant also when removed inside (before it is removed) | Object | — | v1 |
 | 1014 | `PassengerAdded` | On transport or building (`subject`). `other` passenger, `value` occupied space, `value2` garrison flag | As `TransportEntered` | Object | — | v1 |
 | 1015 | `PassengerRemoved` | As `PassengerAdded` | As `TransportExited` | Object | — | v1 |
-| 1016 | `Commanded` | On unit (`subject`). `value` command (`Command`), `other` target object (may be 0), `cell` target cell (may be 0), `value2` command serial shared by units receiving the same order from one click | After simulation executes player or AI command for bound object | Object | — | v1 |
+| 1016 | `Commanded` | On unit (`subject`). `value` command (`Command`), `other` target object (may be 0), `cell` target cell (may be 0), `value2` command serial shared by units receiving the same order from one click, `id` issuer (`CommandIssuer`: 0 `Player`, 1 `ClientModule` on local `SimEvent` delivery, 2 `SimModule`; 0.6.4) | After simulation executes player or AI command for bound object | Object | — | v1 |
 | 1017 | `Crushed` | `other` crusher, `x`, `y`, `z` position in leptons | After the crush is decided, before the victim's kill is recorded | Object | — | v1 |
 | 1018 | `HouseTransfer` | `house` new house, `value` 1 for mind control | Before transfer, which rechecks | Object | — | later |
 | 1019 | `HouseTransferred` | `house` old house, `value` 1 for mind control | After transfer | Object | — | v1 |
@@ -665,7 +665,7 @@ These events fire at safe points. **Object + weapon** also permits binding to we
 | 1053 | `ExperienceGained` | `other` victim, `value` gain in hundredths of a rank (the `Experience` unit) | On each recipient after a kill's experience is awarded | Object | — | v1 |
 | 1054 | `Cloaked` | — | After cloaking completes | Object | — | v1 |
 | 1055 | `Decloaked` | — | After uncloaking completes | Object | — | v1 |
-| 1043 | `OrderRefused` | `subject` refused unit (0 for a house-level order), `house` house that issued the order, `value` command (`Command`), `value2` reason (`RefuseReason`), `other` and `cell` the order's target, `id` type for a house-level order (otherwise −1) ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)) | After an order is refused in the execution step, once per unit, or once for a house-level order | Global | — | v1 |
+| 1043 | `OrderRefused` | `subject` refused unit (0 for a house-level order), `house` house that issued the order, `value` command (`Command`), `value2` reason (`RefuseReason`), `other` and `cell` the order's target, `id` type for a house-level order (otherwise −1) ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)). Also delivered locally as `SimEvent` to its sending client module when a command accepted by `client_send_order` fails to enter the local command stream (`RateLimited` when local command slots are full, `Other` otherwise; 0.6.4) | After an order is refused in the execution step, once per unit, or once for a house-level order | Global | — | v1 |
 
 `FatalDamage`'s death plan (the decision form's result; `native` is the engine's own plan):
 
@@ -733,7 +733,7 @@ Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). A
 | 4 | `MapClick` | `ref` cell, `value` 0 left / 1 right | Map click, excluding clicks that generated `Click` or `Dismiss` | Always. When cursor `CaptureMapClick` is 1 the click does not reach the game. |
 | 5 | `SelectionChanged` | — | Local selection changes. Read with `client_find` and a `Selected=1` clause. | Always |
 | 6 | `Notify` | `source`, `id` notification ID, `data`, `data_len` | Notification addressed to this machine arrives ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
-| 7 | `SimEvent` | `data`, `data_len`: one `EventRecord` in the delivery area | `Commanded`, `OrderRefused`, `TakeDamage`, `Killed`, `Birth` and `AttackedBy` whose subject is the player's own object, and house events addressed to the player's house. `other` the local player cannot see is 0. Not delivered while catching up frames ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
+| 7 | `SimEvent` | `data`, `data_len`: one `EventRecord` in the delivery area | `Commanded`, `OrderRefused`, `TakeDamage`, `Killed`, `Birth` and `AttackedBy` whose subject is the player's own object, and house events addressed to the player's house, plus locally queued `OrderRefused` when a `client_send_order` command fails to enter the command stream (0.6.4). `Commanded.id` carries `CommandIssuer` (1 `ClientModule` when matched locally to this client's `client_send_order`). `other` the local player cannot see is 0. Not delivered while catching up frames ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
 | 8 | `PlacementEnded` | `id` the building's TechnoType ID, `value` 1 when a cell was clicked for it (the command went to the simulation), 0 when cancelled | The local building placement ended, however it was armed (0.3.0); a retry arms it again and ends it again | Always |
 | 9 | `ArtEnded` | `ref` node | An `Image` or `Button` playing its picture file's animation once (`ArtLoop` 0) showed its last frame for its time (0.4.0). Once per play: writing `ArtFrame` or `Art`, or `ArtLoop` after it ended, plays it again from that frame or the first | Always |
 
@@ -1167,7 +1167,7 @@ Properties of a `Techno`. Only the final row supports modifiers.
 | `OnBridge` | bool | R | seen | v1 | 0.6.0. The object stands on a high bridge's deck (the native OnBridge flag). A low bridge lies on the ground, so an object crossing one reads 0; its cell's `BridgeDeck` reads 2 |
 | `UnderConstruction` | bool | R | seen | v1 | Building is in its construction animation |
 | `Parasite` | ref | R | own | v1 | Parasite unit attached to it, or 0 |
-| `ControlGroup` | int | R | Client only | v1 (phase 2) | Local control group number, or −1. `Unsupported` in the simulation |
+| `ControlGroup` | int | R | Client only | v1 (phase 2) | Local control group digit (`0..9`) for the player's own objects, or −1 (unassigned, foreign object or spectator). `Unsupported` in the simulation |
 | `Visible` | bool | R (viewpoint) | own | v1 | The viewpoint house can see it at this moment: fog, cloaking and detection consistent with that player's client. A house a module claims keeps a sight map as a player does; for another computer house no map follows its sight ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house), "Seat sight") |
 | `Engage` | enum `EngageResult` | R (viewpoint object, derived, high) | own | v1 | Whether the viewpoint object as shooter can strike it. The viewpoint must be an object, otherwise `Unsupported`. Reuses the engine's fire permission and damage checks |
 | `Selected` | bool | R | Client only | v1 (phase 2) | Local selection. `Unsupported` in the simulation |
@@ -1576,6 +1576,7 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 25 | `Domain` | Bits: 0 `Production`, 1 `Forces`, 2 `Abilities`, 3 `SuperWeapons` ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)) |
 | 26 | `RefuseReason` | 0 `Other`, 1 `Gone`, 2 `IgnoresOrders`, 3 `IllegalTarget`, 4 `Prerequisite`, 5 `CannotAfford`, 6 `QueueFull`, 7 `CannotPlace`, 8 `NotReady`, 9 `Vetoed` (vetoed by `CommandAllowed` or `ProductionQueued`), 10 `RateLimited` |
 | 27 | `EngageResult` | 0 `Ok`, 1 `Illegal`, 2 `OutOfRange`, 3 `NoDamage` |
+| 28 | `CommandIssuer` | 0 `Player`, 1 `ClientModule` (best-effort tagged locally on `SimEvent` delivery for this client's `client_send_order`), 2 `SimModule` (a simulation module's `order` or the VERA AI commander) (`Commanded.id`, 0.6.4) |
 
 **Commands** (`Command` and the fields of `Order`, for `order` and `client_send_order`). Fields marked — are zero. An order that violates this table returns `Refused`. See section 9 for tiers.
 
