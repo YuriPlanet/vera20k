@@ -81,6 +81,7 @@ pub(crate) enum StatusOrigin {
     MapModule,
     ModIni,
     MapIni,
+    PlayerModule,
 }
 
 impl StatusOrigin {
@@ -89,22 +90,26 @@ impl StatusOrigin {
     }
 
     /// Whose variables a name without `mod.`/`map.` addresses.
-    fn source(self) -> ModuleSource {
+    fn source(self) -> Option<ModuleSource> {
         match self {
-            Self::ModModule | Self::ModIni => ModuleSource::Mod,
-            Self::MapModule | Self::MapIni => ModuleSource::Map,
+            Self::ModModule | Self::ModIni => Some(ModuleSource::Mod),
+            Self::MapModule | Self::MapIni => Some(ModuleSource::Map),
+            Self::PlayerModule => None,
         }
     }
 
-    /// The mod's own, and a map's under `MapUI=full`.
+    /// The mod's own, and a map's under `MapUI=full`. Player co-pilots never
+    /// hide native status elements.
     fn may_hide(self, map_ui: MapUi) -> bool {
-        matches!(self, Self::ModModule | Self::ModIni) || map_ui == MapUi::Full
+        matches!(self, Self::ModModule | Self::ModIni)
+            || (matches!(self, Self::MapModule | Self::MapIni) && map_ui == MapUi::Full)
     }
 
     pub(crate) fn of_module(source: vera20k_wasm_ext::client::Source) -> Self {
         match source {
             vera20k_wasm_ext::client::Source::Mod => Self::ModModule,
             vera20k_wasm_ext::client::Source::Map => Self::MapModule,
+            vera20k_wasm_ext::client::Source::Player => Self::PlayerModule,
         }
     }
 }
@@ -119,6 +124,12 @@ const RANK: u16 = 4;
 const FIRST_VAR: u16 = 16;
 /// Distinct variable bindings a match holds.
 const MAX_VARS: usize = 16;
+/// Maximum status templates a player co-pilot may hold so it cannot exhaust
+/// the shared non-host status pool needed by mod/map modules.
+const PLAYER_MAX_TEMPLATES: usize = 8;
+/// Maximum new variable bindings a player co-pilot may allocate out of
+/// [`MAX_VARS`] so mod/map modules always retain room.
+const PLAYER_MAX_VARS: usize = 4;
 /// Slots in an object's values.
 pub(crate) const SLOTS: usize = FIRST_VAR as usize + MAX_VARS;
 
@@ -189,6 +200,10 @@ pub(crate) struct ModuleStatus {
     new_art: Vec<String>,
     /// Slot `FIRST_VAR + n` is `vars[n]`.
     vars: Vec<VarSource>,
+    /// Template names currently owned by [`StatusOrigin::PlayerModule`].
+    player_templates: Vec<String>,
+    /// Variable slots newly allocated by [`StatusOrigin::PlayerModule`].
+    player_vars: usize,
     /// The native families each (origin, template) hides; `None` for the
     /// list section's own `HideNative=`.
     hides: Vec<(StatusOrigin, Option<String>, u8)>,
@@ -291,6 +306,9 @@ impl ModuleStatus {
     pub(crate) fn remove_origin(&mut self, origin: StatusOrigin) {
         self.world.remove_origin(origin.gui());
         self.hides.retain(|(of, _, _)| *of != origin);
+        if origin == StatusOrigin::PlayerModule {
+            self.player_templates.clear();
+        }
         self.revision += 1;
     }
 
@@ -315,20 +333,46 @@ impl ModuleStatus {
         {
             return Err(Problem::Refused("too many status hide definitions".into()));
         }
-        let (arts, new_art, vars) = (self.arts.len(), self.new_art.len(), self.vars.len());
+        let (arts, new_art, vars, player_vars) = (
+            self.arts.len(),
+            self.new_art.len(),
+            self.vars.len(),
+            self.player_vars,
+        );
         let result = self.parse(origin, name, section, names).and_then(|template| {
             if template.elements.is_empty() {
                 self.world.remove(origin.gui(), name);
+                if origin == StatusOrigin::PlayerModule {
+                    self.player_templates.retain(|held| held != name);
+                }
                 Ok(())
             } else {
-                self.world.replace_template(origin.gui(), template)
-                    .map_err(|refused| Problem::Refused(format!("over the template limits ({refused:?})")))
+                if origin == StatusOrigin::PlayerModule
+                    && !self.player_templates.iter().any(|held| held == name)
+                    && self.player_templates.len() >= PLAYER_MAX_TEMPLATES
+                {
+                    return Err(Problem::Refused(format!(
+                        "more than {PLAYER_MAX_TEMPLATES} co-pilot status templates"
+                    )));
+                }
+                self.world
+                    .replace_template(origin.gui(), template)
+                    .map_err(|refused| {
+                        Problem::Refused(format!("over the template limits ({refused:?})"))
+                    })?;
+                if origin == StatusOrigin::PlayerModule
+                    && !self.player_templates.iter().any(|held| held == name)
+                {
+                    self.player_templates.push(name.to_owned());
+                }
+                Ok(())
             }
         });
         if let Err(problem) = result {
             self.arts.truncate(arts);
             self.new_art.truncate(new_art);
             self.vars.truncate(vars);
+            self.player_vars = player_vars;
             return Err(problem);
         }
         self.hides
@@ -516,8 +560,18 @@ impl ModuleStatus {
                 let binding = VarSource { var, max };
                 let at = match self.vars.iter().position(|held| *held == binding) {
                     Some(at) => at,
+                    None if origin == StatusOrigin::PlayerModule
+                        && self.player_vars >= PLAYER_MAX_VARS =>
+                    {
+                        return Err(Problem::Refused(format!(
+                            "more than {PLAYER_MAX_VARS} co-pilot variable amounts"
+                        )));
+                    }
                     None if self.vars.len() < MAX_VARS => {
                         self.vars.push(binding);
+                        if origin == StatusOrigin::PlayerModule {
+                            self.player_vars += 1;
+                        }
                         self.vars.len() - 1
                     }
                     None => {
@@ -616,7 +670,7 @@ impl ModuleStatus {
 fn object_var(origin: StatusOrigin, name: &str, names: &Names<'_>) -> Result<i32, Problem> {
     let var = names
         .vars
-        .find(origin.source(), name.trim())
+        .find_opt(origin.source(), name.trim())
         .ok_or_else(|| Problem::Bad(format!("no variable {name}")))?;
     match names.vars.declared(var) {
         Some((vera20k_wasm_ext::VarScope::Object, _, _)) => Ok(var),

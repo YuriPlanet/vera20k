@@ -544,6 +544,15 @@ impl ProcessAssets {
         }
     }
 
+    /// The Allow Automation switch (`AutomationAllowed`, RFC 0001 6i): the
+    /// next offline scenario's rules read it.
+    pub fn set_automation_allowed(&mut self, on: bool) {
+        self.personal_rules.set_automation_allowed(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_automation_allowed(on);
+        }
+    }
+
     /// The player's own rule switches, which offline games play and a
     /// network room's host shares.
     pub fn personal_rules(&self) -> &crate::rules::personal_rules::PersonalRules {

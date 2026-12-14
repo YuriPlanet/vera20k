@@ -884,6 +884,11 @@ impl Limits {
         memory_bytes: 32 << 20,
     };
 
+    /// Player-installed co-pilot client modules (RFC 0001 6i / 10): 32 MiB.
+    pub const PLAYER: Self = Self {
+        memory_bytes: 32 << 20,
+    };
+
     /// Memory a "mod AI" seat adds to the mod module (RFC 0001 15.4).
     pub const SEAT_MEMORY: usize = 8 << 20;
 

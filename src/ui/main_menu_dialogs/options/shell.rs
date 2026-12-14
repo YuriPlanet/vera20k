@@ -1453,6 +1453,12 @@ impl OptionsDialogState {
                 |scale| scale.label(),
                 E::LeftSupportPowerScaleSelected,
             ),
+            LauncherComboId::Copilot => LauncherList::new(
+                self.copilot_choices(),
+                &self.copilot().to_owned(),
+                |file| self.copilot_label(file),
+                E::CopilotSelected,
+            ),
         }
     }
 
@@ -2085,18 +2091,21 @@ mod tests {
 
     #[test]
     fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
-        use LauncherComboId::{Ares, HdLook, Kratos, Npatch, Phobos};
+        use LauncherComboId::{Ares, Copilot, HdLook, Kratos, Npatch, Phobos};
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, phobos, hd] =
-                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, copilot, hd] =
+                [Ares, Kratos, Npatch, Phobos, Copilot, HdLook]
+                    .map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
+            assert_eq!((phobos.x, phobos.w), (copilot.x, copilot.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
             assert!(npatch.y + npatch.h < phobos.y);
+            assert!(phobos.y + phobos.h < copilot.y);
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| match setting {
@@ -2106,13 +2115,13 @@ mod tests {
                 .collect();
             assert_eq!(
                 checks.len(),
-                5 + 4 * usize::from(cfg!(target_os = "android"))
+                6 + 4 * usize::from(cfg!(target_os = "android"))
             );
             for (id, rect) in checks {
                 #[cfg(target_os = "android")]
                 if id == LauncherCheckboxId::ClassicTouch {
-                    assert_eq!(rect.x, phobos.x);
-                    assert!(rect.y >= phobos.y + phobos.h);
+                    assert_eq!(rect.x, copilot.x);
+                    assert!(rect.y >= copilot.y + copilot.h);
                     assert!(disjoint(
                         rect,
                         button(&layout, LauncherButton::ResetPlacementOffset)
@@ -2132,11 +2141,16 @@ mod tests {
                 (Kratos, kratos),
                 (Npatch, npatch),
                 (Phobos, phobos),
+                (Copilot, copilot),
                 (HdLook, hd),
             ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
+                dialog.set_copilots(
+                    vec!["autoplay_copilot.wasm".to_owned()],
+                    "autoplay_copilot.wasm".to_owned(),
+                );
                 dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
                 let popup = dialog.shell_popup(&layout).unwrap();
                 assert_eq!(popup.combo, id);

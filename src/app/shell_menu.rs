@@ -51,6 +51,7 @@ pub fn open_shell_menu(
         strings,
         launcher_audio_available,
         options_profile,
+        None,
     ));
     let plan = crate::app::persistence::play_profiles::menu_plan(
         config.game_config().map(|cfg| cfg.paths.settings_dir()),

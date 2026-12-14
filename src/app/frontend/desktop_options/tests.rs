@@ -6,6 +6,7 @@ fn devices() -> controls::Devices {
         screens: vec![],
         monitors: vec![("".into(), "Auto".into())],
         outputs: vec![("".into(), "Default".into())],
+        copilots: vec!["autoplay_copilot.wasm".into()],
         max_zoom: crate::ui::main_menu_dialogs::options::Zoom::choices(1920, 1080),
     }
 }

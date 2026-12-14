@@ -115,6 +115,8 @@ pub(crate) fn dispatch_launcher_preview_event(
                 persist_options_profile(config, settings);
             }
         }
+        // Loaded when the next match installs client modules (`ui_modules::install`).
+        E::CopilotSelected(file) => settings.choose_copilot(file),
         E::SetWindowSizeRequested => platform.restore_launch_window(),
         // The in-game menu opens these dialogs, and starts the layout edit
         // mode, itself (`app::input::pause_menu`).
@@ -238,6 +240,9 @@ fn apply_box(
         // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
         // Production Queue is; the next offline scenario reads it.
         C::OriginalAi => process_assets.set_original_ai(on),
+        // Allow Wasm client automation in offline skirmish; online rooms decide
+        // this per room (`HostRules::automation_allowed`).
+        C::AutomationAllowed => process_assets.set_automation_allowed(on),
         // Experimental, a rule switch as Original AI is: the next offline
         // scenario reads it, and only while its master switch is on.
         C::ExperimentalMaster | C::PerFactoryQueues => {

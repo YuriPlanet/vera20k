@@ -62,8 +62,9 @@ use std::collections::HashSet;
 use vera20k_wasm_ext::client::{client_action, client_event, node_kind};
 use vera20k_wasm_ext::{
     Clause, ClauseSubject, FindPage, Invalid, NAME_ACTION_KIND, NAME_KINDS, NAME_PROPERTY,
-    NAME_TECHNO_TYPE, Op, Query, SCOPE_MODIFIERS, SCOPE_OBJECTS, Status, TABLE_NAME_KIND,
-    TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id, property_name,
+    NAME_TECHNO_TYPE, NAME_VARIABLE, Op, Query, SCOPE_MODIFIERS, SCOPE_OBJECTS, Status,
+    TABLE_NAME_KIND, TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id,
+    property_name,
 };
 
 use super::vars::FIRST_DECLARED_VAR;
@@ -961,11 +962,18 @@ pub fn lookup(view: &ClientView<'_>, kind: i32, name: &str) -> Result<(i32, Stat
         NAME_NOTIFY | NAME_HOTKEY => (-1, Status::Unsupported),
         NAME_PROPERTY => found(property_id(name)),
         NAME_ACTION_KIND => found(action_kind_id(name)),
+        NAME_VARIABLE => found(
+            view.runtime
+                .simulation
+                .ext_modules()
+                .vars()
+                .find_opt(module_source(view.source), name),
+        ),
         _ => lookup_name(
             view.runtime.simulation.trigger_runtime(),
             view.runtime.simulation.ext_modules(),
             &view.runtime.resources.rules,
-            module_source(view.source),
+            module_source(view.source).unwrap_or(ModuleSource::Mod),
             kind,
             name,
         ),
@@ -1081,10 +1089,11 @@ fn check_dynamic_gate(gate: &ClientRulesGate, requested: &str, resolved: &str, k
     !res_lower.is_empty() && res_lower != req_lower && gate.check(&res_lower, key)
 }
 
-const fn module_source(source: Source) -> ModuleSource {
+const fn module_source(source: Source) -> Option<ModuleSource> {
     match source {
-        Source::Mod => ModuleSource::Mod,
-        Source::Map => ModuleSource::Map,
+        Source::Mod => Some(ModuleSource::Mod),
+        Source::Map => Some(ModuleSource::Map),
+        Source::Player => None,
     }
 }
 

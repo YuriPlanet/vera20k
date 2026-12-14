@@ -181,6 +181,18 @@ impl PathsConfig {
         self.settings_dir.join("Bots")
     }
 
+    /// Player-installed co-pilot client modules (`ui.wasm`, RFC 0001 6i / 10).
+    pub fn copilots_dir(&self) -> PathBuf {
+        if cfg!(all(
+            feature = "wasm",
+            target_arch = "wasm32",
+            target_os = "unknown"
+        )) {
+            return PathBuf::from(WEB_COPILOTS_DIR);
+        }
+        self.settings_dir.join("Copilots")
+    }
+
     /// VERA's own pictures of maps for the setup screens' previews, by each
     /// map's SHA-256 (`app::map_picture`).
     pub fn map_pictures_dir(&self) -> PathBuf {
@@ -219,6 +231,9 @@ pub const WEB_MODS_DIR: &str = "/mods";
 
 /// The browser build's Bots folder (`PathsConfig::bots_dir`).
 pub const WEB_BOTS_DIR: &str = "/bots";
+
+/// The browser build's Copilots folder (`PathsConfig::copilots_dir`).
+pub const WEB_COPILOTS_DIR: &str = "/copilots";
 
 /// Shared by packaged and direct launches. No writable setting defaults to
 /// the retail installation, even when VERA's executable is installed there.

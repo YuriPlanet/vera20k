@@ -142,6 +142,7 @@ pub fn launcher_options_from_state(
     strings: &crate::app::strings::Strings,
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
+    copilots_dir: Option<&std::path::Path>,
 ) -> OptionsDialogState {
     let labels = launcher_options_labels(shell_route, strings);
     // Read currently attached displays so newly connected/removed screens appear accurately.
@@ -158,6 +159,10 @@ pub fn launcher_options_from_state(
         displays,
     );
     dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
+    let copilots = copilots_dir
+        .map(crate::bot_files::list_wasm_files_in_dir)
+        .unwrap_or_default();
+    dialog.set_copilots(copilots, options_profile.copilot().to_owned());
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     read_audio_outputs(&mut dialog, options_profile.audio_output().to_owned());
     let launch = platform.launch_window.size();
