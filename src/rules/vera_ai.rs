@@ -344,8 +344,9 @@ pub struct BrainTuning {
     /// (`vera_ai_adaptive.ini`), together with `island_defenses`.
     pub island_factories: i32,
     /// While its land army reaches no enemy and no enemy that came over the
-    /// water (an infantry or land vehicle, not a ship or a flier) is within
-    /// sight of its buildings, it adds no base defense to its base plan once
+    /// water (an infantry or land vehicle, not a ship, a flier or a miner)
+    /// was seen lately within 8 cells of its buildings, it adds no base
+    /// defense to its base plan once
     /// this many stand, whatever its money. Anti-aircraft-only defenses do
     /// not count (one that also hits the ground does), but its next defense
     /// waits whatever kind it would be. While such an enemy is there, the
@@ -357,7 +358,8 @@ pub struct BrainTuning {
     /// A naval yard or war factory it builds where an enemy ship it knows
     /// of (not lost from its last place) would have it within its longest
     /// weapon's reach and 2 cells goes up at the nearest site that no such
-    /// ship reaches, if it finds one. Off in the stable profile; on for the
+    /// ship reaches, if it finds one. A ship that may not fire at land
+    /// (`LandTargeting=1`) counts only for a naval yard. Off in the stable profile; on for the
     /// selectable VERA AI (`vera_ai_adaptive.ini`).
     pub safe_factory_sites: bool,
     /// With no way over the water for its land units (its land army reaches

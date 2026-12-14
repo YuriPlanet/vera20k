@@ -2295,7 +2295,8 @@ const SHIP_REACH_MARGIN: i32 = 2;
 /// VERA AI's commander plays would place at `site`, where an enemy ship its
 /// commander remembers (and has not lost from its last place) has the
 /// foundation within its longest weapon's reach that hits the ground and
-/// [`SHIP_REACH_MARGIN`] cells: the site nearest its plan centre, ring by
+/// [`SHIP_REACH_MARGIN`] cells (for a war factory, not a ship that may not
+/// fire at land, `LandTargeting=1`): the site nearest its plan centre, ring by
 /// ring out to [`OPEN_SITE_REACH`] cells, that [`open_site`]'s test admits and
 /// no such ship reaches. `None` with the key off, for any other building,
 /// with no ship in reach of `site`, or with no such site: `site` stands then.
@@ -2340,7 +2341,11 @@ fn safe_factory_site(
         .filter(|object| !object.building && !object.lost)
         .filter_map(|object| {
             let ship = interner.object_type(object.type_id, rules)?;
-            let reach = (ship.category == ObjectCategory::Vehicle && ship.naval)
+            // A `LandTargeting=1` ship (a submarine, a dolphin, a squid) may
+            // not fire at a building on land: only a naval yard fears it.
+            let reach = (ship.category == ObjectCategory::Vehicle
+                && ship.naval
+                && (ty.naval || ship.land_targeting != 1))
                 .then(|| ground_reach(rules, ship))?;
             (reach > 0).then_some((object.cell, reach + SHIP_REACH_MARGIN))
         })

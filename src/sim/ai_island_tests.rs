@@ -21,9 +21,11 @@ fn island_rules() -> RuleSet {
          [Cannon]\nDamage=100\nROF=60\nRange=8\nWarhead=AP\nProjectile=SHELL\n\
          [Gun]\nDamage=50\nROF=30\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
          [Missile]\nDamage=50\nROF=30\nRange=9\nWarhead=AP\nProjectile=FLAK\n\
-         [VehicleTypes]\n0=DEST\n1=MTNK\n2=HARV\n\
+         [Torpedo]\nDamage=100\nROF=60\nRange=8\nWarhead=AP\nProjectile=SHELL\n\
+         [VehicleTypes]\n0=DEST\n1=MTNK\n2=HARV\n3=SUBM\n\
          [DEST]\nStrength=600\nCost=1000\nSpeed=6\nNaval=yes\nMovementZone=Water\nTechLevel=1\nOwner=Americans,Russians\nPrimary=Cannon\n\
          [MTNK]\nStrength=300\nCost=700\nSpeed=6\nTechLevel=1\nOwner=Americans,Russians\nPrimary=Gun\n\
+         [SUBM]\nStrength=600\nCost=1000\nSpeed=6\nNaval=yes\nMovementZone=Water\nLandTargeting=1\nTechLevel=1\nOwner=Americans,Russians\nPrimary=Torpedo\n\
          [HARV]\nStrength=600\nCost=1400\nSpeed=4\nHarvester=yes\nTechLevel=1\nOwner=Americans,Russians\n\
          [InfantryTypes]\n0=E1\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans,Russians\nPrimary=Gun\n\
@@ -412,6 +414,33 @@ fn a_war_factory_under_a_known_ship_s_guns_moves_out_of_its_reach() {
     );
 }
 
+/// A ship that may not fire at land (`LandTargeting=1`, a submarine) moves
+/// a naval yard out of its reach, but not a war factory on land.
+#[test]
+fn a_ship_that_may_not_fire_at_land_moves_only_naval_yards() {
+    let rules = island_rules();
+    assert_eq!(rules.object("SUBM").unwrap().land_targeting, 1);
+    let (mut sim, owner, enemy) = island_arena(&rules, AiProfile::Adaptive, 0, Some(true));
+    remember(&mut sim, owner, enemy, 900, "SUBM", (32, 32), 0);
+    assert_eq!(
+        safe_site(&sim, &rules, owner, "GAWEAP", (26, 31)),
+        None,
+        "a war factory on land stays"
+    );
+    let (mut sim, owner, enemy) = island_arena(&rules, AiProfile::Adaptive, 0, Some(true));
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        64,
+        (0..64u16).flat_map(|y| (23..64u16).map(move |x| (x, y))),
+    );
+    remember(&mut sim, owner, enemy, 900, "SUBM", (30, 40), 0);
+    assert!(
+        safe_site(&sim, &rules, owner, "GAYARD", (23, 36)).is_some(),
+        "a naval yard on the water moves"
+    );
+}
+
 /// The war factory the yard finished: where it goes up.
 fn built_war_factory(sim: &mut Simulation, rules: &RuleSet) -> (i16, i16) {
     let yard = sim
@@ -468,6 +497,11 @@ fn the_war_factory_vera_ai_builds_goes_up_out_of_known_ships_reach() {
     let (mut sim, owner, enemy) = island_arena(&rules, AiProfile::Vera, 0, Some(true));
     remember(&mut sim, owner, enemy, 900, "DEST", ship, 0);
     assert_eq!(built_war_factory(&mut sim, &rules), usual);
+    // A submarine there may not fire at land: the war factory goes up where
+    // its base puts it.
+    let (mut sim, owner, enemy) = island_arena(&rules, AiProfile::Adaptive, 0, Some(true));
+    remember(&mut sim, owner, enemy, 900, "SUBM", ship, 0);
+    assert_eq!(built_war_factory(&mut sim, &rules), usual, "a submarine");
 }
 
 /// A naval yard VERA AI would put on the water within a known ship's reach

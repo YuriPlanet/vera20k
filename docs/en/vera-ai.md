@@ -533,7 +533,9 @@ VERA AI (`SafeFactorySites=yes`) builds a naval yard or war factory away from
 the enemy ships it knows of: where the site its base would take lies within
 such a ship's longest reach against the ground and 2 cells, it takes the
 nearest open site within 20 cells of its base's middle that no such ship
-reaches, if there is one. With no naval yard, no construction yard and no
+reaches, if there is one. A ship that may not fire at land
+(`LandTargeting=1`: a submarine, a dolphin, a squid) counts only for a naval
+yard. With no naval yard, no construction yard and no
 vehicle that deploys into one on a map where its land army reaches no enemy,
 VERA AI (`StrandedArmy=15000`) keeps building land units to guard its home
 until its army is worth 15000, where it would otherwise stop at 6000.
