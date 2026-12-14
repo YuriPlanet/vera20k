@@ -744,6 +744,9 @@ pub fn service_event(
                 protocol.accept_eligible = true;
             }
             if !ready {
+                // VERA: the host waits for this player's Accept; one in
+                // another window would not see it flash.
+                platform.request_attention(true);
                 let text = strings.label("GUI:HostGameStartJoiner", "GUI:HostGameStartJoiner");
                 let mut targets = ChatTargets {
                     route,
@@ -1548,8 +1551,9 @@ fn finish_go(
         .network_start_seed()
         .ok_or_else(|| anyhow::anyhow!("GO has no admitted seed"))?;
     // VERA: a guest's match starts without a click. Call back a player in
-    // another window now: a hidden window's slide waits for its frames.
-    platform.request_attention(true);
+    // another window now, restored and in front: a hidden window's slide
+    // waits for its frames.
+    platform.bring_to_front();
     let external = super::external(protocol.as_ref());
     let dialog = super::dialog(wol, shell_layout, session, session_mode);
     Ok(SetupServiceOutcome::FinishGo {
@@ -1644,6 +1648,7 @@ fn choices_material(a: &SkirmishLocalSlot, b: &SkirmishLocalSlot) -> bool {
 }
 
 pub fn poll(
+    platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
     route: ShellRoute,
@@ -1678,6 +1683,14 @@ pub fn poll(
         rules,
         process_assets,
         strings,
+    );
+    call_for_accept(
+        platform,
+        wol.as_ref(),
+        protocol,
+        shell_layout,
+        session,
+        session_mode,
     );
     tell_ready_mode(
         renderer,
@@ -1777,6 +1790,24 @@ fn auto_accept(
         strings,
     ) {
         log::warn!("automatic Accept refused: {error:#}");
+    }
+}
+
+/// VERA: a guest in another window hears nothing when the room begins to
+/// wait for its Accept (Auto-ready off), so it flashes the taskbar button,
+/// bounces the Dock icon or marks the window urgent until the player is
+/// back ([`PlatformState::request_attention`]).
+fn call_for_accept(
+    platform: &mut PlatformState,
+    wol: Option<&WolVisit>,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    shell_layout: &ShellLayout,
+    session: &MatchSession,
+    session_mode: SessionMode,
+) {
+    let dialog = super::dialog(wol, shell_layout, session, session_mode);
+    if super::ready_policy::accept_awaited(wol, protocol, session, dialog) {
+        platform.request_attention(true);
     }
 }
 

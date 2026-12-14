@@ -25,6 +25,9 @@ pub(super) struct ReadyState {
     /// ([`NetworkSetupProtocol::start_sent_as_auto_ready`]). If the room
     /// outlives that start, its options go out again with the switch off.
     reask: bool,
+    /// Whether the room waited for this guest's own Accept at the last poll
+    /// ([`accept_awaited`]).
+    awaited: bool,
 }
 
 impl Default for ReadyState {
@@ -33,6 +36,7 @@ impl Default for ReadyState {
             auto_ready: true,
             told: None,
             reask: false,
+            awaited: false,
         }
     }
 }
@@ -41,6 +45,13 @@ impl ReadyState {
     /// The ready mode to tell the player about, once each time it changes.
     pub(super) fn tell(&mut self, mode: ReadyMode) -> Option<ReadyMode> {
         (self.told.replace(mode) != Some(mode)).then_some(mode)
+    }
+
+    /// Whether the room waits for this guest's Accept now: true only when
+    /// it begins to.
+    pub(super) fn await_accept(&mut self, awaited: bool) -> bool {
+        let was = std::mem::replace(&mut self.awaited, awaited);
+        awaited && !was
     }
 }
 
@@ -139,6 +150,25 @@ pub fn published_auto_ready(
     published(protocol?, crate::app::shell_wol::lobby_auto_ready_option(wol))
 }
 
+/// VERA: whether the room has just begun to wait for this guest's own
+/// Accept: the host's room has Auto-ready off and the player has not
+/// accepted these settings (after joining, after each host change, and for
+/// the final settings the host's Start publishes). True once each time it
+/// begins, so the caller asks once for a player in another window.
+pub(super) fn accept_awaited(
+    wol: Option<&WolVisit>,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    session: &MatchSession,
+    dialog: SetupDialog,
+) -> bool {
+    let awaited = ready_toggle(wol, protocol.as_ref(), dialog)
+        && protocol.as_ref().is_some_and(|protocol| !protocol.locked)
+        && super::view::accept_enabled(wol, protocol.as_ref(), session);
+    protocol
+        .as_mut()
+        .is_some_and(|protocol| protocol.ready.await_accept(awaited))
+}
+
 /// The host's Auto-ready switch: its next options carry it to the guests,
 /// and it is remembered for the host's next room.
 pub(super) fn switch_auto_ready(
@@ -226,5 +256,15 @@ mod tests {
         assert_eq!(published(&host, true), Some(false));
         assert!(host.take_ready_reask());
         assert!(!host.take_ready_reask(), "asked once");
+    }
+
+    #[test]
+    fn an_awaited_accept_calls_once_each_time_it_begins() {
+        let mut state = ReadyState::default();
+        assert!(!state.await_accept(false));
+        assert!(state.await_accept(true));
+        assert!(!state.await_accept(true));
+        assert!(!state.await_accept(false));
+        assert!(state.await_accept(true));
     }
 }

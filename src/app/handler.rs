@@ -4700,6 +4700,7 @@ impl ApplicationHandler for App {
                     );
                     let session_mode = state.match_state.session_mode();
                     crate::app::shell_network_setup::poll(
+                        &mut state.platform,
                         &state.config,
                         &state.renderer,
                         route,
