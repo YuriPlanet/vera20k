@@ -290,8 +290,9 @@ fall between two of those think together on the next one.
   in `vera_ai_adaptive.ini`; the historical commanders keep it off) chooses
   the ore field for each trip of its War and Chrono Miners: each time one
   sets out empty, has stood idle 450 frames, or works/searches on a field left
-  with less than it has room for while under half full, it goes to the explored
-  field that brings the most per frame for that trip, not to the nearest ore.
+  with less than it has room for while under half full, it goes to the known
+  field (in sight under Fog of War, or explored outside hostile gaps otherwise)
+  that brings the most per frame for that trip, not to the nearest ore.
   A trip is the bales it would
   load there times their worth (gems twice ore, by `Value=`) over the drive
   there, the loading and the drive back to its nearest refinery (a Chrono

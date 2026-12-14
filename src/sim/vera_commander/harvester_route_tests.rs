@@ -638,12 +638,65 @@ fn a_harvester_idle_for_a_while_is_sent_to_a_field() {
         &mut explored_state(),
         &mut routes,
     );
+    // `waiting` stays in `WaitNoOre` until the miner FSM finishes its short
+    // delay and enters `Guard` (ordering Harvest while `WaitNoOre` would hit
+    // `verb::queue_base`'s same-mission no-op and revert to Guard).
     assert_eq!(
         orders.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
-        [parked, waiting],
-        "{orders:?}"
+        [parked],
+        "only parked Guard harvester is ordered while WaitNoOre finishes: {orders:?}"
     );
-    assert!(orders.iter().all(|&(_, to)| near(to, ORE)), "{orders:?}");
+    assert!(near(orders[0].1, ORE), "{orders:?}");
+
+    // Once `waiting` transitions from `WaitNoOre` to `Guard`, its accumulated
+    // `idle_since` is preserved so it is immediately sent and enters Harvest.
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(waiting)
+        .unwrap()
+        .set_current_for_test(
+            MissionId::from_known(MissionType::Guard),
+            MinerState::SearchOre.cursor(),
+        );
+    set_frame(&mut sim, 6_000 + IDLE_FRAMES + 30);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let groups = think_and_route(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut explored_state(),
+        Dice::new(1),
+        true,
+        &mut routes,
+    );
+    let resumed: Vec<(u64, (u16, u16))> = groups
+        .iter()
+        .flatten()
+        .filter_map(|envelope| match envelope.payload {
+            Command::MegaMission {
+                entity_id,
+                mission: MissionType::Harvest,
+                destination: Some(TargetKind::Cell(x, y)),
+                ..
+            } => Some((entity_id, (x, y))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        resumed.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        [waiting],
+        "after WaitNoOre -> Guard transition, idle_since carries over: {resumed:?}"
+    );
+    assert!(near(resumed[0].1, ORE), "{resumed:?}");
+    let mut effects = crate::sim::world::FrameEffects::default();
+    sim.apply_house_order_groups(groups, &rules, &mut effects);
+    let mission = sim.entities().mission(waiting).unwrap();
+    let harvest = MissionId::from_known(MissionType::Harvest);
+    assert!(
+        mission.current() == harvest || mission.queued() == harvest,
+        "applied idle rescue must schedule Harvest cleanly on Guard miner"
+    );
 }
 
 /// A harvester searching on a field left with less than it has room for
@@ -1403,20 +1456,23 @@ fn threats_uses_garrison_rider_range_and_skips_aa_and_anti_ship_only() {
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=NASAM\n3=CABUNK\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=NASAM\n3=CABUNK\n4=TORPTUR\n5=CAOILD\n\
          [InfantryTypes]\n0=E1\n\
          [VehicleTypes]\n0=SUB\n\
          [Warheads]\n0=AP\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
          [NASAM]\nStrength=400\nCost=1000\nOwner=Americans,Russians\nIsBaseDefense=yes\nPrimary=SAMGun\nTechLevel=1\n\
+         [TORPTUR]\nStrength=400\nCost=1000\nOwner=Americans,Russians\nIsBaseDefense=yes\nNaval=yes\nNavalTargeting=2\nPrimary=LongTorp\nTechLevel=1\n\
          [CABUNK]\nStrength=600\nCost=0\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\nFoundation=2x2\n\
+         [CAOILD]\nStrength=1000\nCost=0\nCapturable=true\nNeedsEngineer=yes\nTechLevel=-1\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nOccupier=yes\nPrimary=Rifle\nOccupyWeapon=Rifle\nOwner=Americans,Russians\nTechLevel=1\n\
          [SUB]\nStrength=600\nCost=1000\nSpeed=4\nNaval=yes\nNavalTargeting=2\nPrimary=Torp\nOwner=Americans,Russians\nTechLevel=1\n\
-         [SAMGun]\nDamage=50\nROF=30\nRange=8\nWarhead=AP\nProjectile=AAONLY\n\
+         [SAMGun]\nDamage=50\nROF=30\nRange=20\nWarhead=AP\nProjectile=AAONLY\n\
          [AAONLY]\nAA=yes\nAG=no\n\
          [Rifle]\nDamage=20\nROF=20\nRange=6\nWarhead=AP\nProjectile=BULLET\n\
          [Torp]\nDamage=100\nROF=60\nRange=6\nWarhead=AP\nProjectile=TORP\n\
+         [LongTorp]\nDamage=100\nROF=60\nRange=20\nWarhead=AP\nProjectile=TORP\n\
          [BULLET]\nAG=yes\n\
          [TORP]\nAG=yes\n\
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
@@ -1431,7 +1487,9 @@ fn threats_uses_garrison_rider_range_and_skips_aa_and_anti_ship_only() {
     let gems = square(GEMS, 11, 50);
     let edge = GEMS.0 + 2;
 
-    // AA-only SAM site outside doorstep (17 cells away) does not count as ground defense.
+    // Long-range (Range=20, reach+margin=23 > 17) AA-only SAM site and
+    // anti-ship-only torpedo turret outside doorstep (17 cells away) must not
+    // count as ground defenses.
     let mut mem = view::Memory::default();
     mem.objects.insert(
         1,
@@ -1446,6 +1504,11 @@ fn threats_uses_garrison_rider_range_and_skips_aa_and_anti_ship_only() {
             cargo: Vec::new(),
         },
     );
+    assert_eq!(
+        Threats::read(&view, &mem, &profiles, &[]).danger(&gems),
+        None
+    );
+    mem.objects.get_mut(&1).unwrap().type_id = sim.interner().get("TORPTUR").unwrap();
     assert_eq!(
         Threats::read(&view, &mem, &profiles, &[]).danger(&gems),
         None
@@ -1497,7 +1560,29 @@ fn threats_uses_garrison_rider_range_and_skips_aa_and_anti_ship_only() {
     mem_occ.objects.get_mut(&1).unwrap().cell = (edge + 9, GEMS.1);
     assert_eq!(
         Threats::read(&view, &mem_occ, &profiles, &[]).danger(&gems),
-        Some(Danger::Doorstep)
+        None,
+        "neutral civilian garrison uses defense reach without a 16-cell base doorstep"
+    );
+
+    // A captured mid-map neutral tech building (oil derrick) does not create a
+    // 16-cell base doorstep either.
+    let mut mem_tech = view::Memory::default();
+    mem_tech.objects.insert(
+        1,
+        Remembered {
+            owner: enemy,
+            type_id: sim.interner().get("CAOILD").unwrap(),
+            cell: (edge + 4, GEMS.1),
+            hp: 1000,
+            seen: 1,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    assert_eq!(
+        Threats::read(&view, &mem_tech, &profiles, &[]).danger(&gems),
+        None
     );
 }
 
@@ -1527,4 +1612,385 @@ fn chrono_miner_weighs_excess_drive_beyond_chrono_harv_too_far_distance() {
         r_long > r_short,
         "field past ChronoHarvTooFarDistance must weigh the excess drive before jumping: {r_long} vs {r_short}"
     );
+}
+
+#[test]
+fn routes_trips_clears_when_empty_harvester_leaves_search_ore() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    let harv = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let mut routes = Routes::default();
+    let mut state = explored_state();
+    let first = sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes);
+    assert_eq!(first.len(), 1);
+    assert!(routes.trips_for_test().contains_key(&harv));
+
+    // Diverted off Harvest while still empty (e.g. Guard/Move/Repair): clears
+    // the stale trip so returning to SearchOre gets a fresh Why::SetsOut route.
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(harv)
+        .unwrap()
+        .set_current_for_test(
+            MissionId::from_known(MissionType::Move),
+            MinerState::SearchOre.cursor(),
+        );
+    assert!(sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes).is_empty());
+    assert!(!routes.trips_for_test().contains_key(&harv));
+
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(harv)
+        .unwrap()
+        .set_current_for_test(
+            MissionId::from_known(MissionType::Harvest),
+            MinerState::SearchOre.cursor(),
+        );
+    let again = sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes);
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert!(near(again[0].1, GEMS), "{again:?}");
+}
+
+#[test]
+fn fog_of_war_and_hostile_gap_block_out_of_sight_ore() {
+    use crate::sim::arena_fixture::clear_ground_ini;
+    let text = format!(
+        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAGAP\n\
+         [VehicleTypes]\n0=HARV\n\
+         [Warheads]\n0=AP\n\
+         [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
+         [GAGAP]\nStrength=600\nCost=1000\nSight=5\nPowered=no\nOwner=Americans\nGapGenerator=yes\nGapRadiusInCells=8\n\
+         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
+        tiberium_rules_text()
+    );
+    let custom_rules = RuleSet::from_ini(&clear_ground_ini(&text)).unwrap();
+    let (mut sim, owner) = arena(&custom_rules, &[ORE], &[GEMS], &[]);
+    harvester(
+        &mut sim,
+        &custom_rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+
+    // Under Fog of War, previously explored out-of-sight GEMS cannot be peeked;
+    // the harvester routes to in-sight ORE instead.
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    let fow_orders = sent(
+        &sim,
+        &custom_rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut Routes::default(),
+    );
+    assert_eq!(fow_orders.len(), 1, "{fow_orders:?}");
+    assert!(
+        near(fow_orders[0].1, ORE),
+        "Fog of War must not read out-of-sight gems: {fow_orders:?}"
+    );
+
+    // With Fog of War off, a hostile Gap Generator covering GEMS still hides
+    // explored GEMS from HarvesterRoute=.
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = false;
+    sim.spawn_object("GAGAP", "Americans", GEMS.0 + 4, GEMS.1, 0, &custom_rules)
+        .unwrap();
+    let gap_orders = sent(
+        &sim,
+        &custom_rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut Routes::default(),
+    );
+    assert_eq!(gap_orders.len(), 1, "{gap_orders:?}");
+    assert!(
+        near(gap_orders[0].1, ORE),
+        "hostile Gap Generator must hide explored gems: {gap_orders:?}"
+    );
+}
+
+#[test]
+fn weeder_is_ignored_and_best_none_sets_reorder_backoff() {
+    use crate::sim::arena_fixture::clear_ground_ini;
+    let text = format!(
+        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n\
+         [VehicleTypes]\n0=WEED\n1=HARV\n\
+         [Warheads]\n0=AP\n\
+         [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
+         [WEED]\nStrength=600\nCost=1000\nSpeed=4\nSight=4\nHarvester=yes\nWeeder=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
+        tiberium_rules_text()
+    );
+    let custom_rules = RuleSet::from_ini(&clear_ground_ini(&text)).unwrap();
+    let (mut sim, owner) = arena(&custom_rules, &[ORE], &[], &[]);
+    let weeder = sim
+        .spawn_object("WEED", "Russians", PAD.0, PAD.1, 0, &custom_rules)
+        .unwrap();
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(weeder)
+        .unwrap()
+        .set_current_for_test(
+            MissionId::from_known(MissionType::Harvest),
+            MinerState::SearchOre.cursor(),
+        );
+    let orders = sent(
+        &sim,
+        &custom_rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut Routes::default(),
+    );
+    assert!(
+        orders.is_empty(),
+        "Weeder=yes must not be routed to ore fields: {orders:?}"
+    );
+
+    // When no field qualifies (best == None) for an idle harvester, backoff
+    // (`REORDER_FRAMES`) prevents re-evaluating on every think once ore appears.
+    let (mut sim, owner) = arena(&custom_rules, &[], &[], &[]);
+    // Tiny 2-bale patch (< half hold of 40) so fields is non-empty but best == None.
+    place_tiberium_on_map(&mut sim, (40, 12), ResourceType::Ore, 2);
+    harvester(
+        &mut sim,
+        &custom_rules,
+        (16, 40),
+        MissionType::Guard,
+        MinerState::SearchOre,
+        0,
+    );
+    let mut routes = Routes::default();
+    let mut state = explored_state();
+    set_frame(&mut sim, 6_000);
+    assert!(
+        sent(
+            &sim,
+            &custom_rules,
+            owner,
+            &tuning(true),
+            &mut state,
+            &mut routes
+        )
+        .is_empty()
+    );
+    set_frame(&mut sim, 6_000 + IDLE_FRAMES);
+    assert!(
+        sent(
+            &sim,
+            &custom_rules,
+            owner,
+            &tuning(true),
+            &mut state,
+            &mut routes
+        )
+        .is_empty()
+    );
+    // Now add a full ORE field and advance past FIELD_FRAMES (still < REORDER_FRAMES).
+    for y in ORE.1 - 2..=ORE.1 + 2 {
+        for x in ORE.0 - 2..=ORE.0 + 2 {
+            place_tiberium_on_map(&mut sim, (x, y), ResourceType::Ore, 11);
+        }
+    }
+    set_frame(&mut sim, 6_000 + IDLE_FRAMES + FIELD_FRAMES);
+    let backed_off = sent(
+        &sim,
+        &custom_rules,
+        owner,
+        &tuning(true),
+        &mut state,
+        &mut routes,
+    );
+    assert!(
+        backed_off.is_empty(),
+        "best == None must apply REORDER_FRAMES backoff: {backed_off:?}"
+    );
+    set_frame(&mut sim, 6_000 + IDLE_FRAMES + super::REORDER_FRAMES);
+    let after_backoff = sent(
+        &sim,
+        &custom_rules,
+        owner,
+        &tuning(true),
+        &mut state,
+        &mut routes,
+    );
+    assert_eq!(after_backoff.len(), 1, "{after_backoff:?}");
+    assert!(near(after_backoff[0].1, ORE), "{after_backoff:?}");
+}
+
+#[test]
+fn shared_raw_ore_cache_preserves_original_scan_frame() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut raw_ore = Some((1_000_u32, super::read_raw_ore(&sim, &rules)));
+    let mut routes = Routes::default();
+    let mut groups = Vec::new();
+    let mut log = Vec::new();
+    set_frame(&mut sim, 1_000 + FIELD_FRAMES - 1);
+    let state = explored_state();
+    let view = view::View::read_with_memory(
+        &sim,
+        &rules,
+        &profiles,
+        owner,
+        false,
+        false,
+        Some(&state.memory),
+    )
+    .unwrap();
+    super::route(
+        &sim,
+        &rules,
+        &view,
+        &state.memory,
+        &profiles,
+        &mut routes,
+        &mut raw_ore,
+        &|_, _| false,
+        &mut groups,
+        &mut log,
+    );
+    assert_eq!(
+        routes.cached_fields_frame_for_test(),
+        Some(1_000),
+        "staggered house reusing shared raw_ore must stamp the original scan frame"
+    );
+}
+
+#[test]
+fn why_spent_does_not_interrupt_drive_across_stray_ore_patch() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    let stray = (24, 31);
+    place_tiberium_on_map(&mut sim, stray, ResourceType::Ore, 1);
+    let harv = harvester(
+        &mut sim,
+        &rules,
+        (24, 32),
+        MissionType::Harvest,
+        MinerState::Harvest,
+        10,
+    );
+    // Give the harvester an active nav_com to GEMS so it is mid-drive across
+    // the stray 1-bale ore cell rather than working it.
+    let mut effects = crate::sim::world::FrameEffects::default();
+    sim.apply_house_order_groups(
+        vec![vec![crate::sim::command::CommandEnvelope::new(
+            owner,
+            sim.session().tick(),
+            Command::clicked_mission(harv, MissionType::Harvest, TargetKind::Cell(GEMS.0, GEMS.1)),
+        )]],
+        &rules,
+        &mut effects,
+    );
+    set_frame(&mut sim, 3_000);
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut Routes::default(),
+    );
+    assert!(
+        orders.is_empty(),
+        "Why::Spent must not interrupt a miner already headed to GEMS: {orders:?}"
+    );
+}
+
+#[test]
+fn why_lost_matches_target_field_within_loss_cells() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    // Long gem strip spanning x = 30..=44 at y = 31 (15 cells long): a miner
+    // setting out from PAD targets the near end (30, 31), while losses at
+    // (44, 31) are 14 cells away from (30, 31) (> LOSS_CELLS = 10) yet inside
+    // the same field.
+    for x in 30..=44 {
+        place_tiberium_on_map(&mut sim, (x, 31), ResourceType::Gem, 11);
+    }
+    let on_way = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let doomed_a = harvester(
+        &mut sim,
+        &rules,
+        (44, 31),
+        MissionType::Harvest,
+        MinerState::Harvest,
+        5,
+    );
+    let doomed_b = harvester(
+        &mut sim,
+        &rules,
+        (44, 32),
+        MissionType::Harvest,
+        MinerState::Harvest,
+        5,
+    );
+    set_frame(&mut sim, 9_000);
+    let mut routes = Routes::default();
+    let first = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut routes,
+    );
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, on_way);
+    assert_eq!(first[0].1, (30, 31), "{first:?}");
+
+    sim.despawn_entity_for_test(doomed_a);
+    sim.despawn_entity_for_test(doomed_b);
+    set_frame(&mut sim, 9_030);
+    let rerouted = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut routes,
+    );
+    assert_eq!(
+        rerouted.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        [on_way],
+        "Why::Lost must fire when losses hit the far end of the same target field: {rerouted:?}"
+    );
+    assert!(near(rerouted[0].1, ORE), "{rerouted:?}");
 }

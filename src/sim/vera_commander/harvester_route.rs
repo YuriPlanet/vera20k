@@ -9,8 +9,9 @@
 //! wait on them while full fields lie farther out.
 //!
 //! So each time one of its harvesters sets out empty, the commander weighs
-//! the map's explored ore fields for that trip (cells currently in sight or
-//! previously explored and outside any hostile Gap Generator): what the
+//! the map's known ore fields for that trip (cells currently in sight, or
+//! previously explored outside any hostile Gap Generator when Fog of War is
+//! off): what the
 //! harvester would bring back from each (the ore's worth per bale, by its
 //! `[Tiberiums]` `Value=`: gems are worth twice ore in the stock rules), over
 //! the frames the trip takes there, loading and back to the nearest refinery
@@ -166,6 +167,12 @@ impl Routes {
     #[cfg(test)]
     pub(crate) fn lose_for_test(&mut self, cell: (u16, u16), frame: u32) {
         self.losses.push((cell, frame));
+    }
+
+    /// The scan frame of the cached field snapshot, if any.
+    #[cfg(test)]
+    pub(crate) fn cached_fields_frame_for_test(&self) -> Option<u32> {
+        self.fields.as_ref().map(|cached| cached.frame)
     }
 }
 
@@ -340,14 +347,6 @@ pub(crate) fn read_fields(sim: &Simulation, rules: &RuleSet) -> Vec<Field> {
     cluster_fields(read_raw_ore(sim, rules).into_iter())
 }
 
-/// Whether this commander fairly knows the ore on `cell`: currently in sight,
-/// or previously explored and not hidden under a hostile Gap Generator.
-fn knows_ore_cell(view: &View, memory: &Memory, cell: (u16, u16)) -> bool {
-    view.sight.sees(cell)
-        || ((memory.is_explored(cell) || memory.seen_frame(cell) > 0)
-            && !view.sight.in_hostile_gap(cell))
-}
-
 /// Why a field is not safe for its harvesters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Danger {
@@ -402,7 +401,11 @@ impl Threats {
                 continue;
             };
             if object.building {
-                if profile.kind == Kind::Defense && profile.hits_ground() {
+                if profile.kind == Kind::Defense
+                    && profile.hits_ground()
+                    && profile.hits_land
+                    && !profile.only_submerged
+                {
                     defenses.push((object.cell, profile.ground_range.max(1)));
                 } else if profile.occupy_fire && !object.cargo.is_empty() {
                     let rider_range = object
@@ -422,7 +425,7 @@ impl Threats {
                         defenses.push((object.cell, range.max(1)));
                     }
                 }
-                if profile.kind.building() {
+                if profile.kind.building() && profile.cost > 0 && !profile.capturable_tech {
                     bases.push(object.cell);
                 }
             } else if !object.lost
@@ -436,13 +439,16 @@ impl Threats {
             }
         }
         // A start place it has not seen may hold an enemy's base only while
-        // some enemy has no building it knows: once it knows one of each,
+        // some enemy has no base building it knows: once it knows one of each,
         // the start places it has not seen are empty.
         let unfound = view.enemies.iter().any(|&enemy| {
-            !memory
-                .objects
-                .values()
-                .any(|object| object.building && object.owner == enemy)
+            !memory.objects.values().any(|object| {
+                object.building
+                    && object.owner == enemy
+                    && profiles.get(object.type_id).is_some_and(|profile| {
+                        profile.kind.building() && profile.cost > 0 && !profile.capturable_tech
+                    })
+            })
         });
         if unfound {
             bases.extend(
@@ -830,7 +836,11 @@ pub(crate) fn route(
                 sent,
             },
         );
-        if harvester.cargo > 0 || harvester.own.docked {
+        if harvester.cargo > 0
+            || harvester.own.docked
+            || harvester.own.mission != Some(MissionType::Harvest)
+            || harvester.state != Some(MinerState::SearchOre)
+        {
             routes.trips.remove(&id);
         }
         if harvester.own.docked {
@@ -847,6 +857,7 @@ pub(crate) fn route(
         } else if rested
             && has_refinery
             && harvester.cargo < harvester.capacity
+            && harvester.state != Some(MinerState::WaitNoOre)
             && idle_since.is_some_and(|since| frame.saturating_sub(since) >= IDLE_FRAMES)
         {
             due.push((index, Why::Idle));
@@ -874,30 +885,35 @@ pub(crate) fn route(
     if due.is_empty() {
         return;
     }
-    let read = match routes.fields.take() {
-        Some(cached) if frame.saturating_sub(cached.frame) < FIELD_FRAMES => cached,
-        _ => {
-            let shared = match raw_ore {
-                Some((at, cells)) if frame.saturating_sub(*at) < FIELD_FRAMES => cells.as_slice(),
-                _ => {
-                    *raw_ore = Some((frame, read_raw_ore(sim, rules)));
-                    raw_ore.as_ref().expect("just populated").1.as_slice()
+    let fog_of_war = sim.session().game_options().fog_of_war;
+    let read =
+        match routes.fields.take() {
+            Some(cached) if frame.saturating_sub(cached.frame) < FIELD_FRAMES => cached,
+            _ => {
+                let (scan_frame, shared) = match raw_ore {
+                    Some((at, cells)) if frame.saturating_sub(*at) < FIELD_FRAMES => {
+                        (*at, cells.as_slice())
+                    }
+                    _ => {
+                        *raw_ore = Some((frame, read_raw_ore(sim, rules)));
+                        (
+                            frame,
+                            raw_ore.as_ref().expect("just populated").1.as_slice(),
+                        )
+                    }
+                };
+                let fields =
+                    cluster_fields(shared.iter().copied().filter(|entry| {
+                        view.knows_static_cell(entry.cell.cell, memory, fog_of_war)
+                    }));
+                let cell_index = field_of_cells(&fields);
+                CachedFields {
+                    frame: scan_frame,
+                    fields,
+                    cell_index,
                 }
-            };
-            let fields = cluster_fields(
-                shared
-                    .iter()
-                    .copied()
-                    .filter(|entry| knows_ore_cell(view, memory, entry.cell.cell)),
-            );
-            let cell_index = field_of_cells(&fields);
-            CachedFields {
-                frame,
-                fields,
-                cell_index,
             }
-        }
-    };
+        };
     send(
         sim,
         rules,
@@ -941,8 +957,14 @@ fn send(
     due.retain(|&(index, why)| match why {
         Why::Spent => {
             let harvester = &harvesters[index];
-            field_at(cell_fields, harvester.own.cell)
-                .is_some_and(|field| fields[field].bales < harvester.capacity - harvester.cargo)
+            let standing = field_at(cell_fields, harvester.own.cell);
+            let headed = heading(sim, harvester.own.id, harvester.own.cell)
+                .into_iter()
+                .find_map(|at| field_at(cell_fields, at));
+            standing.is_some_and(|field| {
+                headed.is_none_or(|target| target == field)
+                    && fields[field].bales < harvester.capacity - harvester.cargo
+            })
         }
         Why::Lost => {
             let id = harvesters[index].own.id;
