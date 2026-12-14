@@ -336,6 +336,36 @@ pub struct BrainTuning {
     /// puts it. Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub refinery_at_ore: bool,
+    /// While its land army reaches no enemy (an island map), it plans at
+    /// most this many war factories in all, whatever `WarFactoryCounts=`
+    /// allows: ships come from naval yards, and the extra war factories only
+    /// build land units that must wait for transports. 0: off. Off in the
+    /// stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`), together with `island_defenses`.
+    pub island_factories: i32,
+    /// While its land army reaches no enemy and no enemy that came over the
+    /// water (an infantry or land vehicle, not a ship or a flier) is within
+    /// sight of its buildings, it adds no base defense to its base plan once
+    /// this many stand, whatever its money; anti-aircraft defenses neither
+    /// count nor wait (`AirDefense=` builds those). While such an enemy is
+    /// there, the usual rule holds. 0: off. Off in the stable profile; on
+    /// for the selectable VERA AI (`vera_ai_adaptive.ini`), together with
+    /// `island_factories`: alone, the money it saves goes into more
+    /// defenses.
+    pub island_defenses: i32,
+    /// A naval yard or war factory it builds where an enemy ship it knows
+    /// of (not lost from its last place) would have it within its longest
+    /// weapon's reach and 2 cells goes up at the nearest site that no such
+    /// ship reaches, if it finds one. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub safe_factory_sites: bool,
+    /// With no way over the water for its land units (its land army reaches
+    /// no enemy, and it has no naval yard, no construction yard and no
+    /// vehicle that deploys into one), its war factory and barracks build
+    /// land units to guard its home until its army is worth this much,
+    /// instead of stopping at 6000. 0: off. Off in the stable profile; on
+    /// for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub stranded_army: i32,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -439,6 +469,10 @@ impl Default for BrainTuning {
             smart_macro: true,
             expand_bases: true,
             refinery_at_ore: false,
+            island_factories: 0,
+            island_defenses: 0,
+            safe_factory_sites: false,
+            stranded_army: 0,
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
@@ -530,6 +564,10 @@ impl BrainTuning {
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
+            island_factories: int("IslandFactories", default.island_factories).max(0),
+            island_defenses: int("IslandDefenses", default.island_defenses).max(0),
+            safe_factory_sites: section.read_bool("SafeFactorySites", default.safe_factory_sites),
+            stranded_army: int("StrandedArmy", default.stranded_army).max(0),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
@@ -930,6 +968,33 @@ mod tests {
                 .brain_tuning()
                 .refinery_at_ore
         );
+    }
+
+    /// The island-map keys are VERA AI's: the historical commanders keep
+    /// them off, so their replays and saves stay as they were.
+    #[test]
+    fn island_keys_are_on_for_vera_ai_only() {
+        let read = |tuning: &BrainTuning| {
+            (
+                tuning.island_factories,
+                tuning.island_defenses,
+                tuning.safe_factory_sites,
+                tuning.stranded_army,
+            )
+        };
+        assert_eq!(read(&BrainTuning::default()), (0, 0, false, 0));
+        assert_eq!(
+            read(VeraAiRules::built_in().brain_tuning()),
+            (0, 0, false, 0)
+        );
+        assert_eq!(
+            read(VeraAiRules::adaptive_settings(None).brain_tuning()),
+            (2, 6, true, 15000)
+        );
+        let negative = VeraAiRules::from_text(
+            "[VeraAIBrain]\nIslandFactories=-1\nIslandDefenses=-4\nStrandedArmy=-9\n",
+        );
+        assert_eq!(read(negative.brain_tuning()), (0, 0, false, 0));
     }
 
     /// Paradrops are VERA AI's: the historical commanders keep playing

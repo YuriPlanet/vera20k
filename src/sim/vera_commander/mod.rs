@@ -888,6 +888,7 @@ fn think(
             .flatten(),
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
+        stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
@@ -1241,6 +1242,24 @@ fn think(
     orders.groups
 }
 
+/// With no way over the water for its land units (`StrandedArmy=`): its land
+/// army reaches no enemy, and it has no naval yard to build transports, no
+/// construction yard to build one and no vehicle that deploys into one. What
+/// its army may then be worth before it stops building land units, else 0.
+fn stranded_army(
+    tuning: &BrainTuning,
+    land_reach: bool,
+    naval_yards: i32,
+    has_yard: bool,
+    has_mcv: bool,
+) -> i64 {
+    if tuning.stranded_army > 0 && !land_reach && naval_yards == 0 && !has_yard && !has_mcv {
+        i64::from(tuning.stranded_army)
+    } else {
+        0
+    }
+}
+
 fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
     if log::log_enabled!(target: "vera_ai", log::Level::Info) {
         let name = sim.interner().resolve(owner);
@@ -1589,3 +1608,7 @@ mod tests;
 #[cfg(all(test, tests_sim_commander))]
 #[path = "air_tests.rs"]
 mod air_tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "island_tests.rs"]
+mod island_tests;

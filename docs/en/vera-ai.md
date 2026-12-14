@@ -119,6 +119,12 @@ earlier VERA commander retained for replays alongside the selectable VERA AI.
 | `ExtraFactoryCredits=` | 5000 | 3800 | Credits needed to plan another war factory. |
 | `WarFactoryCounts=` | 3 | 7 | Maximum number of planned war factories, including the first. |
 
+On a map where its land army reaches no enemy, VERA AI
+(`IslandFactories=2` in `vera_ai_adaptive.ini`; 0, off, for the historical
+commanders) plans at most that many war factories in all: its ships come from
+naval yards, and more war factories only build land units that wait for
+transports.
+
 These two keys are VERA AI's own; the original game's AI reads neither. A
 computer plans no war factory it may not build: none past the build limit the
 game holds a player to (`BuildLimit=`) and none without
@@ -512,6 +518,22 @@ repelling an attack the commander can prioritize production sites and move
 out before the usual formation is complete. It still checks local odds.
 When credits fall below 3,000, it defers new defenses after four sites,
 or seven after a major raid. It can replace destroyed defenses.
+On a map where its land army reaches no enemy, VERA AI
+(`IslandDefenses=6` in `vera_ai_adaptive.ini`; 0, off, for the historical
+commanders) adds no base defense once six that do not hit aircraft stand,
+whatever its money, while no enemy that came over the water is at its base:
+an infantry or a land vehicle (not a ship, a flier or a miner) it saw within 8
+cells of one of its buildings in the last 1800 frames and has not lost from
+that place. Anti-aircraft defenses neither count nor wait. It comes with
+`IslandFactories=`: alone, the money that saves goes into more defenses.
+VERA AI (`SafeFactorySites=yes`) builds a naval yard or war factory away from
+the enemy ships it knows of: where the site its base would take lies within
+such a ship's longest reach against the ground and 2 cells, it takes the
+nearest open site within 20 cells of its base's middle that no such ship
+reaches, if there is one. With no naval yard, no construction yard and no
+vehicle that deploys into one on a map where its land army reaches no enemy,
+VERA AI (`StrandedArmy=15000`) keeps building land units to guard its home
+until its army is worth 15000, where it would otherwise stop at 6000.
 
 The opening scout may be a fast vehicle. If it is lost, the commander
 looks for an inexpensive replacement and keeps its remaining tanks. It

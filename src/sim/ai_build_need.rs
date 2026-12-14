@@ -784,6 +784,7 @@ fn restart_production(
     };
     let index = match find_node(
         &sim.substrate,
+        &sim.interner,
         &sim.session,
         &mut sim.houses,
         sim.map.overlay_grid.as_ref(),

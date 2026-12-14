@@ -971,6 +971,7 @@ pub(crate) fn choose_building(
     }
     let Some(mut index) = find_node(
         substrate,
+        interner,
         session,
         &mut *houses,
         overlays,
@@ -988,6 +989,7 @@ pub(crate) fn choose_building(
         remove_node(&mut *houses, owner, index);
         let Some(next) = find_node(
             substrate,
+            interner,
             session,
             &mut *houses,
             overlays,
@@ -1196,7 +1198,9 @@ fn vera_extra_factory(
     let house = houses.get(&owner)?;
     let ai_rules = house.ai_rules(rules);
     let credits = house.difficulty_value(ai_rules.vera_extra_factory_credits()?);
-    let most = house.difficulty_value(ai_rules.vera_war_factory_counts()?);
+    let most = island_factories(house, rules)
+        .unwrap_or(i32::MAX)
+        .min(house.difficulty_value(ai_rules.vera_war_factory_counts()?));
     if house.economy().available_money() < credits {
         return None;
     }
@@ -1258,6 +1262,22 @@ fn vera_extra_factory(
         .max(1)
         .max(after_factories);
     Some((at, factory.base_plan_type_index))
+}
+
+/// VERA improvement (docs/en/vera-ai.md, `IslandFactories=`): the most war
+/// factories a house VERA AI's commander plays plans in all while its land
+/// army reaches no enemy; `None` while it does, before it knows, or with the
+/// key off.
+fn island_factories(house: &crate::sim::house_state::HouseState, rules: &RuleSet) -> Option<i32> {
+    let most = house
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .map_or(0, |tuning| tuning.island_factories);
+    (most > 0
+        && house
+            .vera_commander()
+            .is_some_and(|commander| commander.army.land_reach == Some(false)))
+    .then_some(most)
 }
 
 /// The plan index after the last node of `type_index`, 0 without one.
@@ -1749,6 +1769,7 @@ pub(crate) fn exit_building(
     let node = rules.building_type_index(&ty.id).and_then(|index| {
         find_node(
             &sim.substrate,
+            &sim.interner,
             &sim.session,
             &mut sim.houses,
             sim.map.overlay_grid.as_ref(),
@@ -1865,6 +1886,39 @@ pub(crate) fn exit_building(
         }
     } else {
         site
+    };
+    // VERA improvement (docs/en/vera-ai.md, `SafeFactorySites=`): a naval
+    // yard or war factory that enemy ships it knows of would have under
+    // their guns goes up where none reaches, if such a site is open
+    // ([`safe_factory_site`]).
+    let site = match safe_factory_site(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        rules,
+        owner,
+        ty,
+        site,
+    ) {
+        Some(safe) => {
+            if let Some(index) = node
+                && let Some(house) = sim.houses.get_mut(&owner)
+            {
+                house.base_plan_mut().assign_site(
+                    index,
+                    pack_base_plan_cell(i32::from(safe.0), i32::from(safe.1)),
+                );
+            }
+            safe
+        }
+        None => site,
     };
     // Phobos `AICleanWallNode=yes` (`0x4451F8`): a wall with no
     // `ProtectWithWall=` building among its eight neighbours is refused; the
@@ -2230,6 +2284,140 @@ pub(crate) fn refinery_ore_site(
         )
         .into_iter()
         .find_map(|candidate| test.admits(candidate.site.0, candidate.site.1, candidate.yard_level))
+}
+
+/// Cells past an enemy ship's longest reach that a factory site keeps
+/// (`SafeFactorySites=`).
+const SHIP_REACH_MARGIN: i32 = 2;
+
+/// VERA improvement (docs/en/vera-ai.md, `SafeFactorySites=`): for a naval
+/// yard (`[General] Shipyard=`) or war factory (`BuildWeapons=`) that a house
+/// VERA AI's commander plays would place at `site`, where an enemy ship its
+/// commander remembers (and has not lost from its last place) has the
+/// foundation within its longest weapon's reach that hits the ground and
+/// [`SHIP_REACH_MARGIN`] cells: the site nearest its plan centre, ring by
+/// ring out to [`OPEN_SITE_REACH`] cells, that [`open_site`]'s test admits and
+/// no such ship reaches. `None` with the key off, for any other building,
+/// with no ship in reach of `site`, or with no such site: `site` stands then.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the owners the open-site test takes, as open_site takes them"
+)]
+fn safe_factory_site(
+    bounds: Option<PlayfieldBounds>,
+    placement_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    site: (i16, i16),
+) -> Option<(i16, i16)> {
+    let named = |list: &[String]| list.iter().any(|id| id.eq_ignore_ascii_case(&ty.id));
+    if site == (0, 0) || !(named(&rules.shipyard_types) || named(&rules.build_weapons_types)) {
+        return None;
+    }
+    let house = houses.get(&owner)?;
+    if !house.plays_commander()
+        || !house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|tuning| tuning.safe_factory_sites)
+    {
+        return None;
+    }
+    let ships: Vec<((u16, u16), i32)> = house
+        .vera_commander()?
+        .memory
+        .objects
+        .values()
+        .filter(|object| !object.building && !object.lost)
+        .filter_map(|object| {
+            let ship = interner.object_type(object.type_id, rules)?;
+            let reach = (ship.category == ObjectCategory::Vehicle && ship.naval)
+                .then(|| ground_reach(rules, ship))?;
+            (reach > 0).then_some((object.cell, reach + SHIP_REACH_MARGIN))
+        })
+        .collect();
+    let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
+    let under_fire = |(x, y): (i32, i32)| {
+        ships.iter().any(|&(cell, reach)| {
+            let (cx, cy) = (i32::from(cell.0), i32::from(cell.1));
+            let dx = (x - cx).max(cx - (x + width - 1)).max(0);
+            let dy = (y - cy).max(cy - (y + height - 1)).max(0);
+            dx * dx + dy * dy <= reach * reach
+        })
+    };
+    if !under_fire((i32::from(site.0), i32::from(site.1))) {
+        return None;
+    }
+    let center = match house.base_plan_center() {
+        (0, 0) => house.base_origin(),
+        center => center,
+    };
+    if center == (0, 0) {
+        return None;
+    }
+    let test = OpenSiteTest {
+        bounds,
+        placement_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        map,
+        terrain: map.resolved_terrain.as_ref()?,
+        rules,
+        owner,
+        ty,
+    };
+    let center = (i32::from(center.0), i32::from(center.1));
+    let center_level = test.level(center.0, center.1);
+    for reach in 0..=OPEN_SITE_REACH {
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                if dx.abs().max(dy.abs()) != reach {
+                    continue;
+                }
+                let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
+                if !under_fire((x, y))
+                    && let Some(safe) = test.admits(x, y, center_level)
+                {
+                    return Some(safe);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The longest reach, in cells, of `ty`'s weapons that hit the ground (not
+/// `NeverUse=` ones, nor a spawner's launcher with a negative `Range=`).
+fn ground_reach(rules: &RuleSet, ty: &ObjectType) -> i32 {
+    ty.weapon_list
+        .iter()
+        .flatten()
+        .filter_map(|name| rules.weapon(name))
+        .filter(|weapon| !weapon.never_use && weapon.range_leptons > 0)
+        .filter(|weapon| {
+            weapon
+                .projectile
+                .as_deref()
+                .and_then(|name| rules.projectile(name))
+                .is_none_or(|projectile| projectile.ag)
+        })
+        .map(|weapon| weapon.range_leptons / 256)
+        .max()
+        .unwrap_or(0)
 }
 
 /// `0x00444F65..0x004451AA`: the node's cell when it has one and
@@ -2622,15 +2810,48 @@ pub(crate) fn owner_has_con_yard(
 /// Keep enough for a mobile response before expanding the perimeter.
 /// A recent major raid justifies more coverage. Surplus cash removes
 /// the limit, and existing emplacements can always be replaced.
+///
+/// VERA improvement (docs/en/vera-ai.md, `IslandDefenses=`): while its land
+/// army reaches no enemy and no enemy landed lately ([`landed_lately`]), a
+/// house adds none once that many defenses that do not hit aircraft stand,
+/// whatever its money.
 fn defer_new_defenses(
     substrate: &ObjectSubstrate,
+    interner: &StringInterner,
     house: &crate::sim::house_state::HouseState,
     rules: &RuleSet,
     owner: InternedId,
     frame: u32,
 ) -> bool {
-    if !house.plays_commander()
-        || house.economy().available_money() >= 3000
+    if !house.plays_commander() {
+        return false;
+    }
+    let island_most = house
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .map_or(0, |tuning| tuning.island_defenses);
+    if island_most > 0
+        && let Some(commander) = house.vera_commander()
+        && commander.army.land_reach == Some(false)
+        && !landed_lately(substrate, interner, rules, commander, owner, frame)
+    {
+        let ground_defenses = house
+            .base_plan()
+            .nodes()
+            .iter()
+            .filter(|node| {
+                node.filled
+                    && rules
+                        .building_type_at(node.type_or_control)
+                        .is_some_and(|ty| ground_defense(rules, ty))
+                    && node_building(substrate, owner, node).is_some()
+            })
+            .count();
+        if ground_defenses >= island_most as usize {
+            return true;
+        }
+    }
+    if house.economy().available_money() >= 3000
         || !house
             .ai_rules(rules)
             .vera_brain_tuning()
@@ -2658,6 +2879,89 @@ fn defer_new_defenses(
         .is_some()
 }
 
+/// How near its buildings, in cells, an enemy that came over the water
+/// counts as landed (`IslandDefenses=`).
+const LANDING_CELLS: i32 = 8;
+
+/// How long, in frames, an enemy its commander saw landed counts
+/// (`IslandDefenses=`).
+const LANDING_FRAMES: u32 = 1800;
+
+/// VERA improvement (`IslandDefenses=`): whether an enemy that came over the
+/// water is at the base, as `commander` saw it: an infantry or a land vehicle
+/// (not a ship, a flier, a jumpjet or a miner) that it remembers within
+/// `LANDING_CELLS` of one of `owner`'s buildings, seen there in the last
+/// `LANDING_FRAMES` frames and not lost from that place since.
+fn landed_lately(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    commander: &crate::sim::commander_state::CommanderState,
+    owner: InternedId,
+    frame: u32,
+) -> bool {
+    let landed: Vec<(u16, u16)> = commander
+        .memory
+        .objects
+        .values()
+        .filter(|object| {
+            !object.building && !object.lost && frame.saturating_sub(object.seen) <= LANDING_FRAMES
+        })
+        .filter(|object| {
+            interner
+                .object_type(object.type_id, rules)
+                .is_some_and(|ty| {
+                    matches!(
+                        ty.category,
+                        ObjectCategory::Infantry | ObjectCategory::Vehicle
+                    ) && !ty.naval
+                        && !ty.jumpjet
+                        && !ty.balloon_hover
+                        && !ty.harvester
+                })
+        })
+        .map(|object| object.cell)
+        .collect();
+    !landed.is_empty()
+        && substrate
+            .entities
+            .values_with_status()
+            .any(|(entity, status)| {
+                entity.owner() == owner
+                    && entity.category() == EntityCategory::Structure
+                    && status.is_object_alive()
+                    && !status.in_limbo()
+                    && landed.iter().any(|&cell| {
+                        crate::sim::commander_state::distance_sq(
+                            cell,
+                            (entity.position.rx(), entity.position.ry()),
+                        ) <= LANDING_CELLS * LANDING_CELLS
+                    })
+            })
+}
+
+/// A base defense that counts towards `IslandDefenses=`: not a wall or gate,
+/// and with no weapon that hits aircraft.
+fn ground_defense(rules: &RuleSet, ty: &ObjectType) -> bool {
+    ty.is_base_defense && !ty.wall && !ty.gate && !hits_air(rules, ty)
+}
+
+/// Whether one of `ty`'s weapons (not a `NeverUse=` one) hits aircraft.
+fn hits_air(rules: &RuleSet, ty: &ObjectType) -> bool {
+    ty.weapon_list
+        .iter()
+        .flatten()
+        .filter_map(|name| rules.weapon(name))
+        .filter(|weapon| !weapon.never_use)
+        .any(|weapon| {
+            weapon
+                .projectile
+                .as_deref()
+                .and_then(|name| rules.projectile(name))
+                .is_some_and(|projectile| projectile.aa)
+        })
+}
+
 /// `BaseClass::Find_Node @ 0x0042EB50` for BuildingType index `wanted`, or
 /// the first open node when `wanted` is -1. A node is open when
 /// [`node_satisfied`] rejects it. The nonzero mode arm for -1 (`0x0042EB76`)
@@ -2665,6 +2969,7 @@ fn defer_new_defenses(
 /// admits the node (`0x0042EBC3..0x0042EBD1`, zeroed static `0x0089C310`).
 pub(crate) fn find_node(
     substrate: &ObjectSubstrate,
+    interner: &StringInterner,
     session: &ScenarioSession,
     houses: &mut Houses,
     overlays: Option<&OverlayGrid>,
@@ -2685,7 +2990,14 @@ pub(crate) fn find_node(
             if node.type_or_control == -1 && !node.filled {
                 let house = houses.get(&owner)?;
                 if *defer.get_or_insert_with(|| {
-                    defer_new_defenses(substrate, house, rules, owner, session.binary_frame())
+                    defer_new_defenses(
+                        substrate,
+                        interner,
+                        house,
+                        rules,
+                        owner,
+                        session.binary_frame(),
+                    )
                 }) {
                     index += 1;
                     continue;
@@ -3030,3 +3342,7 @@ mod tests;
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "ai_base_perimeter_tests.rs"]
 mod perimeter_tests;
+
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "ai_island_tests.rs"]
+mod island_tests;

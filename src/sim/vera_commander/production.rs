@@ -162,6 +162,10 @@ pub(crate) struct Situation {
     /// Its fliers were lost lately at `AIR_LESSON_HOLD` places or more
     /// (`AirLessons=`): its airfields build no new aircraft.
     pub hold_jets: bool,
+    /// With no way over the water for its land units (`StrandedArmy=`):
+    /// what its army may be worth before its factories stop building land
+    /// units that cannot cross. 0: the usual [`FERRY_ARMY`].
+    pub stranded_army: i64,
 }
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
@@ -183,6 +187,10 @@ pub(crate) fn infantry_outranks(top: i128, unit_best: i128, naval_best: i128) ->
 pub(crate) fn waits_for_ferry(profile: &Profile, walkers_only: bool) -> bool {
     !walkers_only || !crosses_water(profile)
 }
+
+/// What its army may be worth before its factories stop building land units
+/// that neither reach the enemy nor have transports to carry them.
+pub(crate) const FERRY_ARMY: i64 = 6000;
 
 /// The enemy the factories plan against.
 #[derive(Default)]
@@ -530,6 +538,18 @@ fn seat_worth(
     best
 }
 
+/// What its army may be worth before its factories stop building land units
+/// that neither reach the enemy nor have transports to carry them: the
+/// usual [`FERRY_ARMY`], or with no way over the water at all
+/// (`StrandedArmy=`), what it may keep to guard its home.
+pub(crate) fn home_army_most(situation: &Situation) -> i64 {
+    if situation.stranded_army > 0 {
+        situation.stranded_army
+    } else {
+        FERRY_ARMY
+    }
+}
+
 /// The commander's production plan.
 pub(crate) fn plan(
     sim: &Simulation,
@@ -832,7 +852,7 @@ pub(crate) fn plan(
                 && !situation.land_reach
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
-                && army.value > 6000
+                && army.value > home_army_most(situation)
             {
                 continue;
             }
