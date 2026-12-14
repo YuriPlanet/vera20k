@@ -28,7 +28,7 @@ use crate::app::types::ImeState;
 use crate::app::maps::Maps;
 use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfFile;
-use crate::render::hud_paint::HudPaint;
+use crate::render::hud_paint::{HudPaint, Material};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 
@@ -667,35 +667,34 @@ pub fn choose_map_paint(
     let modal = &*modal;
     let controller = &mut *dialogs;
     let root = choose_map_page::sync_page(controller, modal, layout)?;
+    choose_map_page::keep_search_caret_in_view(controller, |text| bit_font.text_width(text));
     let csf = strings.table();
     let label = |key: &str, fallback: &str| crate::i18n::label(csf, key, fallback);
     choose_map_page::show_texts(controller, modal, maps.catalog().records(), sliding, &label);
     let shell = &*shell;
     let modal = shell.choose_map_modal()?;
     let rows_of = |id| Some(choose_map_rows(maps, strings, modal, layout, id == 0x6EB));
-    // VERA's search line over the map list shows the search with its
-    // composition, or names itself while empty; an empty list says why.
-    // The line takes its text once a frame: it moves in, not a copy.
-    let search = map_search_display(ime, &modal.search);
-    let empty = search.is_empty();
-    let search = std::cell::Cell::new(Some(search));
-    let text_of = |id: i32| {
-        (id == i32::from(choose_map_page::MAP_SEARCH))
-            .then(|| search.take())
-            .flatten()
-    };
+    let search_active = !sliding && modal.message_box.is_none();
+    let search_node = dialogs.control(choose_map_page::DIALOG, choose_map_page::MAP_SEARCH);
+    let search_focused = search_node.is_some() && dialogs.gui().focus() == search_node;
+    let search_hovered = search_node.is_some()
+        && dialogs.gui().hovered() == search_node
+        && dialogs.gui().popup().is_none();
+    let search_empty = map_search_display(ime, &modal.search).is_empty();
+    let search_visual =
+        choose_map_search_visual(search_active, search_focused, search_hovered, search_empty);
+    // Show the placeholder while empty and unfocused; clicking the box hides
+    // the hint, lights the inner border, and shows a blinking caret at once.
     let hint_of = |id: i32| {
-        (id == i32::from(choose_map_page::MAP_SEARCH) && empty).then(|| {
+        (id == i32::from(choose_map_page::MAP_SEARCH) && search_visual.show_hint).then(|| {
             (
                 tr("VERA:MapSearchHint"),
                 choose_map_page::MAP_SEARCH_INSET.x,
             )
         })
     };
-    let edit_face_of = |id: i32| {
-        (id == i32::from(choose_map_page::MAP_SEARCH))
-            .then_some(super::gui_paint::EditFace::SearchLine)
-    };
+    let focus_of = |node| search_active && search_focused && Some(node) == search_node;
+    let caret_of = |node| search_active && dialogs.caret_visible(node);
     let empty_of = |id: i32| {
         (id == i32::from(choose_map_page::MAP_LIST))
             .then(|| choose_map_empty_text(maps, modal))
@@ -704,9 +703,10 @@ pub fn choose_map_paint(
     // Native owner-draw lists keep the composed backing; only the
     // asset-missing fallback fills the search line.
     let backed = super::modals::choose_map_background_entry(atlas, layout).is_some();
-    // Warm muted gold keeps the placeholder distinct from an active query
-    // while staying inside the classic yellow shell palette.
-    const CHOOSE_MAP_SEARCH_HINT_RGB: [f32; 3] = [0.76, 0.68, 0.24];
+    #[cfg(not(target_os = "android"))]
+    let ime_target = Some(crate::app::types::ImeTarget::ChooseMapSearch);
+    #[cfg(target_os = "android")]
+    let ime_target = Some(crate::app::types::ImeTarget::Gui);
     let style = GuiStyle {
         // The right column shows while no slide runs.
         buttons: if sliding {
@@ -715,10 +715,11 @@ pub fn choose_map_paint(
             ButtonArt::Panel
         },
         rows_of: Some(&rows_of),
-        text_of: Some(&text_of),
+        focus_of: Some(&focus_of),
+        caret_of: Some(&caret_of),
         hint_of: Some(&hint_of),
-        hint_rgb: Some(CHOOSE_MAP_SEARCH_HINT_RGB),
-        edit_face_of: Some(&edit_face_of),
+        hint_rgb: Some(search_visual.hint_rgb),
+        ime_target,
         edit_fill: (!backed).then_some(super::SHELL_MODAL_PANEL_RGB),
         empty_of: Some(&empty_of),
         ..Default::default()
@@ -738,6 +739,26 @@ pub fn choose_map_paint(
         &[],
         style,
     );
+    if let Some(ring_rgb) = search_visual.ring_rgb
+        && layout.map_search.w > 2
+        && layout.map_search.h > 2
+    {
+        let ring = RectPx::new(
+            layout.map_search.x + 1,
+            layout.map_search.y + 1,
+            layout.map_search.w - 2,
+            layout.map_search.h - 2,
+        );
+        paint.draw(Material::Controls, |out, _| {
+            super::chrome::push_rect_outline(
+                out,
+                atlas,
+                ring,
+                ring_rgb,
+                super::SHELL_EDIT_FRAME_DEPTH - 0.00002,
+            );
+        });
+    }
     paint.texts.extend(super::paint_map_dialog_statics(
         bit_font,
         &statics,
@@ -864,6 +885,46 @@ fn choose_map_empty_text(
         }))
     } else {
         None
+    }
+}
+
+/// Visual state of Choose Map's search box: placeholder visibility, hint
+/// colour, and inner bevel highlight colour for idle, hovered, and focused
+/// states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ChooseMapSearchVisual {
+    show_hint: bool,
+    hint_rgb: [f32; 3],
+    ring_rgb: Option<[f32; 3]>,
+}
+
+const CHOOSE_MAP_SEARCH_HINT_RGB: [f32; 3] = [0.76, 0.68, 0.24];
+const CHOOSE_MAP_SEARCH_HOVER_HINT_RGB: [f32; 3] = [0.92, 0.84, 0.34];
+const CHOOSE_MAP_SEARCH_HOVER_RING_RGB: [f32; 3] = [0.76, 0.68, 0.24];
+const CHOOSE_MAP_SEARCH_FOCUS_RING_RGB: [f32; 3] = [0.95, 0.86, 0.28];
+
+fn choose_map_search_visual(
+    search_active: bool,
+    focused: bool,
+    hovered: bool,
+    empty: bool,
+) -> ChooseMapSearchVisual {
+    let focused = search_active && focused;
+    let hovered = search_active && hovered;
+    ChooseMapSearchVisual {
+        show_hint: empty && !focused,
+        hint_rgb: if hovered {
+            CHOOSE_MAP_SEARCH_HOVER_HINT_RGB
+        } else {
+            CHOOSE_MAP_SEARCH_HINT_RGB
+        },
+        ring_rgb: if focused {
+            Some(CHOOSE_MAP_SEARCH_FOCUS_RING_RGB)
+        } else if hovered {
+            Some(CHOOSE_MAP_SEARCH_HOVER_RING_RGB)
+        } else {
+            None
+        },
     }
 }
 
@@ -1307,5 +1368,31 @@ mod tests {
                 (60, 30, 40, 20),
             ]
         );
+    }
+
+    #[test]
+    fn choose_map_search_visual_responds_to_hover_focus_and_inactive_overlays() {
+        let idle = choose_map_search_visual(true, false, false, true);
+        assert!(idle.show_hint);
+        assert_eq!(idle.hint_rgb, CHOOSE_MAP_SEARCH_HINT_RGB);
+        assert_eq!(idle.ring_rgb, None);
+
+        let hovered = choose_map_search_visual(true, false, true, true);
+        assert!(hovered.show_hint);
+        assert_eq!(hovered.hint_rgb, CHOOSE_MAP_SEARCH_HOVER_HINT_RGB);
+        assert_eq!(hovered.ring_rgb, Some(CHOOSE_MAP_SEARCH_HOVER_RING_RGB));
+
+        let focused_empty = choose_map_search_visual(true, true, true, true);
+        assert!(!focused_empty.show_hint);
+        assert_eq!(focused_empty.ring_rgb, Some(CHOOSE_MAP_SEARCH_FOCUS_RING_RGB));
+
+        let blurred_with_text = choose_map_search_visual(true, false, false, false);
+        assert!(!blurred_with_text.show_hint);
+        assert_eq!(blurred_with_text.ring_rgb, None);
+
+        // Sliding or an open prompt box suppresses focus and hover chrome.
+        let under_prompt = choose_map_search_visual(false, true, true, true);
+        assert!(under_prompt.show_hint);
+        assert_eq!(under_prompt.ring_rgb, None);
     }
 }

@@ -1932,7 +1932,7 @@ impl App {
                     )
                 );
                 super::shell_skirmish::choose_map_search_key(
-                    &state.platform,
+                    &mut state.platform,
                     &state.renderer,
                     &state.frontend.chrome,
                     &mut state.frontend.skirmish_shell_state,

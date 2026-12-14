@@ -365,6 +365,41 @@ pub fn choose_map_search_input(
         &layout,
         (maps.modes(), maps.catalog().records()),
         event,
+        &|text| renderer.bit_font.text_width(text),
+    );
+    platform.window.request_redraw();
+    true
+}
+
+/// Focus Choose Map's search box and select all of its text.
+pub fn choose_map_search_select_all(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &SkirmishShellState,
+    dialogs: &mut DialogController,
+    on_choose_map_screen: bool,
+) -> bool {
+    if choose_map_search_ime_rect(
+        platform,
+        renderer,
+        chrome,
+        skirmish_shell,
+        on_choose_map_screen,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    let layout = choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
+    let Some(modal) = skirmish_shell.choose_map_modal() else {
+        return false;
+    };
+    crate::ui::skirmish_shell::choose_map_page::select_all_search(
+        dialogs,
+        modal,
+        &layout,
+        &|text| renderer.bit_font.text_width(text),
     );
     platform.window.request_redraw();
     true
@@ -1319,6 +1354,7 @@ pub fn choose_map_pointer(
         at,
         x,
         y,
+        &|text| renderer.bit_font.text_width(text),
     );
     skirmish_aux.set_choose_map_last_mode_row(last_mode_row);
     sounds.extend(pointer_out.cues.into_iter().map(UiSound::from));
@@ -1683,9 +1719,10 @@ pub fn answer_choose_map_prompt(
     }
 }
 
-/// A printable key or Backspace while Choose Map shows edits its search line.
+/// Printable text, shortcuts (`Ctrl`/`Cmd`+`A`/`V`), or edit keys while Choose
+/// Map shows edit its search line.
 pub fn choose_map_search_key(
-    platform: &PlatformState,
+    platform: &mut PlatformState,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -1697,8 +1734,68 @@ pub fn choose_map_search_key(
     if !event.state.is_pressed() {
         return false;
     }
-    if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
-        let backspace = vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace);
+    if choose_map_search_ime_rect(
+        platform,
+        renderer,
+        chrome,
+        skirmish_shell,
+        on_choose_map_screen,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    let modifiers = platform.modifiers.live();
+    let shortcut = modifiers.control_key() || modifiers.super_key();
+    let alt = modifiers.alt_key();
+    if shortcut && !alt {
+        return match event.physical_key {
+            PhysicalKey::Code(KeyCode::KeyA) => choose_map_search_select_all(
+                platform,
+                renderer,
+                chrome,
+                skirmish_shell,
+                dialogs,
+                on_choose_map_screen,
+            ),
+            PhysicalKey::Code(KeyCode::KeyV) => {
+                if let Some(clip) = platform.clipboard.text() {
+                    let pasted: String = clip.chars().filter(|ch| !ch.is_control()).collect();
+                    if !pasted.is_empty() {
+                        return choose_map_search_text(
+                            platform,
+                            renderer,
+                            chrome,
+                            skirmish_shell,
+                            dialogs,
+                            maps,
+                            on_choose_map_screen,
+                            &pasted,
+                        );
+                    }
+                }
+                true
+            }
+            _ => false,
+        };
+    }
+    let search_engaged = crate::ui::skirmish_shell::choose_map_page::search_focused(dialogs)
+        || skirmish_shell
+            .choose_map_modal()
+            .is_some_and(|modal| !modal.search.is_empty());
+    let edit_key = match event.physical_key {
+        PhysicalKey::Code(KeyCode::Backspace) => Some(vera20k_gui::Key::Backspace),
+        PhysicalKey::Code(KeyCode::Delete) => Some(vera20k_gui::Key::Delete),
+        PhysicalKey::Code(KeyCode::ArrowLeft) => Some(vera20k_gui::Key::Left),
+        PhysicalKey::Code(KeyCode::ArrowRight) => Some(vera20k_gui::Key::Right),
+        PhysicalKey::Code(KeyCode::Home) => Some(vera20k_gui::Key::Home),
+        PhysicalKey::Code(KeyCode::End) => Some(vera20k_gui::Key::End),
+        _ => None,
+    };
+    if let Some(key) = edit_key {
+        if !search_engaged {
+            return false;
+        }
         return choose_map_search_input(
             platform,
             renderer,
@@ -1707,7 +1804,7 @@ pub fn choose_map_search_key(
             dialogs,
             maps,
             on_choose_map_screen,
-            backspace,
+            vera20k_gui::InputEvent::Key(key),
         );
     }
     let typed = event.text.as_deref().unwrap_or_default();
