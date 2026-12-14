@@ -5445,6 +5445,82 @@ fn a_fleet_goes_only_where_it_sees_its_unseen_target_and_leaves_one_it_cannot_se
     assert_eq!(state.naval_target, None);
     // Without the key it stays.
     let mut off = ArmyState::default();
-    field.think_knowing(&BrainTuning::default(), &mut off, &[shore], &memory, &mut log);
+    field.think_knowing(
+        &BrainTuning::default(),
+        &mut off,
+        &[shore],
+        &memory,
+        &mut log,
+    );
     assert_eq!(off.naval_target, Some(51));
+}
+
+/// An enemy building in sight, at `cell`.
+fn building_in_sight(id: u64, type_id: InternedId, cell: (u16, u16)) -> Seen {
+    Seen {
+        id,
+        owner: InternedId::default(),
+        type_id,
+        kind: Kind::Building,
+        cell,
+        hp: 900,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    }
+}
+
+/// Ships, transports and drops skip a building it leaves be only while they
+/// do not see it (`RecheckTargets=`): one in sight stands there, whether it
+/// was left be for going unseen or for stalling the land army.
+#[test]
+fn a_building_left_be_is_skipped_only_out_of_sight() {
+    let mut view = huts_view(9000, Vec::new(), Vec::new());
+    let state = ArmyState {
+        avoid: vec![(7, 12000)],
+        ..ArmyState::default()
+    };
+    assert!(left_be_unseen(&view, &state, 7));
+    assert!(!left_be_unseen(&view, &state, 8));
+    view.seen
+        .push(building_in_sight(7, InternedId::default(), (40, 40)));
+    assert!(!left_be_unseen(&view, &state, 7));
+}
+
+/// A building the land army stalled on is left be and left to ships and
+/// transports: in sight, the fleet and the ferry still go for it
+/// (`RecheckTargets=`); out of sight, they skip it.
+#[test]
+fn ships_and_ferries_go_for_a_building_left_be_that_they_see() {
+    let mut navy = NavyField::new();
+    let shore = (51, (45, 34), navy.refinery);
+    let mut log = Vec::new();
+    let left_be = || ArmyState {
+        avoid: vec![(51, 13500)],
+        ..ArmyState::default()
+    };
+    let mut state = left_be();
+    navy.think(&rechecking(), &mut state, &[shore], &mut log);
+    assert_eq!(state.naval_target, None);
+    navy.view
+        .seen
+        .push(building_in_sight(51, navy.refinery, shore.1));
+    let mut state = left_be();
+    navy.think(&rechecking(), &mut state, &[shore], &mut log);
+    assert_eq!(state.naval_target, Some(51));
+
+    let mut ferry = FerryField::new();
+    let first = (50, (52, 30), ferry.refinery);
+    let second = (60, (52, 40), ferry.refinery);
+    ferry
+        .view
+        .seen
+        .push(building_in_sight(50, ferry.refinery, first.1));
+    let mut state = ArmyState {
+        rally: (12, 30),
+        avoid: vec![(50, 5000)],
+        ..ArmyState::default()
+    };
+    ferry.think(&rechecking(), &mut state, &[first, second]);
+    assert_eq!(state.landing_target, Some(50));
 }

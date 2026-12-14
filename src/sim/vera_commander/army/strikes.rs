@@ -526,7 +526,7 @@ pub(super) fn lead_navy(
     for &(id, cell, type_id) in buildings {
         let contact = view.contact(id).is_some();
         if recheck {
-            if state.avoid.iter().any(|&(avoided, _)| avoided == id) {
+            if left_be_unseen(view, state, id) {
                 continue;
             }
             let ships = naval.iter().filter_map(|unit| {
@@ -542,8 +542,8 @@ pub(super) fn lead_navy(
                 .get(&id)
                 .map_or(0, |object| view.frame.saturating_sub(object.seen));
             let stale = unseen > tuning.memory_frames.max(0) as u32;
-            let gathered = stale
-                && centroid(naval).is_some_and(|center| gathered_by(center, cell, sight));
+            let gathered =
+                stale && centroid(naval).is_some_and(|center| gathered_by(center, cell, sight));
             if !contact && (eyes_on(ships, cell) || gathered) {
                 log.push(format!(
                     "navy: its ships {} {} at {:?} and do not see it; leaving it be",

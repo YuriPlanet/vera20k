@@ -213,6 +213,14 @@ fn leave_be_frames(unseen: u32) -> u32 {
     unseen.clamp(AVOID_FRAMES, RECHECK_AVOID_MOST)
 }
 
+/// Whether `id` is a building it leaves be a while and does not see now
+/// (`RecheckTargets=`): its ships, transports and drops skip it. One in sight
+/// they go for: it stands there, whether it was left be for once going
+/// unseen or for stalling the land army, which leaves it to them.
+fn left_be_unseen(view: &View, state: &ArmyState, id: u64) -> bool {
+    view.contact(id).is_none() && state.avoid.iter().any(|&(avoided, _)| avoided == id)
+}
+
 /// The fewest frames between two times the commander forgets what it
 /// explored.
 pub(crate) const EXPLORE_FRAMES: u32 = 3000;

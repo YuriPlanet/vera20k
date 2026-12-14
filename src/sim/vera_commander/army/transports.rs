@@ -86,12 +86,10 @@ pub(super) fn ferry(
     } else {
         Vec::new()
     };
-    // `RecheckTargets=`: not a building it leaves be a while.
+    // `RecheckTargets=`: not a building it leaves be a while and does not see.
     let mut targets: Vec<(i64, u64, (u16, u16))> = over_water
         .iter()
-        .filter(|(id, _, _)| {
-            !tuning.recheck_targets || !state.avoid.iter().any(|(avoided, _)| avoided == id)
-        })
+        .filter(|(id, _, _)| !tuning.recheck_targets || !left_be_unseen(view, state, *id))
         .map(|&&(id, cell, type_id)| {
             let defense = enemy_near(memory, profiles, cell, tuning.guard_radius, true);
             let distance = i64::from(isqrt(distance_sq(cell, view.base_center)));
@@ -1591,12 +1589,13 @@ pub(super) fn air_drops(
             .is_some_and(|object| buildable(sim, rules, view.owner, object))
     });
 
-    // `RecheckTargets=`: drops go for no building it leaves be a while.
+    // `RecheckTargets=`: drops go for no building it leaves be a while and
+    // does not see.
     let kept: Vec<(u64, (u16, u16), InternedId)>;
     let buildings = if tuning.recheck_targets && !state.avoid.is_empty() {
         kept = buildings
             .iter()
-            .filter(|(id, _, _)| !state.avoid.iter().any(|(avoided, _)| avoided == id))
+            .filter(|(id, _, _)| !left_be_unseen(view, state, *id))
             .copied()
             .collect();
         &kept[..]
