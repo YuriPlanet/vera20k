@@ -7,7 +7,10 @@ single line there.
 To turn it on, open **Options → General → Experimental** and tick **New chat
 box**. That puts a chat panel at the bottom left of the battlefield in every
 match. It is off by default, applies only on your own screen, and is saved with
-your other options:
+your other options. An online lobby can also turn it on for its own matches
+(see [below](#turned-on-by-a-lobby)).
+
+The settings are saved as:
 
 ```ini
 [VERA]
@@ -70,6 +73,13 @@ by typing on that tab.
 
 On a LAN there is no such service, so a name that is not in the match gets the
 "No player named …" notice.
+
+## Turned on by a lobby
+
+An online lobby can list `chat_box` in its sign-in `features`
+([lobby protocol](lobby-protocol.md#chat-box)). In that lobby's matches the box is
+on even when you haven't ticked it, and the **Top-left messages** choice still
+applies. LAN, skirmish and other lobbies keep your own setting.
 
 ## The top-left message area
 

@@ -401,6 +401,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
             campaign_rooms: false,
             official_rulesets: false,
             auto_ready_option: false,
+            chat_box: false,
         })),
         WolServiceRequest::ListChannels { kind, .. } => WolServiceEvent::Channels {
             kind,

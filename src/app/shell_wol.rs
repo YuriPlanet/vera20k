@@ -416,6 +416,9 @@ pub struct WolVisit {
     /// VERA: the lobby takes the host's Auto-ready in a room's options, as
     /// its sign-in answered (docs/en/lobby-protocol.md "Auto-ready").
     lobby_auto_ready_option: bool,
+    /// VERA: the lobby turns the in-match chat box on in its matches, as
+    /// its sign-in answered (docs/en/lobby-protocol.md "Chat box").
+    lobby_chat_box: bool,
     /// `![0xB77DC0]`: connected to a server. A WOLAPI creation
     /// (`0x00786485`) and a failed login clear it, a connect sets it, and a
     /// lost connection outside a match clears it.
@@ -467,6 +470,12 @@ impl WolVisit {
         self.api && self.in_game
     }
 
+    /// In a match of a lobby that offers `chat_box`: the in-match chat box
+    /// is on whatever the player's own setting.
+    pub fn chat_box_in_match(&self) -> bool {
+        self.lobby_chat_box && self.in_game
+    }
+
     fn open(saved_shuffle: bool) -> Self {
         Self {
             saved_shuffle,
@@ -497,6 +506,7 @@ impl WolVisit {
             lobby_campaign_rooms: false,
             lobby_official_rulesets: false,
             lobby_auto_ready_option: false,
+            lobby_chat_box: false,
             connected: false,
             disconnected: false,
             relogin: None,

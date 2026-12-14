@@ -504,6 +504,13 @@ impl App {
             .runtime()
             .is_some_and(|rt| rt.simulation.pending_network_wait());
         let in_game = *state.frontend.chrome.screen() == GameScreen::InGame;
+        // An online lobby that offers `chat_box` turns the chat box on in its matches.
+        let lobby_chat_box = state
+            .frontend
+            .wol
+            .as_ref()
+            .is_some_and(crate::app::shell_wol::WolVisit::chat_box_in_match);
+        state.match_state.messages.set_lobby_chat_box(lobby_chat_box);
         // Wait_For_Players still enters GScreen Input at 0x006485B7 and
         // 0x00649827; repeated services read the same binary-frame parity.
         let input_is_active = in_game

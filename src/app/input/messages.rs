@@ -31,6 +31,8 @@ pub struct MessageEnv<'a> {
     /// VERA's experimental chat box: None while it is off, else what the
     /// top-left area keeps.
     pub chat_box: Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft>,
+    /// The player's top-left choice, for a match whose lobby turns the box on.
+    pub chat_box_top_left: crate::ui::main_menu_dialogs::options::ChatBoxTopLeft,
 }
 
 /// The chat box setting as the message owners read it.
@@ -40,6 +42,17 @@ pub fn chat_box_mode(
     settings
         .effective_chat_box()
         .then(|| settings.chat_box_top_left())
+}
+
+/// The chat box as a match uses it: the player's own setting, or else on
+/// when the online lobby offers `chat_box` (docs/en/lobby-protocol.md) and
+/// this is one of its matches.
+pub fn match_chat_box_mode(
+    own: Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft>,
+    top_left: crate::ui::main_menu_dialogs::options::ChatBoxTopLeft,
+    lobby: bool,
+) -> Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft> {
+    own.or(lobby.then_some(top_left))
 }
 
 impl<'a> MessageEnv<'a> {
@@ -73,6 +86,7 @@ impl<'a> MessageEnv<'a> {
             ),
             detailed_eva_text: settings.detailed_eva_text(),
             chat_box: chat_box_mode(settings),
+            chat_box_top_left: settings.chat_box_top_left(),
         }
     }
 
@@ -98,7 +112,8 @@ impl<'a> MessageEnv<'a> {
     where
         'a: 'b,
     {
-        messages.chat_box_mode = self.chat_box;
+        messages.chat_box_mode =
+            match_chat_box_mode(self.chat_box, self.chat_box_top_left, messages.lobby_chat_box);
         MessageCtx {
             messages,
             bit_font: self.bit_font,
@@ -139,7 +154,11 @@ impl<'a> MessageCtx<'a> {
         messages: &'a mut MatchMessagesState,
         settings: &RetailOptionsProfile,
     ) -> Self {
-        messages.chat_box_mode = chat_box_mode(settings);
+        messages.chat_box_mode = match_chat_box_mode(
+            chat_box_mode(settings),
+            settings.chat_box_top_left(),
+            messages.lobby_chat_box,
+        );
         Self {
             messages,
             bit_font: &renderer.bit_font,
@@ -175,6 +194,8 @@ pub struct MatchMessagesState {
     /// VERA's experimental chat box, fed while the option is on.
     chat_box: crate::ui::chat_box::ChatBox,
     chat_box_mode: Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft>,
+    /// This is a match of an online lobby that offers `chat_box`.
+    lobby_chat_box: bool,
     #[cfg(target_os = "android")]
     chat_hint_due: Option<crate::util::time::Instant>,
     #[cfg(target_os = "android")]
@@ -191,6 +212,7 @@ impl Default for MatchMessagesState {
             chat: Default::default(),
             chat_box: Default::default(),
             chat_box_mode: None,
+            lobby_chat_box: false,
             #[cfg(target_os = "android")]
             chat_hint_due: None,
             #[cfg(target_os = "android")]
@@ -241,6 +263,11 @@ impl MatchMessagesState {
     /// None while the experimental chat box is off.
     pub fn chat_box_mode(&self) -> Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft> {
         self.chat_box_mode
+    }
+
+    /// Whether this match's online lobby turns the chat box on.
+    pub fn set_lobby_chat_box(&mut self, on: bool) {
+        self.lobby_chat_box = on;
     }
 
     /// Whether the chat box is on: chat keys open it and it draws.
@@ -2051,6 +2078,15 @@ pub fn message_rows(
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lobby_that_offers_the_chat_box_turns_it_on_over_the_players_setting() {
+        use crate::ui::main_menu_dialogs::options::ChatBoxTopLeft as T;
+        assert_eq!(match_chat_box_mode(None, T::Classic, false), None);
+        assert_eq!(match_chat_box_mode(None, T::Classic, true), Some(T::Classic));
+        assert_eq!(match_chat_box_mode(Some(T::Hidden), T::Hidden, false), Some(T::Hidden));
+        assert_eq!(match_chat_box_mode(Some(T::Hidden), T::Hidden, true), Some(T::Hidden));
+    }
 
     #[test]
     fn movie_subtitle_rows_keep_native_duration_and_literal_text() {

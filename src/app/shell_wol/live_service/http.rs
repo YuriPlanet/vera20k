@@ -371,6 +371,8 @@ pub enum Response {
         official_rulesets: bool,
         /// The lobby offers `auto_ready_option`.
         auto_ready_option: bool,
+        /// The lobby offers `chat_box`.
+        chat_box: bool,
     },
     LoginFailed {
         attempt: u64,
@@ -1450,6 +1452,7 @@ macro_rules! serial_driver {
                                 official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
+                                chat_box: session.features.iter().any(|feature| feature == "chat_box"),
                                 sign_in_token: session
                                     .sign_in_token
                                     .filter(|_| matches!(credential, Credential::Password { remember: true, .. })),
