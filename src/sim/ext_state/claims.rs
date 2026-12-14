@@ -91,7 +91,11 @@
 //!     Area Guard's move of a post off an own building (`0x004D6B8D`), the
 //!     computer's repair seek (`UnitClass::AI` `0x0073671F`) and a captured
 //!     unit's fate (`CaptureManagerClass::DecideUnitFate @ 0x004723B0`, whose
-//!     roll is still drawn; the unit keeps its orders as a human's does).
+//!     roll is still drawn; the unit keeps its orders as a human's does),
+//!     and the Hunt `FootClass::Mission_Capture` queues for a capturer or C4
+//!     unit with no target (`0x004D4C14..0x004D4C6B`, `mission::capture`):
+//!     a `CaptureBuilding` or `PlantC4` order heads for its building with no
+//!     target, as a player's does.
 //! - `Abilities` (the computer-only arms of the unit missions that act for
 //!   the house AI):
 //!   - the AI auto-deploy of `Deployer=` infantry (Infantry Guard
@@ -120,8 +124,8 @@
 //!   (occupants leaving under fire) and units' automatic deployment stay the
 //!   units' own. Computer-owned targeting that picks a building for an
 //!   engineer (`greatest_threat`) is target acquisition and stays.
-//! - A capturer's Hunt after capture (`mission::capture`) and the base
-//!   defense response (`combat::base_defense_response`) are not gated.
+//! - The base defense response (`combat::base_defense_response`) is not
+//!   gated.
 //! - A frozen team of a house that claimed `Forces` is not dissolved while
 //!   the claim lasts, even when emptied.
 

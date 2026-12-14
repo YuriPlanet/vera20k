@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.5.3 |
+| RFC version | 0.5.4 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -736,7 +736,7 @@ A module can operate a house as a player would: a simulation module takes over a
 | Bit | `Domain` | Decisions native AI yields once claimed |
 | --- | --- | --- |
 | 0 | `Production` | Choosing products, build queues, automatic base building (`AutoBaseBuilding`), building placement, and a computer harvester's return from guard to harvesting |
-| 1 | `Forces` | AI triggers, creating teams, team scripts, and attack, defense and rally dispatch of existing forces in the house update, plus the computer arms of missions that place units for the house: idle infantry's stance pick, a campaign hunter's march on the player, area guard moving its post off an own building, damaged vehicles seeking a repair depot, the fate of a mind-controlled unit |
+| 1 | `Forces` | AI triggers, creating teams, team scripts, and attack, defense and rally dispatch of existing forces in the house update, plus the computer arms of missions that place units for the house: idle infantry's stance pick, a campaign hunter's march on the player, area guard moving its post off an own building, damaged vehicles seeking a repair depot, the fate of a mind-controlled unit, a capturer or demolitions unit with no target going hunting |
 | 2 | `Abilities` | Ability missions the house AI gives individual units: deploying and undeploying (other than the MCV), garrisoning and leaving buildings, engineer capture, spy infiltration, a guarding demolitions unit going to plant C4 |
 | 3 | `SuperWeapons` | Choosing and firing superweapons |
 
@@ -1194,6 +1194,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.5.4** (2026-12-13): A `Forces` claim (section 6i) also yields the computer arm of the capture mission that sends a capturer or demolitions unit with no target hunting. A `CaptureBuilding` or `PlantC4` order heads for its building with no target, so that arm turned such an order from a bot or another module that drives a computer house into Hunt before the unit set off. The order now plays out as the player's does. Houses without the claim are unchanged.
 - **0.5.3** (2026-12-13): Native AI takes over the house of a bot that stops (sections 3 and 6j). The stopped bot's claims are released as any stopped module's are, and the house stays its seat, so no other module claims it. What the bot left in the house's production queues is cancelled and refunded, so a VERA AI commander, which delivers only what it ordered, is not held behind it. In a match between bots, a seat whose bot traps or runs past its budget is played to the end by native AI instead of standing idle. Sections 3 and 6i now say native AI resumes at once after a module stops, not from the next frame: the module phase runs before the house and object AI.
 - **0.5.2** (2026-12-13): A bot may help its own house (section 6j): `action` `AddMoney` on its own house, and `set` of `IgnorePrerequisites` and `InstantProduction` on it. Every other action and every write to another house still refuse.
 - **0.5.1** (2026-12-11): Trigger and modifier handles leave the objects' creation counter: each is bit 45 over (frame << 16) \| n ([appendix, References](0001-wasm-extension-modules-api.md#references)). A handle drawn from the counter renumbered every object made after it, and serials steer play (an object's random draws in its turn come from a stream its serial keys), so a module that only watched played a different match: a bot whose `Killed` trigger did nothing on its records ended its matches otherwise than without the trigger. Making a trigger or modifier no longer renumbers later objects, and a trigger whose actions are all `Module` deliveries no longer counts toward, or waits at, the chain caps (section 5, "Chains"), so a trigger that only delivers records leaves the match as it plays without it. Saves keep the handles they hold. The count of a frame's handles is not saved: after a load, a handle drawn in the save's frame and already gone can be drawn again.
