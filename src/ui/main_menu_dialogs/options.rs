@@ -1009,6 +1009,8 @@ pub enum LauncherComboId {
     LeftSupportPowerLayout,
     /// Experimental: cameo icon scale for the Left Support Powers sidebar (`75%` / `100%`).
     LeftSupportPowerScale,
+    /// Player-installed co-pilot client module (`[VERA] Copilot=`, `Copilots/`).
+    Copilot,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -1292,10 +1294,14 @@ pub enum LauncherCheckboxId {
     /// `[VERA] MenuLevel=`: show every VERA20k page, hardware control, and
     /// power-user tool (`Full`) or keep menus retail-clean (`Simple`).
     ShowAllVeraOptions,
+    /// `[VERA] AutomationAllowed=`: allow Wasm client modules (including a
+    /// player co-pilot) to send automated orders in offline Skirmish. Online
+    /// rooms decide this per room (`HostRules::automation_allowed`).
+    AutomationAllowed,
 }
 
 impl LauncherCheckboxId {
-    pub const COUNT: usize = Self::ShowAllVeraOptions as usize + 1;
+    pub const COUNT: usize = Self::AutomationAllowed as usize + 1;
 
     /// Whether the box is an experimental feature under `ExperimentalMaster`.
     pub const fn is_experimental(self) -> bool {
@@ -1444,6 +1450,13 @@ pub const ROWS: &[Row] = {
         row!(Gameplay, List(Kratos), "KratosSetting"),
         row!(Extensions, List(Npatch), "NPatchSetting"),
         row!(Extensions, List(Phobos), "PhobosSetting"),
+        row!(Extensions, List(Copilot), "Copilot"),
+        row!(
+            Gameplay,
+            Checkbox(AutomationAllowed),
+            "VERA:AllowAutomation",
+            "VERA:AllowAutomationHelp"
+        ),
         row!(
             Gameplay,
             Checkbox(CustomEndGameBanner),
@@ -1712,6 +1725,8 @@ pub enum LauncherOptionsEvent {
     AudioOutputSelected(String),
     /// A language tag.
     LanguageSelected(String),
+    /// A player co-pilot `.wasm` file name in `Copilots/`, or empty for Off.
+    CopilotSelected(String),
     /// A VERA box's new state ([`LauncherCheckboxId::publishes`]).
     Toggled(LauncherCheckboxId, bool),
     /// The Esc menu's Set Window Size button, applied to the window at once.
@@ -1921,6 +1936,10 @@ pub struct OptionsDialogState {
     /// use. Set by [`Self::set_languages`]; empty until then.
     languages: Vec<crate::i18n::LanguageChoice>,
     language: String,
+    /// The `.wasm` files in `Copilots/`, and the selected file name (empty: Off).
+    /// Set by [`Self::set_copilots`]; empty until then.
+    copilots: Vec<String>,
+    copilot: String,
     /// The playback devices the Output Device list offers, the system
     /// default's name, and the saved pick (empty: the default). Set by
     /// [`Self::set_audio_outputs`]; empty until then.
@@ -2006,6 +2025,8 @@ impl OptionsDialogState {
             display,
             languages: Vec::new(),
             language: String::new(),
+            copilots: Vec::new(),
+            copilot: String::new(),
             audio_outputs: Vec::new(),
             audio_output_default: None,
             audio_output: String::new(),
@@ -2050,6 +2071,39 @@ impl OptionsDialogState {
     /// Update whether any mod is installed or active.
     pub fn set_has_installed_mods(&mut self, has_mods: bool) {
         self.has_installed_mods = has_mods;
+    }
+
+    /// What the Co-pilot list offers (`Copilots/*.wasm`), and the saved pick (empty: Off).
+    pub fn set_copilots(&mut self, copilots: Vec<String>, selected: String) {
+        self.copilots = copilots;
+        self.copilot = selected;
+    }
+
+    /// The Co-pilot list's rows: Off (empty), discovered `.wasm` files, and
+    /// any saved selection whose file is currently absent from `Copilots/`.
+    pub fn copilot_choices(&self) -> Vec<String> {
+        let missing = (!self.copilot.is_empty()
+            && !self
+                .copilots
+                .iter()
+                .any(|file| file.eq_ignore_ascii_case(&self.copilot)))
+        .then(|| self.copilot.clone());
+        std::iter::once(String::new())
+            .chain(self.copilots.iter().cloned())
+            .chain(missing)
+            .collect()
+    }
+
+    pub fn copilot_label(&self, file: &str) -> String {
+        if file.is_empty() {
+            crate::i18n::tr("VERA:CopilotOff")
+        } else {
+            file.to_owned()
+        }
+    }
+
+    pub fn copilot(&self) -> &str {
+        &self.copilot
     }
 
     /// What the Output Device list offers: the playback devices, the name of
@@ -2374,6 +2428,8 @@ impl OptionsDialogState {
             E::AudioOutputSelected(id) => self.audio_output = id.clone(),
             E::LanguageSelected(tag) if *tag == self.language => return,
             E::LanguageSelected(tag) => self.language = tag.clone(),
+            E::CopilotSelected(file) if *file == self.copilot => return,
+            E::CopilotSelected(file) => self.copilot = file.clone(),
             _ => {}
         }
         self.pending_events.push(event);

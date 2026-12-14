@@ -154,6 +154,13 @@ pub const CLIENT_CURSOR: i64 = 3;
 pub enum Source {
     Mod = 0,
     Map = 1,
+    /// Player-installed co-pilot (`Copilots/<name>.wasm`, RFC 0001 6i / 10).
+    Player = 2,
+}
+
+impl Source {
+    pub const COUNT: usize = 3;
+    pub const ALL: [Self; Self::COUNT] = [Self::Mod, Self::Map, Self::Player];
 }
 
 /// One client event before it is laid out for `client_on_events`. The

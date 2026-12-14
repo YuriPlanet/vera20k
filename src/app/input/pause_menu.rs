@@ -651,6 +651,7 @@ pub fn open_controls(
         strings,
         launcher_audio_available,
         options_profile,
+        None,
     );
     dialog.set_menu_plan(plan);
     dialog.set_in_game_controls(speed_caption, speed_names, speed_position);

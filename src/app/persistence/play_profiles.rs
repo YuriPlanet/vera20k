@@ -429,6 +429,7 @@ pub fn sync_process_assets_from_options(
     process_assets.set_building_production_queue(options.building_production_queue());
     process_assets.set_original_ai(options.original_ai());
     process_assets.set_per_factory_queues(options.effective_per_factory_queues());
+    process_assets.set_automation_allowed(options.automation_allowed());
 }
 
 /// Persist both `RetailOptionsProfile` and `[Skirmish]`'s 8 session option keys
@@ -1545,6 +1546,7 @@ pub fn read_live_setting(
         "OriginalAI" => SettingValue::Bool(options.original_ai()),
         "BuildingProductionQueue" => SettingValue::Bool(options.building_production_queue()),
         "AutoRepair" => SettingValue::Bool(options.auto_repair()),
+        "AutomationAllowed" => SettingValue::Bool(options.automation_allowed()),
         "Sidebar" => SettingValue::Choice(sidebar_to_choice(options.sidebar()).to_owned()),
         "SidebarColumns" => SettingValue::Int(options.sidebar_columns().ini_value()),
         "HealthBars" => {
@@ -1711,6 +1713,11 @@ pub fn write_live_setting(
         "AutoRepair" => {
             if let Some(on) = value.as_bool() {
                 options.tick_box(C::AutoRepair, on);
+            }
+        }
+        "AutomationAllowed" => {
+            if let Some(on) = value.as_bool() {
+                options.tick_box(C::AutomationAllowed, on);
             }
         }
         "Sidebar" => {

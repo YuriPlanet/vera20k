@@ -583,6 +583,7 @@ fn open_skirmish_game_options(
         original_ai: options_profile.original_ai(),
         building_production_queue: options_profile.building_production_queue(),
         auto_repair: options_profile.auto_repair(),
+        automation_allowed: options_profile.automation_allowed(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
     };
@@ -639,6 +640,7 @@ pub fn close_skirmish_game_options(
         settings.retail_pathfinding(),
         settings.original_ai(),
         settings.building_production_queue(),
+        settings.automation_allowed(),
     ) != (
         rules.superweapon_limit,
         rules.terrain_deformation,
@@ -647,6 +649,7 @@ pub fn close_skirmish_game_options(
         rules.retail_pathfinding,
         rules.original_ai,
         rules.building_production_queue,
+        rules.automation_allowed,
     );
     let mut changed = shared_rules_changed
         || settings.skirmish_cheats() != rules.skirmish_cheats
@@ -664,6 +667,7 @@ pub fn close_skirmish_game_options(
         rules.building_production_queue,
         rules.auto_repair,
     );
+    settings.set_automation_allowed(rules.automation_allowed);
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
@@ -672,6 +676,7 @@ pub fn close_skirmish_game_options(
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
         process_assets.set_original_ai(rules.original_ai);
         process_assets.set_building_production_queue(rules.building_production_queue);
+        process_assets.set_automation_allowed(rules.automation_allowed);
     }
     if let Some(superweapons) = open.superweapons()
         && superweapons.is_dirty()

@@ -10,18 +10,24 @@
 //!   `veraui.ini` ([`Origin::Host`], [`Origin::Layout`], [`Origin::Player`];
 //!   the layout's added parts are nodes of the match's chrome named by the
 //!   part, `input::chrome_input`), the mod module ([`MOD_MODULE`]), the map
-//!   module ([`MAP_MODULE`]) and the map's `[VeraUI]` parts
-//!   ([`MAP_LAYOUT`]). The last two are the map's nodes.
-//! - The mod module reads, writes and removes any node. Under
+//!   module ([`MAP_MODULE`]), the map's `[VeraUI]` parts ([`MAP_LAYOUT`]),
+//!   and the player's co-pilot module ([`PLAYER_MODULE`]).
+//! - The mod module reads, writes and removes any non-player node. Under
 //!   `MapUI=overlay` the map module finds and reads any node but writes and
 //!   removes only the map's (`Refused` otherwise); under `MapUI=full` it
-//!   has the mod's rights.
-//! - A module's top-level nodes go to [`Layer::Panels`]; the map's under
-//!   `MapUI=overlay`, and the map's `[VeraUI]` parts always, to
-//!   [`Layer::Overlay`], drawn above the match interface. This tree places
-//!   them ([`UiTree::layout`]) in screen pixels; the engine places its own.
-//! - Each module holds at most half of what the GUI admits of others
-//!   ([`Origin::share`]); a create past it is `Refused`.
+//!   has the mod's rights. The player's co-pilot module writes and removes
+//!   only its own overlay nodes (`Refused` otherwise), and mod/map modules
+//!   cannot mutate player co-pilot nodes.
+//! - A mod module's top-level nodes go to [`Layer::Panels`]; the map's under
+//!   `MapUI=overlay`, the map's `[VeraUI]` parts always, and the player's
+//!   co-pilot nodes always go to [`Layer::Overlay`], drawn above the match
+//!   interface. This tree places them ([`UiTree::layout`]) in screen pixels;
+//!   the engine places its own.
+//! - Without a player co-pilot loaded, each of the mod and map modules holds
+//!   at most half of what the GUI admits of non-host origins
+//!   ([`Origin::share`]). When a player co-pilot is loaded, it receives a
+//!   bounded slice (`share / 6`, at least 1) and the mod and map modules
+//!   split the remainder equally; a create past a source's cap is `Refused`.
 //! - A module names a node it made once, with `client_set_bytes(Name)`
 //!   (appendix 7.10): the name is unique among its source's nodes and
 //!   `client_node_find` finds it first ([`UiTree::set_bytes`]).
@@ -56,6 +62,8 @@ pub(crate) const MOD_MODULE: Origin = Origin::External(1);
 pub(crate) const MAP_MODULE: Origin = Origin::External(2);
 /// The map's `[VeraUI]` parts ([`UiTree::add_map_parts`]).
 pub(crate) const MAP_LAYOUT: Origin = Origin::External(3);
+/// The player's co-pilot client module's nodes (`Copilots/<name>.wasm`).
+pub(crate) const PLAYER_MODULE: Origin = Origin::External(4);
 
 /// The nine `Hold` values (appendix 8.3, enum 21), by their number.
 const HOLDS: [&str; 9] = [
@@ -164,6 +172,18 @@ impl Kind {
     }
 }
 
+/// Whether a `Decoration`'s `Tint` and `HideAnchor` may restyle its anchor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum DecorationRestyle {
+    /// Never restyle (`Source::Player` co-pilots and engine nodes).
+    #[default]
+    Never,
+    /// Only under `[VeraWasm] MapUI=full` (`Source::Map`).
+    MapFull,
+    /// Always allowed (`Source::Mod`).
+    Always,
+}
+
 /// What a `Decoration` or `MapMarker` shows (appendix 7.10), read by the
 /// battlefield layer (`field`) and the radar.
 #[derive(Debug, Clone, Default)]
@@ -192,9 +212,10 @@ pub(crate) struct Attached {
     pub(crate) radius: i32,
     /// `Hold` of a marker: 0 battlefield and radar, 1 battlefield, 2 radar.
     pub(crate) place: u8,
-    /// The map's module made it: its `Tint` and `HideAnchor` restyle the
-    /// object only under `MapUI=full`, as hiding the original's status does.
-    pub(crate) by_map: bool,
+    /// Whether this decoration's `Tint` and `HideAnchor` may restyle its
+    /// object (`Source::Mod` always, `Source::Map` under `MapUI=full`,
+    /// `Source::Player` never).
+    pub(crate) restyle: DecorationRestyle,
 }
 
 /// Whose a node is (RFC 10, "Node ownership"), in lookup order after the
@@ -205,6 +226,8 @@ enum Owner {
     Engine,
     Mod,
     Map,
+    /// The local player's co-pilot module (`Copilots/<name>.wasm`).
+    Player,
 }
 
 impl Owner {
@@ -212,6 +235,7 @@ impl Owner {
         match origin {
             MOD_MODULE => Owner::Mod,
             MAP_MODULE | MAP_LAYOUT => Owner::Map,
+            PLAYER_MODULE => Owner::Player,
             _ => Owner::Engine,
         }
     }
@@ -220,6 +244,7 @@ impl Owner {
         match source {
             Source::Mod => Owner::Mod,
             Source::Map => Owner::Map,
+            Source::Player => Owner::Player,
         }
     }
 }
@@ -228,6 +253,7 @@ fn module_origin(source: Source) -> Origin {
     match source {
         Source::Mod => MOD_MODULE,
         Source::Map => MAP_MODULE,
+        Source::Player => PLAYER_MODULE,
     }
 }
 
@@ -466,7 +492,11 @@ impl Record {
             attached: kind.attached().then(|| {
                 Box::new(Attached {
                     visible: true,
-                    by_map: owner == Owner::Map,
+                    restyle: match owner {
+                        Owner::Mod => DecorationRestyle::Always,
+                        Owner::Map => DecorationRestyle::MapFull,
+                        Owner::Player | Owner::Engine => DecorationRestyle::Never,
+                    },
                     ..Attached::default()
                 })
             }),
@@ -574,11 +604,11 @@ pub(crate) struct UiTree {
     /// engine node one the first time a module finds it.
     table: Table,
     /// The nodes each module made, by `Source as usize`.
-    made: [usize; 2],
+    made: [usize; Source::COUNT],
     events: Vec<ClientEvent>,
     cursor: Cursor,
     /// Each module's `CaptureMapClick`, by `Source as usize`.
-    capture: [bool; 2],
+    capture: [bool; Source::COUNT],
     hovered: Option<NodeId>,
     /// The commands the map's buttons gave since the last take.
     commands: Vec<String>,
@@ -602,6 +632,10 @@ pub(crate) struct UiTree {
     /// The interface's clock (milliseconds) the animations play on
     /// ([`UiTree::set_clock`]).
     now_ms: u64,
+    /// Whether a player co-pilot slot is currently loaded, which reserves its
+    /// node slice out of the non-host share without shrinking mod/map limits
+    /// in matches without a co-pilot.
+    player_loaded: bool,
 }
 
 /// How one of the tree's buttons looks now ([`UiTree::button_look`]).
@@ -625,10 +659,10 @@ impl UiTree {
     pub(crate) fn new() -> Self {
         Self {
             table: Table::default(),
-            made: [0; 2],
+            made: [0; Source::COUNT],
             events: Vec::new(),
             cursor: Cursor::default(),
-            capture: [false; 2],
+            capture: [false; Source::COUNT],
             hovered: None,
             commands: Vec::new(),
             pointed: None,
@@ -638,7 +672,15 @@ impl UiTree {
             pointer_seen: false,
             attached: 0,
             now_ms: 0,
+            player_loaded: false,
         }
+    }
+
+    /// Marks whether a player co-pilot slot is active in this match so mod and
+    /// map modules keep their full half of the non-host node cap whenever no
+    /// co-pilot is loaded.
+    pub(crate) fn set_player_loaded(&mut self, loaded: bool) {
+        self.player_loaded = loaded;
     }
 
     /// The interface's clock is `now_ms`: what the nodes' animations play
@@ -733,19 +775,34 @@ impl UiTree {
         self.attached
     }
 
-    /// The most nodes one module may hold in `gui`: half of what the GUI
-    /// admits of others than the host.
-    fn cap(gui: &Gui) -> usize {
-        MOD_MODULE.share(gui.node_limit()) / 2
+    /// The most nodes `source` may hold in `gui`: when no player co-pilot is
+    /// loaded, mod and map modules keep their full half of the non-host share;
+    /// when a player co-pilot is loaded, it takes a bounded slice (`share / 6`,
+    /// at least 1) and mod/map split the rest equally.
+    fn cap(&self, gui: &Gui, source: Source) -> usize {
+        let share = MOD_MODULE.share(gui.node_limit());
+        if !self.player_loaded {
+            return match source {
+                Source::Mod | Source::Map => share / 2,
+                Source::Player => 0,
+            };
+        }
+        let player_cap = (share / 6).max(1).min(share);
+        match source {
+            Source::Player => player_cap,
+            Source::Mod | Source::Map => share.saturating_sub(player_cap) / 2,
+        }
     }
 
     /// Whether `source`'s module may write and remove a node of `owner`
-    /// (RFC 10, "Node ownership").
+    /// (RFC 10, "Node ownership"). Player co-pilots write only their own
+    /// overlay nodes, and mod/map modules cannot modify player co-pilot nodes.
     fn may_write(source: Source, map_ui: MapUi, owner: Owner) -> bool {
         match (source, map_ui) {
-            (Source::Mod, _) | (Source::Map, MapUi::Full) => true,
+            (Source::Mod, _) | (Source::Map, MapUi::Full) => owner != Owner::Player,
             (Source::Map, MapUi::Overlay) => owner == Owner::Map,
             (Source::Map, MapUi::No) => false,
+            (Source::Player, _) => owner == Owner::Player,
         }
     }
 
@@ -766,7 +823,7 @@ impl UiTree {
         if source == Source::Map && map_ui == MapUi::No {
             return Ok((0, Status::Refused));
         }
-        if self.made[source as usize] >= Self::cap(gui) {
+        if self.made[source as usize] >= self.cap(gui, source) {
             return Ok((0, Status::Refused));
         }
         let origin = module_origin(source);
@@ -775,7 +832,7 @@ impl UiTree {
         }
         let made = if parent == 0 {
             let layer = match (source, map_ui) {
-                (Source::Map, MapUi::Overlay) => Layer::Overlay,
+                (Source::Map, MapUi::Overlay) | (Source::Player, _) => Layer::Overlay,
                 _ => Layer::Panels,
             };
             gui.create_root(layer, origin, kind.gui())
@@ -908,7 +965,7 @@ impl UiTree {
                 Owner::Engine => [Origin::Host, Origin::Layout, Origin::Player]
                     .into_iter()
                     .find_map(|origin| gui.find_by(origin, name)),
-                Owner::Mod | Owner::Map => table
+                Owner::Mod | Owner::Map | Owner::Player => table
                     .records
                     .values()
                     .filter(|record| record.owner == owner)
@@ -1358,8 +1415,9 @@ impl UiTree {
                     .records
                     .get(&serial)
                     .is_some_and(|record| match source {
-                        Source::Mod => record.owner != Owner::Map,
+                        Source::Mod => matches!(record.owner, Owner::Mod | Owner::Engine),
                         Source::Map => record.owner == Owner::Map,
+                        Source::Player => record.owner == Owner::Player,
                     })
             }
             client_event::MAP_CLICK => self.capture[source as usize],
@@ -1373,6 +1431,9 @@ impl UiTree {
         self.table.prune(gui);
         self.made[source as usize] = 0;
         self.capture[source as usize] = false;
+        if source == Source::Player {
+            self.player_loaded = false;
+        }
         if self
             .hovered
             .is_some_and(|node| gui.tree().kind(node).is_err())
@@ -1893,6 +1954,7 @@ fn made_by(gui: &Gui, node: NodeId) -> Option<Source> {
     match gui.origin(node) {
         Ok(MOD_MODULE) => Some(Source::Mod),
         Ok(MAP_MODULE) => Some(Source::Map),
+        Ok(PLAYER_MODULE) => Some(Source::Player),
         _ => None,
     }
 }
@@ -2193,7 +2255,7 @@ mod tests {
             tree.get(&gui, button, prop("X")).unwrap(),
             (0, Status::Gone)
         );
-        assert_eq!(tree.made, [0, 0]);
+        assert_eq!(tree.made, [0, 0, 0]);
         // A cameo grid is the layout's alone; an unknown kind is invalid.
         assert_eq!(
             tree.create(
@@ -2306,8 +2368,9 @@ mod tests {
 
     #[test]
     fn each_module_holds_at_most_its_share_of_nodes() {
+        // Without a co-pilot loaded, mod and map each keep their full half of
+        // the non-host share (12 of 16 -> 6 each).
         let (mut gui, mut tree) = (Gui::new(16), UiTree::new());
-        // Others get 12 of 16, each module half of that.
         for _ in 0..6 {
             let (_, status) = tree
                 .create(
@@ -2344,6 +2407,61 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, Status::Ok);
+
+        // With a co-pilot loaded, the player slot receives its bounded slice
+        // (12 / 6 = 2) and mod/map split the rest (5 each).
+        let (mut gui, mut tree) = (Gui::new(16), UiTree::new());
+        tree.set_player_loaded(true);
+        for _ in 0..2 {
+            let (_, status) = tree
+                .create(
+                    &mut gui,
+                    Source::Player,
+                    MapUi::Overlay,
+                    node_kind::TEXT,
+                    0,
+                    &[],
+                )
+                .unwrap();
+            assert_eq!(status, Status::Ok);
+        }
+        assert_eq!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Overlay,
+                node_kind::TEXT,
+                0,
+                &[]
+            )
+            .unwrap(),
+            (0, Status::Refused)
+        );
+        for _ in 0..5 {
+            let (_, status) = tree
+                .create(
+                    &mut gui,
+                    Source::Mod,
+                    MapUi::Overlay,
+                    node_kind::TEXT,
+                    0,
+                    &[],
+                )
+                .unwrap();
+            assert_eq!(status, Status::Ok);
+        }
+        assert_eq!(
+            tree.create(
+                &mut gui,
+                Source::Mod,
+                MapUi::Overlay,
+                node_kind::TEXT,
+                0,
+                &[]
+            )
+            .unwrap(),
+            (0, Status::Refused)
+        );
     }
 
     #[test]

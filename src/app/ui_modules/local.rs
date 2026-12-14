@@ -181,19 +181,22 @@ struct MessageWindow {
 /// Per-match local client state.
 pub(crate) struct LocalState {
     /// Each source's hotkeys; the ID is the index.
-    hotkeys: [Vec<Hotkey>; 2],
+    hotkeys: [Vec<Hotkey>; Source::COUNT],
     /// Every encoded key a game command is bound to, the always-owned keys
     /// included ([`Self::set_game_keys`]).
     game_keys: BTreeSet<u16>,
     /// The local selection last observed, sorted.
     selection: Vec<u64>,
     /// Events waiting for each source's module.
-    pending: [VecDeque<ClientEvent>; 2],
+    pending: [VecDeque<ClientEvent>; Source::COUNT],
+    /// Which client sources have a loaded, live slot draining `pending`.
+    /// Unloaded or retired sources drop pushed events without buffering.
+    active: [bool; Source::COUNT],
     /// The last frame each unit got a client order in.
     unit_orders: HashMap<u64, u32>,
     /// The frames of the house-wide client orders of the current window.
     house_orders: VecDeque<u32>,
-    messages: [MessageWindow; 2],
+    messages: [MessageWindow; Source::COUNT],
     /// A replay plays: its command stream is the recording's, so orders and
     /// messages are `Refused` ([`Self::set_playback`]).
     playback: bool,
@@ -218,13 +221,14 @@ pub(crate) struct LocalState {
 impl LocalState {
     pub(crate) fn new() -> Self {
         Self {
-            hotkeys: [Vec::new(), Vec::new()],
+            hotkeys: std::array::from_fn(|_| Vec::new()),
             game_keys: GAME_OWNED_KEYS.into_iter().collect(),
             selection: Vec::new(),
-            pending: [VecDeque::new(), VecDeque::new()],
+            pending: std::array::from_fn(|_| VecDeque::new()),
+            active: [true; Source::COUNT],
             unit_orders: HashMap::new(),
             house_orders: VecDeque::new(),
-            messages: [MessageWindow::default(), MessageWindow::default()],
+            messages: std::array::from_fn(|_| MessageWindow::default()),
             playback: false,
             input_orders: 0,
             placement: None,
@@ -232,6 +236,24 @@ impl LocalState {
             pending_client_orders: VecDeque::new(),
             last_order_frame: 0,
         }
+    }
+
+    /// Records which client sources have live loaded slots, clearing queues
+    /// for any unloaded source so events never accumulate unread.
+    pub(crate) fn set_active_sources(&mut self, active: [bool; Source::COUNT]) {
+        self.active = active;
+        for source in Source::ALL {
+            if !active[source as usize] {
+                self.pending[source as usize].clear();
+            }
+        }
+    }
+
+    /// Stops queuing events for a retired or unloaded source and drops its
+    /// unread backlog.
+    pub(crate) fn deactivate(&mut self, source: Source) {
+        self.active[source as usize] = false;
+        self.pending[source as usize].clear();
     }
 
     /// Drops tracked in-flight client orders (catch-up or frame rewind).
@@ -485,7 +507,7 @@ impl LocalState {
             return false;
         }
         let mut fired = false;
-        for source in [Source::Mod, Source::Map] {
+        for source in Source::ALL {
             let ids: Vec<i32> = self.hotkeys[source as usize]
                 .iter()
                 .enumerate()
@@ -511,8 +533,8 @@ impl LocalState {
     }
 
     /// The local selection this render frame; a change of its members (not
-    /// of their order) raises `SelectionChanged` for both modules.
-    /// `PlacementEnded` (appendix 4.6) for both modules: `value` 1 for a
+    /// of their order) raises `SelectionChanged` for loaded client modules.
+    /// `PlacementEnded` (appendix 4.6) for loaded client modules: `value` 1 for a
     /// placement a click handed to the simulation since the last
     /// observation (counted where it is submitted, so frames the modules
     /// missed lose none), 0 for an armed placement that went without one.
@@ -526,12 +548,12 @@ impl LocalState {
         };
         if self.placement_submits.is_some_and(|seen| seen != count) {
             if let Some(id) = submitted.or(self.placement) {
-                self.push_both(ended(id, 1));
+                self.push_all(ended(id, 1));
             }
         } else if let Some(id) = self.placement
             && armed != Some(id)
         {
-            self.push_both(ended(id, 0));
+            self.push_all(ended(id, 0));
         }
         self.placement = armed;
         self.placement_submits = Some(count);
@@ -545,11 +567,11 @@ impl LocalState {
             return;
         }
         self.selection = sorted;
-        self.push_both(simple_event(client_event::SELECTION_CHANGED));
+        self.push_all(simple_event(client_event::SELECTION_CHANGED));
     }
 
     /// The frame's simulation outbox: the notifications and simulation
-    /// events for this player ([`outbox_events`]), for both modules.
+    /// events for this player ([`outbox_events`]), for all loaded client modules.
     pub(crate) fn deliver_outbox(&mut self, outbox: &ClientOutbox, view: &ClientView<'_>) {
         let current_frame = view.runtime.simulation.session().binary_frame();
         if current_frame < self.last_order_frame {
@@ -565,7 +587,7 @@ impl LocalState {
         self.pending_client_orders
             .retain(|order| order.max_frame >= current_frame);
         for event in events {
-            self.push_both(event);
+            self.push_all(event);
         }
     }
 
@@ -796,7 +818,11 @@ impl LocalState {
         source: Source,
         data: &[u8],
     ) -> Status {
-        if viewer.spectator || viewer.house == 0 || data.len() > MAX_MESSAGE_BYTES {
+        if source == Source::Player
+            || viewer.spectator
+            || viewer.house == 0
+            || data.len() > MAX_MESSAGE_BYTES
+        {
             return Status::Refused;
         }
         let window = &mut self.messages[source as usize];
@@ -828,6 +854,9 @@ impl LocalState {
     }
 
     fn push(&mut self, source: Source, event: ClientEvent) {
+        if !self.active[source as usize] {
+            return;
+        }
         let pending = &mut self.pending[source as usize];
         if pending.len() >= MAX_PENDING_EVENTS {
             log::warn!("ui.wasm {source:?}: client event backlog full, event dropped");
@@ -836,9 +865,10 @@ impl LocalState {
         pending.push_back(event);
     }
 
-    fn push_both(&mut self, event: ClientEvent) {
+    fn push_all(&mut self, event: ClientEvent) {
         self.push(Source::Mod, event.clone());
-        self.push(Source::Map, event);
+        self.push(Source::Map, event.clone());
+        self.push(Source::Player, event);
     }
 }
 
@@ -2010,6 +2040,23 @@ mod tests {
             }),
             1
         );
+    }
+
+    #[test]
+    fn inactive_and_deactivated_sources_drop_events_without_backlog() {
+        let mut local = LocalState::new();
+        local.set_active_sources([true, false, false]);
+        local.observe_selection(&[1]);
+        assert_eq!(local.pending[Source::Mod as usize].len(), 1);
+        assert!(local.pending[Source::Map as usize].is_empty());
+        assert!(local.pending[Source::Player as usize].is_empty());
+
+        // Deactivating a previously active source clears its pending queue
+        // and drops future events.
+        local.deactivate(Source::Mod);
+        assert!(local.pending[Source::Mod as usize].is_empty());
+        local.observe_selection(&[1, 2]);
+        assert!(local.pending[Source::Mod as usize].is_empty());
     }
 
     #[test]

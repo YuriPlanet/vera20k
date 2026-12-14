@@ -334,6 +334,15 @@ pub struct RetailOptionsProfile {
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
     wasm_budget: u32,
+    /// `[VERA] AutomationAllowed=`: allow Wasm client modules (including a
+    /// player co-pilot) to send automated orders without a direct player
+    /// input event (RFC 0001 6i). Off by default; online rooms set this per
+    /// room rather than per client.
+    automation_allowed: bool,
+    /// `[VERA] Copilot=`: file name of the player-installed co-pilot module
+    /// in `<settings_dir>/Copilots/` (`ui.wasm`, RFC 0001 6i / 10). Empty
+    /// (off) by default; local preference only, never enters rules digest.
+    copilot: String,
     /// `[VERA] AutosaveMinutes=`: an offline match is saved every this many
     /// minutes of play (`persistence::autosave`), 0 never. 0 by default;
     /// read clamped to 0..=60.
@@ -650,6 +659,8 @@ impl Default for RetailOptionsProfile {
             superweapon_limit: 0,
         superweapon_limits: std::collections::BTreeMap::new(),
             wasm_budget: 0,
+            automation_allowed: false,
+            copilot: String::new(),
             autosave_minutes: 0,
             save_compression: false,
             solo_skirmish: false,
@@ -709,7 +720,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 81 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 83 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1025,6 +1036,11 @@ impl RetailOptionsProfile {
             self.retail_pathfinding = vera.read_bool("RetailPathfinding", self.retail_pathfinding);
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
+            self.automation_allowed =
+                vera.read_bool("AutomationAllowed", self.automation_allowed);
+            if let Some(raw_copilot) = vera.raw_value("Copilot") {
+                self.choose_copilot(raw_copilot.to_owned());
+            }
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
             self.ra2_mode = vera.read_bool("RA2Mode", self.ra2_mode);
             self.minimap_beacons = vera.read_bool("MinimapBeacons", self.minimap_beacons);
@@ -1431,6 +1447,11 @@ impl RetailOptionsProfile {
                 ),
                 ("WasmBudget", self.wasm_budget.to_string()),
                 (
+                    "AutomationAllowed",
+                    format_bool(self.automation_allowed).to_string(),
+                ),
+                ("Copilot", self.copilot.clone()),
+                (
                     "SkirmishCheats",
                     format_bool(self.skirmish_cheats).to_string(),
                 ),
@@ -1800,6 +1821,7 @@ impl RetailOptionsProfile {
         rules.set_original_ai(self.original_ai());
         rules.set_per_factory_queues(self.effective_per_factory_queues());
         rules.set_wasm_budget(self.wasm_budget());
+        rules.set_automation_allowed(self.automation_allowed());
         rules
     }
 
@@ -1839,6 +1861,25 @@ impl RetailOptionsProfile {
     }
     pub fn wasm_budget(&self) -> u32 {
         self.wasm_budget
+    }
+    pub fn automation_allowed(&self) -> bool {
+        self.automation_allowed
+    }
+    pub fn set_automation_allowed(&mut self, on: bool) {
+        self.automation_allowed = on;
+    }
+    pub fn copilot(&self) -> &str {
+        &self.copilot
+    }
+    /// Sets the selected player co-pilot `.wasm` file name in `Copilots/`.
+    /// Empty or invalid file names clear the selection to Off.
+    pub fn choose_copilot(&mut self, file: String) {
+        let trimmed = file.trim();
+        if !trimmed.is_empty() && crate::skirmish_launch::valid_bot_file_name(trimmed) {
+            self.copilot = trimmed.to_owned();
+        } else {
+            self.copilot.clear();
+        }
     }
     pub fn autosave_minutes(&self) -> u8 {
         self.autosave_minutes
@@ -2146,6 +2187,7 @@ macro_rules! stored_box {
             C::ConvenienceHelp => $($borrow)+ $profile.convenience_help,
             C::BuildingProductionQueue => $($borrow)+ $profile.building_production_queue,
             C::OriginalAi => $($borrow)+ $profile.original_ai,
+            C::AutomationAllowed => $($borrow)+ $profile.automation_allowed,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
             #[cfg(target_os = "android")]
@@ -3959,5 +4001,33 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             read(&profile.transform_settings(b"")).menu_level(),
             MenuLevel::Simple
         );
+    }
+
+    #[test]
+    fn automation_allowed_and_copilot_default_off_and_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+
+        let defaults = read(b"");
+        assert!(!defaults.automation_allowed());
+        assert!(!defaults.personal_rules().automation_allowed());
+        assert!(defaults.copilot().is_empty());
+
+        let mut profile = read(b"[VERA]\nAutomationAllowed=yes\nCopilot=autoplay_copilot.wasm\n");
+        assert!(profile.automation_allowed());
+        assert!(profile.personal_rules().automation_allowed());
+        assert_eq!(profile.copilot(), "autoplay_copilot.wasm");
+
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.automation_allowed());
+        assert_eq!(reloaded.copilot(), "autoplay_copilot.wasm");
+
+        // Invalid or path-traversal co-pilot names are ignored and clear to Off.
+        for bad in ["../evil.wasm", "sub/bot.wasm", "not_wasm.txt", ""] {
+            profile.choose_copilot(bad.to_owned());
+            assert!(profile.copilot().is_empty(), "{bad:?}");
+        }
+        let bad_ini = read(b"[VERA]\nCopilot=../escape.wasm\n");
+        assert!(bad_ini.copilot().is_empty());
     }
 }

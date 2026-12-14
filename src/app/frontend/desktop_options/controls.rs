@@ -20,11 +20,17 @@ pub(super) struct Devices {
     pub screens: Vec<Value>,
     pub(super) monitors: Vec<(String, String)>,
     pub(super) outputs: Vec<(String, String)>,
+    pub(super) copilots: Vec<String>,
     pub(super) max_zoom: Vec<Zoom>,
 }
 
 impl Devices {
-    pub fn new(displays: &[Display], width: u32, height: u32) -> Self {
+    pub fn new(
+        displays: &[Display],
+        width: u32,
+        height: u32,
+        copilots_dir: &std::path::Path,
+    ) -> Self {
         let mut monitors = vec![(String::new(), tr("VERA:GraphicsApiAuto"))];
         let mut screens = Vec::new();
         let mut max_zoom = Vec::new();
@@ -63,10 +69,12 @@ impl Devices {
                 .filter(|o| !o.id.contains(['\r', '\n', '\0']))
                 .map(|o| (o.id, o.name)),
         );
+        let copilots = crate::bot_files::list_wasm_files_in_dir(copilots_dir);
         Self {
             screens,
             monitors,
             outputs,
+            copilots,
             max_zoom,
         }
     }
@@ -236,6 +244,25 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
                 |v| v.0.clone(),
                 |v| v.1.clone(),
                 |v| p.choose_language(v.0),
+            )
+        }
+        List::Copilot => {
+            let current = p.copilot().to_owned();
+            let missing = (!current.is_empty()
+                && !devices
+                    .copilots
+                    .iter()
+                    .any(|file| file.eq_ignore_ascii_case(&current)))
+            .then(|| (current.clone(), current.clone()));
+            select(
+                (current, String::new()),
+                std::iter::once((String::new(), tr("VERA:CopilotOff")))
+                    .chain(devices.copilots.iter().map(|f| (f.clone(), f.clone())))
+                    .chain(missing),
+                change,
+                |v| v.0.clone(),
+                |v| v.1.clone(),
+                |v| p.choose_copilot(v.0),
             )
         }
     }

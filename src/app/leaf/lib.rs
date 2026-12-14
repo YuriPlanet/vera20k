@@ -42,7 +42,7 @@ use vera20k_net::net;
 use vera20k_render::render;
 use vera20k_rules::assets;
 use vera20k_sim::sim;
-use vera20k_skirmish_launch::skirmish_launch;
+use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 use vera20k_ui::ui;
 use vera20k_util::util;
 
