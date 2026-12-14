@@ -370,46 +370,51 @@ pub(super) fn unregister_logic_object(
     true
 }
 
+/// Phobos `TerrainClass_FireOut_Crumbling`/`TakeDamage_NowDead_Add`
+/// (`0x71C6EE`/`0x71BB2C`): keep the zero-health object in Logic, play
+/// `CrumblingSound` once and let `tick_terrain_object_ai` run the native
+/// two-frame Stage timer to `Frames / 2`.
+pub(crate) fn begin_terrain_crumbling(
+    session: &ScenarioSession,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    substrate: &mut ObjectSubstrate,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    rules: &RuleSet,
+    stable_id: u64,
+) -> bool {
+    let now = session.binary_frame() as i32;
+    let Some((type_ref, coordinate)) = terrain_objects.begin_crumbling(stable_id, now) else {
+        return false;
+    };
+    let registered = register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    );
+    if !registered {
+        return false;
+    }
+    if let Some(terrain_type) = rules.terrain_object_type_case_insensitive(interner.resolve(type_ref))
+        && let Some(sound) = terrain_type.crumbling_sound()
+    {
+        sound_events.emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
+            rules.sound_name(sound),
+            coordinate.into(),
+        ));
+    }
+    true
+}
+
 impl Simulation {
-    /// Phobos `TerrainClass_FireOut_Crumbling`/`TakeDamage_NowDead_Add`
-    /// (`0x71C6EE`/`0x71BB2C`): keep the zero-health object in Logic, play
-    /// `CrumblingSound` once and let `tick_terrain_object_ai` run the native
-    /// two-frame Stage timer to `Frames / 2`.
-    pub(crate) fn begin_terrain_crumbling(&mut self, stable_id: u64, rules: &RuleSet) -> bool {
-        let now = self.session.binary_frame() as i32;
-        let Some((type_ref, coordinate)) = self.terrain_objects.begin_crumbling(stable_id, now)
-        else {
-            return false;
-        };
-        let registered = self.register_logic_object_for_crumbling(stable_id);
-        if !registered {
-            return false;
-        }
-        if let Some(terrain_type) =
-            rules.terrain_object_type_case_insensitive(self.interner.resolve(type_ref))
-            && let Some(sound) = terrain_type.crumbling_sound()
-        {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
-                    rules.sound_name(sound),
-                    coordinate.into(),
-                ));
-        }
-        true
-    }
-
-    fn register_logic_object_for_crumbling(&mut self, stable_id: u64) -> bool {
-        register_logic_object(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.lifecycle_test_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        )
-    }
-
     /// Test-only access to the exact LogicVector helper ordering. Returns the
     /// dispatch outcome so order/gate tests can assert it directly.
     #[cfg(any(test, feature = "test-support"))]
