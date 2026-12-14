@@ -18,18 +18,37 @@ VERA_RELAYS=203.0.113.1:5000,198.51.100.2:5000 \
   VERA_WEB_ORIGIN=https://game.example.com npm start
 ```
 
-`VERA_RELAYS` is required: every relay address the lobby grants, as
+`VERA_RELAYS` is required: every relay address of the lobby's `RELAYS` setting, as
 comma-separated IPv4:port or hostname:port. Each game WebSocket names its grant's relay in its
 path (`/game/primary/203.0.113.1:5000`), and the gateway forwards it there only
-when that relay is listed; any other path is refused with 403, so browsers cannot
-reach other destinations. List a relay the lobby adds in the same deploy, or its
-browser players never pass relay admission.
+when that relay is listed or the lobby names it (below); any other path is refused
+with 403, so browsers cannot reach other destinations. The lobby gives browser players
+its setting's relays without asking the gateway, so list a relay that setting adds in
+the same deploy, or its browser players fail relay admission until the gateway next
+reads the lobby's relays.
 A relay the lobby's `RELAYS` names by hostname is listed the same way, as
 `relay.example.org:5000`. The lobby's grants carry the IPv4 address it resolved, so
 the gateway resolves each listed hostname at start and every minute and admits the
 addresses it finds. A failed lookup keeps the addresses admitted before it. When a
 name moves, the address it left stays admitted for two hours, so a running match can
 still reconnect there. A game path that names the hostname itself is refused.
+With `VERA_GATEWAY_KEY` set (below), the gateway also forwards to the relays the lobby
+names, so a relay an operator adds while the lobby runs needs no gateway deploy. At
+start and every minute it sends the lobby `POST /v1/gateway/relays` with the addresses
+it forwards to now, under that key and naming no player, and admits each address in
+the answer: every relay the lobby knows, those still in testing and paused ones too.
+The lobby gives a browser player an added relay only once the gateway has named it, so
+the gateway reads again at once when an answer brought it a new address. It names no
+address it will stop forwarding to within three minutes, as long as the lobby goes by a
+read. It admits only public unicast IPv4 from the lobby, no private, shared, loopback,
+link-local or benchmarking address (a loopback HTTP lobby may name loopback relays). For
+a relay added by hostname the lobby names the address it resolved, so such a relay is
+wherever the name's owner points it. A failed read keeps what was admitted and
+is tried again after 5, 10, 20 and 40 seconds, so a gateway that just restarted soon
+tells the lobby what it forwards to. A relay the lobby stops naming stays admitted for
+two hours. That path is the gateway's own: it refuses it from browsers, and the lobby
+refuses any request that names a player's address. The lobby assumes one gateway per
+key, going by the last read.
 A browser bundle from before relay paths opens `/game/primary` and
 `/game/alternate` alone. To keep pages loaded before an upgrade playing, set
 `VERA_LEGACY_RELAY` to the one listed IPv4:port relay those bundles were served by; the
@@ -54,7 +73,10 @@ set `VERA_GATEWAY_KEY` to the lobby Worker's `GATEWAY_KEY` secret, a random stri
 of at least 32 characters (`openssl rand -hex 32`). The gateway then names each
 player's address (the socket peer, or `VERA_CLIENT_IP_HEADER`) with the headers
 [the lobby protocol](../../../docs/en/lobby-protocol.md) defines for it. Unset, every
-browser player shares the gateway's address and limits.
+browser player shares the gateway's address and limits, and the gateway reads no relays
+from the lobby. The lobby then cannot tell its players from others and may give them a
+relay added there, which the gateway does not forward to, so add no relay to a lobby
+whose gateway holds no key.
 
 The browser's `WS_PROXY_URL` is compiled into its `wasm-net` build, defaulting to
 `wss://wss.vera20k.com`. An external launch overrides it for its match with
