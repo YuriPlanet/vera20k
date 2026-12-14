@@ -70,6 +70,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
 - [Custom ore spawners](phobos-ore-spawners.md)
+- [Animated terrain and destruction effects](phobos-terrain-animation.md) (`IsAnimated` for non-spawners, `AnimationLength`, `DestroyAnim` and `DestroySound`)
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [Custom paradrop missions](phobos-paradrop-missions.md) (`ParadropMission` and `AIParadropMission` for Infantry and Units)
 - [Paradrop drop delays](phobos-paradrop-delays.md) (`ParadropDelay` and `ParadropEndDelay` between a paradrop plane's drops)
@@ -185,6 +186,9 @@ The features ported here originate with:
   modifications **Starkku**; absorption/passthrough **Morton**; respawn
   animation and weapon **Ollerus**.
 - Custom ore spawners - **Kerbiter**.
+- Animated TerrainTypes (`IsAnimated` for non-spawners and `AnimationLength`) -
+  **Starkku**.
+- Terrain `DestroyAnim` and `DestroySound` - **Otamaa**.
 - Custom gather animations - **secsome**, **Uranusian**.
 - Ore-stage animation hiding (`HideIfNoOre` threshold) - **Otamaa**.
 - Superweapon techno gates (`SW.AuxTechnos`, `SW.NegTechnos`,
@@ -255,8 +259,9 @@ the merged pull requests that carried each chain:
   explosion behaviour, the airstrike flare colours, AttachEffect with the
   critical-hit chain, the building-provided self-heal chain, the team-member
   considered-as chain, the global default-value chain, the target
-  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, and
-  the `$Include`/`$Inherits` native hooks.
+  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, the
+  `$Include`/`$Inherits` native hooks, and terrain animation with
+  `DestroyAnim`/`DestroySound`.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
 
 The project's full contributor list is in

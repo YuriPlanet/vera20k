@@ -69,6 +69,7 @@ lang: zh-CN
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
 - [Custom ore spawners](phobos-ore-spawners.md)
+- [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [自定义空降任务](phobos-paradrop-missions.md)（步兵与载具的 `ParadropMission`、`AIParadropMission`）
 - [空投投放间隔](phobos-paradrop-delays.md)（空投飞机两次投放之间的 `ParadropDelay`、`ParadropEndDelay`）
