@@ -289,7 +289,7 @@ pub(super) fn engineers(
     let frame = view.frame;
     let cut_off = state.land_reach == Some(false);
     let fog_of_war = sim.session().game_options().fog_of_war;
-    follow_engineer_trips(sim, profiles, state, view, log);
+    follow_engineer_trips(sim, profiles, state, view, mends, log);
     // While the land army cannot reach the enemy, the broken bridges its
     // engineers cannot get to alive: the army clears the ground around the
     // one nearest its base.
@@ -493,22 +493,48 @@ pub(super) fn engineers(
             }
         }
         // A broken bridge on the way to the enemy whose hut it has not seen:
-        // the engineer goes to look for the hut (`MendRoutes=`).
+        // the engineer goes to look for the hut (`MendRoutes=`), tracked in
+        // `hut_trips` so a stalled scout times out and shuns the target.
         let mut looks: Vec<(u16, u16)> = mends
             .look
             .iter()
             .copied()
-            .filter(|&cell| safe(cell))
+            .filter(|&cell| {
+                !hut_given_up(state, look_trip_id(cell), frame)
+                    && safe(cell)
+                    && engineer_reaches(sim, profiles, engineer, cell, 3)
+            })
             .collect();
-        looks.sort_by_key(|&cell| (distance_sq(cell, engineer.cell), cell));
+        looks.sort_by_key(|&cell| {
+            (
+                current_trip != Some(look_trip_id(cell)),
+                distance_sq(cell, engineer.cell),
+                cell,
+            )
+        });
         if let Some(look) = looks.into_iter().find(|&cell| {
             engineer_moves_toward(sim, profiles, state, orders, dangers, engineer, cell)
         }) {
-            if frame % 900 < tuning.think_frames.max(1) as u32 {
+            let trip_id = look_trip_id(look);
+            if state
+                .hut_trips
+                .get(&engineer.id)
+                .is_none_or(|trip| trip.hut != trip_id)
+            {
                 log.push(format!(
                     "engineer {} goes to look for the repair hut of the broken bridge at {:?}",
                     engineer.id, look
                 ));
+                state.hut_trips.insert(
+                    engineer.id,
+                    HutTrip {
+                        hut: trip_id,
+                        cell: look,
+                        since: frame,
+                        nearest: distance_sq(engineer.cell, look),
+                        nearer_at: frame,
+                    },
+                );
             }
             continue;
         }
@@ -657,6 +683,15 @@ pub(super) fn engineers(
     state.escort = post;
 }
 
+/// High bit distinguishing synthetic bridge-hut scouting trips stored in
+/// `ArmyState::hut_trips` / `hut_fails` from entity stable IDs.
+const LOOK_TRIP_TAG: u64 = 1u64 << 63;
+
+/// Deterministic trip/shun identifier for scouting a bridge bank at `cell`.
+pub(crate) fn look_trip_id(cell: (u16, u16)) -> u64 {
+    LOOK_TRIP_TAG | (u64::from(cell.0) << 16) | u64::from(cell.1)
+}
+
 /// Frames an engineer on its way to a bridge repair hut or tech building may
 /// come no nearer to it before it gives that building up, and frames its
 /// engineers then leave that building.
@@ -668,7 +703,16 @@ pub(super) const HUT_SHUN_FRAMES: u32 = 9000;
 /// gone, or it came no nearer for [`HUT_STALL_FRAMES`].
 #[cfg(all(test, tests_sim_commander))]
 pub(super) fn follow_hut_trips(state: &mut ArmyState, view: &View, log: &mut Vec<String>) {
-    follow_trips(state, view, false, |_| false, |_| false, |_, _| false, log);
+    follow_trips(
+        state,
+        view,
+        false,
+        &super::reach::Mends::default(),
+        |_| false,
+        |_| false,
+        |_, _| false,
+        log,
+    );
 }
 
 fn follow_engineer_trips(
@@ -676,6 +720,7 @@ fn follow_engineer_trips(
     profiles: &Profiles,
     state: &mut ArmyState,
     view: &View,
+    mends: &super::reach::Mends,
     log: &mut Vec<String>,
 ) {
     let fog_of_war = sim.session().game_options().fog_of_war;
@@ -683,6 +728,7 @@ fn follow_engineer_trips(
         state,
         view,
         fog_of_war,
+        mends,
         |target_id| {
             sim.entities()
                 .get(target_id)
@@ -728,6 +774,7 @@ fn follow_trips(
     state: &mut ArmyState,
     view: &View,
     fog_of_war: bool,
+    mends: &super::reach::Mends,
     is_tech_target: impl Fn(u64) -> bool,
     is_active_repair: impl Fn(u64) -> bool,
     fog_still_open_when_gone: impl Fn(u64, (u16, u16)) -> bool,
@@ -738,24 +785,30 @@ fn follow_trips(
         .hut_fails
         .retain(|&(_, at)| frame.saturating_sub(at) < HUT_SHUN_FRAMES);
     for (engineer, mut trip) in std::mem::take(&mut state.hut_trips) {
-        let active_hut = view.huts.iter().any(|hut| hut.0 == trip.hut);
-        let active_tech = view.tech.iter().any(|tech| tech.0 == trip.hut);
-        let active_repair = !active_hut && !active_tech && is_active_repair(trip.hut);
-        let is_tech = active_tech || (!active_hut && !active_repair && is_tech_target(trip.hut));
-        let is_own_building = active_repair
-            || (!active_hut
-                && !is_tech
-                && view
-                    .own
-                    .iter()
-                    .any(|b| b.id == trip.hut && b.kind.building()));
+        let is_look = (trip.hut & LOOK_TRIP_TAG) != 0;
+        let active_look = is_look && mends.look.contains(&trip.cell);
+        let active_hut = !is_look && view.huts.iter().any(|hut| hut.0 == trip.hut);
+        let active_tech = !is_look && view.tech.iter().any(|tech| tech.0 == trip.hut);
+        let active_repair = !is_look && !active_hut && !active_tech && is_active_repair(trip.hut);
+        let is_tech =
+            !is_look && (active_tech || (!active_hut && !active_repair && is_tech_target(trip.hut)));
+        let is_own_building = !is_look
+            && (active_repair
+                || (!active_hut
+                    && !is_tech
+                    && view
+                        .own
+                        .iter()
+                        .any(|b| b.id == trip.hut && b.kind.building())));
         let unit = view.own.iter().find(|unit| unit.id == engineer);
-        let fogged_trip = fog_of_war
+        let fogged_trip = !is_look
+            && fog_of_war
             && !active_hut
             && !active_tech
             && !is_own_building
             && !view.sight.sees(trip.cell);
-        let active = active_hut
+        let active = active_look
+            || active_hut
             || active_tech
             || active_repair
             || (fogged_trip

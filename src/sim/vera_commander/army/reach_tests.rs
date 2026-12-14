@@ -296,29 +296,77 @@ fn a_hut_mends_from_the_bank_it_stands_on() {
     assert_eq!(way(home, &[enemy], &[on]), None);
 }
 
+fn eval_land_reach(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    state: &ArmyState,
+    reaches: &[Reach],
+    to: (u16, u16),
+    blocked: bool,
+) -> LandReach {
+    let ends = broken_ends(sim, view.map_size);
+    land_reach(sim, rules, view, memory, profiles, state, &ends, reaches, to, blocked)
+}
+
 #[test]
 fn the_land_way_opens_after_mending_a_seen_hut_not_one_on_the_far_bank() {
+    let rules = rules();
     let mut sim = plain_arena();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let state = ArmyState::default();
     let memory = Memory::default();
     let reaches = [home_reach(&sim)];
     let hut = (77, WEST_HUT);
     // The hut on its own bank: the way opens once the bridge is mended.
-    let land = land_reach(&sim, &home_view(vec![hut]), &memory, &reaches, ENEMY, false);
+    let land = eval_land_reach(&sim, &rules, &home_view(vec![hut]), &memory, &profiles, &state, &reaches, ENEMY, false);
     let fix = land.fix().expect("a fix opens the way");
     assert_eq!(fix.huts, vec![hut]);
     assert!(fix.unseen.is_empty() && !fix.walls);
     assert!(land.open());
     // Its attacks' marks do not close a way the bridge cut.
-    assert!(land_reach(&sim, &home_view(vec![hut]), &memory, &reaches, ENEMY, true).open());
-    // The only hut on the far bank: nothing it can mend on foot.
+    assert!(eval_land_reach(&sim, &rules, &home_view(vec![hut]), &memory, &profiles, &state, &reaches, ENEMY, true).open());
+    // A hut given up by its engineers is not counted as an open fix.
+    let mut shunned = ArmyState::default();
+    shunned.hut_fails.push((hut.0, 50));
+    let mut looked_west = home_view(vec![hut]);
+    looked_west.sight.add_source((WEST_CAP - 1, 21), 2);
     assert_eq!(
-        land_reach(&sim, &home_view(vec![(78, EAST_HUT)]), &memory, &reaches, ENEMY, false),
+        eval_land_reach(&sim, &rules, &looked_west, &memory, &profiles, &shunned, &reaches, ENEMY, false),
+        LandReach::No
+    );
+    // Seeing only the far-bank hut while our own bank is still unseen still
+    // scouts our own bank for a near-side repair hut.
+    let far_only_unseen = eval_land_reach(
+        &sim,
+        &rules,
+        &home_view(vec![(78, EAST_HUT)]),
+        &memory,
+        &profiles,
+        &state,
+        &reaches,
+        ENEMY,
+        false,
+    );
+    assert_eq!(
+        far_only_unseen.fix().map(|fix| fix.unseen.len()),
+        Some(1),
+        "seen far-bank hut must not suppress scouting an unseen near bank"
+    );
+    // Once its own bank is looked at with no hut there, only the far-bank hut
+    // remains: nothing it can mend on foot.
+    let mut far_only = home_view(vec![(78, EAST_HUT)]);
+    far_only.sight.add_source((WEST_CAP - 1, 21), 2);
+    assert_eq!(
+        eval_land_reach(&sim, &rules, &far_only, &memory, &profiles, &state, &reaches, ENEMY, false),
         LandReach::No
     );
     // No fallen bridge at all: water only.
     *sim.overlay_grid_mut_for_test() = None;
     assert_eq!(
-        land_reach(&sim, &home_view(Vec::new()), &memory, &reaches, ENEMY, false),
+        eval_land_reach(&sim, &rules, &home_view(Vec::new()), &memory, &profiles, &state, &reaches, ENEMY, false),
         LandReach::No
     );
     // Mended: reached by land, unless its attacks found every building out
@@ -326,20 +374,23 @@ fn the_land_way_opens_after_mending_a_seen_hut_not_one_on_the_far_bank() {
     set_ground(&mut sim, Split::River, true);
     let reaches = [home_reach(&sim)];
     assert_eq!(
-        land_reach(&sim, &home_view(vec![hut]), &memory, &reaches, ENEMY, false),
+        eval_land_reach(&sim, &rules, &home_view(vec![hut]), &memory, &profiles, &state, &reaches, ENEMY, false),
         LandReach::Yes
     );
     assert_eq!(
-        land_reach(&sim, &home_view(vec![hut]), &memory, &reaches, ENEMY, true),
+        eval_land_reach(&sim, &rules, &home_view(vec![hut]), &memory, &profiles, &state, &reaches, ENEMY, true),
         LandReach::No
     );
 }
 
 #[test]
 fn a_fallen_bridge_whose_hut_it_has_not_looked_for_is_a_way_to_look_at() {
-    let sim = plain_arena();
+    let rules = rules();
+    let mut sim = plain_arena();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let state = ArmyState::default();
     let reaches = [home_reach(&sim)];
-    let land = land_reach(&sim, &home_view(Vec::new()), &Memory::default(), &reaches, ENEMY, false);
+    let land = eval_land_reach(&sim, &rules, &home_view(Vec::new()), &Memory::default(), &profiles, &state, &reaches, ENEMY, false);
     let fix = land.fix().expect("a fix opens the way");
     assert!(fix.huts.is_empty());
     assert_eq!(fix.unseen.len(), 1, "one bridge to look at: {:?}", fix.unseen);
@@ -349,7 +400,7 @@ fn a_fallen_bridge_whose_hut_it_has_not_looked_for_is_a_way_to_look_at() {
     let mut view = home_view(Vec::new());
     view.sight.add_source((WEST_CAP, 21), 8);
     assert_eq!(
-        land_reach(&sim, &view, &Memory::default(), &reaches, ENEMY, false),
+        eval_land_reach(&sim, &rules, &view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false),
         LandReach::No
     );
     // Its own end looked at: a hut can only stand on the far bank, where an
@@ -357,13 +408,26 @@ fn a_fallen_bridge_whose_hut_it_has_not_looked_for_is_a_way_to_look_at() {
     let mut view = home_view(Vec::new());
     view.sight.add_source((WEST_CAP - 1, 21), 2);
     assert_eq!(
-        land_reach(&sim, &view, &Memory::default(), &reaches, ENEMY, false),
+        eval_land_reach(&sim, &rules, &view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false),
+        LandReach::No
+    );
+    // Under Fog of War, an explored empty bridge end stays looked-at even after
+    // the scout leaves sight, avoiding infinite engineer ping-pong loops.
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    let mut mem = Memory::default();
+    mem.explored_width = SIZE / crate::sim::commander_state::BLOCK + 1;
+    mem.mark_explored((WEST_CAP, 20), 50);
+    mem.mark_explored((WEST_CAP, 21), 50);
+    assert_eq!(
+        eval_land_reach(&sim, &rules, &home_view(Vec::new()), &mem, &profiles, &state, &reaches, ENEMY, false),
         LandReach::No
     );
     // The far end looked at: the hut may stand on its own bank.
     let mut view = home_view(Vec::new());
     view.sight.add_source((EAST_CAP + 1, 21), 2);
-    let land = land_reach(&sim, &view, &Memory::default(), &reaches, ENEMY, false);
+    let land = eval_land_reach(&sim, &rules, &view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false);
     assert_eq!(land.fix().map(|fix| fix.unseen.len()), Some(1));
 }
 
@@ -374,11 +438,14 @@ fn a_fallen_bridge_whose_hut_it_has_not_looked_for_is_a_way_to_look_at() {
 fn a_fallen_high_bridge_is_read_from_the_bridge_records() {
     use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
 
+    let rules = rules();
     let mut sim = plain_arena();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let state = ArmyState::default();
     *sim.overlay_grid_mut_for_test() = None;
     let reaches = [home_reach(&sim)];
     let land = |sim: &Simulation, view: &View| {
-        land_reach(sim, view, &Memory::default(), &reaches, ENEMY, false)
+        eval_land_reach(sim, &rules, view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false)
     };
     let records = |sim: &mut Simulation, active: bool| {
         let mut bridges = BridgeRuntimeState::default();
@@ -407,22 +474,69 @@ fn a_fallen_high_bridge_is_read_from_the_bridge_records() {
 
 #[test]
 fn walls_it_can_break_through_open_the_way() {
-    let mut sim = rival_arena_with_size(&rules(), 17, SIZE);
+    let wall_rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Sides]\nGDI=Americans\nNod=Russians\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n0=E1\n1=BRUTE\n\
+         [VehicleTypes]\n0=TANK\n\
+         [BuildingTypes]\n0=NAHAND\n1=NAWEAP\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nOwner=Russians,Americans\nPrerequisite=NAHAND\nTechLevel=1\n\
+         [BRUTE]\nStrength=300\nCost=500\nSpeed=5\nMovementZone=InfantryDestroyer\nOwner=Russians\nRequiredHouses=Russians\nPrerequisite=NAHAND\nTechLevel=1\n\
+         [TANK]\nStrength=400\nCost=900\nSpeed=6\nMovementZone=Destroyer\nOwner=Russians\nRequiredHouses=Russians\nPrerequisite=NAWEAP\nTechLevel=1\n\
+         [NAHAND]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Russians,Americans\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nOwner=Russians\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&wall_rules, 17, SIZE);
+    sim.intern_rule_type_ids(&wall_rules);
+    sim.resolve_type_handles(&wall_rules);
     set_ground(&mut sim, Split::Wall, false);
+    sim.spawn_object("NAWEAP", "Russians", 8, 24, 0, &wall_rules)
+        .unwrap();
+    sim.spawn_object("NAHAND", "Russians", 8, 16, 0, &wall_rules)
+        .unwrap();
+    sim.spawn_object("NAHAND", "Americans", 52, 16, 0, &wall_rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &wall_rules);
+    let state = ArmyState::default();
+    let russians = sim.interner().get("Russians").unwrap();
+    let americans = sim.interner().get("Americans").unwrap();
+    let mut rus_view = View::read(&sim, &wall_rules, &profiles, russians, false, false).unwrap();
+    rus_view.base_center = HOME;
+    let mut usa_view = View::read(&sim, &wall_rules, &profiles, americans, false, false).unwrap();
+    usa_view.base_center = HOME;
+
     let reaches = [home_reach(&sim)];
     assert!(!super::reaches(&sim, reaches[0], ENEMY, 5), "the wall cuts the way");
-    let land = land_reach(&sim, &home_view(Vec::new()), &Memory::default(), &reaches, ENEMY, false);
+    let land = eval_land_reach(&sim, &wall_rules, &rus_view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false);
     assert_eq!(land.fix().map(|fix| fix.walls), Some(true));
-    // Infantry breaks through walls too.
+    // Once attacks marked every known enemy building unreachable (e.g. Immune=yes
+    // walls or impassable trees), wall promotion must not deadlock land mode.
+    assert_eq!(
+        eval_land_reach(&sim, &wall_rules, &rus_view, &Memory::default(), &profiles, &state, &reaches, ENEMY, true),
+        LandReach::No
+    );
+    // Americans cannot build a Destroyer vehicle: no wall deadlock.
+    assert_eq!(
+        eval_land_reach(&sim, &wall_rules, &usa_view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false),
+        LandReach::No
+    );
+    // Infantry with a buildable InfantryDestroyer (BRUTE) opens walls; a house
+    // with no InfantryDestroyer infantry does not.
     let infantry = sim
         .zone_grid()
         .unwrap()
         .map_for(MovementZone::Infantry)
         .unwrap()
         .zone_at(HOME.0, HOME.1, MovementLayer::Ground);
-    let reaches = [Reach::new(MovementZone::Infantry, infantry)];
-    let land = land_reach(&sim, &home_view(Vec::new()), &Memory::default(), &reaches, ENEMY, false);
+    let inf_reaches = [Reach::new(MovementZone::Infantry, infantry)];
+    let land = eval_land_reach(&sim, &wall_rules, &rus_view, &Memory::default(), &profiles, &state, &inf_reaches, ENEMY, false);
     assert_eq!(land.fix().map(|fix| fix.walls), Some(true));
+    assert_eq!(
+        eval_land_reach(&sim, &wall_rules, &usa_view, &Memory::default(), &profiles, &state, &inf_reaches, ENEMY, false),
+        LandReach::No
+    );
 }
 
 #[test]
@@ -434,6 +548,10 @@ fn a_bridge_to_ore_beyond_the_river_is_worth_an_engineer() {
     view.huts = vec![(77, WEST_HUT)];
     // Ore beyond the river.
     assert_eq!(ore_huts(&sim, &view, &profiles, &[(50, 40)]), vec![77]);
+    // A hut standing only on the far bank cannot be reached by an engineer on foot.
+    view.huts = vec![(78, EAST_HUT)];
+    assert!(ore_huts(&sim, &view, &profiles, &[(50, 40)]).is_empty());
+    view.huts = vec![(77, WEST_HUT)];
     // Ore on its own bank, or none: nothing to open.
     assert!(ore_huts(&sim, &view, &profiles, &[(5, 40)]).is_empty());
     assert!(ore_huts(&sim, &view, &profiles, &[]).is_empty());
@@ -669,5 +787,99 @@ fn after_a_load_the_reach_is_read_again_from_the_match() {
             &mut fresh,
         );
         assert!(loaded_state.army.unreachable.is_empty());
+        // Even if a bridge finished mending between saving and the first think
+        // after loading, the loaded game still clears unreachable on its first think.
+        let mut post_mend_state = state.clone();
+        let mut empty_memo = Memo::default();
+        think_with(
+            &loaded, &rules, &profiles, &keys(true), owner, &mut post_mend_state, Dice::new(1),
+            true, &mut empty_memo,
+        );
+        assert!(
+            post_mend_state.army.unreachable.is_empty(),
+            "first think after load must clear unreachable when bridge already mended"
+        );
     });
+}
+
+/// A high bridge spanning a passable canyon floor connects the two cliff
+/// plateaus via its `BridgeEndpointRecord`, not the valley floor underneath.
+#[test]
+fn canyon_high_bridge_hut_resolves_plateau_banks_over_passable_valley() {
+    use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
+
+    let rules = rules();
+    let mut sim = rival_arena_with_size(&rules, 17, SIZE);
+    let mut cells = Vec::with_capacity(usize::from(SIZE) * usize::from(SIZE));
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let mut cell = ResolvedTerrainCell::clear_for_test(x, y);
+            cell.final_tile_index = 1000;
+            cell.speed_costs.foot = cell.speed_costs.wheel;
+            cell.base_speed_costs = cell.speed_costs;
+            // Impassable cliffs at x=30 and x=35 separating West plateau (x<=29),
+            // passable valley floor (31..=34), and East plateau (x>=36).
+            if x == 30 || x == 35 {
+                cell.zone_type = zone_class::WATER;
+                cell.land_type = LandType::Rock.as_index();
+                cell.ground_walk_blocked = true;
+            }
+            // Mark west bridge tile beside WEST_HUT (27, 18) with a wood high-bridge tile.
+            if (x, y) == (29, 20) {
+                cell.final_tile_index = 0;
+            }
+            cells.push(cell);
+        }
+    }
+    let mut terrain = ResolvedTerrainGrid::from_cells(SIZE, SIZE, cells);
+    terrain.test_set_high_bridge_set_starts(Some(100), Some(0));
+    *sim.zone_grid_mut_for_test() = Some(zones(&terrain).into());
+    *sim.resolved_terrain_mut_for_test() = Some(terrain);
+
+    let mut bridges = BridgeRuntimeState::default();
+    bridges.test_set_endpoint_records(vec![BridgeEndpointRecord {
+        endpoint_a: (29, 20),
+        endpoint_b: (36, 20),
+        active: false,
+        bridge_kind: BridgeRecordKind::High,
+    }]);
+    *sim.bridge_state_mut_for_test() = Some(bridges);
+
+    let west = zone(&sim, HOME);
+    let valley = zone(&sim, (32, 20));
+    let east = zone(&sim, ENEMY);
+    assert_ne!(west, valley);
+    assert_ne!(east, valley);
+    assert_ne!(west, east);
+
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let state = ArmyState::default();
+    let reaches = [home_reach(&sim)];
+    let hut = (91, (28, 19));
+    let land = eval_land_reach(
+        &sim,
+        &rules,
+        &home_view(vec![hut]),
+        &Memory::default(),
+        &profiles,
+        &state,
+        &reaches,
+        ENEMY,
+        false,
+    );
+    let fix = land.fix().expect("canyon high-bridge hut opens west->east plateau");
+    assert_eq!(fix.huts, vec![hut]);
+    assert!(fix.unseen.is_empty());
+}
+
+#[test]
+fn overlay_grid_collapsed_ordinary_bridge_presence_skips_clean_maps() {
+    let mut grid = crate::sim::overlay_grid::OverlayGrid::new(16, 16);
+    assert!(!grid.has_collapsed_ordinary_bridge());
+    grid.place_overlay(4, 4, 100, 0);
+    assert!(grid.has_collapsed_ordinary_bridge());
+    grid.place_overlay(4, 4, 102, 0);
+    assert!(!grid.has_collapsed_ordinary_bridge());
+    grid.place_overlay(5, 5, 232, 0);
+    assert!(grid.has_collapsed_ordinary_bridge());
 }

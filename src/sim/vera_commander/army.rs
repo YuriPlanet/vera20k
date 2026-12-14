@@ -56,7 +56,7 @@ mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
 use scouting::{ore_fields, scout};
-pub(crate) use bridges::{blew, hut_given_up};
+pub(crate) use bridges::{blew, hut_given_up, look_trip_id};
 #[cfg(all(test, tests_sim_commander))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
 use bridges::{blow_bridges, engineers};
@@ -1650,13 +1650,15 @@ pub(crate) fn think(
         destroyed_at,
         dice,
         &mut reach::Memo::default(),
+        None,
         log,
     );
 }
 
 /// One think of the army; `memo` is what it keeps of its land reach from
-/// one think to the next, never saved. Returns what it learned of its land
-/// way, for the production plan.
+/// one think to the next, never saved. `broken_ends` may supply a per-frame
+/// cached scan of fallen bridges shared across commanders. Returns what it
+/// learned of its land way, for the production plan.
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -1673,6 +1675,7 @@ pub(crate) fn think_keeping(
     destroyed_at: &[(u16, u16)],
     dice: &mut Dice,
     memo: &mut reach::Memo,
+    broken_ends: Option<&[reach::Fallen]>,
     log: &mut Vec<String>,
 ) -> reach::Outlook {
     let frame = view.frame;
@@ -1898,7 +1901,9 @@ pub(crate) fn think_keeping(
     }
 
     // A way that opened (a bridge mended) takes back what its attacks found
-    // they could not get at (`ReachRefresh=`).
+    // they could not get at (`ReachRefresh=`). Checking `state.land_reach ==
+    // Some(false)` when `memo.zones` is empty also catches a bridge that
+    // finished mending between a save and the first think after loading.
     if tuning.reach_refresh
         && let Some(home) = enemy_home
     {
@@ -1906,10 +1911,10 @@ pub(crate) fn think_keeping(
             .iter()
             .take(3)
             .any(|&reach| reaches(sim, reach, home, 5));
-        if memo.zones == Some(false)
-            && zones
-            && (!state.stalled.is_empty() || !state.unreachable.is_empty())
-        {
+        let opened = zones
+            && (memo.zones == Some(false)
+                || (memo.zones.is_none() && state.land_reach == Some(false)));
+        if opened && (!state.stalled.is_empty() || !state.unreachable.is_empty()) {
             log.push(format!(
                 "the land way to {:?} opened: trying again the {} buildings its attacks could not get at",
                 home,
@@ -1971,7 +1976,26 @@ pub(crate) fn think_keeping(
             && enemy_buildings
                 .iter()
                 .all(|(id, _, _)| state.unreachable.contains(id));
-        let land = reach::land_reach(sim, view, memory, &home_reaches, home, blocked);
+        let local_ends;
+        let ends = match broken_ends {
+            Some(cached) => cached,
+            None => {
+                local_ends = reach::broken_ends(sim, view.map_size);
+                &local_ends
+            }
+        };
+        let land = reach::land_reach(
+            sim,
+            rules,
+            view,
+            memory,
+            profiles,
+            state,
+            ends,
+            &home_reaches,
+            home,
+            blocked,
+        );
         if let Some(fix) = land.fix()
             && frame % 900 < tuning.think_frames.max(1) as u32
         {

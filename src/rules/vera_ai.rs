@@ -798,6 +798,13 @@ mod tests {
         assert!(adaptive.repairable_reach);
         assert!(adaptive.reach_refresh);
         assert!(adaptive.mend_routes);
+        let custom = VeraAiRules::from_text(
+            "[VeraAIBrain]\nRepairableReach=yes\nReachRefresh=no\nMendRoutes=yes\n",
+        );
+        let tuning = custom.brain_tuning();
+        assert!(tuning.repairable_reach);
+        assert!(!tuning.reach_refresh);
+        assert!(tuning.mend_routes);
     }
 
     /// Finishing the crossings under way is VERA AI's: the historical

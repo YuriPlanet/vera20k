@@ -89,6 +89,9 @@ pub struct ProfilesCache {
     /// (`ReachRefresh=`, [`army::reach::Memo`]); a loaded game starts
     /// without it.
     reach: std::collections::BTreeMap<InternedId, army::reach::Memo>,
+    /// Per-frame cache of fallen bridge ends shared across commanders thinking
+    /// on the same frame. Never saved or hashed.
+    broken_ends: Option<(u32, Vec<army::reach::Fallen>)>,
     #[cfg(test)]
     builds: usize,
 }
@@ -239,8 +242,21 @@ pub fn run_vera_commanders(
         let mut state = std::mem::take(saved);
         // One draw of the match's RNG for the think's choices.
         let dice = Dice::new(sim.draw_commander_dice_seed());
+        let cached_ends = if forces && tuning.repairable_reach {
+            let map_size = (sim.session().map_width(), sim.session().map_height());
+            if cache
+                .broken_ends
+                .as_ref()
+                .is_none_or(|&(cached_frame, _)| cached_frame != frame)
+            {
+                cache.broken_ends = Some((frame, army::reach::broken_ends(sim, map_size)));
+            }
+            cache.broken_ends.as_ref().map(|(_, ends)| ends.as_slice())
+        } else {
+            None
+        };
         let memo = cache.reach.entry(owner).or_default();
-        let groups = think_with(
+        let groups = think_with_cache(
             sim,
             rules,
             &profiles.table,
@@ -250,6 +266,7 @@ pub fn run_vera_commanders(
             dice,
             forces,
             memo,
+            cached_ends,
         );
         state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
         let wanted = state.wanted_building;
@@ -427,6 +444,7 @@ fn think(
 /// One think of `owner`'s commander: reads, remembers, plans and orders;
 /// `memo` is what it keeps of its land reach from its last think, never
 /// saved.
+#[cfg(test)]
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -438,9 +456,39 @@ fn think_with(
     tuning: &BrainTuning,
     owner: InternedId,
     state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+    memo: &mut army::reach::Memo,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with_cache(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        memo,
+        None,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_with_cache(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
     mut dice: Dice,
     controls_forces: bool,
     memo: &mut army::reach::Memo,
+    broken_ends: Option<&[army::reach::Fallen]>,
 ) -> Vec<Vec<CommandEnvelope>> {
     let Some(mut view) = view::View::read_with_memory(
         sim,
@@ -593,6 +641,7 @@ fn think_with(
             &destroyed_at,
             &mut dice,
             memo,
+            broken_ends,
             &mut log,
         );
         army::spy_watch::post(
@@ -682,7 +731,7 @@ fn think_with(
     let wants_engineer = wants_tech_engineer
         || (!has_engineer
             && (state.army.land_reach == Some(false) && !view.huts.is_empty()
-                || !mends.ore.is_empty()
+                || (tuning.mend_bridges && !mends.ore.is_empty())
                 || !mends.look.is_empty()
                 || tuning.mend_bridges
                     && view.huts.iter().any(|&(id, cell)| {

@@ -145,7 +145,15 @@ impl Mends {
                             .is_some_and(|hut| !super::blew(state, hut.1))
                 })
                 .collect(),
-            look: fix.map(|fix| fix.unseen.clone()).unwrap_or_default(),
+            look: fix
+                .map(|fix| {
+                    fix.unseen
+                        .iter()
+                        .copied()
+                        .filter(|&cell| !super::hut_given_up(state, super::look_trip_id(cell), frame))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -278,12 +286,14 @@ fn banks_along(
     best.map(|(_, banks)| banks)
 }
 
-/// The cell of a bridge beside a repair hut at `hut`, and the way along the
-/// bridge where the overlay says it: what the engineer's cursor reads
-/// (`bridge_hut_can_repair`), its 5 by 5 cells about the hut.
-fn bridge_by(sim: &Simulation, hut: (u16, u16)) -> Option<((u16, u16), Option<(i32, i32)>)> {
+/// The broken bridge beside a repair hut at `hut`: what the engineer's cursor
+/// reads (`bridge_hut_can_repair`), its 5 by 5 cells about the hut. High
+/// bridges resolve their connected `BridgeEndpointRecord` chain so canyon
+/// bridges read their cliff endpoints rather than a passable valley floor.
+fn bridge_by(sim: &Simulation, hut: (u16, u16)) -> Option<Fallen> {
     let overlays = sim.overlay_grid();
     let terrain = sim.resolved_terrain();
+    let mut high_tile_seed: Option<(u16, u16)> = None;
     for dy in -2i32..=2 {
         for dx in -2i32..=2 {
             let (Ok(x), Ok(y)) = (
@@ -299,21 +309,98 @@ fn bridge_by(sim: &Simulation, hut: (u16, u16)) -> Option<((u16, u16), Option<(i
                 .into_iter()
                 .find_map(|family| ordinary::axis(overlay, family))
             {
-                return Some(((x, y), Some(walk_of(axis))));
+                return Some(Fallen::Across((x, y), walk_of(axis)));
             }
-            if terrain
-                .and_then(|terrain| {
-                    terrain
-                        .cell(x, y)
-                        .and_then(|cell| terrain.high_bridge_tile_offset(cell))
-                })
-                .is_some()
+            if high_tile_seed.is_none()
+                && terrain
+                    .and_then(|terrain| {
+                        terrain
+                            .cell(x, y)
+                            .and_then(|cell| terrain.high_bridge_tile_offset(cell))
+                    })
+                    .is_some()
             {
-                return Some(((x, y), None));
+                high_tile_seed = Some((x, y));
             }
         }
     }
+    if let Some(seed) = high_tile_seed {
+        if let Some(ends) = high_bridge_ends_near(sim, seed) {
+            return Some(Fallen::Ends(ends.0, ends.1));
+        }
+        return Some(Fallen::GroundScan(seed));
+    }
     None
+}
+
+/// Resolves the two outer endpoints of the connected high-bridge span chain
+/// near `seed` when at least one span in the chain is broken.
+fn high_bridge_ends_near(sim: &Simulation, seed: (u16, u16)) -> Option<((u16, u16), (u16, u16))> {
+    let records = sim.bridge_state()?.endpoint_records();
+    let high: Vec<usize> = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| record.is_high())
+        .map(|(index, _)| index)
+        .collect();
+    let start = high
+        .iter()
+        .copied()
+        .filter(|&index| {
+            let record = &records[index];
+            distance_sq(record.endpoint_a, seed) <= HUT_NEAR * HUT_NEAR
+                || distance_sq(record.endpoint_b, seed) <= HUT_NEAR * HUT_NEAR
+        })
+        .min_by_key(|&index| {
+            let record = &records[index];
+            (
+                record.active,
+                distance_sq(record.endpoint_a, seed).min(distance_sq(record.endpoint_b, seed)),
+                index,
+            )
+        })
+        .or_else(|| {
+            crate::sim::pathfinding::zone_build::find_high_bridge_record_index(records, 0, seed, 3)
+                .filter(|&index| records[index].is_high())
+        })?;
+    let mut chain = vec![start];
+    let mut cursor = 0;
+    while cursor < chain.len() {
+        let current = &records[chain[cursor]];
+        cursor += 1;
+        for &other_idx in &high {
+            if chain.contains(&other_idx) {
+                continue;
+            }
+            let other = &records[other_idx];
+            let linked = [current.endpoint_a, current.endpoint_b].iter().any(|&a| {
+                [other.endpoint_a, other.endpoint_b]
+                    .iter()
+                    .any(|&b| distance_sq(a, b) <= 2 * 2)
+            });
+            if linked {
+                chain.push(other_idx);
+            }
+        }
+    }
+    if !chain.iter().any(|&index| !records[index].active) {
+        return None;
+    }
+    let mut endpoints = Vec::with_capacity(chain.len() * 2);
+    for index in chain {
+        endpoints.push(records[index].endpoint_a);
+        endpoints.push(records[index].endpoint_b);
+    }
+    let mut best: Option<(i32, (u16, u16), (u16, u16))> = None;
+    for (i, &a) in endpoints.iter().enumerate() {
+        for &b in endpoints.iter().skip(i + 1) {
+            let d = distance_sq(a, b);
+            if best.is_none_or(|(best_d, _, _)| d > best_d) {
+                best = Some((d, a, b));
+            }
+        }
+    }
+    best.map(|(_, a, b)| (a, b))
 }
 
 /// The way along an ordinary bridge whose overlay lies on `axis`: across it.
@@ -339,20 +426,44 @@ fn banks(
     }
 }
 
+/// Zone at high-bridge endpoint `end`, stepping outward away from `opposite`
+/// onto the cliff rim before falling back to an isotropic ring scan so a
+/// passable canyon floor underneath never hijacks the bank zone.
+fn high_end_zone(map: &ZoneMap, end: (u16, u16), opposite: (u16, u16)) -> Option<ZoneId> {
+    let direct = map.zone_at(end.0, end.1, MovementLayer::Ground);
+    if direct != ZONE_INVALID {
+        return Some(direct);
+    }
+    let step = (
+        (i32::from(end.0) - i32::from(opposite.0)).signum(),
+        (i32::from(end.1) - i32::from(opposite.1)).signum(),
+    );
+    if step != (0, 0) {
+        for k in 1..=3 {
+            if let Some((zone, _)) = strip_zone(map, end, step, k) {
+                return Some(zone);
+            }
+        }
+    }
+    zone_near(map, end, 3)
+}
+
 /// A fallen bridge on the map, before its banks are read in one zone map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fallen {
+pub(crate) enum Fallen {
     /// A cell at one end of a fallen ordinary bridge, and the way across it.
     Across((u16, u16), (i32, i32)),
     /// The two ends of a fallen high bridge.
     Ends((u16, u16), (u16, u16)),
+    /// Fallback when a high-bridge tile has no endpoint records loaded.
+    GroundScan((u16, u16)),
 }
 
 impl Fallen {
     /// The cell it is known by: one of its ends.
     fn end(self) -> (u16, u16) {
         match self {
-            Self::Across(end, _) | Self::Ends(end, _) => end,
+            Self::Across(end, _) | Self::Ends(end, _) | Self::GroundScan(end) => end,
         }
     }
 
@@ -361,9 +472,10 @@ impl Fallen {
         match self {
             Self::Across(end, step) => banks(map, end, Some(step)),
             Self::Ends(a, b) => {
-                let (za, zb) = (zone_near(map, a, 3)?, zone_near(map, b, 3)?);
+                let (za, zb) = (high_end_zone(map, a, b)?, high_end_zone(map, b, a)?);
                 (za != zb).then_some([(za, a), (zb, b)])
             }
+            Self::GroundScan(seed) => banks(map, seed, None),
         }
     }
 }
@@ -371,11 +483,15 @@ impl Fallen {
 /// The broken bridges on the map: each fallen ordinary bridge leaves its
 /// collapsed caps at its ends (one cell for each bunch of caps), and each
 /// fallen high bridge its two ends, as the map's bridge records hold them.
-fn broken_ends(sim: &Simulation, view: &View) -> Vec<Fallen> {
+/// Skips scanning the overlay grid in O(1) when no collapsed ordinary bridge
+/// cap overlay is present on the map.
+pub(crate) fn broken_ends(sim: &Simulation, map_size: (u16, u16)) -> Vec<Fallen> {
     let mut ends: Vec<Fallen> = Vec::new();
-    if let Some(grid) = sim.overlay_grid() {
-        for y in 0..view.map_size.1 {
-            for x in 0..view.map_size.0 {
+    if let Some(grid) = sim.overlay_grid()
+        && grid.has_collapsed_ordinary_bridge()
+    {
+        for y in 0..map_size.1 {
+            for x in 0..map_size.0 {
                 let Some(overlay) = grid.cell(x, y).overlay_id.map(i32::from) else {
                     continue;
                 };
@@ -407,28 +523,32 @@ fn broken_ends(sim: &Simulation, view: &View) -> Vec<Fallen> {
     ends
 }
 
-/// Whether it has looked at `cell`: in sight now under Fog of War, else
-/// explored once.
-fn looked_at(view: &View, memory: &Memory, fog_of_war: bool, cell: (u16, u16)) -> bool {
-    view.sight.sees(cell) || (!fog_of_war && memory.seen_frame(cell) > 0)
+/// Whether it has looked at `cell`: in sight now, or explored earlier and not
+/// currently covered by a hostile Gap Generator. Bridge repair huts are static
+/// map structures, so exploring an empty bank stays known even under Fog of War.
+fn looked_at(view: &View, memory: &Memory, cell: (u16, u16)) -> bool {
+    view.sight.sees(cell)
+        || ((memory.is_explored(cell) || memory.seen_frame(cell) > 0)
+            && !view.sight.in_hostile_gap(cell))
 }
 
 /// The broken bridges in `map` an engineer may mend: those whose hut it has
-/// seen, and those whose ends (`ends`) it has not looked at well enough to
-/// know no hut stands there.
+/// seen (and has not given up), and those whose bank ends (`ends`) it has not
+/// looked at well enough to know no hut stands there.
 fn crossings(
     sim: &Simulation,
     view: &View,
     memory: &Memory,
+    state: &ArmyState,
     map: &ZoneMap,
     ends: &[Fallen],
 ) -> Vec<Crossing> {
     let mut list: Vec<Crossing> = Vec::new();
     for &hut in &view.huts {
-        let Some((seed, step)) = bridge_by(sim, hut.1) else {
+        if super::hut_given_up(state, hut.0, view.frame) {
             continue;
-        };
-        let Some([a, b]) = banks(map, seed, step) else {
+        }
+        let Some([a, b]) = bridge_by(sim, hut.1).and_then(|bridge| bridge.banks(map)) else {
             continue;
         };
         // The bank the hut stands on: its zone, else the nearer one.
@@ -452,42 +572,42 @@ fn crossings(
             hut: Some(hut),
         });
     }
-    let fog_of_war = sim.session().game_options().fog_of_war;
     let near_hut = |cell: (u16, u16)| {
         view.huts
             .iter()
             .any(|hut| distance_sq(hut.1, cell) <= HUT_NEAR * HUT_NEAR)
     };
+    let bank_already_covered = |list: &[Crossing], bank: (ZoneId, (u16, u16)), other: (ZoneId, (u16, u16))| {
+        list.iter().any(|crossing| {
+            (0..2).any(|side| {
+                let seen = crossing.banks[side];
+                let peer = crossing.banks[1 - side];
+                seen.mends
+                    && seen.zone == bank.0
+                    && peer.zone == other.0
+                    && distance_sq(seen.cell, bank.1) <= 8 * 8
+                    && distance_sq(peer.cell, other.1) <= 8 * 8
+            })
+        })
+    };
     for &fallen in ends {
-        let end = fallen.end();
         let Some([a, b]) = fallen.banks(map) else {
             continue;
         };
-        if near_hut(end) || near_hut(a.1) || near_hut(b.1) {
-            continue;
-        }
-        // The same bridge from its other end.
-        if list.iter().any(|crossing| {
-            [a, b].iter().all(|bank| {
-                crossing
-                    .banks
-                    .iter()
-                    .any(|seen| seen.zone == bank.0 && distance_sq(seen.cell, bank.1) <= 8 * 8)
-            })
-        }) {
-            continue;
-        }
-        // A bank looked at with no hut seen: an engineer there has nothing to
-        // mend the bridge from.
-        let bank = |(zone, cell): (ZoneId, (u16, u16))| Bank {
-            zone,
-            cell,
-            mends: !looked_at(view, memory, fog_of_war, cell),
+        // Evaluate each bank independently: seeing a hut on the far bank must
+        // not suppress scouting an unseen near bank where another hut may sit.
+        let bank = |this: (ZoneId, (u16, u16)), other: (ZoneId, (u16, u16))| Bank {
+            zone: this.0,
+            cell: this.1,
+            mends: !near_hut(this.1)
+                && !bank_already_covered(&list, this, other)
+                && !looked_at(view, memory, this.1)
+                && !super::hut_given_up(state, super::look_trip_id(this.1), view.frame),
         };
-        let (a, b) = (bank(a), bank(b));
-        if a.mends || b.mends {
+        let (ba, bb) = (bank(a, b), bank(b, a));
+        if ba.mends || bb.mends {
             list.push(Crossing {
-                banks: [a, b],
+                banks: [ba, bb],
                 hut: None,
             });
         }
@@ -566,6 +686,7 @@ fn fix_in(
     sim: &Simulation,
     view: &View,
     memory: &Memory,
+    state: &ArmyState,
     ends: &[Fallen],
     zone: MovementZone,
     from: (u16, u16),
@@ -575,7 +696,7 @@ fn fix_in(
     let map = sim.zone_grid()?.map_for(zone)?;
     let start = zone_near(map, from, 3)?;
     let goals = zones_about(map, to, ENEMY_RADIUS);
-    let crossings = crossings(sim, view, memory, map, ends);
+    let crossings = crossings(sim, view, memory, state, map, ends);
     let path = way(start, &goals, &crossings)?;
     let mut fix = Fix {
         walls,
@@ -628,14 +749,104 @@ fn breaker_of(zone: MovementZone) -> Option<MovementZone> {
     }
 }
 
+/// Whether `view.owner` owns, can currently build, or (while it owns a
+/// Construction Yard and has not yet built the matching factory) has a
+/// country/tech-eligible unit capable of traversing `breaker`.
+fn has_wall_breacher(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    breaker: MovementZone,
+) -> bool {
+    let matches_zone = |zone: MovementZone| match breaker {
+        MovementZone::Destroyer => matches!(zone, MovementZone::Destroyer | MovementZone::CrusherAll),
+        MovementZone::InfantryDestroyer => zone == MovementZone::InfantryDestroyer,
+        _ => zone == breaker,
+    };
+    if view.own.iter().any(|unit| {
+        profiles
+            .get(unit.type_id)
+            .is_some_and(|p| !p.kind.building() && !p.flies && !p.naval && matches_zone(p.zone))
+    }) {
+        return true;
+    }
+    let Some(house) = sim.houses().get(&view.owner) else {
+        return false;
+    };
+    let category = match breaker {
+        MovementZone::InfantryDestroyer => crate::rules::object_type::ObjectCategory::Infantry,
+        _ => crate::rules::object_type::ObjectCategory::Vehicle,
+    };
+    let has_yard = view.own.iter().any(|u| {
+        u.kind.building()
+            && profiles.get(u.type_id).is_some_and(|p| {
+                p.factory == Some(crate::rules::object_type::FactoryType::BuildingType)
+            })
+    });
+    let has_matching_factory = view.own.iter().any(|u| {
+        u.kind.building()
+            && profiles.get(u.type_id).is_some_and(|p| {
+                !p.naval_factory
+                    && matches!(
+                        (category, p.factory),
+                        (
+                            crate::rules::object_type::ObjectCategory::Infantry,
+                            Some(crate::rules::object_type::FactoryType::InfantryType),
+                        ) | (
+                            crate::rules::object_type::ObjectCategory::Vehicle,
+                            Some(crate::rules::object_type::FactoryType::UnitType),
+                        )
+                    )
+            })
+    });
+    let country = house
+        .country()
+        .and_then(|id| sim.interner().try_resolve(id));
+    let masks = country.map(|name| crate::sim::ai_buildable::CountryBuildMasks::for_country(rules, name));
+    let house_tech = house.tech_level();
+    let side_index = house.side_index();
+    let super_weapons = sim.session().game_options().super_weapons;
+    rules.type_array_ids(category).iter().any(|name| {
+        let Some(obj) = rules.object_in_category(category, name) else {
+            return false;
+        };
+        if !matches_zone(obj.movement_zone)
+            || obj.naval
+            || obj.considered_aircraft
+            || obj.jumpjet
+        {
+            return false;
+        }
+        if super::super::production::buildable(sim, rules, view.owner, obj) {
+            return true;
+        }
+        has_yard
+            && !has_matching_factory
+            && obj.tech_level >= 0
+            && obj.tech_level <= house_tech
+            && masks.is_some_and(|m| {
+                crate::sim::ai_buildable::candidate_allowed(obj, m, side_index, super_weapons, rules)
+            })
+    })
+}
+
 /// Whether its land army at home (`home_reaches`, the land units at home
 /// first) reaches the enemy base at `to`: by land now, once it mends seen
 /// bridges or breaks through walls, or not. `blocked`: its attacks found
 /// every enemy building it knows out of the land army's reach.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
 pub(crate) fn land_reach(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     memory: &Memory,
+    profiles: &Profiles,
+    state: &ArmyState,
+    ends: &[Fallen],
     home_reaches: &[Reach],
     to: (u16, u16),
     blocked: bool,
@@ -651,16 +862,17 @@ pub(crate) fn land_reach(
             LandReach::Yes
         };
     }
-    let ends = broken_ends(sim, view);
     let mut fixes: Vec<Fix> = Vec::new();
     for &reach in home_reaches.iter().take(3) {
         let Some(from) = reach_cell(sim, reach, view.base_center, 12) else {
             continue;
         };
-        if let Some(fix) = fix_in(sim, view, memory, &ends, reach.zone, from, to, false) {
+        if let Some(fix) = fix_in(sim, view, memory, state, ends, reach.zone, from, to, false) {
             fixes.push(fix);
-        } else if let Some(breaker) = breaker_of(reach.zone)
-            && let Some(fix) = fix_in(sim, view, memory, &ends, breaker, from, to, true)
+        } else if !blocked
+            && let Some(breaker) = breaker_of(reach.zone)
+            && has_wall_breacher(sim, rules, view, profiles, breaker)
+            && let Some(fix) = fix_in(sim, view, memory, state, ends, breaker, from, to, true)
         {
             fixes.push(fix);
         }
@@ -674,16 +886,24 @@ pub(crate) fn land_reach(
 
 /// The repair huts it has seen whose bridge, once mended, joins its home to
 /// a bank where its miners have work: an ore field it knows (`ore`), one of
-/// its refineries or one of its miners, out of reach from home now.
+/// its refineries or one of its miners, out of reach from home now, and whose
+/// repair hut stands on the reachable home bank.
 pub(crate) fn ore_huts(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,
     ore: &[(u16, u16)],
 ) -> Vec<u64> {
+    let zone = view
+        .own
+        .iter()
+        .find(|object| object.kind == Kind::Harvester)
+        .and_then(|object| profiles.get(object.type_id))
+        .map(|profile| profile.zone)
+        .unwrap_or(MovementZone::Normal);
     let Some(map) = sim
         .zone_grid()
-        .and_then(|grid| grid.map_for(MovementZone::Normal))
+        .and_then(|grid| grid.map_for(zone).or_else(|| grid.map_for(MovementZone::Normal)))
     else {
         return Vec::new();
     };
@@ -709,12 +929,15 @@ pub(crate) fn ore_huts(
     view.huts
         .iter()
         .filter(|hut| {
-            bridge_by(sim, hut.1)
-                .and_then(|(seed, step)| banks(map, seed, step))
-                .is_some_and(|[a, b]| {
-                    (a.0 == home && far_zones.contains(&b.0))
-                        || (b.0 == home && far_zones.contains(&a.0))
-                })
+            let Some([a, b]) = bridge_by(sim, hut.1).and_then(|bridge| bridge.banks(map)) else {
+                return false;
+            };
+            let on_a = match zone_near(map, hut.1, 3) {
+                Some(z) if z == a.0 || z == b.0 => z == a.0,
+                _ => distance_sq(hut.1, a.1) <= distance_sq(hut.1, b.1),
+            };
+            (on_a && a.0 == home && far_zones.contains(&b.0))
+                || (!on_a && b.0 == home && far_zones.contains(&a.0))
         })
         .map(|hut| hut.0)
         .collect()
