@@ -1189,10 +1189,7 @@ mod tests {
 
         let (root, assets) =
             crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
-        let config = GameConfig::load()
-            .unwrap()
-            .with_retail_directory(root)
-            .unwrap();
+        let config = GameConfig::load_with_game(Some(&root)).unwrap();
         let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
         process.reload_campaigns(&assets);
         process.return_from_loading(assets);

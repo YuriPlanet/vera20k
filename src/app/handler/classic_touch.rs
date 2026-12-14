@@ -305,7 +305,7 @@ fn can_fire(game: &MatchState) -> bool {
     let gadgets = game.match_presentation.sidebar().gadgets();
     if game.messages.editing()
         || game.input.targeting_mode().is_some()
-        || game.input.queued_order_mode() != crate::app::types::OrderMode::Move
+        || game.input.attack_move_chord()
         || game.input.skirmish_spawn().is_some()
         || game.input.ferry().armed()
         || game.input.guard_zone().armed()

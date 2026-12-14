@@ -559,9 +559,9 @@ fn apply(ctx: &mut MobileHudCtx<'_>, command: Command) -> Option<HudStep> {
             if let Some(mode) = wanted {
                 let input = &mut ctx.match_state.input;
                 let armed = match mode {
-                    OrderLock::AttackMove => {
-                        input.queued_order_mode() == crate::app::types::OrderMode::AttackMove
-                    }
+                    // The chord, apart from the
+                    // command bar's attack-move mode.
+                    OrderLock::AttackMove => input.attack_move_chord(),
                     OrderLock::ForceFire => input.touch_force_fire(),
                 };
                 // A press on the armed button disarms it, locked or not.
@@ -1594,7 +1594,7 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
         "menu": match_view.flags.menu_open,
         "aim": aim,
         "orderLock": lock,
-        "attackMove": input.queued_order_mode() == crate::app::types::OrderMode::AttackMove,
+        "attackMove": input.attack_move_chord(),
         "forceFire": input.touch_force_fire(),
         "repair": presentation.sidebar().gadgets().repair_mode_on,
         "sell": presentation.sidebar().gadgets().sell_mode_on,

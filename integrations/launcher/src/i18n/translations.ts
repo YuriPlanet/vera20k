@@ -381,7 +381,7 @@ export const I18N: Record<UiLang, Translations> = {
       inQueue: 'Players in Queue',
       searchingCount: (n) => `${n} searching`,
       streamDelay: 'Spectator Stream Delay',
-      delayRanked: '120s (Ranked)',
+      delayRanked: 'Live (0s)',
     },
     watch: {
       title: 'WATCH LIVE MATCHES',
@@ -901,7 +901,7 @@ export const I18N: Record<UiLang, Translations> = {
       inQueue: 'Spieler in Warteschlange',
       searchingCount: (n) => `${n} suchen`,
       streamDelay: 'Zuschauer-Stream-Verzögerung',
-      delayRanked: '120s (Rangliste)',
+      delayRanked: 'Live (0s)',
     },
     watch: {
       title: 'LIVE-MATCHES ANSEHEN',
@@ -1421,7 +1421,7 @@ export const I18N: Record<UiLang, Translations> = {
       inQueue: '当前队列人数',
       searchingCount: (n) => `${n} 人搜索中`,
       streamDelay: '观战数据流延迟',
-      delayRanked: '120 秒（排位赛）',
+      delayRanked: '实时直播（0 秒）',
     },
     watch: {
       title: '观战直播对局',
@@ -1941,7 +1941,7 @@ export const I18N: Record<UiLang, Translations> = {
       inQueue: 'ผู้เล่นในคิว',
       searchingCount: (n) => `กำลังค้นหา ${n} คน`,
       streamDelay: 'ดีเลย์สตรีมผู้ชม',
-      delayRanked: '120 วินาที (จัดอันดับ)',
+      delayRanked: 'สด (0 วินาที)',
     },
     watch: {
       title: 'ชมแมตช์สด',
@@ -2461,7 +2461,7 @@ export const I18N: Record<UiLang, Translations> = {
       inQueue: 'Người chơi trong hàng chờ',
       searchingCount: (n) => `${n} đang tìm`,
       streamDelay: 'Độ trễ luồng khán giả',
-      delayRanked: '120 giây (Xếp hạng)',
+      delayRanked: 'Trực tiếp (0s)',
     },
     watch: {
       title: 'XEM TRẬN ĐẤU TRỰC TIẾP',

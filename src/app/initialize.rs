@@ -313,11 +313,7 @@ impl App {
         let mut startup_problem = None;
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         let mut profile_lock = None;
-        let game_config = GameConfig::load()
-            .and_then(|config| match replay_retail_directory {
-                Some(directory) => config.with_retail_directory(directory.to_owned()),
-                None => Ok(config),
-            })
+        let game_config = GameConfig::load_with_game(replay_retail_directory)
             .inspect_err(|error| startup_problem = Some(StartupProblem::of_config_load(error)))
             .and_then(|config| {
                 // A missing installation must not consume the one-time import.
@@ -330,7 +326,9 @@ impl App {
                         profile_lock = crate::app::frontend::desktop_options::hold_game_profile(
                             config.paths.settings_dir(),
                         )
-                        .inspect_err(|error| log::warn!("Could not reserve the settings profile: {error}"))
+                        .inspect_err(|error| {
+                            log::warn!("Could not reserve the settings profile: {error}")
+                        })
                         .ok();
                     }
                     let imported =

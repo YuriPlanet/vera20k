@@ -19,14 +19,20 @@ VERA_RELAYS=203.0.113.1:5000,198.51.100.2:5000 \
 ```
 
 `VERA_RELAYS` is required: every relay address the lobby grants, as
-comma-separated IPv4:port. Each game WebSocket names its grant's relay in its
+comma-separated IPv4:port or hostname:port. Each game WebSocket names its grant's relay in its
 path (`/game/primary/203.0.113.1:5000`), and the gateway forwards it there only
 when that relay is listed; any other path is refused with 403, so browsers cannot
 reach other destinations. List a relay the lobby adds in the same deploy, or its
 browser players never pass relay admission.
+A relay the lobby's `RELAYS` names by hostname is listed the same way, as
+`relay.example.org:5000`. The lobby's grants carry the IPv4 address it resolved, so
+the gateway resolves each listed hostname at start and every minute and admits the
+addresses it finds. A failed lookup keeps the addresses admitted before it. When a
+name moves, the address it left stays admitted for two hours, so a running match can
+still reconnect there. A game path that names the hostname itself is refused.
 A browser bundle from before relay paths opens `/game/primary` and
 `/game/alternate` alone. To keep pages loaded before an upgrade playing, set
-`VERA_LEGACY_RELAY` to the one listed relay those bundles were served by; the
+`VERA_LEGACY_RELAY` to the one listed IPv4:port relay those bundles were served by; the
 gateway then forwards the bare paths there. Unset, they get 403. Remove it once
 no such page can still be open.
 `VERA_LOBBY_URL` defaults to `https://lobby.vera20k.org`. It must be an HTTPS

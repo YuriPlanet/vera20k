@@ -4,6 +4,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import dgram from 'node:dgram';
+import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { fairBudget, rateLimit } from './rate_limit.mjs';
@@ -25,7 +26,7 @@ export const LIMITS = Object.freeze({
 // src/app/shell_wol/live_service/http.rs). The lobby's trust headers, such as
 // vera-gateway-key and vera-client-address, come only from this gateway.
 const FORWARDED_HEADERS = Object.freeze(['authorization', 'content-type', 'vera-version',
-  'vera-build', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai', 'vera-language', 'vera-changes']);
+  'vera-build', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai', 'vera-all-games', 'vera-language', 'vera-changes']);
 
 function originUrl(value, allowLocalHttp = false) {
   const url = new URL(value);
@@ -46,6 +47,35 @@ function relayEndpoint(value) {
   return { host, port: Number(port) };
 }
 
+// A relay the lobby names by hostname (services' lobby/relay-hosts.js): the
+// lobby's grants carry the IPv4 address it resolved, so the gateway resolves the
+// same name and admits those addresses. The last label holds a letter, so no
+// IPv4 address reads as one.
+const HOSTNAME = /^(?=.{1,253}:)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?:\d{1,5}$/i;
+function relayHostname(value) {
+  if (typeof value !== 'string' || !HOSTNAME.test(value)) return null;
+  const at = value.lastIndexOf(':');
+  const port = value.slice(at + 1);
+  if (String(Number(port)) !== port || Number(port) < 1 || Number(port) > 65535) return null;
+  return { host: value.slice(0, at).toLowerCase(), port: Number(port) };
+}
+
+// Canonical dotted IPv4 suitable for a resolved relay: rejects 0.0.0.0/8,
+// multicast (224.0.0.0/4) and reserved/broadcast (240.0.0.0/4).
+function resolvedRelayEndpoint(value) {
+  const endpoint = relayEndpoint(value);
+  if (!endpoint) return null;
+  const first = Number(endpoint.host.split('.')[0]);
+  return first !== 0 && first < 224 ? endpoint : null;
+}
+
+// How often listed hostnames are resolved again, and how long an address a
+// name no longer resolves to stays admitted, so a running match on it can
+// still reconnect after the relay moves.
+export const RELAY_REFRESH_MS = 60 * 1000;
+export const RELAY_RETIRED_MS = 2 * 60 * 60 * 1000;
+const RELAY_RESOLVE_TIMEOUT_MS = 5 * 1000;
+
 const loopback = address => /^(::ffff:)?127\./.test(address ?? '') || address === '::1';
 
 // Open items per network, at most `maximum` each; an undefined key is not counted.
@@ -64,6 +94,7 @@ function shares(maximum) {
 
 export function createGateway({
   lobby, relays, legacyRelay, origins, allowHttp = false, clientIpHeader, lobbyKey, lanSignal,
+  resolve, now = () => Date.now(), refreshMs = RELAY_REFRESH_MS,
 }) {
   const upstream = originUrl(lobby, allowHttp);
   // Every site that serves the game: a request is answered under its own origin.
@@ -72,20 +103,59 @@ export function createGateway({
     catch { throw new Error(`VERA_WEB_ORIGIN: "${origin}" is not an HTTPS origin`); }
   }));
   if (allowed.size === 0) throw new Error('VERA_WEB_ORIGIN lists every web origin that serves the game');
-  const endpoints = (Array.isArray(relays) ? relays : []).map(relay => [relay, relayEndpoint(relay)]);
-  if (endpoints.length === 0 || endpoints.some(([, endpoint]) => !endpoint)) {
-    throw new Error('VERA_RELAYS lists every relay the lobby grants as IPv4:port');
+  const listed = Array.isArray(relays) ? relays : [];
+  const endpoints = listed.filter(relay => !relayHostname(relay)).map(relay => [relay, relayEndpoint(relay)]);
+  const names = [...new Map(listed.map(relayHostname).filter(Boolean).map(name => [`${name.host}:${name.port}`, name])).values()];
+  if (listed.length === 0 || endpoints.some(([, endpoint]) => !endpoint)) {
+    throw new Error('VERA_RELAYS lists every relay the lobby grants as IPv4:port or hostname:port');
   }
   // Each game route names its channel and relay: /game/primary/203.0.113.1:5000.
   const routes = new Map();
   for (const [relay, endpoint] of endpoints) {
     for (const channel of ['primary', 'alternate']) routes.set(`/game/${channel}/${relay}`, endpoint);
   }
+  // A listed hostname admits the addresses it resolves to now, and for
+  // RELAY_RETIRED_MS those it resolved to before: "ip:port" -> admitted until.
+  // A failed lookup keeps every address admitted as it was. Overlapping
+  // refreshes share one in-flight pass so slow lookups cannot clobber newer ones.
+  const resolved = new Map();
+  const current = new Map(names.map(name => [`${name.host}:${name.port}`, new Set()]));
+  let ownResolver = null;
+  let pendingRefresh = null;
+  const lookup = host => (resolve ? resolve(host) : ownResolver.resolve4(host));
+  function refreshRelays() {
+    if (pendingRefresh) return pendingRefresh;
+    pendingRefresh = (async () => {
+      await Promise.all(names.map(async ({ host, port }) => {
+        let addresses;
+        try { addresses = await lookup(host); } catch { return; }
+        const found = new Set((Array.isArray(addresses) ? addresses : [])
+          .map(ip => `${ip}:${port}`).filter(address => resolvedRelayEndpoint(address)));
+        if (found.size === 0) return;
+        const name = `${host}:${port}`;
+        const retiredUntil = now() + RELAY_RETIRED_MS;
+        for (const address of current.get(name)) if (!found.has(address)) resolved.set(address, retiredUntil);
+        for (const address of found) resolved.set(address, Infinity);
+        current.set(name, found);
+      }));
+      // An address another name still resolves to stays admitted without end.
+      for (const found of current.values()) for (const address of found) resolved.set(address, Infinity);
+      const at = now();
+      for (const [address, until] of resolved) if (until <= at) resolved.delete(address);
+    })().finally(() => { pendingRefresh = null; });
+    return pendingRefresh;
+  }
+  const routeOf = path => {
+    const fixed = routes.get(path);
+    if (fixed) return fixed;
+    const [, address] = /^\/game\/(?:primary|alternate)\/([^/]+)$/.exec(path) ?? [];
+    return address && resolved.get(address) > now() ? relayEndpoint(address) : undefined;
+  };
   // A browser bundle from before relay paths opens /game/<channel> alone. While
   // such pages may still be open, an operator names the one relay they reach.
   if (legacyRelay !== undefined) {
     const endpoint = endpoints.find(([relay]) => relay === legacyRelay)?.[1];
-    if (!endpoint) throw new Error('VERA_LEGACY_RELAY must be one of VERA_RELAYS');
+    if (!endpoint) throw new Error('VERA_LEGACY_RELAY must be one of VERA_RELAYS (IPv4:port)');
     for (const channel of ['primary', 'alternate']) routes.set(`/game/${channel}`, endpoint);
   }
   if (lobbyKey !== undefined && !(typeof lobbyKey === 'string' && lobbyKey.length >= 32)) {
@@ -232,7 +302,7 @@ export function createGateway({
       signaling.upgrade(req, socket, head, url);
       return;
     }
-    const relay = routes.get(req.url);
+    const relay = routeOf(req.url);
     const network = networkOf(req);
     // Only an admissible upgrade spends the gateway's handshake budget.
     if (closing || !allowed.has(req.headers.origin) || !relay || network === null
@@ -333,10 +403,23 @@ export function createGateway({
       ws.send(data, { binary: true }, error => { if (error) finish(); });
     });
   });
+  // Resolution starts only once every option is valid, so a refused
+  // configuration leaves no timer or resolver behind.
+  if (names.length && !resolve) {
+    ownResolver = new dns.promises.Resolver({ timeout: RELAY_RESOLVE_TIMEOUT_MS, tries: 2 });
+  }
+  const refreshing = names.length ? refreshRelays() : Promise.resolve();
+  const refreshTimer = names.length ? setInterval(refreshRelays, refreshMs) : null;
+  refreshTimer?.unref?.();
   return {
     server,
+    // Settles once the first resolution of the listed hostnames does.
+    ready: refreshing,
+    refreshRelays,
     async close() {
       closing = true;
+      if (refreshTimer) clearInterval(refreshTimer);
+      ownResolver?.cancel();
       for (const finish of closeSockets.values()) finish();
       for (const cleanup of exchanges) cleanup();
       signaling?.close();

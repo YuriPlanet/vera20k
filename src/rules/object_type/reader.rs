@@ -475,6 +475,13 @@ impl ObjectType {
             } else {
                 None
             },
+            guard_retry_delay: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section.read_phobos_nullable_partial_int_pair("GuardRetryDelay", None)
+                })
+            } else {
+                None
+            },
             speed: section.read_techno_speed("Speed", 0),
             // Phobos `UnitTypeExt::DamagedSpeed` (`Nullable<double>`): the
             // Drive/Ship damaged-mover multiplier. It lives on UnitTypeExt, so
@@ -789,9 +796,9 @@ impl ObjectType {
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
-            #[cfg(feature = "phobos")]
-            phobos_invulnerability:
-                crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section),
+            phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
+            }),
             // Replaced by the ordered retained Type reader in RuleSet.
             lepton_mind_control_offset: DEFAULT_LEPTON_MIND_CONTROL_OFFSET,
             build_cat: section
@@ -1613,6 +1620,11 @@ impl ObjectType {
             undeploy_delay: section.read_int("UndeployDelay", -1),
             fire_angle: section.read_int("FireAngle", 8),
             deploy_fire_weapon: section.read_int("DeployFireWeapon", 1),
+            deploy_fire_delay: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("DeployFireDelay", None))
+            } else {
+                None
+            },
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
             infantry_auto_deploy: if category == ObjectCategory::Infantry {
@@ -1711,6 +1723,9 @@ impl ObjectType {
             },
             hospital,
             bunkerable: section.read_bool("Bunkerable", category == ObjectCategory::Vehicle),
+            bunkerable_anyway: phobos_read(|| {
+                category == ObjectCategory::Vehicle && section.read_bool("BunkerableAnyway", false)
+            }),
             // Constructor values: the ordered Rules processor owns the
             // per-pass weapon block and RuleSet publishes its arrays.
             weapon_list: vec![None; WEAPON_SLOT_COUNT],
@@ -1803,6 +1818,11 @@ impl ObjectType {
             unit_repair: section.read_bool("UnitRepair", false),
             unit_reload: section.read_bool("UnitReload", false),
             bunker: section.read_bool("Bunker", false),
+            bunker_state_update_delay: phobos_read(|| {
+                (category == ObjectCategory::Building)
+                    .then(|| section.read_phobos_nullable_int("BunkerStateUpdateDelay", None))
+                    .flatten()
+            }),
             helipad: section.read_bool("Helipad", false),
             number_of_docks,
             // Phobos BuildingTypeExt docking headings. Only a BuildingType
@@ -1845,10 +1865,16 @@ impl ObjectType {
             can_be_hidden: true,
             silo_damage: false,
             refinery_use_normal_active_anim: false,
+            phobos_aircraft_docking_dir_default_to_pose_dir: None,
             custom_palette: None,
             reveal_to_all: section.read_bool("RevealToAll", false),
             reveal_to_all_radius: if category == ObjectCategory::Building {
                 phobos_read(|| section.read_phobos_nullable_int("RevealToAll.Radius", None))
+            } else {
+                None
+            },
+            no_alpha_image_on_buildup: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("NoAlphaImageOnBuildup", None))
             } else {
                 None
             },

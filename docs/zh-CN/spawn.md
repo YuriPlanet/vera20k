@@ -20,7 +20,7 @@ vera20k --probe --version
 两者都打印探测结果的 `version` 和 `build_identity`（见下），不输出其他内容，也不需要游戏文件夹、原版文件或规则：
 
 ```json
-{"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":true,"npatch":true,"verax":true,"target":"macos","commit":"00f524cc8…"}}
+{"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":false,"npatch":true,"target":"macos","commit":"00f524cc8…"}}
 ```
 
 `package_version` 来自 `Cargo.toml`，发布构建在生成后会立刻提升它，因此开发构建会写出它将要导向的发布版本。`commit` 是构建器在构建时写入 `VERA20K_COMMIT` 的提交（发布工作流会这样做），否则为 `null`。`commit` 和 `target` 都不决定谁能一起游戏；`version` 才决定。

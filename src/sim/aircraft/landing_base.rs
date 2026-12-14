@@ -67,23 +67,64 @@ pub(crate) fn landing_base(
     }
 }
 
-/// The building-side half of Phobos `AircraftExt::GetLandingDir`: an
-/// `AircraftDockingDir(N)` override for the aircraft's dock slot, or its slot-0
-/// fallback. The caller decides whether Phobos plays; production and Grand
-/// Opening use the same owner as a flight update.
+/// What Phobos `AircraftExt::GetLandingDir` takes from a building dock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhobosDockDirection {
+    /// A per-slot or slot-0 `AircraftDockingDir*` byte wins.
+    Override(u8),
+    /// No explicit direction and `AircraftDockingDir.DefaultToPoseDir` is off:
+    /// a non-production landing uses the building's current facing.
+    BuildingFacing,
+    /// Fall through to the aircraft's `LandingDir`, `PoseDir` or
+    /// `PoseDir.Production`.
+    Fallback,
+}
+
+impl PhobosDockDirection {
+    /// The explicit `AircraftDockingDir*` byte, if one applies.
+    pub(crate) fn override_dir(self) -> Option<u8> {
+        match self {
+            Self::Override(dir) => Some(dir),
+            Self::BuildingFacing | Self::Fallback => None,
+        }
+    }
+}
+
+/// The building-side half of Phobos `AircraftExt::GetLandingDir`
+/// (`src/Ext/Aircraft/Body.cpp:128-193`): an `AircraftDockingDir(N)` override
+/// for the aircraft's dock slot or its slot-0 fallback. With no explicit
+/// direction, a false effective `AircraftDockingDir.DefaultToPoseDir` returns
+/// the building's current facing for a non-production query; the
+/// `isProduction` flag skips that branch exactly as Phobos does, so the
+/// production and Grand Opening hooks still reach `PoseDir.Production`.
+/// The caller reads the building facing; this helper only names the branch.
 pub(crate) fn phobos_dock_direction(
     building: &GameEntity,
     aircraft_id: Option<u64>,
+    is_production: bool,
     rules: &RuleSet,
     interner: &StringInterner,
-) -> Option<u8> {
-    if building.category() != EntityCategory::Structure {
-        return None;
+) -> PhobosDockDirection {
+    if !rules.phobos() || building.category() != EntityCategory::Structure {
+        return PhobosDockDirection::Fallback;
     }
-    let object =
-        interner.object_type_in_category(building.type_ref(), building.category().into(), rules)?;
+    let Some(object) =
+        interner.object_type_in_category(building.type_ref(), building.category().into(), rules)
+    else {
+        return PhobosDockDirection::Fallback;
+    };
     let slot = aircraft_id.and_then(|id| building.seldom.radio_contacts.find_slot(id));
-    object.phobos_aircraft_docking_dir(slot)
+    if let Some(dir) = object.phobos_aircraft_docking_dir(slot) {
+        return PhobosDockDirection::Override(dir);
+    }
+    if !is_production
+        && !object.phobos_aircraft_docking_dir_default_to_pose_dir(
+            rules.general.aircraft_docking_dir_default_to_pose_dir,
+        )
+    {
+        return PhobosDockDirection::BuildingFacing;
+    }
+    PhobosDockDirection::Fallback
 }
 
 /// `AircraftClass::Landing_Direction @ 0x0041B760` (IFlyControl `+0x10`):
@@ -97,11 +138,14 @@ pub(crate) fn phobos_dock_direction(
 /// With Phobos on, this is the stock `Landing_Direction` plus
 /// `AircraftExt::GetLandingDir` at the flight-update hook `0x4CF31C`:
 /// a building link's `AircraftDockingDir(N)` (slot 0 when the linked slot has
-/// no override) wins, then the aircraft's `LandingDir`; a negative
-/// `LandingDir` on an `AirportBound=false` aircraft returns the current body
-/// heading. A dock or link landing defaults to PoseDir as a 256-way byte
-/// (`byte << 8`); a field landing defaults to `PoseDir.Field`, whose default
-/// is 32 × PoseDir so the stock eight-way field heading is preserved.
+/// no override) wins. With no docking override, a false effective
+/// `AircraftDockingDir.DefaultToPoseDir` uses the building's current
+/// `PrimaryFacing`; true falls through to the aircraft's `LandingDir`. A
+/// negative `LandingDir` on an `AirportBound=false` aircraft returns the
+/// current body heading. A dock or link landing defaults to PoseDir as a
+/// 256-way byte (`byte << 8`); a field landing defaults to `PoseDir.Field`,
+/// whose default is 32 × PoseDir so the stock eight-way field heading is
+/// preserved.
 ///
 /// A contact in a later slot with slot 0 empty would make native read a
 /// facing at address `0x388`; aircraft radios hold one slot, so VERA reads
@@ -114,10 +158,6 @@ pub(crate) fn landing_direction(
     rules: &RuleSet,
     interner: &StringInterner,
 ) -> u16 {
-    let docking_dir = |building: &GameEntity| {
-        phobos_dock_direction(building, Some(entity.stable_id()), rules, interner)
-            .map(|dir| u16::from(dir) << 8)
-    };
     let dir8 = |facing: u16| u16::from(crate::util::direction_tables::dir_from_facing16(facing));
     let contact = entity
         .seldom
@@ -153,11 +193,17 @@ pub(crate) fn landing_direction(
     let airport_bound = object.airport_bound;
 
     if let Some(contact) = contact {
-        let building_dir = (contact.category() == EntityCategory::Structure)
-            .then(|| docking_dir(contact))
-            .flatten();
-        if let Some(dir) = building_dir {
-            return dir;
+        if contact.category() == EntityCategory::Structure {
+            match phobos_dock_direction(contact, Some(entity.stable_id()), false, rules, interner) {
+                PhobosDockDirection::Override(dir) => return u16::from(dir) << 8,
+                PhobosDockDirection::BuildingFacing => {
+                    return entities
+                        .body_facing_current(contact.stable_id(), frame)
+                        .expect("live contact")
+                        & 0xFF00;
+                }
+                PhobosDockDirection::Fallback => {}
+            }
         }
         // Phobos returns the link's facing for a non-building link on an
         // AirportBound=false aircraft before consulting LandingDir. Its
@@ -193,19 +239,29 @@ pub(crate) fn landing_direction(
 #[cfg(all(test, tests_sim_a_b))]
 mod tests {
     use super::*;
+    use crate::rules::art_data::ArtRegistry;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::object_type::ObjectType;
     use crate::sim::movement::FacingClass;
     use crate::sim::world::Simulation;
 
-    fn rules(pose_dir: i32, aircraft: &str, building: &str) -> RuleSet {
+    fn rules_with_audio(
+        pose_dir: i32,
+        audio_visual: &str,
+        aircraft: &str,
+        building: &str,
+    ) -> RuleSet {
         RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[AudioVisual]\nPoseDir={pose_dir}\n\
+            "[AudioVisual]\nPoseDir={pose_dir}\n{audio_visual}\
              [AircraftTypes]\n0=PLANE\n[BuildingTypes]\n0=PAD\n\
              [PLANE]\nStrength=100\n{aircraft}\
              [PAD]\nStrength=100\n{building}"
         )))
         .unwrap()
+    }
+
+    fn rules(pose_dir: i32, aircraft: &str, building: &str) -> RuleSet {
+        rules_with_audio(pose_dir, "", aircraft, building)
     }
 
     fn scene(body_facing: u16) -> Simulation {
@@ -252,6 +308,156 @@ mod tests {
 
     fn object<'a>(rules: &'a RuleSet, id: &str) -> &'a ObjectType {
         rules.object(id).unwrap()
+    }
+
+    #[test]
+    fn phobos_reads_docking_default_to_pose_dir() {
+        let defaults = rules(7, "", "");
+        assert!(defaults.general.aircraft_docking_dir_default_to_pose_dir);
+        assert!(
+            object(&defaults, "PAD").phobos_aircraft_docking_dir_default_to_pose_dir(true),
+            "an absent ART override inherits the global true default"
+        );
+
+        let mut rules = rules_with_audio(
+            7,
+            "AircraftDockingDir.DefaultToPoseDir=no\n",
+            "",
+            "NumberOfDocks=1\n",
+        );
+        assert!(
+            rules.phobos(),
+            "the global docking default is a Phobos input"
+        );
+        assert!(!rules.general.aircraft_docking_dir_default_to_pose_dir);
+        assert!(
+            !object(&rules, "PAD").phobos_aircraft_docking_dir_default_to_pose_dir(false)
+        );
+        rules.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(
+            "[PAD]\nAircraftDockingDir.DefaultToPoseDir=yes\n",
+        )));
+        assert!(
+            object(&rules, "PAD").phobos_aircraft_docking_dir_default_to_pose_dir(false),
+            "the BuildingType ART key overrides the global value"
+        );
+    }
+
+    #[test]
+    fn docking_default_false_uses_the_building_facing_before_landing_dir() {
+        let rules = rules_with_audio(
+            3,
+            "AircraftDockingDir.DefaultToPoseDir=no\n",
+            "AirportBound=yes\nLandingDir=17\n",
+            "NumberOfDocks=2\n",
+        );
+        assert!(rules.phobos());
+        let mut sim = scene(0);
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(2)
+            .expect("pad") = FacingClass::new(0x4000, 4);
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 1);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 2);
+        assert_eq!(
+            direction(&sim, &rules, 0),
+            0x4000,
+            "false uses the building's current facing, not LandingDir or PoseDir"
+        );
+    }
+
+    #[test]
+    fn building_art_docking_default_can_override_the_global_value() {
+        let mut disabled = rules(3, "AirportBound=yes\nLandingDir=17\n", "NumberOfDocks=2\n");
+        disabled.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(
+            "[PAD]\nAircraftDockingDir.DefaultToPoseDir=no\n",
+        )));
+        let mut sim = scene(0);
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(2)
+            .expect("pad") = FacingClass::new(0x4000, 4);
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 1);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 2);
+        assert!(disabled.general.aircraft_docking_dir_default_to_pose_dir);
+        assert_eq!(
+            direction(&sim, &disabled, 0),
+            0x4000,
+            "an ART no overrides the global true default"
+        );
+
+        let mut enabled = rules_with_audio(
+            3,
+            "AircraftDockingDir.DefaultToPoseDir=no\n",
+            "",
+            "NumberOfDocks=2\n",
+        );
+        enabled.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(
+            "[PAD]\nAircraftDockingDir.DefaultToPoseDir=yes\n",
+        )));
+        assert!(!enabled.general.aircraft_docking_dir_default_to_pose_dir);
+        assert_eq!(
+            direction(&sim, &enabled, 0),
+            3u16 << 8,
+            "an ART yes overrides the global false default"
+        );
+    }
+
+    #[test]
+    fn explicit_docking_dir_wins_over_default_false() {
+        let rules = rules_with_audio(
+            3,
+            "AircraftDockingDir.DefaultToPoseDir=no\n",
+            "AirportBound=yes\nLandingDir=17\n",
+            "NumberOfDocks=2\nAircraftDockingDir=33\n",
+        );
+        let mut sim = scene(0);
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(2)
+            .expect("pad") = FacingClass::new(0x4000, 4);
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 1);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .set_slot(0, 2);
+        assert_eq!(
+            direction(&sim, &rules, 0),
+            33u16 << 8,
+            "the explicit docking byte remains highest priority"
+        );
     }
 
     #[test]

@@ -429,6 +429,8 @@ fn original_game_refusal(
             OriginalGameChange::ChangedFiles(_) => CHANGED_FILES,
             OriginalGameChange::Unpatched => "VERA:QuickMatchUnpatched",
             OriginalGameChange::EditedOriginalFiles(_) => EDITED_FILES,
+            // Detected lazily on refused match starts, never in `online_original_game_changes`.
+            OriginalGameChange::EditedOriginalArt => return None,
         },
     )
 }

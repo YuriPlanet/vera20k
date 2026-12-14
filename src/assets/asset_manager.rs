@@ -2140,6 +2140,44 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             .collect()
     }
 
+    /// The active theater name last installed by [`Self::activate_theater_archives`].
+    pub fn active_theater(&self) -> Option<&str> {
+        self.active_theater.as_deref()
+    }
+
+    /// Build an isolated read-only store searching only `archives` in order,
+    /// with no loose files, mod folder, or room INI overrides.
+    pub fn from_archives_only(archives: Vec<(String, MixArchive)>) -> Self {
+        let mut manager = Self {
+            archives: archives
+                .into_iter()
+                .map(|(name, archive)| NamedArchive { name, archive })
+                .collect(),
+            deferred_md_archives: Vec::new(),
+            archive_catalog: Vec::new(),
+            lookup_index: HashMap::new(),
+            mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
+            loose_files: HashMap::new(),
+            audio_pairs: Vec::new(),
+            ini_roots: Default::default(),
+            archive_names: Default::default(),
+            active_theater: None,
+            active_theater_archives: Vec::new(),
+            active_sidebar_archives: Vec::new(),
+            ra2_dir: PathBuf::new(),
+            mod_dir: None,
+            client_install: None,
+            ares_setting: Default::default(),
+            kratos_setting: Default::default(),
+            npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
+            pinned_names: None,
+        };
+        manager.rebuild_indexes();
+        manager
+    }
+
     /// The archives name lookups search, in search order, with their names.
     pub fn registered_archives(&self) -> impl Iterator<Item = (&str, &MixArchive)> {
         self.archives

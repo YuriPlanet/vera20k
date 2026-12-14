@@ -227,7 +227,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Vista previa en WebAssembly](../en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
 - [Guía de modding](../en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
 - [Perfiles INI](../en/ini-roots.md): elegir los archivos de reglas, arte e IA.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) y [VeraX](../en/verax.md): compatibilidad con las extensiones y sus limitaciones.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) y [NPatch](../en/npatch.md): compatibilidad con las extensiones y sus limitaciones.
 - [Visión general del motor](../en/index.md): organización del código y cómo encajan las piezas del motor.
 - [Herramientas para desarrolladores](../../tools/README.md): compilaciones, pruebas e inspección de recursos.
 - [Pruebas de mapas](../../tools/map_observation.md): escenarios con scripts, capturas de pantalla y observación de partidas.

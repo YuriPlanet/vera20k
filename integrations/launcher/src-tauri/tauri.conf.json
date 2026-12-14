@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VERA 20000 LAUNCHER",
+  "productName": "VERA20K Launcher",
   "identifier": "org.yuriplanet.vera20k.desktop-launcher",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "VERA 20000 LAUNCHER",
+        "title": "VERA20K Launcher",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
@@ -44,13 +44,16 @@
       "icons/64x64.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.png",
+      "icons/256x256.png",
+      "icons/512x512.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],
     "linux": {
       "deb": {
-        "depends": ["libwebkit2gtk-4.1-0 (>= 2.40)"]
+        "depends": ["libwebkit2gtk-4.1-0 (>= 2.40)"],
+        "conflicts": ["vera-20000-launcher", "vera-20-000-launcher"],
+        "replaces": ["vera-20000-launcher", "vera-20-000-launcher"]
       }
     },
     "macOS": {
@@ -62,6 +65,7 @@
       },
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "nsis/hooks.nsh",
         "languages": [
           "English",
           "SimpChinese",

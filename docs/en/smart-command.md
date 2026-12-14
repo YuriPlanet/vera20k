@@ -113,4 +113,6 @@ The count is the number of orders actually scheduled, never a guess.
 - `src/app/input/autoload.rs` — the transport-loading planner reused by mode 1.
 - `src/app/input/dispatch.rs` — routes `HotkeyCommand::AutoLoad` to the smart
   command.
-- See [VeraX](verax.md) for the extension namespace this hotkey moved out of.
+- The original transport-loading idea follows a video by Bilibili user
+  [335956233](https://space.bilibili.com/335956233); VERA implements its own
+  allocation, range and command policy without third-party binaries or source.

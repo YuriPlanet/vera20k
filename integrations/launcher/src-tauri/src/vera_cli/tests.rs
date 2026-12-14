@@ -685,7 +685,6 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
             "network_build": "deadbeef",
             "phobos": true,
             "npatch": false,
-            "verax": true,
             "target": "aarch64-apple-darwin",
             "commit": "abc123"
         },
@@ -704,7 +703,6 @@ fn typed_ipc_reports_roundtrip_wire_schema_and_preserve_extra_fields() {
             "network_build": "deadbeef",
             "phobos": false,
             "npatch": false,
-            "verax": false,
             "target": "aarch64-apple-darwin",
             "commit": null
         },

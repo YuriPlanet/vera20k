@@ -97,6 +97,7 @@ pub(super) fn apply_response(
             lobby_visits,
             campaign_rooms,
             official_rulesets,
+            auto_ready_option,
         } if attempt == service.auth_attempt()
             && state
                 .frontend
@@ -136,6 +137,7 @@ pub(super) fn apply_response(
                     lobby_visits,
                     campaign_rooms,
                     official_rulesets,
+                    auto_ready_option,
                 })),
             );
         }
@@ -550,7 +552,7 @@ pub(super) fn apply_response(
             "renew_watch" if failure != http::CommandFailure::Retryable => {
                 service.set_relay_renewal_due(None);
             }
-            "renew_watch" | "unwatch" => {}
+            "renew_watch" | "unwatch" | "kick_watcher" | "unban_watcher" => {}
             "relay_ready" | "latency_ready" => {
                 if !service.report_failed(id, failure, Instant::now()) {
                     notice(

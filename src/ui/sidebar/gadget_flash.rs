@@ -185,7 +185,7 @@ pub struct SidebarGadgetState {
     /// only at 4FC1DE/4FC1E7): a match that is over reopens it (4FC591). Like
     /// the global, nothing clears it at a new match.
     pub command_bar_open_at_defeat: bool,
-    pub command_pressed: [bool; 11],
+    pub command_pressed: [bool; super::command_bar::COMMAND_NAMES.len()],
     pub command_thumb_pressed: bool,
 }
 

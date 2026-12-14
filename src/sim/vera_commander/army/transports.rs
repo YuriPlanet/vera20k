@@ -115,6 +115,14 @@ pub(super) fn ferry(
     }
     let Some(&(_, target_id, _)) = targets.first() else {
         // Nothing over the water: trips not yet under way end at home.
+        if tuning.finish_crossings {
+            // Those under way land where they were going and come home
+            // (`FinishCrossings=`): the land army reaches the enemy now (a
+            // bridge was mended behind them), but their passengers are out
+            // on the water.
+            finish_trips(view, state, orders, frame);
+            return Vec::new();
+        }
         for trip in &mut state.trips {
             if matches!(trip.leg, Leg::Boarding | Leg::Ready) {
                 if own(trip.transport).is_some_and(|transport| transport.passengers > 0) {
@@ -173,11 +181,24 @@ pub(super) fn ferry(
             .any(|&(_, id, _)| Some(id) == state.landing_target)
         {
             // The old target is gone or seen, and no new one has a landing.
+            // With `FinishCrossings=`, wind down trips already out instead of
+            // boarding new waves onto the stale shore.
+            if tuning.finish_crossings {
+                if !under_way {
+                    state.landing = None;
+                    state.landing_target = None;
+                }
+                finish_trips(view, state, orders, frame);
+                return Vec::new();
+            }
             state.landing = None;
             state.landing_target = None;
         }
     }
     let Some(landing) = state.landing else {
+        if tuning.finish_crossings && !state.trips.is_empty() {
+            finish_trips(view, state, orders, frame);
+        }
         return Vec::new();
     };
     // Transports at home without a trip board the strongest units that fit,
@@ -328,14 +349,65 @@ pub(super) fn ferry(
             state.trips[index].frame = frame;
         }
     }
-    // Crossing, landing and coming home.
+    sail(view, state, orders, Some(landing), frame);
+    boarding
+}
+
+/// Wind down ferry trips when no active landing target remains (`FinishCrossings=`):
+/// unload and drop home trips (`Boarding`/`Ready`), sail trips already out to
+/// completion or back home, and clear the landing once no trips remain.
+fn finish_trips(view: &View, state: &mut ArmyState, orders: &mut Orders<'_>, frame: u32) {
+    let own = |id: u64| view.own.iter().find(|object| object.id == id);
+    for trip in &state.trips {
+        if matches!(trip.leg, Leg::Boarding | Leg::Ready)
+            && own(trip.transport).is_some_and(|transport| transport.passengers > 0)
+        {
+            orders.unload(trip.transport);
+        }
+    }
+    state
+        .trips
+        .retain(|trip| !matches!(trip.leg, Leg::Boarding | Leg::Ready));
+    if !state.trips.is_empty() {
+        sail(view, state, orders, state.landing, frame);
+    }
+    if state.trips.is_empty() {
+        state.landing = None;
+        state.landing_target = None;
+    }
+}
+
+/// Crossing to `landing`, landing and coming home; trips home again end.
+fn sail(
+    view: &View,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    landing: Option<(u16, u16)>,
+    frame: u32,
+) {
+    let own = |id: u64| view.own.iter().find(|object| object.id == id);
     for index in 0..state.trips.len() {
         let trip = state.trips[index].clone();
         let Some(transport) = own(trip.transport) else {
             continue;
         };
         match trip.leg {
+            Leg::Crossing | Leg::Landing if landing.is_none() => {
+                if transport.passengers == 0 {
+                    state.trips[index].leg = Leg::Returning;
+                    state.trips[index].frame = frame;
+                    state.trips[index].passengers.clear();
+                } else if frame.saturating_sub(trip.frame) > 3000 {
+                    state.trips[index].leg = Leg::Returning;
+                    state.trips[index].passengers.clear();
+                } else if distance_sq(transport.cell, state.rally) <= 64 {
+                    orders.unload(transport.id);
+                } else {
+                    orders.move_to(state, &[transport], state.rally);
+                }
+            }
             Leg::Crossing => {
+                let landing = landing.expect("checked above");
                 let there = distance_sq(transport.cell, landing) <= 9;
                 let stuck = frame.saturating_sub(trip.frame) > 3000
                     || (transport.mission.is_none_or(|mission| {
@@ -354,6 +426,7 @@ pub(super) fn ferry(
                 }
             }
             Leg::Landing => {
+                let landing = landing.expect("checked above");
                 if transport.passengers == 0 {
                     state.trips[index].leg = Leg::Returning;
                     state.trips[index].frame = frame;
@@ -381,7 +454,6 @@ pub(super) fn ferry(
                     && frame.saturating_sub(trip.frame) < 3000
             })
     });
-    boarding
 }
 
 /// Where transports land for `target`: land that reaches the target, that
