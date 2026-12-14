@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/rfcs/0001-wasm-extension-modules-api.md)
 
-Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.6.4, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
+Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.6.5, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 
 ## Contents
 
@@ -927,7 +927,7 @@ Ares actions return `Unsupported` when Ares is disabled.
 
 ### 5.3 Atomic actions
 
-Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`). 1043 and 1044 are reserved (`AttachRoutine`, `DetachRoutine`, engine-side micro routines, later). Code-only actions pass variable-length data through `action`. Actions not documented as returning a handle give a value of 0, and the status is returned by the same call. `Modify` and `RemoveModifiers` take a house for the house properties (0.3.0: `BuildTimeMultiplier`) and an object for the rest.
+Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`). Code-only actions pass variable-length data through `action`. Actions not documented as returning a handle give a value of 0, and the status is returned by the same call. `Modify` and `RemoveModifiers` take a house for the house properties (0.3.0: `BuildTimeMultiplier`) and an object for the rest.
 
 | # | Name | Target | Parameters | Effect and nonzero result | RNG | Tier |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -973,6 +973,8 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | 1039 | `AddTeamMember` | Object | `other` team | Joins a team subject to admission checks | none | later |
 | 1040 | `RemoveTeamMember` | Object | — | Leaves the current team | none | later |
 | 1042 | `RaiseEvent` | Object (object event) or any (global event) | `id` event ID. `other`, `value`, `value2`, `house` are written to the record | Raises module event `ModuleEvent` ([RFC 6h](0001-wasm-extension-modules.md#6h-ini-registration)). `Gone` if the target of an object event is not an existing object. An unregistered event ID is an invalid argument. INI spelling is `RaiseEvent(target,event name,value,value2)` | none | v1 |
+| 1043 | `AttachRoutine` | Object | `id` `RoutineKind` (0 `Retreat`, 1 `Kite`, 2 `SpyApproach`, 3 `AirSplit`), `arg` health floor permille (`0` default 250, `-1` disables floor — on `Retreat`, retreats unconditionally until reaching `cell` or clearing threats, `1..=1000`), `arg2` standoff cells (`0` default 3, `1..=64`), `value` threat-scan radius cells (`0` default 8, `1..=64`), `value2` cadence hold frames (`0` default 15, `1..=600`), `cell` optional rally post (`Retreat`/`Kite`; off-map cell returns `NotFound`), `other` target building (required for `SpyApproach`; ignored otherwise) (code only) | Attaches a deterministic engine-side micro routine (0.6.5, [RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)). Replaces any prior routine owned by the same module origin on the object; refuses overwriting another origin's routine. `Refused` for buildings, aircraft on `Kite`/`SpyApproach`, non-aircraft on `AirSplit`, ineligible capture/infiltrate pairs on `SpyApproach`, human/player-controlled/defeated houses, bot-seat isolation violations, or at the 512-per-origin routine cap; invalid `RoutineKind` or out-of-range parameters are invalid arguments | none | preview |
+| 1044 | `DetachRoutine` | Object | `id` `RoutineKind`, or −1 for any kind (code only) | Removes the routine attached by this module origin on the object if `id` matches (or −1), returning `Ok(0)` idempotently when none matched (0.6.5). `Gone` if the object does not exist; `Refused` on another bot seat's unit (or for a bot, any unit outside its seat); unknown `RoutineKind` other than −1 is an invalid argument | none | preview |
 | 1046 | `DetachAnim` | Object | `id` animation, or −1 for all (code only: INI names one animation) | Removes the animations this module origin's `AttachAnim` keeps on the object | none | preview |
 | 1045 | `SetFacing` | Object | `value` body facing 0..255 | Turns the body through the active locomotor (rotating at its rate where the locomotor does, snapping where it snaps). `Refused` without a locomotor | none | preview |
 
@@ -1576,7 +1578,8 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 25 | `Domain` | Bits: 0 `Production`, 1 `Forces`, 2 `Abilities`, 3 `SuperWeapons` ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)) |
 | 26 | `RefuseReason` | 0 `Other`, 1 `Gone`, 2 `IgnoresOrders`, 3 `IllegalTarget`, 4 `Prerequisite`, 5 `CannotAfford`, 6 `QueueFull`, 7 `CannotPlace`, 8 `NotReady`, 9 `Vetoed` (vetoed by `CommandAllowed` or `ProductionQueued`), 10 `RateLimited` |
 | 27 | `EngageResult` | 0 `Ok`, 1 `Illegal`, 2 `OutOfRange`, 3 `NoDamage` |
-| 28 | `CommandIssuer` | 0 `Player`, 1 `ClientModule` (best-effort tagged locally on `SimEvent` delivery for this client's `client_send_order`), 2 `SimModule` (a simulation module's `order` or the VERA AI commander) (`Commanded.id`, 0.6.4) |
+| 28 | `CommandIssuer` | 0 `Player`, 1 `ClientModule` (best-effort tagged locally on `SimEvent` delivery for this client's `client_send_order`), 2 `SimModule` (a simulation module's `order`, an attached micro routine, or the VERA AI commander) (`Commanded.id`, 0.6.4) |
+| 29 | `RoutineKind` | 0 `Retreat`, 1 `Kite`, 2 `SpyApproach`, 3 `AirSplit` (`AttachRoutine` 1043 / `DetachRoutine` 1044 `id`, 0.6.5) |
 
 **Commands** (`Command` and the fields of `Order`, for `order` and `client_send_order`). Fields marked — are zero. An order that violates this table returns `Refused`. See section 9 for tiers.
 

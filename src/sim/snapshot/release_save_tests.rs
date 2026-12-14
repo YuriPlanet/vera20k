@@ -124,6 +124,7 @@ released_saves! {
     phobos_terrain_objects: "phobos-terrain-objects", 0xA82C_EA1A, Skirmish;
     phobos_factory_restrictions: "phobos-factory-restrictions", 0x954F_3458, Skirmish;
     wide_overlay_ids: "wide-overlay-ids", 0x8552_7908, Skirmish;
+    module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

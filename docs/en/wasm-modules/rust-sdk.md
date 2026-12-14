@@ -673,7 +673,7 @@ let me = House(seat.unwrap_or(0)); // House(0) is no seat
 | `set` | `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
 | `trigger_create` | Triggers whose actions are all `Module` deliveries, with no decision | Any other action, or a decision (`decide_key`) |
 | `trigger_remove`, `trigger_bind`, `trigger_unbind` | Its own triggers | Another module's triggers |
-| `action` | `AddMoney` on its own house | Every other action |
+| `action` | `AddMoney` on its own house; `AttachRoutine` and `DetachRoutine` on its own units (up to 512 per seat) | Every other action |
 | `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
 
 The mod's and the map's modules cannot order, set missions on or claim a bot's house.

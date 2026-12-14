@@ -333,6 +333,11 @@ impl DomainClaims {
         true
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seat_bot_for_test(&mut self, index: u32, seat: u8) -> bool {
+        self.seat_bot(index, seat)
+    }
+
     /// Releases every bit `source` holds; the seats stay seats.
     pub(crate) fn release(&mut self, source: ModuleSource) {
         for claim in self

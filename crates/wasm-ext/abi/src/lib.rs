@@ -324,6 +324,18 @@ pub const ENGAGE_ILLEGAL: i64 = 1;
 pub const ENGAGE_OUT_OF_RANGE: i64 = 2;
 pub const ENGAGE_NO_DAMAGE: i64 = 3;
 
+/// `RoutineKind` (appendix 8.3, enum 29): `AttachRoutine` (1043) and `DetachRoutine` (1044) `id`.
+pub mod routine_kind {
+    /// Break off a hurt unit to a rally post or away from the nearest threat.
+    pub const RETREAT: i32 = 0;
+    /// Engage, step back while weapon reloads, then re-engage.
+    pub const KITE: i32 = 1;
+    /// Hold a spy/capturer clear of nearby hostiles, then capture the target building.
+    pub const SPY_APPROACH: i32 = 2;
+    /// Rotate an aircraft's attack target across nearby threats to split fire.
+    pub const AIR_SPLIT: i32 = 3;
+}
+
 /// Factory kinds of the `Factory.<Kind>.*` properties and `TakeProduct`'s
 /// value (appendix 7.5, 8.3), in that order.
 pub const FACTORY_KINDS: [&str; 6] = [

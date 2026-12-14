@@ -53,7 +53,7 @@ pub use vera20k_wasm_ext_abi::{
     STOCK_ACTIONS, STOCK_EVENTS, SimHost, Source, Status, TABLE_ACTION, TABLE_NAME_KIND,
     TABLE_PROPERTY, TABLE_SCOPE, TriggerDef, VarDecl, VarScope, Visibility, action_kind_id,
     action_kind_name, client, command_issuer, decide, event_kind_id, ini_name_valid, notify_id,
-    property_id, property_name, refuse_reason, triggers,
+    property_id, property_name, refuse_reason, routine_kind, triggers,
 };
 
 pub use client_module::ClientModuleOn;

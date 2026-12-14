@@ -39,6 +39,7 @@ pub mod motion;
 pub mod order_types;
 pub mod paths;
 pub mod projectiles;
+pub mod routines;
 pub mod unit_ai;
 pub mod vars;
 
@@ -638,6 +639,9 @@ pub struct ExtModules {
     /// (`Simulation::write_live_rule`): the phase's end gives every house's
     /// builds the new rate once. Never saved: a save falls between phases.
     live_rates_pending: bool,
+    /// Transient spatial-grid and per-frame visibility scratch buffers for
+    /// `Simulation::step_ext_module_routines`. Never saved or hashed.
+    routine_scratch: routines::RoutineScratch,
 }
 
 /// What a save holds: the modules, the modifiers and the variable values
@@ -764,6 +768,7 @@ impl ExtModules {
     ) {
         self.claims.release(source);
         self.messages.clear(source);
+        self.held.remove_routines_of(source);
         self.keep_log(reason.clone());
         triggers.module_triggers_mut().remove_source(source);
         trigger_effects
@@ -784,6 +789,33 @@ impl ExtModules {
         &self.held
     }
 
+    pub(crate) fn held_mut(&mut self) -> &mut held::ActionHeld {
+        &mut self.held
+    }
+
+    /// Attaches an engine-side micro routine (`AttachRoutine`, 1043).
+    pub fn attach_routine(&mut self, object: u64, routine: routines::HeldRoutine) -> bool {
+        self.held.attach_routine(object, routine)
+    }
+
+    /// Detaches an engine-side micro routine (`DetachRoutine`, 1044).
+    pub fn detach_routine(
+        &mut self,
+        object: u64,
+        kind: Option<routines::RoutineKind>,
+        origin: ModuleSource,
+    ) -> bool {
+        self.held.detach_routine(object, kind, origin)
+    }
+
+    pub(crate) fn take_routine_scratch(&mut self) -> routines::RoutineScratch {
+        std::mem::take(&mut self.routine_scratch)
+    }
+
+    pub(crate) fn restore_routine_scratch(&mut self, scratch: routines::RoutineScratch) {
+        self.routine_scratch = scratch;
+    }
+
     /// Registered INI names and the string table ([`ini_names`]).
     pub fn ini(&self) -> &ini_names::IniNames {
         &self.ini
@@ -796,6 +828,11 @@ impl ExtModules {
     /// House domain claims ([`claims`]).
     pub fn claims(&self) -> &claims::DomainClaims {
         &self.claims
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn claims_mut_for_test(&mut self) -> &mut claims::DomainClaims {
+        &mut self.claims
     }
 
     /// Per-projectile module data and paths ([`projectiles`]).
@@ -989,11 +1026,13 @@ impl ExtModules {
         let motions = (!self.motions.is_empty()).then(|| fnv1a(self.motions.state_bytes()));
         let messages = (!self.messages.is_empty()).then(|| fnv1a(self.messages.state_bytes()));
         // The house production controls (0.3.0), which CanBuild and the
-        // Factory sweep read.
+        // Factory sweep read, and attached micro routines (0.6.5).
         let controls = self.held.house_controls_bytes().map(fnv1a);
+        let routines = self.held.routines_bytes().map(|bytes| fnv1a(bytes.into_iter()));
         modules
             .chain(held.then(|| fnv1a(self.held_state_bytes())))
             .chain(controls)
+            .chain(routines)
             .chain(ini)
             .chain(claims)
             .chain(projectiles)
