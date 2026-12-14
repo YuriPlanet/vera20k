@@ -4,7 +4,7 @@ import http from 'node:http';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
-import { createGateway, gatewayOptionsFromEnv, LIMITS } from './server.mjs';
+import { createGateway, gatewayOptionsFromEnv, LIMITS, RELAY_RETIRED_MS } from './server.mjs';
 
 const origin = 'https://game.example';
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -180,7 +180,7 @@ test('each socket reaches the listed relay its grant names; others are refused',
   const second = `127.0.0.1:${other.address().port}`;
   const { udp, relay, options, connect, socket } = await fixture(t, { otherRelays: [second] });
   assert.deepEqual(gatewayOptionsFromEnv({ VERA_RELAYS: `${relay}, ${second}` }).relays, [relay, second]);
-  for (const relays of [[], ['relay.example:5000'], ['127.0.0.01:5000'], ['127.0.0.1:0']]) {
+  for (const relays of [[], ['relay.example'], ['relay.example:0'], ['127.0.0.01:5000'], ['127.0.0.1:0']]) {
     assert.throws(() => createGateway({ ...options, relays }), /VERA_RELAYS/);
   }
   const seen = [[], []];
@@ -196,6 +196,49 @@ test('each socket reaches the listed relay its grant names; others are refused',
   for (const path of ['/game/primary', '/game/primary/127.0.0.1:9', `/game/primary/${relay}?target=127.0.0.1:9`]) {
     await refused(connect(path));
   }
+});
+
+test('a relay listed by hostname admits the addresses it resolves to, and for a while those it moved from', { timeout: 10000 }, async t => {
+  const other = dgram.createSocket('udp4');
+  other.bind(0, '127.0.0.1');
+  await once(other, 'listening');
+  t.after(() => other.close());
+  const port = other.address().port;
+  const named = `Relay.Example.test:${port}`;
+  let answer = ['127.0.0.1'];
+  let clock = 1_000_000;
+  const asked = [];
+  const resolve = async host => { asked.push(host); if (answer instanceof Error) throw answer; return answer; };
+  const { connect, gateway } = await fixture(t, { otherRelays: [named], resolve, now: () => clock });
+  assert.deepEqual(gatewayOptionsFromEnv({ VERA_RELAYS: `127.0.0.1:5000, ${named}` }).relays, ['127.0.0.1:5000', named]);
+  await gateway.ready;
+  assert.deepEqual(asked, ['relay.example.test']);
+  const seen = [];
+  other.on('message', data => seen.push(data[0]));
+  const path = `/game/primary/127.0.0.1:${port}`;
+  const first = connect(path);
+  await once(first, 'open');
+  first.send(Buffer.from([7]));
+  await until(other, () => seen.length === 1, 2000);
+  assert.deepEqual(seen, [7]);
+  await refused(connect('/game/primary/127.0.0.1:9'));
+  await refused(connect(`/game/primary/${named}`));
+
+  // A failed lookup changes nothing.
+  answer = new Error('SERVFAIL');
+  await gateway.refreshRelays();
+  await once(connect(path), 'open');
+
+  // The relay moves: its new address is admitted, its old one until RELAY_RETIRED_MS passes.
+  answer = ['198.51.100.7'];
+  await gateway.refreshRelays();
+  await once(connect(path), 'open');
+  clock += RELAY_RETIRED_MS;
+  await gateway.refreshRelays();
+  await refused(connect(path));
+  answer = ['127.0.0.1'];
+  await gateway.refreshRelays();
+  await once(connect(path), 'open');
 });
 
 test('a named legacy relay takes the bare channel paths of an older bundle', { timeout: 10000 }, async t => {
