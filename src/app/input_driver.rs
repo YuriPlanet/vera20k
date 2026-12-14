@@ -1492,6 +1492,9 @@ pub(crate) fn in_game_key_edge(
         }
         return;
     }
+    // Gameplay hotkey, planning, and type-select queries read the live world;
+    // keep any off-map lookups off the simulation's shared fallback cell.
+    let _input = state.process_assets.shared_cell_dummy.detach();
     // Shared pause keeps network chat usable without admitting gameplay keys.
     // Local modal/capture filtering has already happened in the window owner.
     if !hotkeys::input_admitted_while_paused(paused_at_event, edge.logical) {
@@ -1984,18 +1987,20 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     // Client module nodes lie over the match: a press on a clickable one, a
     // press that dismisses one, or a map click a module captures never
     // reaches the chrome or the battlefield (RFC 0001 section 10).
-    if crate::app::ui_modules::pointer_button(
-        &state.platform,
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        &mut state.match_state.ui_modules,
-        &state.match_state.input,
-        &state.match_state.sim_runtime,
-        &mut state.match_state.match_presentation,
-        &state.settings,
-        button,
-        pressed,
-    ) {
+    if state.process_assets.shared_cell_dummy.detached(|| {
+        crate::app::ui_modules::pointer_button(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &mut state.match_state.ui_modules,
+            &state.match_state.input,
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_presentation,
+            &state.settings,
+            button,
+            pressed,
+        )
+    }) {
         return;
     }
     // The stock tactical handler has no middle-button case. VERA's optional
@@ -2031,6 +2036,9 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if skirmish_spawn_mouse(state, button, pressed) {
         return;
     }
+    // Tactical and sidebar clicks read the live world; keep any off-map
+    // lookups off the simulation's shared fallback cell.
+    let _input = state.process_assets.shared_cell_dummy.detach();
     // VERA `PerFactoryQueues=yes`: the bottom production bar lies over the
     // command bar and takes its own clicks.
     let cursor = (
@@ -2261,6 +2269,9 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
 /// held minimap motion); the move is swallowed so it can't start a selection
 /// drag. Otherwise this updates the unit-selection drag rectangle.
 pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
+    // Cursor motion reads the live world for hover, action and preview
+    // queries; keep any off-map lookups off the simulation's shared fallback cell.
+    let _input = state.process_assets.shared_cell_dummy.detach();
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),

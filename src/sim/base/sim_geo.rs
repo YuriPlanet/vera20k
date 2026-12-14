@@ -540,6 +540,22 @@ pub fn clamp_cell_to_playfield<'a>(
     }
 }
 
+/// Forced-mode-one signed-lepton wrapper for the playfield check, through an
+/// optional caller-supplied cell query (`None` uses the canonical world query).
+#[inline]
+pub fn cell_is_in_playfield_leptons_in_query(
+    coord: (i32, i32, i32),
+    bounds: Option<PlayfieldBounds>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    query: Option<&NativeCellQuery<'_>>,
+) -> bool {
+    let cell = (
+        lepton_to_packed_cell_component(coord.0),
+        lepton_to_packed_cell_component(coord.1),
+    );
+    cell_is_in_playfield_height_aware_in_query(cell, bounds, terrain, query)
+}
+
 /// Forced-mode-one signed-lepton wrapper from `MapClass::IsCoordInPlayfield @ 0x005785F0`.
 #[inline]
 pub fn cell_is_in_playfield_leptons(
@@ -547,11 +563,7 @@ pub fn cell_is_in_playfield_leptons(
     bounds: Option<PlayfieldBounds>,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> bool {
-    let cell = (
-        lepton_to_packed_cell_component(coord.0),
-        lepton_to_packed_cell_component(coord.1),
-    );
-    cell_is_in_playfield_height_aware(cell, bounds, terrain)
+    cell_is_in_playfield_leptons_in_query(coord, bounds, terrain, None)
 }
 
 /// Retained live high-bridge Z for a caller that already resolved its Cell.

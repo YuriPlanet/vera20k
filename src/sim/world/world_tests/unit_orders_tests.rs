@@ -613,3 +613,140 @@ fn a_paralyzed_or_warping_in_teleport_infantryman_refuses_a_move_order() {
     assert!(entity.teleport_state().is_none());
     assert_eq!(entity.navigation.nav_com(), None);
 }
+
+/// Hovering or clicking a player's own MCV near an unallocated map corner, or a
+/// loaded hover or ground transport standing on an unallocated corner, runs
+/// `unit_self_deploy_site_refused`; its placement, land, and flight-height
+/// queries must stay isolated so local cursor checks never stamp the
+/// simulation's fallback cell or diverge `state_hash()` between peers.
+#[test]
+fn unit_self_deploy_site_refused_leaves_shared_cell_dummy_untouched() {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n0=E1\n\
+         [VehicleTypes]\n0=AMCV\n1=LCRF\n2=HTK\n\
+         [BuildingTypes]\n0=GACNST\n\
+         [E1]\nStrength=100\nSpeed=4\n\
+         [AMCV]\nStrength=1000\nSpeed=4\nDeploysInto=GACNST\n\
+         [LCRF]\nStrength=300\nSpeed=6\nSpeedType=Hover\nPassengers=5\n\
+         [HTK]\nStrength=300\nSpeed=6\nSpeedType=Track\nPassengers=5\n\
+         [GACNST]\nStrength=1000\n\
+         [Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\nWheel=100%\nHover=100%\nFloat=0%\n",
+    );
+    let art = IniFile::from_str("[GACNST]\nFoundation=4x4\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5E1F);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let mcv = sim
+        .spawn_object("AMCV", "Americans", 3, 3, 0, &rules)
+        .unwrap();
+    let hover_transport = sim
+        .spawn_object("LCRF", "Americans", 1, 1, 0, &rules)
+        .unwrap();
+    let tracked_transport = sim
+        .spawn_object("HTK", "Americans", 1, 2, 0, &rules)
+        .unwrap();
+    let gi = sim
+        .spawn_object("E1", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let gi2 = sim
+        .spawn_object("E1", "Americans", 11, 10, 0, &rules)
+        .unwrap();
+    let mut hover_cargo = crate::sim::passenger::PassengerCargo::new(5, 0.0);
+    hover_cargo.board_forced_chain(&[(gi, 1.0)]);
+    sim.entities_mut_for_test()
+        .get_mut(hover_transport)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(hover_cargo));
+    let mut tracked_cargo = crate::sim::passenger::PassengerCargo::new(5, 0.0);
+    tracked_cargo.board_forced_chain(&[(gi2, 1.0)]);
+    let tracked_entity = sim.entities_mut_for_test().get_mut(tracked_transport).unwrap();
+    tracked_entity.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(
+        tracked_cargo,
+    ));
+    // Ensure the non-Hover transport exercises the flight-height query path.
+    tracked_entity.position.set_exact_z_leptons_for_test(Some(0));
+    let side = 32u16;
+    let allocated: Vec<_> = (0..side)
+        .flat_map(|y| (0..side).map(move |x| (x, y)))
+        .filter(|&(x, y)| x >= 4 || y >= 4)
+        .collect();
+    sim.resolved_terrain_mut_for_test()
+        .as_mut()
+        .unwrap()
+        .test_set_native_allocated_cells(&allocated);
+    // Retain the fallback cell on an entity so `state_hash()` observes its coord.
+    sim.entity_mut_for_test(gi)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(2, 0)));
+    sim.effective_shared_cell_dummy().stamp_coord(2, 0);
+
+    let dummy_before = sim.effective_shared_cell_dummy().snapshot();
+    let hash_before = sim.state_hash();
+
+    let _ = sim.unit_self_deploy_site_refused(mcv, &rules, None);
+    let _ = sim.unit_self_deploy_site_refused(hover_transport, &rules, None);
+    assert!(
+        !sim.unit_self_deploy_site_refused(tracked_transport, &rules, None),
+        "clear-ground Track transport must reach and pass the isolated flight-height check"
+    );
+
+    assert_eq!(sim.effective_shared_cell_dummy().snapshot(), dummy_before);
+    assert_eq!(sim.state_hash(), hash_before);
+}
+
+/// Client-side cell lookups used by UI modules (`Simulation::trigger_cell_coord`)
+/// and presentation-only laser tracking (`Simulation::laser_tracking_update`)
+/// must leave the simulation's canonical fallback cell and `state_hash()`
+/// untouched when querying an unallocated map corner.
+#[test]
+fn client_trigger_cell_coord_and_laser_tracking_leave_shared_cell_dummy_untouched() {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=100\nSpeed=4\n\
+         [Clear]\nBuildable=yes\nFoot=100%\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x1A5E);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let gi = sim.spawn_object("E1", "Americans", 10, 10, 0, &rules).unwrap();
+    let side = 32u16;
+    let allocated: Vec<_> = (0..side)
+        .flat_map(|y| (0..side).map(move |x| (x, y)))
+        .filter(|&(x, y)| x >= 4 || y >= 4)
+        .collect();
+    sim.resolved_terrain_mut_for_test()
+        .as_mut()
+        .unwrap()
+        .test_set_native_allocated_cells(&allocated);
+    sim.entity_mut_for_test(gi)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(2, 0)));
+    sim.effective_shared_cell_dummy().stamp_coord(2, 0);
+
+    let dummy_before = sim.effective_shared_cell_dummy().snapshot();
+    let hash_before = sim.state_hash();
+
+    assert!(sim.trigger_cell_coord((1, 1)).is_some());
+    let follow = crate::sim::combat::laser::LaserFollow {
+        shooter: None,
+        target: Some(crate::sim::projectile::ProjectileTarget::Cell { rx: 1, ry: 1 }),
+        weapon_index: 0,
+        local_flh: crate::rules::flh::Flh {
+            forward: 0,
+            lateral: 0,
+            height: 0,
+        },
+        frozen_burst_index: 0,
+        saved_offset: crate::sim::projectile::ProjectileCoord::new(0, 0, 0),
+        stop_on_firer_convert: false,
+        original_type: None,
+    };
+    assert!(sim.laser_tracking_update(&rules, &follow).to.is_some());
+
+    assert_eq!(sim.effective_shared_cell_dummy().snapshot(), dummy_before);
+    assert_eq!(sim.state_hash(), hash_before);
+}
