@@ -1047,11 +1047,9 @@ pub(super) fn anim_world_render_coords(
 /// (OverlayType+0x2A8, 0047F96A..0047F9C1) take the current house's
 /// ColorScheme Convert (A83D4C+0x16054 -> B054D4[]+0x30C) at the cell's
 /// +0x10A scalar. Every Convert reads A, so unexplored shroud selects palette
-/// row 0 (black).
-///
-/// RESIDUAL: that scheme's house remap of wall art is absent from this RGBA
-/// atlas; walls keep their unremapped colours. Trigger: every wall draw.
-/// Effect: remap-range wall pixels show source colours. Presentation only.
+/// row 0 (black). Wall house-colour remapping is baked per house colour into
+/// the overlay atlas and selected per cell (local player by default, or the
+/// cell's wall owner with local-player fallback under Ares).
 fn ordinary_overlay_palette_light(
     overlay_id: crate::rules::overlay_types::OverlayId,
     flags: Option<&OverlayTypeFlags>,
@@ -1095,8 +1093,74 @@ struct CellOverlayInputs<'a> {
     /// Translucent fog: walls are objects, so they leave the draw plan when the
     /// local viewer does not see their cell.
     viewer: Option<crate::sim::intern::InternedId>,
+    /// Unfiltered local player house used for wall colour remapping.
+    local_house: Option<crate::sim::intern::InternedId>,
+    /// Active house-colour map (including relation/team colour overrides).
+    house_colors: Option<&'a crate::map::houses::HouseColorMap>,
+    /// Match house-colour map used if an override colour was not pre-baked.
+    fallback_house_colors: Option<&'a crate::map::houses::HouseColorMap>,
     fog: Option<&'a crate::sim::vision::FogState>,
     fog_of_war: bool,
+}
+
+/// House colour index used to remap a wall overlay's house-colour pixels.
+///
+/// Stock rules always draw wall overlays in the local player's house colour.
+/// Under Ares, owned wall cells use their wall owner's house colour instead,
+/// falling back to the local player's colour when the cell has no wall owner.
+fn wall_remap_color(
+    ares: bool,
+    wall_owner: Option<crate::sim::intern::InternedId>,
+    local_house: Option<crate::sim::intern::InternedId>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
+) -> Option<crate::rules::house_colors::HouseColorIndex> {
+    let house = if ares {
+        wall_owner.or(local_house)
+    } else {
+        local_house
+    }?;
+    let name = interner?.resolve(house);
+    house_colors?
+        .get(name)
+        .copied()
+        .filter(|&color| color != crate::rules::house_colors::NO_REMAP)
+}
+
+/// Resolve the sprite entry for an ordinary overlay body, preferring a baked
+/// house-remapped wall sprite when available and falling back to the base key.
+fn lookup_overlay_body_sprite<'a>(
+    get: impl Fn(&OverlaySpriteKey) -> Option<&'a crate::render::overlay_atlas::OverlaySpriteEntry>,
+    name: &str,
+    render_frame: u8,
+    overlay_flags: Option<&OverlayTypeFlags>,
+    wall_color: Option<crate::rules::house_colors::HouseColorIndex>,
+    fallback_wall_color: Option<crate::rules::house_colors::HouseColorIndex>,
+) -> Option<&'a crate::render::overlay_atlas::OverlaySpriteEntry> {
+    let frame = i32::from(render_frame);
+    if overlay_flags.is_some_and(|flags| flags.tiberium) {
+        return get(&crate::render::overlay_atlas::tiberium_image_key(
+            name, frame,
+        ));
+    }
+    if let Some(color) = wall_color
+        && let Some(remapped) = get(&crate::render::overlay_atlas::wall_remapped_key(
+            name, frame, color,
+        ))
+    {
+        return Some(remapped);
+    }
+    if let Some(color) = fallback_wall_color.filter(|&c| Some(c) != wall_color)
+        && let Some(remapped) = get(&crate::render::overlay_atlas::wall_remapped_key(
+            name, frame, color,
+        ))
+    {
+        return Some(remapped);
+    }
+    get(&OverlaySpriteKey {
+        name: name.to_owned(),
+        frame,
+    })
 }
 
 /// Cell_ContentRendering @ 0x006D6D10 -> DrawOverlay_Body @ 0x0047F6A0 for
@@ -1117,9 +1181,12 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
             crate::rules::overlay_types::OverlayId,
             crate::rules::overlay_types::OverlayId,
             u8,
+            Option<crate::rules::house_colors::HouseColorIndex>,
+            Option<crate::rules::house_colors::HouseColorIndex>,
         ),
         Option<&crate::render::overlay_atlas::OverlaySpriteEntry>,
     > = Default::default();
+    let ares = input.rules.is_some_and(|rules| rules.ares());
     for entry in input.entries {
         let Some(static_name) = input.names.get(&entry.overlay_id) else {
             continue;
@@ -1243,21 +1310,47 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         // 2, art only in frame 1). Collapsing to frame 0 here resurrected them
         // as phantom deck slabs. Frame selection lives in
         // `render::overlay_atlas::resolve_body_frame`.
+        let (wall_color, fallback_wall_color) =
+            if overlay_flags.is_some_and(|flags| flags.wall && !flags.tiberium) {
+                let wall_owner = live_overlay_cell.and_then(|cell| cell.wall_owner);
+                (
+                    wall_remap_color(
+                        ares,
+                        wall_owner,
+                        input.local_house,
+                        input.interner,
+                        input.house_colors,
+                    ),
+                    wall_remap_color(
+                        ares,
+                        wall_owner,
+                        input.local_house,
+                        input.interner,
+                        input.fallback_house_colors,
+                    ),
+                )
+            } else {
+                (None, None)
+            };
         let spr = match &rubble_key {
             Some(key) => input.atlas.get(key),
             None => *sprites
-                .entry((live_overlay_id, display_overlay_id, render_frame))
+                .entry((
+                    live_overlay_id,
+                    display_overlay_id,
+                    render_frame,
+                    wall_color,
+                    fallback_wall_color,
+                ))
                 .or_insert_with(|| {
-                    let frame = i32::from(render_frame);
-                    let key = if overlay_flags.is_some_and(|flags| flags.tiberium) {
-                        crate::render::overlay_atlas::tiberium_image_key(name, frame)
-                    } else {
-                        OverlaySpriteKey {
-                            name: name.to_owned(),
-                            frame,
-                        }
-                    };
-                    input.atlas.get(&key)
+                    lookup_overlay_body_sprite(
+                        |key| input.atlas.get(key),
+                        name,
+                        render_frame,
+                        overlay_flags,
+                        wall_color,
+                        fallback_wall_color,
+                    )
                 }),
         };
         let Some(spr) = spr else {
@@ -1407,25 +1500,25 @@ pub(crate) fn build_overlay_instances(
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
 
-    let (viewer, fog, fog_of_war) =
-        match_state
-            .sim_runtime
-            .presentation()
-            .map_or((None, None, false), |runtime| {
-                let sim = &runtime.simulation;
-                let viewer = crate::app::input::commands::preferred_local_owner_name(
-                    &match_state.sim_runtime,
-                )
-                .as_deref()
-                .and_then(|name| sim.interner().get(name));
-                (
-                    viewer.filter(|_| {
-                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
-                    }),
-                    Some(sim.fog()),
-                    super::helpers::effective_fog_of_war(sim, viewer),
-                )
-            });
+    let (local_house, viewer, fog, fog_of_war) = match_state
+        .sim_runtime
+        .presentation()
+        .map_or((None, None, None, false), |runtime| {
+            let sim = &runtime.simulation;
+            let local_house = crate::app::input::commands::preferred_local_owner_name(
+                &match_state.sim_runtime,
+            )
+            .as_deref()
+            .and_then(|name| sim.interner().get(name));
+            (
+                local_house,
+                local_house.filter(|_| {
+                    config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
+                }),
+                Some(sim.fog()),
+                super::helpers::effective_fog_of_war(sim, local_house),
+            )
+        });
     let terrain = match_state
         .sim_runtime
         .presentation()
@@ -1459,6 +1552,9 @@ pub(crate) fn build_overlay_instances(
         origin_y,
         world_height,
         viewer,
+        local_house,
+        house_colors: Some(match_state.match_presentation.effective_house_color_map()),
+        fallback_house_colors: Some(match_state.match_presentation.house_color_map()),
         fog,
         fog_of_war,
     };
@@ -2561,6 +2657,175 @@ mod tests {
             norm_piece.pieces[0].instance.palette_light.brightness(),
             other_piece.pieces[0].instance.palette_light.brightness(),
             "UseNormalLight=yes keeps ordinary animation brightness"
+        );
+    }
+
+    #[test]
+    fn wall_remap_color_follows_local_player_in_stock_and_wall_owner_in_ares() {
+        use super::wall_remap_color;
+        use crate::map::houses::HouseColorMap;
+        use crate::rules::house_colors::{HouseColorIndex, NO_REMAP};
+        use crate::sim::intern::StringInterner;
+
+        let mut interner = StringInterner::new();
+        let player = interner.intern("Americans");
+        let enemy = interner.intern("YuriCountry");
+        let civilian = interner.intern("Civilian");
+
+        let colors = HouseColorMap::from([
+            ("Americans".to_string(), HouseColorIndex(2)),
+            ("YuriCountry".to_string(), HouseColorIndex(6)),
+            ("Civilian".to_string(), NO_REMAP),
+        ]);
+
+        // Stock rules: always uses the local player's colour regardless of wall owner.
+        assert_eq!(
+            wall_remap_color(false, Some(enemy), Some(player), Some(&interner), Some(&colors)),
+            Some(HouseColorIndex(2)),
+            "stock rules remap enemy walls with the local player's colour"
+        );
+        assert_eq!(
+            wall_remap_color(false, None, Some(player), Some(&interner), Some(&colors)),
+            Some(HouseColorIndex(2)),
+            "stock rules remap unowned walls with the local player's colour"
+        );
+        assert_eq!(
+            wall_remap_color(false, Some(enemy), None, Some(&interner), Some(&colors)),
+            None,
+            "stock rules with no local player leave walls unremapped"
+        );
+
+        // Ares rules: uses the wall owner's colour, falling back to local player only when unowned.
+        assert_eq!(
+            wall_remap_color(true, Some(enemy), Some(player), Some(&interner), Some(&colors)),
+            Some(HouseColorIndex(6)),
+            "Ares remaps owned walls with the wall owner's colour"
+        );
+        assert_eq!(
+            wall_remap_color(true, Some(player), Some(player), Some(&interner), Some(&colors)),
+            Some(HouseColorIndex(2))
+        );
+        assert_eq!(
+            wall_remap_color(true, None, Some(player), Some(&interner), Some(&colors)),
+            Some(HouseColorIndex(2)),
+            "Ares falls back to the local player's colour when a wall has no owner"
+        );
+        assert_eq!(
+            wall_remap_color(true, Some(civilian), Some(player), Some(&interner), Some(&colors)),
+            None,
+            "an owned wall whose house uses NO_REMAP stays unremapped rather than taking the player's colour"
+        );
+        assert_eq!(
+            wall_remap_color(true, Some(enemy), None, Some(&interner), Some(&colors)),
+            Some(HouseColorIndex(6)),
+            "observer view under Ares still colours owned walls by their owner"
+        );
+    }
+
+    #[test]
+    fn wall_body_sprite_lookup_prefers_remapped_entry_and_falls_back_cleanly() {
+        use super::lookup_overlay_body_sprite;
+        use crate::render::overlay_atlas::{
+            OverlaySpriteEntry, OverlaySpriteKey, tiberium_image_key, wall_remapped_key,
+        };
+        use crate::rules::house_colors::HouseColorIndex;
+        use crate::rules::overlay_types::OverlayTypeFlags;
+        use crate::util::lookup_hash::LookupMap;
+
+        let make_entry = |tag: f32| OverlaySpriteEntry {
+            uv_origin: [tag, 0.0],
+            uv_size: [0.1, 0.1],
+            pixel_size: [30.0, 30.0],
+            offset_x: 0.0,
+            offset_y: 0.0,
+            draw_point_offset: [0, 0],
+            extended: false,
+        };
+        let mut entries: LookupMap<OverlaySpriteKey, OverlaySpriteEntry> = Default::default();
+        entries.insert(
+            OverlaySpriteKey {
+                name: "GAFWLL".into(),
+                frame: 5,
+            },
+            make_entry(0.0),
+        );
+        entries.insert(
+            wall_remapped_key("GAFWLL", 5, HouseColorIndex(2)),
+            make_entry(0.2),
+        );
+        entries.insert(
+            wall_remapped_key("GAFWLL", 5, HouseColorIndex(6)),
+            make_entry(0.6),
+        );
+        entries.insert(
+            OverlaySpriteKey {
+                name: "GAWALL".into(),
+                frame: 5,
+            },
+            make_entry(0.9),
+        );
+        entries.insert(tiberium_image_key("HYBRID", 1), make_entry(0.5));
+
+        let wall_flags = OverlayTypeFlags {
+            wall: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            lookup_overlay_body_sprite(
+                |k| entries.get(k),
+                "GAFWLL",
+                5,
+                Some(&wall_flags),
+                Some(HouseColorIndex(6)),
+                Some(HouseColorIndex(2)),
+            )
+            .map(|e| e.uv_origin[0]),
+            Some(0.6),
+            "remapped wall sprite is chosen when baked for the active colour"
+        );
+        assert_eq!(
+            lookup_overlay_body_sprite(
+                |k| entries.get(k),
+                "GAFWLL",
+                5,
+                Some(&wall_flags),
+                Some(HouseColorIndex(99)),
+                Some(HouseColorIndex(2)),
+            )
+            .map(|e| e.uv_origin[0]),
+            Some(0.2),
+            "unbaked override colour falls back to the match house colour before unremapped"
+        );
+        assert_eq!(
+            lookup_overlay_body_sprite(
+                |k| entries.get(k),
+                "GAWALL",
+                5,
+                Some(&wall_flags),
+                Some(HouseColorIndex(6)),
+                Some(HouseColorIndex(2)),
+            )
+            .map(|e| e.uv_origin[0]),
+            Some(0.9),
+            "walls without remap pixels fall back directly to their single base entry"
+        );
+        let tiberium_wall_flags = OverlayTypeFlags {
+            tiberium: true,
+            wall: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            lookup_overlay_body_sprite(
+                |k| entries.get(k),
+                "HYBRID",
+                1,
+                Some(&tiberium_wall_flags),
+                Some(HouseColorIndex(6)),
+                None,
+            )
+            .map(|e| e.uv_origin[0]),
+            Some(0.5),
+            "tiberium branch retains priority over wall remapping"
         );
     }
 }

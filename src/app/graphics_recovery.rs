@@ -497,6 +497,7 @@ impl App {
             theater.extension,
             &theater_name,
             rules,
+            presentation.house_color_map(),
             Some(&theater.iso_palette),
             Some(&theater.unit_palette),
             Some(&theater.tiberium_palette),

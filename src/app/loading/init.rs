@@ -3788,6 +3788,7 @@ fn load_map_first_step(
                                                                 theater_ext,
                                                                 &map_data.header.theater,
                                                                 &rules,
+                                                                &house_color_map,
                                                                 overlay_iso_palette.as_ref(),
                                                                 unit_palette.as_ref(),
                                                                 overlay_tiberium_palette.as_ref(),
