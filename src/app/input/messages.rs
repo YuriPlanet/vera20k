@@ -1350,6 +1350,26 @@ fn grey_rgb(rules: &crate::rules::ruleset::RuleSet) -> [f32; 3] {
         })
 }
 
+/// Spectator chat colour: "LightGrey" (matching retail observer lines),
+/// falling back to "Grey" or white when rules lack it.
+pub fn observer_chat_rgb(rules: Option<&crate::rules::ruleset::RuleSet>) -> [f32; 3] {
+    let Some(rules) = rules else {
+        return MESSAGE_RGB_SYSTEM;
+    };
+    crate::rules::color_scheme::scheme_entry_by_name(&rules.color_schemes, "LightGrey")
+        .and_then(|entry| u8::try_from(entry).ok())
+        .map_or_else(
+            || grey_rgb(rules),
+            |entry| {
+                crate::rules::house_colors::house_text_rgb(
+                    &rules.color_schemes,
+                    crate::rules::house_colors::HouseColorIndex(entry),
+                )
+                .map(|channel| f32::from(channel) / 255.0)
+            },
+        )
+}
+
 /// A row in `GadgetClass::GetColorScheme` (`0x004E12D0`, "Grey"), flags
 /// 0x16, `MessageDelay * 900`; `text` is a CSF key when `strings` is `Some`.
 fn post_grey_row(

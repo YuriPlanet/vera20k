@@ -146,7 +146,9 @@ Commands and their payloads:
 | `latency_ready` | `{match_id,pings:[{source_index,round_trip_ms}]}` |
 | `renew_relay` | `{match_id}` |
 | `relay_probes` | `{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}` ([Relay probes](#relay-probes)) |
-| `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
+| `watch` | `{match_id, key?}` ([Watching](#watching)) |
+| `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
+| `watch_chat` | `{match_id,text}` ([Watching](#watching)) |
 | `kick_watcher` | `{match_id,name,ban?}` (host removes or bans a live spectator) |
 | `unban_watcher` | `{name}` (host lifts a spectator ban) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
@@ -939,15 +941,18 @@ affect determinism or completion (relay README, "Watchers"). The lobby notifies 
 host (`watcher_joined` / `watcher_left`) so the host can kick or ban spectators mid-match.
 
 `GET /v1/matches` returns
-`{matches:[{match_id,name,room_id,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}],running:[…]}`:
+`{matches:[{match_id,name,room_id,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,keyed?,room_summary?}],running:[…]}`:
 in `matches`, the matches the caller may watch. These are matches in play between two
 or more humans, at least one of them playing (a watcher's game follows a player), or, to a caller that
 signed in with `Vera-Watch-AI: 1`, where only AI play while every human watches (a
 watcher's game then takes the first observer's seat), one human only when its
-certificate carries VO2C flags bit 1; with spectators on (the default — watching is live
-unless `watching:"off"`), in a room without a password, on a relay that lets watchers in
-and on the caller's version, that the caller plays no part in and has not been kicked or
-banned from watching. Clan rooms, generated maps
+certificate carries VO2C flags bit 1; spectating is always enabled live (0-second delay),
+ignoring any legacy `watching:"off"` field from older clients, including (to callers signed in
+with `Vera-Password-Watch: 1`) on passworded rooms (which set `keyed:true`, omit `names`, and
+require the room password in `watch`; callers without `Vera-Password-Watch: 1` keep seeing
+passworded matches in `running` with `keyed:true`), on a relay
+that lets watchers in and on the caller's version, that the caller plays no part in and (for
+public matches) has not been kicked or banned from watching. Clan rooms, generated maps
 and stock co-op missions are never listed in `matches`: a watcher's game cannot yet rebuild a start
 that splits players by squad, comes from the host's map seed or from a stock co-op
 campaign. A lobby that offers `campaign_rooms` may list an authored campaign match: its
@@ -964,20 +969,23 @@ also runs live). A lobby from before watching
 answers 404 `not_found`, and the game lists no running matches.
 
 `running` lists all other active games the caller plays no part in — including passworded
-games (`keyed:true`), spectators-off games, matches in `connecting`/`probing` startup,
-reserved Quick Match rooms, and matches on other versions/builds (`other_version:true`,
-`version`, `room_id:null`) — so the game list shows every active game: each as in `matches`
+games (`keyed:true`), non-watchable match types (clan, random map, stock co-op), matches in
+`connecting`/`probing` startup, reserved Quick Match rooms, and matches on other
+versions/builds (`other_version:true`, `version`, `room_id:null`) — so the game list shows
+every active game: each as in `matches`
 without `names`, `watchers`, `max_watchers` and `delay_seconds`, so never who plays, plus
 `keyed`, true for a room with a password. Clients that sign in with `Vera-All-Games: 1`
 also receive open rooms from other versions/builds on `GET /v1/channels?kind=41` marked
 with `other_version:true` and `version`.
 
-`watch` replies `watch_started`: what every player's game got at the start (`revision`,
+`watch` (`{match_id, key?}`) replies `watch_started`: what every player's game got at the start (`revision`,
 `version`, `rules_digest`, `seed`, `users` without `player_id`, and that revision's
 `options`), the room's `staging_digest` (empty for an authored map) and `tournament`
 value, `quick_coop:true` for a Quick Co-op room (a paired room with tournament 0), the
 `pings` of `timing_confirmed`, `delay_seconds` (0), `playing_since`, `ranked:true` for a ranked
 game, and a WatchGrant. It fails with 409 `unknown_match` when the caller may not watch that match,
+403 `room_password` when the match is password-protected and `key` is missing or incorrect (checked
+before kick/ban and watcher capacity so passworded matches do not leak host bans),
 409 `match_active` while the caller plays one, 409 `watchers_full` when the match has
 its 10 watchers, 403 `watch_kicked` if the host kicked the caller from this match, and
 403 `watch_banned` if the host banned the caller from watching their games.
@@ -990,6 +998,10 @@ the spectator so their game disconnects at once, refuses `renew_watch` and futur
 requests for this match (or for all future matches by this host when `ban:true`, stored
 persistently for accounts and liftable via `unban_watcher` `{name}`), and emits
 `watcher_left` to the host.
+An active live watcher may also send open chat via `watch_chat` (`{match_id,text}`); the lobby
+fans it out as a soft `watcher_chat` (`{match_id,from,player_id,text}`) event to every active
+player in the match and every active watcher (including the sender), subject to the chat rate
+and byte limits, and refuses kicked, banned, expired, or non-watching callers.
 Watching the same match again, as after the game restarted, keeps the watcher's place. An account is always the same watcher of a match on a relay, its
 identity there an HMAC of the match and the player under the relay's ticket key, so a
 newer watch ticket replaces the relay session it had rather than taking another place.

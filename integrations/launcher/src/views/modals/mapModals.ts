@@ -1008,7 +1008,6 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     }
     let selectedMap: HostMapDraft | null = opts?.preselectedMap ? { ...opts.preselectedMap } : null;
     const m = tr().modals;
-    const rTr = tr().room;
     const nick = state.online.nickname || state.user.name;
     const availableModes = getAvailableOnlineModes(state.engine.liveProbeJson);
     const preselectedThumb = selectedMap
@@ -1048,7 +1047,6 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           </div>
           <div class="room-access">
             <label for="cr-ranked"><input type="checkbox" id="cr-ranked" checked />${esc(m.rankedCheck)}</label>
-            <label for="cr-allow-spec"><input id="cr-allow-spec" type="checkbox" checked />${esc(rTr.allowSpectators)}</label>
             <label for="cr-private"><input id="cr-private" type="checkbox" />${esc(playText('privateRoom'))}</label>
             <input id="cr-pass" type="password" class="sc-input" autocomplete="new-password" placeholder="${esc(tr().onlineUi.passwordLabel)}" aria-label="${esc(tr().onlineUi.passwordLabel)}" disabled hidden />
           </div>
@@ -1069,15 +1067,12 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     };
     const mode = root.querySelector<HTMLSelectElement>('#cr-mode')!;
     const capacity = root.querySelector<HTMLSelectElement>('#cr-max')!;
-    const spectators = root.querySelector<HTMLInputElement>('#cr-allow-spec')!;
     let preferredMax = 30;
     const applyModeLimits = () => {
       const rules = getStockRoomModeById(Number(mode.value));
       const limit = rules.setup_player_limit || 30;
       for (const option of capacity.options) option.disabled = Number(option.value) > limit;
       capacity.value = String(Math.min(preferredMax, limit));
-      spectators.disabled = !rules.observers_allowed;
-      spectators.closest('label')!.hidden = spectators.disabled;
     };
     capacity.onchange = () => { preferredMax = Number(capacity.value); };
     mode.onchange = applyModeLimits;
@@ -1097,10 +1092,8 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       const rawMax = Number((document.getElementById('cr-max') as HTMLSelectElement).value) || 30;
       const maxUsers = pickedMode.setup_player_limit ? Math.min(rawMax, pickedMode.setup_player_limit) : rawMax;
       const password = privateRoom.checked ? passwordEntry.value : '';
-      const allowSpectators =
-        pickedMode.observers_allowed &&
-        Boolean((document.getElementById('cr-allow-spec') as HTMLInputElement | null)?.checked ?? true);
-      const watching = allowSpectators ? 'live' : 'off';
+      const allowSpectators = pickedMode.observers_allowed;
+      const watching = 'live';
       const ranked = (document.getElementById('cr-ranked') as HTMLInputElement).checked;
       const boundMap = selectedMap;
 

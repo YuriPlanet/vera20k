@@ -1221,9 +1221,16 @@ export async function watchLiveMatch(
   veraBin: string,
   ra2Dir: string,
   matchId: string,
-  modFolder: string | null = null
+  modFolder: string | null = null,
+  password: string | null = null
 ): Promise<LaunchResponse> {
-  return invoke<LaunchResponse>('lobby_watch_match', { veraBin, ra2Dir, modFolder, matchId });
+  return invoke<LaunchResponse>('lobby_watch_match', {
+    veraBin,
+    ra2Dir,
+    modFolder,
+    matchId,
+    ...(password ? { password } : {}),
+  });
 }
 
 export async function createLobbyRoom(

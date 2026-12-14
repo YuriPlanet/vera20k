@@ -758,7 +758,6 @@ impl LiveRoundFlow {
                         let owners = host.owners_mut();
                         if self.online_config().replay_opponent.is_some() {
                             owners.frontend.room_prefs.set_room_players(2);
-                            owners.frontend.room_prefs.set_room_spectators(false);
                             owners.frontend.room_prefs.set_wol_room_unranked(true);
                         }
                         crate::app::shell_wol::lobby::layout(

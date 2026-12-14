@@ -1412,6 +1412,7 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
     '90 FPS Fast': '90 FPS 高速',
     'MCV Repacks': '基地車重新部署',
     'Password Required': '需要密碼',
+    'In Progress': '對戰進行中',
     'Watching Off': '觀戰關閉',
     'Mod: Mental Omega 3.3.6': '模組：Mental Omega 3.3.6',
     'Ares On': 'Ares 開啟',

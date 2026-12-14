@@ -590,13 +590,15 @@ left unanswered and the game tries again for up to 240 seconds (or `AdmissionTim
 longer), then fails the launch. It then reads the match from its first frame at speed until it
 has caught up, and plays on with the players.
 
-`Token` is only for renewing the watch ticket, which, like a player's, lives at most 300 seconds:
-once the relay has let the watcher in, then 150 seconds after each grant, and every 10 seconds
-until one comes, the game asks
+`Token` is for renewing the watch ticket (and, on the online lobby, live spectator open chat).
+The watch ticket, like a player's, lives at most 300 seconds: once the relay has let the watcher
+in, then 150 seconds after each grant, and every 10 seconds until one comes, the game asks
 `GET {ServiceUrl}/v1/events?after=<cursor>` with it, which answers with a `watch_renewed` event,
 `{"match_id": "…", "relay": {"address", "ticket", "packet_key", "payload_key",
-"ordering_certificate"}}`. A watcher sends nothing else to the match service: no command, report,
-`finish`, `leave` or `logout`, and it ignores any other event. A refusal (401, 403, 409
+"ordering_certificate"}}`, and may also deliver `watch_kicked` and `watcher_chat`. Pressing open
+chat while watching sends `watch_chat` through `POST /v1/commands` without disturbing renewal polls
+if a standalone match service rejects it; the watcher sends no player command, report, `finish`,
+`leave` or `logout`, and ignores any other event. A renewal refusal (401, 403, 409
 `unknown_match` once the match ended, any 4xx but 408 and 429) stops its polls for good; a network
 failure, 408, 429 or 5xx is tried again.
 

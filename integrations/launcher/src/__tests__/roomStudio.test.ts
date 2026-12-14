@@ -3,6 +3,7 @@ import type { HdMapPreview, LocalMapEntry, ProbeResult } from '../backend/tauriB
 import { installCustomSelects } from '../features/customSelect';
 import { STOCK_ROOM_MODES } from '../state/catalog';
 import { roomStartOwners } from '../features/teamTools';
+import { setActiveRoomGameMode } from '../ui/rosterAndLobbyFormat';
 import { detectRoomEdition, getAvailableOnlineModesForEdition, isSafeBareLogicalMapName, normalizeUpgradeCrateLimit, resolveOnlineGameModeForEdition } from '../features/onlineCompat';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
@@ -888,13 +889,13 @@ describe('Online Room Studio & protocol parity', () => {
   });
 
   it('provides full VERA Online room parity: Create Room defaults, 15 teams, shared #1+ starts, Bans/HostRules wire round-trip, Host actions, Queue, and Skirmish persistence', async () => {
-    // 1. Create Room modal defaults match VERA Online (Max 30, Allow Spectators on, no separate Watching select, 8 hostable modes excl. Cooperative)
+    // 1. Create Room modal defaults match VERA Online (Max 30, spectators always on with no Watching/Allow Spectators toggles, 8 hostable modes excl. Cooperative)
     app.openCreateRoomModal();
     assertNoDuplicateIds('create-room-modal-parity');
     expect((document.getElementById('cr-max') as HTMLSelectElement).value).toBe('30');
     expect((document.getElementById('cr-max') as HTMLSelectElement).options.length).toBe(29); // 2..30
     expect(document.getElementById('cr-watch')).toBeNull();
-    expect((document.getElementById('cr-allow-spec') as HTMLInputElement).checked).toBe(true);
+    expect(document.getElementById('cr-allow-spec')).toBeNull();
     expect((document.getElementById('cr-mode') as HTMLSelectElement).options.length).toBe(8);
     expect(Array.from((document.getElementById('cr-mode') as HTMLSelectElement).options).some((o) => o.value === '3')).toBe(false);
     app.closeModal();
@@ -989,13 +990,13 @@ describe('Online Room Studio & protocol parity', () => {
     restoreModeSel.value = '1';
     restoreModeSel.dispatchEvent(new Event('change'));
 
-    // Set Superweapon Limit = 4, No Spy, Allow Spectators = off, Fog of War = true inside full-panel More Options
+    // Set Superweapon Limit = 4, No Spy, Fog of War = true inside full-panel More Options (no Watching or Allow Spectators toggles)
     document.querySelector<HTMLElement>('.recessed-panel [data-ban-toggle="spy"]')!.click();
     const swSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-sw-limit-sel')!;
     swSel.value = '4';
     swSel.dispatchEvent(new Event('change'));
     expect(document.querySelector('.recessed-panel #room-watching-sel')).toBeNull();
-    document.querySelector<HTMLElement>('.recessed-panel [data-room-allow-spec="1"]')!.click();
+    expect(document.querySelector('.recessed-panel [data-room-allow-spec]')).toBeNull();
     document.querySelector<HTMLElement>('.recessed-panel [data-opt-toggle="fogOfWar"]')!.click();
     document.getElementById('room-more-options-back')!.click();
     expect(document.getElementById('room-mode-sel')).toBeNull();
@@ -1039,7 +1040,7 @@ describe('Online Room Studio & protocol parity', () => {
     expect(launchOpts.fog_of_war).toBe(true);
     expect(launchOpts.bans).toEqual({ yuri: false, france: true, spy: true, stolen_tech: false });
     expect((launchOpts.host_rules as Record<string, unknown>).superweapon_limit).toBe(4);
-    expect(payload.watching).toBe('off'); // explicit 'off' overrides live-by-default on the lobby
+    expect(payload.watching).toBe('live'); // spectators are always enabled on non-passworded rooms
 
     // Reset and hydrate back
     app.state.activeRoom.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
@@ -1054,13 +1055,8 @@ describe('Online Room Studio & protocol parity', () => {
     expect(app.state.activeRoom.options.fogOfWar).toBe(true);
     expect(app.state.activeRoom.options.unitCount).toBe(5);
     expect(app.state.activeRoom.options.techLevel).toBe(7);
-    expect(app.state.activeRoom.allowSpectators).toBe(false);
-    expect(app.state.activeRoom.watching).toBe('off');
-
-    // Re-enable Spectators -> live watching with 0s delay
-    app.state.activeRoom.allowSpectators = true;
-    app.state.activeRoom.watching = 'live';
-    expect(app.buildHostOptionsPayload().watching).toBe('live');
+    expect(app.state.activeRoom.allowSpectators).toBe(true);
+    expect(app.state.activeRoom.watching).toBe('live');
 
     // 4. Host seat actions (Move to Spectators, Kick & Ban 5m keep_out: true) & FIFO Join Queue auto-promotion
     app.state.activeRoom.maxUsers = app.state.activeRoom.seats.length;
@@ -2813,5 +2809,66 @@ describe('Online Room Studio & protocol parity', () => {
       events: [{ kind: 'watch_kicked', payload: { match_id: 'watch-live-2', by: 'HostA', banned: false } }],
     });
     expect(document.getElementById('toast-root')?.textContent).toContain('Removed from watching by HostA');
+  });
+
+  it('restores allowSpectators and spectator toggle when switching away from Cooperative mode', () => {
+    app.openActiveRoom();
+    app.state.online.room.isHost = true;
+    setActiveRoomGameMode(3);
+    expect(app.state.activeRoom.allowSpectators).toBe(false);
+    app.renderAll();
+    expect((document.getElementById('room-spec-toggle') as HTMLButtonElement | null)?.disabled).toBe(true);
+
+    setActiveRoomGameMode(1);
+    expect(app.state.activeRoom.allowSpectators).toBe(true);
+    app.renderAll();
+    const specToggle = document.getElementById('room-spec-toggle') as HTMLButtonElement | null;
+    expect(specToggle).not.toBeNull();
+    expect(specToggle?.disabled).toBe(false);
+  });
+
+  it('prompts for room password when watching a passworded live match and forwards it to watchLiveMatch', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.watchLiveMatch.mockResolvedValueOnce({ pid: 4242, logPath: '/tmp/watch.log', mode: 'watch' });
+    app.state.online.connected = true;
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/games/ra2';
+    app.state.online.liveMatches = [
+      {
+        match_id: 'watch-locked-1',
+        name: 'Private Showmatch',
+        room_id: 'room-priv-1',
+        map: 'Heck Freezes Over',
+        mode: 'Battle',
+        players: 2,
+        names: [],
+        watchers: 1,
+        max_watchers: 10,
+        delay_seconds: 0,
+        keyed: true,
+      },
+    ];
+    app.state.online.liveRunning = [];
+    app.state.selectedRoomId = 'watch-locked-1';
+    app.renderAll();
+
+    const row = document.querySelector<HTMLElement>('[data-lobby-row="watch-locked-1"]')!;
+    expect(row).not.toBeNull();
+    expect(row.querySelector('svg rect[x="3"][y="11"]')).not.toBeNull();
+    document.getElementById('cta-primary-lobby')!.click();
+
+    const passInput = document.getElementById('wm-pass') as HTMLInputElement | null;
+    expect(passInput).not.toBeNull();
+    passInput!.value = 'topsecret';
+    document.getElementById('wm-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushAsync();
+
+    expect(mocks.watchLiveMatch).toHaveBeenCalledWith(
+      '/bin/vera20k',
+      '/games/ra2',
+      'watch-locked-1',
+      null,
+      'topsecret'
+    );
   });
 });

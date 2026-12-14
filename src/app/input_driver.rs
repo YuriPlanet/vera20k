@@ -153,6 +153,13 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
         );
         crate::app::input::messages::post_selection_navigation_text(&mut ctx, &reply);
     }
+    if !effects.watcher_chats.is_empty()
+        && let Some(visit) = state.frontend.wol.as_mut()
+    {
+        for line in effects.watcher_chats {
+            visit.send_watch_chat(&line);
+        }
+    }
 }
 
 /// Skirmish chat follows the active local match, including its ordinary input locks.
@@ -228,6 +235,80 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
         )
     };
     apply_chat_effects(state, effects);
+    consumed
+}
+
+pub(crate) fn watcher_chat_key_edge(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &crate::app::strings::Strings,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    edge: &InGameKeyEdge<'_>,
+) -> bool {
+    let can_watch_chat = frontend
+        .wol
+        .as_ref()
+        .and_then(crate::app::shell_wol::WolVisit::live_service)
+        .is_some_and(|service| service.watching().is_some() || service.spawned_watch().is_some());
+    if !can_watch_chat && !match_state.messages.editing() {
+        return false;
+    }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
+    let session_mode = match_state.session_mode();
+    let scroll_text = frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let modifiers = match_state.input.hotkey_modifiers();
+    let watcher_name = (!frontend.wol_account.nickname().is_empty())
+        .then(|| frontend.wol_account.nickname().to_owned());
+    let mut effects = ChatEffects::default();
+    let consumed = {
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let parts = match_state.match_presentation.selection_parts_mut();
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            platform,
+            renderer,
+            diag,
+            frontend.chrome.screen(),
+            scroll_text,
+            parts.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            parts.house_color_map,
+            rules,
+            &mut match_state.messages,
+            settings,
+        );
+        chat::watcher_key_edge(
+            &mut ctx,
+            strings,
+            modifiers,
+            watcher_name.as_deref(),
+            edge,
+            &mut effects,
+        )
+    };
+    if !effects.watcher_chats.is_empty()
+        && let Some(visit) = frontend.wol.as_mut()
+    {
+        for line in effects.watcher_chats {
+            visit.send_watch_chat(&line);
+        }
+    }
+    if consumed {
+        platform.window.request_redraw();
+    }
     consumed
 }
 
