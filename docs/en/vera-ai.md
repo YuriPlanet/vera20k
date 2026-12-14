@@ -340,7 +340,15 @@ fall between two of those think together on the next one.
   sees. They take the way that best weighs the health they would lose
   against the distance, turn by turn, as a player sets waypoints. A drone or
   an engineer that would not get through alive waits, and the army counts
-  the defenses on its way in its odds (`Routes=`).
+  the defenses on its way in its odds (`Routes=`). VERA AI (`AirRoutes=yes`
+  in `vera_ai_adaptive.ini`; the historical commanders keep it off) also
+  leads its Harriers and Black Eagles this way. They strike the target whose
+  bombs are counted to break more than the anti-aircraft fire it knows of is
+  counted to take from them on the way out, over the target and home, and
+  fly out and home by turns around that fire. The commander keeps no record
+  of a flight: each think it works out where each aircraft in the air goes
+  from the strike's target, the aircraft's ammunition, mission and last
+  order, and its airfield, so a loaded game flies on as the saved one would.
 - **Guards its base.** It finds the land ways an enemy can take into its
   base: the shortest from the enemy's base, and up to two more not much
   longer. Its army gathers toward the first, a cheap unit keeps watch at
@@ -722,7 +730,7 @@ All eight undecided games against the previous VERA AI were played as Yuri.
 - `src/sim/vera_commander/`: The VERA AI commander. `view.rs` gathers what
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
-  `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,
+  `army/sorties.rs`, `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,
   `army/tactics.rs`, `army/superweapons.rs`, and `army/home_guard.rs`) leads the
   army, fliers, ships, engineers, superweapons, spies, and MCV expansion/coastal relocation,
   `groups.rs` follows the enemy groups it sees and leads its hunts, and
