@@ -15,7 +15,7 @@ it or pass it a game to play.
   which files it changes and how to undo it.
 
 Code that VERA runs belongs in `src/`, even when it serves an integration (for
-example the `-SPAWN` startup parser in `src/app/frontend/cncnet_spawn.rs`).
+example the `-SPAWN` startup parser in `src/app/frontend/spawn_ini.rs`).
 Developer tools belong in `tools/`.
 
 ## Rules
@@ -30,5 +30,4 @@ Developer tools belong in `tools/`.
 
 | Folder | What it does |
 |---|---|
-| [`cncnet/`](cncnet/README.md) | Launches single-player YR skirmishes and campaigns from a dedicated CnCNet client copy through VERA's `-SPAWN` startup adapter. |
 | [`launcher/`](launcher/README.md) | Standalone Tauri v2 desktop multiplayer launcher for VERA20k with 8K spinning Earth UI, Protocol v4 lobby client, CLI probing/map generation, and `-SPAWN` launch handoff. |

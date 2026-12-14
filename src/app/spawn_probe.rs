@@ -18,7 +18,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-use crate::app::frontend::cncnet_spawn::max_spawn_country_index;
+use crate::app::frontend::spawn_ini::max_spawn_country_index;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::rules_parts::RulesParts;
 use crate::app::shell_network_setup::agreement;
@@ -542,7 +542,7 @@ fn probe_mode_rules(
         .chain(modes.iter().map(|mode| mode.override_file.as_str()))
         .collect();
     let network =
-        super::cncnet::unhosted_network_rules(process.personal_rules()).personal_rules()?;
+        super::spawn_launch::unhosted_network_rules(process.personal_rules()).personal_rules()?;
     let offline = (&network != process.personal_rules())
         .then(|| process.multiplayer_rules_digests(&files[1..]))
         .transpose()?;
@@ -892,7 +892,7 @@ pub(crate) fn run_desktop(
         .map(crate::app::spawn_room::SpawnRoom::read)
         .transpose()?;
     let service_url = service_url
-        .map(crate::app::frontend::cncnet_spawn::service_origin)
+        .map(crate::app::frontend::spawn_ini::service_origin)
         .transpose()?;
     let (config, profile) = desktop_config(
         ra2_dir,
@@ -927,7 +927,7 @@ pub(crate) fn run_desktop_start(
     mod_switch: Option<&crate::app::mods::ModSwitch>,
     ares: Option<crate::util::ares_launch::AresSetting>,
 ) -> Result<crate::app::start_probe::StartReport> {
-    let request = crate::app::frontend::cncnet_spawn::SpawnRequest::read_preview(spawn)?;
+    let request = crate::app::frontend::spawn_ini::SpawnRequest::read_preview(spawn)?;
     let (config, profile) = desktop_config(ra2_dir, None, request.room_ra2_mode())?;
     let active_mod =
         crate::app::mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?;
@@ -1012,7 +1012,7 @@ pub(crate) fn start_probe(
     profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
     active_mod: Option<crate::app::mods::ActiveMod>,
     ares: Option<crate::util::ares_launch::AresSetting>,
-    request: crate::app::frontend::cncnet_spawn::SpawnRequest,
+    request: crate::app::frontend::spawn_ini::SpawnRequest,
 ) -> Result<crate::app::start_probe::StartReport> {
     let ares = request.ares_setting.or(ares).unwrap_or(profile.ares());
     let mut process = play_process(config, profile, active_mod, ares)?;
