@@ -286,7 +286,12 @@ fall between two of those think together on the next one.
   one more refinery every 6000 frames past its first two (up to 4), and past
   its first two, while such a site holds 4000 of ore that no refinery of it
   serves, it builds one more ahead of its radar, battle lab and economy
-  multipliers, up to 6 standing. An engineer goes for a tech
+  multipliers, up to 6 standing. With `RefineryNeedsOre=yes` as well (also
+  on only in `vera_ai_adaptive.ini`), a refinery the clock adds past its
+  first two waits until such a site holds 1500 of ore that no refinery of it
+  serves, and ore counts for a site only where a harvester gets to it from
+  one of its construction yards, not behind a wall or a broken bridge. An
+  engineer goes for a tech
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended

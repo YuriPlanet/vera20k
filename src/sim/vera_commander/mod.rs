@@ -1040,19 +1040,29 @@ fn think(
     let field_cell = std::cell::OnceCell::new();
     let field_target =
         || *field_cell.get_or_init(|| field_refinery_target(sim, rules, &view, refineries));
+    // `RefineryNeedsOre=`: the refinery the clock adds past its first ones
+    // waits for ore no refinery of it serves by a site it may build on,
+    // worked out at most once a think and only when the clock adds one.
+    let needs_ore = !slave_miner_economy && tuning.refinery_at_ore && tuning.refinery_needs_ore;
+    let ore_cell = std::cell::OnceCell::new();
+    let ore_open = || *ore_cell.get_or_init(|| refinery_ore_open(sim, rules, &view));
+    let schedule = || {
+        let schedule = (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries);
+        if needs_ore {
+            ore_schedule(refineries, schedule, ore_open)
+        } else {
+            schedule
+        }
+    };
     let refinery_target = || {
         if slave_miner_economy {
             (REFINERIES_FIRST + frame / 5000).min(5)
         } else if per_field {
             // One more refinery every `REFINERY_FRAMES` as before, and one
             // more sooner for an ore field no refinery of it serves.
-            per_field_target(
-                refineries,
-                (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries),
-                field_target,
-            )
+            per_field_target(refineries, schedule(), field_target)
         } else {
-            (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries)
+            schedule()
         }
     };
     let mobile_refinery_in_production = slave_miner_economy
@@ -1457,6 +1467,10 @@ const REFINERIES_MOST: u32 = 4;
 /// `RefineriesPerField=`: the ore no refinery of it serves that a site it
 /// may build on holds for one more refinery sooner than the schedule.
 const FIELD_MIN_VALUE: i64 = 4_000;
+/// `RefineryNeedsOre=`: the ore no refinery of it serves that a site it may
+/// build on holds for a refinery the clock adds: what `RefineryAtOre=` puts a
+/// refinery by.
+const NEEDS_ORE_VALUE: i64 = 1_500;
 /// `RefineriesPerField=`: the most refineries standing it builds more for.
 const FIELD_REFINERIES_MOST: u32 = 6;
 
@@ -1493,6 +1507,34 @@ fn per_field_target(refineries: u32, schedule: u32, field: impl FnOnce() -> u32)
     } else {
         field().max(schedule)
     }
+}
+
+/// `RefineryNeedsOre=`: the refineries the `schedule` wants, but past its
+/// first ones not one more than it has while no site it may build on holds
+/// ore no refinery of it serves (`open`, asked only then).
+fn ore_schedule(refineries: u32, schedule: u32, open: impl FnOnce() -> bool) -> u32 {
+    if refineries >= REFINERIES_FIRST && refineries < schedule && !open() {
+        refineries
+    } else {
+        schedule
+    }
+}
+
+/// `RefineryNeedsOre=`: whether a site it may build a refinery on holds
+/// `NEEDS_ORE_VALUE` of ore no refinery of it serves, which its harvesters get
+/// to (`RefineryAtOre=`'s site search).
+fn refinery_ore_open(sim: &Simulation, rules: &RuleSet, view: &view::View) -> bool {
+    wanted_from(sim, rules, view, &rules.build_refinery_types)
+        .and_then(|index| rules.building_type_at(index))
+        .is_some_and(|building| {
+            crate::sim::commander_bridge::refinery_field_open(
+                sim,
+                rules,
+                view.owner,
+                building,
+                NEEDS_ORE_VALUE,
+            )
+        })
 }
 
 /// `RefineriesPerField=`: its first refineries, then one more than it has

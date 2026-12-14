@@ -1552,9 +1552,22 @@ fn field_arena(
     fields: &[(u16, u16)],
     refineries: &[(u16, u16)],
 ) -> (Simulation, InternedId) {
+    field_arena_with_water(rules, fields, refineries, &[])
+}
+
+/// The same with Water on `water`.
+fn field_arena_with_water(
+    rules: &RuleSet,
+    fields: &[(u16, u16)],
+    refineries: &[(u16, u16)],
+    water: &[(u16, u16)],
+) -> (Simulation, InternedId) {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::house_state::HouseDifficulty;
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 3, 64);
+    if !water.is_empty() {
+        crate::sim::arena_fixture::flood(&mut sim, rules, 64, water.iter().copied());
+    }
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner().get("Russians").unwrap();
@@ -1714,6 +1727,150 @@ fn the_field_target_only_adds_to_the_refinery_schedule() {
         FIELD_REFINERIES_MOST,
         "no more past the most"
     );
+}
+
+/// What a think of `owner`'s commander wants built, with `RefineryAtOre=`
+/// on and `RefineryNeedsOre=` as given.
+fn wanted_with_ore_check(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    needs_ore: bool,
+) -> Option<i32> {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let tuning = BrainTuning {
+        refinery_at_ore: true,
+        refinery_needs_ore: needs_ore,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    think(
+        sim,
+        rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    state.wanted_building
+}
+
+/// At frame 12,000 the clock wants a fourth refinery. A base with two, one
+/// by the east field and one by no ore, builds it only by ore no refinery
+/// of it serves; ore its harvesters cannot get to (a field ringed by water)
+/// does not count.
+#[test]
+fn vera_ai_adds_a_scheduled_refinery_only_by_ore_its_refineries_do_not_serve() {
+    let rules = field_rules();
+    let index = |name: &str| Some(rules.object(name).unwrap().base_plan_type_index);
+    let (east, south) = ((31, 31), (20, 42));
+    let refineries = [(31, 35), (8, 24)];
+    let at_12000 = |(sim, owner): (Simulation, InternedId)| {
+        let mut sim = sim;
+        sim.session_mut_for_test().set_binary_frame_for_test(12_000);
+        (sim, owner)
+    };
+    // Only the east field, which a refinery serves.
+    let (sim, owner) = at_12000(field_arena(&rules, &[east], &refineries));
+    assert_eq!(
+        wanted_with_ore_check(&sim, &rules, owner, false),
+        index("GAREFN"),
+        "RefineryNeedsOre=no: the clock's refinery"
+    );
+    assert_ne!(
+        wanted_with_ore_check(&sim, &rules, owner, true),
+        index("GAREFN"),
+        "no ore left that no refinery serves: no refinery"
+    );
+    // The south field, which none serves.
+    let (sim, owner) = at_12000(field_arena(&rules, &[east, south], &refineries));
+    assert_eq!(
+        wanted_with_ore_check(&sim, &rules, owner, true),
+        index("GAREFN"),
+        "the south field gets the clock's refinery"
+    );
+    // The south field ringed by water: the harvesters get to none of it.
+    let moat: Vec<(u16, u16)> = (36..49)
+        .flat_map(|y| (14..27).map(move |x| (x, y)))
+        .filter(|&(x, y)| x == 14 || x == 26 || y == 36 || y == 48)
+        .collect();
+    let (sim, owner) = at_12000(field_arena_with_water(
+        &rules,
+        &[east, south],
+        &refineries,
+        &moat,
+    ));
+    assert_ne!(
+        wanted_with_ore_check(&sim, &rules, owner, true),
+        index("GAREFN"),
+        "ore across the water does not count"
+    );
+}
+
+#[test]
+fn a_scheduled_refinery_waits_for_ore_only_past_the_first_ones() {
+    assert_eq!(
+        ore_schedule(1, 3, || panic!("not asked for the first ones")),
+        3,
+        "its first refineries come whatever the ore"
+    );
+    assert_eq!(
+        ore_schedule(3, 3, || panic!("not asked once it has the schedule's")),
+        3,
+        "nothing to add"
+    );
+    assert_eq!(
+        ore_schedule(2, 3, || false),
+        2,
+        "the clock's refinery waits while no ore waits for it"
+    );
+    assert_eq!(
+        ore_schedule(2, 3, || true),
+        3,
+        "and comes with ore no refinery serves"
+    );
+}
+
+/// `RefineryNeedsOre=` keeps nothing of its own: after a save and a load
+/// the commander reads the ore and its harvesters' zones afresh and wants
+/// what it wanted before.
+#[test]
+fn the_refinery_ore_check_reads_the_map_afresh_after_a_load() {
+    let rules = field_rules();
+    let (mut sim, owner) = field_arena(&rules, &[(31, 31), (20, 42)], &[(31, 35), (8, 24)]);
+    sim.session_mut_for_test().set_binary_frame_for_test(12_000);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let tuning = BrainTuning {
+        refinery_at_ore: true,
+        refinery_needs_ore: true,
+        ..BrainTuning::default()
+    };
+    let run = |state: &mut CommanderState| {
+        think(
+            &sim,
+            &rules,
+            &profiles,
+            &tuning,
+            owner,
+            state,
+            Dice::new(1),
+            true,
+        );
+        state.wanted_building
+    };
+    let mut state = CommanderState::default();
+    let refinery = Some(rules.object("GAREFN").unwrap().base_plan_type_index);
+    assert_eq!(run(&mut state), refinery);
+    let json = serde_json::to_string(&state).unwrap();
+    let mut loaded: CommanderState = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded, state);
+    assert_eq!(run(&mut loaded), refinery, "after the load as before");
+    assert_eq!(loaded, {
+        run(&mut state);
+        state
+    });
 }
 
 #[test]

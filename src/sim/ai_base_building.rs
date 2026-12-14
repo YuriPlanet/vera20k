@@ -2189,14 +2189,19 @@ pub(crate) fn refinery_ore_site(
         return None;
     }
     let house = houses.get(&owner)?;
-    if !house.plays_commander()
-        || !house
-            .ai_rules(rules)
-            .vera_brain_tuning()
-            .is_some_and(|tuning| tuning.refinery_at_ore)
-    {
+    let tuning = house.ai_rules(rules).vera_brain_tuning();
+    if !house.plays_commander() || !tuning.is_some_and(|tuning| tuning.refinery_at_ore) {
         return None;
     }
+    // `RefineryNeedsOre=`: only ore its harvesters get to.
+    let harvest_zones = tuning
+        .is_some_and(|tuning| tuning.refinery_needs_ore)
+        .then(|| {
+            map.zone_grid
+                .as_ref()
+                .and_then(|grid| grid.map_for(crate::rules::locomotor_type::MovementZone::Crusher))
+        })
+        .flatten();
     let terrain = map.resolved_terrain.as_ref()?;
     let sites = OreSites::read(
         &OreWorld {
@@ -2206,6 +2211,7 @@ pub(crate) fn refinery_ore_site(
             overlays: map.overlay_grid.as_ref(),
             spawners: terrain_objects.spawning_cells(),
             rules,
+            harvest_zones,
         },
         owner,
     )?;

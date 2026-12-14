@@ -322,6 +322,13 @@ pub struct BrainTuning {
     /// Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub refineries_per_field: bool,
+    /// With `refinery_at_ore`: a refinery past its first two that the
+    /// clock adds (one more each 6000 frames) waits for a site it may build
+    /// on that holds 1500 of ore no refinery of it serves, and ore counts
+    /// for a site only where a harvester gets to it from one of its
+    /// construction yards. Off in the stable profile; on for the selectable
+    /// VERA AI (`vera_ai_adaptive.ini`).
+    pub refinery_needs_ore: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -433,6 +440,7 @@ impl Default for BrainTuning {
             refinery_at_ore: false,
             mcv_prerequisites: false,
             refineries_per_field: false,
+            refinery_needs_ore: false,
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
@@ -525,6 +533,7 @@ impl BrainTuning {
             mcv_prerequisites: section.read_bool("McvPrerequisites", default.mcv_prerequisites),
             refineries_per_field: section
                 .read_bool("RefineriesPerField", default.refineries_per_field),
+            refinery_needs_ore: section.read_bool("RefineryNeedsOre", default.refinery_needs_ore),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
@@ -963,6 +972,20 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .refineries_per_field
+        );
+    }
+
+    /// Refineries that wait for ore are VERA AI's: the historical
+    /// commanders keep the refinery schedule, so their replays and saves
+    /// stay as they were.
+    #[test]
+    fn refinery_needs_ore_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().refinery_needs_ore);
+        assert!(!VeraAiRules::built_in().brain_tuning().refinery_needs_ore);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .refinery_needs_ore
         );
     }
 
