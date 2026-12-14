@@ -65,8 +65,6 @@ pub(crate) const SHIP_RANGE: i32 = 8;
 pub(crate) const SHIP_RANGE_MOST: i32 = 14;
 /// Credits it keeps beside a wall ring's cost.
 pub(crate) const WALL_SPARE: i32 = 2000;
-/// The best sites tried for room to build, at most.
-const MOST_TRIES: usize = 600;
 /// A start place this near the middle of an enemy base it knows is that
 /// base's.
 const START_NEAR: i32 = 20;
@@ -611,10 +609,37 @@ pub(crate) fn tech_site(
         }
     }
     sites.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    sites
-        .into_iter()
-        .take(MOST_TRIES)
-        .find_map(|(_, _, at)| test.admits(at.0, at.1, center_level))
+    // Every site in reach is tried, best first: the best ones often lie
+    // past the build area, behind the base, and a cut-off list would leave
+    // the building to the base's own search, beside the core.
+    let found = sites
+        .iter()
+        .enumerate()
+        .find_map(|(rank, &(points, _, at))| {
+            test.admits(at.0, at.1, center_level)
+                .map(|site| (rank, points, site))
+        });
+    match found {
+        Some((rank, points, site)) => {
+            log::debug!(
+                "{} sites {} at ({}, {}): {points} points, best open of {} sites ({rank} better ones refused)",
+                test.interner.resolve(test.owner),
+                ty.id,
+                site.0,
+                site.1,
+                sites.len()
+            );
+            Some(site)
+        }
+        None => {
+            log::debug!(
+                "{} finds no open site for {} within {SITE_REACH} cells",
+                test.interner.resolve(test.owner),
+                ty.id
+            );
+            None
+        }
+    }
 }
 
 /// The cells round the foundation at `at` of `size`, `ring` cells out.
@@ -651,6 +676,45 @@ pub(crate) fn ring_walls<'a>(test: &OpenSiteTest<'a>) -> Option<impl Fn(u16, u16
     Some(move |x, y| {
         let cell = grid.cell(x, y);
         cell.overlay_id.is_some() && cell.wall_owner == Some(owner)
+    })
+}
+
+/// VERA improvement (`TechWalls=`): whether wall `ty` that a house VERA AI's
+/// commander plays with `TechWalls=` on would go up at `site` beside one of
+/// its construction yards, factories or refineries: one that took a cell of
+/// a tech building's ring, or came beside it, before the ring's walls went
+/// up, so the wall would stand at its door or dock. The yard drops such a
+/// wall and its node.
+pub(crate) fn wall_by_door(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    site: (i16, i16),
+) -> bool {
+    if !ty.wall || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls) {
+        return false;
+    }
+    (-1..=1).any(|dy| {
+        (-1..=1).any(|dx| {
+            let (Ok(x), Ok(y)) = (
+                u16::try_from(i32::from(site.0) + dx),
+                u16::try_from(i32::from(site.1) + dy),
+            ) else {
+                return false;
+            };
+            substrate
+                .occupancy
+                .first_building_on_layer(x, y, MovementLayer::Ground)
+                .and_then(|id| substrate.entities.get(id))
+                .filter(|entity| entity.owner() == owner)
+                .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                .is_some_and(|other| {
+                    other.construction_yard || other.factory_type().is_some() || other.refinery
+                })
+        })
     })
 }
 

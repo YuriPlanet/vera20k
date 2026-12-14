@@ -665,7 +665,96 @@ fn a_tech_building_it_sites_keeps_a_free_cell_from_its_walls() {
     );
 }
 
+#[test]
+fn a_tech_wall_at_the_door_of_a_factory_that_came_first_is_dropped() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    let at = build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
+    let ring = ring_cells(at, (3, 3), 1);
+    // A war factory goes up on the ring's west side before its walls do.
+    sim.spawn_object(
+        "WEAP",
+        "Russians",
+        (at.0 - 4) as u16,
+        at.1 as u16,
+        0,
+        &rules,
+    )
+    .unwrap();
+    let by_door: BTreeSet<(i32, i32)> = ring
+        .iter()
+        .copied()
+        .filter(|&(x, _)| x == at.0 - 1)
+        .collect();
+    for _ in 0..2 * ring.len() {
+        let _ = build(&mut sim, &rules, "WALL", Some(&registry));
+    }
+    let wall_overlay = registry.id_for_name("WALL").unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
+    let walled =
+        |&(x, y): &(i32, i32)| grid.cell(x as u16, y as u16).overlay_id == Some(wall_overlay);
+    assert!(
+        by_door.iter().all(|cell| !walled(cell)),
+        "no wall at the factory's side"
+    );
+    assert!(
+        ring.iter()
+            .filter(|cell| !by_door.contains(cell))
+            .all(walled),
+        "the rest of the ring stands"
+    );
+    let wall = rules.building_type_index("WALL").unwrap();
+    assert!(
+        sim.houses[&owner].base_plan().nodes().iter().all(|node| {
+            let (x, y) = unpack_base_plan_cell(node.packed_cell);
+            node.type_or_control != wall || !by_door.contains(&(i32::from(x), i32::from(y)))
+        }),
+        "no wall is left to build: the dropped ones leave the plan"
+    );
+}
+
 // ---------------------------------------------------------------- branches
+
+#[test]
+fn a_wall_beside_its_yard_factory_or_refinery_is_by_a_door_with_tech_walls_only() {
+    let rules = tech_rules();
+    let wall = rules.object("WALL").unwrap();
+    for (profile, on) in [(AiProfile::Adaptive, true), (AiProfile::Vera, false)] {
+        let (sim, owner) = tech_arena(&rules, profile, 0);
+        let by = |site| {
+            wall_by_door(
+                &sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                &rules,
+                owner,
+                wall,
+                site,
+            )
+        };
+        // The war factory stands at (26, 30), 3x3; the yard at (30, 30).
+        assert_eq!(by((25, 31)), on, "{profile:?}: west of the factory");
+        assert_eq!(
+            by((29, 33)),
+            on,
+            "{profile:?}: between factory and yard, diagonal"
+        );
+        assert!(!by((24, 31)), "{profile:?}: a cell off");
+        assert!(!by((31, 36)), "{profile:?}: clear of both");
+    }
+    let (sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    assert!(!wall_by_door(
+        &sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        owner,
+        rules.object("POWR").unwrap(),
+        (25, 31)
+    ));
+}
 
 #[test]
 fn the_open_site_test_keeps_the_ring_free_of_its_walls_with_tech_walls_only() {
