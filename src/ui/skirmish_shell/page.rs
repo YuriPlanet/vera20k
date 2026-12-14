@@ -1034,6 +1034,7 @@ mod tests {
                 id: format!("custom-{i}"),
                 label: format!("Custom {i}"),
                 description: format!("Description for custom {i}"),
+                description_key: None,
                 active: i == 0,
             })
             .collect();

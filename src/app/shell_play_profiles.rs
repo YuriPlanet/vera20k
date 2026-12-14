@@ -2,9 +2,9 @@
 //! (`ui::play_profiles_shell`).
 //!
 //! Handles switching profiles live, copying/renaming/deleting (with two-click
-//! confirmation), clipboard share/import, and entering the two-view Customize
-//! page (`Skirmish Menu` 1-click Show/Hide and `Settings` 1-click forward /
-//! right-click or Left-arrow backward value stepping).
+//! confirmation), clipboard share/import, and entering the three-view Customize
+//! page (`Skirmish Menu` and `Options Menu` 1-click Show/Hide and `Settings`
+//! 1-click forward / right-click or Left-arrow backward value stepping).
 
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
@@ -162,6 +162,12 @@ pub fn finish_play_profiles_action(
     action: PlayProfilesAction,
 ) {
     close_play_profiles_page(chrome, main_menu, play_profiles, dialogs);
+    persist::refresh_skirmish_profile_choices(
+        settings_dir_of(config.game_config()),
+        config.active_mod_profile(),
+        skirmish_shell,
+        settings,
+    );
     match action {
         PlayProfilesAction::BackToOptions => {
             super::shell_main_menu::open_launcher_options_dialog(
@@ -179,12 +185,6 @@ pub fn finish_play_profiles_action(
             );
         }
         PlayProfilesAction::BackToSkirmish => {
-            persist::refresh_skirmish_profile_choices(
-                settings_dir_of(config.game_config()),
-                config.active_mod_profile(),
-                skirmish_shell,
-                settings,
-            );
             chrome.set_shell_route(ShellRoute::Skirmish);
             dialogs.reset_to(crate::ui::skirmish_shell::page::DIALOG);
             skirmish_shell.statics_mut().reset();
@@ -1036,7 +1036,7 @@ pub fn handle_play_profiles_key(
                 // First Escape clears an active search query; second Escape leaves Customize.
                 if !play_profiles.search().is_empty() {
                     play_profiles.set_search(String::new());
-                    let count = filtered_specs_with_strings(play_profiles, strings).len();
+                    let count = customize_row_count(play_profiles, strings);
                     let _ = sync_page(
                         &renderer.gpu,
                         play_profiles,
@@ -2380,4 +2380,40 @@ fn toggle_selected_options_pin(
         None,
     );
     true
+}
+
+#[cfg(all(test, tests_app_frontend_pages))]
+mod tests {
+    use super::*;
+    use crate::skirmish_launch::SessionOptions;
+
+    #[test]
+    fn customize_button_states_reflect_all_three_tabs() {
+        let mut play_profiles = PlayProfiles::default();
+        let settings = RetailOptionsProfile::default();
+        let skirmish = SessionOptions::default();
+        play_profiles.open(None, None, &settings, &skirmish, PlayProfilesReturn::Options);
+        assert!(play_profiles.enter_customize(0, true));
+
+        // Opened from Options -> starts on OptionsMenu tab.
+        let opts_buttons = button_states(&play_profiles, &settings, Some(0));
+        assert!(opts_buttons[0].visible && opts_buttons[0].enabled); // Skirmish Menu
+        assert!(opts_buttons[1].visible && !opts_buttons[1].enabled); // Options Menu (active)
+        assert!(opts_buttons[2].visible && opts_buttons[2].enabled); // Settings
+        assert!(!opts_buttons[3].visible); // Filter hidden outside Settings
+
+        play_profiles.set_customize_tab(CustomizeTab::SkirmishMenu);
+        let sk_buttons = button_states(&play_profiles, &settings, Some(0));
+        assert!(sk_buttons[0].visible && !sk_buttons[0].enabled); // Skirmish Menu (active)
+        assert!(sk_buttons[1].visible && sk_buttons[1].enabled); // Options Menu
+        assert!(sk_buttons[2].visible && sk_buttons[2].enabled); // Settings
+        assert!(!sk_buttons[3].visible);
+
+        play_profiles.set_customize_tab(CustomizeTab::Settings);
+        let set_buttons = button_states(&play_profiles, &settings, Some(0));
+        assert!(set_buttons[0].visible && set_buttons[0].enabled); // Skirmish Menu
+        assert!(set_buttons[1].visible && set_buttons[1].enabled); // Options Menu
+        assert!(set_buttons[2].visible && !set_buttons[2].enabled); // Settings (active)
+        assert!(set_buttons[3].visible && set_buttons[3].enabled); // Filter shown on Settings
+    }
 }

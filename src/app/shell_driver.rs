@@ -165,6 +165,9 @@ pub(crate) fn refresh_string_key_labels(
         frontend.main_menu.keyboard_dialog_slot_mut(),
         strings,
     );
+    crate::app::persistence::play_profiles::relocalize_skirmish_profile_choices(
+        &mut frontend.skirmish_shell_state,
+    );
     if let Some(visit) = frontend.wol.as_mut()
         && let crate::app::shell_wol::WolPage::Login(login) = visit.page_mut()
     {

@@ -1929,25 +1929,12 @@ pub fn blur_player_name(controller: &mut DialogController) {
     controller.focus_control(page, None);
 }
 
-pub fn update_skirmish_shell_status_help(
-    window: &crate::app::state::PlatformWindow,
-    shell_art: &ShellArt,
-    skirmish_shell: &mut SkirmishShellState,
-    dialogs: &DialogController,
-    maps: &Maps,
-    strings: &Strings,
-    x: i32,
-    y: i32,
-) {
-    use crate::ui::skirmish_shell::{SkirmishComboId, SkirmishComboItem, SkirmishHoverTarget, page};
-    let gui = dialogs.gui();
-    if page::pointer_held(gui) {
-        return;
-    }
-    let entries = maps.catalog().shell_maps();
-    let root = dialogs.root_in(page::DIALOG);
-    let target = page::hover_target(gui, root, skirmish_shell, entries, x, y);
-    let profile_help = match target {
+fn profile_choice_hover_help(
+    target: Option<crate::ui::skirmish_shell::SkirmishHoverTarget>,
+    skirmish_shell: &SkirmishShellState,
+) -> Option<String> {
+    use crate::ui::skirmish_shell::{SkirmishComboId, SkirmishComboItem, SkirmishHoverTarget};
+    match target {
         Some(SkirmishHoverTarget::ComboItem {
             id: SkirmishComboId::ProfileMenu,
             item: SkirmishComboItem::ProfileChoice(index),
@@ -1958,8 +1945,28 @@ pub fn update_skirmish_shell_status_help(
             .filter(|desc| !desc.is_empty())
             .map(str::to_owned),
         _ => None,
-    };
-    let text = profile_help.unwrap_or_else(|| {
+    }
+}
+
+pub fn update_skirmish_shell_status_help(
+    window: &crate::app::state::PlatformWindow,
+    shell_art: &ShellArt,
+    skirmish_shell: &mut SkirmishShellState,
+    dialogs: &DialogController,
+    maps: &Maps,
+    strings: &Strings,
+    x: i32,
+    y: i32,
+) {
+    use crate::ui::skirmish_shell::{SkirmishHoverTarget, page};
+    let gui = dialogs.gui();
+    if page::pointer_held(gui) {
+        return;
+    }
+    let entries = maps.catalog().shell_maps();
+    let root = dialogs.root_in(page::DIALOG);
+    let target = page::hover_target(gui, root, skirmish_shell, entries, x, y);
+    let text = profile_choice_hover_help(target, skirmish_shell).unwrap_or_else(|| {
         let key = target.and_then(|target| {
             crate::ui::skirmish_shell::status_help_key_for_hover_with_catalog(
                 target,
@@ -2596,6 +2603,60 @@ mod tests {
         assert!(
             !should_rescan_skirmish_catalog(&client_assets),
             "ClientInstall catalogs stay static so downloaded Online maps survive Choose Map reopen"
+        );
+    }
+
+    #[test]
+    fn profile_choice_hover_help_uses_description_and_falls_back_when_empty() {
+        use crate::ui::skirmish_shell::{
+            SkirmishComboId, SkirmishComboItem, SkirmishHoverTarget, SkirmishProfileChoice,
+        };
+        let mut state = SkirmishShellState::default();
+        state.set_profile_choices(vec![
+            SkirmishProfileChoice {
+                id: "default".into(),
+                label: "Default".into(),
+                description: "  Standard settings.  ".into(),
+                description_key: Some("VERA:ProfileDescDefault"),
+                active: true,
+            },
+            SkirmishProfileChoice {
+                id: "custom-blank".into(),
+                label: "Custom".into(),
+                description: "   ".into(),
+                description_key: None,
+                active: false,
+            },
+        ]);
+        assert_eq!(
+            profile_choice_hover_help(
+                Some(SkirmishHoverTarget::ComboItem {
+                    id: SkirmishComboId::ProfileMenu,
+                    item: SkirmishComboItem::ProfileChoice(0),
+                }),
+                &state,
+            ),
+            Some("Standard settings.".into())
+        );
+        assert_eq!(
+            profile_choice_hover_help(
+                Some(SkirmishHoverTarget::ComboItem {
+                    id: SkirmishComboId::ProfileMenu,
+                    item: SkirmishComboItem::ProfileChoice(1),
+                }),
+                &state,
+            ),
+            None
+        );
+        assert_eq!(
+            profile_choice_hover_help(
+                Some(SkirmishHoverTarget::ComboItem {
+                    id: SkirmishComboId::ProfileMenu,
+                    item: SkirmishComboItem::CustomizeProfiles,
+                }),
+                &state,
+            ),
+            None
         );
     }
 }

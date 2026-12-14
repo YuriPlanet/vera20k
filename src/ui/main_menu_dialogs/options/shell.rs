@@ -2969,6 +2969,68 @@ mod tests {
         assert!(classic_general
             .checkbox_rect(LauncherCheckboxId::ShowStringKeys)
             .is_none());
+
+        // Partial visibility permutations (RenderInterpolation-only, BuildingProductionQueue-only)
+        // and 640x480 fitted layout stay disjoint and clear of GraphicsApi / Gameplay heading.
+        let interp_only =
+            OptionsMenuVisibility::empty().with(OptionsControlKey::RenderInterpolation);
+        for layout in [
+            LauncherOptionsLayout::responsive_with_visibility(
+                800,
+                600,
+                Category::LauncherMain,
+                interp_only,
+            ),
+            LauncherOptionsLayout::new_with_visibility(
+                640,
+                480,
+                Category::LauncherMain,
+                interp_only,
+            ),
+            LauncherOptionsLayout::wide_with_visibility(
+                1920,
+                1080,
+                Category::LauncherMain,
+                interp_only,
+            )
+            .expect("wide 1920x1080"),
+        ] {
+            let interp = layout
+                .checkbox_rect(LauncherCheckboxId::RenderInterpolation)
+                .expect("RenderInterpolation");
+            if let Some(gfx) = layout.combo_rect(LauncherComboId::GraphicsApi) {
+                assert!(
+                    interp.y >= gfx.y + gfx.h || interp.y + interp.h <= gfx.y
+                        || interp.x + interp.w <= gfx.x || interp.x >= gfx.x + gfx.w,
+                    "RenderInterpolation {interp:?} must not overlap GraphicsApi {gfx:?}"
+                );
+            }
+            let gameplay_heading = layout
+                .rect(Control::Label(PageLabel::Section(Category::Gameplay)))
+                .expect("Gameplay section heading");
+            if !layout.is_wide() {
+                assert!(
+                    interp.y + interp.h <= gameplay_heading.y,
+                    "RenderInterpolation {interp:?} must stay above Gameplay heading {gameplay_heading:?}"
+                );
+            }
+        }
+
+        let bq_only =
+            OptionsMenuVisibility::empty().with(OptionsControlKey::BuildingProductionQueue);
+        let bq_layout = LauncherOptionsLayout::responsive_with_visibility(
+            800,
+            600,
+            Category::LauncherMain,
+            bq_only,
+        );
+        let bq = bq_layout
+            .checkbox_rect(LauncherCheckboxId::BuildingProductionQueue)
+            .expect("BuildingProductionQueue");
+        let diff = bq_layout
+            .trackbar_rect(LauncherTrackbarId::Difficulty)
+            .expect("Difficulty");
+        assert!(bq.x + bq.w <= diff.x, "bq {bq:?} overlaps difficulty {diff:?}");
     }
 
     #[test]

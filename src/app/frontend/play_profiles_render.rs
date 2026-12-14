@@ -1,9 +1,9 @@
 //! Renderer for VERA's Play Profiles family page (`ui::play_profiles_shell`).
 //!
-//! Draws both the Profiles List view and the two-view Customize page
-//! (`Skirmish Menu` 1-click Show/Hide and `Settings` 1-click forward /
-//! right-click backward value stepping) using the shared `FamilyFrame` and
-//! `CellRow` list painting used by `Mods`.
+//! Draws both the Profiles List view and the three-view Customize page
+//! (`Skirmish Menu` and `Options Menu` 1-click Show/Hide and `Settings` 1-click
+//! forward / right-click backward value stepping) using the shared `FamilyFrame`
+//! and `CellRow` list painting used by `Mods`.
 
 use anyhow::Result;
 
@@ -506,7 +506,7 @@ pub fn render_play_profiles_page(
                     }
                     let name = resolve_text(strings, spec.label_key);
                     match play_profiles.customize_tab() {
-                        CustomizeTab::SkirmishMenu | CustomizeTab::OptionsMenu => {
+                        CustomizeTab::SkirmishMenu => {
                             let name_w = (text_w * 3) / 4;
                             let visible = spec.skirmish_control.is_some_and(|control| {
                                 play_profiles
@@ -584,6 +584,7 @@ pub fn render_play_profiles_page(
                                 value_rgb,
                             );
                         }
+                        CustomizeTab::OptionsMenu => {}
                     }
                     row
                 })

@@ -128,7 +128,14 @@ pub(super) fn controls(
                 display_extra_y += 22;
             }
             if visible.contains(OptionsControlKey::RenderInterpolation) {
-                check_with_width(&mut row, Check::RenderInterpolation, x, display_extra_y, 390);
+                // On Windows `Combo::GraphicsApi` spans x=352..532, y=180..225; keep
+                // the full-width RenderInterpolation checkbox clear of its face.
+                let interp_y = if HAS_GRAPHICS_API {
+                    display_extra_y.max(225)
+                } else {
+                    display_extra_y
+                };
+                check_with_width(&mut row, Check::RenderInterpolation, x, interp_y, 390);
             }
 
             section(&mut row, Category::Gameplay, 243);

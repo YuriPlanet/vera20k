@@ -151,6 +151,9 @@ pub struct SkirmishProfileChoice {
     pub id: String,
     pub label: String,
     pub description: String,
+    /// Localization key for built-in/fallback descriptions so live language
+    /// switches can re-translate choices without hitting disk.
+    pub description_key: Option<&'static str>,
     pub active: bool,
 }
 

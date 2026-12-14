@@ -50,7 +50,7 @@ const LAST_SETUP_SECTION: &str = "Last Setup";
 /// the affected live key and local baseline without re-applying unrelated keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditChange {
-    /// Skirmish Menu visibility changed; live settings do not need re-applying.
+    /// Skirmish Menu or Options Menu visibility changed; live settings do not need re-applying.
     VisibilityOnly,
     /// A single setting key was explicitly set to `value` on this profile.
     SetSetting {
@@ -110,33 +110,47 @@ pub fn resolved_active_profile_id(
     active_profile(settings_dir, mod_ctx, options).id
 }
 
+fn built_in_profile_name_key(id: &str) -> Option<&'static str> {
+    if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        Some("VERA:ProfileNameDefault")
+    } else if id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        Some("VERA:ProfileNameClassicYr")
+    } else if id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        Some("VERA:ProfileNameSandbox")
+    } else {
+        None
+    }
+}
+
+fn localized_profile_description_key(profile: &PlayProfile) -> Option<&'static str> {
+    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        Some("VERA:ProfileDescDefault")
+    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        Some("VERA:ProfileDescClassicYr")
+    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        Some("VERA:ProfileDescSandbox")
+    } else if profile.id.eq_ignore_ascii_case(MOD_PROFILE_ID) && profile.description.is_empty() {
+        Some("VERA:ProfileDescMod")
+    } else {
+        None
+    }
+}
+
 /// Localized display name for a Play Profile (translating the three built-in
 /// entries while preserving mod and custom names as written).
 pub fn localized_profile_name(profile: &PlayProfile) -> String {
-    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileNameDefault")
-    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileNameClassicYr")
-    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileNameSandbox")
-    } else {
-        profile.name.clone()
+    match built_in_profile_name_key(&profile.id) {
+        Some(key) => crate::i18n::tr(key),
+        None => profile.name.clone(),
     }
 }
 
 /// Localized short description for a Play Profile (translating the built-in
 /// entries and empty mod profile descriptions while preserving custom text).
 pub fn localized_profile_description(profile: &PlayProfile) -> String {
-    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileDescDefault")
-    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileDescClassicYr")
-    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileDescSandbox")
-    } else if profile.id.eq_ignore_ascii_case(MOD_PROFILE_ID) && profile.description.is_empty() {
-        crate::i18n::tr("VERA:ProfileDescMod")
-    } else {
-        profile.description.clone()
+    match localized_profile_description_key(profile) {
+        Some(key) => crate::i18n::tr(key),
+        None => profile.description.clone(),
     }
 }
 
@@ -156,10 +170,34 @@ pub fn refresh_skirmish_profile_choices(
             id: profile.id.clone(),
             label: localized_profile_name(profile),
             description: localized_profile_description(profile),
+            description_key: localized_profile_description_key(profile),
             active: profile.id.eq_ignore_ascii_case(&active_id),
         })
         .collect();
     skirmish_shell.set_profile_choices(choices);
+}
+
+/// Re-translate already-loaded Skirmish Profile dropdown labels and built-in/mod
+/// fallback descriptions after a live language or string-keys toggle.
+pub fn relocalize_skirmish_profile_choices(skirmish_shell: &mut SkirmishShellState) {
+    if skirmish_shell.profile_choices().is_empty() {
+        return;
+    }
+    let updated = skirmish_shell
+        .profile_choices()
+        .iter()
+        .cloned()
+        .map(|mut choice| {
+            if let Some(name_key) = built_in_profile_name_key(&choice.id) {
+                choice.label = crate::i18n::tr(name_key);
+            }
+            if let Some(desc_key) = choice.description_key {
+                choice.description = crate::i18n::tr(desc_key);
+            }
+            choice
+        })
+        .collect();
+    skirmish_shell.set_profile_choices(updated);
 }
 
 /// List all available profiles cleanly from disk (or built-ins if no settings dir).
@@ -2677,6 +2715,35 @@ mod tests {
             crate::i18n::tr("VERA:ProfileDescSandbox")
         );
         assert_eq!(by_id("custom-desc").description, "Custom hover note.");
+        assert_eq!(by_id("custom-desc").description_key, None);
+        assert_eq!(by_id(MOD_PROFILE_ID).description_key, Some("VERA:ProfileDescMod"));
+
+        // Relocalize refreshes built-in & mod-fallback strings while leaving custom text intact.
+        let mut stale = skirmish_shell.profile_choices().to_vec();
+        for choice in &mut stale {
+            if choice.id == DEFAULT_PROFILE_ID || choice.id == MOD_PROFILE_ID {
+                choice.label = "stale-label".to_owned();
+                choice.description = "stale-desc".to_owned();
+            }
+        }
+        skirmish_shell.set_profile_choices(stale);
+        relocalize_skirmish_profile_choices(&mut skirmish_shell);
+        let refreshed = skirmish_shell.profile_choices();
+        let find = |id: &str| refreshed.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(
+            find(DEFAULT_PROFILE_ID).label,
+            crate::i18n::tr("VERA:ProfileNameDefault")
+        );
+        assert_eq!(
+            find(DEFAULT_PROFILE_ID).description,
+            crate::i18n::tr("VERA:ProfileDescDefault")
+        );
+        assert_eq!(find(MOD_PROFILE_ID).label, "stale-label");
+        assert_eq!(
+            find(MOD_PROFILE_ID).description,
+            crate::i18n::tr("VERA:ProfileDescMod")
+        );
+        assert_eq!(find("custom-desc").description, "Custom hover note.");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2687,22 +2754,26 @@ mod tests {
         let mut options = RetailOptionsProfile::default();
         let mut skirmish = SessionOptions::default();
 
-        // Clean Default hides optional Options subpages & VERA extras (except Android Extensions).
-        let clean = visible_options_controls(Some(&dir), None, &options);
-        assert!(!clean.contains(OptionsControlKey::EnhancementsPage));
-        assert!(!clean.contains(OptionsControlKey::ExperimentalPage));
-        assert!(!clean.contains(OptionsControlKey::ShiftQueue));
-        assert!(!clean.contains(OptionsControlKey::ShowStringKeys));
+        // Clean Default matches exact default visibility (plus Android Extensions).
+        let expected_clean = if cfg!(target_os = "android") {
+            OptionsMenuVisibility::default_visible().with(OptionsControlKey::ExtensionsPage)
+        } else {
+            OptionsMenuVisibility::default_visible()
+        };
         assert_eq!(
-            clean.contains(OptionsControlKey::ExtensionsPage),
-            cfg!(target_os = "android")
+            visible_options_controls(Some(&dir), None, &options),
+            expected_clean
         );
 
-        // Veteran non-default settings in VERA.INI automatically surface their controls/pages.
+        // Veteran non-default portable & non-portable settings auto-surface their controls/pages.
         options.tick_box(C::RightClickOrders, true);
         options.tick_box(C::ExperimentalMaster, true);
         options.tick_box(C::ShiftQueue, true);
         options.tick_box(C::ShowStringKeys, true);
+        options.tick_box(C::SkipIntro, true);
+        options.tick_box(C::VeraIcon, !RetailOptionsProfile::default().vera_icon());
+        options.choose_font(crate::ui::main_menu_dialogs::options::ClientFont::Noto);
+        options.show_hd_art(true);
         options.choose_ares(crate::util::ares_launch::AresSetting::On);
         let surfaced = visible_options_controls(Some(&dir), None, &options);
         assert!(surfaced.contains(OptionsControlKey::EnhancementsPage));
@@ -2710,21 +2781,73 @@ mod tests {
         assert!(surfaced.contains(OptionsControlKey::ExtensionsPage));
         assert!(surfaced.contains(OptionsControlKey::ShiftQueue));
         assert!(surfaced.contains(OptionsControlKey::ShowStringKeys));
+        assert!(surfaced.contains(OptionsControlKey::SkipIntro));
+        assert!(surfaced.contains(OptionsControlKey::VeraIcon));
+        assert!(surfaced.contains(OptionsControlKey::Font));
+        assert!(surfaced.contains(OptionsControlKey::HdLook));
+
+        // Non-portable subpage settings (MixEditionPlaylists, HighRefreshRateInBattle, Kratos/Npatch/Phobos)
+        // also surface their hosting page individually.
+        let mut mix = RetailOptionsProfile::default();
+        mix.tick_box(C::MixEditionPlaylists, true);
+        assert!(visible_options_controls(Some(&dir), None, &mix)
+            .contains(OptionsControlKey::EnhancementsPage));
+
+        let mut hrr = RetailOptionsProfile::default();
+        hrr.tick_box(C::HighRefreshRateInBattle, true);
+        assert!(visible_options_controls(Some(&dir), None, &hrr)
+            .contains(OptionsControlKey::ExperimentalPage));
+
+        let mut kratos = RetailOptionsProfile::default();
+        kratos.choose_kratos(crate::util::kratos_launch::KratosSetting::On);
+        assert!(visible_options_controls(Some(&dir), None, &kratos)
+            .contains(OptionsControlKey::ExtensionsPage));
+
+        let mut npatch = RetailOptionsProfile::default();
+        npatch.choose_npatch(crate::util::npatch_launch::NpatchSetting::On);
+        assert!(visible_options_controls(Some(&dir), None, &npatch)
+            .contains(OptionsControlKey::ExtensionsPage));
+
+        let mut phobos = RetailOptionsProfile::default();
+        phobos.choose_phobos(crate::util::phobos_launch::PhobosSetting::On);
+        assert!(visible_options_controls(Some(&dir), None, &phobos)
+            .contains(OptionsControlKey::ExtensionsPage));
 
         // Switching to Classic YR (with stock non-portable settings) keeps Classic YR's
         // compact Options menu without popping open Extensions just for Classic YR's own OriginalAI.
         let mut classic_options = RetailOptionsProfile::default();
         let classic = PlayProfile::classic_yr_preset();
         switch_active_profile(&dir, None, &classic, &mut classic_options, &mut skirmish).unwrap();
-        let classic_vis = visible_options_controls(Some(&dir), None, &classic_options);
-        assert!(classic_vis.contains(OptionsControlKey::OriginalShape));
-        assert!(classic_vis.contains(OptionsControlKey::RenderInterpolation));
-        assert!(classic_vis.contains(OptionsControlKey::YrOriginalStyle));
-        assert!(!classic_vis.contains(OptionsControlKey::EnhancementsPage));
-        assert!(!classic_vis.contains(OptionsControlKey::ExperimentalPage));
+        let expected_classic = if cfg!(target_os = "android") {
+            OptionsMenuVisibility::classic_visible().with(OptionsControlKey::ExtensionsPage)
+        } else {
+            OptionsMenuVisibility::classic_visible()
+        };
         assert_eq!(
-            classic_vis.contains(OptionsControlKey::ExtensionsPage),
-            cfg!(target_os = "android")
+            visible_options_controls(Some(&dir), None, &classic_options),
+            expected_classic
+        );
+
+        // Editing OptionsMenu visibility on a read-only active preset auto-forks it cleanly.
+        let mut editing_classic = PlayProfile::classic_yr_preset();
+        editing_classic
+            .visible
+            .set_options_control_visible(OptionsControlKey::EnhancementsPage, true);
+        let fork_outcome = save_edited_profile(
+            &dir,
+            None,
+            &mut editing_classic,
+            true,
+            EditChange::VisibilityOnly,
+            &mut classic_options,
+            &mut skirmish,
+        )
+        .unwrap();
+        assert!(fork_outcome.cloned);
+        assert_eq!(classic_options.active_profile_id(), editing_classic.id);
+        assert!(
+            visible_options_controls(Some(&dir), None, &classic_options)
+                .contains(OptionsControlKey::EnhancementsPage)
         );
 
         // Switching to Skirmish Sandbox exposes all 16 optional Options items.
@@ -2733,6 +2856,32 @@ mod tests {
         assert_eq!(
             visible_options_controls(Some(&dir), None, &classic_options),
             OptionsMenuVisibility::all()
+        );
+
+        // Customizing Default's options_menu persists and Reset Default clears it cleanly.
+        let mut default_opts = RetailOptionsProfile::default();
+        let mut default_profile = load_profile(&dir, DEFAULT_PROFILE_ID);
+        default_profile
+            .visible
+            .set_options_control_visible(OptionsControlKey::ExperimentalPage, true);
+        save_edited_profile(
+            &dir,
+            None,
+            &mut default_profile,
+            true,
+            EditChange::VisibilityOnly,
+            &mut default_opts,
+            &mut skirmish,
+        )
+        .unwrap();
+        assert!(
+            visible_options_controls(Some(&dir), None, &default_opts)
+                .contains(OptionsControlKey::ExperimentalPage)
+        );
+        reset_default_profile(&dir, None, &mut default_opts, &mut skirmish).unwrap();
+        assert_eq!(
+            visible_options_controls(Some(&dir), None, &default_opts),
+            expected_clean
         );
 
         let _ = std::fs::remove_dir_all(&dir);
