@@ -518,6 +518,7 @@ impl Simulation {
             .adopt_stock_fields_for_phobos(rules, self.map.resolved_terrain.as_ref());
         intern_rule_type_ids(&mut self.interner, rules);
         self.resolve_type_handles(rules);
+        self.rebuild_raw_infantry_counts();
         rebuild_lighting_sources_after_load(
             &self.substrate.entities,
             &self.interner,

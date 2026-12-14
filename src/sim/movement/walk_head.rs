@@ -64,6 +64,18 @@ pub(crate) fn raw_at(
     terrain: Option<&ResolvedTerrainGrid>,
     fallback: Option<&PathGrid>,
 ) {
+    let (key, layer, mask) = raw_receiver(coord, put, terrain, fallback);
+    raw.write_occupant(key, layer, mask, Some(owner), put);
+}
+
+/// The Cell, plane and sub-cell bit an infantryman's Mark (`put`) or Clear
+/// at `coord` writes ([`raw_at`]).
+fn raw_receiver(
+    coord: DriveCoord,
+    put: bool,
+    terrain: Option<&ResolvedTerrainGrid>,
+    fallback: Option<&PathGrid>,
+) -> (RawCellKey, super::locomotor::MovementLayer, u8) {
     let cell = ((coord.x / 256) as u16, (coord.y / 256) as u16);
     // The native leaves select the Cell before ground height and raw plane.
     let identity = terrain.map(|t| t.native_cell_identity((cell.0 as i16, cell.1 as i16)));
@@ -93,7 +105,45 @@ pub(crate) fn raw_at(
     } else {
         super::locomotor::MovementLayer::Ground
     };
-    raw.write_occupant(key, layer, mask, Some(owner), put);
+    (key, layer, mask)
+}
+
+/// The ground-plane Marks the infantry on the map hold, one per man, for
+/// [`RawCellOccupationGrid::rebuild_infantry_counts`] after a load: each
+/// infantryman out of Limbo whose layer is Ground holds his Mark where his
+/// locomotor's Limbo would clear it (`Mark_All_Occupation_Bits(1)`, the
+/// stored head or his own coordinate). A Fly or Rocket infantryman holds
+/// none.
+pub(crate) fn infantry_ground_raw_marks(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    fallback: Option<&PathGrid>,
+) -> Vec<RawCellKey> {
+    use crate::rules::locomotor_type::LocomotorKind;
+    entities
+        .values_of_category(crate::map::entities::EntityCategory::Infantry)
+        .filter_map(|entity| {
+            let (_, status) = entities.get_with_status(entity.stable_id())?;
+            if status.in_limbo()
+                || crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain)
+                    .is_none()
+                || entity.locomotor.as_ref().is_none_or(|loco| {
+                    matches!(
+                        loco.active_kind(),
+                        LocomotorKind::Fly | LocomotorKind::Rocket
+                    )
+                })
+            {
+                return None;
+            }
+            let coord = super::foot_coordinate::head_or_current(
+                super::foot_coordinate::stored_head(entity),
+                super::foot_coordinate::current_coordinate(entity),
+            );
+            let (key, layer, _) = raw_receiver(coord, true, terrain, fallback);
+            (layer == super::locomotor::MovementLayer::Ground).then_some(key)
+        })
+        .collect()
 }
 
 /// Successful fresh-head tail75BC2A..75BCBD. Facing+4C is75AE00 ->
