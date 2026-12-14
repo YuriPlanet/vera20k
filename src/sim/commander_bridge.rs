@@ -168,6 +168,37 @@ pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {
     building.refinery || rules.build_refinery_types.contains(&building.id)
 }
 
+/// VERA improvement (docs/en/vera-ai.md, `RefineriesPerField=`): whether a
+/// refinery of type `building` that `owner` builds would go by ore worth at
+/// least `min_value` that no refinery of it serves yet
+/// ([`crate::sim::ai_base_building::refinery_ore_site`]). `false` for a house
+/// without `RefineryAtOre=`.
+pub fn refinery_field_open(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+    min_value: i64,
+) -> bool {
+    crate::sim::ai_base_building::refinery_ore_site(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        rules,
+        owner,
+        building,
+        min_value,
+    )
+    .is_some()
+}
+
 /// A player-rules commander needs an online producer and permission to start
 /// another copy. Historical commanders keep their recorded prerequisite and
 /// factory checks, including the sidebar's treatment of a type at its limit.
@@ -1104,6 +1135,20 @@ pub mod fixtures {
             ty,
             crate::sim::ai_base_site::SiteKey::Ordinary,
         )
+    }
+
+    /// Puts full ore on each of `cells` of a 64-cell arena whose rules carry
+    /// [`crate::sim::tiberium::test_support::tiberium_rules_text`], as a
+    /// map's ore lies.
+    pub fn place_ore(sim: &mut Simulation, cells: impl IntoIterator<Item = (u16, u16)>) {
+        for cell in cells {
+            crate::sim::tiberium::test_support::place_tiberium_on_map(
+                sim,
+                cell,
+                crate::sim::miner::ResourceType::Ore,
+                11,
+            );
+        }
     }
 
     /// Sets the house's AI production mode, building choice and naval switch.

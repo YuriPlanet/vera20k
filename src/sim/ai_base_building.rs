@@ -1787,6 +1787,7 @@ pub(crate) fn exit_building(
         rules,
         owner,
         ty,
+        crate::sim::ai_ore_sites::SITE_MIN_VALUE,
     );
     if let Some(open) = ore_site
         && let Some(index) = node
@@ -2158,7 +2159,8 @@ impl OpenSiteTest<'_> {
 /// VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): the site of a
 /// refinery a house VERA AI's commander plays builds, where the most ore no
 /// refinery of the house serves lies in its reach
-/// ([`crate::sim::ai_ore_sites`]), at least `SITE_MIN_VALUE`, and
+/// ([`crate::sim::ai_ore_sites`]), at least `min_value` (`SITE_MIN_VALUE`
+/// where the house's yard places one), and
 /// [`open_site`]'s test admits it, at the yard's level. `None` for any other
 /// building or house, a refinery that undeploys into a unit (Yuri's slave
 /// miner), or with no such site: the base's own search places it then.
@@ -2180,8 +2182,9 @@ pub(crate) fn refinery_ore_site(
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
+    min_value: i64,
 ) -> Option<(i16, i16)> {
-    use crate::sim::ai_ore_sites::{OreSites, OreWorld, SITE_MIN_VALUE};
+    use crate::sim::ai_ore_sites::{OreSites, OreWorld};
     if !ty.refinery || ty.undeploys_into.is_some() || ty.naval {
         return None;
     }
@@ -2226,7 +2229,7 @@ pub(crate) fn refinery_ore_site(
         .candidates(
             terrain,
             crate::sim::ai_base_site::foundation_size(ty),
-            SITE_MIN_VALUE,
+            min_value,
         )
         .into_iter()
         .find_map(|candidate| test.admits(candidate.site.0, candidate.site.1, candidate.yard_level))

@@ -1543,6 +1543,179 @@ fn smart_macro_prioritizes_first_war_factory_before_second_refinery() {
     );
 }
 
+/// A 64-cell arena where the Russians play VERA AI at Hard with a yard at
+/// (20, 32), a war factory at (24, 32) and refineries with their top-left
+/// cells at `refineries`, and ore fields of 25 full cells centred on each of
+/// `fields`.
+fn field_arena(
+    rules: &RuleSet,
+    fields: &[(u16, u16)],
+    refineries: &[(u16, u16)],
+) -> (Simulation, InternedId) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 3, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+        house.set_base_center_for_test(Some((20, 32)));
+        crate::sim::commander_bridge::fixtures::anchor_base_plan(house, (20, 32));
+    }
+    sim.spawn_object("GACNST", "Russians", 20, 32, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAWEAP", "Russians", 24, 32, 0, rules)
+        .unwrap();
+    for &(x, y) in refineries {
+        sim.spawn_object("GAREFN", "Russians", x, y, 0, rules)
+            .unwrap();
+    }
+    for &(fx, fy) in fields {
+        crate::sim::commander_bridge::fixtures::place_ore(
+            &mut sim,
+            (fy - 2..=fy + 2).flat_map(|y| (fx - 2..=fx + 2).map(move |x| (x, y))),
+        );
+    }
+    (sim, owner)
+}
+
+fn field_rules() -> RuleSet {
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\nBuildRadar=GARADR\nAIBaseSpacing=1\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GARADR\n\
+         [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
+         [GARADR]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=GACNST\nAIBuildThis=yes\nTechLevel=1\nFoundation=2x2\n{}",
+        crate::sim::tiberium::test_support::tiberium_rules_text()
+    )))
+    .unwrap()
+}
+
+/// What a think of `owner`'s commander wants built, with
+/// `RefineriesPerField=` as given.
+fn wanted_with_fields(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    per_field: bool,
+) -> Option<i32> {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let tuning = BrainTuning {
+        refinery_at_ore: true,
+        refineries_per_field: per_field,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    think(
+        sim,
+        rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    state.wanted_building
+}
+
+#[test]
+fn vera_ai_builds_a_refinery_for_an_ore_field_no_refinery_serves_ahead_of_its_radar() {
+    let rules = field_rules();
+    let index = |name: &str| Some(rules.object(name).unwrap().base_plan_type_index);
+    let (east, south) = ((31, 31), (20, 42));
+    // Later in the match, with money to spare: a base with two refineries,
+    // one by the east field and one by no ore, wants its radar next.
+    let arena = |refineries: &[(u16, u16)]| {
+        let (mut sim, owner) = field_arena(&rules, &[east, south], refineries);
+        sim.session_mut_for_test().set_binary_frame_for_test(16_000);
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .add_credits(5_000);
+        (sim, owner)
+    };
+    let (sim, owner) = arena(&[(31, 35), (8, 24)]);
+    assert_eq!(
+        wanted_with_fields(&sim, &rules, owner, false),
+        index("GARADR"),
+        "RefineriesPerField=no: the radar goes ahead of a third refinery"
+    );
+    assert_eq!(
+        wanted_with_fields(&sim, &rules, owner, true),
+        index("GAREFN"),
+        "the south field, which no refinery serves, gets its refinery first"
+    );
+    // Once a refinery serves the south field too, the radar.
+    let (sim, owner) = arena(&[(31, 35), (8, 24), (south.0 - 1, south.1 + 3)]);
+    assert_eq!(
+        wanted_with_fields(&sim, &rules, owner, true),
+        index("GARADR"),
+        "every field in reach has its refinery"
+    );
+}
+
+#[test]
+fn the_field_target_only_adds_to_the_refinery_schedule() {
+    assert_eq!(
+        per_field_target(2, 3, || panic!("not asked below the schedule")),
+        3,
+        "below the schedule it wants the schedule's refinery"
+    );
+    assert_eq!(
+        per_field_target(3, 3, || 3),
+        3,
+        "no open field: the schedule"
+    );
+    assert_eq!(
+        per_field_target(3, 3, || 4),
+        4,
+        "an open field: one more sooner"
+    );
+    assert_eq!(
+        per_field_target(4, 3, || 4),
+        4,
+        "the field target never cuts it"
+    );
+    assert_eq!(
+        per_field_target(3, 4, || 2),
+        4,
+        "nor does a smaller field target"
+    );
+    assert_eq!(
+        per_field_target(4, 4, || 3),
+        4,
+        "not even once it has the schedule's"
+    );
+    // The field target itself: the first two first, and none past the most.
+    let rules = field_rules();
+    let (sim, owner) = field_arena(&rules, &[(20, 42)], &[]);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert_eq!(
+        field_refinery_target(&sim, &rules, &view, 0),
+        REFINERIES_FIRST
+    );
+    assert_eq!(
+        field_refinery_target(&sim, &rules, &view, 2),
+        3,
+        "an unserved field in reach: one more"
+    );
+    assert_eq!(
+        field_refinery_target(&sim, &rules, &view, FIELD_REFINERIES_MOST),
+        FIELD_REFINERIES_MOST,
+        "no more past the most"
+    );
+}
+
 #[test]
 fn smart_macro_scales_yuri_slave_miners_without_double_queuing_smin() {
     use crate::rules::vera_ai::AiProfile;
