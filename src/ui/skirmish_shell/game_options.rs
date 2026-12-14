@@ -493,8 +493,10 @@ impl GameOptionsBox {
         }
     }
 
-    fn is_default_layout(&self) -> bool {
-        self.page() == 0 && self.visible.as_slice() == SkirmishControlKey::DEFAULT_VISIBLE
+    /// Whether the Superweapons per-weapon override button should appear in
+    /// the footer (only shown when the active profile pins `SuperweaponLimit`).
+    pub fn shows_superweapons_button(&self) -> bool {
+        self.visible.contains(&SkirmishControlKey::SuperweaponLimit)
     }
 
     fn visible_sliders(&self) -> impl Iterator<Item = GameOptionsSlider> + '_ {
@@ -706,8 +708,14 @@ pub fn sync(
         match CONTROLS.into_iter().find(|control| control.id() == id)? {
             GameOptionsControl::Slider(slider) => placement.slider_rect(slider),
             GameOptionsControl::Ok => Some(layout.ok),
-            GameOptionsControl::Superweapons => Some(layout.superweapons),
-            GameOptionsControl::Profiles => Some(layout.profiles),
+            GameOptionsControl::Superweapons => {
+                open.shows_superweapons_button().then_some(layout.superweapons)
+            }
+            GameOptionsControl::Profiles => Some(if open.shows_superweapons_button() {
+                layout.profiles
+            } else {
+                layout.profiles_solo
+            }),
             GameOptionsControl::PrevPage => show_prev.then_some(layout.prev_page),
             GameOptionsControl::NextPage => show_next.then_some(layout.next_page),
             control => placement.checkbox_rect(control),
@@ -858,10 +866,12 @@ pub struct GameOptionsLayout {
     pub page_text: RectPx,
     pub next_page: RectPx,
     pub ok: RectPx,
-    /// The button that opens the Superweapons page.
+    /// The button that opens the Superweapons page (when SuperweaponLimit is pinned).
     pub superweapons: RectPx,
-    /// The button that opens Play Profiles.
+    /// The button that opens Play Profiles (centered when Superweapons is shown).
     pub profiles: RectPx,
+    /// Flush-left Play Profiles button when Superweapons is hidden.
+    pub profiles_solo: RectPx,
     pub scale: ShellScale,
 }
 
@@ -963,6 +973,7 @@ impl GameOptionsLayout {
             ok: popup(276, 292, 124, 24),
             superweapons: popup(24, 292, 134, 24),
             profiles: popup(166, 292, 102, 24),
+            profiles_solo: popup(24, 292, 124, 24),
             scale,
         }
     }
@@ -975,14 +986,6 @@ impl GameOptionsLayout {
             (self.tech_level, self.tech_level_label),
             (self.upgrade_crate_limit, self.upgrade_crate_limit_label),
         ];
-        if open.is_default_layout() {
-            for slider in GameOptionsSlider::ALL {
-                out.sliders
-                    .push((slider, self.slider(slider), self.slider_label(slider)));
-            }
-            out.checkboxes.extend(self.checkboxes());
-            return out;
-        }
         let sliders = open.page_sliders();
         for (index, slider) in sliders.into_iter().enumerate() {
             if let Some(&(track, label)) = slider_slots.get(index) {
@@ -1117,11 +1120,19 @@ mod tests {
                 .map(|(_, rect)| rect)
                 .unwrap()
         };
-        let bar = layout.superweapon_limit;
-        let mut open = Open::new(MatchRules {
-            superweapon_limit: 6,
-            ..Default::default()
-        });
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible(
+            MatchRules {
+                superweapon_limit: 6,
+                ..Default::default()
+            },
+            SkirmishControlKey::ALL.to_vec(),
+        )));
+        let mut open = Open(DialogController::default(), state);
+        let bar = layout
+            .placement_for(open.1.game_options().unwrap())
+            .slider_rect(GameOptionsSlider::SuperweaponLimit)
+            .unwrap();
         let row = bar.y + bar.h - 4;
         assert_eq!(open.mouse_down(bar.x + 1, row), [PageCue::ListClick]);
         assert_eq!(open.rules().superweapon_limit, 0);
@@ -1174,7 +1185,10 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(open.rules().session.tech_level, 10);
-        let bar = layout.tech_level;
+        let bar = layout
+            .placement_for(open.1.game_options().unwrap())
+            .slider_rect(GameOptionsSlider::TechLevel)
+            .unwrap();
         let row = bar.y + bar.h - 4;
         open.at(Pointer::Move, bar.x + 1, row);
         assert_eq!(
@@ -1218,9 +1232,12 @@ mod tests {
                 .iter()
                 .all(|rect| rect.y + rect.h <= layout.upgrade_crate_limit.y)
         );
-        let bar = layout.upgrade_crate_limit;
-        let row = bar.y + bar.h - 4;
         let mut open = Open::new(MatchRules::default());
+        let bar = layout
+            .placement_for(open.1.game_options().unwrap())
+            .slider_rect(GameOptionsSlider::UpgradeCrateLimit)
+            .unwrap();
+        let row = bar.y + bar.h - 4;
         open.at(Pointer::Move, bar.x + 1, row);
         assert_eq!(
             hovered(open.0.gui()),
@@ -1283,12 +1300,14 @@ mod tests {
         open.mouse_up(check.x + 2, check.y + 2);
         assert!(!open.rules().terrain_deformation);
 
-        // Single-page layouts must hide Previous, Next, and the Page X / Y label completely.
+        // Single-page layouts without SuperweaponLimit hide Previous, Next, Page X / Y,
+        // and the Superweapons per-weapon button completely.
         let root = open.0.root_in(DIALOG).unwrap();
         let gui = open.0.gui();
         for hidden_id in [
             GameOptionsControl::PrevPage.id(),
             GameOptionsControl::NextPage.id(),
+            GameOptionsControl::Superweapons.id(),
             PAGE_INDICATOR_ID,
         ] {
             let node = gui.find_id(root, hidden_id).unwrap();
@@ -1352,8 +1371,9 @@ mod tests {
     fn profiles_button_requests_profiles_page() {
         let layout = layout();
         let mut open = Open::new(MatchRules::default());
-        open.mouse_down(layout.profiles.x + 4, layout.profiles.y + 4);
-        let closed = open.mouse_up(layout.profiles.x + 4, layout.profiles.y + 4);
+        assert!(!open.1.game_options().unwrap().shows_superweapons_button());
+        open.mouse_down(layout.profiles_solo.x + 4, layout.profiles_solo.y + 4);
+        let closed = open.mouse_up(layout.profiles_solo.x + 4, layout.profiles_solo.y + 4);
         assert!(!closed);
         assert!(open.1.game_options().unwrap().open_profiles);
     }

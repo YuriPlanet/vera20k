@@ -251,8 +251,8 @@ impl SuperweaponLayout {
             labels,
             sliders,
             hidden: popup(0, 0, 0, 0),
-            back: popup(150, 300, 124, 24),
-            reset: popup(24, 300, 110, 24),
+            back: popup(276, 292, 124, 24),
+            reset: popup(24, 292, 110, 24),
             scale,
         }
     }
@@ -323,10 +323,10 @@ pub fn sync(
         for index in 0..MAX_ROWS {
             let shown = index < rows.len();
             if id == row_label_id(index) {
-                return Some(if shown { layout.labels[index] } else { layout.hidden });
+                return shown.then_some(layout.labels[index]);
             }
             if id == row_slider_id(index) {
-                return Some(if shown { layout.sliders[index] } else { layout.hidden });
+                return shown.then_some(layout.sliders[index]);
             }
         }
         None
@@ -494,5 +494,16 @@ mod tests {
         at(&mut state, &mut controller, Pointer::Down, bx, by);
         let (_, close) = at(&mut state, &mut controller, Pointer::Up, bx, by);
         assert!(close, "Back closes the page");
+
+        // Unused rows beyond `rows.len()` stay hidden (`Prop::Visible == false`)
+        // so their slider value plaques never render at the top-left corner.
+        let root = controller.root_in(DIALOG).unwrap();
+        let gui = controller.gui();
+        for unused in 2..MAX_ROWS {
+            for hidden_id in [row_label_id(unused), row_slider_id(unused)] {
+                let node = gui.find_id(root, hidden_id).unwrap();
+                assert_eq!(gui.get(node, Prop::Visible).unwrap(), Some(&Value::Bool(false)));
+            }
+        }
     }
 }

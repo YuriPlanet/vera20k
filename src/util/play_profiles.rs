@@ -152,9 +152,10 @@ impl SkirmishControlKey {
         Self::AutoRepair,
     ];
 
-    /// Controls shown by default (matches VERA's standard Skirmish Game Options box).
-    pub const DEFAULT_VISIBLE: [Self; 13] = [
-        Self::SuperweaponLimit,
+    /// Controls shown by default in Skirmish Game Options (keeps everyday
+    /// Skirmish setup simple; `SuperweaponLimit` and per-superweapon overrides
+    /// live in `Skirmish Sandbox` or can be pinned in Profiles → Customize).
+    pub const DEFAULT_VISIBLE: [Self; 12] = [
         Self::TechLevel,
         Self::UpgradeCrateLimit,
         Self::Bases,

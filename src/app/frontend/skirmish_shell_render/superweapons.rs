@@ -3,8 +3,7 @@
 //! box art, then one text-and-trackbar row per superweapon.
 
 use super::SkirmishShellChromeAtlas;
-use super::gui_paint::{GuiStyle, paint_gui_with};
-use super::gui_paint::POPUP_DEPTHS;
+use super::gui_paint::{ButtonArt, GuiStyle, POPUP_DEPTHS, paint_gui_with};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::types::ImeState;
 use crate::app::strings::Strings;
@@ -83,6 +82,7 @@ pub(super) fn push_superweapon_box(
         scale,
         &[],
         GuiStyle {
+            buttons: ButtonArt::ModalSliced,
             text_of: Some(&text_of),
             ..GuiStyle::default()
         },
