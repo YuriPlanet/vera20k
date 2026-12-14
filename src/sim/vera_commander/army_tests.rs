@@ -5524,3 +5524,45 @@ fn ships_and_ferries_go_for_a_building_left_be_that_they_see() {
     ferry.think(&rechecking(), &mut state, &[first, second]);
     assert_eq!(state.landing_target, Some(50));
 }
+
+/// The fleet's middle near two buildings long unseen, neither in any ship's
+/// sight less a cell: it leaves be only the one it goes for, and goes for
+/// the other next (`RecheckTargets=`).
+#[test]
+fn a_gathered_fleet_leaves_be_only_the_building_it_goes_for() {
+    let mut field = NavyField::new();
+    let shore = (51, (45, 34), field.refinery);
+    let north = (52, (44, 26), field.refinery);
+    field.view.frame = 9061;
+    field.view.own[0].cell = (38, 30);
+    let mut memory = Memory::default();
+    for &(id, cell, type_id) in &[shore, north] {
+        memory.objects.insert(
+            id,
+            super::super::view::Remembered {
+                owner: InternedId::default(),
+                type_id,
+                cell,
+                hp: 900,
+                seen: 9061 - 5401,
+                building: true,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    }
+    let mut state = ArmyState {
+        naval_target: Some(51),
+        ..ArmyState::default()
+    };
+    let mut log = Vec::new();
+    field.think_knowing(
+        &rechecking(),
+        &mut state,
+        &[shore, north],
+        &memory,
+        &mut log,
+    );
+    assert_eq!(state.avoid, vec![(51, 9061 + 5401)]);
+    assert_eq!(state.naval_target, Some(52));
+}

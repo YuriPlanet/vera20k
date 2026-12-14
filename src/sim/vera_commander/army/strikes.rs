@@ -473,6 +473,22 @@ fn gathered_by(center: (u16, u16), cell: (u16, u16), reach: Option<i32>) -> bool
     })
 }
 
+/// Whether the fleet, whose middle is `center`, has gathered off `id` at
+/// `cell`, a building it has not seen for longer than it remembers units
+/// (`stale`), `reach` off (`RecheckTargets=`). Only the building it goes for:
+/// the middle of a fleet spread along two shores can stand among buildings
+/// no ship of it is near.
+fn gathered_off(
+    going_for: Option<u64>,
+    id: u64,
+    stale: bool,
+    center: Option<(u16, u16)>,
+    cell: (u16, u16),
+    reach: Option<i32>,
+) -> bool {
+    stale && going_for == Some(id) && center.is_some_and(|center| gathered_by(center, cell, reach))
+}
+
 /// Whether one of `ships` (each its cell and sight) has `cell` well in its
 /// sight, a cell short of it, so that a building standing there would be
 /// seen (`RecheckTargets=`).
@@ -534,16 +550,17 @@ pub(super) fn lead_navy(
                     .get(unit.type_id)
                     .map(|profile| (unit.cell, profile.sight))
             });
-            // Or the fleet has gathered at the water it went to, and the
-            // building has gone unseen for longer than it remembers units:
-            // the ship that sees farthest may not be the one nearest it.
+            // Or the fleet has gathered at the water it went to off the
+            // building it goes for, and that has gone unseen for longer than
+            // it remembers units: the ship that sees farthest may not be the
+            // one nearest it.
             let unseen = memory
                 .objects
                 .get(&id)
                 .map_or(0, |object| view.frame.saturating_sub(object.seen));
             let stale = unseen > tuning.memory_frames.max(0) as u32;
             let gathered =
-                stale && centroid(naval).is_some_and(|center| gathered_by(center, cell, sight));
+                gathered_off(state.naval_target, id, stale, centroid(naval), cell, sight);
             if !contact && (eyes_on(ships, cell) || gathered) {
                 log.push(format!(
                     "navy: its ships {} {} at {:?} and do not see it; leaving it be",
@@ -741,6 +758,18 @@ mod shore_tests {
         assert!(!eyes_on([((10, 10), 1)], (10, 10)));
         assert!(eyes_on([((40, 40), 8), ((10, 10), 5)], (14, 10)));
         assert!(!eyes_on(std::iter::empty(), (10, 10)));
+    }
+
+    /// Only the building the fleet goes for, gone unseen too long, counts as
+    /// gathered off.
+    #[test]
+    fn a_fleet_has_gathered_off_only_the_stale_building_it_goes_for() {
+        let at = Some((10, 10));
+        assert!(gathered_off(Some(5), 5, true, at, (20, 10), Some(7)));
+        assert!(!gathered_off(Some(6), 5, true, at, (20, 10), Some(7)));
+        assert!(!gathered_off(None, 5, true, at, (20, 10), Some(7)));
+        assert!(!gathered_off(Some(5), 5, false, at, (20, 10), Some(7)));
+        assert!(!gathered_off(Some(5), 5, true, None, (20, 10), Some(7)));
     }
 
     /// A fleet has gathered off its target when its middle is within its
