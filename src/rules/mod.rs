@@ -207,9 +207,6 @@ pub mod phobos_shields;
 /// build; every remaining piece's PR moves its sites and deletes its feature
 /// (issue #5361).
 pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
-/// False in every build: `verax` is no Cargo feature, so VERA20K's own
-/// extension code still behind `cfg(feature = "verax")` is compiled by no build.
-pub const VERAX_ENABLED: bool = cfg!(feature = "verax");
 pub mod ares_switch;
 pub mod ares_prerequisites;
 pub(crate) mod ares_armor;

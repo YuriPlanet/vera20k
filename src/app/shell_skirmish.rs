@@ -907,7 +907,6 @@ fn map_view_path(
 }
 
 /// Opens the shared chooser on the caller's current mode and map.
-#[cfg_attr(not(feature = "verax"), allow(unused_variables, reason = "process_assets is only used for VeraX map rescan"))]
 pub fn open_choose_map_modal(
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -926,13 +925,13 @@ pub fn open_choose_map_modal(
 ) {
     skirmish_shell.statics_mut().hover("", Instant::now());
     crate::ui::skirmish_shell::choose_map_page::close(dialogs);
-    #[cfg(feature = "verax")]
     let current_record_index = if chrome.shell_route() == ShellRoute::NetworkSetup {
         current_record_index
     } else {
         reload_skirmish_catalog(
             config,
             skirmish_shell,
+            runtime,
             maps,
             process_assets,
             strings,
@@ -1010,10 +1009,10 @@ pub fn refresh_saved_random_maps(
     }
 }
 
-#[cfg(feature = "verax")]
 fn reload_skirmish_catalog(
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
     maps: &mut Maps,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
@@ -1026,19 +1025,58 @@ fn reload_skirmish_catalog(
     let selected_file = current_record_index
         .and_then(|index| maps.catalog().records().get(index))
         .map(|record| record.file_name.clone());
+    let skirmish_file = maps
+        .catalog()
+        .shell_maps()
+        .get(skirmish_shell.selected_map_idx())
+        .map(|entry| entry.file_name.clone());
+    let runtime_file = maps
+        .catalog()
+        .records()
+        .get(runtime.scenario_index())
+        .map(|record| record.file_name.clone());
     let Some(assets) = process_assets.scenario_rescan_manager() else {
         return current_record_index;
     };
     let Some(records) = scan_skirmish_records(&ra2_dir, assets, strings.table()) else {
         return current_record_index;
     };
-    let remapped = remap_record_index(selected_file.as_deref(), current_record_index, &records);
     maps.replace_catalog(records);
     crate::app::shell_maps::append_online_records(config, skirmish_shell, maps, process_assets);
-    remapped
+    remap_reloaded_catalog_selections(
+        skirmish_shell,
+        runtime,
+        maps.catalog().records(),
+        skirmish_file.as_deref(),
+        runtime_file.as_deref(),
+        selected_file.as_deref(),
+        current_record_index,
+    )
 }
 
-#[cfg(feature = "verax")]
+fn remap_reloaded_catalog_selections(
+    skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
+    records: &[crate::map::skirmish_scenarios::SkirmishScenarioRecord],
+    skirmish_file: Option<&str>,
+    runtime_file: Option<&str>,
+    selected_file: Option<&str>,
+    current_record_index: Option<usize>,
+) -> Option<usize> {
+    if let Some(new_idx) = remap_record_index(
+        skirmish_file,
+        Some(skirmish_shell.selected_map_idx()),
+        records,
+    ) {
+        skirmish_shell.set_selected_map_idx(new_idx);
+    }
+    if let Some(new_idx) = remap_record_index(runtime_file, Some(runtime.scenario_index()), records)
+    {
+        runtime.set_scenario_index(new_idx);
+    }
+    remap_record_index(selected_file, current_record_index, records)
+}
+
 fn scan_skirmish_records(
     ra2_dir: &std::path::Path,
     assets: &mut crate::assets::asset_manager::AssetManager,
@@ -1049,17 +1087,16 @@ fn scan_skirmish_records(
     ) {
         Ok(records) if !records.is_empty() => Some(records),
         Ok(_) => {
-            log::warn!("VeraX map reload found no Skirmish scenarios; keeping the launch list");
+            log::warn!("Skirmish map reload found no Skirmish scenarios; keeping the launch list");
             None
         }
         Err(error) => {
-            log::warn!("VeraX map reload could not scan the game directory: {error:#}");
+            log::warn!("Skirmish map reload could not scan the game directory: {error:#}");
             None
         }
     }
 }
 
-#[cfg(feature = "verax")]
 fn remap_record_index(
     selected_file: Option<&str>,
     previous: Option<usize>,
@@ -2054,10 +2091,8 @@ pub fn handle_skirmish_shell_mouse_wheel(
 
 #[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
-    #[cfg(feature = "verax")]
     use super::*;
 
-    #[cfg(feature = "verax")]
     fn write_loose_map(dir: &std::path::Path, file_name: &str, display_name: &str) {
         std::fs::write(
             dir.join(file_name),
@@ -2066,7 +2101,6 @@ mod tests {
         .expect("write loose map");
     }
 
-    #[cfg(feature = "verax")]
     fn synthetic_record(file_name: &str) -> crate::map::skirmish_scenarios::SkirmishScenarioRecord {
         let ini =
             crate::rules::ini_parser::IniFile::from_str(&format!("[Basic]\nName={file_name}\n"));
@@ -2078,13 +2112,12 @@ mod tests {
         )
     }
 
-    #[cfg(feature = "verax")]
     #[test]
     fn rescan_lists_a_map_copied_after_launch_without_duplicating_rows() {
         use crate::assets::asset_manager::test_support::audio_test_install;
         use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
 
-        let install = audio_test_install("verax-map-reload");
+        let install = audio_test_install("skirmish-map-reload");
         write_loose_map(install.path(), "ALPHA.YRM", "Alpha");
         let mut assets = AssetManager::new(install.path(), MediaArchiveMode::STOCK_DIGITAL)
             .expect("synthetic install");
@@ -2120,7 +2153,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "verax")]
     #[test]
     fn selection_follows_the_file_not_the_stale_index() {
         let records = [
@@ -2144,5 +2176,68 @@ mod tests {
             remap_record_index(Some("BRAVO.YRM"), Some(0), &[]),
             None
         );
+    }
+
+    #[test]
+    fn replace_catalog_preserves_active_random_map_sentinel() {
+        use crate::map::skirmish_scenarios::{SkirmishScenarioKind, SkirmishScenarioRecord};
+
+        let initial = vec![
+            synthetic_record("ALPHA.YRM"),
+            SkirmishScenarioRecord::random_map_sentinel(1, "Random Map", 4),
+        ];
+        let mut maps = Maps::new(ScenarioCatalog::from_records(initial), Vec::new());
+
+        maps.replace_catalog(vec![
+            synthetic_record("ALPHA.YRM"),
+            synthetic_record("BRAVO.YRM"),
+        ]);
+
+        let records = maps.catalog().records();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[2].kind, SkirmishScenarioKind::RandomMapSentinel);
+        assert_eq!(records[2].source_ordinal, 2);
+        assert!(records[2].file_name.eq_ignore_ascii_case("RandMap.Sed"));
+        assert_eq!(
+            remap_record_index(Some("RandMap.Sed"), Some(1), records),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn reload_remaps_skirmish_and_runtime_indices_for_cancel() {
+        let mut shell = SkirmishShellState::default();
+        shell.set_selected_map_idx(1);
+        let mut runtime = MultiplayerShellRuntime::initialize(
+            0x0412_0003,
+            &mut ProcessAssets::new(
+                crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+                false,
+            ),
+            None,
+            None,
+            None,
+            crate::app::frontend::skirmish_session::skirmish_global_defaults(&shell),
+        );
+        runtime.set_scenario_index(1);
+
+        let reloaded = [
+            synthetic_record("AARDVARK.YRM"),
+            synthetic_record("ALPHA.YRM"),
+            synthetic_record("BRAVO.YRM"),
+        ];
+        let chooser_index = remap_reloaded_catalog_selections(
+            &mut shell,
+            &mut runtime,
+            &reloaded,
+            Some("BRAVO.YRM"),
+            Some("BRAVO.YRM"),
+            Some("BRAVO.YRM"),
+            Some(1),
+        );
+
+        assert_eq!(chooser_index, Some(2));
+        assert_eq!(shell.selected_map_idx(), 2);
+        assert_eq!(runtime.scenario_index(), 2);
     }
 }

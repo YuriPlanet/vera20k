@@ -275,7 +275,6 @@ export interface BuildIdentity {
   network_build: string;
   phobos: boolean;
   npatch: boolean;
-  verax: boolean;
   target: string;
   commit?: string | null;
 }

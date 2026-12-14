@@ -18,7 +18,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-use crate::app::frontend::cncnet_spawn::{max_spawn_color_index, max_spawn_country_index};
+use crate::app::frontend::cncnet_spawn::max_spawn_country_index;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::rules_parts::RulesParts;
 use crate::app::shell_network_setup::agreement;
@@ -187,7 +187,6 @@ pub(crate) struct BuildIdentity {
     /// `network_build` covers.
     pub phobos: bool,
     pub npatch: bool,
-    pub verax: bool,
     /// Informational: the build's platform.
     pub target: &'static str,
     /// Informational: the commit this build was made from, as its builder
@@ -304,7 +303,6 @@ pub(crate) fn build_identity() -> BuildIdentity {
         phobos: crate::rules::PHOBOS_ENABLED,
         // Every build carries NPatch; the game's data decides whether it plays.
         npatch: true,
-        verax: crate::rules::VERAX_ENABLED,
         target: if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
             "wasm32"
         } else {
@@ -857,20 +855,14 @@ fn probe_color_schemes(
 }
 
 /// Each `Color=` priority this build admits and the `[Colors]` entry it
-/// selects (`Game_GetLinkedColor`). Vanilla offers the lobby's priorities:
-/// YR's eight, then VERA's extra colours the rules list; Phobos
-/// `SkirmishUnlimitedColors` addresses every entry.
+/// selects (`Game_GetLinkedColor`): YR's eight, then VERA's extra colours the
+/// rules list.
 fn color_names(
     schemes: &[crate::rules::color_scheme::ColorSchemeEntry],
     mode: crate::rules::skirmish_colors::SkirmishColorMode,
 ) -> Vec<IndexedName> {
-    let priorities: Vec<i32> = if mode.unlimited() {
-        (0..=(schemes.len() as i32 - 1).min(max_spawn_color_index())).collect()
-    } else {
-        mode.lobby_priorities().map(i32::from).collect()
-    };
-    priorities
-        .into_iter()
+    mode.lobby_priorities()
+        .map(i32::from)
         .filter_map(|priority| {
             let entry = mode.entry_for_priority(priority);
             schemes.get(entry).map(|scheme| IndexedName {
@@ -1458,8 +1450,7 @@ mod tests {
                 "npatch",
                 "package_version",
                 "phobos",
-                "target",
-                "verax"
+                "target"
             ]
         );
     }
