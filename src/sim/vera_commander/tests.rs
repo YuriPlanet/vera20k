@@ -1334,8 +1334,9 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
 /// Red Alert 2's civilian buildings: no `CanOccupyFire=`, the garrison gun on
 /// the building's own slots (`[CAFRMA] Primary=AlliedOccupyW`,
 /// `Secondary=SovietOccupyW`). `CABNK` is a Yuri's Revenge-style garrison
-/// that names `CanOccupyFire=`. The multipliers are Yuri's Revenge keys Red
-/// Alert 2 does not apply.
+/// that names `CanOccupyFire=`. Red Alert 2's garrison gun skips
+/// `OccupyDamageMultiplier=` but, as the sim does, keeps
+/// `OccupyROFMultiplier=`.
 const RA2_GARRISON_RULES: &str = "\
 [Countries]
 0=Americans
@@ -1350,7 +1351,7 @@ MultiplayPassive=true
 Side=Civilian
 [CombatDamage]
 OccupyDamageMultiplier=1.5
-OccupyROFMultiplier=1.0
+OccupyROFMultiplier=2.0
 OccupyWeaponRange=5
 [BuildingTypes]
 0=NAPOWR
@@ -1470,9 +1471,9 @@ fn ra2_garrison_riders_fire_the_buildings_own_gun() {
         held.add_loaded(&profiles, id("CAFRMA"), farm.hp, &[id("E2"); 5]);
         if ra2 {
             // AlliedOccupyW: 30 every 15 frames, whoever pulls the trigger,
-            // without the Yuri's Revenge damage multiplier, 7 cells out.
+            // without the damage multiplier but twice as often, 7 cells out.
             for rider in [gi.unwrap(), conscript.unwrap()] {
-                assert_eq!(rider.rate_vs(target), 30 * 1000 / 15);
+                assert_eq!(rider.rate_vs(target), 30 * 1000 / 15 * 2);
                 assert_eq!(rider.range, 7);
                 assert_eq!(rider.armor, farm.armor);
                 assert_eq!(rider.kind, model::Kind::Infantry);
@@ -1488,14 +1489,15 @@ fn ra2_garrison_riders_fire_the_buildings_own_gun() {
             assert_eq!(held.hp, i64::from(farm.hp));
         }
         // A Yuri's Revenge garrison: the GI's UCM60, 20 every 10 frames,
-        // 1.5 times as hard, five cells past half a 1x1 foundation.
+        // 1.5 times as hard and twice as often, five cells past half a 1x1
+        // foundation.
         let bunker_gi = profiles.part(Part::Rider(id("CABNK"), id("E1")));
         if ra2 {
             // In RA2 Mode it too fires its own Primary, which it lacks.
             assert!(bunker_gi.is_none());
         } else {
             let bunker_gi = bunker_gi.unwrap();
-            assert_eq!(bunker_gi.rate_vs(target), 20 * 1000 / 10 * 150 / 100);
+            assert_eq!(bunker_gi.rate_vs(target), 20 * 1000 / 10 * 150 / 100 * 2);
             assert_eq!(bunker_gi.range, 5);
         }
     }
