@@ -2354,7 +2354,7 @@ impl MultiplayerSetupLayout {
                 let join_y = y + (ROSTER_HEADER_H - ROSTER_JOIN_H).div_euclid(2);
                 // A box with Add AI (a team's or the one box) keeps its
                 // caption before it. Any other caption, such as the
-                // spectators' with the room's player count, runs on to the
+                // spectators', runs on to the
                 // button, or to the column's end where there is none, so a
                 // half column does not squeeze it.
                 let caption_w = match header.map(|header| header.group) {
