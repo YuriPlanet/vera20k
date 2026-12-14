@@ -297,10 +297,10 @@ pub struct OverlayTypeRegistry {
     /// overlay cell behind a cliff (`0x0047D53E`).
     cliff_back_rock: Option<crate::rules::terrain_rules::LandTypeSemantics>,
     /// Bitset over `0..=65535` marking overlay IDs with `flags.wall == true`.
-    wall_mask: [u64; 1024],
+    wall_mask: Box<[u64; 1024]>,
     /// Bitset over `0..=65535` marking overlay IDs that are walls, crates, or
     /// unregistered (`flags(id).is_none_or(|f| f.wall || f.crate_type)`).
-    wall_or_crate_mask: [u64; 1024],
+    wall_or_crate_mask: Box<[u64; 1024]>,
 }
 
 impl OverlayTypeRegistry {
@@ -499,8 +499,8 @@ impl OverlayTypeRegistry {
             cliff_back_impassability,
             cliff_back_rock: (cliff_back_impassability == 2)
                 .then(|| *terrain_rules.row(LandType::Rock)),
-            wall_mask,
-            wall_or_crate_mask,
+            wall_mask: Box::new(wall_mask),
+            wall_or_crate_mask: Box::new(wall_or_crate_mask),
         }
     }
 
@@ -573,8 +573,8 @@ impl OverlayTypeRegistry {
             images: Vec::new(),
             cliff_back_impassability: 0,
             cliff_back_rock: None,
-            wall_mask: [0u64; 1024],
-            wall_or_crate_mask: [u64::MAX; 1024],
+            wall_mask: Box::new([0u64; 1024]),
+            wall_or_crate_mask: Box::new([u64::MAX; 1024]),
         }
     }
 

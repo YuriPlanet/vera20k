@@ -244,7 +244,7 @@ pub struct EntryFacts {
     cells_tube_count: usize,
     cells_terrain_obj_epoch: u64,
     cells_overlay_writes: Option<u64>,
-    cells_overlay_mask: [u64; 1024],
+    cells_overlay_mask: Box<[u64; 1024]>,
     cells_bounds: Option<PlayfieldBounds>,
     cells_entity_layout: u64,
     /// Current even generation (>= 2) for `chains` (reset once per batch).
@@ -279,7 +279,7 @@ impl Default for EntryFacts {
             cells_tube_count: 0,
             cells_terrain_obj_epoch: 0,
             cells_overlay_writes: None,
-            cells_overlay_mask: [0; 1024],
+            cells_overlay_mask: Box::new([0; 1024]),
             cells_bounds: None,
             cells_entity_layout: 0,
             chains_generation: 2,
@@ -399,7 +399,7 @@ impl EntryFacts {
             || self.cells_tube_count != tube_count
             || self.cells_terrain_obj_epoch != terrain_obj_epoch
             || self.cells_overlay_writes != overlay_writes
-            || self.cells_overlay_mask != overlay_mask
+            || *self.cells_overlay_mask != overlay_mask
             || self.cells_bounds != playfield_bounds
             || self.cells_entity_layout != entity_layout;
 
@@ -417,7 +417,7 @@ impl EntryFacts {
             self.cells_tube_count = tube_count;
             self.cells_terrain_obj_epoch = terrain_obj_epoch;
             self.cells_overlay_writes = overlay_writes;
-            self.cells_overlay_mask = overlay_mask;
+            *self.cells_overlay_mask = overlay_mask;
             self.cells_bounds = playfield_bounds;
             self.cells_entity_layout = entity_layout;
         } else {
