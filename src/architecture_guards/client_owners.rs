@@ -363,7 +363,6 @@ struct Why(&'static str, &'static str);
 /// Client files whose cells stay, with their reason.
 #[rustfmt::skip]
 const KEPT_CELLS: &[(&str, usize, Why)] = &[
-    ("app/frontend/skirmish_shell_render/text.rs", 1, FN_CALLBACK),
     ("app/graphics_recovery.rs", 4, BROWSER_GPU),
     ("app/initialize.rs", 5, BROWSER_GPU),
     ("app/loading/init.rs", 1, FN_CALLBACK),
