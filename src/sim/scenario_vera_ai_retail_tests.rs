@@ -414,6 +414,16 @@ fn bot_seats_take_the_players_cash_refunds_harvest_and_combat_row() {
             house(&sim, "BrutalBot").repair_delay() == house(&sim, "Human").repair_delay(),
             !legacy
         );
+        // The trainer's `/ai easy` changes the AI tables a bot seat's house
+        // indexes, but not the row it plays with.
+        let bot = sim.interner.get("Bot").unwrap();
+        let human_row = house(&sim, "Human").scalar_difficulty_biases();
+        let policy = sim.session.rule_policy();
+        let house = sim.houses.get_mut(&bot).unwrap();
+        let country = Default::default();
+        house.set_difficulty_live(HouseDifficulty::Easy, &rules, country, policy);
+        assert_eq!(house.difficulty(), HouseDifficulty::Easy);
+        assert_eq!(house.scalar_difficulty_biases() == human_row, !legacy);
     }
 }
 

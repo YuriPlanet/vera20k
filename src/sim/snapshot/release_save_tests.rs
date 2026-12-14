@@ -406,6 +406,13 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
             assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
             assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
         }
+        if release.starts_with("bot-seats-") {
+            // A save from before bot seats played the player's economy keeps
+            // the computer's for any bot house, and is still a stock session.
+            let policy = sim.session().rule_policy();
+            assert!(!policy.bot_seat_player_economy(), "{release}");
+            assert!(sim.session().has_stock_rule_policy(), "{release}");
+        }
         if release == "main-a17a144ca" {
             let (tank_id, tank) = sim
                 .entities()

@@ -3106,7 +3106,8 @@ impl HouseState {
     /// keeps its current deadline: restarting it would push the next team out by
     /// the new row's full delay, which a downgrade must not do. Later restarts
     /// read the new row. A VERA profile also takes its own `RepairDelay=` for
-    /// the new row, as [`Self::play_ai_profile`] installs it at launch. Leaving
+    /// the new row, as [`Self::play_ai_profile`] installs it at launch, and a
+    /// bot seat's house keeps the player's `[Normal]` row. Leaving
     /// Hard drops the Brutal VERA commander, a Hard-only seat; returning to Hard
     /// does not reseat it, because the seat's previous team AI is not retained.
     pub(crate) fn set_difficulty_live(
@@ -3117,7 +3118,9 @@ impl HouseState {
         policy: RulePolicy,
     ) {
         self.write_difficulty_row(difficulty, &rules.general, country, policy);
-        if self.ai_profile != crate::rules::vera_ai::AiProfile::Original {
+        if self.bot_uses_player_economy(policy) {
+            self.play_player_difficulty_row(&rules.general, country, policy);
+        } else if self.ai_profile != crate::rules::vera_ai::AiProfile::Original {
             let ai = self.ai_rules(rules);
             if let Some(&delay) = ai
                 .vera_repair_delay()
