@@ -100,6 +100,15 @@ fn plan_orders_check_like_the_command_each_waypoint_gives() {
         (order(28, cell, 3, &[tank]), Err(Status::Refused)),
         (order(28, other as i64, 0, &[tank]), Err(Status::Refused)),
         (order(28, cell, 0, &[]), Err(Status::Refused)),
+        // Coordinates past the native cell-token bound refuse at issue time.
+        (
+            order(28, cell_ref(1000, 12), 0, &[tank]),
+            Err(Status::Refused),
+        ),
+        (
+            order(29, cell_ref(1000, 12), 0, &[tank]),
+            Err(Status::Refused),
+        ),
         // A connect names a planned waypoint's place, for units.
         (
             order(29, cell, 0, &[tank]),
@@ -223,6 +232,26 @@ fn plan_orders_become_the_players_planning_records() {
         .is_none()
     );
     assert!(order_commands(sim.entities(), sim.interner(), &rules, &waypoint, &[tank]).is_none());
+    // Dispatched Capture / Sabotage MegaMission legs also map to 17 / 18 so
+    // `CommandAllowed` can inspect and veto them.
+    for (mission, expected_number) in [(MissionType::Capture, 17), (MissionType::Sabotage, 18)] {
+        let dispatched = Command::clicked_mission(tank, mission, TargetKind::Entity(other));
+        let request = command_request(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.interner(),
+            sim.session(),
+            sim.houses(),
+            sim.resolved_terrain(),
+            &rules,
+            &dispatched,
+        )
+        .expect("Capture/Sabotage MegaMission maps to 8.3 command");
+        assert_eq!(
+            (request.number, request.actors, request.other, request.cell),
+            (expected_number, vec![tank], other, None)
+        );
+    }
 }
 
 #[test]
@@ -372,7 +401,34 @@ fn a_plan_connect_executes_only_where_the_players_click_would_connect() {
     assert_eq!(connect(&sim, &[tank], a), Ok(group));
     // A unit with no path joins; one with a path cannot join another.
     assert_eq!(connect(&sim, &[spare], a), Ok(vec![spare]));
-    // Once looped, a unit's path takes no other connect.
+    // If `spare` joins mid-path at B (sharing tail C without having A on its
+    // own path), widening `[tank]` includes `spare` and must refuse looping
+    // back to A instead of corrupting `spare`'s path.
+    let target_b = MegaMissionTarget::Cell {
+        x: b.0 as i16,
+        y: b.1 as i16,
+    };
+    apply_edit(
+        &mut sim,
+        &rules,
+        &HousePlanningEdit::Connect {
+            actor: spare,
+            target: target_b,
+        },
+    );
+    assert_eq!(connect(&sim, &[tank], a), Err(()));
+    assert_eq!(
+        sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::HouseOrder,
+            owner,
+            &Command::Stop { entity_id: spare },
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        ),
+        Ok(())
+    );
+    // Once looped, a unit's path (and its widened tail group) takes no other connect.
     let target = MegaMissionTarget::Cell {
         x: a.0 as i16,
         y: a.1 as i16,
@@ -387,8 +443,9 @@ fn a_plan_connect_executes_only_where_the_players_click_would_connect() {
     );
     assert_eq!(connect(&sim, &[tank], a), Err(()));
     assert_eq!(connect(&sim, &[spare, tank], a), Err(()));
-    // The loop is each actor's: `other` still closes its own.
-    assert!(connect(&sim, &[other], a).is_ok());
+    // `other` shares tail C with already-looped `tank`, so widening `[other]`
+    // includes `tank` and refuses instead of re-connecting `tank`.
+    assert_eq!(connect(&sim, &[other], a), Err(()));
     // Other orders are not connects.
     let waypoint = encode_house_planning_record(
         sim.entities(),

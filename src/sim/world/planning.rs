@@ -1248,11 +1248,12 @@ impl Simulation {
         let Some(node) = node else {
             return Some(Err(()));
         };
-        if planning_invalid_node_reason(&self.planning, &actors, node).is_some() {
+        let connected = planning_connect_actors(&self.planning, &actors);
+        if planning_invalid_node_reason(&self.planning, &connected, node).is_some() {
             return Some(Err(()));
         }
         Some(
-            planning_connect_actors(&self.planning, &actors)
+            connected
                 .into_iter()
                 .map(|actor| {
                     let record = encode_house_planning_record(
@@ -2091,6 +2092,7 @@ fn planning_invalid_node_reason(
     for path in selected
         .iter()
         .filter_map(|actor| planning.paths.get(actor))
+        .filter(|path| !path.nodes.is_empty())
     {
         if path.loop_start.is_some() {
             return Some(1);

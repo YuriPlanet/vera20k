@@ -2626,8 +2626,9 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 .is_some_and(|state| state.event_dispatch_eligible())
     }
 
-    fn may_admit_ineligible(&self, _house: CommandDispatchHouse) -> bool {
+    fn may_admit_ineligible(&self, house: CommandDispatchHouse) -> bool {
         !self.sim.ext_modules.is_empty()
+            && self.sim.dispatch_reserved_slots.for_house(house.house_id) > 0
     }
 
     /// The plan dispatches (planning flag 2) of a computer House's paths,

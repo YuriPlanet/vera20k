@@ -3455,3 +3455,53 @@ fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() 
         super::PlanningSelectionCheck::Admit
     );
 }
+
+#[test]
+fn idle_unit_with_completed_path_can_connect_to_another_path() {
+    use crate::sim::command::{Command, CommandEnvelope, MegaMissionTarget};
+
+    let (mut sim, rules, owner) = fixture();
+    // Actor 1 commits a single-waypoint path and pops it, leaving an empty
+    // `nodes` vec with `current.is_some()` retained in `planning.paths`.
+    append(&mut sim, &rules, owner, 1, (12, 15));
+    sim.substrate
+        .entities
+        .mission_mut(1)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+            0,
+        );
+    let commit = sim.encode_plan_commit_record(owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    assert!(sim.planning.paths[&1].nodes.is_empty());
+    assert!(sim.planning.paths[&1].current.is_some());
+
+    // Actor 2 has a fresh 3-node path; actor 1 now has no remaining waypoints
+    // and must be allowed to connect onto actor 2's path.
+    for cell in [(14, 15), (18, 15), (18, 19)] {
+        append(&mut sim, &rules, owner, 2, cell);
+    }
+    let connect_record = super::encode_house_planning_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &super::HousePlanningEdit::Connect {
+            actor: 1,
+            target: MegaMissionTarget::Cell { x: 14, y: 15 },
+        },
+    )
+    .expect("connect record");
+    let order = [CommandEnvelope::new(
+        owner,
+        0,
+        Command::PlanningRecord {
+            record: connect_record,
+        },
+    )];
+    assert!(
+        sim.house_connect_group(&order).expect("connect").is_ok(),
+        "an idle unit whose earlier path finished (nodes empty) must be allowed to join another path"
+    );
+}

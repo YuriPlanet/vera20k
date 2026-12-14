@@ -87,7 +87,9 @@
 //!   MEGAMISSION records that carry NavComAux, Ares' paid two-stage
 //!   superweapon commands and commands without an 8.3 number. The PlanMgr receiver names no reason: a refused waypoint (a
 //!   path at 16 waypoints, past its loop or a terminal waypoint) or connect
-//!   reads `Other`.
+//!   reads `Other`. A shared-path `PlanWaypoint` appends to all members
+//!   sharing that tail node whenever any member's append passes
+//!   `CommandAllowed`.
 //! - The orders and unit entries per module per frame are provisional
 //!   (open question 7).
 
@@ -433,6 +435,31 @@ fn planning_admits(
     }
 }
 
+/// Whether `(x, y)` fits in a native MegaMission cell token.
+fn valid_plan_cell(x: u16, y: u16) -> bool {
+    i16::try_from(x)
+        .ok()
+        .zip(i16::try_from(y).ok())
+        .is_some_and(|(x, y)| MegaMissionTarget::Cell { x, y }.token().is_ok())
+}
+
+/// Whether `waypoint`'s target fits in a native PlanMgr record token.
+fn valid_waypoint_target(waypoint: WaypointCommand) -> bool {
+    match waypoint {
+        WaypointCommand::Move(x, y)
+        | WaypointCommand::AttackMove(x, y)
+        | WaypointCommand::GuardArea(x, y)
+        | WaypointCommand::ForceAttackCell(x, y)
+        | WaypointCommand::Harvest(x, y) => valid_plan_cell(x, y),
+        WaypointCommand::MoveToObject(id)
+        | WaypointCommand::Attack(id)
+        | WaypointCommand::GuardObject(id)
+        | WaypointCommand::CaptureBuilding(id)
+        | WaypointCommand::PlantC4(id)
+        | WaypointCommand::Enter(id) => i32::try_from(id).is_ok(),
+    }
+}
+
 /// `PlanWaypoint`: `value` names the command the waypoint gives, one of
 /// [`WAYPOINT_COMMANDS`], and the order is checked as that command's
 /// (target, units); `Guard` needs a target, as the waypoint is its place.
@@ -453,7 +480,9 @@ fn check_waypoint(
         ..order.clone()
     };
     Ok(check_order(session, rules, &given)?.and_then(|checked| {
-        let Some(waypoint) = WaypointCommand::from_order_command(&checked.command) else {
+        let Some(waypoint) = WaypointCommand::from_order_command(&checked.command)
+            .filter(|&w| valid_waypoint_target(w))
+        else {
             return Err(Status::Refused);
         };
         Ok(CheckedOrder {
@@ -546,8 +575,10 @@ fn order_command(kind: i32, target: Target, value: Option<u32>) -> Option<OrderC
         (25, Target::Object(id), _) => C::Enter(id),
         (26, Target::Cell(x, y), _) => C::Harvest(x, y),
         (27, _, Some(kind)) => C::TakeProduct(kind),
-        (PLAN_CONNECT, Target::Cell(x, y), _) => C::PlanConnectCell(x, y),
-        (PLAN_CONNECT, Target::Object(id), _) => C::PlanConnectObject(id),
+        (PLAN_CONNECT, Target::Cell(x, y), _) if valid_plan_cell(x, y) => C::PlanConnectCell(x, y),
+        (PLAN_CONNECT, Target::Object(id), _) if i32::try_from(id).is_ok() => {
+            C::PlanConnectObject(id)
+        }
         (PLAN_COMMIT, ..) => C::PlanCommit,
         _ => return None,
     })

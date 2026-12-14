@@ -315,6 +315,25 @@ pub fn command_request(
             let (other, cell) = token(destination);
             request(25, entity_id, other, cell)
         }
+        // Capture / Sabotage clicks (including dispatched planned legs).
+        Command::MegaMission {
+            entity_id,
+            mission: MissionType::Capture,
+            ref destination,
+            ..
+        } => {
+            let (other, cell) = token(destination);
+            request(17, entity_id, other, cell)
+        }
+        Command::MegaMission {
+            entity_id,
+            mission: MissionType::Sabotage,
+            ref destination,
+            ..
+        } => {
+            let (other, cell) = token(destination);
+            request(18, entity_id, other, cell)
+        }
         // The harvest click: the cell as the destination.
         Command::MegaMission {
             entity_id,

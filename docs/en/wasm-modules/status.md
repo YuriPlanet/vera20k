@@ -1001,8 +1001,10 @@ each other while people watch.
   `id` -1; a MEGAMISSION record carrying NavComAux outside Planning Mode, a planned
   path's own leg dispatches and node deletes, and Ares' paid two-stage superweapon
   commands raise neither result event (each leg is still asked `CommandAllowed` as
-  its own command); paths a module planned stay with their units after the module
-  stops, until a unit gets another order.
+  its own command); a shared-path `PlanWaypoint` appends to every member on that
+  tail node when any member's append passes `CommandAllowed`; paths a module
+  planned stay with their units after the module stops, until a unit gets another
+  order.
 - INI: sounds take numbers only; the map `Wasm.Tags` warning is a match notice, not
   a lobby warning; one module per trigger's `Wasm:` actions.
 - 6i reads: `Engage` uses the target type's own armor (no `TargetArmor`), and a
