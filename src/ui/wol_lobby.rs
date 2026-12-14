@@ -571,12 +571,13 @@ impl RoomFilter {
         }
     }
 
-    /// Whether the list shows `row`. A full room or match, or one the player
-    /// may not watch, is the greyed row, a room with a password the keyed
-    /// one. `search`, already lowercase, is part of the row's heading or tag.
+    /// Whether the list shows `row`. A full room or full watch stream is
+    /// hidden by `hide_full`; non-watchable running games (including
+    /// passworded games) stay shown unless `hide_locked` hides keyed rows.
+    /// `search`, already lowercase, is part of the row's heading or tag.
     pub fn shows(&self, row: &WolGameRow, search: &str) -> bool {
         let found = |text: &str| text.to_lowercase().contains(search);
-        !(self.hide_full && row.greyed)
+        !(self.hide_full && row.full)
             && !(self.hide_locked && row.keyed)
             && (search.is_empty() || found(&row.text) || row.tag.as_deref().is_some_and(found))
     }
@@ -1418,7 +1419,6 @@ impl WolLobbyState {
                     self.set_observer(on);
                     out.push(WolLobbyEffect::Action(WolLobbyAction::ObserverChanged(on)));
                 }
-                PageEvent::Toggled(CREATE_WATCHING, _) => self.step_watching(),
                 // VERA: the lobby owner keeps the filter ([`Self::set_filter`]).
                 PageEvent::Toggled(id @ (HIDE_FULL | HIDE_LOCKED), _) if !popup => {
                     out.extend(self.activate(id).map(WolLobbyEffect::Action))
@@ -1734,5 +1734,32 @@ mod tests {
             [("comchief.pcx", 0x3D)]
         );
         assert_eq!(score_icons(score(32, 1000, 0), 4), [("corporal.pcx", 0x3D)]);
+    }
+
+    #[test]
+    fn hide_full_only_hides_full_rows_not_running_or_other_version_games() {
+        let filter = RoomFilter {
+            hide_full: true,
+            ..RoomFilter::default()
+        };
+        let row = |greyed, full, watch| WolGameRow {
+            record: 0,
+            name: "match".into(),
+            text: "match".into(),
+            greyed,
+            full,
+            kind: GameTypeIcon::Plain,
+            keyed: true,
+            limit_icon: None,
+            ping: 20,
+            tag: None,
+            watch,
+        };
+        // Non-watchable passworded running match or other-version room stays visible.
+        assert!(filter.shows(&row(true, false, true), ""));
+        assert!(filter.shows(&row(true, false, false), ""));
+        // Actually full open room or full watch match is hidden.
+        assert!(!filter.shows(&row(true, true, false), ""));
+        assert!(!filter.shows(&row(false, true, true), ""));
     }
 }

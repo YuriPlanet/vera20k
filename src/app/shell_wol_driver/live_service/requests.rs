@@ -398,6 +398,11 @@ pub(super) fn options(
                 )
             })
             .map(str::to_owned),
+        // Only a host's VERA room has one, on a lobby that takes it.
+        auto_ready: crate::app::shell_network_setup::published_auto_ready(
+            frontend.wol.as_ref(),
+            frontend.network_setup_protocol.as_ref(),
+        ),
     };
     check_map_capacity(&options)?;
     Ok(options)
@@ -407,7 +412,15 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
     let Some(accepted) = service.room().accepted_options().cloned() else {
         return;
     };
-    let result = decode::<wire::Options>(accepted)
+    let decoded = decode::<wire::Options>(accepted);
+    // A guest's room keeps its host's Auto-ready (missing is on).
+    if let Ok(options) = decoded.as_ref()
+        && !state.match_state.session.host()
+        && let Some(protocol) = state.frontend.network_setup_protocol.as_mut()
+    {
+        protocol.set_auto_ready(options.auto_ready.unwrap_or(true));
+    }
+    let result = decoded
         .and_then(|options| options.into_setup_events(state.frontend.wol_account.nickname()))
         .and_then(|events| {
             events
@@ -454,6 +467,18 @@ pub(super) fn poll_start_preparation(
         request_setup(state, service, NetworkSetupRequest::PublishOptions)?;
     }
     let Some(mut start) = service.take_start_preparation() else {
+        // A start that sent its final settings as an Auto-ready revision
+        // ended with the room still open: the guests accept by hand again.
+        if state
+            .frontend
+            .network_setup_protocol
+            .as_mut()
+            .is_some_and(|protocol| protocol.take_ready_reask())
+            && state.match_state.session.host()
+            && let Err(error) = request_setup(state, service, NetworkSetupRequest::PublishOptions)
+        {
+            log::warn!("The room's Auto-ready was not published again: {error:#}");
+        }
         return Ok(());
     };
     if Instant::now() >= start.deadline {
@@ -667,6 +692,11 @@ pub(super) fn request_setup(
         NetworkSetupRequest::StartGame { users } => {
             if service.start_preparation().is_none() {
                 service.room_mut().published_options = None;
+                // Start's final settings go out as an Auto-ready revision, so
+                // every guest's game accepts them by itself, also in a room
+                // whose guests accept by hand: the start is already under
+                // way, and its options carry no `auto_ready`
+                // (`published_auto_ready`).
                 let snapshot = canonical_options(&options(
                     &state.frontend,
                     state.config.game_config(),
@@ -674,6 +704,13 @@ pub(super) fn request_setup(
                     &state.process_assets,
                     &state.random,
                 )?)?;
+                if crate::app::shell_network_setup::hand_ready_room(
+                    state.frontend.wol.as_ref(),
+                    state.frontend.network_setup_protocol.as_ref(),
+                ) && let Some(protocol) = state.frontend.network_setup_protocol.as_mut()
+                {
+                    protocol.start_sent_as_auto_ready();
+                }
                 let revision = (service.room().accepted_options() == Some(&snapshot))
                     .then_some(service.revision());
                 let publication_request = if revision.is_none() {

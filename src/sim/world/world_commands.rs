@@ -1229,6 +1229,47 @@ impl Simulation {
                 )
                 .result(),
             Command::DeployMcv { entity_id } => {
+                // Phobos `DeployCommandClass_Execute` (hook 0x730B09): a
+                // BuildingType with DeployFire enters the Unload mission.
+                // Factory, GapGenerator, passengers and every other Unload
+                // arm keep their priority inside Mission_Unload.
+                let building_deploy = rules.phobos()
+                    && self
+                        .substrate
+                        .entities
+                        .get(*entity_id)
+                        .is_some_and(|entity| {
+                            entity.category() == EntityCategory::Structure
+                                && entity.building_online()
+                                && self
+                                    .object_type(entity.type_ref(), rules)
+                                    .is_some_and(|object| object.building_deploy_fire_admitted())
+                        });
+                if building_deploy {
+                    if !command_entity_allowed(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        command_owner,
+                        granted_source,
+                        *entity_id,
+                        CommandCapability::Tactical,
+                    ) {
+                        return Err(CommandRefusal::Other);
+                    }
+                    return self
+                        .apply_megamission_command(
+                            *entity_id,
+                            MissionType::Unload,
+                            None,
+                            None,
+                            auxiliary,
+                            rules,
+                            frame_effects,
+                        )
+                        .result();
+                }
                 // Event09's4C76BC receiver has no actor-owner comparison.
                 // D/self-click selection checks belong to their producers.
                 CommandRefusal::Other.unless(crate::sim::deploy::issue_order(

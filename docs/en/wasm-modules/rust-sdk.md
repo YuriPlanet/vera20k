@@ -443,7 +443,7 @@ fn start() {
 | `.and(kind)` | Another event; all must occur |
 | `.value(v)`, `.id(id)` | The latest event's arguments (a stock event's house index or amount, a type ID) |
 | `.where_prop(prop, op, value)`, `.where_other(..)`, `.where_house(..)`, `.where_var(var, op, value)` | Filter clauses on the latest event: on the subject, the other object, the trigger's house, a global variable |
-| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25 and 26) |
+| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25, 26 and 31) |
 | `.house(house)` | The trigger's house, instead of the subject's owner |
 | `.once()` | Fires once per instance |
 | `.disabled()` | Starts disabled |

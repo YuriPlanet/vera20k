@@ -5,6 +5,92 @@ use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
 
 #[test]
+fn guard_retry_delay_reads_a_buildings_single_or_range() {
+    use crate::rules::ini_parser::ini_value::PartialIntPair;
+    use crate::rules::ruleset::RuleSet;
+
+    let read = |type_key: &str| {
+        RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[BuildingTypes]\n0=DEF\n\
+             [VehicleTypes]\n0=TANK\n\
+             [DEF]\nStrength=100\n{type_key}\
+             [TANK]\nStrength=100\nGuardRetryDelay=7\n"
+        )))
+        .unwrap()
+    };
+    let absent = read("");
+    assert_eq!(
+        absent.object("DEF").unwrap().guard_retry_delay(),
+        None,
+        "an absent key inherits [General] and the stock delay"
+    );
+    assert_eq!(
+        absent.object("TANK").unwrap().guard_retry_delay(),
+        None,
+        "the key is BuildingType-only"
+    );
+    assert_eq!(
+        read("GuardRetryDelay=10,20\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        Some(PartialIntPair {
+            low: 10,
+            high: 20,
+            values: 2,
+        })
+    );
+    assert_eq!(
+        read("GuardRetryDelay=7\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        Some(PartialIntPair {
+            low: 7,
+            high: 0,
+            values: 1,
+        }),
+        "one token is a single value"
+    );
+    assert_eq!(
+        read("GuardRetryDelay=\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        None,
+        "a blank value leaves an unset key unset"
+    );
+    assert_eq!(
+        read("GuardRetryDelay=none\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        None,
+        "none clears back to the inherited value"
+    );
+    assert_eq!(
+        read("GuardRetryDelay=<default>\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        None,
+        "the nullable clear token returns the inherited value"
+    );
+    assert_eq!(
+        read("GuardRetryDelay=7,<default>\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        Some(PartialIntPair {
+            low: 7,
+            high: 0,
+            values: 1,
+        }),
+        "a failed second token keeps the one parsed value"
+    );
+}
+
+#[test]
 fn radar_invisible_to_house_reads_nullable_passes() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
@@ -134,6 +220,156 @@ fn considered_vehicle_on_a_non_building_does_not_turn_phobos_on() {
     assert_eq!(
         rules.object("TANK").unwrap().phobos_considered_vehicle(),
         None
+    );
+}
+
+#[test]
+fn building_radio_link_sync_owner_reads_global_and_building_overrides() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nBuildingRadioLink.SyncOwner=no\n\
+         [BuildingTypes]\n0=INHERIT\n1=FORCE\n2=CLEAR\n\
+         [VehicleTypes]\n0=TANK\n\
+         [INHERIT]\nStrength=100\n\
+         [FORCE]\nStrength=100\nBuildingRadioLink.SyncOwner=yes\n\
+         [CLEAR]\nStrength=100\nBuildingRadioLink.SyncOwner=<default>\n\
+         [TANK]\nStrength=100\nBuildingRadioLink.SyncOwner=yes\n",
+    ))
+    .expect("building radio-link rules");
+
+    assert!(rules.phobos(), "the General key is a Phobos input");
+    assert!(!rules.general.phobos_building_radio_link_sync_owner);
+    let inherit = rules.object("INHERIT").expect("INHERIT");
+    assert_eq!(inherit.phobos_building_radio_link_sync_owner, None);
+    assert!(!inherit.building_radio_link_sync_owner(&rules));
+    let force = rules.object("FORCE").expect("FORCE");
+    assert_eq!(force.phobos_building_radio_link_sync_owner, Some(true));
+    assert!(force.building_radio_link_sync_owner(&rules));
+    let clear = rules.object("CLEAR").expect("CLEAR");
+    assert_eq!(clear.phobos_building_radio_link_sync_owner, None);
+    assert!(!clear.building_radio_link_sync_owner(&rules));
+    let tank = rules.object("TANK").expect("TANK");
+    assert_eq!(
+        tank.phobos_building_radio_link_sync_owner, None,
+        "the key is ignored on a VehicleType"
+    );
+}
+
+#[test]
+fn building_radio_link_sync_owner_defaults_to_stock_with_phobos_on() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=BARR\n\
+         [BARR]\nStrength=1000\n",
+    ))
+    .expect("building radio-link rules");
+    assert!(rules.phobos());
+    assert!(
+        rules.general.phobos_building_radio_link_sync_owner,
+        "the General key defaults to true"
+    );
+    let barracks = rules.object("BARR").expect("BARR");
+    assert_eq!(barracks.phobos_building_radio_link_sync_owner, None);
+    assert!(
+        barracks.building_radio_link_sync_owner(&rules),
+        "an absent BuildingType key inherits the stock true"
+    );
+}
+
+#[test]
+fn building_radio_link_sync_owner_type_key_alone_turns_phobos_on() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BARR\n\
+         [BARR]\nStrength=1000\nBuildingRadioLink.SyncOwner=no\n",
+    ))
+    .expect("building radio-link rules");
+    assert!(
+        rules.phobos(),
+        "a BuildingType key is a Phobos input even without [General]"
+    );
+    let barracks = rules.object("BARR").expect("BARR");
+    assert_eq!(
+        barracks.phobos_building_radio_link_sync_owner,
+        Some(false)
+    );
+    assert!(!barracks.building_radio_link_sync_owner(&rules));
+}
+
+#[test]
+fn building_radio_link_sync_owner_vehicle_key_is_ignored() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BARR\n\
+         [VehicleTypes]\n0=TANK\n\
+         [BARR]\nStrength=1000\n\
+         [TANK]\nStrength=100\nBuildingRadioLink.SyncOwner=no\n",
+    ))
+    .expect("building radio-link rules");
+    assert!(
+        !rules.phobos(),
+        "a VehicleType key must not turn Phobos on"
+    );
+    let tank = rules.object("TANK").expect("TANK");
+    assert_eq!(
+        tank.phobos_building_radio_link_sync_owner, None,
+        "the key is read only from a BuildingType section"
+    );
+    assert!(
+        tank.building_radio_link_sync_owner(&rules),
+        "the stock owner sync stays when the VehicleType key is ignored"
+    );
+}
+
+#[test]
+fn building_radio_link_sync_owner_stays_stock_with_general_phobos_no() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=no\n\
+         [BuildingTypes]\n0=BARR\n\
+         [BARR]\nStrength=1000\nBuildingRadioLink.SyncOwner=no\n",
+    ))
+    .expect("building radio-link rules");
+    assert!(!rules.phobos(), "[General] Phobos=no keeps Phobos off");
+    let barracks = rules.object("BARR").expect("BARR");
+    assert_eq!(
+        barracks.phobos_building_radio_link_sync_owner,
+        Some(false)
+    );
+    assert!(
+        barracks.building_radio_link_sync_owner(&rules),
+        "with Phobos off the stock owner sync remains"
+    );
+}
+
+#[test]
+fn building_radio_link_sync_owner_stays_stock_when_phobos_is_off() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nBuildingRadioLink.SyncOwner=no\n\
+         [BuildingTypes]\n0=BARR\n\
+         [BARR]\nStrength=1000\nBuildingRadioLink.SyncOwner=no\n",
+    ))
+    .expect("building radio-link rules");
+    assert!(rules.phobos());
+    rules.set_phobos_for_test(false);
+    let barracks = rules.object("BARR").expect("BARR");
+    assert!(
+        barracks.building_radio_link_sync_owner(&rules),
+        "with Phobos off the stock owner sync remains"
     );
 }
 

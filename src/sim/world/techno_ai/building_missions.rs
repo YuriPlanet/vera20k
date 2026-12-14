@@ -129,6 +129,7 @@ use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::aim_building_turret_anim;
+use crate::sim::building_art::begin_building_turret_anim_firing;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::building_art::update_super_weapon_anims;
@@ -379,12 +380,21 @@ pub fn update_animation(
     );
     // 451234..45128C, the tail before the ready admission: the turret
     // animation in slot 9 takes its frame from the heading.
+    // Phobos `BuildingExt::GetTurretFrame` reads the power/stuff state when
+    // the hook runs, after the building body step above.
+    let low_power = substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| !entity.building_art.stuff_enabled() || !entity.building_online());
     aim_building_turret_anim(
-        &substrate.entities,
+        &mut substrate.entities,
         &mut substrate.anims,
         session.binary_frame(),
         id,
         has_turret,
+        object,
+        low_power,
+        rules.phobos(),
     );
 }
 
@@ -435,11 +445,29 @@ pub(super) fn dispatch(
     ctx: &mut ObjectAiCtx<'_>,
     bridge_state_changed: &mut bool,
 ) {
-    let Some(slot) = sim.substrate.entities.slot_of(id) else {
+    let Some(mut slot) = sim.substrate.entities.slot_of(id) else {
         return;
     };
     let current = sim.substrate.entities.mission_at(slot).current().known();
     let now = sim.session.binary_frame();
+    if rules.phobos()
+        && current == Some(MissionType::Repair)
+        && {
+            let core = sim.substrate.entities.core_at(slot);
+            core.status().is_active() && core.is_alive()
+        }
+        && crate::sim::docking::airfield_reload::periodic_repairs_for_dock(
+            sim,
+            rules,
+            id,
+            &mut ctx.effects,
+        )
+    {
+        let Some(refreshed) = sim.substrate.entities.slot_of(id) else {
+            return;
+        };
+        slot = refreshed;
+    }
     if !sim.substrate.entities.mission_handler_due_at(slot, now) {
         return;
     }
@@ -728,6 +756,7 @@ fn mission_unload(
     if object.weapons_factory {
         return Some(mission_factory_unload(sim, id, rules, ctx));
     }
+    let deploy_fire = rules.phobos() && object.building_deploy_fire_admitted() && !holds_passengers;
     toggle_gap_supercharge(
         &mut sim.substrate,
         &sim.interner,
@@ -741,6 +770,9 @@ fn mission_unload(
         id,
         rules,
     );
+    if deploy_fire {
+        return Some(mission_building_deploy_fire(sim, id, rules, ctx));
+    }
     let now = sim.session.binary_frame();
     let readiness = LiveReadyInputProvider { rules };
     let _ = mission_queue_exact(
@@ -758,6 +790,128 @@ fn mission_unload(
         &readiness,
     );
     Some(1)
+}
+
+/// Phobos `BuildingClass_Mission_Unload_DeployFire` (hook `0x0044E371`): after
+/// the factory, passenger and GapGenerator arms, a `DeployFire` building fires
+/// its `DeployFireWeapon` (or `SelectWeapon` when the type leaves it at -1) at
+/// its own cell. `ILLEGAL` and a successful `FireOnce` shot force Guard;
+/// every other fire error retries after `DeployFireDelay` or the native
+/// `RandomRanged(0, 2) + 14`. The hook's `SkipGameCode` (`0x44E37F`) is the
+/// function epilogue, so it skips stock's Queue_Mission(Guard); the mission
+/// stays Unload and this returns the delay to the dispatch epilogue.
+fn mission_building_deploy_fire(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut ObjectAiCtx<'_>,
+) -> i32 {
+    let Some((deploy_fire_weapon, deploy_fire_delay)) = sim
+        .substrate
+        .entities
+        .get(id)
+        .and_then(|entity| sim.object_type(entity.type_ref(), rules))
+        .map(|object| (object.deploy_fire_weapon, object.deploy_fire_delay()))
+    else {
+        force_building_guard(&mut sim.substrate, &sim.session, id);
+        return 1;
+    };
+    let Some((rx, ry)) = sim.substrate.entities.get(id).and_then(|entity| {
+        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+        crate::sim::deploy::packed_map_cell(sim.map.resolved_terrain.as_ref(), x, y)
+    }) else {
+        force_building_guard(&mut sim.substrate, &sim.session, id);
+        return 1;
+    };
+    let target = TargetKind::Cell(rx, ry);
+    if sim.substrate.entities.attack_target_of(id) != Some(target) {
+        let _ = sim.assign_target_represented(id, Some(target), rules, &mut ctx.effects);
+    }
+    let weapon_index = if deploy_fire_weapon >= 0 {
+        deploy_fire_weapon
+    } else {
+        select_weapon(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            id,
+            Some(target),
+        )
+    };
+    let code = fire_error_at(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        id,
+        Some(target),
+        weapon_index,
+        true,
+    );
+    if code == FireError::Illegal {
+        force_building_guard(&mut sim.substrate, &sim.session, id);
+        return 1;
+    }
+    let fire_once = code == FireError::Ok
+        && weapon_at_index(
+            &sim.substrate.entities,
+            &sim.interner,
+            rules,
+            id,
+            weapon_index,
+        )
+        .is_some_and(|weapon| weapon.fire_once);
+    let fired = if code == FireError::Ok {
+        let before = sim.fire_events.len();
+        let _ = sim.commit_fire_visit(
+            crate::sim::combat::world_fire::FireVisit::Direct {
+                id,
+                target,
+                weapon_index,
+            },
+            rules,
+            ctx.overlay_registry,
+            &mut ctx.effects,
+        );
+        sim.fire_events.len() > before
+    } else {
+        false
+    };
+    if fire_once && fired {
+        force_building_guard(&mut sim.substrate, &sim.session, id);
+        return 1;
+    }
+    // Phobos returns the delay to the caller, which schedules the next
+    // dispatch, instead of stock's epilogue that queues Guard.
+    let delay = deploy_fire_delay
+        .unwrap_or_else(|| sim.scenario_rng.next_range_u32_inclusive(0, 2) as i32 + 14);
+    delay
+}
+
+/// `ForceMission(Mission::Guard)` for the ILLEGAL and FireOnce exits: unlike
+/// Queue it replaces the current mission without asking Ready_To_Commence.
+fn force_building_guard(substrate: &mut ObjectSubstrate, session: &ScenarioSession, id: u64) {
+    let _ = substrate.mission_assign_exact(
+        id,
+        MissionId::from_known(MissionType::Guard),
+        session.binary_frame(),
+    );
 }
 
 ///WeaponsFactory arm44DCB9..44E293 of the sole Building44D880 receiver.
@@ -1249,6 +1403,25 @@ pub fn mission_guard(
             );
             return GuardVisit::Done(1);
         }
+        // Phobos hook 0x4496FB (`Ext/Building/Hooks.cpp:1278..1312`): the
+        // armed return reads the type's `GuardRetryDelay=` (a
+        // `Nullable<PartialVector2D<int>>`), falls back to
+        // `[General] BuildingGuardRetryDelay=`, and only when neither is set
+        // runs the stock `AARate * 900 + Random(0, 2)`. A single value draws
+        // nothing; a range draws the Scenario RNG.
+        let custom_retry = if rules.phobos() {
+            obj.guard_retry_delay()
+                .or(rules.phobos_globals.building_guard_retry_delay)
+        } else {
+            None
+        };
+        if let Some(range) = custom_retry {
+            return GuardVisit::Done(if range.is_single() {
+                range.low
+            } else {
+                rng.next_range_i32_inclusive(range.low, range.high)
+            });
+        }
         // `0x004497AF..0x004497DA`: the AARate delay.
         let frames = rules.mission_control.aa_rate_frames(current);
         return GuardVisit::Done(rate_delay(&mut *rng, frames, 1));
@@ -1637,6 +1810,11 @@ pub fn attack_arm(
 ) -> i32 {
     match code {
         FireError::Ok => {
+            // Phobos `BuildingClass_Mission_Attack_TurretAnim` (`0x44B6C7`):
+            // start the firing block before the native FireAt call at
+            // `0x44B6D0`, which `fire_arm` makes. A delayed-fire weapon that
+            // skips FireAt still shows its pre-fire frames.
+            begin_building_turret_anim_firing(&mut sim.substrate, &sim.interner, rules, id);
             fire_arm(
                 &mut sim.substrate,
                 &mut sim.interner,
@@ -2317,8 +2495,7 @@ fn arm_delayed_fire(
         return;
     };
     entity.building.pending_building_fire.arm(delay, fire);
-    let damaged =
-        requested_damage_state(*health, obj.strength, rules.general.condition_yellow);
+    let damaged = requested_damage_state(*health, obj.strength, rules.general.condition_yellow);
     clear_building_anim_slot(
         &mut *substrate,
         &mut *terrain_objects,

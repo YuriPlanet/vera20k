@@ -124,6 +124,10 @@ pub(super) fn build_signin_headers(req: &SignInRequest) -> HeaderMap {
         HeaderValue::from_static("1"),
     );
     headers.insert(
+        HeaderName::from_static("vera-all-games"),
+        HeaderValue::from_static("1"),
+    );
+    headers.insert(
         HeaderName::from_static("vera-relay-federation"),
         HeaderValue::from_static("1"),
     );

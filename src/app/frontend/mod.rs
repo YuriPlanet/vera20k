@@ -2,7 +2,7 @@
 //! session/settings, every shell render surface, quit cascade, startup
 //! options/splash, and shell slide transitions.
 
-pub(crate) use vera20k_app_services::app::frontend::cncnet_spawn;
+pub(crate) use vera20k_app_services::app::frontend::spawn_ini;
 pub mod launch;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod desktop_options;

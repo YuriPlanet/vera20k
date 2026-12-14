@@ -681,7 +681,8 @@ pub(crate) fn tiberium_gift(
         return Some(TiberiumGift::Stock { value, income });
     }
     let policy = session.rule_policy();
-    if policy.uses_ai_economy() && !house.is_human() && !house.commander_uses_player_rules(policy) {
+    if policy.uses_ai_economy() && !house.is_human() && !house.computer_uses_player_economy(policy)
+    {
         return Some(TiberiumGift::AresCash { value, income });
     }
     let silos = house

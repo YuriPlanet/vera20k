@@ -4,7 +4,7 @@ import http from 'node:http';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
-import { createGateway, gatewayOptionsFromEnv, LIMITS } from './server.mjs';
+import { createGateway, gatewayOptionsFromEnv, LIMITS, RELAY_RETIRED_MS } from './server.mjs';
 
 const origin = 'https://game.example';
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -86,7 +86,7 @@ test('lobby HTTP remains byte-for-byte, bounded and restricted to its configured
   assert.deepEqual(requests[0], { path: '/v1/commands?after=2', method: 'POST', auth: 'Bearer test-token',
     build: '0.3.6:ab:0000', cookie: undefined, address: undefined, key: undefined, body: Buffer.from(body) });
   // What a browser game's sign-in sends (sign_in_headers in the game).
-  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Quick-Match, Vera-Host-Handover, Vera-Watch-AI, Vera-Language';
+  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Quick-Match, Vera-Host-Handover, Vera-Watch-AI, Vera-All-Games, Vera-Language';
   const preflight = await fetch(`${base}/v1/sessions`, { method: 'OPTIONS', headers: {
     origin, 'access-control-request-method': 'POST', 'access-control-request-headers': signIn,
   } });
@@ -180,7 +180,7 @@ test('each socket reaches the listed relay its grant names; others are refused',
   const second = `127.0.0.1:${other.address().port}`;
   const { udp, relay, options, connect, socket } = await fixture(t, { otherRelays: [second] });
   assert.deepEqual(gatewayOptionsFromEnv({ VERA_RELAYS: `${relay}, ${second}` }).relays, [relay, second]);
-  for (const relays of [[], ['relay.example:5000'], ['127.0.0.01:5000'], ['127.0.0.1:0']]) {
+  for (const relays of [[], ['relay.example'], ['relay.example:0'], ['127.0.0.01:5000'], ['127.0.0.1:0']]) {
     assert.throws(() => createGateway({ ...options, relays }), /VERA_RELAYS/);
   }
   const seen = [[], []];
@@ -196,6 +196,107 @@ test('each socket reaches the listed relay its grant names; others are refused',
   for (const path of ['/game/primary', '/game/primary/127.0.0.1:9', `/game/primary/${relay}?target=127.0.0.1:9`]) {
     await refused(connect(path));
   }
+});
+
+test('a relay listed by hostname admits the addresses it resolves to, and for a while those it moved from', { timeout: 10000 }, async t => {
+  const other = dgram.createSocket('udp4');
+  other.bind(0, '127.0.0.1');
+  await once(other, 'listening');
+  t.after(() => other.close());
+  const port = other.address().port;
+  const named = `Relay.Example.test:${port}`;
+  let answer = ['127.0.0.1'];
+  let clock = 1_000_000;
+  const asked = [];
+  const resolve = async host => { asked.push(host); if (answer instanceof Error) throw answer; return answer; };
+  const { connect, gateway } = await fixture(t, { otherRelays: [named], resolve, now: () => clock });
+  assert.deepEqual(gatewayOptionsFromEnv({ VERA_RELAYS: `127.0.0.1:5000, ${named}` }).relays, ['127.0.0.1:5000', named]);
+  await gateway.ready;
+  assert.deepEqual(asked, ['relay.example.test']);
+  const seen = [];
+  other.on('message', data => seen.push(data[0]));
+  const path = `/game/primary/127.0.0.1:${port}`;
+  const first = connect(path);
+  await once(first, 'open');
+  first.send(Buffer.from([7]));
+  await until(other, () => seen.length === 1, 2000);
+  assert.deepEqual(seen, [7]);
+  await refused(connect('/game/primary/127.0.0.1:9'));
+  await refused(connect(`/game/primary/${named}`));
+
+  // A failed lookup or unroutable answer changes nothing.
+  answer = new Error('SERVFAIL');
+  await gateway.refreshRelays();
+  await once(connect(path), 'open');
+  answer = ['0.0.0.0', '224.0.0.1'];
+  await gateway.refreshRelays();
+  await once(connect(path), 'open');
+  await refused(connect(`/game/primary/0.0.0.0:${port}`));
+
+  // The relay moves: its new address is admitted, its old one until RELAY_RETIRED_MS passes.
+  answer = ['198.51.100.7'];
+  await gateway.refreshRelays();
+  await once(connect(`/game/alternate/198.51.100.7:${port}`), 'open');
+  await once(connect(path), 'open');
+  clock += RELAY_RETIRED_MS;
+  // Expiration takes effect immediately on routeOf even before a sweep.
+  await refused(connect(path));
+  await gateway.refreshRelays();
+  await refused(connect(path));
+  answer = ['127.0.0.1'];
+  await gateway.refreshRelays();
+  await once(connect(path), 'open');
+});
+
+test('hostname refresh coalesces overlapping lookups, supports hostname-only lists and keeps shared IPs admitted', { timeout: 10000 }, async t => {
+  const other = dgram.createSocket('udp4');
+  other.bind(0, '127.0.0.1');
+  await once(other, 'listening');
+  t.after(() => other.close());
+  const port = other.address().port;
+  const first = `a.example.test:${port}`;
+  const second = `b.example.test:${port}`;
+  let clock = 1_000_000;
+  let calls = 0;
+  let release;
+  const zone = { 'a.example.test': ['127.0.0.1'], 'b.example.test': ['127.0.0.1'] };
+  const resolve = async host => {
+    calls++;
+    if (release) await release;
+    return zone[host];
+  };
+  const gateway = createGateway({
+    lobby: 'http://127.0.0.1:1', allowHttp: true, relays: [first, second], origins: [origin],
+    resolve, now: () => clock,
+  });
+  assert.throws(() => createGateway({
+    lobby: 'http://127.0.0.1:1', allowHttp: true, relays: [first], legacyRelay: first, origins: [origin],
+    resolve: async () => ['127.0.0.1'],
+  }), /VERA_LEGACY_RELAY/);
+  await listen(gateway.server);
+  t.after(() => gateway.close());
+  await gateway.ready;
+  assert.equal(calls, 2);
+
+  // Overlapping refreshes coalesce into a single in-flight pass.
+  let unblock;
+  release = new Promise(r => { unblock = r; });
+  const p1 = gateway.refreshRelays();
+  const p2 = gateway.refreshRelays();
+  assert.equal(p1, p2);
+  unblock();
+  await p1;
+  release = null;
+  assert.equal(calls, 4);
+
+  // One hostname moves away, but the other still points to 127.0.0.1: it stays admitted past RELAY_RETIRED_MS.
+  zone['a.example.test'] = ['198.51.100.8'];
+  await gateway.refreshRelays();
+  clock += RELAY_RETIRED_MS + 1000;
+  await gateway.refreshRelays();
+  const ws = new WebSocket(`ws://127.0.0.1:${gateway.server.address().port}/game/primary/127.0.0.1:${port}`, { origin });
+  await once(ws, 'open');
+  ws.close();
 });
 
 test('a named legacy relay takes the bare channel paths of an older bundle', { timeout: 10000 }, async t => {

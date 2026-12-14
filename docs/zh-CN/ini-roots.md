@@ -62,7 +62,7 @@ Ares=yes
 
 ## 经典《红色警戒 2》文件夹 mod
 
-若已选中的 mod 既没有加载声明，也没有 CnCNet 客户端目录，VERA 会在 mod 自身中查找 `rules.ini`、`art.ini`、`ai.ini` 或 `mpmodes.ini`，包括标准编号的 `expandNN.mix` 归档。只有当包内没有对应的《尤里的复仇》根或编号 YR 扩展归档时，才会选择 RA2 家族。显式的自定义 INI 配置档优先。
+若已选中的 mod 既没有加载声明，也没有外部客户端目录，VERA 会在 mod 自身中查找 `rules.ini`、`art.ini`、`ai.ini` 或 `mpmodes.ini`，包括标准编号的 `expandNN.mix` 归档。只有当包内没有对应的《尤里的复仇》根或编号 YR 扩展归档时，才会选择 RA2 家族。显式的自定义 INI 配置档优先。
 
 在该家族中，`rules.ini`、`art.ini` 与 `ai.ini` 走正常的 mod 与安装查找。`mpmodes.ini` 指定实际使用的模式 INI，遭遇战则用 `missions.pkt` 与 `multi.mix` 作为经典地图目录。选择**无 mod** 会回到已配置的安装默认值。
 

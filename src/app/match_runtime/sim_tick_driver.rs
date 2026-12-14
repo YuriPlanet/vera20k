@@ -854,11 +854,11 @@ pub(crate) fn pump_audio_service<R>(
     let paused = match_state.presentation_paused(frontend.chrome.screen());
     let assets =
         crate::app::loading::pump::audio_service_asset_manager(process_assets, loading_assets);
-    // VERA: Original YR Style leaves the appended RA2 songs out of the
-    // playlist; read each pass, so ticking the option takes effect at once.
+    // VERA: each edition plays only its own songs unless the player mixes
+    // the playlists; read each pass, so ticking the box takes effect at once.
     audio
         .theme
-        .set_edition_songs_only(settings.plays_yr_original_style());
+        .set_edition_songs_only(!settings.mixes_edition_playlists());
     let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
@@ -2182,7 +2182,7 @@ fn advance_one_simulation_frame(
         drain_radar_marks(&mut state.match_state);
     }
     let hash_interval = play_hash_interval(state.match_state.live_network.is_some());
-    let slow = crate::app::cncnet::SpawnSlowPc::of(&state.external_launch);
+    let slow = crate::app::spawn_launch::SpawnSlowPc::of(&state.external_launch);
     // A spawn test switch counts a tick this thread runs itself apart from
     // the service around it (`spawn_frame_cost`).
     let inline_cost = state.external_launch.cost_span();
@@ -2230,11 +2230,11 @@ fn advance_one_simulation_frame(
     // A lent tick spends them on the simulation thread, the unreported
     // part before its cost is timed and the rest inside it.
     if !threaded {
-        crate::app::cncnet::SpawnSlowPc::spend(slow.unreported);
+        crate::app::spawn_launch::SpawnSlowPc::spend(slow.unreported);
     }
     let advance_started = crate::util::time::Instant::now();
     if !threaded {
-        crate::app::cncnet::SpawnSlowPc::spend(slow.tick);
+        crate::app::spawn_launch::SpawnSlowPc::spend(slow.tick);
     }
     let production_visits = state
         .match_state
@@ -2254,9 +2254,9 @@ fn advance_one_simulation_frame(
     };
     if threaded {
         let job = move |rt: &mut crate::sim::runtime::SimRuntime| -> super::sim_host::SimJobResult {
-            crate::app::cncnet::SpawnSlowPc::spend(slow.unreported);
+            crate::app::spawn_launch::SpawnSlowPc::spend(slow.unreported);
             let started = crate::util::time::Instant::now();
-            crate::app::cncnet::SpawnSlowPc::spend(slow.tick);
+            crate::app::spawn_launch::SpawnSlowPc::spend(slow.tick);
             let logic_started_ms = super::frame_pacer::wall_clock_ms();
             let deferred = finish
                 .deferred

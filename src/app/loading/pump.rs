@@ -230,9 +230,9 @@ pub(crate) struct LoadingRequest {
     /// Setup-generated preview retained only as a loading-composition fallback.
     /// It never supplies gameplay map data, RNG continuation, or constructors.
     random_map_preview: Option<crate::map::rmg::GeneratedMap>,
-    /// Phobos `[General] SkirmishUnlimitedColors=` for this load. The match
-    /// owner stamps it from the rules it just loaded; the constructors leave it
-    /// unset, which resolves to the vanilla priority table.
+    /// Lobby player-colour conversion (`[SkirmishColors]`) for this load. The
+    /// match owner stamps it from the rules it just loaded; the constructors
+    /// leave it unset, which resolves to the vanilla priority table.
     skirmish_colors: Option<SkirmishColorMode>,
     /// Freeze the process flag before the early generated-map Full_Init; the
     /// later continuation consumes its result without selecting sources again.
@@ -366,9 +366,9 @@ impl LoadingRequest {
         self.skirmish_colors
     }
 
-    /// Stamp the loaded rules' Phobos `SkirmishUnlimitedColors` setting. Only
-    /// the match owner that just loaded rules calls this; the constructors
-    /// above leave the request on the vanilla conversion.
+    /// Stamp the loaded rules' lobby player-colour conversion. Only the match
+    /// owner that just loaded rules calls this; the constructors above leave
+    /// the request on the vanilla conversion.
     pub(crate) fn with_skirmish_colors(mut self, mode: Option<SkirmishColorMode>) -> Self {
         self.skirmish_colors = mode;
         self
@@ -836,8 +836,8 @@ impl LoadingSession {
     }
 
     fn from_request(request: LoadingRequest) -> Self {
-        // Phobos SkirmishUnlimitedColors is a rules-owned conversion the caller
-        // stamps on the request; a test or a load without rules keeps vanilla.
+        // The lobby player-colour conversion is rules-owned and stamped on the
+        // request by the caller; a test or a load without rules keeps vanilla.
         let skirmish_colors = request.skirmish_colors().unwrap_or_default();
         // Network campaigns build the map's own Houses. Loading still
         // tracks every connected player, including those sharing a House.
@@ -3364,7 +3364,7 @@ fn fail_loading_with(
         state
             .external_launch
             .replace_failure(campaign_notice.map_or_else(
-                || format!("CnCNet map loading failed: {err:#}"),
+                || format!("Spawn map loading failed: {err:#}"),
                 crate::i18n::tr,
             ));
         crate::app::App::return_to_main_menu(state);

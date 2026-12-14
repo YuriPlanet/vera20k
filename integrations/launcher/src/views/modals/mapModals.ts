@@ -1052,7 +1052,6 @@ export function createMapModals(rawDeps: MapModalsDeps) {
             <label for="cr-private"><input id="cr-private" type="checkbox" />${esc(playText('privateRoom'))}</label>
             <input id="cr-pass" type="password" class="sc-input" autocomplete="new-password" placeholder="${esc(tr().onlineUi.passwordLabel)}" aria-label="${esc(tr().onlineUi.passwordLabel)}" disabled hidden />
           </div>
-            <label class="room-viewers"><span class="text-[#94bce6]">${esc(tr().openLobbies.watchLive)}</span><select id="cr-watch" class="sc-input w-full h-8 px-2.5 rounded-[2px]"><option value="live" selected>${esc(rTr.watchLive)}</option><option value="delayed">${esc(rTr.watchDelayed)}</option><option value="off">${esc(rTr.watchOff)}</option></select></label>
         </form>
         <div class="dialog-actions">
             <button type="button" id="cr-cancel" class="btn-steel h-9 px-4 rounded-[2px] font-semibold uppercase cursor-pointer">${esc(m.cancel)}</button>
@@ -1097,11 +1096,11 @@ export function createMapModals(rawDeps: MapModalsDeps) {
       const pickedMode = getStockRoomModeById(modeId);
       const rawMax = Number((document.getElementById('cr-max') as HTMLSelectElement).value) || 30;
       const maxUsers = pickedMode.setup_player_limit ? Math.min(rawMax, pickedMode.setup_player_limit) : rawMax;
-      const watching = (document.getElementById('cr-watch') as HTMLSelectElement).value;
       const password = privateRoom.checked ? passwordEntry.value : '';
       const allowSpectators =
         pickedMode.observers_allowed &&
         Boolean((document.getElementById('cr-allow-spec') as HTMLInputElement | null)?.checked ?? true);
+      const watching = allowSpectators ? 'live' : 'off';
       const ranked = (document.getElementById('cr-ranked') as HTMLInputElement).checked;
       const boundMap = selectedMap;
 

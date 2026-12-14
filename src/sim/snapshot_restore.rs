@@ -546,6 +546,7 @@ impl Simulation {
         if let Some(continuation) = continuation {
             continuation.restore(&mut self)?;
         }
+        self.rebuild_raw_infantry_counts();
 
         Ok((self, map_restore))
     }

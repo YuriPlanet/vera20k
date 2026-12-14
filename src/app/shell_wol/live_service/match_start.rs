@@ -4,7 +4,7 @@
 
 use super::{DecodedRelayGrant, LiveService, wire};
 use crate::app::external_launch::ExternalMatchResult;
-use crate::app::frontend::cncnet_spawn::SpawnExpectations;
+use crate::app::frontend::spawn_ini::SpawnExpectations;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::spawn_room::{self, SpawnRoom};
@@ -137,7 +137,7 @@ pub fn begin_spawned_exit_cleanup(
     opponents_left: bool,
     now: Instant,
 ) {
-    if service.spawned_watch.is_some() {
+    if service.spawned_watch.is_some() || service.was_spawned_watch {
         // A watch is no match of this player's: it finishes and leaves
         // nothing (docs/en/spawn.md "Watching").
         return;

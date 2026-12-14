@@ -12,6 +12,8 @@ on:
       - '.github/workflows/launcher-installers.yml'
       - '.github/release/about.toml'
       - '.github/release/launcher-about.hbs'
+      - '.github/release/logo.png'
+      - '.github/release/macos/**'
       - 'LEGAL.md'
       - 'LICENSE-GPL'
       - 'tools/version_sync.py'

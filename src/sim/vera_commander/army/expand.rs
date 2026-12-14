@@ -663,6 +663,7 @@ pub(super) fn manage_mcv(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     enemy_home: Option<(u16, u16)>,
+    land_reach: bool,
     raided: bool,
     alarms_empty: bool,
     log: &mut Vec<String>,
@@ -670,7 +671,6 @@ pub(super) fn manage_mcv(
     if !tuning.expand_bases {
         return;
     }
-    let land_reach = state.land_reach.unwrap_or(true);
     let yards: Vec<&Own> = view
         .own
         .iter()

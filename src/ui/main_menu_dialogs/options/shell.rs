@@ -708,14 +708,22 @@ impl LauncherOptionsLayout {
             controls.push((link, px(dlu_rect(x, end + 6, 83, 15))));
         }
         // Sound and Keyboard already have their own tabs in a solo match.
-        // Leave the remaining audio setting beside Language on General.
+        // Leave the remaining audio settings beside Language on General.
         if template == PauseMenuTemplate::Offline {
-            let device = Setting::List(LauncherComboId::AudioOutput);
-            if category == Category::General && device.available() {
-                let dx = dlu_rect(230, 0, 0, 0).x - dlu_rect(ROW_X, 0, 0, 0).x;
-                page_rows(controls, &[device], first_row, |rect| {
-                    px(rect.translate(dx, 0))
-                });
+            if category == Category::General {
+                let device = Setting::List(LauncherComboId::AudioOutput);
+                let mut mix_row = first_row;
+                if device.available() {
+                    let dx = dlu_rect(230, 0, 0, 0).x - dlu_rect(ROW_X, 0, 0, 0).x;
+                    page_rows(controls, &[device], first_row, |rect| {
+                        px(rect.translate(dx, 0))
+                    });
+                    mix_row += LIST_PITCH;
+                }
+                let mix = Setting::Checkbox(LauncherCheckboxId::MixEditionPlaylists);
+                if mix.available() {
+                    controls.push((Control::Setting(mix), px(dlu_rect(230, mix_row, 120, 10))));
+                }
             }
             return layout;
         }
@@ -1544,13 +1552,7 @@ impl OptionsDialogState {
             return false;
         }
         self.shell_sync(layout);
-        let step = ((lines * 3.0).round() as i32).clamp(-30, 30);
-        let step = if step == 0 {
-            lines.signum() as i32
-        } else {
-            step
-        };
-        let handled = self.shell.gui.wheel_popup(-step, x, y, 0);
+        let handled = crate::ui::shell::page::wheel_popup(&mut self.shell.gui, lines, x, y, 0);
         self.shell_events(layout);
         handled
     }
@@ -2806,6 +2808,21 @@ mod tests {
             launcher_slide_column(Category::LauncherMain),
             Some((top_count, has_mods))
         );
+    }
+
+    #[test]
+    fn offline_in_game_general_exposes_mix_edition_playlists() {
+        for size in [(640, 480), (1920, 1080)] {
+            let layout = in_game(size, Category::General, false);
+            assert!(
+                layout
+                    .settings()
+                    .any(|(setting, _)| {
+                        setting == Setting::Checkbox(LauncherCheckboxId::MixEditionPlaylists)
+                    }),
+                "MixEditionPlaylists must be reachable in offline in-game pause options at {size:?}"
+            );
+        }
     }
 
     #[cfg(target_os = "android")]

@@ -167,6 +167,11 @@ pub enum OriginalGameChange<'a> {
     /// The original game's own archives, by name, that hold other rules than
     /// the original game's (`retail_sources::OriginalFiles::edited`).
     EditedOriginalFiles(&'a [String]),
+    /// The original game's shipped archives hold altered or missing art/model
+    /// files relative to unmodified Yuri's Revenge 1.001
+    /// (`rules::retail_art_hash::shipped_art_differs`), detected on a refused
+    /// match start.
+    EditedOriginalArt,
 }
 
 /// What this game changes from the original game: its mod, RA2 Mode or else
@@ -264,7 +269,7 @@ pub fn changes_header(changes: &[OriginalGameChange]) -> String {
             }
             OriginalGameChange::ChangedFiles(named)
             | OriginalGameChange::EditedOriginalFiles(named) => files.extend(named),
-            OriginalGameChange::Unpatched => {}
+            OriginalGameChange::Unpatched | OriginalGameChange::EditedOriginalArt => {}
         }
     }
     if !files.is_empty() {
@@ -361,6 +366,13 @@ pub fn match_picture_files(
     start_picture_files(&runtime.resources.rules, process_assets)
 }
 
+/// The theater name recorded on the loaded match session, if one is active.
+pub fn match_theater(sim_runtime: &SimHost) -> Option<&str> {
+    sim_runtime
+        .runtime()
+        .map(|runtime| runtime.simulation.session().theater())
+}
+
 /// [`match_picture_files`] of `rules`, the Rules a match binds: those the
 /// loaded match certifies, or the ones a launcher's start probe binds
 /// without loading it (`app::start_probe`).
@@ -452,6 +464,9 @@ pub fn start_changes_text(
         changes.retain(|change| !matches!(change, OriginalGameChange::ChangedFiles(_)));
         changes.push(OriginalGameChange::ChangedFiles(files));
     }
+    if assets.shipped_art_differs(match_theater(sim_runtime)) {
+        changes.push(OriginalGameChange::EditedOriginalArt);
+    }
     changes_text(changes)
 }
 
@@ -459,14 +474,21 @@ pub fn start_changes_text(
 /// files: neither is a file to move out of the game folder.
 fn changes_text(changes: Vec<OriginalGameChange<'_>>) -> Option<String> {
     use crate::i18n::{tr, tr_fill};
-    let fixes: Vec<String> = changes
-        .iter()
-        .filter_map(|change| match change {
+    let mut fixes: Vec<String> = Vec::new();
+    for change in &changes {
+        let fix = match change {
             OriginalGameChange::Unpatched => Some(tr("VERA:RulesFixUnpatched")),
-            OriginalGameChange::EditedOriginalFiles(_) => Some(tr("VERA:RulesFixEditedFiles")),
+            OriginalGameChange::EditedOriginalFiles(_) | OriginalGameChange::EditedOriginalArt => {
+                Some(tr("VERA:RulesFixEditedFiles"))
+            }
             _ => None,
-        })
-        .collect();
+        };
+        if let Some(fix) = fix
+            && !fixes.contains(&fix)
+        {
+            fixes.push(fix);
+        }
+    }
     let named: Vec<String> = changes
         .into_iter()
         .map(|change| match change {
@@ -488,6 +510,7 @@ fn changes_text(changes: Vec<OriginalGameChange<'_>>) -> Option<String> {
                 "VERA:RulesChangeEditedFiles",
                 &[("files", &changed_files_text(files))],
             ),
+            OriginalGameChange::EditedOriginalArt => tr("VERA:RulesChangeEditedArt"),
         })
         .collect();
     (!named.is_empty()).then(|| {
@@ -686,5 +709,61 @@ mod tests {
             decoded(changes_header(&[OriginalGameChange::Unpatched])),
             json!({})
         );
+        assert_eq!(
+            decoded(changes_header(&[OriginalGameChange::EditedOriginalArt])),
+            json!({})
+        );
+    }
+
+    /// When a refused start finds altered or missing shipped art archives,
+    /// `start_changes_text` names that difference and pairs it with the
+    /// repair/reinstall guidance instead of falling back to "original rules".
+    #[test]
+    fn refused_start_names_edited_original_art_archives() {
+        let mods = Mods::default();
+        let sim_runtime = SimHost::without_drivers_for_test();
+        let mut process_assets = ProcessAssets::new(
+            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+            false,
+        );
+        assert_eq!(
+            start_changes_text(&mods, &sim_runtime, &process_assets),
+            None
+        );
+        process_assets.set_shipped_art_differs_for_test(Some(true));
+        let text = start_changes_text(&mods, &sim_runtime, &process_assets)
+            .expect("edited original art should produce mismatch text");
+        assert!(
+            text.contains(&crate::i18n::tr("VERA:RulesChangeEditedArt")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&crate::i18n::tr("VERA:RulesFixEditedFiles")),
+            "{text}"
+        );
+        // Deduplicate repair guidance when both rules and art archive changes are formatted,
+        // and preserve EditedOriginalArt alongside ChangedFiles (e.g. a cosmetic pack on top
+        // of stripped original archives).
+        let archives = ["ra2md.mix".to_owned()];
+        let combined = changes_text(vec![
+            OriginalGameChange::EditedOriginalFiles(&archives),
+            OriginalGameChange::EditedOriginalArt,
+        ])
+        .expect("combined changes text");
+        let fix = crate::i18n::tr("VERA:RulesFixEditedFiles");
+        assert_eq!(combined.matches(&fix).count(), 1, "{combined}");
+
+        let pack = ["expandmd98.mix".to_owned()];
+        let with_pack = changes_text(vec![
+            OriginalGameChange::ChangedFiles(&pack),
+            OriginalGameChange::EditedOriginalArt,
+        ])
+        .expect("pack plus edited art text");
+        assert!(with_pack.contains("expandmd98.mix"), "{with_pack}");
+        assert!(
+            with_pack.contains(&crate::i18n::tr("VERA:RulesChangeEditedArt")),
+            "{with_pack}"
+        );
+        assert!(with_pack.contains(&fix), "{with_pack}");
     }
 }

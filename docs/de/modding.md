@@ -174,7 +174,7 @@ Skirmish speichert Ihre gespeicherten Entscheidungen dort, wo das ausgewählte S
 
 Der Ordnername ist nur die vom Menü gespeicherte Auswahl. Seine Laderegeln stammen von `mod.ini` oder den Dateien, die der Mod bereits versendet.
 
-Ein extrahierter CnCNet-Client-Ordner kann direkt in `Mods` verschoben werden. Legen Sie den Ordner mit `Resources/ClientDefinitions.ini` und den Spielarchiven dort ab und wählen Sie ihn dann wie oben beschrieben aus. VERA verwendet seinen Katalog `MPMapsPath`. Ein Client, dessen Dateien andere Namen verwenden, deklariert sie in `mod.ini`; VERA errät sie nicht. Ein Ordner, der die Ares-DLL und ihre Injektionsliste versendet, verwendet VERAs eigenen Ares-Reader. VERA verwendet auch das Client-Theme `splashScreen.png` und den Scharmützel-Lobby-Hintergrund, sofern vorhanden. Es liest das konfigurierte `BackgroundTexture` von `SkirmishLobby.ini` oder sucht nach `gamelobbybg.png` und zeichnet seine Setup-Steuerelemente über das Bildmaterial.
+Ein extrahierter externer Client-Ordner kann direkt in `Mods` verschoben werden. Legen Sie den Ordner mit `Resources/ClientDefinitions.ini` und den Spielarchiven dort ab und wählen Sie ihn dann wie oben beschrieben aus. VERA verwendet seinen Katalog `MPMapsPath`. Ein Client, dessen Dateien andere Namen verwenden, deklariert sie in `mod.ini`; VERA errät sie nicht. Ein Ordner, der die Ares-DLL und ihre Injektionsliste versendet, verwendet VERAs eigenen Ares-Reader. VERA verwendet auch das Client-Theme `splashScreen.png` und den Scharmützel-Lobby-Hintergrund, sofern vorhanden. Es liest das konfigurierte `BackgroundTexture` von `SkirmishLobby.ini` oder sucht nach `gamelobbybg.png` und zeichnet seine Setup-Steuerelemente über das Bildmaterial.
 
 Dieser Import öffnet Offline-Skirmish mit den unterstützten Karten und Modi. Es wendet deren Plain-Mode-INIs an und nutzt die Spieloptionen von VERA. Nur für den Client geltende erzwungene Einstellungen, zufällige Karten, für den Client spezifische Kampagnen und Multiplayer über den importierten Katalog liegen nicht in diesem Pfad. Ein expliziter Ladeabschnitt in `mod.ini` hat Vorrang vor den Dateien des Client-Ordners.
 
@@ -318,7 +318,7 @@ Quick Match bringt Sie mit jemandem zusammen, der die gleiche VERA20k-Version ve
 
 - [INI roots and archive names](ini-roots.md): Wählen Sie Ihre eigenen Ressourcendateinamen aus.
 - [Interface layout](interface-layout.md): Gestalten Sie den Spielbildschirm mit `veraui.ini`.
-- [Ares](ares.md), [Phobos](phobos.md), [NPatch](npatch.md), [VeraX](verax.md) und [Kratos](kratos.md): Was jede Erweiterung abdeckt und wie man sie einschaltet oder VERA20k damit erstellt. Die offiziellen Downloads enthalten das gesamte Ares, das die Daten eines Spiels aktiviert, und keines der anderen. Kratos ist in den ersten Zügen: der Wechsel pro Spiel und der Liegendschuss-Offset.
+- [Ares](ares.md), [Phobos](phobos.md), [NPatch](npatch.md) und [Kratos](kratos.md): Was jede Erweiterung abdeckt und wie man sie einschaltet oder VERA20k damit erstellt. Die offiziellen Downloads enthalten das gesamte Ares, das die Daten eines Spiels aktiviert, und keines der anderen. Kratos ist in den ersten Zügen: der Wechsel pro Spiel und der Liegendschuss-Offset.
 
 ## Stimmt etwas nicht?
 

@@ -18,7 +18,7 @@ lang: zh-CN
 ## 开关与持久化
 
 - 位置：选项 → 界面 → **便捷帮助**。
-- 快捷键 **Ctrl+Alt+H**（VeraX 注册键 `ConvenienceHelp`，可重新绑定）。
+- 快捷键 **Ctrl+Alt+H**（VERA 注册键 `ConvenienceHelp`，可重新绑定）。
 - 保存在 `VERA.INI` 的 `[VERA] ConvenienceHelp=`；对局内的副本在开局时从玩家配置载入。
 
 ## 后续范围

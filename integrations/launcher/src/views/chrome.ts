@@ -447,7 +447,7 @@ export function renderChrome(ctx: ChromeViewContext): void {
   activeChromeCtx = ctx;
   document.documentElement.lang = state.lang;
   const t = tr();
-  document.title = 'VERA 20000 LAUNCHER';
+  document.title = 'VERA20K Launcher';
 
   const langBtn = document.getElementById('lang-toggle-btn');
   if (langBtn) {

@@ -1894,10 +1894,10 @@ impl App {
         // A slow PC's planned picture cost is paid every pass, drawn or not: a
         // hidden spawn window's passes seldom draw, and a slow GPU never
         // skips. The fixed switch's is paid by drawn pictures only.
-        let slow = crate::app::cncnet::SpawnSlowPc::of(&state.external_launch);
-        crate::app::cncnet::SpawnSlowPc::spend(slow.draw);
+        let slow = crate::app::spawn_launch::SpawnSlowPc::of(&state.external_launch);
+        crate::app::spawn_launch::SpawnSlowPc::spend(slow.draw);
         if matches!(pass, FramePass::Draw) {
-            crate::app::cncnet::SpawnSlowPc::spend(slow.drawn);
+            crate::app::spawn_launch::SpawnSlowPc::spend(slow.drawn);
         }
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_capture::synchronize_observer(

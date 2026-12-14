@@ -154,6 +154,12 @@ pub struct ProcessAssets {
     /// VERA: the original game's own files that keep this game out of the
     /// original game's rooms (`Self::original_files`), found with the hashes.
     original_files: crate::rules::retail_sources::OriginalFiles,
+    /// VERA: per-theater cache of whether the shipped retail archives'
+    /// simulation-relevant art/models differ from unmodified Yuri's Revenge
+    /// 1.001, computed lazily only when a start is refused.
+    shipped_art_differs: std::sync::Mutex<std::collections::HashMap<String, bool>>,
+    #[cfg(any(test, feature = "test-support"))]
+    forced_shipped_art_differs: Option<bool>,
     /// VERA: the theater tiles the game folder changes, found once from the
     /// process sources by whichever needs them first: the startup hashes, or
     /// the rules digest of a process that never starts (the launch probe).
@@ -281,6 +287,9 @@ impl ProcessAssets {
             changed_game_files: Vec::new(),
             terrain_files: Vec::new(),
             original_files: Default::default(),
+            shipped_art_differs: Default::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            forced_shipped_art_differs: None,
             changed_tiles: Default::default(),
         }
     }
@@ -1639,6 +1648,52 @@ impl ProcessAssets {
         &self.original_files
     }
 
+    /// VERA: whether the refused match theater's simulation-relevant art in
+    /// the player's shipped retail archives differs from an unmodified Yuri's
+    /// Revenge 1.001 install (`rules::retail_art_hash::shipped_art_differs`).
+    /// Prefers the refused match's own `theater` name over
+    /// `assets.active_theater()` so custom theaters do not inherit a stale
+    /// retail theater from an earlier match or map preview. Computed lazily
+    /// once per theater when a start is refused, never on the normal launch
+    /// or render hot paths.
+    pub fn shipped_art_differs(&self, theater: Option<&str>) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(forced) = self.forced_shipped_art_differs {
+            return forced;
+        }
+        let Some(assets) = self.manager.as_ref() else {
+            return false;
+        };
+        if assets.mod_selected()
+            || self.reads_ares_way()
+            || !self.stock_ini_roots()
+            || crate::util::ra2_launch::enabled()
+            || self.original_files.unpatched
+            || !self.original_files.edited.is_empty()
+        {
+            return false;
+        }
+        let Some(theater) = theater.or_else(|| assets.active_theater()) else {
+            return false;
+        };
+        let key = theater.to_ascii_uppercase();
+        let mut cache = self
+            .shipped_art_differs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(&cached) = cache.get(&key) {
+            return cached;
+        }
+        let differs = crate::rules::retail_art_hash::shipped_art_differs(assets, &key);
+        cache.insert(key, differs);
+        differs
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_shipped_art_differs_for_test(&mut self, differs: Option<bool>) {
+        self.forced_shipped_art_differs = differs;
+    }
+
     pub fn read_multiplayer_country(
         &mut self,
         settings: &crate::rules::ini_parser::IniFile,
@@ -1764,7 +1819,6 @@ impl ProcessAssets {
     /// The resident manager for a scenario rescan, which registers loose YRO
     /// archives; its PKT titles resolve through the string table
     /// ([`crate::app::strings::Strings::table`]).
-    #[cfg(feature = "verax")]
     pub fn scenario_rescan_manager(&mut self) -> Option<&mut AssetManager> {
         self.manager.as_mut()
     }
@@ -2196,5 +2250,34 @@ mod tests {
         let headless_process = crate::map::resolved_terrain::SharedCellDummy::fresh();
         assert!(!headless_process.same_identity(&assets.shared_cell_dummy));
         assert_eq!(headless_process.snapshot().coord, (0, 0));
+    }
+
+    #[test]
+    fn shipped_art_differs_uses_match_theater_and_respects_original_file_guards() {
+        let mut manager = AssetManager::from_archives_only(vec![(
+            "ra2md.mix".to_owned(),
+            crate::assets::mix_archive::MixArchive::from_bytes(
+                crate::assets::mix_archive::test_support::make_new_format_mix_bytes(&[]),
+            )
+            .expect("empty synthetic MIX"),
+        )]);
+        manager
+            .activate_theater_archives("TEMPERATE", &[])
+            .expect("activate synthetic theater");
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        process.return_from_loading(manager);
+
+        // Explicit custom theater overrides stale active_theater ("TEMPERATE").
+        assert!(!process.shipped_art_differs(Some("VOLCANIC")));
+        // Falling back to active_theater ("TEMPERATE") detects the unreadable ra2md.mix.
+        assert!(process.shipped_art_differs(None));
+        assert!(process.shipped_art_differs(Some("TEMPERATE")));
+
+        // Unpatched / edited-INI guards suppress shipped-art notice so those notices win.
+        process.original_files.unpatched = true;
+        assert!(!process.shipped_art_differs(Some("TEMPERATE")));
+        process.original_files.unpatched = false;
+        process.original_files.edited.push("ra2md.mix".to_owned());
+        assert!(!process.shipped_art_differs(Some("TEMPERATE")));
     }
 }

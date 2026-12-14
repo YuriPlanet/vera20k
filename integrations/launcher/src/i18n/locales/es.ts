@@ -151,7 +151,7 @@ export const ES_LOCALE: ExtraLocaleBundle = {
       inQueue: 'Jugadores en cola',
       searchingCount: (n) => `${n} buscando`,
       streamDelay: 'Retraso para espectadores',
-      delayRanked: '120 s (Clasificatoria)',
+      delayRanked: 'En vivo (0 s)',
     },
     watch: {
       title: 'VER PARTIDAS EN DIRECTO',

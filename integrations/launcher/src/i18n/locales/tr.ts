@@ -151,7 +151,7 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       inQueue: 'Sıradaki Oyuncular',
       searchingCount: (n) => `${n} kişi arıyor`,
       streamDelay: 'Seyirci Yayın Gecikmesi',
-      delayRanked: '120 sn (Dereceli)',
+      delayRanked: 'Canlı (0 sn)',
     },
     watch: {
       title: 'CANLI MAÇLARI İZLE',

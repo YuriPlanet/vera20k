@@ -20,7 +20,7 @@ vera20k --probe --version
 Beide drucken `version` und `build_identity` (unten) der Probe und sonst nichts, ohne Spielordner, Retail-Dateien oder Regeln:
 
 ```json
-{"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":true,"npatch":true,"verax":true,"target":"macos","commit":"00f524cc8…"}}
+{"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":false,"npatch":true,"target":"macos","commit":"00f524cc8…"}}
 ```
 
 Bei `package_version` handelt es sich um `Cargo.toml`, die eine Veröffentlichung direkt nach ihrer Erstellung auslöst, sodass ein Entwicklungs-Build die Veröffentlichung benennt, zu der er führt. `commit` ist der Commit, den der Builder beim Erstellen in `VERA20K_COMMIT` benannt hat (der Release-Workflow tut dies), oder `null`. Weder `commit` noch `target` entscheiden, wer zusammenspielt; `version` tut es.

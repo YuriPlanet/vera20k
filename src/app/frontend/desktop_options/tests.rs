@@ -36,9 +36,7 @@ fn first_volume_save_imports_selected_installation_and_refreshes_rules() {
             format!("[Paths]\nGameDir=previous\n{profile}"),
         )
         .unwrap();
-        GameConfig::load_from(root, &root.join("vera20k"))
-            .unwrap()
-            .with_retail_directory(selected.clone())
+        GameConfig::load_from_with_game(root, &root.join("vera20k"), Some(selected.clone()))
             .unwrap()
     };
     let config = load("");

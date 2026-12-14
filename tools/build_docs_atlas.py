@@ -44,7 +44,6 @@ SUPPORT_NAMES = {
     "ares": "Ares",
     "npatch": "NPatch",
     "kratos": "Kratos",
-    "verax": "VeraX",
     "npbug": "NPBug",
 }
 
@@ -108,7 +107,6 @@ RULES = [
     (("phobos-",), "extensions/phobos", "extensions"),
     (("npatch",), "extensions/npatch", "extensions"),
     (("kratos",), "extensions/kratos", "extensions"),
-    (("verax",), "extensions/verax", "extensions"),
     (("ts-",), "gameplay/tiberian-sun", "gameplay"),
     (("ini-",), "rules", "rules"),
     (("gui-",), "ui", "ui"),
@@ -1138,7 +1136,6 @@ def main():
         ("'top.snapshot': '快照'", "'top.snapshot': '数据'"),
         ("'top.snapshot': 'SNAPSHOT'", "'top.snapshot': 'DATA'"),
         ("'top.snapshot': 'STAND'", "'top.snapshot': 'DATEN'"),
-        ("NPatch / Kratos / VeraX / NPBUG", "NPatch / Kratos / VeraX"),
     ]
     for old, new in repl:
         assert old in app, old

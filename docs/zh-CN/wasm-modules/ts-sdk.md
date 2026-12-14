@@ -385,7 +385,7 @@ function nextWave(): void {
 | `.value(v)`、`.id(id)` | 最近一个事件的参数（原版事件的所属方下标或数量、类型 ID） |
 | `.where(prop, op, value)`、`.whereOther(...)`、`.whereHouse(...)` | 最近一个事件的筛选条件：针对主体、另一个对象、触发器的所属方 |
 | `.whereVar(target: VarTarget, v: Var, op, value)` | 针对 `VarTarget.Global`、`Subject`、`Other` 或 `House` 的变量的条件 |
-| `.bind(reference)` | 一个对象、一个 TechnoType（这个类型的所有对象，包括以后造的）、一个武器、弹头或抛射体类型（用于 `Fire`），或一个地格（原版事件 25 和 26） |
+| `.bind(reference)` | 一个对象、一个 TechnoType（这个类型的所有对象，包括以后造的）、一个武器、弹头或抛射体类型（用于 `Fire`），或一个地格（原版事件 25、26 和 31） |
 | `.house(house)` | 触发器的所属方，代替主体的所属方 |
 | `.difficulty(mask)` | 只在这些难度生效：第 0 位简单，1 普通，2 困难 |
 | `.once()` | 每个实例只触发一次 |

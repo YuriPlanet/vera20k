@@ -145,7 +145,6 @@ pub mod app {
         pub mod wol_profile;
     }
 
-    pub mod phobos_version;
     pub mod play_profiles;
 
     pub mod presentation {

@@ -1082,6 +1082,21 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a computer house short of power asks the prerequisite helper
+    /// about its advanced plant (`NodAdvancedPower=`) with the types of its
+    /// buildings, for every computer house: under
+    /// [`Self::fixes_original_bugs`] alone. Natively `AI_Choose_Building`
+    /// hands `0x00505360` the house's BuildingClass objects
+    /// (`0x004FE7A7..0x004FE83F`, `House+0x6C`; RA2 `0x004E99E4..0x004E9A79`
+    /// into `0x004EF740`) where the helper compares BuildingTypes, so a
+    /// prerequisite never matches and every house in a game whose Rules are
+    /// not read the Ares way splices `NodRegularPower=` while the advanced
+    /// plant has one: a Soviet computer never plans a Nuclear Reactor.
+    #[inline]
+    pub fn fixes_original_ai_advanced_power(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a computer house's unit already attacking an object refuses
     /// to retaliate against an attacker whose threat score equals the
     /// target's, as Phobos's `TechnoClass_CanRetaliate_CheckThreat` (hook
@@ -1509,6 +1524,18 @@ impl RuleSet {
     /// nothing takes it off: the cell stays marked.
     #[inline]
     pub fn chrono_walk_skips_dead_owner_mark(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether an infantryman's Clear also resets his cell's infantry owner
+    /// once the cell's last infantryman has left (a per-cell count), as
+    /// Phobos's `CellExt::InfantryCount` (hooks `0x52182A`, `0x5218C2`):
+    /// under [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch
+    /// fixes it. Natively `0x005218C8` resets it only once sub-cells 2..4
+    /// (`0x1C`) are clear, which a tree's own bits never are, so after one
+    /// man crossed a tree's cell no other House's infantry may enter it.
+    #[inline]
+    pub fn counts_cell_infantry_for_owner_reset(&self) -> bool {
         self.fixes_original_bugs()
     }
 

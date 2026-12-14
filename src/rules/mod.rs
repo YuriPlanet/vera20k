@@ -132,7 +132,6 @@ pub mod kratos_freeze;
 pub mod kratos_switch;
 pub(crate) mod npatch_side_features;
 pub mod npatch_switch;
-#[cfg(feature = "phobos")]
 pub mod invulnerability_rules;
 pub mod phobos_parallel_ai_queues;
 pub mod phobos_switch;
@@ -157,6 +156,9 @@ mod phobos_parasite_water_exit_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_infantry_deploy_tests.rs"]
 mod phobos_infantry_deploy_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_building_alpha_deploy_tests.rs"]
+mod phobos_building_alpha_deploy_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_approach_target_tests.rs"]
 mod phobos_approach_target_tests;
@@ -207,9 +209,6 @@ pub mod phobos_shields;
 /// build; every remaining piece's PR moves its sites and deletes its feature
 /// (issue #5361).
 pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
-/// False in every build: `verax` is no Cargo feature, so VERA20K's own
-/// extension code still behind `cfg(feature = "verax")` is compiled by no build.
-pub const VERAX_ENABLED: bool = cfg!(feature = "verax");
 pub mod ares_switch;
 pub mod ares_prerequisites;
 pub(crate) mod ares_armor;
@@ -309,6 +308,7 @@ pub mod projectile_type;
 pub mod radar_event_config;
 pub mod recoil;
 pub mod secret_lab;
+pub mod retail_art_hash;
 pub mod retail_sources;
 pub mod room_inis;
 pub mod rule_policy;

@@ -437,7 +437,14 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             &state.renderer,
         );
     }
+    let kicked_notice = service.take_watch_kicked_notice();
     put_service(&mut state.frontend, service);
+    if let Some((_key, line)) = kicked_notice {
+        if !crate::app::loading::pump::cancel_network_loading(state, &line) {
+            crate::app::shell_wol::hold_problem_line(state.frontend.wol.as_mut(), line);
+            crate::app::App::return_disconnected_to_main_menu(state);
+        }
+    }
     Some(Instant::now() + POLL_INTERVAL)
 }
 

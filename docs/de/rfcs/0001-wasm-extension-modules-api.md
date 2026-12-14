@@ -394,7 +394,7 @@ In der Verfügbarkeitsspalte bedeutet `init` `vera_init`, `rules` bedeutet `on_r
 | # | Funktion | Signatur | Semantik | Erhältlich in |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | Aktuelle Bildnummer. Kann nicht fehlschlagen, daher wird der Wert ohne Status zurückgegeben. | alle, entscheiden |
-| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Schreibt eine `i32` Ganzzahl in `[lo, hi]`, die aus dem Modulstream stammt. Verwendet in `on_decide` einen Substream, der vom Schlüssel der aktuellen Anfrage ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) abgeleitet ist, ohne den Hauptstream voranzutreiben. `lo > hi` ist ungültig. | alle, entscheiden |
+| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Schreibt eine aus dem Modulstream gezogene `i32`-Ganzzahl in `[lo, hi]`, auch wenn die Spanne den ganzen `i32`-Bereich umfasst. Verwendet in `on_decide` einen Substream, der vom Schlüssel der aktuellen Anfrage ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) abgeleitet ist, ohne den Hauptstream voranzutreiben. `lo > hi` ist ungültig. | alle, entscheiden |
 | 3 | `log` | `(ptr, len)` | Schreibe eine Zeile in das In-Game-Log | init, Regeln, alle, entscheiden |
 | 4 | `has_kind` | `(table: i32, id: i32) -> i32` | 1, wenn `id` in `table` (`Table`) verfügbar ist, 0, wenn unbekannt oder in diesem Spiel deaktiviert | init, Regeln, alle, entscheiden |
 | 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | Löst einen Namen auf und schreibt seine `i32` ID (8.1) in `out` oder −1 und `NotFound` | init, Regeln, alle, entscheiden |

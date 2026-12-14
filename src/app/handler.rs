@@ -1033,13 +1033,22 @@ impl App {
                         Self::handle_shell_message_box_mouse(state, edge.is_pressed());
                     }
                     Input::Button(..) => {}
-                    Input::Wheel(_lines) => {
+                    Input::Wheel(lines) => {
+                        if super::shell_menu::shell_menu_wheel(
+                            &state.renderer.gpu,
+                            &state.renderer.bit_font,
+                            &mut state.frontend.main_menu,
+                            &state.match_state.input,
+                            lines,
+                        ) {
+                            return;
+                        }
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         crate::app::updater::notes::wheel(
                             &state.renderer.gpu,
                             &state.frontend.main_menu,
                             &mut state.dialogs,
-                            _lines,
+                            lines,
                         );
                         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                         super::shell_mod_import::wheel(
@@ -1047,7 +1056,7 @@ impl App {
                             &state.renderer,
                             &mut state.frontend.main_menu,
                             &mut state.dialogs,
-                            _lines,
+                            lines,
                         );
                     }
                 }
@@ -2382,13 +2391,64 @@ impl App {
     }
 
     /// The wheel on the screen's page. ComboDropWin consumes no mouse-wheel
-    /// selection or scroll; the pages left out have no wheel route.
+    /// selection or scroll; VERA's open drop-down lists take it on every
+    /// shell page (a closed combo takes none). The pages left out have no
+    /// wheel route.
     fn screen_wheel(state: &mut AppState, screen: ScreenPage, lines: f32) {
+        // Nothing under VERA's enlarged map preview takes it.
+        if matches!(screen, ScreenPage::NetworkSetup | ScreenPage::Skirmish)
+            && crate::app::frontend::preview_zoom::wheel(
+                &state.platform.window,
+                &mut state.frontend.skirmish_aux,
+                &mut state.dialogs,
+            )
+        {
+            return;
+        }
         let chooser_open = state
             .frontend
             .skirmish_shell_state
             .choose_map_modal()
             .is_some();
+        let saved_browser_open = matches!(screen, ScreenPage::NetworkSetup | ScreenPage::Skirmish)
+            && (state
+                .frontend
+                .skirmish_shell_state
+                .saved_seed_browser()
+                .is_some()
+                || state
+                    .frontend
+                    .skirmish_shell_state
+                    .setups_browser()
+                    .is_some());
+        // Only pages presenting `state.dialogs` (and not covered by a separate
+        // overlay or NetworkSetup's own room handler) route open drop-downs here.
+        let dialogs_page = !saved_browser_open
+            && matches!(
+                screen,
+                ScreenPage::MainMenu
+                    | ScreenPage::SinglePlayer
+                    | ScreenPage::MoviesAndCredits
+                    | ScreenPage::MovieList
+                    | ScreenPage::Replays
+                    | ScreenPage::Mods
+                    | ScreenPage::Campaign
+                    | ScreenPage::LanLobby
+                    | ScreenPage::Wol
+                    | ScreenPage::Skirmish
+            )
+            || (matches!(screen, ScreenPage::NetworkSetup) && chooser_open && !saved_browser_open);
+        if dialogs_page {
+            let (x, y) = state.match_state.input.cursor_px();
+            let now = state.dialogs.now();
+            if crate::ui::shell::page::wheel_popup(state.dialogs.gui_mut(), lines, x, y, now) {
+                state.dialogs.gui_mut().drain_events();
+                if matches!(screen, ScreenPage::Wol) {
+                    state.frontend.chrome.status_line_mut().repaint();
+                }
+                return;
+            }
+        }
         match screen {
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             ScreenPage::MainMenu => {
@@ -2399,13 +2459,6 @@ impl App {
                     lines,
                 );
             }
-            // Nothing under VERA's enlarged map preview takes it.
-            ScreenPage::NetworkSetup | ScreenPage::Skirmish
-                if crate::app::frontend::preview_zoom::wheel(
-                    &state.platform.window,
-                    &mut state.frontend.skirmish_aux,
-                    &mut state.dialogs,
-                ) => {}
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::online_driver::setup::wheel(state, lines);
             }
@@ -2437,6 +2490,28 @@ impl App {
                 &state.frontend.play_profiles,
                 &mut state.dialogs,
                 &state.shell_layout,
+                lines,
+            ),
+            // The saved-game list on the main menu's Load Saved Game page.
+            ScreenPage::LoadSavedGame => {
+                state.saved_games.wheel(lines);
+            }
+            // The in-game Save / Load / Delete browser's list.
+            ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
+                if let Some(browser) = state.match_state.menus.saved_game_browser_mut() {
+                    crate::ui::shell::saved_file_input::wheel(browser, lines);
+                }
+            }
+            // The LAN lobby's lists under the pointer.
+            ScreenPage::LanLobby => {
+                let now = state.dialogs.now();
+                crate::ui::shell::page::wheel_hovered_list(state.dialogs.gui_mut(), lines, now);
+            }
+            ScreenPage::MovieList => super::shell_movies_credits::handle_movie_list_wheel(
+                &state.renderer.gpu,
+                &state.movies,
+                &mut state.dialogs,
+                state.settings.wide_main_menu(),
                 lines,
             ),
             ScreenPage::Replays => super::shell_movies_credits::handle_replays_wheel(
@@ -2770,9 +2845,9 @@ impl App {
                     && let Err(error) = Self::start_spawn_session(&mut state, request)
                 {
                     let rules_mismatch = error
-                        .downcast_ref::<crate::app::frontend::cncnet_spawn::RulesMismatch>()
+                        .downcast_ref::<crate::app::frontend::spawn_ini::RulesMismatch>()
                         .and_then(|mismatch| mismatch.parts.clone());
-                    let error = format!("CnCNet startup failed: {error:#}");
+                    let error = format!("Spawn startup failed: {error:#}");
                     log::error!("{error}");
                     // docs/en/spawn.md: the page keeps its engine and may start
                     // another launch; the report follows the Ready status.
@@ -2856,7 +2931,7 @@ impl App {
                 }
                 log::error!("Failed to initialize: {:#}", err);
                 if self.spawn_request.is_some() || self.replay_request.is_some() {
-                    self.startup_failure = Some(format!("CnCNet initialization failed: {err:#}"));
+                    self.startup_failure = Some(format!("Spawn initialization failed: {err:#}"));
                 } else if cfg!(not(all(target_arch = "wasm32", target_os = "unknown")))
                     && self.shell_capture.is_none()
                     && self.hidden_run.is_none()
@@ -3034,7 +3109,7 @@ impl ApplicationHandler for App {
                 }),
             self.spawn_request
                 .as_ref()
-                .and_then(crate::app::frontend::cncnet_spawn::SpawnRequest::room_ra2_mode),
+                .and_then(crate::app::frontend::spawn_ini::SpawnRequest::room_ra2_mode),
             game_folder_setup
                 .then(super::app_bundle::own_game_folder)
                 .flatten(),
