@@ -27,12 +27,13 @@ fn island_rules() -> RuleSet {
          [HARV]\nStrength=600\nCost=1400\nSpeed=4\nHarvester=yes\nTechLevel=1\nOwner=Americans,Russians\n\
          [InfantryTypes]\n0=E1\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans,Russians\nPrimary=Gun\n\
-         [BuildingTypes]\n0=GACNST\n1=GAWEAP\n2=GAPILL\n3=NASAM\n4=GAYARD\n\
+         [BuildingTypes]\n0=GACNST\n1=GAWEAP\n2=GAPILL\n3=NASAM\n4=GAYARD\n5=YAGGUN\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
          [GAPILL]\nStrength=400\nCost=500\nOwner=Americans,Russians\nIsBaseDefense=yes\nTechLevel=1\nFoundation=1x1\nPrimary=Gun\n\
          [NASAM]\nStrength=400\nCost=700\nOwner=Americans,Russians\nIsBaseDefense=yes\nTechLevel=1\nFoundation=1x1\nPrimary=Missile\n\
-         [GAYARD]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=GACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nTechLevel=1\n";
+         [GAYARD]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=GACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nTechLevel=1\n\
+         [YAGGUN]\nStrength=400\nCost=1000\nOwner=Americans,Russians\nIsBaseDefense=yes\nTechLevel=1\nFoundation=1x1\nPrimary=Gun\nSecondary=Missile\n";
     RuleSet::from_ini(&clear_ground_ini(text)).unwrap()
 }
 
@@ -229,29 +230,34 @@ fn anti_aircraft_defenses_do_not_count_as_ground_defenses() {
     let rules = island_rules();
     assert!(ground_defense(&rules, rules.object("GAPILL").unwrap()));
     assert!(!ground_defense(&rules, rules.object("NASAM").unwrap()));
+    assert!(
+        ground_defense(&rules, rules.object("YAGGUN").unwrap()),
+        "it hits the ground as well as aircraft"
+    );
     assert!(!ground_defense(&rules, rules.object("GAWEAP").unwrap()));
 }
 
-/// The base plan: the yard, `pills` pillboxes and `sams` anti-aircraft
-/// defenses standing, an open defense slot, then a war factory. Whether
-/// its next building is that war factory (the slot waits).
+/// The base plan: the yard, `pills` defenses `ground` and `sams`
+/// anti-aircraft defenses standing, an open defense slot, then a war
+/// factory. Whether its next building is that war factory (the slot waits).
 fn defense_slot_waits(
     rules: &RuleSet,
     profile: AiProfile,
     island: bool,
+    ground: &str,
     pills: i32,
     sams: i32,
     landing: Option<(u16, u16)>,
 ) -> bool {
     let yard = rules.building_type_index("GACNST").unwrap();
     let weap = rules.building_type_index("GAWEAP").unwrap();
-    let pill = rules.building_type_index("GAPILL").unwrap();
+    let pill = rules.building_type_index(ground).unwrap();
     let sam = rules.building_type_index("NASAM").unwrap();
     let (mut sim, owner, enemy) = island_arena(rules, profile, 100_000, Some(island));
     let mut nodes = vec![node(yard, (20, 32), true)];
     for i in 0..pills + sams {
         let (name, ty) = if i < pills {
-            ("GAPILL", pill)
+            (ground, pill)
         } else {
             ("NASAM", sam)
         };
@@ -282,23 +288,33 @@ fn defense_slot_waits(
 fn on_an_island_vera_ai_stops_adding_defenses_until_an_enemy_lands() {
     let rules = island_rules();
     let adaptive = AiProfile::Adaptive;
-    assert!(defense_slot_waits(&rules, adaptive, true, 6, 0, None));
-    assert!(defense_slot_waits(&rules, adaptive, true, 7, 0, None));
-    assert!(!defense_slot_waits(&rules, adaptive, true, 5, 0, None));
+    assert!(defense_slot_waits(
+        &rules, adaptive, true, "GAPILL", 6, 0, None
+    ));
+    assert!(defense_slot_waits(
+        &rules, adaptive, true, "GAPILL", 7, 0, None
+    ));
+    assert!(!defense_slot_waits(
+        &rules, adaptive, true, "GAPILL", 5, 0, None
+    ));
     assert!(
-        !defense_slot_waits(&rules, adaptive, true, 5, 3, None),
+        !defense_slot_waits(&rules, adaptive, true, "GAPILL", 5, 3, None),
         "anti-aircraft defenses do not count"
     );
     assert!(
-        !defense_slot_waits(&rules, adaptive, true, 6, 0, Some((24, 32))),
+        defense_slot_waits(&rules, adaptive, true, "YAGGUN", 6, 0, None),
+        "defenses that also hit aircraft count"
+    );
+    assert!(
+        !defense_slot_waits(&rules, adaptive, true, "GAPILL", 6, 0, Some((24, 32))),
         "an enemy tank landed by the yard"
     );
     assert!(
-        !defense_slot_waits(&rules, adaptive, false, 6, 0, None),
+        !defense_slot_waits(&rules, adaptive, false, "GAPILL", 6, 0, None),
         "a land map"
     );
     assert!(
-        !defense_slot_waits(&rules, AiProfile::Vera, true, 6, 0, None),
+        !defense_slot_waits(&rules, AiProfile::Vera, true, "GAPILL", 6, 0, None),
         "a historical commander keeps the key off"
     );
 }

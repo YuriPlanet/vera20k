@@ -520,11 +520,14 @@ When credits fall below 3,000, it defers new defenses after four sites,
 or seven after a major raid. It can replace destroyed defenses.
 On a map where its land army reaches no enemy, VERA AI
 (`IslandDefenses=6` in `vera_ai_adaptive.ini`; 0, off, for the historical
-commanders) adds no base defense once six that do not hit aircraft stand,
+commanders) adds no base defense once six that are not anti-aircraft-only
+stand,
 whatever its money, while no enemy that came over the water is at its base:
 an infantry or a land vehicle (not a ship, a flier or a miner) it saw within 8
 cells of one of its buildings in the last 1800 frames and has not lost from
-that place. Anti-aircraft defenses neither count nor wait. It comes with
+that place. Anti-aircraft-only defenses do not count (one that also hits the
+ground, such as Yuri's Gattling Cannon, does), but its next defense waits
+whatever kind it would be. It comes with
 `IslandFactories=`: alone, the money that saves goes into more defenses.
 VERA AI (`SafeFactorySites=yes`) builds a naval yard or war factory away from
 the enemy ships it knows of: where the site its base would take lies within

@@ -346,9 +346,10 @@ pub struct BrainTuning {
     /// While its land army reaches no enemy and no enemy that came over the
     /// water (an infantry or land vehicle, not a ship or a flier) is within
     /// sight of its buildings, it adds no base defense to its base plan once
-    /// this many stand, whatever its money; anti-aircraft defenses neither
-    /// count nor wait (`AirDefense=` builds those). While such an enemy is
-    /// there, the usual rule holds. 0: off. Off in the stable profile; on
+    /// this many stand, whatever its money. Anti-aircraft-only defenses do
+    /// not count (one that also hits the ground does), but its next defense
+    /// waits whatever kind it would be. While such an enemy is there, the
+    /// usual rule holds. 0: off. Off in the stable profile; on
     /// for the selectable VERA AI (`vera_ai_adaptive.ini`), together with
     /// `island_factories`: alone, the money it saves goes into more
     /// defenses.

@@ -2813,8 +2813,9 @@ pub(crate) fn owner_has_con_yard(
 ///
 /// VERA improvement (docs/en/vera-ai.md, `IslandDefenses=`): while its land
 /// army reaches no enemy and no enemy landed lately ([`landed_lately`]), a
-/// house adds none once that many defenses that do not hit aircraft stand,
-/// whatever its money.
+/// house adds none once that many defenses stand that are not
+/// anti-aircraft-only ([`ground_defense`]), whatever its money. The open
+/// slot waits whatever defense it would pick.
 fn defer_new_defenses(
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
@@ -2941,25 +2942,30 @@ fn landed_lately(
 }
 
 /// A base defense that counts towards `IslandDefenses=`: not a wall or gate,
-/// and with no weapon that hits aircraft.
+/// and not an anti-aircraft one ([`anti_air_only`]). One that hits both
+/// (Yuri's Gattling Cannon) counts.
 fn ground_defense(rules: &RuleSet, ty: &ObjectType) -> bool {
-    ty.is_base_defense && !ty.wall && !ty.gate && !hits_air(rules, ty)
+    ty.is_base_defense && !ty.wall && !ty.gate && !anti_air_only(rules, ty)
 }
 
-/// Whether one of `ty`'s weapons (not a `NeverUse=` one) hits aircraft.
-fn hits_air(rules: &RuleSet, ty: &ObjectType) -> bool {
-    ty.weapon_list
-        .iter()
-        .flatten()
-        .filter_map(|name| rules.weapon(name))
-        .filter(|weapon| !weapon.never_use)
-        .any(|weapon| {
-            weapon
-                .projectile
-                .as_deref()
-                .and_then(|name| rules.projectile(name))
-                .is_some_and(|projectile| projectile.aa)
-        })
+/// Whether one of `ty`'s weapons (not a `NeverUse=` one) hits aircraft and
+/// none hits the ground (a weapon without a projectile does).
+fn anti_air_only(rules: &RuleSet, ty: &ObjectType) -> bool {
+    let projectiles = || {
+        ty.weapon_list
+            .iter()
+            .flatten()
+            .filter_map(|name| rules.weapon(name))
+            .filter(|weapon| !weapon.never_use)
+            .map(|weapon| {
+                weapon
+                    .projectile
+                    .as_deref()
+                    .and_then(|name| rules.projectile(name))
+            })
+    };
+    projectiles().any(|projectile| projectile.is_some_and(|projectile| projectile.aa))
+        && !projectiles().any(|projectile| projectile.is_none_or(|projectile| projectile.ag))
 }
 
 /// `BaseClass::Find_Node @ 0x0042EB50` for BuildingType index `wanted`, or
