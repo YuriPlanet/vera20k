@@ -571,8 +571,11 @@ second refinery (its first with Yuri's Slave Miners), and `SmartMacro=` or
 `[AI] BuildPower=` plant's output, or two plants' with a battle lab or with
 defenses drawing over 30% of its power, but no more than a quarter of its
 drain, so the spare grows with the base; and at least a quarter of its
-defenses' drain. A plant already being built or chosen counts. It adds no
-plant during a blackout or while a Floating Disc drains one of its plants.
+defenses' drain. A plant already being built or chosen counts. Such a
+plant also goes ahead of the refinery for an open ore field
+(`RefineriesPerField=`) and of the building its MCV lacks
+(`McvPrerequisites=`). It adds no plant during a blackout or while a
+Floating Disc drains one of its plants.
 It only holds back power-hungry defenses still waiting in its plan; a
 defense already in its factory is not paused.
 

@@ -1957,24 +1957,36 @@ fn depot_arena() -> (RuleSet, Simulation, InternedId) {
 /// [`depot_arena`] with a 5x5 ore field around each of `fields`, played by
 /// the selectable VERA AI when there is ore.
 fn depot_arena_with_ore(fields: &[(u16, u16)]) -> (RuleSet, Simulation, InternedId) {
+    depot_arena_with(fields, false)
+}
+
+/// [`depot_arena_with_ore`], with a `BuildPower=` plant type when `power`.
+fn depot_arena_with(fields: &[(u16, u16)], power: bool) -> (RuleSet, Simulation, InternedId) {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
     use crate::sim::house_state::HouseDifficulty;
 
     let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
         "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=12\n\
-         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n{}\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [Water]\nFloat=100%\n\
-         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n4=NADEPT\n\
+         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n4=NADEPT\n{}\
          [VehicleTypes]\n0=SMCV\n\
          [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
          [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
          [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
          [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
          [NADEPT]\nStrength=800\nCost=800\nOwner=Americans,Russians\nPrerequisite=NACNST\nUnitRepair=yes\nAIBuildThis=no\nTechLevel=1\n\
-         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=NAWEAP,NADEPT\nDeploysInto=NACNST\nTechLevel=1\n{}",
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=NAWEAP,NADEPT\nDeploysInto=NACNST\nTechLevel=1\n{}{}",
+        if power { "BuildPower=NAPOWR\n" } else { "" },
+        if power { "5=NAPOWR\n" } else { "" },
+        if power {
+            "[NAPOWR]\nStrength=750\nCost=800\nOwner=Americans,Russians\nPrerequisite=NACNST\nAIBuildThis=yes\nTechLevel=1\nPower=200\n"
+        } else {
+            ""
+        },
         if fields.is_empty() {
             String::new()
         } else {
@@ -2131,6 +2143,65 @@ fn a_field_refinery_goes_ahead_of_the_depot_its_mcv_lacks() {
         depot_think(&rules, &sim, owner, &both).wanted_building,
         Some(depot),
         "the field has its refinery: the depot next"
+    );
+}
+
+/// With `PowerMargin=` on as well, a power plant short of the spare power it
+/// keeps goes ahead of both the open field's refinery and the depot its MCV
+/// lacks.
+#[test]
+fn spare_power_goes_ahead_of_a_field_refinery_and_the_depot_its_mcv_lacks() {
+    let field = (24, 20);
+    let (rules, mut sim, owner) = depot_arena_with(&[field], true);
+    let plant = rules.building_type_index("NAPOWR").unwrap();
+    let refinery = rules.building_type_index("NAREFN").unwrap();
+    let depot = rules.building_type_index("NADEPT").unwrap();
+    sim.spawn_object("NAPOWR", "Russians", 16, 14, 0, &rules)
+        .unwrap();
+    // 20 spare of the 95 (a quarter of its drain) it keeps.
+    let short_of_spare = |sim: &mut Simulation| {
+        let mut power = crate::sim::power_system::PowerState::default();
+        power.set_total_output_for_test(400);
+        power.set_total_drain_for_test(380);
+        sim.power_states_mut_for_test().insert(owner, power);
+    };
+    short_of_spare(&mut sim);
+    let all = BrainTuning {
+        expand_bases: true,
+        mcv_prerequisites: true,
+        refinery_at_ore: true,
+        refineries_per_field: true,
+        power_margin: true,
+        ..BrainTuning::default()
+    };
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &all).wanted_building,
+        Some(plant),
+        "the spare power first"
+    );
+    let no_margin = BrainTuning {
+        power_margin: false,
+        ..all.clone()
+    };
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &no_margin).wanted_building,
+        Some(refinery),
+        "PowerMargin=no: the open field's refinery"
+    );
+    // The field has its refinery: the spare power still goes ahead of the
+    // depot.
+    sim.spawn_object("NAREFN", "Russians", field.0 - 1, field.1 + 3, 0, &rules)
+        .unwrap();
+    short_of_spare(&mut sim);
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &all).wanted_building,
+        Some(plant),
+        "the spare power ahead of the depot"
+    );
+    assert_eq!(
+        depot_think(&rules, &sim, owner, &no_margin).wanted_building,
+        Some(depot),
+        "PowerMargin=no: the depot"
     );
 }
 
