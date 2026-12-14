@@ -12,6 +12,73 @@ from tools import autoplay_candidate_check as gate
 
 
 class CandidateCheckTests(unittest.TestCase):
+    def test_client_test_plan_pins_split_owners(self):
+        plan = json.loads(gate.PLAN.read_text(encoding="utf-8"))
+        self.assertEqual(gate.client_tests(plan), gate.REQUIRED_CLIENT)
+        for names in ([], ["bad"], ["autoplay_v4_a", "autoplay_v4_a"],
+                      sorted(gate.REQUIRED_CLIENT)[:-1]):
+            with self.assertRaises(ValueError):
+                gate.client_tests({"candidate": "AP-020", "required_client_tests": names})
+        self.assertIn("vera20k-app-presentation", gate.CLIENT_FOCUSED)
+        self.assertIn("vera20k", gate.CLIENT_FOCUSED)
+
+    def test_client_gate_requires_list_and_successful_result(self):
+        name = "m::autoplay_v4_a"
+        for listed, result, success in (("", "", False),
+                (name + ": test\n", "test " + name + " ... ignored\n", False),
+                (name + ": test\n", "test " + name + " ... ok\n", True)):
+            with self.subTest(success=success, listed=listed), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(gate, "source_snapshot", return_value={"clean": True}), \
+                    patch.object(gate.shutil, "which", return_value="mock"), \
+                    patch.object(gate, "run_step", side_effect=["", "", "", "m::ap010_a: test\n",
+                        "test m::ap010_a ... ok\n", listed, result]), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                out = Path(tmp) / "report"
+                code = gate.validate(Path(tmp), out, {"candidate": "fixture",
+                    "expected_test_names": ["ap010_a"], "required_client_tests": ["autoplay_v4_a"]},
+                    release=False, require_clean=True)
+                receipt = json.loads((out / "receipt.json").read_text())
+                self.assertEqual(code, 0 if success else 1)
+                self.assertEqual(receipt["client_integration_verified"], success)
+                self.assertFalse(receipt["gameplay_verified"])
+
+    def test_frame_driver_and_strip_are_wired_to_the_client_owners(self):
+        # Source-level wiring guard, not a Rust execution or gameplay test.
+        # The pure session tests alone would still pass if the caller vanished.
+        app = gate.ROOT / "src/app"
+        driver = (app / "match_runtime/sim_tick_driver.rs").read_text(encoding="utf-8")
+        self.assertEqual(driver.count("session.step("), 1)
+        parts = driver.index("let parts = if threaded && !autoplay_may_write")
+        write_guard = driver.index("let autoplay_may_write = run_autoplay")
+        self.assertLess(write_guard, parts)
+        self.assertIn("session.may_write_world()", driver[write_guard:parts])
+        step = driver.index("session.step(", parts)
+        drain = driver.index("let due_commands =", step)
+        lend = driver.index(".lend_prepared(", drain)
+        self.assertLess(parts, step)
+        self.assertLess(step, drain)
+        self.assertLess(drain, lend)
+        self.assertIn("if run_autoplay && let Some(session)", driver[parts:step])
+        self.assertIn(".auto_play_orders_pending()", driver)
+        render = (app / "presentation/sidebar_render.rs").read_text(encoding="utf-8")
+        self.assertIn("model.reconcile_frame_factory_requests(sim, rules, owner);", render)
+        reset = (app / "state.rs").read_text(encoding="utf-8")
+        self.assertIn("match_state.auto_play = None;", reset[reset.index("fn reset_scenario_exit_runtime"):])
+
+    def test_gui_combined_entry_retains_pending_input_and_headless_boundary(self):
+        # Source wiring only; actual queue equivalence is a required Rust case.
+        app = gate.ROOT / "src/app/match_runtime/autoplay_session.rs"
+        host = gate.ROOT / "src/sim/autoplay/host.rs"
+        board = gate.ROOT / "src/sim/control/board.rs"
+        self.assertIn("self.host.step_with_pending_input(sim, rules)", app.read_text(encoding="utf-8"))
+        self.assertIn("self.board.step_with_pending_input(sim, rules)", host.read_text(encoding="utf-8"))
+        text = board.read_text(encoding="utf-8")
+        start = text.index("pub(crate) fn step_with_pending_input(")
+        end = text.index("fn step_with_current_authority(", start)
+        self.assertIn("self.respect_pending_input(sim);", text[start:end])
+        self.assertIn("self.step_with_current_authority(sim, rules)", text[start:end])
+        self.assertNotIn("self.refresh_player_authority(sim);", text[start:end])
+
     def test_discovery_rejects_zero_missing_and_ambiguous_tests(self):
         expected = {"ap010_a", "ap010_b"}
         for text in ("0 tests, 0 benchmarks\n", "m::ap010_a: test\n",

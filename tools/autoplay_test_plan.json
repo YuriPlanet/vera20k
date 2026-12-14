@@ -80,6 +80,7 @@
     "ap020_field_maker_lateral_motion_is_not_new_progress",
     "ap020_field_mine_district_survives_contact_loss_and_bounds_storage",
     "ap020_fixed_control_requires_observed_footprint_not_elapsed_time",
+    "ap020_gui_pending_input_step_matches_two_call_path",
     "ap020_p1_capability_sample_matches_native_census_and_clears",
     "ap020_p1_order_index_preserves_exact_issued_actor_scope",
     "ap020_p1_order_index_preserves_latest_attempt_and_expiry",
@@ -173,6 +174,18 @@
     "ap020_r5f_site_pages_do_not_mark_partial_search_exhausted",
     "ap020_r5f_strike_progress_has_a_bound_and_new_geometry_wins",
     "ap020_site_probe_memo_matches_native_and_is_borrow_local"
+  ],
+  "required_client_tests": [
+    "autoplay_v4_borrowed_cameo_ids_match_saved_order",
+    "autoplay_v4_deferred_press_retries_once_after_retention",
+    "autoplay_v4_first_strip_retains_pending_factory_link",
+    "autoplay_v4_mobile_placement_has_no_cameo_of_its_own",
+    "autoplay_v4_only_new_offline_frames_issue",
+    "autoplay_v4_order_that_shows_nothing_writes_no_cameo",
+    "autoplay_v4_paused_session_is_read_only_for_world",
+    "autoplay_v4_pending_presses_do_not_cross_owner_or_load",
+    "autoplay_v4_produce_order_arms_the_cameo_that_builds_it",
+    "autoplay_v4_session_queues_on_resume_from_pause"
   ],
   "required_architecture_tests": [
     "production_dependency_edges_match_frozen_ledger_inventory",

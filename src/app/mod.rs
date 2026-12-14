@@ -193,13 +193,6 @@ pub(crate) use vera20k_app_frontend::app::shell_skirmish_team_menus;
 pub(crate) use vera20k_app_online::app::shell_wol;
 pub(crate) mod shell_wol_driver;
 pub(crate) use vera20k_app_presentation::app::sidebar_projection;
-// Autoplay fork tests: the cameo mirror is a live spec; the older projection
-// suite still describes the strip but predates the current API and stays gated
-// off until its call sites are updated.
-#[cfg(all(test, tests_app))]
-mod cameo_mirror_tests;
-#[cfg(all(test, tests_app, any()))]
-mod sidebar_projection_tests;
 pub(crate) use vera20k_app_leaf::app::spawn_frame_cost;
 pub(crate) mod spawn_probe;
 pub(crate) mod start_probe;

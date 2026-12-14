@@ -26,6 +26,14 @@ FOCUSED = ["cargo", "test", "--locked", "-p", "vera20k-rules", "-p", "vera20k-si
            "vera20k-rules/test-focus,vera20k-rules/tests-rules-a-n,vera20k-rules/tests-rules-o-z,"
            "vera20k-sim-runtime/test-focus,vera20k-sim-runtime/tests-sim-a-b,"
            "vera20k-sim-runtime/tests-sim-c-g,vera20k-sim-runtime/tests-sim-p-s", "ap0"]
+# The Entry layer owns the session and presentation owns the strip. A
+# core-only pass cannot detect a missing client hook after an app split.
+CLIENT_FOCUSED = [sys.executable, "-m", "tools.cargo_run", "--", "test", "--locked",
+                  "-p", "vera20k", "-p", "vera20k-app-presentation", "--lib", "--features",
+                  "vera20k/test-focus,vera20k/tests-app-match-host,"
+                  "vera20k-app-presentation/test-focus,vera20k-app-presentation/tests-app-presentation-chrome",
+                  "autoplay_v4_"]
+REQUIRED_CLIENT = frozenset(['autoplay_v4_borrowed_cameo_ids_match_saved_order', 'autoplay_v4_deferred_press_retries_once_after_retention', 'autoplay_v4_first_strip_retains_pending_factory_link', 'autoplay_v4_mobile_placement_has_no_cameo_of_its_own', 'autoplay_v4_only_new_offline_frames_issue', 'autoplay_v4_order_that_shows_nothing_writes_no_cameo', 'autoplay_v4_paused_session_is_read_only_for_world', 'autoplay_v4_pending_presses_do_not_cross_owner_or_load', 'autoplay_v4_produce_order_arms_the_cameo_that_builds_it', 'autoplay_v4_session_queues_on_resume_from_pause'])
 # Upstream moved the pinned architecture guards into their own crate.
 ARCHITECTURE = ["cargo", "test", "--locked", "-p", "vera20k-arch-guards", "--lib",
                 "--features", "test-focus,tests-architecture-guards"]
@@ -96,6 +104,19 @@ def expected_tests(plan: dict) -> set[str]:
         re.fullmatch(r"ap0\d\d_[A-Za-z0-9_]+", name) for name in names
     ):
         raise ValueError("empty, duplicate, or invalid candidate test plan")
+    return set(names)
+
+
+def client_tests(plan: dict) -> set[str]:
+    names = plan.get("required_client_tests", [])
+    if not isinstance(names, list) or not all(isinstance(n, str) and
+            re.fullmatch(r"autoplay_v4_[a-z0-9_]+", n) for n in names):
+        raise ValueError("invalid client integration test plan")
+    if len(names) != len(set(names)):
+        raise ValueError("duplicate client integration tests")
+    candidate = re.fullmatch(r"AP-(\d+)", str(plan.get("candidate", "")))
+    if candidate and int(candidate.group(1)) >= 20 and not REQUIRED_CLIENT <= set(names):
+        raise ValueError("AP-020 and later require the pinned AutoPlay client integration tests")
     return set(names)
 
 
@@ -181,7 +202,8 @@ def validate(root: Path, out: Path, plan: dict, *, release: bool,
     out.mkdir(parents=True, exist_ok=False)
     receipt = {"schema": 1, "candidate": plan.get("candidate"),
                "status": "failed", "steps": [], "gameplay_verified": False,
-               "performance_verified": False, "architecture_verified": False, "binaries": {}}
+               "performance_verified": False, "architecture_verified": False,
+               "client_integration_verified": False, "binaries": {}}
     try:
         if release and fast:
             raise ValueError("choose one native build profile")
@@ -189,6 +211,7 @@ def validate(root: Path, out: Path, plan: dict, *, release: bool,
         receipt["build_profile"] = profile
         expected = expected_tests(plan)
         arch_expected = architecture_tests(plan)
+        client_expected = client_tests(plan)
         receipt["policy_environment"] = policy_environment()
         before = source_snapshot(root)
         receipt["source_before"] = before
@@ -207,6 +230,14 @@ def validate(root: Path, out: Path, plan: dict, *, release: bool,
         results = run_step(root, out, receipt, "focused-tests", FOCUSED + ["--", "--test-threads=1", "--show-output"])
         check_results(results, discovered)
         receipt["passed_required_tests"] = len(discovered)
+        if client_expected:
+            listed = run_step(root, out, receipt, "client-list", CLIENT_FOCUSED + ["--", "--list"])
+            client_discovered = discover(listed, client_expected)
+            receipt["required_client_tests"] = sorted(client_discovered)
+            results = run_step(root, out, receipt, "client-tests", CLIENT_FOCUSED + ["--", "--test-threads=1", "--show-output"])
+            check_results(results, client_discovered)
+            receipt["passed_client_tests"] = len(client_discovered)
+            receipt["client_integration_verified"] = True
         if arch_expected:
             arch_list = run_step(root, out, receipt, "architecture-list", ARCHITECTURE + ["--", "--list"])
             arch_discovered = discover_architecture(arch_list, arch_expected)

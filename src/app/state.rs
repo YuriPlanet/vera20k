@@ -115,6 +115,9 @@ pub(crate) fn reset_scenario_exit_runtime(
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     reset_screen_shake: bool,
 ) {
+    // AutoPlay's reservations, tasks and stable actor IDs are not saved.
+    // A successful load or scenario replacement needs a fresh session.
+    match_state.auto_play = None;
     match_state.scenario_outcome = None;
     match_state.scenario_exit = None;
     match_state

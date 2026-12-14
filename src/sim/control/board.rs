@@ -580,6 +580,23 @@ impl ControlBoard {
     /// writes for these orders. The queue stays the authority for the frame.
     pub fn step(&mut self, sim: &mut Simulation, rules: &RuleSet) -> Vec<Command> {
         self.refresh_player_authority(sim);
+        self.step_with_current_authority(sim, rules)
+    }
+
+    /// Offline GUI entry: the pending-input pass refreshes authority on both
+    /// its empty and nonempty paths. Nothing advances the world between that
+    /// pass and decisions, so repeating the same refresh is unnecessary.
+    pub(crate) fn step_with_pending_input(
+        &mut self, sim: &mut Simulation, rules: &RuleSet,
+    ) -> Vec<Command> {
+        self.respect_pending_input(sim);
+        self.step_with_current_authority(sim, rules)
+    }
+
+    /// Only the two entry points above may use the refreshed authority.
+    fn step_with_current_authority(
+        &mut self, sim: &mut Simulation, rules: &RuleSet,
+    ) -> Vec<Command> {
         let effective = self.effective_domains();
         if sim.session().input_locked() || !effective.any() {
             return Vec::new();

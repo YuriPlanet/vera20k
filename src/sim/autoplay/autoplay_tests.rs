@@ -1752,3 +1752,40 @@ fn an_order_repeated_every_frame_reaches_the_unit_once_a_term() {
         "one order when asked, one after the term, not one a frame"
     );
 }
+
+/// The combined GUI entry must preserve the old separate calls' authority
+/// result and exact admitted queue, both with and without local pending input.
+#[test]
+fn ap020_gui_pending_input_step_matches_two_call_path() {
+    for pending in [false, true] {
+        let (mut legacy_sim, legacy_rules) = synthetic_arena(0xA17);
+        let (mut combined_sim, combined_rules) = synthetic_arena(0xA17);
+        let legacy_owner = american(&mut legacy_sim);
+        let combined_owner = american(&mut combined_sim);
+        assert_eq!(legacy_owner, combined_owner);
+        let mut legacy = host(&mut legacy_sim, vec![(0, Command::Cheer)]);
+        let mut combined = host(&mut combined_sim, vec![(0, Command::Cheer)]);
+        if pending {
+            assert!(legacy_sim.issue_local_command(CommandEnvelope::new(
+                legacy_owner, 0, Command::Cheer,
+            )));
+            assert!(combined_sim.issue_local_command(CommandEnvelope::new(
+                combined_owner, 0, Command::Cheer,
+            )));
+        }
+        legacy.respect_pending_input(&legacy_sim);
+        let old = legacy.step(&mut legacy_sim, &legacy_rules);
+        let new = combined.step_with_pending_input(&mut combined_sim, &combined_rules);
+        assert_eq!(old, new);
+        assert_eq!(legacy.effective_work(), combined.effective_work());
+        assert_eq!(legacy.manual_counts(), combined.manual_counts());
+        let old_queue: Vec<_> = legacy_sim.pending_command_snapshot().into_iter()
+            .map(|entry| (entry.owner, entry.execute_tick, entry.payload)).collect();
+        let new_queue: Vec<_> = combined_sim.pending_command_snapshot().into_iter()
+            .map(|entry| (entry.owner, entry.execute_tick, entry.payload)).collect();
+        assert_eq!(old_queue, new_queue);
+        if !pending {
+            assert_eq!(new, vec![Command::Cheer]);
+        }
+    }
+}

@@ -1548,7 +1548,15 @@ fn after_frame(
         // Factory while drawing, so the drawn state follows the simulation
         // even when no pass, input or flash window rebuilt the projection
         // this frame.
-        if recheck || flashing {
+        // AutoPlay can publish a production request without a player click.
+        // Reconcile its pending cameo and native Factory link in this pass.
+        let pending_production = match_state
+            .match_presentation
+            .sidebar()
+            .projection()
+            .model
+            .auto_play_orders_pending();
+        if recheck || flashing || pending_production || match_state.auto_play.is_some() {
             // The rebuilt view takes the same drawn state.
             let frontend_view = frontend.presentation_view(match_state.session_mode());
             crate::app::presentation::sidebar_render::refresh_sidebar_projection(
@@ -2186,9 +2194,20 @@ fn advance_one_simulation_frame(
     // A spawn test switch counts a tick this thread runs itself apart from
     // the service around it (`spawn_frame_cost`).
     let inline_cost = state.external_launch.cost_span();
-    // A lent tick publishes the frame the last read captured: until `lend`
-    // below, this dispatch writes nothing a frame records.
-    let parts = if threaded {
+    let drains_this_frame = !replaying && !resuming && tick_lane == TickLane::Ordinary;
+    let run_autoplay = super::autoplay_session::runs_on_frame(
+        tick_lane,
+        resume,
+        replaying,
+        state.match_state.live_network.is_some(),
+    ) && state.match_state.auto_play.is_some();
+    // A live policy may write the native command stage before Logic; the
+    // worker must not publish the presentation that predates those writes.
+    // Pausing every work domain is read-only for the world, even though the
+    // session still refreshes player groups and manual authority below.
+    let autoplay_may_write = run_autoplay && state.match_state.auto_play
+        .as_ref().is_some_and(|session| session.may_write_world());
+    let parts = if threaded && !autoplay_may_write {
         state.match_state.sim_runtime.lend_parts()
     } else {
         state.match_state.sim_runtime.tick_parts()
@@ -2214,13 +2233,23 @@ fn advance_one_simulation_frame(
     sim.set_frame_profiling(
         cfg!(feature = "telemetry-dashboard") || cfg!(feature = "perf") || fps_panel_shown,
     );
+    // The client owns the policy; the worker owns native execution. Issue
+    // once while the world is home, before either lane drains the commands.
+    // Resumed frames, network modal pumps and replay never run the policy.
+    if run_autoplay && let Some(session) = state.match_state.auto_play.as_mut() {
+        session.step(
+            sim,
+            &rt.resources.rules,
+            state.match_state.match_presentation.sidebar_mut().projection_mut(),
+        );
+    }
     // Delay-zero AnimClass construction can emit StartSound during the
     // final map-load sweep. Keep it until this first tactical drain;
     // `drain(..)` below still consumes every event exactly once.
     // A lent frame takes its due commands on the simulation thread, after
     // its frame is published: taken here, the published world would have a
     // selection or control group neither queued nor applied.
-    let due_commands = if !threaded && !replaying && !resuming && tick_lane == TickLane::Ordinary {
+    let due_commands = if !threaded && drains_this_frame {
         sim.take_due_commands()
     } else {
         Vec::new()

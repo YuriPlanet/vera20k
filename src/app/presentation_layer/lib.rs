@@ -115,6 +115,9 @@ pub mod app {
     pub(crate) use presentation::render;
     pub mod radar_movie;
     pub mod sidebar_projection;
+    // The mirror contract belongs to the crate that owns the projection.
+    #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
+    mod cameo_mirror_tests;
     #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
     mod sidebar_projection_tests;
     pub mod ui_modules;

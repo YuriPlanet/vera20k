@@ -27,6 +27,15 @@ use crate::ui::sidebar::cameo_order::{
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 use crate::ui::sidebar::{ArmedSidebarEntry, SidebarChromeLayoutSpec, SidebarTab, SidebarView};
 
+/// Visit retained identities in native strip order without constructing the
+/// four owned vectors used by save serialization.
+fn retained_cameo_ids(strips: &CameoStrips) -> impl Iterator<Item = CameoId> + '_ {
+    SidebarTab::all()
+        .into_iter()
+        .flat_map(move |tab| strips.items(tab))
+        .map(|entry| entry.id)
+}
+
 /// One changed `CreditsClass::AI` step: the `animating(+0xA)` latch plus the
 /// `counting_up(+0x9)` direction that `CreditsClass::Draw @ 0x004A2370` reads
 /// to pick `CreditTicks[0]` (up) or `[1]` (down).
@@ -71,7 +80,7 @@ pub struct SidebarModel {
     /// foreign handles.
     factory_links: HashMap<BuildTypeId, CameoFactoryLink>,
     /// Emitted Factory links whose strip entry the House pass had not inserted
-    /// yet, installed by [`SidebarProjectionState::apply_pending_factory_links`].
+    /// yet, installed by [`SidebarModel::apply_pending_factory_links`].
     ///
     /// `FactoryClass::StartProduction` publishes
     /// [`LifecycleOutput::ProductionFactoryLinked`] in the frame its command
@@ -93,7 +102,7 @@ pub struct SidebarModel {
     /// after the order. The option waits here until that pass has run, and is
     /// then answered through the press path, so an agent's build draws the
     /// same clock as a player's.
-    auto_play_orders: Vec<BuildTypeId>,
+    auto_play_orders: Vec<(InternedId, BuildTypeId)>,
     /// Local734250/734270 history, read by7342A0/B0 for tab commands.
     /// These references are independent of Factory completion and the one
     /// current/saved placement transaction. They are not serialized.
@@ -590,7 +599,10 @@ impl SidebarModel {
             .as_ref()
             .is_some_and(|(previous, _)| *previous == owner);
         if !initialized {
-            self.pending_factory_links.clear();
+            // A Factory event may arrive before the very first strip pass.
+            // Keep only incoming-owner associations, never an old house's.
+            self.pending_factory_links.retain(|(_, link)| link.owner == owner);
+            self.auto_play_orders.retain(|(house, _)| *house == owner);
             self.clear_ready_building(None);
             if self.cameos.is_some() {
                 self.factory_links.clear();
@@ -657,6 +669,26 @@ impl SidebarModel {
     /// leaving membership behind until an unrelated input rebuilds.
     pub fn cameo_recheck_pending(&self) -> bool {
         self.pending_cameo_recheck.is_some()
+    }
+
+    /// A deferred AutoPlay press needs one strip pass even without input.
+    /// Factory links alone await the native membership recheck; they must not
+    /// force a full strip scan on every idle frame for an unavailable cameo.
+    pub fn auto_play_orders_pending(&self) -> bool {
+        !self.auto_play_orders.is_empty()
+    }
+
+    /// Consume presentation writes in native strip order after retention.
+    pub(crate) fn reconcile_frame_factory_requests(
+        &mut self,
+        sim: &crate::sim::world::Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+        owner: InternedId,
+    ) {
+        self.apply_pending_factory_links(sim, owner);
+        self.reconcile_factory_links(sim, owner);
+        self.apply_auto_play_orders(sim, rules, owner);
+        self.advance_cameo_requests(sim, owner);
     }
 
     /// Mouse Save 5BE6D0 writes the display object, including each strip's
@@ -736,6 +768,7 @@ impl SidebarModel {
         self.pending_cameo_recheck = None;
         self.pending_cameo_additions.clear();
         self.pending_factory_links.clear();
+        self.auto_play_orders.clear();
     }
 
     /// House4F92E2 schedules the retained membership pass. Sidebar6A6140
@@ -1049,13 +1082,10 @@ impl SidebarModel {
         sim: &crate::sim::world::Simulation,
         owner: InternedId,
     ) {
-        let entries = self.cameo_strips().saved_identities();
+        let strips = &self.cameos.as_ref().expect("reconcile cameos before building the view").1;
         self.factory_links.retain(|type_id, link| {
             link.owner == owner
-                && entries
-                    .iter()
-                    .flatten()
-                    .any(|id| *id == CameoId::Object(*type_id))
+                && retained_cameo_ids(strips).any(|id| id == CameoId::Object(*type_id))
                 && sim
                     .production()
                     .factories()
@@ -1314,10 +1344,7 @@ impl SidebarModel {
         if *local_owner != owner {
             return Vec::new();
         }
-        strips
-            .saved_identities()
-            .into_iter()
-            .flatten()
+        retained_cameo_ids(strips)
             .filter_map(|id| {
                 let CameoId::Object(type_id) = id else {
                     return None;
@@ -1483,22 +1510,29 @@ impl SidebarModel {
             return;
         };
         let type_id = BuildTypeId::new(type_id, object.category);
-        if self.cameo_request(type_id).is_some() {
-            return;
+        let current_owner = self.cameos.as_ref().is_some_and(|(house, _)| *house == owner);
+        if current_owner {
+            if self.cameo_request(type_id).is_some() {
+                return;
+            }
+            self.record_click(
+                sim,
+                rules,
+                owner,
+                type_id,
+                CameoClick {
+                    order: Some(CameoOrder::Produce),
+                    ..CameoClick::default()
+                },
+                true,
+            );
+            if self.cameo_request(type_id).is_some() {
+                return;
+            }
         }
-        self.record_click(
-            sim,
-            rules,
-            owner,
-            type_id,
-            CameoClick {
-                order: Some(CameoOrder::Produce),
-                ..CameoClick::default()
-            },
-            true,
-        );
-        if self.cameo_request(type_id).is_none() && !self.auto_play_orders.contains(&type_id) {
-            self.auto_play_orders.push(type_id);
+        let pending = (owner, type_id);
+        if !self.auto_play_orders.contains(&pending) {
+            self.auto_play_orders.push(pending);
         }
     }
 
@@ -1513,8 +1547,8 @@ impl SidebarModel {
     ) {
         use crate::app::input::sidebar_eva::{CameoClick, CameoOrder};
         let pending = std::mem::take(&mut self.auto_play_orders);
-        for type_id in pending {
-            if self.cameo_request(type_id).is_some() {
+        for (house, type_id) in pending {
+            if house != owner || self.cameo_request(type_id).is_some() {
                 continue;
             }
             self.record_click(
@@ -1561,14 +1595,7 @@ impl SidebarModel {
         };
         let category = crate::sim::production::category_for_object(object);
         let id = CameoId::Object(type_id);
-        if retained_only
-            && !self
-                .cameo_strips()
-                .saved_identities()
-                .iter()
-                .flatten()
-                .any(|entry| *entry == id)
-        {
+        if retained_only && !retained_cameo_ids(self.cameo_strips()).any(|entry| entry == id) {
             return;
         }
         if rules.general.per_factory_queues {
@@ -2306,6 +2333,84 @@ mod tests {
             .model
             .reconcile_fixture(owner, &candidates, 1, false);
         (sim, rules, owner, projection)
+    }
+
+    #[test]
+    fn autoplay_v4_borrowed_cameo_ids_match_saved_order() {
+        let (_, _, _, projection) = linked_strip_fixture();
+        let strips = projection.model.cameo_strips();
+        let expected: Vec<_> = strips.saved_identities().into_iter().flatten().collect();
+        assert!(!expected.is_empty());
+        assert_eq!(retained_cameo_ids(strips).collect::<Vec<_>>(), expected);
+        let empty = CameoStrips::default();
+        assert_eq!(retained_cameo_ids(&empty).count(), 0);
+    }
+
+    #[test]
+    fn autoplay_v4_first_strip_retains_pending_factory_link() {
+        let (sim, rules, owner, _) = linked_strip_fixture();
+        let category = ProductionCategory::Infantry;
+        let type_id = sim.interner().get("E2").unwrap();
+        let build = category.build_type(type_id);
+        let order = sim.production().factories().view(owner, category)
+            .unwrap().construction_order();
+        let mut model = SidebarModel::default();
+        model.apply_lifecycle_output(
+            &LifecycleOutput::ProductionFactoryLinked {
+                owner, type_id, category, construction_order: order,
+            },
+            Some(owner), false,
+        );
+        assert_eq!(model.pending_factory_links.len(), 1);
+        let cameo = object_cameo(&sim, &rules, None, owner, build, true, 200).unwrap();
+        model.reconcile_cameos(owner, &[cameo], 3, &[build], false);
+        model.reconcile_frame_factory_requests(&sim, &rules, owner);
+        assert!(model.pending_factory_links.is_empty());
+        assert_eq!(model.cameo_factory(&sim, owner, build).unwrap().construction_order(), order);
+    }
+
+    #[test]
+    fn autoplay_v4_deferred_press_retries_once_after_retention() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[InfantryTypes]\n0=E2\n[E2]\nCost=100\nStrength=100\n",
+        )).unwrap();
+        let mut sim = Simulation::new();
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test().register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 50_000, 10,
+        ));
+        sim.session_mut_for_test().set_current_house_for_test(Some(owner));
+        let id = sim.interner().get("E2").unwrap();
+        let build = ProductionCategory::Infantry.build_type(id);
+        let mut model = SidebarModel::default();
+        model.record_auto_play_order(&sim, &rules, owner, id);
+        model.record_auto_play_order(&sim, &rules, owner, id);
+        assert_eq!(model.auto_play_orders, vec![(owner, build)]);
+        let cameo = object_cameo(&sim, &rules, None, owner, build, true, 100).unwrap();
+        model.reconcile_cameos(owner, &[cameo], 3, &[build], false);
+        model.reconcile_frame_factory_requests(&sim, &rules, owner);
+        assert!(!model.auto_play_orders_pending());
+        assert_eq!(model.cameo_request(build), Some(CameoRequestState::Started));
+        model.clear_production_request(build);
+        model.reconcile_frame_factory_requests(&sim, &rules, owner);
+        assert!(model.cameo_request(build).is_none(), "no ghost retry");
+    }
+
+    #[test]
+    fn autoplay_v4_pending_presses_do_not_cross_owner_or_load() {
+        let (mut sim, rules, owner, _) = linked_strip_fixture();
+        let other = sim.intern("Russians");
+        let id = sim.interner().get("E2").unwrap();
+        let mut model = SidebarModel::default();
+        model.record_auto_play_order(&sim, &rules, other, id);
+        model.record_auto_play_order(&sim, &rules, owner, id);
+        model.reconcile_cameos(owner, &[], 3, &[], false);
+        assert_eq!(model.auto_play_orders.len(), 1);
+        assert_eq!(model.auto_play_orders[0].0, owner);
+        model.restore_order(None);
+        assert!(!model.auto_play_orders_pending());
     }
 
     #[test]

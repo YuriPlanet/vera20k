@@ -28,8 +28,9 @@ workspace at once.
 ## 2. Build, test and run
 
 ```text
-python -m tools.cargo_run -- build --profile fast --bin vera20k
-python -m tools.cargo_run -- test -p vera20k-core --lib sim::strategy::assist::
+python -m tools.cargo_run -- test --locked -p vera20k -p vera20k-app-presentation --lib --features vera20k/test-focus,vera20k/tests-app-match-host,vera20k-app-presentation/test-focus,vera20k-app-presentation/tests-app-presentation-chrome autoplay_v4_
+python -m tools.cargo_run -- test --locked -p vera20k-sim-runtime --lib --features test-focus,tests-sim-a-b,tests-sim-c-g,tests-sim-p-s ap0
+python -m tools.cargo_run -- build --locked --profile fast --bin vera20k
 ```
 
 Resolve the actual binary location from build output and repository tools, not
@@ -38,8 +39,12 @@ default AssistBrain passes.
 
 The native candidate's designated tests and architecture guards are run by
 `tools/autoplay_candidate_check.py`, reading a machine-readable test plan from
-`tools/autoplay_test_plan.json`. That tool invokes Cargo directly and must run
-without concurrent builds. For Markdown-only changes, checking content and
+`tools/autoplay_test_plan.json`. The plan now also requires client integration
+tests in the Entry and presentation owners; a core-only gate does not establish
+that the client steps the host. The existing core/architecture/build steps
+invoke Cargo directly and must run without concurrent builds; the added client
+step uses `tools.cargo_run`. For an upstream-focused client repair prefer the
+explicit wrapped commands above. For Markdown-only changes, checking content and
 links is sufficient.
 
 Run the GUI from a writable working directory so logs and replays can be

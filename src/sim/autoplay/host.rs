@@ -101,6 +101,13 @@ impl AutoPlayHost {
         self.board.step(sim, rules)
     }
 
+    /// Offline client entry. Observe pending local input before deciding,
+    /// without refreshing the same authority state a second time. Autonomous
+    /// headless hosts continue to call `step` and never sample their own queue.
+    pub fn step_with_pending_input(&mut self, sim: &mut Simulation, rules: &RuleSet) -> Vec<Command> {
+        self.board.step_with_pending_input(sim, rules)
+    }
+
     /// Put an object under a managed routine (non-parity micro, see
     /// `sim::behavior::managed`). `false` when it is already managed.
     pub fn attach(

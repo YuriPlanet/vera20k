@@ -21,7 +21,7 @@ fn id(index: u32) -> InternedId {
 }
 
 #[test]
-fn a_produce_order_arms_the_cameo_that_builds_it() {
+fn autoplay_v4_produce_order_arms_the_cameo_that_builds_it() {
     assert_eq!(
         cameo_mirror(&Command::QueueProduction { type_id: id(7) }),
         Some(CameoMirror::Produce(id(7))),
@@ -30,7 +30,7 @@ fn a_produce_order_arms_the_cameo_that_builds_it() {
 }
 
 #[test]
-fn a_mobile_placement_has_no_cameo_of_its_own() {
+fn autoplay_v4_mobile_placement_has_no_cameo_of_its_own() {
     assert_eq!(
         cameo_mirror(&Command::PlaceProducedMobile {
             category: ProductionCategory::Vehicle
@@ -41,7 +41,7 @@ fn a_mobile_placement_has_no_cameo_of_its_own() {
 }
 
 #[test]
-fn an_order_that_shows_nothing_writes_no_cameo() {
+fn autoplay_v4_order_that_shows_nothing_writes_no_cameo() {
     let orders = [
         Command::Move {
             entity_id: 1,

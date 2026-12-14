@@ -37,11 +37,29 @@ and feedback; it is not an L4. The inner bot can drive one faction autonomously
 in headless tests through the same `Brain` interface, but player-side use stays
 authorization-bound.
 
+### Client integration after the app/engine split
+
+The Entry layer owns the local `AutoplaySession`. `sim_tick_driver` steps it
+exactly once before command draining or lending a new ordinary offline frame.
+It does not step resumed frames, network modal pumps or recorded playback.
+The existing `ControlBoard` still decides what can enter the native local
+command stage. A paused host retains its tasks and delegation scope. A new
+scenario or successful save restore drops the old host; tasks and reservations
+are not saved. The user can explicitly enable AutoPlay again in the new world.
+
+If AutoPlay can issue before a threaded tick, the driver uses the invalidating
+`SimHost::tick_parts` path before the worker receives the world, rather than
+reusing a presentation copy from before the local command writes. The worker
+still owns native frame execution. The presentation crate consumes deferred
+Factory links and mirrored production presses after cameo retention, using the
+same strip owner as player input. Neither the session nor the strip writes
+native production state directly.
+
 ## 2. Migration from current code
 
 | Current source | Actual state / target responsibility |
 |---|---|
-| `src/app/input/dispatch.rs::install_auto_play` | installs a local-faction session, default AssistBrain; `VERA20K_BRAIN=v2` selects the early external strategy crate. Keep the host boundary. |
+| `src/app/in_game_dispatch/autoplay_controls.rs::install_auto_play` | installs a local-faction session, default AssistBrain; `VERA20K_BRAIN=v2` selects the early external strategy crate. Keep the host boundary. |
 | `src/app/match_runtime/autoplay_session.rs`, `src/sim/autoplay/host.rs` | actual session, group scope, per-frame stepping, sidebar mirror. Add explicit authorization and takeover feedback; do not write another economy/combat strategy. |
 | `src/sim/strategy/assist/` | current default strategy, still mixing economy, army, target selection, special ops and safety review. Migrate chain by chain; do not claim layering from directory names. |
 | `src/sim/control/{brain,board,budget,observation,intent,micro}.rs` | existing Brain port, admission, budget, observation and delegation table. The coordination layer reuses these ports; define contracts and owners before moving state. |

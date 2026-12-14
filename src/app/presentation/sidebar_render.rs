@@ -676,8 +676,7 @@ fn refresh_projection(
             model.reconcile_cameos(owner, &cameos, visible_rows, &seed_additions, rules.ares());
         model.set_observer_entries(inputs.observers.as_ref().map(Vec::len));
         model.set_cameo_frame(sim.session().binary_frame() as i32);
-        model.reconcile_factory_links(sim, owner);
-        model.advance_cameo_requests(sim, owner);
+        model.reconcile_frame_factory_requests(sim, rules, owner);
         reconciled
     };
     {
