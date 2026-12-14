@@ -199,6 +199,12 @@ pub struct BrainTuning {
     /// place. Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub finish_crossings: bool,
+    /// Its ships go for a target out of sight only from water where they
+    /// see it again, and leave a while a target their ships have in sight
+    /// range, or have gathered off, yet do not see, or that an attack never
+    /// saw before it ended (`RecheckTargets=`). Its transports and drops leave those be too.
+    /// Off in the stable profile; on for the selectable VERA AI.
+    pub recheck_targets: bool,
     /// Infantry boards its carriers that fire with it aboard (a Battle
     /// Fortress, an IFV) where that adds to the army's edge, and it builds
     /// and weighs those carriers with the infantry they would carry.
@@ -363,6 +369,7 @@ impl Default for BrainTuning {
             lab_frames: 9000,
             ferry_odds: true,
             finish_crossings: false,
+            recheck_targets: false,
             fill_carriers: true,
             air_drops: false,
             drop_lessons: true,
@@ -448,6 +455,7 @@ impl BrainTuning {
             lab_frames: int("LabFrames", default.lab_frames).max(0),
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
             finish_crossings: section.read_bool("FinishCrossings", default.finish_crossings),
+            recheck_targets: section.read_bool("RecheckTargets", default.recheck_targets),
             fill_carriers: section.read_bool("FillCarriers", default.fill_carriers),
             air_drops: section.read_bool("AirDrops", default.air_drops),
             drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
@@ -761,6 +769,19 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .finish_crossings
+        );
+    }
+
+    /// Rechecking unseen targets is VERA AI's: the historical commanders
+    /// keep their targets as they were.
+    #[test]
+    fn recheck_targets_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().recheck_targets);
+        assert!(!VeraAiRules::built_in().brain_tuning().recheck_targets);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .recheck_targets
         );
     }
 

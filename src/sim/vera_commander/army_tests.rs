@@ -5144,3 +5144,307 @@ fn stale_landing_winds_down_without_boarding_new_waves_or_stranding_returning_cr
     field.think(&tuning, &mut state, &[]);
     assert!(state.trips.is_empty());
 }
+
+fn rechecking() -> BrainTuning {
+    BrainTuning {
+        recheck_targets: true,
+        ..BrainTuning::default()
+    }
+}
+
+/// An over-the-water target it leaves be a while (`RecheckTargets=`) gets
+/// no ferry; the next one does. Without the key the ferry goes for it.
+#[test]
+fn a_ferry_skips_a_target_it_leaves_be() {
+    let field = FerryField::new();
+    let first = (50, (52, 30), field.refinery);
+    let second = (60, (52, 40), field.refinery);
+    let both = [first, second];
+    let fresh = || ArmyState {
+        rally: (12, 30),
+        avoid: vec![(50, 5000)],
+        ..ArmyState::default()
+    };
+    let mut state = fresh();
+    field.think(&rechecking(), &mut state, &both);
+    assert_eq!(state.landing_target, Some(60));
+    let mut state = fresh();
+    field.think(&BrainTuning::default(), &mut state, &both);
+    assert_eq!(state.landing_target, Some(50));
+}
+
+/// A building it cannot see is left be as long as it has gone unseen, from
+/// `AVOID_FRAMES` to `RECHECK_AVOID_MOST`.
+#[test]
+fn a_building_long_unseen_is_left_be_longer() {
+    assert_eq!(leave_be_frames(0), AVOID_FRAMES);
+    assert_eq!(leave_be_frames(9000), 9000);
+    assert_eq!(leave_be_frames(90000), RECHECK_AVOID_MOST);
+}
+
+/// The attack's target when it ended unseen: a building it has not seen for
+/// longer than `MemoryFrames=`, out of sight now, not left be already.
+#[test]
+fn an_attack_that_never_saw_its_long_unseen_target_names_it() {
+    let tuning = BrainTuning::default();
+    let mut memory = Memory::default();
+    let remembered = |building| super::super::view::Remembered {
+        owner: InternedId::default(),
+        type_id: InternedId::default(),
+        cell: (40, 40),
+        hp: 500,
+        seen: 100,
+        building,
+        lost: false,
+        cargo: Vec::new(),
+    };
+    memory.objects.insert(7, remembered(true));
+    memory.objects.insert(8, remembered(false));
+    let mut state = ArmyState {
+        target: Some(7),
+        ..ArmyState::default()
+    };
+    let at = |frame| huts_view(frame, Vec::new(), Vec::new());
+    // Seen within MemoryFrames: not yet.
+    assert_eq!(never_saw(&at(5500), &memory, &tuning, &state), None);
+    assert_eq!(never_saw(&at(5501), &memory, &tuning, &state), Some(7));
+    // In sight now.
+    let mut view = at(9000);
+    view.seen.push(Seen {
+        id: 7,
+        owner: InternedId::default(),
+        type_id: InternedId::default(),
+        kind: Kind::Building,
+        cell: (40, 40),
+        hp: 500,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    assert_eq!(never_saw(&view, &memory, &tuning, &state), None);
+    // Not a building, no target, or left be already.
+    state.target = Some(8);
+    assert_eq!(never_saw(&at(9000), &memory, &tuning, &state), None);
+    state.target = None;
+    assert_eq!(never_saw(&at(9000), &memory, &tuning, &state), None);
+    state.target = Some(7);
+    state.avoid.push((7, 9500));
+    assert_eq!(never_saw(&at(9000), &memory, &tuning, &state), None);
+}
+
+/// A fleet on a strip of water (x 24..40) east of which enemy buildings
+/// stand on land.
+struct NavyField {
+    rules: RuleSet,
+    sim: Simulation,
+    profiles: Profiles,
+    view: View,
+    refinery: InternedId,
+}
+
+impl NavyField {
+    fn new() -> Self {
+        use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=DEST\n[BuildingTypes]\n0=GAREFN\n[Warheads]\n0=AP\n\
+             [DEST]\nStrength=600\nCost=1000\nSpeed=6\nNaval=yes\nMovementZone=Water\n\
+             SpeedType=Float\nSight=8\nPrimary=Missile\n\
+             [Missile]\nDamage=100\nROF=60\nRange=20\nWarhead=AP\nProjectile=MSL\n\
+             [MSL]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [GAREFN]\nStrength=900\nCost=2000\nRefinery=yes\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena_with_size(&rules, 4, 64);
+        flood(
+            &mut sim,
+            &rules,
+            64,
+            (0..64).flat_map(|y| (24..40).map(move |x| (x, y))),
+        );
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let mut view = huts_view(
+            9000,
+            vec![Own {
+                type_id: sim.interner().get("DEST").unwrap(),
+                kind: Kind::Naval,
+                category: crate::map::entities::EntityCategory::Unit,
+                hp: 600,
+                mission: Some(MissionType::Guard),
+                ..engineer_at(10, (30, 30))
+            }],
+            Vec::new(),
+        );
+        view.owner = sim.interner().get("Americans").unwrap();
+        view.enemies = vec![sim.interner().get("Russians").unwrap()];
+        view.base_center = (10, 30);
+        view.map_size = (64, 64);
+        let refinery = sim.interner().get("GAREFN").unwrap();
+        Self {
+            rules,
+            sim,
+            profiles,
+            view,
+            refinery,
+        }
+    }
+
+    /// One think of the fleet, knowing `buildings` but seeing none of them.
+    fn think(
+        &self,
+        tuning: &BrainTuning,
+        state: &mut ArmyState,
+        buildings: &[(u64, (u16, u16), InternedId)],
+        log: &mut Vec<String>,
+    ) -> Vec<Command> {
+        self.think_knowing(tuning, state, buildings, &Memory::default(), log)
+    }
+
+    /// One think of the fleet with `memory`.
+    fn think_knowing(
+        &self,
+        tuning: &BrainTuning,
+        state: &mut ArmyState,
+        buildings: &[(u64, (u16, u16), InternedId)],
+        memory: &Memory,
+        log: &mut Vec<String>,
+    ) -> Vec<Command> {
+        let mut orders = Orders::new(self.view.owner, u64::from(self.view.frame), self.view.frame);
+        let naval: Vec<&Own> = self.view.own.iter().collect();
+        let tuning = BrainTuning {
+            next_gen: true,
+            min_attack_value: 0,
+            ..tuning.clone()
+        };
+        lead_navy(
+            &self.sim,
+            &self.rules,
+            &self.view,
+            memory,
+            &self.profiles,
+            &tuning,
+            state,
+            &mut orders,
+            &naval,
+            buildings,
+            &[],
+            log,
+        );
+        orders
+            .groups
+            .into_iter()
+            .flatten()
+            .map(|envelope| envelope.payload)
+            .collect()
+    }
+}
+
+/// A refinery broken out of sight (by long-range missiles) stays in memory
+/// until the house sees its cell empty. One 15 cells inland, where no water
+/// lies within the fleet's sight, is not a target for the fleet
+/// (`RecheckTargets=`): from water at its missiles' reach it would wait for
+/// ever and never see it. One near the shore it goes for, to water within
+/// its sight; once a ship has that cell in sight and still does not see it,
+/// the fleet leaves it be a while. Without the key the fleet waits at range
+/// off the one inland.
+#[test]
+fn a_fleet_goes_only_where_it_sees_its_unseen_target_and_leaves_one_it_cannot_see() {
+    let mut field = NavyField::new();
+    let inland = (50, (54, 30), field.refinery);
+    let shore = (51, (45, 34), field.refinery);
+    let tuning = rechecking();
+    let mut log = Vec::new();
+
+    // Inland only: no target; the fleet keeps near home.
+    let mut state = ArmyState::default();
+    field.think(&tuning, &mut state, &[inland], &mut log);
+    assert_eq!(state.naval_target, None);
+    assert!(state.avoid.is_empty());
+    // Without the key it goes for it, to the water nearest it.
+    let mut off = ArmyState::default();
+    let commands = field.think(&BrainTuning::default(), &mut off, &[inland], &mut log);
+    assert_eq!(off.naval_target, Some(50));
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::AttackMove {
+                entity_id: 10,
+                destination: Some(TargetKind::Cell(39, 30)),
+                ..
+            }
+        )),
+        "{commands:?}"
+    );
+
+    // Near the shore: it goes there, to water within its sight.
+    let commands = field.think(&tuning, &mut state, &[inland, shore], &mut log);
+    assert_eq!(state.naval_target, Some(51));
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::AttackMove {
+                entity_id: 10,
+                destination: Some(TargetKind::Cell(39, 34)),
+                ..
+            }
+        )),
+        "{commands:?}"
+    );
+
+    // A ship has it in sight range and does not see it: left be a while,
+    // and the fleet has no target left.
+    field.view.frame = 9030;
+    field.view.own[0].cell = (39, 33);
+    field.think(&tuning, &mut state, &[inland, shore], &mut log);
+    assert_eq!(state.avoid, vec![(51, 9030 + AVOID_FRAMES)]);
+    assert_eq!(state.naval_target, None);
+    assert!(
+        log.iter().any(|line| line.contains("leaving it be")),
+        "{log:?}"
+    );
+    field.view.frame = 9060;
+    field.think(&tuning, &mut state, &[inland, shore], &mut log);
+    assert_eq!(state.avoid.len(), 1);
+    assert_eq!(state.naval_target, None);
+
+    // Without the key the fleet stays on it.
+    let mut off = ArmyState::default();
+    field.think(&BrainTuning::default(), &mut off, &[shore], &mut log);
+    assert_eq!(off.naval_target, Some(51));
+    assert!(off.avoid.is_empty());
+
+    // The fleet has gathered at the water, 8 cells off: no ship has it in
+    // its sight less a cell. Seen 5400 frames ago, it is still a target; a
+    // frame later it has gone unseen too long, and is left be.
+    field.view.own[0].cell = (38, 30);
+    let mut memory = Memory::default();
+    memory.objects.insert(
+        51,
+        super::super::view::Remembered {
+            owner: InternedId::default(),
+            type_id: field.refinery,
+            cell: shore.1,
+            hp: 900,
+            seen: 9060 - 5400,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let mut state = ArmyState::default();
+    field.think_knowing(&tuning, &mut state, &[shore], &memory, &mut log);
+    assert_eq!(state.naval_target, Some(51));
+    assert!(state.avoid.is_empty());
+    field.view.frame = 9061;
+    field.think_knowing(&tuning, &mut state, &[shore], &memory, &mut log);
+    // Left be as long as it has gone unseen, 5401 frames.
+    assert_eq!(state.avoid, vec![(51, 9061 + 5401)]);
+    assert_eq!(state.naval_target, None);
+    // Without the key it stays.
+    let mut off = ArmyState::default();
+    field.think_knowing(&BrainTuning::default(), &mut off, &[shore], &memory, &mut log);
+    assert_eq!(off.naval_target, Some(51));
+}

@@ -86,8 +86,12 @@ pub(super) fn ferry(
     } else {
         Vec::new()
     };
+    // `RecheckTargets=`: not a building it leaves be a while.
     let mut targets: Vec<(i64, u64, (u16, u16))> = over_water
         .iter()
+        .filter(|(id, _, _)| {
+            !tuning.recheck_targets || !state.avoid.iter().any(|(avoided, _)| avoided == id)
+        })
         .map(|&&(id, cell, type_id)| {
             let defense = enemy_near(memory, profiles, cell, tuning.guard_radius, true);
             let distance = i64::from(isqrt(distance_sq(cell, view.base_center)));
@@ -1587,6 +1591,18 @@ pub(super) fn air_drops(
             .is_some_and(|object| buildable(sim, rules, view.owner, object))
     });
 
+    // `RecheckTargets=`: drops go for no building it leaves be a while.
+    let kept: Vec<(u64, (u16, u16), InternedId)>;
+    let buildings = if tuning.recheck_targets && !state.avoid.is_empty() {
+        kept = buildings
+            .iter()
+            .filter(|(id, _, _)| !state.avoid.iter().any(|(avoided, _)| avoided == id))
+            .copied()
+            .collect();
+        &kept[..]
+    } else {
+        buildings
+    };
     // Decide whether we want to build another Nighthawk (up to LIFTS_MOST = 3):
     // - From 0 lifts: wait for a stable mid/late-game economy, scouted enemy
     //   base, competitive ground army, and a deterministic random roll

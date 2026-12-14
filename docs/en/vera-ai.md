@@ -311,7 +311,12 @@ fall between two of those think together on the next one.
   (`FerryOdds=`; VERA AI's transports already out on the water when its
   land army comes to reach the enemy, as when a bridge is mended behind
   them, still land and unload, `FinishCrossings=`), sends its ships
-  against what they can reach, strikes with
+  against what they can reach (VERA AI's ships go for a building out of
+  sight only from water where they would see it again, and its attacks,
+  ships, transports and drops leave be a while a building its ships have in
+  sight range, or have gathered off, yet do not see, or one an attack never
+  saw, unseen for long:
+  it may have been broken out of sight, `RecheckTargets=`), strikes with
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
   fire is weak, and sends Terror Drones after enemy vehicles and miners. It
   counts the defenses that stop when it breaks the power plants feeding

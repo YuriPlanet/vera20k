@@ -433,6 +433,56 @@ fn firing_water(
     best.map(|(_, _, cell)| cell)
 }
 
+/// How far from a target the fleet goes to see it again (`RecheckTargets=`):
+/// a cell short of the best sight among its ships. `None`: no ship sees.
+fn recheck_reach(naval: &[&Own], profiles: &Profiles) -> Option<i32> {
+    naval
+        .iter()
+        .filter_map(|unit| profiles.get(unit.type_id))
+        .map(|profile| profile.sight - 1)
+        .max()
+        .filter(|&reach| reach > 0)
+}
+
+/// How far from a target the fleet looks for water to go to: its weapons'
+/// reach, or, for a target out of sight with `RecheckTargets=`, its sight
+/// (`recheck_reach`), so that it sees the target again there.
+fn approach_reach(
+    recheck: bool,
+    contact: bool,
+    range: Option<i32>,
+    sight: Option<i32>,
+) -> Option<i32> {
+    if recheck && !contact {
+        range.and(sight)
+    } else {
+        range
+    }
+}
+
+/// Cells past its approach reach (`recheck_reach`) within which a fleet whose
+/// middle stands that near its target has gathered at the water it went to.
+const RECHECK_GATHERED: i32 = 3;
+
+/// Whether a fleet whose middle is `center` has gathered where it went to
+/// see `cell` from, `reach` off (`RecheckTargets=`).
+fn gathered_by(center: (u16, u16), cell: (u16, u16), reach: Option<i32>) -> bool {
+    reach.is_some_and(|reach| {
+        let near = reach + RECHECK_GATHERED;
+        distance_sq(center, cell) <= near * near
+    })
+}
+
+/// Whether one of `ships` (each its cell and sight) has `cell` well in its
+/// sight, a cell short of it, so that a building standing there would be
+/// seen (`RecheckTargets=`).
+fn eyes_on(ships: impl IntoIterator<Item = ((u16, u16), i32)>, cell: (u16, u16)) -> bool {
+    ships.into_iter().any(|(at, sight)| {
+        let reach = sight - 1;
+        reach > 0 && distance_sq(at, cell) <= reach * reach
+    })
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -464,7 +514,53 @@ pub(super) fn lead_navy(
         .zone_grid()
         .and_then(|grid| grid.map_for(MovementZone::Water));
     let fleet = reach_at(sim, MovementZone::Water, from);
+    // `RecheckTargets=`: a building out of sight is gone for from water
+    // where the ships see it again; one they have in sight range yet do not
+    // see, they leave be a while, as do the land army, transports and drops.
+    let recheck = tuning.next_gen && tuning.recheck_targets;
+    let sight = if recheck {
+        recheck_reach(naval, profiles)
+    } else {
+        None
+    };
     for &(id, cell, type_id) in buildings {
+        let contact = view.contact(id).is_some();
+        if recheck {
+            if state.avoid.iter().any(|&(avoided, _)| avoided == id) {
+                continue;
+            }
+            let ships = naval.iter().filter_map(|unit| {
+                profiles
+                    .get(unit.type_id)
+                    .map(|profile| (unit.cell, profile.sight))
+            });
+            // Or the fleet has gathered at the water it went to, and the
+            // building has gone unseen for longer than it remembers units:
+            // the ship that sees farthest may not be the one nearest it.
+            let unseen = memory
+                .objects
+                .get(&id)
+                .map_or(0, |object| view.frame.saturating_sub(object.seen));
+            let stale = unseen > tuning.memory_frames.max(0) as u32;
+            let gathered = stale
+                && centroid(naval).is_some_and(|center| gathered_by(center, cell, sight));
+            if !contact && (eyes_on(ships, cell) || gathered) {
+                log.push(format!(
+                    "navy: its ships {} {} at {:?} and do not see it; leaving it be",
+                    if gathered {
+                        "have gathered off"
+                    } else {
+                        "have in sight range"
+                    },
+                    sim.interner().resolve(type_id),
+                    cell
+                ));
+                state
+                    .avoid
+                    .push((id, view.frame.saturating_add(leave_be_frames(unseen))));
+                continue;
+            }
+        }
         let position = if tuning.next_gen {
             let (Some(target), Some(sea), Some(map)) = (profiles.get(type_id), fleet, water_map)
             else {
@@ -477,13 +573,11 @@ pub(super) fn lead_navy(
                 .map(|p| p.ground_range)
                 .max();
             // Only a live contact can be attacked at range. If sight has
-            // lapsed, approach the shore to reacquire the remembered site.
-            let origin = if view.contact(id).is_some() {
-                from
-            } else {
-                cell
-            };
-            range.and_then(|r| {
+            // lapsed, approach the shore to reacquire the remembered site:
+            // with `RecheckTargets=`, only water within the ships' sight of
+            // it, else they would wait at range and never see it.
+            let origin = if contact { from } else { cell };
+            approach_reach(recheck, contact, range, sight).and_then(|r| {
                 firing_water(origin, cell, r, |(x, y)| {
                     map.zone_at(x, y, MovementLayer::Ground) == sea.component()
                 })
@@ -614,5 +708,47 @@ mod shore_tests {
             None
         );
         assert_eq!(firing_water((9, 20), (20, 20), 12, coast), Some((9, 20)));
+    }
+
+    /// `RecheckTargets=`: a fleet that does not see its target goes only
+    /// to water within its sight of it; the nearest water here is 10 cells
+    /// off, past a sight of 8, so there is none. In sight, or without the
+    /// key, it goes to water within its weapons' reach.
+    #[test]
+    fn an_unseen_target_is_approached_only_within_the_fleets_sight() {
+        let coast = |(x, _)| x <= 10;
+        let water = |recheck, contact| {
+            approach_reach(recheck, contact, Some(20), Some(7))
+                .and_then(|reach| firing_water((20, 20), (20, 20), reach, coast))
+        };
+        assert_eq!(water(true, false), None);
+        assert_eq!(water(true, true), Some((10, 20)));
+        assert_eq!(water(false, false), Some((10, 20)));
+        // Water within sight is still taken.
+        let reach = approach_reach(true, false, Some(20), Some(7));
+        assert_eq!(reach, Some(7));
+        assert_eq!(firing_water((20, 20), (16, 20), 7, coast), Some((10, 20)));
+        // A target no ship can hit gets no water at all.
+        assert_eq!(approach_reach(true, false, None, Some(7)), None);
+    }
+
+    /// A ship sees a cell a cell short of its sight; past that, or with no
+    /// sight, it does not count as having eyes on it.
+    #[test]
+    fn eyes_on_a_cell_is_a_ship_within_its_sight_less_one() {
+        assert!(eyes_on([((10, 10), 8)], (17, 10)));
+        assert!(!eyes_on([((10, 10), 8)], (18, 10)));
+        assert!(!eyes_on([((10, 10), 1)], (10, 10)));
+        assert!(eyes_on([((40, 40), 8), ((10, 10), 5)], (14, 10)));
+        assert!(!eyes_on(std::iter::empty(), (10, 10)));
+    }
+
+    /// A fleet has gathered off its target when its middle is within its
+    /// approach reach and 3 cells more; with no reach, never.
+    #[test]
+    fn a_fleet_has_gathered_within_its_reach_and_three_cells() {
+        assert!(gathered_by((10, 10), (20, 10), Some(7)));
+        assert!(!gathered_by((10, 10), (21, 10), Some(7)));
+        assert!(!gathered_by((10, 10), (10, 10), None));
     }
 }
