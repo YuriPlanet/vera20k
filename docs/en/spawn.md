@@ -126,7 +126,7 @@ agree.
              "ini_roots_stock":true,"mod":null,
              "ini":{"VERA":{"Ares":"Auto","FixOriginalBugs":"no","Kratos":"Auto",
                             "NPatch":"Auto","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"0",
-                            "TerrainDeformation":"no","WasmBudget":"0"}}},
+                            "TerrainDeformation":"no","UnitRebalance":"no","WasmBudget":"0"}}},
  "mod_check":null}
 ```
 
@@ -184,9 +184,10 @@ decision.
   While the switch is off, the field is omitted.
   `settings.ini` lists the effective launch settings in VERA.INI form, including defaults.
   The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
-  `TerrainDeformation`, `SuperweaponLimit`, `FixOriginalBugs` and `WasmBudget`. With
+  `TerrainDeformation`, `SuperweaponLimit`, `FixOriginalBugs`, `UnitRebalance` and `WasmBudget`. With
   [Fix Original Gameplay Bugs](original-bug-fixes.md) on, the settings also carry
-  `fix_original_bugs: true`; while it is off, the field is omitted. A launcher can show
+  `fix_original_bugs: true`; with Unit Rebalance on, they carry `unit_rebalance: true`; while
+  off, each field is omitted. A launcher can show
   a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key
   pairs may be written. Ignore unknown pairs. Accept only single-line scalar strings in the

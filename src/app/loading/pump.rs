@@ -1193,6 +1193,7 @@ fn play_startup_personal_rules(
         LoadingStartup::Campaign(_) => {
             let mut rules = process_assets.personal_rules().clone();
             rules.set_retail_pathfinding(false);
+            rules.set_unit_rebalance(false);
             rules
         }
         LoadingStartup::Replay { launch, .. } => {

@@ -835,6 +835,12 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_fix_original_bugs(on);
     }
 
+    /// The skirmish/multiplayer Game Options' Unit Rebalance box, read by the
+    /// next scenario.
+    pub fn set_unit_rebalance(&mut self, on: bool) {
+        self.sources.personal_rules.set_unit_rebalance(on);
+    }
+
     pub fn set_retail_pathfinding(&mut self, on: bool) {
         self.sources.personal_rules.set_retail_pathfinding(on);
     }
