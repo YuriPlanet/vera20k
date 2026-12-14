@@ -309,12 +309,17 @@ pub fn wheel_popup(gui: &mut Gui, lines: f32, x: i32, y: i32, now: u64) -> bool 
 /// widget: [`wheel_rows`] rows, kept to its rows. Whether it scrolled.
 pub fn wheel_hovered_list(gui: &mut Gui, lines: f32, now: u64) -> bool {
     let rows = wheel_rows(lines);
-    let Some(node) = gui.hovered().filter(|_| rows != 0) else {
+    if rows == 0 || gui.pressed().is_some() {
+        return false;
+    }
+    let Some(node) = gui.hovered() else {
         return false;
     };
     // Only a list takes it (`Gui::wheel_list`), one row a step.
     let _ = gui.set(node, Prop::WheelStep, Value::Int(1));
-    gui.wheel_list(node, rows, now)
+    let scrolled = gui.wheel_list(node, rows, now);
+    gui.drain_events();
+    scrolled
 }
 
 #[cfg(all(test, tests_ui))]
@@ -432,6 +437,24 @@ mod tests {
         assert_eq!(far, max.min(33), "at most 30 rows at once");
         assert!(!wheel_hovered_list(&mut gui, -1.0, 0), "already at the end");
         assert!(!wheel_hovered_list(&mut gui, f32::NAN, 0));
+        assert!(gui.drain_events().is_empty(), "wheel_hovered_list drains scroll events");
+        // Pressing the scrollbar holds a capture; wheeling mid-drag does nothing.
+        gui.input(InputEvent::PointerMove { x: 195, y: 50 }, 0);
+        gui.input(
+            InputEvent::PointerDown {
+                x: 195,
+                y: 50,
+                button: MouseButton::Left,
+            },
+            0,
+        );
+        assert!(gui.pressed().is_some(), "scrollbar press holds capture");
+        let held_top = top(&gui);
+        assert!(
+            !wheel_hovered_list(&mut gui, 1.0, 0),
+            "no wheel scroll while a press is held"
+        );
+        assert_eq!(top(&gui), held_top);
     }
 
     #[test]

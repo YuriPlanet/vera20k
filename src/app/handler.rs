@@ -956,13 +956,22 @@ impl App {
                         Self::handle_shell_message_box_mouse(state, edge.is_pressed());
                     }
                     Input::Button(..) => {}
-                    Input::Wheel(_lines) => {
+                    Input::Wheel(lines) => {
+                        if super::shell_menu::shell_menu_wheel(
+                            &state.renderer.gpu,
+                            &state.renderer.bit_font,
+                            &mut state.frontend.main_menu,
+                            &state.match_state.input,
+                            lines,
+                        ) {
+                            return;
+                        }
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         crate::app::updater::notes::wheel(
                             &state.renderer.gpu,
                             &state.frontend.main_menu,
                             &mut state.dialogs,
-                            _lines,
+                            lines,
                         );
                         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                         super::shell_mod_import::wheel(
@@ -970,7 +979,7 @@ impl App {
                             &state.renderer,
                             &mut state.frontend.main_menu,
                             &mut state.dialogs,
-                            _lines,
+                            lines,
                         );
                     }
                 }
@@ -2240,22 +2249,60 @@ impl App {
     /// shell page (a closed combo takes none). The pages left out have no
     /// wheel route.
     fn screen_wheel(state: &mut AppState, screen: ScreenPage, lines: f32) {
-        let in_game = matches!(
-            screen,
-            ScreenPage::InGameShell(_) | ScreenPage::InGameCard | ScreenPage::Battlefield
-        );
-        if !in_game {
-            let (x, y) = state.match_state.input.cursor_px();
-            let now = state.dialogs.now();
-            if crate::ui::shell::page::wheel_popup(state.dialogs.gui_mut(), lines, x, y, now) {
-                return;
-            }
+        // Nothing under VERA's enlarged map preview takes it.
+        if matches!(screen, ScreenPage::NetworkSetup | ScreenPage::Skirmish)
+            && crate::app::frontend::preview_zoom::wheel(
+                &state.platform.window,
+                &mut state.frontend.skirmish_aux,
+                &mut state.dialogs,
+            )
+        {
+            return;
         }
         let chooser_open = state
             .frontend
             .skirmish_shell_state
             .choose_map_modal()
             .is_some();
+        let saved_browser_open = matches!(screen, ScreenPage::NetworkSetup | ScreenPage::Skirmish)
+            && (state
+                .frontend
+                .skirmish_shell_state
+                .saved_seed_browser()
+                .is_some()
+                || state
+                    .frontend
+                    .skirmish_shell_state
+                    .setups_browser()
+                    .is_some());
+        // Only pages presenting `state.dialogs` (and not covered by a separate
+        // overlay or NetworkSetup's own room handler) route open drop-downs here.
+        let dialogs_page = !saved_browser_open
+            && matches!(
+                screen,
+                ScreenPage::MainMenu
+                    | ScreenPage::SinglePlayer
+                    | ScreenPage::MoviesAndCredits
+                    | ScreenPage::MovieList
+                    | ScreenPage::Replays
+                    | ScreenPage::Mods
+                    | ScreenPage::Campaign
+                    | ScreenPage::LanLobby
+                    | ScreenPage::Wol
+                    | ScreenPage::Skirmish
+            )
+            || (matches!(screen, ScreenPage::NetworkSetup) && chooser_open && !saved_browser_open);
+        if dialogs_page {
+            let (x, y) = state.match_state.input.cursor_px();
+            let now = state.dialogs.now();
+            if crate::ui::shell::page::wheel_popup(state.dialogs.gui_mut(), lines, x, y, now) {
+                state.dialogs.gui_mut().drain_events();
+                if matches!(screen, ScreenPage::Wol) {
+                    state.frontend.chrome.status_line_mut().repaint();
+                }
+                return;
+            }
+        }
         match screen {
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             ScreenPage::MainMenu => {
@@ -2266,13 +2313,6 @@ impl App {
                     lines,
                 );
             }
-            // Nothing under VERA's enlarged map preview takes it.
-            ScreenPage::NetworkSetup | ScreenPage::Skirmish
-                if crate::app::frontend::preview_zoom::wheel(
-                    &state.platform.window,
-                    &mut state.frontend.skirmish_aux,
-                    &mut state.dialogs,
-                ) => {}
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::online_driver::setup::wheel(state, lines);
             }
@@ -2299,9 +2339,15 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
-            // The saved-game list, on the menu's page and in the game.
-            ScreenPage::LoadSavedGame | ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
+            // The saved-game list on the main menu's Load Saved Game page.
+            ScreenPage::LoadSavedGame => {
                 state.saved_games.wheel(lines);
+            }
+            // The in-game Save / Load / Delete browser's list.
+            ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
+                if let Some(browser) = state.match_state.menus.saved_game_browser_mut() {
+                    crate::ui::shell::saved_file_input::wheel(browser, lines);
+                }
             }
             // The LAN lobby's lists under the pointer.
             ScreenPage::LanLobby => {
