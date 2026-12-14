@@ -517,10 +517,19 @@ impl Simulation {
             .get(actor_id)
             .map(|actor| actor.owner())
             .ok_or("vehicle captor retired before mission publication")?;
-        let human = self
+        // A house whose `Forces` a Wasm module claims (RFC 0001 6i) places
+        // its units by order: its taken vehicle guards as a player's does
+        // instead of being sent hunting.
+        let guards = self
             .houses
             .get(&owner)
-            .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()));
+            .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()))
+            || crate::sim::ext_modules::module_claims(
+                &self.houses,
+                &self.ext_modules,
+                owner,
+                vera20k_wasm_ext_abi::DOMAIN_FORCES,
+            );
         mission_queue_exact(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
@@ -530,7 +539,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             target_id,
-            crate::sim::mission::MissionId::from_known(if human {
+            crate::sim::mission::MissionId::from_known(if guards {
                 MissionType::Guard
             } else {
                 MissionType::Hunt
@@ -796,6 +805,71 @@ mod tests {
             Some((host, false))
         );
         assert_eq!(operator.passenger_role().transporter(), None);
+    }
+
+    /// A computer house whose `Forces` a Wasm module claims (RFC 0001 6i), as
+    /// a bot seat's are, places its units by order: the vehicle its driver
+    /// takes guards, as a player's does, instead of the computer's Hunt
+    /// (Ares capture `10045B60..10045E2B`). The native AI's house, and one
+    /// whose module claims only the other domains, still send it hunting.
+    #[test]
+    fn a_module_driven_house_s_taken_vehicle_guards() {
+        use crate::sim::mission::MissionId;
+        use vera20k_wasm_ext_abi::{DOMAIN_ALL, DOMAIN_FORCES, Status};
+
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        for (claim, mission) in [
+            (0, MissionType::Hunt),
+            (DOMAIN_ALL & !DOMAIN_FORCES, MissionType::Hunt),
+            (DOMAIN_FORCES, MissionType::Guard),
+            (DOMAIN_ALL, MissionType::Guard),
+        ] {
+            let (mut sim, rules, overlays) =
+                crate::sim::world::entry_test_fixture::fixture_with_rules(
+                    "[Countries]\n0=Americans\n1=Neutral\n\
+                     [Neutral]\nMultiplayPassive=yes\nCanBeDriven=yes\n\
+                     [InfantryTypes]\n2=DRIVER\n[VehicleTypes]\n0=HOST\n\
+                     [DRIVER]\nCanDrive=yes\nStrength=75\nSpeed=4\nSpeedType=Foot\n\
+                     Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+                     [HOST]\nStrength=300\nSpeed=6\nOperator=DRIVER\nPassengers=0\nOpenTopped=yes\n\
+                     Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+                );
+            for country in ["Americans", "Neutral"] {
+                let owner = sim.interner.intern(country);
+                sim.houses
+                    .register(HouseState::new(owner, 0, None, false, 0, 10));
+            }
+            if claim != 0 {
+                assert_eq!(
+                    sim.claim_for_test("Americans", claim as u8, &rules),
+                    Status::Ok
+                );
+            }
+            let driver = sim
+                .spawn_object_at_height("DRIVER", "Americans", 15, 15, 0, 0, &rules)
+                .unwrap();
+            let host = sim
+                .spawn_object_at_height("HOST", "Neutral", 16, 15, 0, 0, &rules)
+                .unwrap();
+            sim.ares_capture_vehicle(
+                driver,
+                host,
+                &rules,
+                Some(&overlays),
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+            let owner = sim.interner.get("Americans").unwrap();
+            assert_eq!(sim.substrate.entities.get(host).unwrap().owner(), owner);
+            let given = sim.substrate.entities.mission(host).unwrap();
+            let given = [given.current(), given.queued()];
+            assert!(
+                given.contains(&MissionId::from_known(mission))
+                    && (mission == MissionType::Hunt
+                        || !given.contains(&MissionId::from_known(MissionType::Hunt))),
+                "claim {claim:#b}: {given:?}"
+            );
+        }
     }
 
     #[test]

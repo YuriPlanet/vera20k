@@ -478,9 +478,9 @@ fn admit_relay_start(
 pub(crate) fn begin_spawned_match(
     state: &mut AppState,
     launch: crate::skirmish_launch::SkirmishLaunchSession,
-    relay: crate::app::frontend::cncnet_spawn::RelaySpawn,
+    relay: crate::app::frontend::spawn_ini::RelaySpawn,
     seed: u32,
-    expected: &crate::app::frontend::cncnet_spawn::SpawnExpectations,
+    expected: &crate::app::frontend::spawn_ini::SpawnExpectations,
 ) -> Result<()> {
     let users: Vec<_> = launch
         .humans

@@ -775,6 +775,60 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Phobos curtain organics, extra tint and deploy carry change damage,
+        // death and the converted object's invulnerability state. Hash the
+        // globals while Phobos plays; a type override enters only when its
+        // resolved tuple differs from the global tuple, so an explicit value
+        // equal to the default does not split a room.
+        if self.phobos() {
+            b"phobos-invulnerability-v1".hash(&mut hasher);
+            let globals = &self.invulnerability_globals;
+            let global_effective =
+                |options: &crate::rules::invulnerability_rules::CurtainTypeOptions,
+                 curtain: &crate::rules::invulnerability_rules::CurtainGlobals| {
+                    (
+                        options.kept_on_deploy.unwrap_or(curtain.kept_on_deploy),
+                        options
+                            .effect_on_organics
+                            .unwrap_or(curtain.effect_on_organics),
+                        options
+                            .kill_warhead
+                            .clone()
+                            .or_else(|| curtain.kill_organics_warhead.clone()),
+                    )
+                };
+            let global_curtains = (
+                global_effective(&Default::default(), &globals.iron_curtain),
+                global_effective(&Default::default(), &globals.force_shield),
+            );
+            let global = (
+                global_curtains,
+                globals.iron_curtain_extra_tint.to_bits(),
+                globals.force_shield_extra_tint.to_bits(),
+            );
+            global.hash(&mut hasher);
+            let type_overrides = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let effective = (
+                        global_effective(
+                            &object.phobos_invulnerability.iron_curtain,
+                            &globals.iron_curtain,
+                        ),
+                        global_effective(
+                            &object.phobos_invulnerability.force_shield,
+                            &globals.force_shield,
+                        ),
+                    );
+                    (effective != global.0)
+                        .then_some(((object.category, object.id.to_ascii_uppercase()), effective))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !type_overrides.is_empty() {
+                type_overrides.hash(&mut hasher);
+            }
+        }
         // A warhead's shield overrides and the global decloak fallback change
         // damage and cloak outcomes. Hash each only when it leaves the stock
         // value, so a stock game keeps its original digest.
@@ -1469,6 +1523,13 @@ impl RuleSet {
                 self.terrain_object_types
                     .iter()
                     .map(|(name, terrain)| (name, &terrain.spawns_tiberium_ext)),
+            )
+            .hash(&mut hasher);
+            b"phobos-terrain-animation-destroy-v1".hash(&mut hasher);
+            Self::by_upper_id(
+                self.terrain_object_types
+                    .iter()
+                    .map(|(name, terrain)| (name, &terrain.phobos_terrain_ext)),
             )
             .hash(&mut hasher);
         }
@@ -3349,6 +3410,24 @@ impl RuleSet {
                 if object.phobos_barracks_exit_cell.is_some() {
                     object.id.to_ascii_uppercase().hash(hasher);
                     object.phobos_barracks_exit_cell.hash(hasher);
+                }
+            }
+            // Phobos `BuildingRadioLink.SyncOwner=` changes whether a building
+            // takes its radio-linked units along. Hash only a non-stock
+            // combination: a global true with no `false` type override keeps
+            // the stock take-along and therefore the older digest.
+            let radio_link_sync = self.general.phobos_building_radio_link_sync_owner;
+            let type_disables = self.object_list.iter().any(|object| {
+                object.phobos_building_radio_link_sync_owner == Some(false)
+            });
+            if !radio_link_sync || type_disables {
+                b"phobos-building-radio-link-sync-owner-v1".hash(hasher);
+                radio_link_sync.hash(hasher);
+                for object in &self.object_list {
+                    if let Some(value) = object.phobos_building_radio_link_sync_owner {
+                        object.id.to_ascii_uppercase().hash(hasher);
+                        value.hash(hasher);
+                    }
                 }
             }
         }

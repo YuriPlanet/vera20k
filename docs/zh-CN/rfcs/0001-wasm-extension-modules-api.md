@@ -392,7 +392,7 @@ bytes: u32,               // 投递区的字节数
 | # | 函数 | 签名 | 语义 | 可用于 |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | 当前帧号；不会失败，直接返回值，没有状态 | all、decide |
-| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | 写入 `[lo, hi]` 的 `i32` 整数，取自模块随机流；在 `on_decide` 中取自按当前这条请求派生的子流（键见 [RFC 4](0001-wasm-extension-modules.md#4-确定性)），不改变主随机流；`lo > hi` 为非法参数；0.1.0 在 `vera_init` 和 `on_rules` 中写入 0 并返回 `Ok` | all、decide |
+| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | 写入 `[lo, hi]` 的 `i32` 整数（跨度可达整个 `i32` 范围），取自模块随机流；在 `on_decide` 中取自按当前这条请求派生的子流（键见 [RFC 4](0001-wasm-extension-modules.md#4-确定性)），不改变主随机流；`lo > hi` 为非法参数；0.1.0 在 `vera_init` 和 `on_rules` 中写入 0 并返回 `Ok` | all、decide |
 | 3 | `log` | `(ptr, len)` | 写一行游戏内日志 | init、rules、all、decide |
 | 4 | `has_kind` | `(table: i32, id: i32) -> i32` | 表 `table`（`Table`）中的 `id` 可用为 1，未知或本局关闭为 0 | init、rules、all、decide |
 | 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | 名字解析为 `i32` ID（8.1）写入 `out`；没有时为 −1 和 `NotFound` | init、rules、all、decide |

@@ -52,6 +52,9 @@ mod order_tests;
 #[path = "ext_modules_production_tests.rs"]
 mod production_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
+#[path = "ext_modules_random_tests.rs"]
+mod random_tests;
+#[cfg(all(test, tests_sim_ext_modules))]
 #[path = "ext_modules_tests.rs"]
 pub(super) mod tests;
 #[cfg(all(test, tests_sim_ext_modules))]
