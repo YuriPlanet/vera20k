@@ -341,6 +341,19 @@ fn an_idle_navy_waits_on_the_side_towards_the_threat() {
     assert_ne!(middle, side);
     assert_eq!(idle(&quiet()), vec![middle]);
     assert_eq!(idle(&on()), vec![side]);
+    // Remembered aircraft within reach take precedence over a closer enemy building.
+    let powr = arena.sim.interner().get("POWR").unwrap();
+    let near_building = [(99, (25, 20), powr)];
+    assert_eq!(
+        threat_from(&view, &memory, &arena.profiles, &on(), &near_building),
+        Some((30, 50)),
+        "remembered aircraft within reach beat a closer enemy building"
+    );
+    assert_eq!(
+        threat_from(&view, &Memory::default(), &arena.profiles, &on(), &near_building),
+        Some((25, 20)),
+        "without remembered aircraft, fall back to the nearest enemy building"
+    );
 }
 
 /// Through a whole think: with the key, the cruisers keep to the water by

@@ -236,8 +236,13 @@ pub(super) fn threat_from(
     );
     cells
         .into_iter()
-        .chain(enemy_buildings.iter().map(|&(_, cell, _)| cell))
         .min_by_key(|&cell| (distance_sq(cell, view.base_center), cell))
+        .or_else(|| {
+            enemy_buildings
+                .iter()
+                .map(|&(_, cell, _)| cell)
+                .min_by_key(|&cell| (distance_sq(cell, view.base_center), cell))
+        })
 }
 
 /// With `AirGuardShips=` and `AirGuardPercent=`, while it remembers enemy

@@ -102,6 +102,7 @@ const PLANT_C4: u8 = 10;
 pub(super) const SIEGE_IDLE: u8 = 11;
 pub(super) const GUARD_AREA: u8 = 12;
 pub(super) const WATCH_MOVE: u8 = 13;
+pub(super) const STRIKE_ATTACK: u8 = 14;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -547,8 +548,22 @@ impl<'a> Orders<'a> {
         self.issue_attack(state, units, enemy.id);
     }
 
+    pub(super) fn strike(&mut self, state: &mut ArmyState, units: &[&Own], enemy: &Seen) {
+        self.issue_attack_kind(state, units, STRIKE_ATTACK, enemy.id);
+    }
+
     fn issue_attack(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
-        let ids = self.needing(state, units, ATTACK, target, None);
+        self.issue_attack_kind(state, units, ATTACK, target);
+    }
+
+    fn issue_attack_kind(
+        &mut self,
+        state: &mut ArmyState,
+        units: &[&Own],
+        kind: u8,
+        target: u64,
+    ) {
+        let ids = self.needing(state, units, kind, target, None);
         self.push(
             ids.into_iter()
                 .map(|attacker_id| Command::Attack {

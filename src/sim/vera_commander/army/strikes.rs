@@ -47,10 +47,11 @@ pub(super) fn strike_air(
     // `AirLessons=` within the reach of its weapons that hit aircraft, if
     // farther.
     const COVER_RADIUS: u16 = 10;
+    const COVER_RADIUS_MAX: i32 = 512;
     let cover_reach = |profile: &Profile| {
         if tuning.air_lessons {
-            u16::try_from(profile.air_range.saturating_add(1))
-                .unwrap_or(u16::MAX)
+            u16::try_from(profile.air_range.saturating_add(1).clamp(0, COVER_RADIUS_MAX))
+                .unwrap_or(COVER_RADIUS_MAX as u16)
                 .max(COVER_RADIUS)
         } else {
             COVER_RADIUS
@@ -153,7 +154,11 @@ pub(super) fn strike_air(
             ));
         }
         state.strike_target = Some(id);
-        orders.attack(state, &ready, target);
+        if tuning.air_lessons {
+            orders.strike(state, &ready, target);
+        } else {
+            orders.attack(state, &ready, target);
+        }
     }
 }
 
@@ -224,17 +229,10 @@ pub(super) fn note_strike_losses(
         .orders
         .iter()
         .filter(|&(id, order)| {
-            order.kind == ATTACK
+            order.kind == STRIKE_ATTACK
                 && order.target == target
                 && frame.saturating_sub(order.frame) < STRIKE_LOSS_FRAMES
                 && !view.own.iter().any(|own| own.id == *id)
-                && !state.wave.contains(id)
-                && !state.relief.contains(id)
-                && !state.raiders.contains_key(id)
-                && !state
-                    .hunt
-                    .as_ref()
-                    .is_some_and(|hunt| hunt.units.contains(id))
         })
         .count();
     if lost == 0 {
@@ -575,7 +573,7 @@ fn approach_reach(
     sight: Option<i32>,
 ) -> Option<i32> {
     if recheck && !contact {
-        range.and(sight)
+        range.zip(sight).map(|(range, sight)| range.min(sight))
     } else {
         range
     }
@@ -879,6 +877,9 @@ mod shore_tests {
         assert_eq!(firing_water((20, 20), (16, 20), 7, coast), Some((10, 20)));
         // A target no ship can hit gets no water at all.
         assert_eq!(approach_reach(true, false, None, Some(7)), None);
+        // Sight wider than weapon range stays within weapon range so the
+        // fleet does not sail out to reacquire a target it cannot shoot.
+        assert_eq!(approach_reach(true, false, Some(5), Some(7)), Some(5));
     }
 
     /// A ship sees a cell a cell short of its sight; past that, or with no

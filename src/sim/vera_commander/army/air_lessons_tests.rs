@@ -316,8 +316,8 @@ fn a_jet_lost_over_a_standing_target_marks_its_place() {
     let mut memory = Memory::default();
     arena.remember(&mut memory, 70, "POWR", (60, 60));
     arena.remember(&mut memory, 71, "POWR", (16, 16));
-    let order = |frame| LastOrder {
-        kind: ATTACK,
+    let order = |kind, frame| LastOrder {
+        kind,
         target: 70,
         frame,
     };
@@ -327,14 +327,20 @@ fn a_jet_lost_over_a_standing_target_marks_its_place() {
             wave: vec![12],
             ..ArmyState::default()
         };
-        // 11: lost; 2: still flying; 12: a tank of the wave; 13: an old
-        // order.
-        for (id, frame) in [(11, 2900), (2, 2900), (12, 2900), (13, 900)] {
+        // 11: lost strike aircraft; 2: still flying; 12: a tank of the wave;
+        // 13: an old strike order; 14: a non-strike attacker (e.g. a ship).
+        for (id, kind, frame) in [
+            (11, STRIKE_ATTACK, 2900),
+            (2, STRIKE_ATTACK, 2900),
+            (12, ATTACK, 2900),
+            (13, STRIKE_ATTACK, 900),
+            (14, ATTACK, 2900),
+        ] {
             state.orders.insert(
                 id,
                 LastOrder {
                     target,
-                    ..order(frame)
+                    ..order(kind, frame)
                 },
             );
         }
@@ -372,7 +378,7 @@ fn through_a_think_a_lost_jet_keeps_the_next_strike_away() {
         state.orders.insert(
             11,
             LastOrder {
-                kind: ATTACK,
+                kind: STRIKE_ATTACK,
                 target: 70,
                 frame: 2900,
             },

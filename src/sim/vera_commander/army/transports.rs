@@ -822,7 +822,7 @@ pub(super) fn lift_seats_needed(
     if !tuning.air_drops || tuning.turtle {
         return 0;
     }
-    if state.drop_fails.len() >= DROP_FAIL_LIMIT
+    if (tuning.drop_lessons && state.drop_fails.len() >= DROP_FAIL_LIMIT)
         || (state.raid > 0 && view.frame.saturating_sub(state.raid_frame) < 300)
     {
         return 0;
@@ -1582,7 +1582,11 @@ pub(super) fn air_drops(
         .iter()
         .any(|drop| matches!(drop.leg, Leg::Boarding | Leg::Ready));
     let money = crate::sim::credit_income::available_money(sim.houses(), view.owner);
-    let fails = state.drop_fails.clone();
+    let fails = if tuning.drop_lessons {
+        state.drop_fails.clone()
+    } else {
+        Vec::new()
+    };
     let lift_type = profiles.lifts().find(|&(type_id, _)| {
         sim.interner()
             .object_type(type_id, rules)
@@ -1625,7 +1629,7 @@ pub(super) fn air_drops(
         || raided
         || in_flight
         || !scouted_base
-        || state.drop_fails.len() >= DROP_FAIL_LIMIT;
+        || (tuning.drop_lessons && state.drop_fails.len() >= DROP_FAIL_LIMIT);
     if total_lifts >= LIFTS_MOST || (build_blocked && !(search && total_lifts == 0)) {
         state.lift_wanted = false;
     } else if frame % LIFT_CHECK_FRAMES < tuning.think_frames.max(1) as u32 || total_lifts > 0 {

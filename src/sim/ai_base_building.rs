@@ -2546,7 +2546,7 @@ fn safe_factory_site(
     {
         return None;
     }
-    let ships: Vec<((u16, u16), i32)> = house
+    let ships: Vec<((u16, u16), i64)> = house
         .vera_commander()?
         .memory
         .objects
@@ -2560,16 +2560,19 @@ fn safe_factory_site(
                 && ship.naval
                 && (ty.naval || ship.land_targeting != 1))
                 .then(|| ground_reach(rules, ship))?;
-            (reach > 0).then_some((object.cell, reach + SHIP_REACH_MARGIN))
+            (reach > 0).then_some((
+                object.cell,
+                i64::from(reach).saturating_add(i64::from(SHIP_REACH_MARGIN)),
+            ))
         })
         .collect();
     let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
     let under_fire = |(x, y): (i32, i32)| {
         ships.iter().any(|&(cell, reach)| {
             let (cx, cy) = (i32::from(cell.0), i32::from(cell.1));
-            let dx = (x - cx).max(cx - (x + width - 1)).max(0);
-            let dy = (y - cy).max(cy - (y + height - 1)).max(0);
-            dx * dx + dy * dy <= reach * reach
+            let dx = i64::from((x - cx).max(cx - (x + width - 1)).max(0));
+            let dy = i64::from((y - cy).max(cy - (y + height - 1)).max(0));
+            dx * dx + dy * dy <= reach.saturating_mul(reach)
         })
     };
     if !under_fire((i32::from(site.0), i32::from(site.1))) {
@@ -3052,7 +3055,6 @@ fn defer_new_defenses(
     if island_most > 0
         && let Some(commander) = house.vera_commander()
         && commander.army.land_reach == Some(false)
-        && !landed_lately(substrate, interner, rules, commander, owner, frame)
     {
         let ground_defenses = house
             .base_plan()
@@ -3066,7 +3068,9 @@ fn defer_new_defenses(
                     && node_building(substrate, owner, node).is_some()
             })
             .count();
-        if ground_defenses >= island_most as usize {
+        if ground_defenses >= island_most as usize
+            && !landed_lately(substrate, interner, rules, commander, owner, frame)
+        {
             return true;
         }
     }
@@ -3144,10 +3148,9 @@ fn landed_lately(
     !landed.is_empty()
         && substrate
             .entities
-            .values_with_status()
+            .values_of_category_with_status(EntityCategory::Structure)
             .any(|(entity, status)| {
                 entity.owner() == owner
-                    && entity.category() == EntityCategory::Structure
                     && status.is_object_alive()
                     && !status.in_limbo()
                     && landed.iter().any(|&cell| {
