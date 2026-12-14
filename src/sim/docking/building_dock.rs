@@ -2036,7 +2036,29 @@ pub(crate) fn mission_repair(
         }
         // 0x0044C836 -> 0x0044C970: a type in none of the five families.
         let plain = !(object.unit_reload || object.hospital || object.armory());
-        return plain.then_some(PLAIN_REPAIR_DELAY_FRAMES);
+        // Phobos 0x44C976 replaces the plain 15 with the bunker's update delay
+        // while its install state is past Idle and before Bunkered.
+        let bunker_delay = if object.bunker && rules.phobos() {
+            building
+                .building
+                .bunker_runtime
+                .map(|runtime| runtime.state())
+                .filter(|state| {
+                    !matches!(
+                        *state,
+                        crate::sim::docking::bunker_install::BunkerState::Idle
+                            | crate::sim::docking::bunker_install::BunkerState::Occupied
+                    )
+                })
+                .map(|_| {
+                    object
+                        .bunker_state_update_delay
+                        .unwrap_or(rules.general.bunker_state_update_delay)
+                })
+        } else {
+            None
+        };
+        return plain.then_some(bunker_delay.unwrap_or(PLAIN_REPAIR_DELAY_FRAMES));
     }
     let depot_mission = sim.substrate.entities.mission(depot)?;
     let status = depot_mission.handler_state();

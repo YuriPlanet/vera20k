@@ -236,7 +236,12 @@ fall between two of those think together on the next one.
   of, such as a Battle Bunker or a garrisoned house, counts as a defense:
   each occupant fires its `OccupyWeapon=` at the rules'
   `OccupyDamageMultiplier=` and `OccupyROFMultiplier=`, and the fire stops
-  only when the building falls (`RateGarrisons=`).
+  only when the building falls (`RateGarrisons=`). VERA AI also counts each
+  side's fire by the `Firepower=` and `ROF=` its house plays with, as its
+  difficulty and country set them (`HouseFire=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off): a Westwood
+  Brutal computer plays the `[Easy]` row, whose `ROF=.8` has it fire a
+  quarter more often, so its units and defenses count a quarter stronger.
 - **Builds.** Its factories build the units that do best against the enemy
   it has seen (`PriorEnemy=` before it has seen any). With `NextGen=yes`
   it limits infantry by headcount and value, including units it started
@@ -303,7 +308,10 @@ fall between two of those think together on the next one.
   its army home against raiders, carries units over the water in
   transports (as many as two trips need, `FerryTransports=`) once those
   aboard outweigh what it knows near the landing by `AttackPercent=`
-  (`FerryOdds=`), sends its ships against what they can reach, strikes with
+  (`FerryOdds=`; VERA AI's transports already out on the water when its
+  land army comes to reach the enemy, as when a bridge is mended behind
+  them, still land and unload, `FinishCrossings=`), sends its ships
+  against what they can reach, strikes with
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
   fire is weak, and sends Terror Drones after enemy vehicles and miners. It
   counts the defenses that stop when it breaks the power plants feeding
