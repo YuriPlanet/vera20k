@@ -313,6 +313,14 @@ pub struct BrainTuning {
     /// puts it. Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub refinery_at_ore: bool,
+    /// Each time one of its harvesters sets out empty, or has stood idle or
+    /// works a spent field, it goes to the ore field that brings the most per
+    /// frame for its trip: the ore's worth, the way there and back, what its
+    /// other harvesters there take first, leaving out fields by the enemy
+    /// or where its harvesters were lost lately
+    /// (`sim::vera_commander::harvester_route`). Off in the stable profile;
+    /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub harvester_route: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -414,6 +422,7 @@ impl Default for BrainTuning {
             smart_macro: true,
             expand_bases: true,
             refinery_at_ore: false,
+            harvester_route: false,
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
@@ -503,6 +512,7 @@ impl BrainTuning {
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
+            harvester_route: section.read_bool("HarvesterRoute", default.harvester_route),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
@@ -915,6 +925,19 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .refinery_at_ore
+        );
+    }
+
+    /// Harvester routes are VERA AI's: the historical commanders' harvesters
+    /// keep searching as before, so their replays and saves stay as they were.
+    #[test]
+    fn harvester_route_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().harvester_route);
+        assert!(!VeraAiRules::built_in().brain_tuning().harvester_route);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .harvester_route
         );
     }
 

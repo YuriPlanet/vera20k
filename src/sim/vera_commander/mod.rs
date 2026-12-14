@@ -29,11 +29,14 @@
 
 mod army;
 mod groups;
+mod harvester_route;
 pub(crate) mod model;
 pub(crate) mod paradrop;
 mod production;
 mod route;
 mod view;
+
+use std::collections::BTreeMap;
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
@@ -82,13 +85,21 @@ impl Dice {
 /// names no further object; a weapon's or an anim's name interned during
 /// play keeps it. Never saved or hashed. A copy of the world starts without
 /// one.
+///
+/// It also holds what each commander keeps between thinks for its
+/// harvesters' trips (`HarvesterRoute=`, [`harvester_route::Routes`]), which
+/// a loaded game rebuilds from the match.
 #[derive(Default)]
 pub struct ProfilesCache {
     kept: Option<KeptProfiles>,
+    routes: BTreeMap<InternedId, harvester_route::Routes>,
+    /// Shared raw ore scan across all VERA AI commanders, refreshed at most
+    /// once every `FIELD_FRAMES`.
+    raw_ore: Option<(u32, Vec<harvester_route::RawOre>)>,
     /// What each commander keeps of its land reach between thinks
     /// (`ReachRefresh=`, [`army::reach::Memo`]); a loaded game starts
     /// without it.
-    reach: std::collections::BTreeMap<InternedId, army::reach::Memo>,
+    reach: BTreeMap<InternedId, army::reach::Memo>,
     #[cfg(test)]
     builds: usize,
 }
@@ -251,6 +262,7 @@ pub fn run_vera_commanders(
             None
         };
         let memo = cache.reach.entry(owner).or_default();
+        let routes = cache.routes.entry(owner).or_default();
         let groups = think_with_cache(
             sim,
             rules,
@@ -262,6 +274,8 @@ pub fn run_vera_commanders(
             forces,
             memo,
             cached_ends,
+            routes,
+            &mut cache.raw_ore,
         );
         state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
         let wanted = state.wanted_building;
@@ -469,6 +483,42 @@ fn think_with(
         controls_forces,
         memo,
         None,
+        &mut harvester_route::Routes::default(),
+        &mut None,
+    )
+}
+
+/// One think: its orders, and its plans in `state`; `routes` is what it
+/// keeps for its harvesters' trips, never saved.
+#[cfg(test)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_and_route(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+    routes: &mut harvester_route::Routes,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with_cache(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        &mut army::reach::Memo::default(),
+        None,
+        routes,
+        &mut None,
     )
 }
 
@@ -487,6 +537,8 @@ fn think_with_cache(
     controls_forces: bool,
     memo: &mut army::reach::Memo,
     broken_ends: Option<&[army::reach::Fallen]>,
+    routes: &mut harvester_route::Routes,
+    raw_ore: &mut Option<(u32, Vec<harvester_route::RawOre>)>,
 ) -> Vec<Vec<CommandEnvelope>> {
     let Some(mut view) = view::View::read_with_memory(
         sim,
@@ -666,7 +718,23 @@ fn think_with_cache(
             );
         }
     }
-    let orders = orders.without_structure_avoidance();
+    let mut orders = orders.without_structure_avoidance();
+    // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
+    // Nothing commits it yet to open a way it cannot drive.
+    if controls_forces && tuning.harvester_route {
+        harvester_route::route(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            routes,
+            raw_ore,
+            &|_, _| false,
+            &mut orders.groups,
+            &mut log,
+        );
+    }
     if state.army.explore_again {
         state.army.explore_again = false;
         state.army.explore_frame = frame;
