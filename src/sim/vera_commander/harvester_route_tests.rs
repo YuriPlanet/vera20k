@@ -5,8 +5,9 @@
 //! field beyond water only on a way the commander has committed to open.
 
 use super::{
-    Choice, Danger, FIELD_GAP, Field, Hauler, IDLE_FRAMES, KEEP_PERCENT, LOSS_AVOID_FRAMES,
-    LOSS_FRAMES, OreCell, Routes, Threats, Why, frames_per_cell, keeps, read_fields, weigh,
+    Choice, Danger, FIELD_FRAMES, FIELD_GAP, Field, Hauler, IDLE_FRAMES, KEEP_PERCENT,
+    LOSS_AVOID_FRAMES, LOSS_FRAMES, OreCell, Routes, Threats, Why, frames_per_cell, keeps,
+    read_fields, weigh,
 };
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::{AiProfile, BrainTuning};
@@ -265,6 +266,131 @@ fn a_harvester_setting_out_goes_to_the_gems_worth_the_drive() {
     );
 }
 
+/// Two harvesters setting out in one think split the fields: the gems that
+/// fill one hold go to the first, and the second, seeing them taken, goes to
+/// the ore.
+#[test]
+fn harvesters_setting_out_together_split_a_small_gem_field() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    // Eight cells of 6 bales: 48, room enough for two harvesters to work
+    // it, but one hold of 40 leaves too little for the second.
+    for x in GEMS.0..GEMS.0 + 8 {
+        place_tiberium_on_map(&mut sim, (x, GEMS.1), ResourceType::Gem, 6);
+    }
+    let first = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let second = harvester(
+        &mut sim,
+        &rules,
+        (PAD.0, PAD.1 + 1),
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut Routes::default(),
+    );
+    assert_eq!(orders.len(), 2, "{orders:?}");
+    let gems = |to: (u16, u16)| to.1 == GEMS.1 && (GEMS.0..GEMS.0 + 8).contains(&to.0);
+    let to_gems: Vec<u64> = orders
+        .iter()
+        .filter(|&&(_, to)| gems(to))
+        .map(|&(id, _)| id)
+        .collect();
+    assert_eq!(to_gems.len(), 1, "one to the gems: {orders:?}");
+    assert!([first, second].contains(&to_gems[0]));
+    assert!(
+        orders.iter().any(|&(_, to)| near(to, ORE)),
+        "the other to the ore: {orders:?}"
+    );
+}
+
+/// The fields read for a think stand for `FIELD_FRAMES`: ore that appears
+/// meanwhile counts from the first think after.
+#[test]
+fn the_fields_are_read_again_after_field_frames() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    set_frame(&mut sim, 3_000);
+    let mut routes = Routes::default();
+    let tuning = tuning(true);
+    let first = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning,
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert!(near(first[0].1, ORE), "{first:?}");
+    // Gems now lie 12 cells off.
+    for y in GEMS.1 - 2..=GEMS.1 + 2 {
+        for x in GEMS.0 - 2..=GEMS.0 + 2 {
+            place_tiberium_on_map(&mut sim, (x, y), ResourceType::Gem, 11);
+        }
+    }
+    let next = harvester(
+        &mut sim,
+        &rules,
+        (PAD.0, PAD.1 + 1),
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    set_frame(&mut sim, 3_000 + FIELD_FRAMES - 30);
+    let cached = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning,
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(cached.len(), 1, "{cached:?}");
+    assert!(near(cached[0].1, ORE), "the fields it read: {cached:?}");
+    let last = harvester(
+        &mut sim,
+        &rules,
+        (PAD.0 + 1, PAD.1 + 1),
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    set_frame(&mut sim, 3_000 + FIELD_FRAMES);
+    let fresh = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning,
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(fresh.len(), 1, "{fresh:?}");
+    assert_eq!(fresh[0].0, last);
+    assert_ne!(fresh[0].0, next);
+    assert!(near(fresh[0].1, GEMS), "read again: {fresh:?}");
+}
+
 /// Where two of its harvesters were just lost, it sends none: the one
 /// setting out goes to the ore instead of the gems. Once the losses are
 /// old, the gems are its again.
@@ -452,6 +578,15 @@ fn a_harvester_idle_for_a_while_is_sent_to_a_field() {
         MinerState::SearchOre,
         0,
     );
+    // Parked by its own search that found nothing, still on its harvest.
+    let waiting = harvester(
+        &mut sim,
+        &rules,
+        (16, 44),
+        MissionType::Harvest,
+        MinerState::WaitNoOre,
+        0,
+    );
     set_frame(&mut sim, 6_000);
     let mut routes = Routes::default();
     let tuning = tuning(true);
@@ -487,9 +622,12 @@ fn a_harvester_idle_for_a_while_is_sent_to_a_field() {
         &mut CommanderState::default(),
         &mut routes,
     );
-    assert_eq!(orders.len(), 1, "{orders:?}");
-    assert_eq!(orders[0].0, parked);
-    assert!(near(orders[0].1, ORE), "{orders:?}");
+    assert_eq!(
+        orders.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        [parked, waiting],
+        "{orders:?}"
+    );
+    assert!(orders.iter().all(|&(_, to)| near(to, ORE)), "{orders:?}");
 }
 
 /// A harvester searching on a field left with less than it has room for
@@ -510,6 +648,46 @@ fn a_harvester_on_a_spent_field_moves_on() {
         MinerState::SearchOre,
         10,
     );
+    set_frame(&mut sim, 3_000);
+    let mut routes = Routes::default();
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert_eq!(orders[0].0, harv);
+    assert!(near(orders[0].1, ORE), "{orders:?}");
+    // Sent off, it is not sent again before `REORDER_FRAMES`, though it has
+    // not left yet.
+    set_frame(&mut sim, 3_030);
+    let again = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert!(again.is_empty(), "{again:?}");
+
+    // A field left with less than it has room for that is still the best
+    // there is: it keeps searching there, no order.
+    let (mut sim, owner) = arena(&rules, &[], &[], &[]);
+    for x in 40..43 {
+        place_tiberium_on_map(&mut sim, (x, 12), ResourceType::Ore, 9);
+    }
+    harvester(
+        &mut sim,
+        &rules,
+        (40, 13),
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        10,
+    );
     let orders = sent(
         &sim,
         &rules,
@@ -518,9 +696,7 @@ fn a_harvester_on_a_spent_field_moves_on() {
         &mut CommanderState::default(),
         &mut Routes::default(),
     );
-    assert_eq!(orders.len(), 1, "{orders:?}");
-    assert_eq!(orders[0].0, harv);
-    assert!(near(orders[0].1, ORE), "{orders:?}");
+    assert!(orders.is_empty(), "27 bales, the best field: {orders:?}");
 
     // On a full field it keeps searching where it is, gems or not.
     let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
@@ -838,6 +1014,11 @@ fn an_unseen_enemy_start_is_the_enemys_doorstep() {
     assert_eq!(
         Threats::read(&view, &memory, &profiles, &[]).danger(&gems),
         Some(Danger::Doorstep)
+    );
+    assert_eq!(
+        Threats::read(&view, &memory, &profiles, &[]).danger(&square(ORE, 11, 25)),
+        None,
+        "its own start place, first, is no doorstep"
     );
     memory.seen_starts.push((GEMS.0 + 14, GEMS.1));
     assert_eq!(
