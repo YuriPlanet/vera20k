@@ -1598,16 +1598,51 @@ fn power_plant_to_splice(
             // helper compares BuildingTypes, so a prerequisite never matches
             // and the advanced plant passes only when it has no prerequisite
             // (`+0x648`, `0x00505368..0x00505379`). Retail NANRCT needs NATECH
-            // and NACNST, so every such house splices NAPOWR.
+            // and NACNST, so every such house splices NAPOWR. Fix Original
+            // Gameplay Bugs hands it the types of those buildings
+            // ([`RuleSet::fixes_original_ai_advanced_power`]).
             _ => index(plants.nod_advanced_power.as_deref())
                 .filter(|&advanced| {
-                    rules
-                        .building_type_at(advanced)
-                        .is_some_and(|advanced| advanced.prerequisite.is_empty())
+                    rules.building_type_at(advanced).is_some_and(|advanced| {
+                        if rules.fixes_original_ai_advanced_power() {
+                            owns_advanced_power_prerequisites(
+                                entities, interner, houses, rules, owner, advanced,
+                            )
+                        } else {
+                            advanced.prerequisite.is_empty()
+                        }
+                    })
                 })
                 .or_else(|| index(plants.nod_regular_power.as_deref())),
         }
     }
+}
+
+/// Under [`RuleSet::fixes_original_ai_advanced_power`]: whether the types of
+/// the buildings of house `owner` (`House+0x6C`, the list `0x004FE7A7..
+/// 0x004FE828` copies) meet every `Prerequisite=` of `advanced`, as
+/// `0x00505360` asks of the types the base plan holds
+/// ([`prerequisites_satisfied`]).
+///
+/// [`prerequisites_satisfied`]: crate::sim::base_plan_generation::prerequisites_satisfied
+fn owns_advanced_power_prerequisites(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    advanced: &ObjectType,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    let owned: Vec<&ObjectType> = house
+        .base_projection()
+        .buildings()
+        .iter()
+        .filter_map(|&id| interner.object_type(entities.get(id)?.type_ref(), rules))
+        .collect();
+    crate::sim::base_plan_generation::prerequisites_satisfied(advanced, &owned, rules)
 }
 
 /// Ares 3.0 replaces the stock choice (`0x004FE782`, six bytes, resuming at
@@ -3030,3 +3065,7 @@ mod tests;
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "ai_base_perimeter_tests.rs"]
 mod perimeter_tests;
+
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "ai_advanced_power_tests.rs"]
+mod advanced_power_tests;
