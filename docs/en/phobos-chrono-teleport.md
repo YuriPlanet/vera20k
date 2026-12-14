@@ -106,7 +106,8 @@ uses `[General] WarpIn=`, while stock keeps using `WarpOut=`.
   `teleport_warp_anim`.
 - `src/sim/movement/teleport_chrono.rs` — pre/post delays and type
   `ChronoDelay`.
-- `src/sim/game_entity.rs` — `warp_in_extra_delay`.
+- `src/sim/game_entity.rs` — the `seldom.warp_in_extra_delay` slot, a
+  `WarpInExtraDelay` owned by `src/sim/movement/teleport_state.rs`.
 - `src/rules/ruleset/config_hash.rs` — `phobos-chrono-teleport-v1` covers all
   of the above.
 

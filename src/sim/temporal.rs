@@ -301,7 +301,7 @@ impl GameEntity {
     #[inline]
     pub fn ai_frozen(&self, status: crate::sim::entity_store::HotStatus) -> bool {
         status.is_warped_out()
-            || self.seldom.warp_in_extra_delay > 0
+            || self.seldom.warp_in_extra_delay.get() > 0
             || (matches!(
                 self.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
@@ -315,7 +315,7 @@ impl GameEntity {
     pub(crate) fn needs_warp_ai(&self, status: crate::sim::entity_store::HotStatus) -> bool {
         self.temporal.chain_head().is_some()
             || status.is_warped_out()
-            || self.seldom.warp_in_extra_delay > 0
+            || self.seldom.warp_in_extra_delay.get() > 0
             || self.is_warping_in()
     }
 
@@ -2056,13 +2056,11 @@ impl Simulation {
         // (`0x004DA54E`), after the object's AI. A live `LastWarpInDelay`
         // therefore freezes that frame and the tail then takes one, so the
         // object resumes on the frame after the count reaches zero.
-        let extra_frozen = match self.substrate.entities.get_mut(id) {
-            Some(entity) if entity.seldom.warp_in_extra_delay > 0 => {
-                entity.seldom.warp_in_extra_delay -= 1;
-                true
-            }
-            _ => false,
-        };
+        let extra_frozen = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .is_some_and(|entity| entity.seldom.warp_in_extra_delay.take_frame());
         if !extra_frozen
             && !self
                 .substrate

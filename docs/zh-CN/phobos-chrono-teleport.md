@@ -92,7 +92,8 @@ Ares 弹头上的抹除动画。非空列表从中选一项；只有一项时上
 - `src/sim/movement/teleport_movement.rs` — `ChronoDelay`、
   `teleport_warp_anim`。
 - `src/sim/movement/teleport_chrono.rs` — 前后硬直与类型 `ChronoDelay`。
-- `src/sim/game_entity.rs` — `warp_in_extra_delay`。
+- `src/sim/game_entity.rs` — `seldom.warp_in_extra_delay` 槽位，其 owner
+  类型 `WarpInExtraDelay` 定义在 `src/sim/movement/teleport_state.rs`。
 - `src/rules/ruleset/config_hash.rs` — `phobos-chrono-teleport-v1` 覆盖以上
   全部输入。
 

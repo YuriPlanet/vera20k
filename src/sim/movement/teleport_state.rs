@@ -102,6 +102,39 @@ impl ChronoWarpDelay {
     }
 }
 
+/// Phobos `FootExt::LastWarpInDelay`: frames a Chronosphere warp-in keeps the
+/// object frozen after its state machine ends (`0x719BD9`). Phobos'
+/// `FootClass::AI` tail (`0x004DA54E`) takes one per frame, so a live count
+/// freezes that frame and the object resumes on the frame after it reaches
+/// zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct WarpInExtraDelay(i32);
+
+impl WarpInExtraDelay {
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+
+    /// Phobos' `max(delay, LastWarpInDelay)`: a new latch never shortens the
+    /// delay an earlier one left running.
+    pub fn keep_until(&mut self, frames: i32) {
+        if frames > self.0 {
+            self.0 = frames;
+        }
+    }
+
+    /// One frame off, answering whether this frame's AI is frozen.
+    pub fn take_frame(&mut self) -> bool {
+        if self.0 > 0 {
+            self.0 -= 1;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Chronosphere warp progression carried on a piggybacked Teleport locomotor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChronoWarp {

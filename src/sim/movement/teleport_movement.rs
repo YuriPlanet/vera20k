@@ -229,7 +229,7 @@ pub(crate) fn teleport_warp_anim(
 }
 
 pub use vera20k_sim_world::sim::movement::teleport_state::{
-    ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState,
+    ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState, WarpInExtraDelay,
 };
 
 impl crate::sim::game_entity::GameEntity {
@@ -1704,7 +1704,7 @@ mod tests {
         .unwrap();
         let mut sim = crate::sim::world::Simulation::new();
         let mut actor = teleport_owner(1, "CLEG", 5, 5);
-        actor.seldom.warp_in_extra_delay = 2;
+        actor.seldom.warp_in_extra_delay.keep_until(2);
         sim.substrate.entities.insert(actor);
         let mut ctx = crate::sim::world::ObjectAiCtx::default();
         let mut changed = false;
@@ -1717,9 +1717,21 @@ mod tests {
                 .get(1)
                 .unwrap()
                 .seldom
-                .warp_in_extra_delay,
+                .warp_in_extra_delay
+                .get(),
             1
         );
+        // A second latch never shortens the delay the first one left running,
+        // so three more frames hold before the object resumes.
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .warp_in_extra_delay
+            .keep_until(3);
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
         assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
         assert!(!sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
         assert_eq!(
@@ -1728,7 +1740,8 @@ mod tests {
                 .get(1)
                 .unwrap()
                 .seldom
-                .warp_in_extra_delay,
+                .warp_in_extra_delay
+                .get(),
             0
         );
     }

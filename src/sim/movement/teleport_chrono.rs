@@ -704,10 +704,7 @@ impl Simulation {
                     warp.set_warping_in(false);
                 }
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    if post_delay > 0 {
-                        entity.seldom.warp_in_extra_delay =
-                            entity.seldom.warp_in_extra_delay.max(post_delay);
-                    }
+                    entity.seldom.warp_in_extra_delay.keep_until(post_delay);
                     entity.set_archive_target(None);
                 }
                 assign_null_destination(
