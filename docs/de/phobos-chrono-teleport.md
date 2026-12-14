@@ -111,13 +111,18 @@ pro Typ für Teleport-Bewegung und werden nur mit Phobos gelesen.
   Owner-Typ `WarpInExtraDelay` steht in `src/sim/movement/teleport_state.rs`.
 - `src/rules/ruleset/config_hash.rs` — `phobos-chrono-teleport-v1` deckt alle
   diese Eingaben ab.
+- `src/sim/snapshot/migration.rs`, `src/sim/snapshot/early_columns.rs` — die
+  Migration `PHOBOS_CHRONO_TELEPORT` (`0xCC1705D7`) füllt den Zähler der
+  Einfrierverzögerung für jeden älteren Schreiber mit Null, so wie diese
+  Partien fortgesetzt wurden.
 
 Regressionstests: `phobos_type_chrono_keys_override_general`,
 `phobos_warp_animation_lists_and_chrono_sparkle_positions`,
 `phobos_type_warp_anim_lists_drive_both_ends_of_a_relocation`,
 `phobos_extra_warp_in_delay_freezes_then_releases`,
 `nonpositive_chrono_sparkle_delay_is_one_frame`,
-`muzzle_flash_positions_read_past_the_stock_ten_slots`.
+`muzzle_flash_positions_read_past_the_stock_ten_slots` und der eingefrorene
+Spielstand `phobos-chrono-teleport.sav`.
 
 ## Reste
 

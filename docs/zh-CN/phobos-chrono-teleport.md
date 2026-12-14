@@ -96,13 +96,17 @@ Ares 弹头上的抹除动画。非空列表从中选一项；只有一项时上
   类型 `WarpInExtraDelay` 定义在 `src/sim/movement/teleport_state.rs`。
 - `src/rules/ruleset/config_hash.rs` — `phobos-chrono-teleport-v1` 覆盖以上
   全部输入。
+- `src/sim/snapshot/migration.rs`、`src/sim/snapshot/early_columns.rs` —
+  `PHOBOS_CHRONO_TELEPORT`（`0xCC1705D7`）迁移为所有更早的存档补零硬直
+  计数，也就是那些对局重载后应处的状态。
 
 回归测试：`phobos_type_chrono_keys_override_general`、
 `phobos_warp_animation_lists_and_chrono_sparkle_positions`、
 `phobos_type_warp_anim_lists_drive_both_ends_of_a_relocation`、
 `phobos_extra_warp_in_delay_freezes_then_releases`、
 `nonpositive_chrono_sparkle_delay_is_one_frame`、
-`muzzle_flash_positions_read_past_the_stock_ten_slots`。
+`muzzle_flash_positions_read_past_the_stock_ten_slots`，以及冻结玩家存档
+`phobos-chrono-teleport.sav`。
 
 ## 残留
 

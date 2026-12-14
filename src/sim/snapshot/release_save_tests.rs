@@ -119,6 +119,7 @@ released_saves! {
     classified_cameos: "classified-cameos", 0xDAF7_AA05, Skirmish;
     phobos_grinder_extras: "phobos-grinder-extras", 0xDB84_1A32, Skirmish;
     phobos_terrain_animation: "phobos-terrain-animation", 0xC3DE_F3C1, Skirmish;
+    phobos_chrono_teleport: "phobos-chrono-teleport", 0xCC17_05D7, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
