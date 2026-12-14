@@ -796,9 +796,9 @@ impl ObjectType {
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
-            #[cfg(feature = "phobos")]
-            phobos_invulnerability:
-                crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section),
+            phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
+            }),
             // Replaced by the ordered retained Type reader in RuleSet.
             lepton_mind_control_offset: DEFAULT_LEPTON_MIND_CONTROL_OFFSET,
             build_cat: section

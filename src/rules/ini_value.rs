@@ -847,6 +847,16 @@ impl IniSection {
         self.fold_rules_values(key, default, parse_read_bool)
     }
 
+    /// Phobos `Valueable<bool>` (`INI_EX::ReadBool`): ReadString(2048), then
+    /// the same first-byte verdict as [`Self::read_bool`]. Absent, empty and
+    /// invalid text keep the current value. The caller opens the Phobos read
+    /// scope, as for the other `read_phobos_*` readers.
+    pub fn read_phobos_bool(&self, key: &str, current: bool) -> bool {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            read_bool_decision(raw).unwrap_or(current)
+        })
+    }
+
     /// Ares Valueable<bool>: ReadString(2048), then the same first-byte
     /// verdict as ReadBool. The string reader trims the copied buffer;
     /// absent, empty and invalid values retain the current field.
