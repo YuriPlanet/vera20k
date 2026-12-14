@@ -456,7 +456,13 @@ seat budgets are separate work).
     (`mcv_deploy::yield_base_hunts`), so Mission_Hunt's deploy arm does not deploy it.
   - `Forces`: team creation and AI triggers (`update_team_creation`), the house's
     teams in `TeamClass::AI` (`team_ai`, the teams stand still), `All_To_Hunt` in the
-    strategy tick, the regroup after an MCV deploys.
+    strategy tick, the regroup after an MCV deploys, the base defense response
+    (`combat::base_defense_response`, so the house's units keep their orders when
+    its base is attacked), and the computer Hunt (a human house's Guard, Move or
+    nothing instead) for a unit that calms down from berserk
+    (`techno_ai::berserk_step`), the survivors, crew and passengers leaving a
+    destroyed building or vehicle (`crew_survival`) and a vehicle its driver takes
+    (Ares, `vehicle_theft`).
   - `Abilities`: the computer-only unit arms: the AI auto-deploy of `Deployer=`
     infantry, `Mission_Hunt`'s computer undeploy, the computer capture arm
     (engineer capture, spy infiltration, garrisoning).
@@ -465,7 +471,8 @@ seat budgets are separate work).
   draw keep running; a building already in the yard when `Production` is claimed is
   still placed; the production mode still steps at exits; `Abilities` has no
   house-level entry (house AI ability orders mostly come through team scripts);
-  ungarrisoning, the base defense response and a capturer's Hunt after capture are
+  ungarrisoning and other computer Hunt arms (a capturer's Hunt after capture,
+  paradrop and unit-delivery riders, Psychic Dominator minions, EMP recovery) are
   not gated; a claimed house's emptied team is not dissolved until the claim goes.
   The lobby does not offer "mod AI" yet (it must send `mod_ai_slots`; an older
   game refuses such a launch, `deny_unknown_fields`).

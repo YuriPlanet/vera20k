@@ -23,7 +23,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
-use crate::sim::world::owner_is_human;
 use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, RevealOutcome, SimSoundEvent, UninitContext};
 use crate::util::fixed_math::SimFixed;
@@ -225,7 +224,7 @@ impl Simulation {
                 effects,
             );
             if let Some(entity) = self.substrate.entities.get(id) {
-                let mission = if owner_is_human(&self.session, &self.houses, entity.owner()) {
+                let mission = if self.crew_takes_human_mission(entity.owner()) {
                     super::MissionType::Guard
                 } else {
                     super::MissionType::Hunt

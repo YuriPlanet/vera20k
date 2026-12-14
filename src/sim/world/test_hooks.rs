@@ -132,6 +132,7 @@ impl Simulation {
             &self.map,
             &self.power_states,
             &mut self.trigger_runtime,
+            &self.ext_modules,
             rules,
             victim_id,
             attacker_id,
