@@ -863,6 +863,7 @@ fn show_skirmish_validation_box(
 pub fn open_choose_map_from_skirmish(
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
     runtime: &mut MultiplayerShellRuntime,
@@ -879,6 +880,7 @@ pub fn open_choose_map_from_skirmish(
     open_choose_map_modal(
         config,
         renderer,
+        Some(shell_art),
         chrome,
         skirmish_shell,
         runtime,
@@ -910,6 +912,7 @@ fn map_view_path(
 pub fn open_choose_map_modal(
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: Option<&mut ShellArt>,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
     runtime: &mut MultiplayerShellRuntime,
@@ -930,6 +933,7 @@ pub fn open_choose_map_modal(
     } else {
         reload_skirmish_catalog(
             config,
+            shell_art,
             skirmish_shell,
             runtime,
             maps,
@@ -1009,8 +1013,16 @@ pub fn refresh_saved_random_maps(
     }
 }
 
+fn should_rescan_skirmish_catalog(assets: &crate::assets::asset_manager::AssetManager) -> bool {
+    // A ClientInstall mod's map list is static for the run and cannot pick up
+    // new loose disk entries; rescanning it would drop kept Online map rows
+    // and re-parse every client map INI on the UI thread.
+    !(assets.client_install().is_some() && assets.mod_dir().is_some())
+}
+
 fn reload_skirmish_catalog(
     config: &crate::app::config::Config,
+    shell_art: Option<&mut ShellArt>,
     skirmish_shell: &mut SkirmishShellState,
     runtime: &mut MultiplayerShellRuntime,
     maps: &mut Maps,
@@ -1038,15 +1050,19 @@ fn reload_skirmish_catalog(
     let Some(assets) = process_assets.scenario_rescan_manager() else {
         return current_record_index;
     };
+    if !should_rescan_skirmish_catalog(assets) {
+        return current_record_index;
+    }
     let Some(records) = scan_skirmish_records(&ra2_dir, assets, strings.table()) else {
         return current_record_index;
     };
     maps.replace_catalog(records);
     crate::app::shell_maps::append_online_records(config, skirmish_shell, maps, process_assets);
     remap_reloaded_catalog_selections(
+        shell_art,
         skirmish_shell,
         runtime,
-        maps.catalog().records(),
+        maps.catalog(),
         skirmish_file.as_deref(),
         runtime_file.as_deref(),
         selected_file.as_deref(),
@@ -1055,20 +1071,29 @@ fn reload_skirmish_catalog(
 }
 
 fn remap_reloaded_catalog_selections(
+    shell_art: Option<&mut ShellArt>,
     skirmish_shell: &mut SkirmishShellState,
     runtime: &mut MultiplayerShellRuntime,
-    records: &[crate::map::skirmish_scenarios::SkirmishScenarioRecord],
+    catalog: &ScenarioCatalog,
     skirmish_file: Option<&str>,
     runtime_file: Option<&str>,
     selected_file: Option<&str>,
     current_record_index: Option<usize>,
 ) -> Option<usize> {
+    if let Some(shell_art) = shell_art {
+        // Catalog slots may have shifted or map files changed in place; clear
+        // the index-keyed preview/briefing cache so Skirmish and Choose Map
+        // redraw fresh metadata.
+        shell_art.clear_map_preview();
+    }
+    let records = catalog.records();
     if let Some(new_idx) = remap_record_index(
         skirmish_file,
         Some(skirmish_shell.selected_map_idx()),
         records,
     ) {
         skirmish_shell.set_selected_map_idx(new_idx);
+        crate::ui::skirmish_shell::fit_rows_to_selected_map(skirmish_shell, catalog.shell_maps());
     }
     if let Some(new_idx) = remap_record_index(runtime_file, Some(runtime.scenario_index()), records)
     {
@@ -1102,16 +1127,23 @@ fn remap_record_index(
     previous: Option<usize>,
     records: &[crate::map::skirmish_scenarios::SkirmishScenarioRecord],
 ) -> Option<usize> {
-    if records.is_empty() {
-        return None;
-    }
     selected_file
         .and_then(|name| {
+            records.iter().position(|record| {
+                !record.is_online() && record.file_name.eq_ignore_ascii_case(name)
+            })
+        })
+        .or_else(|| {
+            let previous = previous?;
             records
                 .iter()
-                .position(|record| record.file_name.eq_ignore_ascii_case(name))
+                .enumerate()
+                .filter(|(_, record)| !record.is_online())
+                .map(|(index, _)| index)
+                .rev()
+                .find(|&index| index <= previous)
+                .or_else(|| records.iter().position(|record| !record.is_online()))
         })
-        .or_else(|| previous.map(|index| index.min(records.len() - 1)))
 }
 
 fn list_cooperative_campaigns(
@@ -2206,6 +2238,16 @@ mod tests {
 
     #[test]
     fn reload_remaps_skirmish_and_runtime_indices_for_cancel() {
+        let mut shell_art = ShellArt::default();
+        let preview = crate::app::frontend::shell_art::EmptyMapPreview {
+            map: 1,
+            hd_setting: false,
+            preview_box: (200, 150),
+            menus_draw: false,
+        };
+        shell_art.show_empty_map_preview(preview);
+        assert!(shell_art.shows_empty_map_preview(preview));
+
         let mut shell = SkirmishShellState::default();
         shell.set_selected_map_idx(1);
         let mut runtime = MultiplayerShellRuntime::initialize(
@@ -2221,15 +2263,16 @@ mod tests {
         );
         runtime.set_scenario_index(1);
 
-        let reloaded = [
+        let catalog = ScenarioCatalog::from_records(vec![
             synthetic_record("AARDVARK.YRM"),
             synthetic_record("ALPHA.YRM"),
             synthetic_record("BRAVO.YRM"),
-        ];
+        ]);
         let chooser_index = remap_reloaded_catalog_selections(
+            Some(&mut shell_art),
             &mut shell,
             &mut runtime,
-            &reloaded,
+            &catalog,
             Some("BRAVO.YRM"),
             Some("BRAVO.YRM"),
             Some("BRAVO.YRM"),
@@ -2239,5 +2282,158 @@ mod tests {
         assert_eq!(chooser_index, Some(2));
         assert_eq!(shell.selected_map_idx(), 2);
         assert_eq!(runtime.scenario_index(), 2);
+        assert!(
+            !shell_art.shows_empty_map_preview(preview),
+            "reloading the catalog must clear the index-keyed preview cache"
+        );
+    }
+
+    #[test]
+    fn remap_never_lands_on_online_rows_on_tail_clamp_or_filename_collision() {
+        let mut online_tail = synthetic_record("ONLINE_EXTRA.MAP");
+        online_tail.source =
+            crate::map::skirmish_scenarios::SkirmishScenarioSource::Online("aaaa".to_string());
+        let mut online_same_name = synthetic_record("DELETED_LOCAL.YRM");
+        online_same_name.source =
+            crate::map::skirmish_scenarios::SkirmishScenarioSource::Online("bbbb".to_string());
+
+        let records = [
+            synthetic_record("ALPHA.YRM"),
+            synthetic_record("BRAVO.YRM"),
+            online_tail,
+            online_same_name,
+        ];
+
+        // Tail clamp: deleted local map previously at index 2 must clamp back
+        // to local index 1, never onto the appended Online row at index 2.
+        assert_eq!(
+            remap_record_index(Some("GONE.YRM"), Some(2), &records),
+            Some(1)
+        );
+        // Filename collision: deleted local copy whose library entry re-joined
+        // as Online must not match the un-downloaded Online row at index 3.
+        assert_eq!(
+            remap_record_index(Some("DELETED_LOCAL.YRM"), Some(2), &records),
+            Some(1)
+        );
+        // Only Online rows present: returns None rather than selecting Online.
+        assert_eq!(
+            remap_record_index(Some("DELETED_LOCAL.YRM"), Some(0), &records[2..]),
+            None
+        );
+    }
+
+    #[test]
+    fn reload_fits_ai_rows_when_fallback_map_has_lower_capacity() {
+        let mut four_player = synthetic_record("BIG.YRM");
+        four_player.player_capacity = 4;
+        let mut two_player = synthetic_record("SMALL.YRM");
+        two_player.player_capacity = 2;
+
+        let initial_catalog = ScenarioCatalog::from_records(vec![two_player.clone(), four_player]);
+        let mut shell = SkirmishShellState::default();
+        shell.set_selected_map_idx(1);
+        crate::ui::skirmish_shell::initialize_rows_for_selected_map(
+            &mut shell,
+            initial_catalog.shell_maps(),
+        );
+        // Occupy 3 AI opponents (4 total players) on BIG.YRM.
+        for slot in 0..3 {
+            shell.opponents_mut()[slot].enabled = true;
+            shell.opponents_mut()[slot].row_type =
+                crate::ui::skirmish_shell::SkirmishAiRowType::Easy;
+        }
+        assert!(crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(
+            shell.opponents(),
+            2
+        ));
+
+        let mut runtime = MultiplayerShellRuntime::initialize(
+            0x0412_0003,
+            &mut ProcessAssets::new(
+                crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+                false,
+            ),
+            None,
+            None,
+            None,
+            crate::app::frontend::skirmish_session::skirmish_global_defaults(&shell),
+        );
+        runtime.set_scenario_index(1);
+
+        // BIG.YRM is deleted; reload falls back to 2-player SMALL.YRM at index 0.
+        let reloaded_catalog = ScenarioCatalog::from_records(vec![two_player]);
+        remap_reloaded_catalog_selections(
+            None,
+            &mut shell,
+            &mut runtime,
+            &reloaded_catalog,
+            Some("BIG.YRM"),
+            Some("BIG.YRM"),
+            Some("BIG.YRM"),
+            Some(1),
+        );
+
+        assert_eq!(shell.selected_map_idx(), 0);
+        assert!(
+            !crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(shell.opponents(), 2),
+            "hidden AI rows beyond the fallback map's capacity must be cleared"
+        );
+    }
+
+    #[test]
+    fn client_install_catalog_skips_rescan_to_keep_downloaded_maps() {
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        use crate::map::source::test_support::TestDirectory;
+
+        let install = audio_test_install("skirmish-rescan-policy");
+        let regular = AssetManager::new(install.path(), MediaArchiveMode::STOCK_DIGITAL)
+            .expect("regular install");
+        assert!(should_rescan_skirmish_catalog(&regular));
+
+        let mod_dir = TestDirectory::new("skirmish-rescan-client-mod");
+        for dir in ["Resources", "INI", "Maps/Standard"] {
+            std::fs::create_dir_all(mod_dir.path().join(dir)).expect("create client mod dir");
+        }
+        mod_dir.write(
+            "Resources/ClientDefinitions.ini",
+            b"[Settings]\nMPMapsPath=INI\\MPMaps.ini\n",
+        );
+        mod_dir.write(
+            "INI/MPMaps.ini",
+            b"[GameModes]\n0=Standard\n[MultiMaps]\n0=Maps\\Standard\\alpha\n\
+              [Maps\\Standard\\alpha]\nDescription=Alpha\nMaxPlayers=2\nGameModes=Standard\n",
+        );
+        mod_dir.write(
+            "Maps/Standard/alpha.map",
+            b"[Waypoints]\n0=10005\n1=20015\n",
+        );
+        mod_dir.write(
+            "MPModesMD.ini",
+            b"[Battle]\n1=GUI:Battle,STT:ModeBattle,MPBattleMD.ini,standard,true\n",
+        );
+        let folder = crate::util::mod_package::ModFolder::open(mod_dir.path(), None)
+            .expect("open mod folder");
+        let definition =
+            crate::assets::mod_definition::ModDefinition::read(&folder).expect("read mod");
+        let resources = crate::assets::asset_manager::mod_resources(
+            &folder,
+            &definition,
+            &crate::util::ini_roots::IniRootConfig::default(),
+        )
+        .expect("mod resources");
+        let client_assets = AssetManager::with_mod(
+            install.path(),
+            Some(mod_dir.path()),
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .expect("open mod assets")
+        .with_mod_sources(&resources);
+        assert!(client_assets.client_install().is_some());
+        assert!(
+            !should_rescan_skirmish_catalog(&client_assets),
+            "ClientInstall catalogs stay static so downloaded Online maps survive Choose Map reopen"
+        );
     }
 }
