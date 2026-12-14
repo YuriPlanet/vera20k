@@ -527,16 +527,24 @@ pub fn astar_code2_chain(
             return clears(chain);
         };
         let mut found_entity: Option<(Option<crate::sim::entity_store::EntitySlot>, u64)> = None;
+        // Phobos `CellClass_CheckPassability_PassableTerrain` (0x483DDF):
+        // an `IsPassable` Terrain object counts as completely passable.
+        let terrain_blocks = || {
+            terrain_objects
+                .id_at_canonical(cell.0, cell.1)
+                .is_some_and(|id| {
+                    terrain_objects
+                        .get(id)
+                        .is_none_or(|terrain| !terrain.is_passable())
+                })
+        };
         if let Some(cell_occ) = occupancy.get(cell.0, cell.1) {
             for occ in cell_occ.iter_layer(layer) {
                 // Native Ground cell-list order: non-building entities ->
                 // ground terrain objects -> building entities. A terrain
                 // object is no Foot and jams the chain before any trailing
                 // building is reached or recorded in `chain.named`.
-                if occ.is_building
-                    && layer == MovementLayer::Ground
-                    && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
-                {
+                if occ.is_building && layer == MovementLayer::Ground && terrain_blocks() {
                     return Ok(chain);
                 }
                 if Some(occ.entity_id) == unlisted {
@@ -550,9 +558,7 @@ pub fn astar_code2_chain(
         let Some((slot_hint, id)) = found_entity else {
             // No entity preceded it on the Ground layer; a terrain object is
             // no Foot and jams the chain.
-            if layer == MovementLayer::Ground
-                && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
-            {
+            if layer == MovementLayer::Ground && terrain_blocks() {
                 return Ok(chain);
             }
             return clears(chain);

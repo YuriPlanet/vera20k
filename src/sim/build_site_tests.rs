@@ -287,3 +287,67 @@ fn a_wall_rebuilds_only_over_its_own_damaged_wall() {
     assert!(!a.cell_clear((11, 10), "GAWALL", Some(americans)));
     assert!(!a.cell_clear((10, 10), "GAWALL", None));
 }
+
+#[test]
+fn phobos_can_be_built_on_ignores_the_terrain_object_and_its_occupy_bits() {
+    use crate::sim::terrain_object::{TerrainObjectState, mark_terrain_raw_occupation};
+
+    let land = "[TerrainTypes]\n0=TREE01\n\
+                [TREE01]\nStrength=100\nCanBeBuiltOn=yes\n[Clear]\nBuildable=yes\nFloat=0%\n";
+    let mut a = arena(land);
+    assert!(a.rules.phobos());
+    let cell = (10i16, 10i16);
+    let state_cell = (cell.0 as u16, cell.1 as u16);
+    let type_ref = a.sim.interner.intern("TREE01");
+    let ty = a
+        .rules
+        .terrain_object_type_case_insensitive("TREE01")
+        .expect("fixture terrain type");
+    let state = TerrainObjectState::new(900, type_ref, state_cell, ty, false, None);
+    a.sim.terrain_objects.insert_constructed(state, false);
+    a.sim.terrain_objects.add_to_cell(900, state_cell);
+    mark_terrain_raw_occupation(&mut a.sim.substrate.raw_cell_occupation, state_cell, 7);
+    let americans = a.house("Americans");
+    assert!(a.cell_clear(cell, "GAPOWR", Some(americans)));
+
+    // A passable buildable Terrain has no occupy bits left; `Some(0)` must
+    // still admit it rather than looking like "no buildable Terrain".
+    let passable_land = "[TerrainTypes]\n0=TREE01\n\
+                         [TREE01]\nStrength=100\nIsPassable=yes\nCanBeBuiltOn=yes\n\
+                         [Clear]\nBuildable=yes\nFloat=0%\n";
+    let mut passable = arena(passable_land);
+    let passable_type = passable
+        .rules
+        .terrain_object_type_case_insensitive("TREE01")
+        .expect("passable fixture terrain type");
+    let passable_ref = passable.sim.interner.intern("TREE01");
+    let mut passable_state =
+        TerrainObjectState::new(902, passable_ref, state_cell, passable_type, false, None);
+    passable_state.set_passable();
+    passable
+        .sim
+        .terrain_objects
+        .insert_constructed(passable_state, false);
+    passable.sim.terrain_objects.add_to_cell(902, state_cell);
+    mark_terrain_raw_occupation(
+        &mut passable.sim.substrate.raw_cell_occupation,
+        state_cell,
+        0,
+    );
+    let passable_house = passable.house("Americans");
+    assert!(passable.cell_clear(cell, "GAPOWR", Some(passable_house)));
+
+    // Same object and bits without `CanBeBuiltOn`: a stock Terrain still
+    // blocks the foundation cell.
+    let mut stock = arena(CLEAR_BUILDABLE);
+    let type_ref = stock.sim.interner.intern("TREE01_STOCK");
+    let stock_state = TerrainObjectState::for_test(901, type_ref, state_cell.0, state_cell.1);
+    stock
+        .sim
+        .terrain_objects
+        .insert_constructed(stock_state, false);
+    stock.sim.terrain_objects.add_to_cell(901, state_cell);
+    mark_terrain_raw_occupation(&mut stock.sim.substrate.raw_cell_occupation, state_cell, 7);
+    let stock_house = stock.house("Americans");
+    assert!(!stock.cell_clear(cell, "GAPOWR", Some(stock_house)));
+}

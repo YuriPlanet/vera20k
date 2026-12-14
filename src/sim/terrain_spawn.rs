@@ -134,7 +134,7 @@ impl TerrainAnimationState {
 
     /// Terrain AI71C730, including the same-visit timer test after a hit.
     /// Stock resets Stage/rate/timer before its forced spread at midpoint11.
-    /// With Phobos on, `TerrainClass_AI_Animated @ 0x0071C84D` resets every
+/// With Phobos on, `TerrainClass_AI_Animated @ 0x0071C84D` resets every
     /// `IsAnimated` type at its `AnimationLength` (or the image-derived half /
     /// quarter) and only a `SpawnsTiberium` type then spreads ore.
     fn tick(
@@ -159,7 +159,7 @@ impl TerrainAnimationState {
         }
         self.current_frame = self.current_frame.wrapping_add(1);
         self.timer.start(now, self.rate);
-        let animation_length = self.animation_length.unwrap_or_else(|| {
+let animation_length = self.animation_length.unwrap_or_else(|| {
             i32::from(self.frame_count) / (2 * (1 + i32::from(self.has_damaged_frames)))
         });
         let reset_at = if phobos {
@@ -210,12 +210,63 @@ pub(crate) fn tick_terrain_object_ai(
     stable_id: u64,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
-) -> Result<(), RuntimeOverlayError> {
+) -> Result<bool, RuntimeOverlayError> {
     let live = rules.ares_form()
         && terrain_objects
             .objects()
             .get(&stable_id)
             .is_some_and(|terrain| terrain.is_live());
+    // Phobos `TerrainClass_AI_Crumbling` (0x71C812) replaces the animated
+    // branch entirely while IsCrumbling is set. Stage advances on native
+    // Start_To_Crumble's two-frame timer; the collapse ends at `Frames / 2`.
+    if terrain_objects
+        .objects()
+        .get(&stable_id)
+        .is_some_and(|terrain| terrain.is_crumbling())
+    {
+        let Some(type_ref) = terrain_objects
+            .objects()
+            .get(&stable_id)
+            .map(TerrainObjectState::type_ref)
+        else {
+            return Ok(false);
+        };
+        let now = session.binary_frame() as i32;
+        let advanced = terrain_objects
+            .object_mut(stable_id)
+            .is_some_and(|terrain| terrain.tick_crumbling(now));
+        if !advanced {
+            return Ok(false);
+        }
+        let Some(ty) = rules.terrain_object_type_case_insensitive(interner.resolve(type_ref))
+        else {
+            return Ok(true);
+        };
+        let frames = i32::from(
+            rules
+                .terrain_spawner_frame_count(interner.resolve(type_ref))
+                .unwrap_or(0),
+        );
+        if frames <= 0 {
+            return Ok(true);
+        }
+        let damaged = i32::from(rules.phobos() && ty.has_damaged_frames());
+        let anim_length = ty.animation_length().unwrap_or(frames / (2 * (damaged + 1)));
+        let value = terrain_objects
+            .objects()
+            .get(&stable_id)
+            .and_then(TerrainObjectState::crumbling_frame)
+            .unwrap_or(0);
+        let current_stage = if ty.is_animated {
+            value.wrapping_add(anim_length.wrapping_mul(damaged + 1))
+        } else {
+            value.wrapping_add(damaged)
+        };
+        // Phobos compares equality with `Frames / 2`; a stage that already
+        // passed it (explicit AnimationLength) must still finish rather than
+        // strand a zero-health object in Logic forever.
+        return Ok(current_stage.wrapping_add(1) >= frames / 2);
+    }
     tick_terrain_animation(
         playfield_bounds,
         playfield_size_height,
@@ -272,7 +323,7 @@ pub(crate) fn tick_terrain_object_ai(
             rules,
         );
     }
-    Ok(())
+    Ok(false)
 }
 
 /// TerrainClass::AI71C730's IsAnimated draw, stage step and ore emission.
@@ -328,6 +379,9 @@ fn tick_terrain_animation(
         || terrain_objects.spawning_cells().contains(&cell),
         |ty| ty.spawns_tiberium,
     );
+    // Phobos `AnimationLength` and the damaged-frame quarter are per type and
+    // seeded into the retained animation state by
+    // [`seed_terrain_spawner_animation`].
     let fired = {
         let Some((spawner, _, _)) = terrain_objects.animation_with_indexes_mut(stable_id) else {
             return Ok(());
@@ -630,6 +684,14 @@ pub fn construct_terrain_objects_with_rules(
     sim.terrain_objects.configure_cell_grid(cell_grid);
     sim.terrain_objects.clear();
 
+    let (rules_phobos, tibtree_passable, terrain_passable) = {
+        let rules = rules.rules();
+        (
+            rules.phobos(),
+            rules.general.tibtree_is_passable,
+            rules.general.terrain_is_passable,
+        )
+    };
     let mut constructed = 0usize;
     for obj in terrain_objects {
         let Some((t, constructor)) = rules.find_or_allocate(&obj.name)? else {
@@ -659,6 +721,13 @@ pub fn construct_terrain_objects_with_rules(
             sim.map.resolved_terrain.as_ref(),
         )
         .with_native_unique_id(native_unique_id);
+        // Phobos `TerrainClass_SetOccupyBit_PassableTerrain` (0x71C110)
+        // skips the whole occupy-bit body, so neither the raw plane nor the
+        // projected cell value receives the type's terrain bits.
+        let mut terrain_state = terrain_state;
+        if rules_phobos && t.is_passable(tibtree_passable, terrain_passable) {
+            terrain_state.set_passable();
+        }
         // Query only a reached PlaceDown: the zero sentinel skips Unlimbo
         // entirely, even when its retained type has an unsupported list.
         let cells = if terrain_state.is_live() {

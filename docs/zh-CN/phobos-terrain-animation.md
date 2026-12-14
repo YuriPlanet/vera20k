@@ -33,8 +33,7 @@ DestroySound=TERRDIE               ; 摧毁时播放的 VocClass 条目
 
 ## 残留
 
-- `HasDamagedFrames=yes` 只影响默认循环长度。Phobos 的受损帧偏移及其崩解帧分支（`TerrainClass_Draw_PickFrame @ 0x0071C1FE` 与 `TerrainClass_AI_Crumbling @ 0x0071C812`）尚未移植；VERA 保留原版选帧，因此受损的动画地形可能显示图像的另一半。
-- 本链条不读取 `HasCrumblingFrames=` 和 `CrumblingSound=`。
+- `HasDamagedFrames=yes` 在本页只影响默认循环长度；受损帧偏移、崩解帧分支（`TerrainClass_Draw_PickFrame @ 0x0071C1FE` 与 `TerrainClass_AI_Crumbling @ 0x0071C812`）以及 `HasCrumblingFrames=`/`CrumblingSound=` 属于[地形对象的损伤帧、倒塌动画与可通行/可建造](phobos-terrain-objects.md)。
 - `AnimationLength=0` 是允许读入的整数，但无法构成可用循环；请视为不支持的自定义数据。
 
 这些字段按类型保留在规则流程的所有者中；只有 Phobos 开关打开时才进入模拟配置哈希，并随保留的规则记录跨越存档边界。开关关闭的存档精确重放原版动画；开启的存档保留自定义循环与摧毁特效。

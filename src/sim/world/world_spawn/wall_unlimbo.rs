@@ -207,6 +207,10 @@ impl Simulation {
             return rejected;
         }
         self.sell_owned_walls_before_building_unlimbo(id, (rx, ry), rules, registry, effects);
+        // Phobos overlay Unlimbo arm: a `CanBeBuiltOn` Terrain at the wall's
+        // cell is removed before the overlay mark so the shared cell list no
+        // longer has to carry both.
+        self.remove_buildable_terrain_under(id, rules);
         let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return rejected;
         };
