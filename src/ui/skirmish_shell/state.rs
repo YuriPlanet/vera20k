@@ -150,6 +150,7 @@ pub struct SkirmishShellState {
 pub struct SkirmishProfileChoice {
     pub id: String,
     pub label: String,
+    pub description: String,
     pub active: bool,
 }
 

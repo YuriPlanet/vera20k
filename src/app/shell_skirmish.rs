@@ -1939,7 +1939,7 @@ pub fn update_skirmish_shell_status_help(
     x: i32,
     y: i32,
 ) {
-    use crate::ui::skirmish_shell::{SkirmishHoverTarget, page};
+    use crate::ui::skirmish_shell::{SkirmishComboId, SkirmishComboItem, SkirmishHoverTarget, page};
     let gui = dialogs.gui();
     if page::pointer_held(gui) {
         return;
@@ -1947,14 +1947,28 @@ pub fn update_skirmish_shell_status_help(
     let entries = maps.catalog().shell_maps();
     let root = dialogs.root_in(page::DIALOG);
     let target = page::hover_target(gui, root, skirmish_shell, entries, x, y);
-    let key = target.and_then(|target| {
-        crate::ui::skirmish_shell::status_help_key_for_hover_with_catalog(
-            target,
-            Some(&skirmish_shell.country_catalog()),
-        )
+    let profile_help = match target {
+        Some(SkirmishHoverTarget::ComboItem {
+            id: SkirmishComboId::ProfileMenu,
+            item: SkirmishComboItem::ProfileChoice(index),
+        }) => skirmish_shell
+            .profile_choices()
+            .get(index)
+            .map(|choice| choice.description.trim())
+            .filter(|desc| !desc.is_empty())
+            .map(str::to_owned),
+        _ => None,
+    };
+    let text = profile_help.unwrap_or_else(|| {
+        let key = target.and_then(|target| {
+            crate::ui::skirmish_shell::status_help_key_for_hover_with_catalog(
+                target,
+                Some(&skirmish_shell.country_catalog()),
+            )
+        });
+        let preview = target == Some(SkirmishHoverTarget::MapPreview0x468);
+        status_help(shell_art, strings, key, preview)
     });
-    let preview = target == Some(SkirmishHoverTarget::MapPreview0x468);
-    let text = status_help(shell_art, strings, key, preview);
     if skirmish_shell.statics_mut().hover(&text, Instant::now()) {
         window.request_redraw();
     }

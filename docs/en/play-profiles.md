@@ -8,12 +8,14 @@ lang: en
 
 Play Profiles let you bundle your preferred Skirmish rules, per-superweapon limits,
 HUD and widget toggles, visual and control preferences, and which controls appear in
-the Skirmish **Game Options** box into named presets you can switch between or share.
+both Skirmish **Game Options** and Main Menu **Options** into named presets you can
+switch between or share.
 
 ## Opening and switching Play Profiles
 
 - **Quick switch in Skirmish:** use the **Profile** dropdown right on the Skirmish
-  setup screen (`Profile: Default`) to switch profiles in two clicks, or pick
+  setup screen (`Profile: Default`) to switch profiles in two clicks — hovering any
+  entry shows its short description in the bottom status strip — or pick
   **Customize Profiles…** at the bottom of the dropdown to jump straight to the
   Profiles screen (clicking **Back** returns to Skirmish).
 - **From Options:** open **Options → Profiles** on the main menu to switch, copy,
@@ -23,21 +25,27 @@ the Skirmish **Game Options** box into named presets you can switch between or s
 
 Three starter profiles are always available:
 
-- **Default** (`default`): your normal `VERA.INI` base layer with a streamlined
-  11-control Skirmish Game Options box (keeping **Tech Level**, **Superweapon Limit**,
-  and the per-superweapon **Superweapons** page tucked away unless enabled or modified).
-  Ordinary changes you make in Options or Skirmish stay in `VERA.INI`; you can
-  customize its Skirmish menu or add explicit overrides in **Customize**, click **Copy
-  Profile** while it is active to snapshot your current non-default settings into a new
-  custom profile, or click **Reset Default** twice to restore standard Skirmish and
-  Default settings.
+- **Default** (`default`): your normal `VERA.INI` base layer with a clean single-page
+  Skirmish Game Options box showing the 4 everyday checkboxes (**Bases**, **Fog of War**,
+  **Multi-Engineer**, **Harvester Truce**) and a streamlined Main Menu **Options**
+  screen (core Display, Difficulty, UI, Audio, **Keyboard**, **General** with
+  **Language** and **Check for Updates**, **Profiles**, and **Mods** — keeping
+  **Enhancements**, **Experimental**, **Extensions**, and extra VERA toggles tucked
+  away unless enabled or modified). Ordinary changes you make in Options or Skirmish
+  stay in `VERA.INI`; you can customize its Skirmish or Options menu or add explicit
+  overrides in **Customize**, click **Copy Profile** while it is active to snapshot your
+  current non-default settings into a new custom profile, or click **Reset Default**
+  twice to restore standard Skirmish and Default settings.
 - **Classic YR** (`classic-yr`): a read-only preset tuned for original Red Alert 2:
   Yuri's Revenge gameplay (original pathfinding, original AI, no extra upgrade crates
-  or terrain deformation) with a compact 5-control Skirmish Game Options box.
+  or terrain deformation) with a compact 5-control Skirmish Game Options box and
+  classic Main Menu **Options** (**Original 4:3 Shape**, **Smooth unit movement**, and
+  **Original YR Style** shown; advanced VERA subpages hidden).
 - **Skirmish Sandbox** (`skirmish-sandbox`): a read-only preset for chaotic offline
   Skirmish matches (high superweapon and upgrade crate limits, extra upgrade crates,
-  terrain deformation, cheat codes, auto repair, building production queue, and all
-  16 Skirmish Game Options controls pinned).
+  terrain deformation, cheat codes, auto repair, building production queue, all 16
+  Skirmish Game Options controls pinned, and all Main Menu **Options** pages and extras
+  shown).
 
 Editing a read-only built-in profile in **Customize** — or changing a Skirmish Game
 Option or an Options setting owned by the active preset — automatically forks it into a
@@ -57,14 +65,17 @@ deliberate second click.
   setting, your previous personal value is stored locally and automatically restored
   when you switch to a profile that does not override it (or delete / unset that
   override).
-- **Active rules are never hidden silently:** if a Skirmish Game Option (or any
+- **Active settings are never hidden silently:** if a Skirmish Game Option (or any
   per-superweapon limit) has a non-default live value, Skirmish **Game Options**
-  automatically surfaces that control even when the profile hides it, so non-standard
-  rules remain visible before you start a match.
+  automatically surfaces that control even when the profile hides it. Likewise, Main
+  Menu **Options** automatically surfaces any hidden page or extra control whose live
+  `VERA.INI` value differs from stock defaults (outside overrides explicitly owned by
+  the active profile), and always keeps **Keyboard**, **General** (**Language** and
+  **Check for Updates**), **Profiles**, and **Mods** accessible.
 
-## Customizing settings and Skirmish visibility
+## Customizing settings and menu visibility
 
-Choose **Customize** on any profile to open two simple, single-click views:
+Choose **Customize** on any profile to open three simple, single-click views:
 
 - **Skirmish Menu:** lists every Skirmish Game Options control on one screen with clear
   **Shown** / **Hidden** labels. Hover any row to read its description, and single-click
@@ -73,6 +84,11 @@ Choose **Customize** on any profile to open two simple, single-click views:
   with its dedicated final **Superweapons** page), Game Options paginates automatically
   with **Previous** / **Next**, the **Left** / **Right** / **Page Up** / **Page Down**
   keys, and the mouse wheel.
+- **Options Menu:** lists all 16 optional Main Menu **Options** pages (**Enhancements**,
+  **Experimental**, **Extensions**) and extra main/General controls on one screen with
+  1-click **Shown** / **Hidden** toggles. Opening **Customize** from Main Menu
+  **Options → Profiles** opens directly to this tab; opening from Skirmish opens to
+  **Skirmish Menu**.
 - **Settings:** lists portable gameplay, HUD, visual, and control settings. Settings
   explicitly set by this profile are highlighted with `*`, while settings the profile
   leaves untouched appear muted (**Unchanged** on inactive profiles, or your current
@@ -176,6 +192,11 @@ Options). Quick Match always uses standardized rules.
       "ExtraUpgradeCrates",
       "TerrainDeformation",
       "AutoRepair"
+    ],
+    "options_menu": [
+      "EnhancementsPage",
+      "ShiftQueue",
+      "WideMainMenu"
     ]
   }
 }

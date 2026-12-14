@@ -954,6 +954,7 @@ pub(crate) fn commit_keyboard_close(
     match parent {
         KeyboardParent::Launcher => crate::app::shell_main_menu::open_launcher_options_dialog(
             &state.platform,
+            &state.config,
             &state.renderer,
             &mut state.shell_art,
             &mut state.frontend.chrome,

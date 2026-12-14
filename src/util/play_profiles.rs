@@ -197,22 +197,16 @@ impl SkirmishControlKey {
         Self::AutoRepair,
     ];
 
-    /// Controls shown by default in Skirmish Game Options (keeps everyday
-    /// Skirmish setup simple; `TechLevel`, `SuperweaponLimit`, and the
-    /// per-superweapon page live in `Skirmish Sandbox` or can be enabled in
-    /// Profiles → Customize → Skirmish Menu).
-    pub const DEFAULT_VISIBLE: [Self; 11] = [
-        Self::UpgradeCrateLimit,
+    /// Controls shown by default in Skirmish Game Options: four everyday
+    /// Skirmish checkboxes on a single clean page (no sliders or pagination).
+    /// Sandbox and power-user controls live in `Skirmish Sandbox`, `Classic YR`,
+    /// or Profiles → Customize → Skirmish Menu, and any non-default live rule
+    /// surfaces automatically.
+    pub const DEFAULT_VISIBLE: [Self; 4] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
         Self::HarvesterTruce,
-        Self::NoHarvesterAutoAttack,
-        Self::TerrainDeformation,
-        Self::SkirmishCheats,
-        Self::ExtraUpgradeCrates,
-        Self::FixOriginalBugs,
-        Self::Pathfinding,
     ];
 
     /// Compact retail-only Skirmish controls for the Classic YR starter preset.
@@ -257,6 +251,266 @@ impl SkirmishControlKey {
             self,
             Self::SuperweaponLimit | Self::TechLevel | Self::UpgradeCrateLimit
         )
+    }
+}
+
+/// Optional Main Menu → Options pages and controls controlled by a Play
+/// Profile's `visible.options_menu` allowlist.
+///
+/// Core display/audio/retail controls on the main Options screen, `Language`
+/// and `Check for Updates` on `General`, and the essential rail buttons
+/// (`Keyboard`, `General`, `Profiles`, `Mods`, `Main Menu`) always stay
+/// accessible so no profile can trap a player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OptionsControlKey {
+    /// Optional right-rail `Enhancements` page.
+    EnhancementsPage,
+    /// Optional right-rail `Experimental` page.
+    ExperimentalPage,
+    /// Optional right-rail `Extensions` page.
+    ExtensionsPage,
+    /// `Original 4:3 Shape` checkbox on the main Options screen.
+    OriginalShape,
+    /// `Smooth unit movement` checkbox on the main Options & General screens.
+    RenderInterpolation,
+    /// `Shift-Click Batch Queue` checkbox on the main Options screen.
+    ShiftQueue,
+    /// `Building Production Queue` checkbox on the main Options screen.
+    BuildingProductionQueue,
+    /// `Font` selector on the `General` page.
+    Font,
+    /// `HD Art` selector on the `General` page.
+    HdLook,
+    /// `Original YR Style` checkbox on the `General` page.
+    YrOriginalStyle,
+    /// `Widescreen Menus` checkbox on the `General` page.
+    WideMainMenu,
+    /// `Smooth Online Menus` checkbox on the `General` page.
+    SmoothOnlineMenus,
+    /// `HD Map Previews` checkbox on the `General` page.
+    HdMapPreviews,
+    /// `VERA Icon` checkbox on the `General` page.
+    VeraIcon,
+    /// `Skip Intro` checkbox on the `General` page.
+    SkipIntro,
+    /// `Show String Keys` checkbox on the `General` page.
+    ShowStringKeys,
+}
+
+impl OptionsControlKey {
+    /// Canonical list of all optional Main Menu → Options pages and controls.
+    pub const ALL: [Self; 16] = [
+        Self::EnhancementsPage,
+        Self::ExperimentalPage,
+        Self::ExtensionsPage,
+        Self::OriginalShape,
+        Self::RenderInterpolation,
+        Self::ShiftQueue,
+        Self::BuildingProductionQueue,
+        Self::Font,
+        Self::HdLook,
+        Self::YrOriginalStyle,
+        Self::WideMainMenu,
+        Self::SmoothOnlineMenus,
+        Self::HdMapPreviews,
+        Self::VeraIcon,
+        Self::SkipIntro,
+        Self::ShowStringKeys,
+    ];
+
+    /// Optional Main Menu → Options items shown on `Default`: none, keeping the
+    /// starter Options menu uncluttered for beginners (core Display/Game/UI/Audio,
+    /// Keyboard, General with Language + Check for Updates, Profiles, Mods, Back).
+    pub const DEFAULT_VISIBLE: [Self; 0] = [];
+
+    /// Optional Main Menu → Options items shown on `Classic YR`: classic display
+    /// and original style toggles without VERA's advanced subpages.
+    pub const CLASSIC_VISIBLE: [Self; 3] = [
+        Self::OriginalShape,
+        Self::RenderInterpolation,
+        Self::YrOriginalStyle,
+    ];
+
+    pub const fn bit(self) -> u32 {
+        1u32 << (self as u32)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EnhancementsPage => "EnhancementsPage",
+            Self::ExperimentalPage => "ExperimentalPage",
+            Self::ExtensionsPage => "ExtensionsPage",
+            Self::OriginalShape => "OriginalShape",
+            Self::RenderInterpolation => "RenderInterpolation",
+            Self::ShiftQueue => "ShiftQueue",
+            Self::BuildingProductionQueue => "BuildingProductionQueue",
+            Self::Font => "Font",
+            Self::HdLook => "HdLook",
+            Self::YrOriginalStyle => "YrOriginalStyle",
+            Self::WideMainMenu => "WideMainMenu",
+            Self::SmoothOnlineMenus => "SmoothOnlineMenus",
+            Self::HdMapPreviews => "HdMapPreviews",
+            Self::VeraIcon => "VeraIcon",
+            Self::SkipIntro => "SkipIntro",
+            Self::ShowStringKeys => "ShowStringKeys",
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|key| key.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::EnhancementsPage => "VERA:Enhancements",
+            Self::ExperimentalPage => "VERA:Experimental",
+            Self::ExtensionsPage => "VERA:ExtensionsOptions",
+            Self::OriginalShape => "VERA:OriginalShape",
+            Self::RenderInterpolation => "VERA:RenderInterpolation",
+            Self::ShiftQueue => "VERA:ShiftQueue",
+            Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
+            Self::Font => "VERA:Font",
+            Self::HdLook => "VERA:HdLook",
+            Self::YrOriginalStyle => "VERA:YrOriginalStyle",
+            Self::WideMainMenu => "VERA:WideMainMenu",
+            Self::SmoothOnlineMenus => "VERA:SmoothOnlineMenus",
+            Self::HdMapPreviews => "VERA:HdMapPreviews",
+            Self::VeraIcon => "VERA:VeraIcon",
+            Self::SkipIntro => "VERA:SkipIntro",
+            Self::ShowStringKeys => "VERA:ShowStringKeys",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::EnhancementsPage => "VERA:EnhancementsHelp",
+            Self::ExperimentalPage => "VERA:ExperimentalHelp",
+            Self::ExtensionsPage => "VERA:ExtensionsOptionsHelp",
+            Self::OriginalShape => "VERA:OriginalShapeHelp",
+            Self::RenderInterpolation => "VERA:RenderInterpolationHelp",
+            Self::ShiftQueue => "VERA:ShiftQueueHelp",
+            Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
+            Self::Font => "VERA:FontHelp",
+            Self::HdLook => "VERA:HdLookHelp",
+            Self::YrOriginalStyle => "VERA:YrOriginalStyleHelp",
+            Self::WideMainMenu => "VERA:WideMainMenuHelp",
+            Self::SmoothOnlineMenus => "VERA:SmoothOnlineMenusHelp",
+            Self::HdMapPreviews => "VERA:HdMapPreviewsHelp",
+            Self::VeraIcon => "VERA:VeraIconHelp",
+            Self::SkipIntro => "VERA:SkipIntroHelp",
+            Self::ShowStringKeys => "VERA:ShowStringKeysHelp",
+        }
+    }
+}
+
+/// Compact bitset of visible [`OptionsControlKey`] items for Main Menu → Options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionsMenuVisibility(u32);
+
+impl Default for OptionsMenuVisibility {
+    fn default() -> Self {
+        Self::default_visible()
+    }
+}
+
+impl OptionsMenuVisibility {
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    pub const fn default_visible() -> Self {
+        Self::from_slice(&OptionsControlKey::DEFAULT_VISIBLE)
+    }
+
+    pub const fn classic_visible() -> Self {
+        Self::from_slice(&OptionsControlKey::CLASSIC_VISIBLE)
+    }
+
+    pub const fn all() -> Self {
+        Self::from_slice(&OptionsControlKey::ALL)
+    }
+
+    pub const fn from_slice(mut keys: &[OptionsControlKey]) -> Self {
+        let mut bits = 0u32;
+        while let [first, rest @ ..] = keys {
+            bits |= first.bit();
+            keys = rest;
+        }
+        Self(bits)
+    }
+
+    pub const fn contains(self, key: OptionsControlKey) -> bool {
+        (self.0 & key.bit()) != 0
+    }
+
+    pub fn insert(&mut self, key: OptionsControlKey) {
+        self.0 |= key.bit();
+    }
+
+    pub const fn with(self, key: OptionsControlKey) -> Self {
+        Self(self.0 | key.bit())
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Number of optional right-rail subpage buttons (`Enhancements`,
+    /// `Experimental`, `Extensions`) currently shown on `LauncherMain`.
+    pub const fn optional_subpage_count(self) -> u32 {
+        self.contains(OptionsControlKey::EnhancementsPage) as u32
+            + self.contains(OptionsControlKey::ExperimentalPage) as u32
+            + self.contains(OptionsControlKey::ExtensionsPage) as u32
+    }
+}
+
+/// Map a portable setting key from [`SETTING_SPECS`] to the optional Main Menu
+/// → Options control or subpage that hosts it, if any.
+pub fn options_control_for_setting(key: &str) -> Option<OptionsControlKey> {
+    use OptionsControlKey as O;
+    match key {
+        "OriginalShape" => Some(O::OriginalShape),
+        "RenderInterpolation" => Some(O::RenderInterpolation),
+        "ShiftQueue" => Some(O::ShiftQueue),
+        "BuildingProductionQueue" => Some(O::BuildingProductionQueue),
+        "YROriginalStyle" => Some(O::YrOriginalStyle),
+        "WideMainMenu" => Some(O::WideMainMenu),
+        "SmoothOnlineMenus" => Some(O::SmoothOnlineMenus),
+        "HdMapPreviews" => Some(O::HdMapPreviews),
+        "Sidebar"
+        | "SidebarColumns"
+        | "HealthBars"
+        | "ColorVisionMode"
+        | "HouseColorStrength"
+        | "AutoRepair"
+        | "RightClickOrders"
+        | "HdRadar"
+        | "MinimapBeacons"
+        | "CompactSuperTimers"
+        | "MouseWheelZoom"
+        | "DetailedEvaText"
+        | "GroupedSuperTimers"
+        | "ConvenienceHelp"
+        | "ScrollWheelQueue"
+        | "SkirmishCheats" => Some(O::EnhancementsPage),
+        "SmoothSidebar"
+        | "ExperimentalMaster"
+        | "SidebarSixTabs"
+        | "PerFactoryQueues"
+        | "LeftSupportPowerBar"
+        | "LeftSupportPowerLayout"
+        | "LeftSupportPowerScale"
+        | "LeftSupportPowerNumbers"
+        | "BuildPerimeter" => Some(O::ExperimentalPage),
+        "CommanderFeedback"
+        | "CustomEndGameBanner"
+        | "CustomEndGameScore"
+        | "CustomEndGameMovie"
+        | "OriginalAI" => Some(O::ExtensionsPage),
+        _ => None,
     }
 }
 
@@ -934,6 +1188,9 @@ pub struct VisibleControls {
     /// Ordered Skirmish Game Options controls shown in the popup.
     /// `None` uses [`SkirmishControlKey::DEFAULT_VISIBLE`].
     pub skirmish_game_options: Option<Vec<SkirmishControlKey>>,
+    /// Optional Main Menu → Options pages and controls shown by this profile.
+    /// `None` uses [`OptionsControlKey::DEFAULT_VISIBLE`].
+    pub options_menu: Option<Vec<OptionsControlKey>>,
 }
 
 impl VisibleControls {
@@ -959,6 +1216,44 @@ impl VisibleControls {
         let list = self
             .skirmish_game_options
             .get_or_insert_with(|| SkirmishControlKey::DEFAULT_VISIBLE.to_vec());
+        if visible {
+            if !list.contains(&control) {
+                list.push(control);
+            }
+        } else {
+            list.retain(|each| *each != control);
+        }
+    }
+
+    /// Effective list of optional Main Menu → Options pages and controls.
+    pub fn effective_options_menu(&self) -> Vec<OptionsControlKey> {
+        match &self.options_menu {
+            Some(list) => list.clone(),
+            None => OptionsControlKey::DEFAULT_VISIBLE.to_vec(),
+        }
+    }
+
+    /// Effective bitset of visible optional Main Menu → Options pages and controls.
+    pub fn effective_options_menu_visibility(&self) -> OptionsMenuVisibility {
+        match &self.options_menu {
+            Some(list) => OptionsMenuVisibility::from_slice(list),
+            None => OptionsMenuVisibility::default_visible(),
+        }
+    }
+
+    /// Whether `control` is currently shown in Main Menu → Options.
+    pub fn shows_options_control(&self, control: OptionsControlKey) -> bool {
+        match &self.options_menu {
+            Some(list) => list.contains(&control),
+            None => OptionsControlKey::DEFAULT_VISIBLE.contains(&control),
+        }
+    }
+
+    /// Toggle whether `control` is shown in Main Menu → Options.
+    pub fn set_options_control_visible(&mut self, control: OptionsControlKey, visible: bool) {
+        let list = self
+            .options_menu
+            .get_or_insert_with(|| OptionsControlKey::DEFAULT_VISIBLE.to_vec());
         if visible {
             if !list.contains(&control) {
                 list.push(control);
@@ -1042,11 +1337,13 @@ struct WireProfile {
 struct WireVisible {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     skirmish_game_options: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    options_menu: Option<Vec<String>>,
 }
 
 impl WireVisible {
     fn is_empty(&self) -> bool {
-        self.skirmish_game_options.is_none()
+        self.skirmish_game_options.is_none() && self.options_menu.is_none()
     }
 }
 
@@ -1430,6 +1727,7 @@ impl PlayProfile {
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls {
                 skirmish_game_options: Some(SkirmishControlKey::CLASSIC_VISIBLE.to_vec()),
+                options_menu: Some(OptionsControlKey::CLASSIC_VISIBLE.to_vec()),
             },
             hud_layout: None,
         }
@@ -1467,6 +1765,7 @@ impl PlayProfile {
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls {
                 skirmish_game_options: Some(SkirmishControlKey::ALL.to_vec()),
+                options_menu: Some(OptionsControlKey::ALL.to_vec()),
             },
             hud_layout: None,
         }
@@ -1604,6 +1903,18 @@ impl PlayProfile {
             out
         });
 
+        let options_menu = wire.visible.options_menu.map(|tokens| {
+            let mut out = Vec::new();
+            for token in tokens {
+                if let Some(key) = OptionsControlKey::parse(&token)
+                    && !out.contains(&key)
+                {
+                    out.push(key);
+                }
+            }
+            out
+        });
+
         let hud_layout = match wire.hud_layout {
             Some(text) => {
                 if text.len() > MAX_HUD_LAYOUT_BYTES {
@@ -1620,6 +1931,7 @@ impl PlayProfile {
             && settings.is_empty()
             && superweapon_limits.is_none()
             && skirmish_game_options.is_none()
+            && options_menu.is_none()
         {
             return Err(ProfileError::EmptyProfile);
         }
@@ -1641,6 +1953,7 @@ impl PlayProfile {
             superweapon_limits,
             visible: VisibleControls {
                 skirmish_game_options,
+                options_menu,
             },
             hud_layout,
         })
@@ -1803,6 +2116,11 @@ impl PlayProfile {
             .skirmish_game_options
             .as_ref()
             .map(|keys| keys.iter().map(|k| k.as_str().to_owned()).collect());
+        let options_menu = self
+            .visible
+            .options_menu
+            .as_ref()
+            .map(|keys| keys.iter().map(|k| k.as_str().to_owned()).collect());
         Ok(WireProfile {
             version: FORMAT_VERSION,
             name: sanitize_line(&self.name, MAX_NAME_CHARS),
@@ -1812,6 +2130,7 @@ impl PlayProfile {
             superweapon_limits,
             visible: WireVisible {
                 skirmish_game_options,
+                options_menu,
             },
             hud_layout: self.hud_layout.clone(),
         })
@@ -2537,6 +2856,7 @@ mod tests {
                 SkirmishControlKey::Pathfinding,
                 SkirmishControlKey::Bases,
             ]),
+            options_menu: None,
         };
         vis.set_skirmish_control_visible(SkirmishControlKey::FogOfWar, true);
         assert_eq!(
@@ -2547,6 +2867,60 @@ mod tests {
                 SkirmishControlKey::FogOfWar,
             ])
         );
+        assert!(vis.effective_options_menu().is_empty());
+        vis.set_options_control_visible(OptionsControlKey::EnhancementsPage, true);
+        vis.set_options_control_visible(OptionsControlKey::WideMainMenu, true);
+        assert!(vis.shows_options_control(OptionsControlKey::EnhancementsPage));
+        assert!(vis.shows_options_control(OptionsControlKey::WideMainMenu));
+        assert!(!vis.shows_options_control(OptionsControlKey::ExperimentalPage));
+        vis.set_options_control_visible(OptionsControlKey::EnhancementsPage, false);
+        assert_eq!(vis.options_menu, Some(vec![OptionsControlKey::WideMainMenu]));
+    }
+
+    #[test]
+    fn options_menu_visibility_round_trips_and_matches_presets() {
+        for key in OptionsControlKey::ALL {
+            assert_eq!(OptionsControlKey::parse(key.as_str()), Some(key));
+            assert!(!key.label_key().is_empty());
+            assert!(!key.help_key().is_empty());
+        }
+        assert_eq!(
+            PlayProfile::default_profile()
+                .visible
+                .effective_options_menu_visibility(),
+            OptionsMenuVisibility::default_visible()
+        );
+        assert_eq!(
+            PlayProfile::classic_yr_preset()
+                .visible
+                .effective_options_menu_visibility(),
+            OptionsMenuVisibility::classic_visible()
+        );
+        assert_eq!(
+            PlayProfile::skirmish_sandbox_preset()
+                .visible
+                .effective_options_menu_visibility(),
+            OptionsMenuVisibility::all()
+        );
+
+        let raw = br#"{
+            "version": 1,
+            "name": "Options Custom",
+            "visible": {
+                "options_menu": ["EnhancementsPage", "NotReal", "enhancementspage", "WideMainMenu"]
+            }
+        }"#;
+        let parsed = PlayProfile::from_json_bytes(raw).unwrap();
+        assert_eq!(
+            parsed.visible.options_menu,
+            Some(vec![
+                OptionsControlKey::EnhancementsPage,
+                OptionsControlKey::WideMainMenu,
+            ])
+        );
+        let code = parsed.to_share_code().unwrap();
+        let decoded = PlayProfile::from_share_code(&code).unwrap();
+        assert_eq!(decoded.visible.options_menu, parsed.visible.options_menu);
     }
 
     #[test]

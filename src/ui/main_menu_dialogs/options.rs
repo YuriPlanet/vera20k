@@ -1939,6 +1939,8 @@ pub struct OptionsDialogState {
     pending_result: Option<LauncherParentResult>,
     /// The category whose page shows.
     category: Category,
+    /// Optional Main Menu → Options pages and controls visible under the active Play Profile.
+    launcher_options_visible: crate::util::play_profiles::OptionsMenuVisibility,
     pending_update_check: bool,
     /// The controls on the GUI tree: hit tests, captures, hover, the open
     /// list and the status help.
@@ -2009,6 +2011,7 @@ impl OptionsDialogState {
             pending_events: Vec::new(),
             pending_result: None,
             category: Category::ALL[0],
+            launcher_options_visible: crate::util::play_profiles::OptionsMenuVisibility::all(),
             pending_update_check: false,
             shell: shell::ShellGui::default(),
         }
@@ -2018,6 +2021,19 @@ impl OptionsDialogState {
     pub fn set_languages(&mut self, languages: Vec<crate::i18n::LanguageChoice>, language: String) {
         self.languages = languages;
         self.language = language;
+    }
+
+    /// Optional Main Menu → Options pages and controls shown under the active Play Profile.
+    pub fn launcher_options_visible(&self) -> crate::util::play_profiles::OptionsMenuVisibility {
+        self.launcher_options_visible
+    }
+
+    /// Set which optional Main Menu → Options pages and controls are shown.
+    pub fn set_launcher_options_visible(
+        &mut self,
+        visible: crate::util::play_profiles::OptionsMenuVisibility,
+    ) {
+        self.launcher_options_visible = visible;
     }
 
     /// What the Output Device list offers: the playback devices, the name of

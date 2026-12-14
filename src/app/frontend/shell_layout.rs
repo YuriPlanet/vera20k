@@ -544,13 +544,14 @@ pub fn score_layout(gpu: &GpuContext, wide: bool) -> crate::ui::score_shell::Sco
     pick_wide(gpu, wide, compute_wide_layout, compute_layout)
 }
 
-/// Launcher Options `0xD5`, showing `category`'s page.
+/// Launcher Options `0xD5`, showing `category`'s page with `visible` optional controls.
 pub fn launcher_options_layout(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     options_profile: &RetailOptionsProfile,
     category: crate::ui::main_menu_dialogs::options::Category,
+    visible: crate::util::play_profiles::OptionsMenuVisibility,
 ) -> crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout {
     use crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout;
     let (width, height) = (
@@ -559,14 +560,14 @@ pub fn launcher_options_layout(
     );
     let wide = options_profile
         .wide_main_menu()
-        .then(|| LauncherOptionsLayout::wide(width, height, category))
+        .then(|| LauncherOptionsLayout::wide_with_visibility(width, height, category, visible))
         .flatten();
     let layout = if let Some(wide) = wide {
         wide
     } else if fills_window(&renderer.gpu) {
-        LauncherOptionsLayout::responsive(width, height, category)
+        LauncherOptionsLayout::responsive_with_visibility(width, height, category, visible)
     } else {
-        LauncherOptionsLayout::new(width, height, category)
+        LauncherOptionsLayout::new_with_visibility(width, height, category, visible)
     };
     let battle =
         crate::app::renderer_state::match_zoom_geometry(platform, &renderer.gpu, options_profile);

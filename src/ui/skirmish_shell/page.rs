@@ -1033,6 +1033,7 @@ mod tests {
             .map(|i| crate::ui::skirmish_shell::SkirmishProfileChoice {
                 id: format!("custom-{i}"),
                 label: format!("Custom {i}"),
+                description: format!("Description for custom {i}"),
                 active: i == 0,
             })
             .collect();
@@ -1082,6 +1083,21 @@ mod tests {
             .unwrap()
             .popup
             .rect;
+        let root = controller.root_in(DIALOG);
+        assert_eq!(
+            hover_target(
+                controller.gui(),
+                root,
+                &state,
+                &[],
+                popup_rect.x + 10,
+                popup_rect.y + 5,
+            ),
+            Some(Target::ComboItem {
+                id: SkirmishComboId::ProfileMenu,
+                item: SkirmishComboItem::ProfileChoice(0),
+            })
+        );
         assert!(page::wheel_popup(
             controller.gui_mut(),
             -5.0,
@@ -1091,6 +1107,18 @@ mod tests {
         ));
         let pick_x = popup_rect.x + 10;
         let pick_y = popup_rect.y + popup_rect.h - 5;
+        let customize_hover = hover_target(controller.gui(), root, &state, &[], pick_x, pick_y);
+        assert_eq!(
+            customize_hover,
+            Some(Target::ComboItem {
+                id: SkirmishComboId::ProfileMenu,
+                item: SkirmishComboItem::CustomizeProfiles,
+            })
+        );
+        assert_eq!(
+            status_help_key_for_hover(customize_hover.unwrap()),
+            Some("VERA:ProfilesHelp")
+        );
         let _ = pointer(
             &mut controller,
             &mut state,

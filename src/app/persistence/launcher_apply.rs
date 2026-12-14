@@ -410,6 +410,7 @@ pub(crate) fn dispatch_launcher_parent_result(
             if frontend.main_menu.keyboard_dialog().is_none() {
                 crate::app::shell_main_menu::open_launcher_options_dialog(
                     platform,
+                    config,
                     renderer,
                     shell_art,
                     &mut frontend.chrome,

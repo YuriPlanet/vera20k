@@ -1545,6 +1545,7 @@ impl App {
                 );
                 super::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.chrome,
@@ -2533,6 +2534,7 @@ impl App {
                         state.frontend.chrome.screen(),
                         &state.settings,
                         dialog.category(),
+                        dialog.launcher_options_visible(),
                     );
                     dialog.shell_mouse_wheel(lines, x, y, &layout);
                     Self::dispatch_launcher_options_output(state, dialog);

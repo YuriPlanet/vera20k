@@ -738,14 +738,16 @@ impl App {
             return;
         }
         if dialog.category() != Category::LauncherMain {
+            let visible = dialog.launcher_options_visible();
             Self::dispatch_launcher_options_output(state, dialog);
-            Self::leave_shell_dialog(state, ShellSlideKind::Options, |state| {
+            Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
                 let layout = crate::app::frontend::shell_layout::launcher_options_layout(
                     &state.platform,
                     &state.renderer,
                     state.frontend.chrome.screen(),
                     &state.settings,
                     Category::LauncherMain,
+                    visible,
                 );
                 {
                     let Some(dialog) = state.frontend.main_menu.options_dialog_mut() else {
@@ -1012,6 +1014,7 @@ impl App {
             state.frontend.chrome.screen(),
             &state.settings,
             dialog.category(),
+            dialog.launcher_options_visible(),
         );
         match down {
             Some(true) => dialog.shell_mouse_down(x, y, &layout),
@@ -1568,6 +1571,7 @@ impl App {
         {
             super::shell_main_menu::open_launcher_options_dialog(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -2020,6 +2024,7 @@ impl App {
             ),
             Action::Options => super::shell_main_menu::open_launcher_options_dialog(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -2848,6 +2853,7 @@ impl App {
                     Self::leave_shell_dialog(state, kind, |state| {
                         super::shell_main_menu::open_launcher_options_dialog(
                             &state.platform,
+                            &state.config,
                             &state.renderer,
                             &mut state.shell_art,
                             &mut state.frontend.chrome,
@@ -2862,6 +2868,7 @@ impl App {
                 }
                 None => super::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.chrome,
@@ -2917,6 +2924,7 @@ impl App {
         {
             super::shell_main_menu::open_launcher_options_dialog(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -3089,6 +3097,7 @@ impl App {
                 );
                 super::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.chrome,

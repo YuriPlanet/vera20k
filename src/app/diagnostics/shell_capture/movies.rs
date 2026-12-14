@@ -1270,6 +1270,21 @@ impl MoviesCapture {
                         // in on its page (`handle_launcher_options_mouse`).
                         {
                             let owners = host.owners_mut();
+                            let visible = if let Some(dialog) =
+                                owners.frontend.main_menu.options_dialog_mut()
+                            {
+                                if !crate::ui::main_menu_dialogs::options::shell::launcher_category_visible(
+                                    category,
+                                    dialog.launcher_options_visible(),
+                                ) {
+                                    dialog.set_launcher_options_visible(
+                                        crate::util::play_profiles::OptionsMenuVisibility::all(),
+                                    );
+                                }
+                                dialog.launcher_options_visible()
+                            } else {
+                                crate::util::play_profiles::OptionsMenuVisibility::all()
+                            };
                             let layout =
                                 crate::app::frontend::shell_layout::launcher_options_layout(
                                     owners.platform,
@@ -1277,6 +1292,7 @@ impl MoviesCapture {
                                     owners.frontend.chrome.screen(),
                                     owners.settings,
                                     showing,
+                                    visible,
                                 );
                             let rect = layout
                                 .button_rect(LauncherButton::Category(category))
@@ -1565,12 +1581,21 @@ impl MoviesCapture {
                     };
                     {
                         let owners = host.owners_mut();
+                        let visible = owners
+                            .frontend
+                            .main_menu
+                            .options_dialog()
+                            .map(|dialog| dialog.launcher_options_visible())
+                            .unwrap_or_else(
+                                crate::util::play_profiles::OptionsMenuVisibility::all,
+                            );
                         let layout = crate::app::frontend::shell_layout::launcher_options_layout(
                             owners.platform,
                             owners.renderer,
                             owners.frontend.chrome.screen(),
                             owners.settings,
                             showing,
+                            visible,
                         );
                         let rect = layout
                             .button_rect(LauncherButton::Exit(result))

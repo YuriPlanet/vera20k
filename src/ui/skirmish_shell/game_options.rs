@@ -1299,9 +1299,12 @@ mod tests {
     struct Open(DialogController, SkirmishShellState);
 
     impl Open {
-        fn new(rules: MatchRules) -> Self {
+        fn all_visible(rules: MatchRules) -> Self {
             let mut state = SkirmishShellState::default();
-            state.set_game_options(Some(GameOptionsBox::new(rules)));
+            state.set_game_options(Some(GameOptionsBox::with_visible(
+                rules,
+                SkirmishControlKey::ALL.to_vec(),
+            )));
             Open(DialogController::default(), state)
         }
         fn at(&mut self, at: Pointer, x: i32, y: i32) -> (Vec<PageCue>, bool) {
@@ -1322,7 +1325,7 @@ mod tests {
 
     #[test]
     fn pathfinder_checkbox_starts_checked_and_toggles_from_its_lamp_or_label() {
-        let mut open = Open::new(MatchRules::default());
+        let mut open = Open::all_visible(MatchRules::default());
         let control = GameOptionsControl::Pathfinding;
         let rect = layout()
             .placement_for(open.1.game_options().unwrap())
@@ -1483,7 +1486,7 @@ mod tests {
                 .iter()
                 .all(|rect| rect.y + rect.h <= layout.upgrade_crate_limit.y)
         );
-        let mut open = Open::new(MatchRules::default());
+        let mut open = Open::all_visible(MatchRules::default());
         let bar = layout
             .placement_for(open.1.game_options().unwrap())
             .slider_rect(GameOptionsSlider::UpgradeCrateLimit)
@@ -1508,7 +1511,9 @@ mod tests {
     #[test]
     fn clicking_outside_or_pressing_escape_or_enter_closes_the_box() {
         let box_rect = layout().dialog;
-        let mut open = Open::new(MatchRules::default());
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::new(MatchRules::default())));
+        let mut open = Open(DialogController::default(), state);
         // Pressing inside blank area of the dialog keeps it open.
         assert!(!open.at(Pointer::Down, box_rect.x + 6, box_rect.y + 6).1);
         assert!(!open.at(Pointer::Up, box_rect.x + 6, box_rect.y + 6).1);
@@ -1740,5 +1745,41 @@ mod tests {
             controller.gui().get(node, Prop::Visible).unwrap(),
             Some(&Value::Bool(true))
         );
+    }
+
+    #[test]
+    fn default_visibility_shows_four_core_checkboxes_on_one_clean_page() {
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::new(MatchRules::default())));
+        let mut controller = DialogController::default();
+        let layout = layout();
+        let open = state.game_options().unwrap();
+        assert_eq!(open.page_count(), 1);
+        assert!(open.page_sliders().is_empty());
+        assert_eq!(
+            open.page_checkboxes(),
+            vec![
+                GameOptionsControl::Bases,
+                GameOptionsControl::FogOfWar,
+                GameOptionsControl::MultiEngineer,
+                GameOptionsControl::HarvesterTruce,
+            ]
+        );
+        let root = sync(&mut controller, open, &layout).unwrap();
+        let gui = controller.gui();
+        for hidden_id in [
+            GameOptionsControl::PrevPage.id(),
+            GameOptionsControl::NextPage.id(),
+            GameOptionsControl::SuperweaponsReset.id(),
+            PAGE_INDICATOR_ID,
+            SUPERWEAPONS_TITLE_ID,
+        ] {
+            let node = gui.find_id(root, hidden_id).unwrap();
+            assert_eq!(
+                gui.get(node, Prop::Visible).unwrap(),
+                Some(&Value::Bool(false)),
+                "default single-page layout must hide control id {hidden_id}"
+            );
+        }
     }
 }

@@ -3,14 +3,45 @@ use crate::ui::main_menu_dialogs::options::{
     HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
 };
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
+use crate::util::play_profiles::{OptionsControlKey, OptionsMenuVisibility};
 use LauncherCheckboxId as Check;
 use LauncherComboId as Combo;
 use LauncherTrackbarId as Slider;
+
+fn general_setting_visible(setting: Setting, visible: OptionsMenuVisibility) -> bool {
+    match setting {
+        Setting::List(Combo::Language) => true,
+        Setting::List(Combo::Font) => visible.contains(OptionsControlKey::Font),
+        Setting::List(Combo::HdLook) => visible.contains(OptionsControlKey::HdLook),
+        Setting::Checkbox(Check::YrOriginalStyle) => {
+            visible.contains(OptionsControlKey::YrOriginalStyle)
+        }
+        Setting::Checkbox(Check::RenderInterpolation) => {
+            visible.contains(OptionsControlKey::RenderInterpolation)
+        }
+        Setting::Checkbox(Check::SmoothOnlineMenus) => {
+            visible.contains(OptionsControlKey::SmoothOnlineMenus)
+        }
+        Setting::Checkbox(Check::WideMainMenu) => {
+            visible.contains(OptionsControlKey::WideMainMenu)
+        }
+        Setting::Checkbox(Check::HdMapPreviews) => {
+            visible.contains(OptionsControlKey::HdMapPreviews)
+        }
+        Setting::Checkbox(Check::VeraIcon) => visible.contains(OptionsControlKey::VeraIcon),
+        Setting::Checkbox(Check::SkipIntro) => visible.contains(OptionsControlKey::SkipIntro),
+        Setting::Checkbox(Check::ShowStringKeys) => {
+            visible.contains(OptionsControlKey::ShowStringKeys)
+        }
+        _ => true,
+    }
+}
 
 pub(super) fn controls(
     category: Category,
     panel: &menu_page::MenuPageLayout,
     wide: Option<&WideColumns>,
+    visible: OptionsMenuVisibility,
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<Vec<(Control, RectPx)>> {
     use LauncherButton::{Category as Link, Exit};
@@ -28,11 +59,22 @@ pub(super) fn controls(
     match category {
         Category::LauncherMain => {
             column(KEYBOARD_BUTTON, Exit(Keyboard));
-            column(CATEGORY_BUTTONS[0], Link(Category::Enhancements));
-            column(CATEGORY_BUTTONS[1], Link(Category::Experimental));
-            column(CATEGORY_BUTTONS[2], Link(Category::Extensions));
-            column(CATEGORY_BUTTONS[3], Link(Category::General));
-            column(CATEGORY_BUTTONS[4], Exit(Profiles));
+            let mut slot = 0usize;
+            let mut next_slot = |button| {
+                column(CATEGORY_BUTTONS[slot], button);
+                slot += 1;
+            };
+            if visible.contains(OptionsControlKey::EnhancementsPage) {
+                next_slot(Link(Category::Enhancements));
+            }
+            if visible.contains(OptionsControlKey::ExperimentalPage) {
+                next_slot(Link(Category::Experimental));
+            }
+            if visible.contains(OptionsControlKey::ExtensionsPage) {
+                next_slot(Link(Category::Extensions));
+            }
+            next_slot(Link(Category::General));
+            next_slot(Exit(Profiles));
             if HAS_MODS {
                 let rail = panel.right_panel;
                 let rect =
@@ -50,13 +92,18 @@ pub(super) fn controls(
         _ => return None,
     }
     if category == Category::General {
-        let end = page_rows(&mut controls, &category.settings(), FIRST_ROW, &px);
+        let settings: Vec<Setting> = category
+            .settings()
+            .into_iter()
+            .filter(|setting| general_setting_visible(*setting, visible))
+            .collect();
+        let end = page_rows(&mut controls, &settings, FIRST_ROW, &px);
         controls.extend(page_button(category, end, px));
         return Some(controls);
     }
     let mut row = |control, rect| controls.push((control, px(rect)));
     if let (Category::LauncherMain, Some(columns)) = (category, wide) {
-        columns.main(&mut row);
+        columns.main(visible, &mut row);
         return Some(controls);
     }
     match category {
@@ -75,12 +122,24 @@ pub(super) fn controls(
                 combo(&mut row, Combo::GraphicsApi, right, 180);
             }
             check(&mut row, Check::LockCursor, x, 176);
-            check(&mut row, Check::OriginalShape, x, 200);
-            check_with_width(&mut row, Check::RenderInterpolation, x, 222, 390);
+            let mut display_extra_y = 200;
+            if visible.contains(OptionsControlKey::OriginalShape) {
+                check(&mut row, Check::OriginalShape, x, display_extra_y);
+                display_extra_y += 22;
+            }
+            if visible.contains(OptionsControlKey::RenderInterpolation) {
+                check_with_width(&mut row, Check::RenderInterpolation, x, display_extra_y, 390);
+            }
 
             section(&mut row, Category::Gameplay, 243);
-            check(&mut row, Check::ShiftQueue, x, 271);
-            check(&mut row, Check::BuildingProductionQueue, x, 298);
+            let mut gameplay_extra_y = 271;
+            if visible.contains(OptionsControlKey::ShiftQueue) {
+                check(&mut row, Check::ShiftQueue, x, gameplay_extra_y);
+                gameplay_extra_y += 27;
+            }
+            if visible.contains(OptionsControlKey::BuildingProductionQueue) {
+                check(&mut row, Check::BuildingProductionQueue, x, gameplay_extra_y);
+            }
             slider(&mut row, Slider::Difficulty, right, 266, 181);
 
             section(&mut row, Category::Interface, 324);
@@ -316,7 +375,7 @@ impl WideColumns {
     }
 
     /// The main page's controls, each once, as the 4:3 page has them.
-    fn main(&self, row: &mut impl FnMut(Control, RectPx)) {
+    fn main(&self, visible: OptionsMenuVisibility, row: &mut impl FnMut(Control, RectPx)) {
         let [display, game, audio] = self.0;
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
@@ -334,15 +393,26 @@ impl WideColumns {
             Some(Check::FullScreen),
             HAS_VSYNC.then_some(Check::VSync),
             Some(Check::LockCursor),
-            Some(Check::OriginalShape),
-            Some(Check::RenderInterpolation),
+            visible
+                .contains(OptionsControlKey::OriginalShape)
+                .then_some(Check::OriginalShape),
+            visible
+                .contains(OptionsControlKey::RenderInterpolation)
+                .then_some(Check::RenderInterpolation),
         ];
         wide_boxes(row, boxes.into_iter().flatten(), display, y);
 
         let y = wide_heading(row, Category::Gameplay, game, WIDE_TOP);
         slider(row, Slider::Difficulty, game, y, 181);
-        let boxes = [Check::ShiftQueue, Check::BuildingProductionQueue];
-        let y = wide_boxes(row, boxes, game, y + WIDE_ROW_H) + WIDE_SECTION_GAP;
+        let boxes = [
+            visible
+                .contains(OptionsControlKey::ShiftQueue)
+                .then_some(Check::ShiftQueue),
+            visible
+                .contains(OptionsControlKey::BuildingProductionQueue)
+                .then_some(Check::BuildingProductionQueue),
+        ];
+        let y = wide_boxes(row, boxes.into_iter().flatten(), game, y + WIDE_ROW_H) + WIDE_SECTION_GAP;
         let y = wide_heading(row, Category::Interface, game, y);
         slider(row, Slider::Scroll, game, y, 181);
         let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];

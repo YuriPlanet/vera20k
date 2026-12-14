@@ -20,6 +20,7 @@ use vera20k_gui::{
 };
 
 use crate::i18n::tr;
+use crate::util::play_profiles::{OptionsControlKey, OptionsMenuVisibility};
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::geom::{
@@ -222,13 +223,32 @@ pub const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
 /// stands on the tile above Back. None for a page the launcher reaches only
 /// through the older column.
 pub fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
+    launcher_slide_column_for(category, OptionsMenuVisibility::all())
+}
+
+/// Same as [`launcher_slide_column`], reflecting the active Play Profile's
+/// visible right-rail subpages (`Keyboard`, visible optional subpages, `General`, `Profiles`).
+pub fn launcher_slide_column_for(
+    category: Category,
+    visible: OptionsMenuVisibility,
+) -> Option<(u32, bool)> {
     match category {
-        Category::LauncherMain => Some((6, HAS_MODS)),
+        Category::LauncherMain => Some((3 + visible.optional_subpage_count(), HAS_MODS)),
         Category::Enhancements
         | Category::Experimental
         | Category::Extensions
         | Category::General => Some((0, false)),
         _ => None,
+    }
+}
+
+/// Whether `category` is reachable from Main Menu → Options under `visible`.
+pub const fn launcher_category_visible(category: Category, visible: OptionsMenuVisibility) -> bool {
+    match category {
+        Category::Enhancements => visible.contains(OptionsControlKey::EnhancementsPage),
+        Category::Experimental => visible.contains(OptionsControlKey::ExperimentalPage),
+        Category::Extensions => visible.contains(OptionsControlKey::ExtensionsPage),
+        _ => true,
     }
 }
 
@@ -442,12 +462,22 @@ impl LauncherOptionsLayout {
     /// `RETAIL_SCALE`, or fitted where the panel is too short for the
     /// column ([`retail_column_fits`]).
     pub fn new(width: i32, height: i32, category: Category) -> Self {
+        Self::new_with_visibility(width, height, category, OptionsMenuVisibility::all())
+    }
+
+    /// Same as [`Self::new`], applying the active Play Profile's Options menu visibility.
+    pub fn new_with_visibility(
+        width: i32,
+        height: i32,
+        category: Category,
+        visible: OptionsMenuVisibility,
+    ) -> Self {
         let scale = if retail_column_fits(width, height) {
             crate::ui::shell::geom::RETAIL_SCALE
         } else {
             crate::ui::shell::geom::shell_scale(width, height)
         };
-        Self::build(width, height, scale, category)
+        Self::build(width, height, scale, category, visible)
     }
 
     /// VERA's wide launcher page (`[VERA] WideMainMenu=`): the right panel at
@@ -457,7 +487,17 @@ impl LauncherOptionsLayout {
     /// panel moves. All four pages go wide together. None in a window that
     /// cannot hold the columns, and for a page the launcher does not show.
     pub fn wide(width: i32, height: i32, category: Category) -> Option<Self> {
-        launcher_slide_column(category)?;
+        Self::wide_with_visibility(width, height, category, OptionsMenuVisibility::all())
+    }
+
+    /// Same as [`Self::wide`], applying the active Play Profile's Options menu visibility.
+    pub fn wide_with_visibility(
+        width: i32,
+        height: i32,
+        category: Category,
+        visible: OptionsMenuVisibility,
+    ) -> Option<Self> {
+        launcher_slide_column_for(category, visible)?;
         let scale = crate::ui::shell::geom::shell_scale(width, height).anchored_right();
         let docked = scale.dialog_rect().x;
         let spare = (docked as f32 / scale.factor()).floor() as i32;
@@ -468,7 +508,7 @@ impl LauncherOptionsLayout {
             _ => -(spare / 2),
         };
         let panel = menu_page::compute_layout_on(&OPTIONS_PAGE, scale);
-        let controls = launcher_pages::controls(category, &panel, Some(&columns), |rect| {
+        let controls = launcher_pages::controls(category, &panel, Some(&columns), visible, |rect| {
             scale.scale_rect(rect.translate(dx, 0))
         })?;
         let size = (width.max(0) as u32, height.max(0) as u32);
@@ -506,11 +546,27 @@ impl LauncherOptionsLayout {
 
     /// The same dialog scaled to fit the window.
     pub fn responsive(width: i32, height: i32, category: Category) -> Self {
-        let scale = crate::ui::shell::geom::shell_scale(width, height);
-        Self::build(width, height, scale, category)
+        Self::responsive_with_visibility(width, height, category, OptionsMenuVisibility::all())
     }
 
-    fn build(width: i32, height: i32, scale: ShellScale, category: Category) -> Self {
+    /// Same as [`Self::responsive`], applying the active Play Profile's Options menu visibility.
+    pub fn responsive_with_visibility(
+        width: i32,
+        height: i32,
+        category: Category,
+        visible: OptionsMenuVisibility,
+    ) -> Self {
+        let scale = crate::ui::shell::geom::shell_scale(width, height);
+        Self::build(width, height, scale, category, visible)
+    }
+
+    fn build(
+        width: i32,
+        height: i32,
+        scale: ShellScale,
+        category: Category,
+        visible: OptionsMenuVisibility,
+    ) -> Self {
         // The scale centres a scaled page itself, so it takes no centring
         // offset of its own and every authored rect goes through the one scale.
         let stretch = !scale.is_unscaled();
@@ -526,7 +582,7 @@ impl LauncherOptionsLayout {
         } else {
             menu_page::compute_layout(&OPTIONS_PAGE, width as u32, height as u32)
         };
-        if let Some(controls) = launcher_pages::controls(category, &panel, None, px) {
+        if let Some(controls) = launcher_pages::controls(category, &panel, None, visible, px) {
             let size = (width.max(0) as u32, height.max(0) as u32);
             return Self {
                 category,
@@ -2808,6 +2864,111 @@ mod tests {
             launcher_slide_column(Category::LauncherMain),
             Some((top_count, has_mods))
         );
+    }
+
+    #[test]
+    fn launcher_options_visibility_streamlines_default_and_packs_rail() {
+        let default_vis = OptionsMenuVisibility::default_visible();
+        for layout in [
+            LauncherOptionsLayout::responsive_with_visibility(
+                800,
+                600,
+                Category::LauncherMain,
+                default_vis,
+            ),
+            LauncherOptionsLayout::wide_with_visibility(
+                1920,
+                1080,
+                Category::LauncherMain,
+                default_vis,
+            )
+            .expect("wide layout at 1920x1080"),
+        ] {
+            // Rail keeps Keyboard, General, Profiles (packed into first 3 slots) + Back (+ Mods).
+            let kb = layout
+                .button_rect(LauncherButton::Exit(LauncherParentResult::Keyboard))
+                .expect("Keyboard");
+            let general = layout
+                .button_rect(LauncherButton::Category(Category::General))
+                .expect("General");
+            let profiles = layout
+                .button_rect(LauncherButton::Exit(LauncherParentResult::Profiles))
+                .expect("Profiles");
+            assert!(kb.y < general.y && general.y < profiles.y);
+            assert!(layout
+                .button_rect(LauncherButton::Category(Category::Enhancements))
+                .is_none());
+            assert!(layout
+                .button_rect(LauncherButton::Category(Category::Experimental))
+                .is_none());
+            assert!(layout
+                .button_rect(LauncherButton::Category(Category::Extensions))
+                .is_none());
+            assert_eq!(
+                launcher_slide_column_for(Category::LauncherMain, default_vis),
+                Some((3, HAS_MODS))
+            );
+            // Optional VERA checkboxes hidden on Default; core controls stay.
+            assert!(layout.checkbox_rect(LauncherCheckboxId::OriginalShape).is_none());
+            assert!(layout
+                .checkbox_rect(LauncherCheckboxId::RenderInterpolation)
+                .is_none());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::ShiftQueue).is_none());
+            assert!(layout
+                .checkbox_rect(LauncherCheckboxId::BuildingProductionQueue)
+                .is_none());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::FullScreen).is_some());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::Tooltips).is_some());
+            assert!(layout.trackbar_rect(LauncherTrackbarId::Difficulty).is_some());
+        }
+
+        // General on Default shows Language (and Check for Updates on desktop), hiding extras.
+        let general = LauncherOptionsLayout::responsive_with_visibility(
+            800,
+            600,
+            Category::General,
+            default_vis,
+        );
+        assert!(general.combo_rect(LauncherComboId::Language).is_some());
+        assert!(general.combo_rect(LauncherComboId::Font).is_none());
+        assert!(general.combo_rect(LauncherComboId::HdLook).is_none());
+        assert!(general.checkbox_rect(LauncherCheckboxId::ShowStringKeys).is_none());
+        assert!(general.checkbox_rect(LauncherCheckboxId::SkipIntro).is_none());
+        assert_eq!(
+            general.button_rect(LauncherButton::CheckForUpdates).is_some(),
+            HAS_CHECK_FOR_UPDATES
+        );
+
+        // Classic YR shows OriginalShape + RenderInterpolation on LauncherMain and YrOriginalStyle on General.
+        let classic_vis = OptionsMenuVisibility::classic_visible();
+        let classic_main = LauncherOptionsLayout::responsive_with_visibility(
+            800,
+            600,
+            Category::LauncherMain,
+            classic_vis,
+        );
+        assert!(classic_main
+            .checkbox_rect(LauncherCheckboxId::OriginalShape)
+            .is_some());
+        assert!(classic_main
+            .checkbox_rect(LauncherCheckboxId::RenderInterpolation)
+            .is_some());
+        assert!(classic_main
+            .checkbox_rect(LauncherCheckboxId::ShiftQueue)
+            .is_none());
+        let classic_general = LauncherOptionsLayout::responsive_with_visibility(
+            800,
+            600,
+            Category::General,
+            classic_vis,
+        );
+        assert!(classic_general.combo_rect(LauncherComboId::Language).is_some());
+        assert!(classic_general
+            .checkbox_rect(LauncherCheckboxId::YrOriginalStyle)
+            .is_some());
+        assert!(classic_general
+            .checkbox_rect(LauncherCheckboxId::ShowStringKeys)
+            .is_none());
     }
 
     #[test]

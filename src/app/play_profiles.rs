@@ -36,6 +36,8 @@ pub enum CustomizeTab {
     /// Simple 1-click Show / Hide checklist for Skirmish Game Options.
     #[default]
     SkirmishMenu,
+    /// Simple 1-click Show / Hide checklist for Main Menu → Options pages and extras.
+    OptionsMenu,
     /// Searchable 1-click On / Off / choice list for portable settings.
     Settings,
 }
@@ -190,7 +192,10 @@ impl PlayProfiles {
         self.editing = Some(profile);
         self.editing_is_active = is_active;
         self.mode = PlayProfilesMode::Customize;
-        self.customize_tab = CustomizeTab::SkirmishMenu;
+        self.customize_tab = match self.return_to {
+            PlayProfilesReturn::Options => CustomizeTab::OptionsMenu,
+            PlayProfilesReturn::Skirmish => CustomizeTab::SkirmishMenu,
+        };
         self.category = CategoryFilter::All;
         self.search.clear();
         self.renaming_id = None;
@@ -345,6 +350,7 @@ impl PlayProfiles {
             .iter()
             .filter(|spec| match self.customize_tab {
                 CustomizeTab::SkirmishMenu => spec.skirmish_control.is_some(),
+                CustomizeTab::OptionsMenu => false,
                 CustomizeTab::Settings => self.category.matches(spec.category),
             })
             .filter(|spec| {
@@ -378,9 +384,11 @@ mod tests {
         assert!(state.enter_customize(0, true));
         assert_eq!(state.mode(), PlayProfilesMode::Customize);
         assert!(state.editing_is_active());
-        assert_eq!(state.customize_tab(), CustomizeTab::SkirmishMenu);
+        assert_eq!(state.customize_tab(), CustomizeTab::OptionsMenu);
         assert!(!state.shows_edit_box());
 
+        state.set_customize_tab(CustomizeTab::SkirmishMenu);
+        assert!(!state.shows_edit_box());
         let skirmish_menu = state.filtered_specs(|k| k.to_owned());
         assert_eq!(
             skirmish_menu.len(),
@@ -456,5 +464,7 @@ mod tests {
             Some(crate::util::play_profiles::MOD_PROFILE_ID)
         );
         assert!(!state.begin_rename(0));
+        assert!(state.enter_customize(0, true));
+        assert_eq!(state.customize_tab(), CustomizeTab::SkirmishMenu);
     }
 }

@@ -107,7 +107,10 @@ fn new_wave(
     if kind == ShellSlideKind::Options
         && let Some(dialog) = ctx.main_menu.options_dialog()
         && let Some((top_buttons, button_above_back)) =
-            crate::ui::main_menu_dialogs::options::shell::launcher_slide_column(dialog.category())
+            crate::ui::main_menu_dialogs::options::shell::launcher_slide_column_for(
+                dialog.category(),
+                dialog.launcher_options_visible(),
+            )
     {
         column.top_buttons = top_buttons;
         column.button_above_back = button_above_back;
