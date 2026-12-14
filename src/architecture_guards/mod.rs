@@ -3567,6 +3567,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
+            "set_unit_rebalance",
+            "VERA's own switch with no native member: the skirmish and multiplayer Game Options' \
+             Unit Rebalance box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
             "set_per_factory_queues",
             "VERA's own switch with no native member: the Experimental page's per-factory \
              queues box, which the app passes in for the rules the next scenario reads",

@@ -1134,12 +1134,12 @@ mod tests {
         let guest = TestDirectory::new("agreed-ini-guest");
         host.write(
             "VERA.INI",
-            b"[VERA]\nAres=yes\nKratos=on\nNPatch=On\nTerrainDeformation=true\nSuperweaponLimit=7\nFixOriginalBugs=yes\nWasmBudget=5000\n",
+            b"[VERA]\nAres=yes\nKratos=on\nNPatch=On\nTerrainDeformation=true\nSuperweaponLimit=7\nFixOriginalBugs=yes\nUnitRebalance=yes\nWasmBudget=5000\n",
         );
         let ini = agreed_ini_of(host.path());
         assert_eq!(
             serde_json::to_string(&ini).unwrap(),
-            r#"{"VERA":{"Ares":"On","FixOriginalBugs":"yes","Kratos":"On","NPatch":"On","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
+            r#"{"VERA":{"Ares":"On","FixOriginalBugs":"yes","Kratos":"On","NPatch":"On","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","UnitRebalance":"yes","WasmBudget":"5000"}}"#
         );
         let written: String = ini["VERA"]
             .iter()
@@ -1153,6 +1153,7 @@ mod tests {
         let played = existing_profile(guest.path()).personal_rules();
         assert_eq!(played.wasm_budget(), 5000);
         assert!(played.fix_original_bugs());
+        assert!(played.unit_rebalance());
     }
 
     #[test]

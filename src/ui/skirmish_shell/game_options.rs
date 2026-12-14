@@ -32,6 +32,9 @@ pub const TERRAIN_DEFORMATION_HELP: &str = "VERA:TerrainDeformationHelp";
 /// `docs/en/original-bug-fixes.md`.
 pub const FIX_ORIGINAL_BUGS_LABEL: &str = "VERA:FixOriginalBugs";
 pub const FIX_ORIGINAL_BUGS_HELP: &str = "VERA:FixOriginalBugsHelp";
+/// Optional Unit Rebalance overlay (`PersonalRules::unit_rebalance`).
+pub const UNIT_REBALANCE_LABEL: &str = "VERA:UnitRebalance";
+pub const UNIT_REBALANCE_HELP: &str = "VERA:UnitRebalanceHelp";
 pub const PATHFINDING_LABEL: &str = "VERA:Pathfinding";
 pub const PATHFINDING_HELP: &str = "VERA:PathfindingHelp";
 pub const SKIRMISH_CHEATS_LABEL: &str = "VERA:SkirmishCheats";
@@ -179,6 +182,7 @@ pub struct MatchRules {
     pub superweapon_limit: u8,
     pub terrain_deformation: bool,
     pub fix_original_bugs: bool,
+    pub unit_rebalance: bool,
     pub retail_pathfinding: bool,
     pub skirmish_cheats: bool,
     pub original_ai: bool,
@@ -204,6 +208,7 @@ impl MatchRules {
             GameOptionsControl::ExtraUpgradeCrates => Some(&mut self.session.extra_upgrade_crates),
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
+            GameOptionsControl::UnitRebalance => Some(&mut self.unit_rebalance),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
             GameOptionsControl::OriginalAi => Some(&mut self.original_ai),
             GameOptionsControl::BuildingProductionQueue => {
@@ -266,6 +271,7 @@ pub enum GameOptionsControl {
     /// Button on the dedicated Superweapons page that resets per-weapon overrides.
     SuperweaponsReset,
     FixOriginalBugs,
+    UnitRebalance,
     Pathfinding,
     OriginalAi,
     BuildingProductionQueue,
@@ -276,7 +282,7 @@ pub enum GameOptionsControl {
 }
 
 /// Every control in paint order: the sliders, the checkboxes, pager, then superweapons reset.
-const CONTROLS: [GameOptionsControl; 19] = [
+const CONTROLS: [GameOptionsControl; 20] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -290,6 +296,7 @@ const CONTROLS: [GameOptionsControl; 19] = [
     GameOptionsControl::ExtraUpgradeCrates,
     GameOptionsControl::FixOriginalBugs,
     GameOptionsControl::Pathfinding,
+    GameOptionsControl::UnitRebalance,
     GameOptionsControl::OriginalAi,
     GameOptionsControl::BuildingProductionQueue,
     GameOptionsControl::AutoRepair,
@@ -327,6 +334,7 @@ impl GameOptionsControl {
             SkirmishControlKey::SkirmishCheats => Self::SkirmishCheats,
             SkirmishControlKey::ExtraUpgradeCrates => Self::ExtraUpgradeCrates,
             SkirmishControlKey::FixOriginalBugs => Self::FixOriginalBugs,
+            SkirmishControlKey::UnitRebalance => Self::UnitRebalance,
             SkirmishControlKey::Pathfinding => Self::Pathfinding,
             SkirmishControlKey::OriginalAi => Self::OriginalAi,
             SkirmishControlKey::BuildingProductionQueue => Self::BuildingProductionQueue,
@@ -353,6 +361,7 @@ impl GameOptionsControl {
             Self::OriginalAi => 19,
             Self::BuildingProductionQueue => 20,
             Self::AutoRepair => 21,
+            Self::UnitRebalance => 22,
             Self::PrevPage => 23,
             Self::NextPage => 24,
             Self::SuperweaponsReset => 31,
@@ -389,7 +398,7 @@ impl GameOptionsControl {
     ];
 
     /// Every checkbox control Skirmish Game Options can display across pages.
-    pub const ALL_CHECKBOXES: [Self; 13] = [
+    pub const ALL_CHECKBOXES: [Self; 14] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -400,6 +409,7 @@ impl GameOptionsControl {
         Self::ExtraUpgradeCrates,
         Self::FixOriginalBugs,
         Self::Pathfinding,
+        Self::UnitRebalance,
         Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
@@ -421,6 +431,7 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
             Self::SuperweaponsReset => superweapons::RESET_LABEL,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
+            Self::UnitRebalance => UNIT_REBALANCE_LABEL,
             Self::Pathfinding => PATHFINDING_LABEL,
             Self::OriginalAi => ORIGINAL_AI_LABEL,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_LABEL,
@@ -446,6 +457,7 @@ impl GameOptionsControl {
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
             Self::SuperweaponsReset => superweapons::HELP,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
+            Self::UnitRebalance => UNIT_REBALANCE_HELP,
             Self::Pathfinding => PATHFINDING_HELP,
             Self::OriginalAi => ORIGINAL_AI_HELP,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_HELP,
@@ -1649,6 +1661,7 @@ mod tests {
 
         let placement = layout.placement_for(open.1.game_options().unwrap());
         for control in [
+            GameOptionsControl::UnitRebalance,
             GameOptionsControl::OriginalAi,
             GameOptionsControl::BuildingProductionQueue,
             GameOptionsControl::AutoRepair,
@@ -1658,6 +1671,7 @@ mod tests {
             open.mouse_down(check.x + 2, check.y + 2);
             open.mouse_up(check.x + 2, check.y + 2);
         }
+        assert!(open.rules().unit_rebalance);
         assert!(open.rules().original_ai);
         assert!(open.rules().building_production_queue);
         assert!(open.rules().auto_repair);

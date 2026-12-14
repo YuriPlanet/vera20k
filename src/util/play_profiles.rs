@@ -170,6 +170,7 @@ pub enum SkirmishControlKey {
     SkirmishCheats,
     ExtraUpgradeCrates,
     FixOriginalBugs,
+    UnitRebalance,
     Pathfinding,
     OriginalAi,
     BuildingProductionQueue,
@@ -178,7 +179,7 @@ pub enum SkirmishControlKey {
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
@@ -192,6 +193,7 @@ impl SkirmishControlKey {
         Self::ExtraUpgradeCrates,
         Self::FixOriginalBugs,
         Self::Pathfinding,
+        Self::UnitRebalance,
         Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
@@ -201,7 +203,7 @@ impl SkirmishControlKey {
     /// Skirmish setup simple; `TechLevel`, `SuperweaponLimit`, and the
     /// per-superweapon page live in `Skirmish Sandbox` or can be enabled in
     /// Profiles → Customize → Skirmish Menu).
-    pub const DEFAULT_VISIBLE: [Self; 11] = [
+    pub const DEFAULT_VISIBLE: [Self; 12] = [
         Self::UpgradeCrateLimit,
         Self::Bases,
         Self::FogOfWar,
@@ -213,6 +215,7 @@ impl SkirmishControlKey {
         Self::ExtraUpgradeCrates,
         Self::FixOriginalBugs,
         Self::Pathfinding,
+        Self::UnitRebalance,
     ];
 
     /// Compact retail-only Skirmish controls for the Classic YR starter preset.
@@ -238,6 +241,7 @@ impl SkirmishControlKey {
             Self::SkirmishCheats => "SkirmishCheats",
             Self::ExtraUpgradeCrates => "ExtraUpgradeCrates",
             Self::FixOriginalBugs => "FixOriginalBugs",
+            Self::UnitRebalance => "UnitRebalance",
             Self::Pathfinding => "Pathfinding",
             Self::OriginalAi => "OriginalAI",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
@@ -415,6 +419,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(false),
         skirmish_control: Some(SkirmishControlKey::FixOriginalBugs),
+    },
+    SettingSpec {
+        key: "UnitRebalance",
+        label_key: "VERA:UnitRebalance",
+        help_key: "VERA:UnitRebalanceHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        skirmish_control: Some(SkirmishControlKey::UnitRebalance),
     },
     SettingSpec {
         key: "VeraPathfinding",
@@ -1411,6 +1425,7 @@ impl PlayProfile {
         settings.insert("SuperweaponLimit".to_owned(), SettingValue::Int(0));
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
+        settings.insert("UnitRebalance".to_owned(), SettingValue::Bool(false));
         settings.insert("SkirmishCheats".to_owned(), SettingValue::Bool(false));
         settings.insert("AutoRepair".to_owned(), SettingValue::Bool(false));
         settings.insert(

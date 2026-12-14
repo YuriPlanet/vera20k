@@ -675,6 +675,10 @@ fn toggle(
             let rules = &mut options.host_rules;
             rules.fix_original_bugs = !rules.fix_original_bugs;
         }
+        crate::ui::multiplayer_setup::UNIT_REBALANCE => {
+            let rules = &mut options.host_rules;
+            rules.unit_rebalance = !rules.unit_rebalance;
+        }
         VERA_PATHFINDING => {
             let rules = &mut options.host_rules;
             rules.retail_pathfinding = !rules.retail_pathfinding;
