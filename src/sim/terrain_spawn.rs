@@ -947,7 +947,7 @@ mod tests {
         animation.rate = 2;
         animation.timer.start(100, 2);
         let mut rng = SimRng::new(42);
-        assert!(!animation.tick(102, true, false, None, false, true, &mut rng));
+        assert!(!animation.tick(102, true, false, true, &mut rng));
         assert_eq!(animation.current_frame, 0);
         assert_eq!(animation.rate, 0);
 
@@ -961,7 +961,7 @@ mod tests {
         stock.current_frame = 1;
         stock.rate = 2;
         stock.timer.start(100, 2);
-        assert!(!stock.tick(102, true, false, None, false, false, &mut rng));
+        assert!(!stock.tick(102, true, false, false, &mut rng));
         assert_eq!(stock.current_frame, 2);
         assert_eq!(stock.rate, 2);
     }
