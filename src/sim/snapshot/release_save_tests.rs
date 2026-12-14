@@ -118,6 +118,7 @@ released_saves! {
     ai_building_queue: "ai-building-queue", 0x9B31_5227, Skirmish;
     classified_cameos: "classified-cameos", 0xDAF7_AA05, Skirmish;
     phobos_grinder_extras: "phobos-grinder-extras", 0xDB84_1A32, Skirmish;
+    module_plan_orders: "module-plan-orders", 0xA446_74FE, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

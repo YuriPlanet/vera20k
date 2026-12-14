@@ -407,8 +407,36 @@ const ADAPTIVE_PROFILE: (&str, &str) = ("AiProfile", "Adaptive");
 const CLASSIFIED_CAMEOS: u32 = 0xDAF7_AA05;
 const CAMEO_CLASS: (&str, &str) = ("SavedCameoId", "ClassifiedObject");
 const SCOPED_CAMEO: (&str, &str) = ("Command", "CameoAtFactory");
-const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[CAMEO_CLASS, SCOPED_CAMEO];
-const BEFORE_ADAPTIVE: &[(&str, &str)] = &[ADAPTIVE_PROFILE, CAMEO_CLASS, SCOPED_CAMEO];
+// A Wasm module's Planning Mode house orders append four variants to the
+// order queue's command. All prior tags keep their payloads and wire values.
+const PLAN_ORDERS: u32 = 0xA446_74FE;
+const PLAN_WAYPOINT: (&str, &str) = ("OrderCommand", "PlanWaypoint");
+const PLAN_CONNECT_CELL: (&str, &str) = ("OrderCommand", "PlanConnectCell");
+const PLAN_CONNECT_OBJECT: (&str, &str) = ("OrderCommand", "PlanConnectObject");
+const PLAN_COMMIT: (&str, &str) = ("OrderCommand", "PlanCommit");
+const BEFORE_PLAN_ORDERS: &[(&str, &str)] = &[
+    PLAN_WAYPOINT,
+    PLAN_CONNECT_CELL,
+    PLAN_CONNECT_OBJECT,
+    PLAN_COMMIT,
+];
+const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
+    CAMEO_CLASS,
+    SCOPED_CAMEO,
+    PLAN_WAYPOINT,
+    PLAN_CONNECT_CELL,
+    PLAN_CONNECT_OBJECT,
+    PLAN_COMMIT,
+];
+const BEFORE_ADAPTIVE: &[(&str, &str)] = &[
+    ADAPTIVE_PROFILE,
+    CAMEO_CLASS,
+    SCOPED_CAMEO,
+    PLAN_WAYPOINT,
+    PLAN_CONNECT_CELL,
+    PLAN_CONNECT_OBJECT,
+    PLAN_COMMIT,
+];
 const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "paced", "files"]);
 const PROCESSED_TYPE_DEPLOY_DIRECTION: (&str, &[&str]) = (
     "TechnoTypeReferences",
@@ -513,7 +541,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_GRINDING_EXTRAS
+        && snapshot_layout() == PLAN_ORDERS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2537,7 +2565,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | MOVE_TOGETHER
         | ADAPTIVE_COMMANDER
         | AI_BUILDING_QUEUE
-        | CLASSIFIED_CAMEOS => &[],
+        | CLASSIFIED_CAMEOS
+        | PHOBOS_GRINDING_EXTRAS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2725,7 +2754,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     } else if matches!(
         source,
-        ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS
+        ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS
     ) {
         &[]
     } else {
@@ -2742,7 +2771,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
+        if source == PHOBOS_GRINDING_EXTRAS {
+            &[]
+        } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[GRINDING_WEAPON_FIELD]
         } else {
             &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
@@ -2843,7 +2874,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | MOVE_TOGETHER
             | ADAPTIVE_COMMANDER
             | AI_BUILDING_QUEUE
-            | CLASSIFIED_CAMEOS => &[],
+            | CLASSIFIED_CAMEOS
+            | PHOBOS_GRINDING_EXTRAS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2864,6 +2896,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ADAPTIVE_PROFILE,
                 CAMEO_CLASS,
                 SCOPED_CAMEO,
+                PLAN_WAYPOINT,
+                PLAN_CONNECT_CELL,
+                PLAN_CONNECT_OBJECT,
+                PLAN_COMMIT,
             ],
             BUNKER_AIR
             | VERA_AI_COMMANDER
@@ -2909,12 +2945,16 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | ASTAR_CORRIDOR
             | MOVE_TOGETHER => BEFORE_ADAPTIVE,
             ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE => BEFORE_CLASSIFIED_CAMEOS,
-            CLASSIFIED_CAMEOS => &[],
+            CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS => BEFORE_PLAN_ORDERS,
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
                 CAMEO_CLASS,
                 SCOPED_CAMEO,
+                PLAN_WAYPOINT,
+                PLAN_CONNECT_CELL,
+                PLAN_CONNECT_OBJECT,
+                PLAN_COMMIT,
             ],
         },
     })
@@ -2939,7 +2979,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_GRINDING_EXTRAS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PLAN_ORDERS {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3076,7 +3116,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_GRINDING_EXTRAS
+            || snapshot_layout() != PLAN_ORDERS
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3181,7 +3221,62 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_GRINDING_EXTRAS);
+        assert_eq!(snapshot_layout(), PLAN_ORDERS);
+    }
+
+    #[test]
+    fn grinder_extras_saves_keep_their_orders_and_cannot_claim_plan_orders() {
+        use crate::sim::ext_state::order_types::{OrderCommand, PendingOrder};
+
+        let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.common_absent_fields.is_empty());
+        assert!(previous.always_absent_fields.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
+        let order = |command| PendingOrder {
+            house: 1,
+            frame: 30,
+            command,
+            units: vec![7],
+        };
+        // The last tag that writer had still reads with its payload.
+        let taken = order(OrderCommand::TakeProduct(3));
+        let bytes = save_codec::serialize(&taken).unwrap();
+        let (read, tail) =
+            save_codec::deserialize_previous::<PendingOrder>(&bytes, previous, &mut Vec::new())
+                .unwrap();
+        assert_eq!(read, taken);
+        assert!(tail.is_empty());
+        for command in [
+            OrderCommand::PlanWaypoint(Box::new(OrderCommand::Move(4, 5))),
+            OrderCommand::PlanConnectCell(4, 5),
+            OrderCommand::PlanConnectObject(9),
+            OrderCommand::PlanCommit,
+        ] {
+            let bytes = save_codec::serialize(&order(command)).unwrap();
+            assert!(
+                save_codec::deserialize_previous::<PendingOrder>(&bytes, previous, &mut Vec::new())
+                    .is_err()
+            );
+        }
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/phobos-grinder-extras.sav",
+            )
+            .to_vec();
+            let original = bytes.clone();
+            migrate(&mut bytes).unwrap();
+            assert_eq!(
+                GameSnapshot::read_header(&bytes).unwrap().layout,
+                PLAN_ORDERS
+            );
+            // Only the envelope layout changes on the immediately prior writer.
+            let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
+            let start = save_codec::serialize(&preamble).unwrap().len();
+            assert_eq!(bytes[start..], original[start..]);
+            GameSnapshot::load_with_resources(&bytes).unwrap();
+        });
     }
 
     #[test]
@@ -3191,7 +3286,7 @@ mod tests {
         assert!(previous.common_absent_fields.is_empty());
         assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
 
         let source =
             crate::test_fixture::bytes("tools/save_compatibility/fixtures/classified-cameos.sav")
@@ -3199,7 +3294,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_GRINDING_EXTRAS
+            PLAN_ORDERS
         );
     }
 
@@ -3266,7 +3361,7 @@ mod tests {
             let original = bytes.clone();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_GRINDING_EXTRAS);
+            assert_eq!(header.layout, PLAN_ORDERS);
             // Only the envelope layout changes on the immediately prior writer.
             let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
             let start = save_codec::serialize(&preamble).unwrap().len();
@@ -3365,7 +3460,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_GRINDING_EXTRAS
+                PLAN_ORDERS
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -4731,7 +4826,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_GRINDING_EXTRAS);
+            assert_eq!(migrated.layout, PLAN_ORDERS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4823,7 +4918,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_GRINDING_EXTRAS
+            || snapshot_layout() != PLAN_ORDERS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
