@@ -1807,7 +1807,9 @@ impl HouseState {
         self.bot_seat
     }
 
-    pub(crate) fn set_bot_seat(&mut self, bot_seat: bool) {
+    /// Seats (or unseats) a bot for this house: its launch slot at the
+    /// launch, then its seat's claim ([`crate::sim::houses::Houses::mark_bot_seats`]).
+    pub(crate) fn seat_bot(&mut self, bot_seat: bool) {
         self.bot_seat = bot_seat;
     }
 

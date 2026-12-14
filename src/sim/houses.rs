@@ -274,7 +274,7 @@ impl Houses {
         self.note_write();
         for name in changed {
             if let Some(house) = self.states.get_mut(&name) {
-                house.set_bot_seat(seats.contains(&name));
+                house.seat_bot(seats.contains(&name));
             }
         }
     }

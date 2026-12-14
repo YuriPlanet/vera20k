@@ -1102,7 +1102,7 @@ pub fn populate_launch_houses(
         );
         // VERA: the module claims own which houses bots play
         // (`seat_bot_houses`, below in the launch); the launch knows it first.
-        house.set_bot_seat(slot.bot_seat && !slot.is_human);
+        house.seat_bot(slot.bot_seat && !slot.is_human);
         // The House constructor builds its whole Supers vector.
         crate::sim::superweapon::construct_house_supers(
             &mut sim.interner,
