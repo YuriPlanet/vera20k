@@ -93,6 +93,11 @@ fn write_map_text(
         header.local_height,
     )?;
 
+    // The generated map's own extra sections (lighting, rules overrides).
+    // Every caller exports a freshly generated map whose ini holds only those:
+    // copying a *loaded* map's ini here would repeat `[Basic]`, `[Map]` and the
+    // pack sections above, and the copied `NewINIFormat`/`[OverlayPack]` would
+    // follow this writer's. Filter those before wiring a save-as-map.
     for section_name in map.ini.section_names() {
         if section_name.eq_ignore_ascii_case("VeraDerelicts") {
             continue; // Rebuilt below using the exported structure indices.
@@ -340,6 +345,37 @@ mod tests {
             .map(|o| (o.rx, o.ry, o.overlay_id, o.frame))
             .collect();
         assert_eq!(placed, [(300, 200, 5, 3)]);
+    }
+
+    /// A placed type above 254 needs the word pack, and the export says so in
+    /// `[Basic] NewINIFormat` so the reader takes words back.
+    #[test]
+    fn an_overlay_above_the_byte_range_exports_the_word_pack() {
+        let mut map = MapFile::from_bytes(
+            b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+              [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n",
+        )
+        .unwrap();
+        map.ini = crate::rules::ini_parser::IniFile::from_str("");
+        map.overlays = vec![OverlayEntry {
+            rx: 3,
+            ry: 1,
+            overlay_id: 300,
+            frame: 7,
+        }];
+        let text = multiplayer_map_text(&map, "WordPack", 2, 2, None, None);
+        assert!(
+            text.contains("NewINIFormat=5\n"),
+            "a type above 254 must export the word pack"
+        );
+
+        let read = MapFile::from_bytes(text.as_bytes()).unwrap();
+        let placed: Vec<_> = read
+            .overlays
+            .iter()
+            .map(|o| (o.rx, o.ry, o.overlay_id, o.frame))
+            .collect();
+        assert_eq!(placed, [(3, 1, 300, 7)]);
     }
 
     /// VERA extension: a derelict's unpowered flag survives export, where the

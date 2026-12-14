@@ -385,6 +385,15 @@ impl OverlayTypeRegistry {
                 ..Self::empty()
             };
         }
+        if names.len() > usize::from(NO_OVERLAY_ID) {
+            // Ids are registry positions; `NO_OVERLAY_ID` is the word pack's
+            // no-overlay sentinel, so the entries past it can never be placed.
+            log::warn!(
+                "[OverlayTypes] registers {} overlay types; only the first {} are reachable",
+                names.len(),
+                usize::from(NO_OVERLAY_ID),
+            );
+        }
 
         // Land is a retained global table, not a re-read of merged INI keys.
         // RecalcAttributes47D2B0 and RecalcZoneType483C80 use that same table.

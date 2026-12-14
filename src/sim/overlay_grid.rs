@@ -97,6 +97,12 @@ impl OverlayCell {
 struct OverlayPresence {
     counts: Vec<u32>,
     present_ids: Vec<u64>,
+    /// One past the highest word `present_ids` has ever set, so a map-wide
+    /// mask test walks the ids the map actually places instead of all 1024
+    /// words: plain-cell facts ask this per cell, and a map's ore alone
+    /// never intersects a wall/crate mask. Only grows; a cleared id leaves
+    /// its zeroed word in the walked prefix.
+    present_words: usize,
 }
 
 impl Default for OverlayPresence {
@@ -104,6 +110,7 @@ impl Default for OverlayPresence {
         Self {
             counts: vec![0; usize::from(u16::MAX) + 1],
             present_ids: vec![0; (usize::from(u16::MAX) + 1).div_ceil(64)],
+            present_words: 0,
         }
     }
 }
@@ -114,6 +121,7 @@ impl OverlayPresence {
         let idx = usize::from(id);
         self.counts[idx] += 1;
         self.present_ids[idx >> 6] |= 1u64 << (idx & 63);
+        self.present_words = self.present_words.max((idx >> 6) + 1);
     }
 
     #[inline]
@@ -131,9 +139,10 @@ impl OverlayPresence {
 
     #[inline]
     fn matches_mask(&self, mask: &[u64]) -> bool {
-        self.present_ids
+        let words = self.present_words.min(mask.len());
+        self.present_ids[..words]
             .iter()
-            .zip(mask)
+            .zip(&mask[..words])
             .any(|(&present, &masked)| present & masked != 0)
     }
 }
@@ -2935,7 +2944,7 @@ NoUseTileLandType=no
         // Two hits exactly at Strength skip the random gate, so the centre
         // reaches its penultimate stage deterministically; only that second
         // hit runs the cardinal pass with AdjacentWallDamage.
-        let mut chain = |adjacent_wall_damage: i32, seed: u64| {
+        let chain = |adjacent_wall_damage: i32, seed: u64| {
             let mut grid = OverlayGrid::new(12, 12);
             let mut terrain = clear_terrain_grid(12, 12);
             seed_wall_cells(
@@ -3231,5 +3240,42 @@ NoUseTileLandType=no
         let _ = grid.cell_mut_for_test(0, 0);
         assert!(grid.has_any_wall(&registry));
         assert!(grid.has_any_wall_or_crate(&registry));
+    }
+
+    #[test]
+    fn overlay_presence_sees_walls_above_the_retail_byte_range() {
+        use crate::rules::ini_parser::IniFile;
+
+        // 301 registered types put the wall at id 300, past the 256-bit mask
+        // retail ids fit. Ore sits on the map first, as on an ordinary map,
+        // so the wall/crate scan cannot stop at the first placed id.
+        let types: String = (0..=300)
+            .map(|index| format!("{index}=TYPE{index}\n"))
+            .collect();
+        let ini = IniFile::from_str(&format!(
+            "[OverlayTypes]\n{types}\
+             [TYPE299]\nTiberium=yes\n\
+             [TYPE300]\nWall=yes\nStrength=300\n\
+             {}",
+            crate::map::resolved_terrain::TEST_RETAIL_CLEAR_INI
+        ));
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let ore = registry.id_for_name("TYPE299").unwrap();
+        let wall = registry.id_for_name("TYPE300").unwrap();
+        assert!(usize::from(wall) > usize::from(u8::MAX));
+
+        let mut grid = OverlayGrid::new(8, 8);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
+        grid.place_overlay(1, 1, ore, 5);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
+
+        grid.place_overlay(2, 2, wall, 0);
+        assert!(grid.has_any_wall(&registry));
+        assert!(grid.has_any_wall_or_crate(&registry));
+        grid.clear_overlay(2, 2);
+        assert!(!grid.has_any_wall(&registry));
+        assert!(!grid.has_any_wall_or_crate(&registry));
     }
 }
