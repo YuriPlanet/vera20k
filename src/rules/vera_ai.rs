@@ -268,7 +268,8 @@ pub struct BrainTuning {
     /// With `refinery_at_ore`: besides one more refinery each 6000 frames
     /// (up to 4), past its first two the commander builds one more, ahead of
     /// its radar, battle lab and multipliers, while a site it may build on
-    /// holds 4000 of ore that no refinery of it serves, up to 6 standing. Off in the stable profile; on for the selectable VERA AI
+    /// holds 4000 of ore that no refinery of it serves, up to 6 standing.
+    /// Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub refineries_per_field: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
