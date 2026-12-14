@@ -339,29 +339,70 @@ fn banks(
     }
 }
 
-/// The ends of broken ordinary bridges on the map: each fallen bridge
-/// leaves its collapsed caps at its ends. One cell for each bunch of caps.
-fn broken_ends(sim: &Simulation, view: &View) -> Vec<((u16, u16), (i32, i32))> {
-    let Some(grid) = sim.overlay_grid() else {
-        return Vec::new();
-    };
-    let mut ends: Vec<((u16, u16), (i32, i32))> = Vec::new();
-    for y in 0..view.map_size.1 {
-        for x in 0..view.map_size.0 {
-            let Some(overlay) = grid.cell(x, y).overlay_id.map(i32::from) else {
-                continue;
-            };
-            let Some(axis) = [Family::Low, Family::High].into_iter().find_map(|family| {
-                (ordinary::member(overlay, family) && !ordinary::standing(overlay, family))
-                    .then(|| ordinary::axis(overlay, family))
-                    .flatten()
-            }) else {
-                continue;
-            };
-            if !ends.iter().any(|&(end, _)| distance_sq(end, (x, y)) <= 3 * 3) {
-                ends.push(((x, y), walk_of(axis)));
+/// A fallen bridge on the map, before its banks are read in one zone map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fallen {
+    /// A cell at one end of a fallen ordinary bridge, and the way across it.
+    Across((u16, u16), (i32, i32)),
+    /// The two ends of a fallen high bridge.
+    Ends((u16, u16), (u16, u16)),
+}
+
+impl Fallen {
+    /// The cell it is known by: one of its ends.
+    fn end(self) -> (u16, u16) {
+        match self {
+            Self::Across(end, _) | Self::Ends(end, _) => end,
+        }
+    }
+
+    /// Its two banks in `map`, when they lie in two zones.
+    fn banks(self, map: &ZoneMap) -> Option<[(ZoneId, (u16, u16)); 2]> {
+        match self {
+            Self::Across(end, step) => banks(map, end, Some(step)),
+            Self::Ends(a, b) => {
+                let (za, zb) = (zone_near(map, a, 3)?, zone_near(map, b, 3)?);
+                (za != zb).then_some([(za, a), (zb, b)])
             }
         }
+    }
+}
+
+/// The broken bridges on the map: each fallen ordinary bridge leaves its
+/// collapsed caps at its ends (one cell for each bunch of caps), and each
+/// fallen high bridge its two ends, as the map's bridge records hold them.
+fn broken_ends(sim: &Simulation, view: &View) -> Vec<Fallen> {
+    let mut ends: Vec<Fallen> = Vec::new();
+    if let Some(grid) = sim.overlay_grid() {
+        for y in 0..view.map_size.1 {
+            for x in 0..view.map_size.0 {
+                let Some(overlay) = grid.cell(x, y).overlay_id.map(i32::from) else {
+                    continue;
+                };
+                let Some(axis) = [Family::Low, Family::High].into_iter().find_map(|family| {
+                    (ordinary::member(overlay, family) && !ordinary::standing(overlay, family))
+                        .then(|| ordinary::axis(overlay, family))
+                        .flatten()
+                }) else {
+                    continue;
+                };
+                if !ends
+                    .iter()
+                    .any(|end| distance_sq(end.end(), (x, y)) <= 3 * 3)
+                {
+                    ends.push(Fallen::Across((x, y), walk_of(axis)));
+                }
+            }
+        }
+    }
+    if let Some(bridges) = sim.bridge_state() {
+        ends.extend(
+            bridges
+                .endpoint_records()
+                .iter()
+                .filter(|record| record.is_high() && !record.active)
+                .map(|record| Fallen::Ends(record.endpoint_a, record.endpoint_b)),
+        );
     }
     ends
 }
@@ -380,7 +421,7 @@ fn crossings(
     view: &View,
     memory: &Memory,
     map: &ZoneMap,
-    ends: &[((u16, u16), (i32, i32))],
+    ends: &[Fallen],
 ) -> Vec<Crossing> {
     let mut list: Vec<Crossing> = Vec::new();
     for &hut in &view.huts {
@@ -417,8 +458,9 @@ fn crossings(
             .iter()
             .any(|hut| distance_sq(hut.1, cell) <= HUT_NEAR * HUT_NEAR)
     };
-    for &(end, step) in ends {
-        let Some([a, b]) = banks(map, end, Some(step)) else {
+    for &fallen in ends {
+        let end = fallen.end();
+        let Some([a, b]) = fallen.banks(map) else {
             continue;
         };
         if near_hut(end) || near_hut(a.1) || near_hut(b.1) {
@@ -524,7 +566,7 @@ fn fix_in(
     sim: &Simulation,
     view: &View,
     memory: &Memory,
-    ends: &[((u16, u16), (i32, i32))],
+    ends: &[Fallen],
     zone: MovementZone,
     from: (u16, u16),
     to: (u16, u16),

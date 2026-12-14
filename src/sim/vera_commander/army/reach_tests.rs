@@ -367,6 +367,44 @@ fn a_fallen_bridge_whose_hut_it_has_not_looked_for_is_a_way_to_look_at() {
     assert_eq!(land.fix().map(|fix| fix.unseen.len()), Some(1));
 }
 
+/// A fallen high bridge leaves no caps: its two ends come from the map's
+/// bridge records, and its own end not looked at yet is where to look for
+/// its hut.
+#[test]
+fn a_fallen_high_bridge_is_read_from_the_bridge_records() {
+    use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
+
+    let mut sim = plain_arena();
+    *sim.overlay_grid_mut_for_test() = None;
+    let reaches = [home_reach(&sim)];
+    let land = |sim: &Simulation, view: &View| {
+        land_reach(sim, view, &Memory::default(), &reaches, ENEMY, false)
+    };
+    let records = |sim: &mut Simulation, active: bool| {
+        let mut bridges = BridgeRuntimeState::default();
+        bridges.test_set_endpoint_records(vec![BridgeEndpointRecord {
+            endpoint_a: (EAST_CAP, 21),
+            endpoint_b: (WEST_CAP, 21),
+            active,
+            bridge_kind: BridgeRecordKind::High,
+        }]);
+        *sim.bridge_state_mut_for_test() = Some(bridges);
+    };
+    // A standing high bridge's record is no fallen bridge: water only.
+    records(&mut sim, true);
+    assert_eq!(land(&sim, &home_view(Vec::new())), LandReach::No);
+    records(&mut sim, false);
+    let fix = land(&sim, &home_view(Vec::new()))
+        .fix()
+        .cloned()
+        .expect("a fallen high bridge opens the way once mended");
+    assert_eq!(fix.unseen, vec![(WEST_CAP, 21)], "its own end");
+    // Its own end looked at, no hut there: nothing it mends on foot.
+    let mut view = home_view(Vec::new());
+    view.sight.add_source((WEST_CAP - 1, 21), 2);
+    assert_eq!(land(&sim, &view), LandReach::No);
+}
+
 #[test]
 fn walls_it_can_break_through_open_the_way() {
     let mut sim = rival_arena_with_size(&rules(), 17, SIZE);
@@ -519,6 +557,38 @@ fn an_engineer_goes_to_look_for_the_hut_of_a_bridge_on_the_way() {
         distance_sq(to, (WEST_CAP, 21)) <= 5 * 5,
         "toward the bridge's west end: {to:?}"
     );
+}
+
+/// The same with a fallen high bridge, read from the map's bridge records:
+/// it trains an engineer to look for the hut (`MendRoutes=`); a standing one
+/// asks for none.
+#[test]
+fn a_fallen_high_bridge_on_the_way_wants_an_engineer_to_look_for_its_hut() {
+    use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
+
+    let rules = rules();
+    let (mut sim, owner, _) = arena(&rules, &[], 0);
+    *sim.overlay_grid_mut_for_test() = None;
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let engineer = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER")
+        .unwrap();
+    let wants = |sim: &mut Simulation, active: bool, on: bool| {
+        let mut bridges = BridgeRuntimeState::default();
+        bridges.test_set_endpoint_records(vec![BridgeEndpointRecord {
+            endpoint_a: (WEST_CAP, 21),
+            endpoint_b: (EAST_CAP, 21),
+            active,
+            bridge_kind: BridgeRecordKind::High,
+        }]);
+        *sim.bridge_state_mut_for_test() = Some(bridges);
+        let mut state = CommanderState::default();
+        think(sim, &rules, &profiles, &keys(on), owner, &mut state, Dice::new(1), true);
+        state.plan.infantry.contains(&engineer)
+    };
+    assert!(wants(&mut sim, false, true));
+    assert!(!wants(&mut sim, false, false), "the stable profile waits for a hut");
+    assert!(!wants(&mut sim, true, true), "a standing bridge: nothing to mend");
 }
 
 /// When the way opens (the bridge mended), the buildings its attacks could
