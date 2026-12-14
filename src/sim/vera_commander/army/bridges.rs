@@ -276,6 +276,7 @@ pub(super) fn engineers(
     orders: &mut Orders<'_>,
     dangers: Option<&Dangers>,
     home_reach: Option<Reach>,
+    mends: &super::reach::Mends,
     log: &mut Vec<String>,
 ) {
     let safe = |cell: (u16, u16)| {
@@ -327,13 +328,19 @@ pub(super) fn engineers(
             .filter(|hut| !hut_given_up(state, hut.0, frame))
             .filter(|hut| safe(hut.1) && engineer_reaches(sim, profiles, engineer, hut.1, 2))
             .collect();
+        // The bridge that opens the most first (`MendRoutes=`): the way to
+        // the enemy, then a way to ore.
         hut_candidates.sort_by_key(|hut| {
             (
                 current_trip != Some(hut.0),
+                mends.rank(hut.0),
                 distance_sq(hut.1, engineer.cell),
                 hut.0,
             )
         });
+        let route_hut = hut_candidates
+            .iter()
+            .any(|hut| mends.rank(hut.0) < 2);
         let mut tech_candidates: Vec<(u64, (u16, u16))> = view
             .tech
             .iter()
@@ -459,7 +466,9 @@ pub(super) fn engineers(
             false
         };
 
-        if cut_off {
+        // A bridge that joins its home to ore goes before a tech building
+        // too (`MendRoutes=`).
+        if cut_off || route_hut {
             let (sent_hut, hut_blocked) =
                 try_huts(state, orders, &mut claimed_huts, &mut blocked, log);
             if sent_hut || hut_blocked {
@@ -482,6 +491,26 @@ pub(super) fn engineers(
             if sent_hut {
                 continue;
             }
+        }
+        // A broken bridge on the way to the enemy whose hut it has not seen:
+        // the engineer goes to look for the hut (`MendRoutes=`).
+        let mut looks: Vec<(u16, u16)> = mends
+            .look
+            .iter()
+            .copied()
+            .filter(|&cell| safe(cell))
+            .collect();
+        looks.sort_by_key(|&cell| (distance_sq(cell, engineer.cell), cell));
+        if let Some(look) = looks.into_iter().find(|&cell| {
+            engineer_moves_toward(sim, profiles, state, orders, dangers, engineer, cell)
+        }) {
+            if frame % 900 < tuning.think_frames.max(1) as u32 {
+                log.push(format!(
+                    "engineer {} goes to look for the repair hut of the broken bridge at {:?}",
+                    engineer.id, look
+                ));
+            }
+            continue;
         }
         // Fallback 1: repair a severely damaged valuable own building instead
         // of leaving a surplus engineer standing idle.

@@ -248,7 +248,17 @@ fall between two of those think together on the next one.
   with. A nearby threat can reopen the barracks. Spare cash permits a
   larger infantry budget on land (`RichInfantryCredits=`). On an island
   it builds land units only while its transports have room for
-  them, and units that swim or hover over the water at any time. It builds
+  them, and units that swim or hover over the water at any time. VERA AI
+  (`RepairableReach=yes` in `vera_ai_adaptive.ini`; the historical
+  commanders keep it off) counts a way cut by a fallen bridge as a way it
+  opens while an engineer can get to the bridge's repair hut (one on the
+  far bank only does not count), or while the bridge's ends are still to be
+  looked at for a hut, and a way cut by walls as one its army breaks
+  through: it goes on building land units and plans as on a land map, and
+  only where nothing it can fix opens the way does it turn to the island
+  plan. It also looks at the land way at every think, not once in 900
+  frames, and once the way opens it tries again the buildings its attacks
+  found it could not get at (`ReachRefresh=`). It builds
   more refineries as the match goes on and, once it has its first
   refineries, a war factory and money to spare (or active economy and army
   under `SmartMacro=`), a radar, a battle lab and economy multipliers such as
@@ -282,7 +292,13 @@ fall between two of those think together on the next one.
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
   bridge may be a shorter way in (`MendWays=`). An engineer that comes no
   nearer to a bridge's repair hut for 1800 frames gives that hut up, and its
-  engineers leave it for 9000 frames. Its factories weigh the
+  engineers leave it for 9000 frames. VERA AI (`MendRoutes=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off) mends
+  first the bridge that opens the most: the way to the enemy, then a bridge
+  that joins its home to an ore field it knows, one of its refineries or
+  its miners, however far from its base; with the way to the enemy cut at
+  a fallen bridge whose repair hut it has not seen, it trains an engineer
+  and sends it to look for the hut at the bridge's end. Its factories weigh the
   enemy's fliers as a front of their own, by their share of the enemy units
   it knows, so a fleet of Kirovs draws anti-aircraft by its size
   (`AirFront=`), and weigh the army's edge on each front by its square

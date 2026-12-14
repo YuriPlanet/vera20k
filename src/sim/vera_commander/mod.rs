@@ -85,6 +85,10 @@ impl Dice {
 #[derive(Default)]
 pub struct ProfilesCache {
     kept: Option<KeptProfiles>,
+    /// What each commander keeps of its land reach between thinks
+    /// (`ReachRefresh=`, [`army::reach::Memo`]); a loaded game starts
+    /// without it.
+    reach: std::collections::BTreeMap<InternedId, army::reach::Memo>,
     #[cfg(test)]
     builds: usize,
 }
@@ -235,7 +239,8 @@ pub fn run_vera_commanders(
         let mut state = std::mem::take(saved);
         // One draw of the match's RNG for the think's choices.
         let dice = Dice::new(sim.draw_commander_dice_seed());
-        let groups = think(
+        let memo = cache.reach.entry(owner).or_default();
+        let groups = think_with(
             sim,
             rules,
             &profiles.table,
@@ -244,6 +249,7 @@ pub fn run_vera_commanders(
             &mut state,
             dice,
             forces,
+            memo,
         );
         state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
         let wanted = state.wanted_building;
@@ -393,8 +399,39 @@ fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId,
     sim.bring_base_building_forward(owner, wanted);
 }
 
-/// One think of `owner`'s commander: reads, remembers, plans and orders.
+/// [`think_with`] with nothing kept from an earlier think.
+#[cfg(test)]
 fn think(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        &mut army::reach::Memo::default(),
+    )
+}
+
+/// One think of `owner`'s commander: reads, remembers, plans and orders;
+/// `memo` is what it keeps of its land reach from its last think, never
+/// saved.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_with(
     sim: &Simulation,
     rules: &RuleSet,
     profiles: &model::Profiles,
@@ -403,6 +440,7 @@ fn think(
     state: &mut CommanderState,
     mut dice: Dice,
     controls_forces: bool,
+    memo: &mut army::reach::Memo,
 ) -> Vec<Vec<CommandEnvelope>> {
     let Some(mut view) = view::View::read_with_memory(
         sim,
@@ -541,8 +579,9 @@ fn think(
         report(sim, owner, frame, log);
         return orders.groups;
     }
+    let mut outlook = army::reach::Outlook::default();
     if controls_forces {
-        army::think(
+        outlook = army::think_keeping(
             sim,
             rules,
             &view,
@@ -553,6 +592,7 @@ fn think(
             &mut orders,
             &destroyed_at,
             &mut dice,
+            memo,
             &mut log,
         );
         army::spy_watch::post(
@@ -636,9 +676,14 @@ fn think(
                 model::distance_sq(tech.1, view.base_center) <= 45 * 45 && reachable_tech(tech)
             })
     };
+    // A bridge that joins its home to ore, or one on the way to the enemy
+    // whose hut it has yet to find, wants an engineer too (`MendRoutes=`).
+    let mends = &outlook.mends;
     let wants_engineer = wants_tech_engineer
         || (!has_engineer
             && (state.army.land_reach == Some(false) && !view.huts.is_empty()
+                || !mends.ore.is_empty()
+                || !mends.look.is_empty()
                 || tuning.mend_bridges
                     && view.huts.iter().any(|&(id, cell)| {
                         !army::blew(&state.army, cell)
@@ -649,7 +694,11 @@ fn think(
                                         <= MEND_WAY_CELLS * MEND_WAY_CELLS
                                 }))
                     })));
-    let land_reach = state.army.land_reach.unwrap_or(true);
+    // A way it mends or breaks open counts as open (`RepairableReach=`).
+    let land_reach = outlook
+        .land
+        .as_ref()
+        .map_or(state.army.land_reach.unwrap_or(true), army::reach::LandReach::open);
     let ferries = |object: &&view::Own| {
         object.kind == model::Kind::Transport
             && !object.in_team

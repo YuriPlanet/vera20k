@@ -1,0 +1,603 @@
+//! Repairable reach (`RepairableReach=`), its refresh (`ReachRefresh=`) and
+//! the bridges worth mending (`MendRoutes=`).
+
+use super::*;
+use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
+use crate::rules::ruleset::RuleSet;
+use crate::rules::vera_ai::{AiProfile, BrainTuning};
+use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+use crate::sim::command::Command;
+use crate::sim::house_state::{HouseDifficulty, HouseState};
+use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
+use crate::sim::vera_commander::{CommanderState, Dice, think, think_with};
+
+const SIZE: u16 = 64;
+/// The river (or the wall) runs north to south over these columns.
+const CUT: std::ops::RangeInclusive<u16> = 30..=33;
+/// The rows of the bridge across it.
+const DECK: std::ops::RangeInclusive<u16> = 20..=22;
+/// The fallen bridge's caps, at its west and east ends.
+const WEST_CAP: u16 = 29;
+const EAST_CAP: u16 = 34;
+/// A collapsed cap of a low bridge whose overlay lies north to south: the
+/// bridge runs east to west.
+const CAP: u8 = 100;
+/// Repair huts beside the west and the east end.
+const WEST_HUT: (u16, u16) = (27, 18);
+const EAST_HUT: (u16, u16) = (36, 18);
+/// A tank of it in sight of the west hut.
+const LOOKOUT: (u16, u16) = (24, 18);
+/// Its base (west) and the enemy's (east).
+const HOME: (u16, u16) = (10, 21);
+const ENEMY: (u16, u16) = (52, 21);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Split {
+    /// Water no land unit crosses.
+    River,
+    /// A wall Normal units stop at; Destroyer units break or crush it.
+    Wall,
+}
+
+/// The map: open ground, cut north to south by `split`, with the bridge's
+/// rows open again when `deck` (the bridge mended).
+fn terrain(split: Split, deck: bool) -> ResolvedTerrainGrid {
+    let mut cells = Vec::with_capacity(usize::from(SIZE) * usize::from(SIZE));
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let mut cell = ResolvedTerrainCell::clear_for_test(x, y);
+            // A tile of no bridge set: the fallen bridge is its overlay.
+            cell.final_tile_index = 1000;
+            // Infantry walk it too.
+            cell.speed_costs.foot = cell.speed_costs.wheel;
+            cell.base_speed_costs = cell.speed_costs;
+            if CUT.contains(&x) && !(deck && DECK.contains(&y)) {
+                match split {
+                    Split::River => {
+                        cell.zone_type = zone_class::WATER;
+                        cell.land_type = LandType::Water.as_index();
+                        cell.ground_walk_blocked = true;
+                    }
+                    Split::Wall => cell.zone_type = zone_class::WALL,
+                }
+            }
+            cells.push(cell);
+        }
+    }
+    ResolvedTerrainGrid::from_cells(SIZE, SIZE, cells)
+}
+
+fn zones(terrain: &ResolvedTerrainGrid) -> ZoneGrid {
+    ZoneGrid::build_with_terrain(&PathGrid::from_resolved_terrain(terrain), terrain, &[], SIZE, SIZE)
+}
+
+fn set_ground(sim: &mut Simulation, split: Split, deck: bool) {
+    let terrain = terrain(split, deck);
+    *sim.zone_grid_mut_for_test() = Some(zones(&terrain).into());
+    *sim.resolved_terrain_mut_for_test() = Some(terrain);
+}
+
+/// The fallen bridge's caps at both ends.
+fn lay_caps(sim: &mut Simulation) {
+    let grid = sim
+        .overlay_grid_mut_for_test()
+        .get_or_insert_with(|| crate::sim::overlay_grid::OverlayGrid::new(SIZE, SIZE));
+    for y in DECK {
+        for x in [WEST_CAP, EAST_CAP] {
+            grid.cell_mut_for_test(x, y).overlay_id = Some(CAP);
+        }
+    }
+}
+
+fn rules() -> RuleSet {
+    RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=Neutral\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n0=ENGINEER\n\
+         [VehicleTypes]\n0=TANK\n\
+         [BuildingTypes]\n0=NAHAND\n1=NAWEAP\n2=CABHUT\n3=GAPOWR\n\
+         [Shell]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=Invisible\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nSight=4\nOwner=Russians\nPrerequisite=NAHAND\n\
+         Engineer=yes\nTechLevel=1\n\
+         [TANK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Russians\nPrerequisite=NAWEAP\n\
+         TechLevel=1\nPrimary=Shell\n\
+         [NAHAND]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Russians\nSight=50\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nOwner=Russians\nSight=50\nTechLevel=1\n\
+         [CABHUT]\nStrength=1000\nBridgeRepairHut=yes\nInsignificant=yes\n\
+         [GAPOWR]\nStrength=600\nCost=800\nPower=200\n",
+    ))
+    .unwrap()
+}
+
+/// The river map with its fallen bridge, a Russian base (barracks, war
+/// factory and `tanks` tanks at home) facing an American power plant over
+/// the river, and the bridge's repair huts at `huts`. Returns the power
+/// plant's id too.
+fn arena(rules: &RuleSet, huts: &[(u16, u16)], tanks: usize) -> (Simulation, InternedId, u64) {
+    let mut sim = rival_arena_with_size(rules, 17, SIZE);
+    let neutral = sim.intern("Neutral");
+    let mut civilians = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civilians,
+        rules,
+        Some("Neutral"),
+    );
+    sim.register_house(civilians);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    sim.set_input_delay_ticks(0);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+        house.economy_mut().add_credits(5000);
+    }
+    set_ground(&mut sim, Split::River, false);
+    lay_caps(&mut sim);
+    // The map is open to it: what it knows is in its memory.
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(SIZE, SIZE);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+    sim.spawn_object("NAHAND", "Russians", 8, 16, 0, rules)
+        .unwrap();
+    sim.spawn_object("NAWEAP", "Russians", 8, 24, 0, rules)
+        .unwrap();
+    for i in 0..tanks {
+        sim.spawn_object("TANK", "Russians", 12 + i as u16 % 4, 19 + i as u16 / 4, 0, rules)
+            .unwrap();
+    }
+    let enemy = sim
+        .spawn_object("GAPOWR", "Americans", ENEMY.0, ENEMY.1, 0, rules)
+        .unwrap();
+    for &hut in huts {
+        sim.spawn_object("CABHUT", "Neutral", hut.0, hut.1, 0, rules)
+            .unwrap();
+    }
+    // A tank that has the huts in sight.
+    if !huts.is_empty() {
+        sim.spawn_object("TANK", "Russians", LOOKOUT.0, LOOKOUT.1, 0, rules)
+            .unwrap();
+    }
+    // The start places: the enemy's base is where it starts.
+    let waypoint = |index: u32, (rx, ry): (u16, u16)| {
+        (index, crate::map::waypoints::Waypoint { index, rx, ry })
+    };
+    sim.session_mut_for_test()
+        .install_waypoints(&std::collections::HashMap::from([
+            waypoint(0, HOME),
+            waypoint(1, ENEMY),
+        ]));
+    (sim, owner, enemy)
+}
+
+/// It remembers the enemy's power plant `enemy`.
+fn remembers(sim: &Simulation, state: &mut CommanderState, enemy: u64) {
+    state.memory.objects.insert(
+        enemy,
+        crate::sim::commander_state::Remembered {
+            owner: sim.interner().get("Americans").unwrap(),
+            type_id: sim.interner().get("GAPOWR").unwrap(),
+            cell: ENEMY,
+            hp: 600,
+            seen: 1,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+}
+
+fn keys(on: bool) -> BrainTuning {
+    BrainTuning {
+        repairable_reach: on,
+        reach_refresh: on,
+        mend_routes: on,
+        ..BrainTuning::default()
+    }
+}
+
+fn normal(sim: &Simulation) -> &ZoneMap {
+    sim.zone_grid()
+        .unwrap()
+        .map_for(MovementZone::Normal)
+        .unwrap()
+}
+
+fn zone(sim: &Simulation, cell: (u16, u16)) -> ZoneId {
+    normal(sim).zone_at(cell.0, cell.1, MovementLayer::Ground)
+}
+
+fn home_reach(sim: &Simulation) -> Reach {
+    Reach::new(MovementZone::Normal, zone(sim, HOME))
+}
+
+fn plain_arena() -> Simulation {
+    let mut sim = rival_arena_with_size(&rules(), 17, SIZE);
+    set_ground(&mut sim, Split::River, false);
+    lay_caps(&mut sim);
+    sim
+}
+
+/// The view of a commander at home that has seen the huts `huts`.
+fn home_view(huts: Vec<(u64, (u16, u16))>) -> View {
+    let mut view = huts_view(100, Vec::new(), huts);
+    view.base_center = HOME;
+    view.map_size = (SIZE, SIZE);
+    view
+}
+
+/// The zones of the two banks.
+fn zones_of(banks: Option<[(ZoneId, (u16, u16)); 2]>) -> Option<(ZoneId, ZoneId)> {
+    banks.map(|[a, b]| (a.0, b.0))
+}
+
+#[test]
+fn a_fallen_bridges_banks_are_the_zones_on_either_side_of_its_gap() {
+    let mut sim = plain_arena();
+    let (west, east) = (zone(&sim, HOME), zone(&sim, ENEMY));
+    assert_ne!(west, east, "the river splits the map");
+    let map = normal(&sim);
+    // From the west cap along the bridge, from the east cap, from the water.
+    assert_eq!(
+        banks(map, (WEST_CAP, 21), Some((1, 0))),
+        Some([(west, (WEST_CAP, 21)), (east, (EAST_CAP, 21))])
+    );
+    assert_eq!(zones_of(banks(map, (EAST_CAP, 21), Some((1, 0)))), Some((east, west)));
+    assert_eq!(zones_of(banks(map, (31, 21), Some((1, 0)))), Some((west, east)));
+    // A bridge given the wrong way along still finds its banks.
+    assert_eq!(zones_of(banks(map, (WEST_CAP, 21), Some((0, 1)))), Some((west, east)));
+    // Along the bank, no gap: no banks.
+    assert_eq!(banks_along(map, (WEST_CAP, 21), (0, 1)), None);
+    // A standing (mended) bridge joins the banks: one zone, no crossing.
+    set_ground(&mut sim, Split::River, true);
+    assert_eq!(banks(normal(&sim), (WEST_CAP, 21), Some((1, 0))), None);
+}
+
+fn bank(zone: ZoneId, mends: bool) -> Bank {
+    Bank {
+        zone,
+        cell: (0, 0),
+        mends,
+    }
+}
+
+#[test]
+fn a_hut_mends_from_the_bank_it_stands_on() {
+    let (home, far, enemy) = (1, 2, 3);
+    let near_hut = Crossing {
+        banks: [bank(home, true), bank(far, false)],
+        hut: Some((7, (0, 0))),
+    };
+    let far_hut = Crossing {
+        banks: [bank(home, false), bank(far, true)],
+        hut: Some((8, (0, 0))),
+    };
+    let unseen = Crossing {
+        banks: [bank(home, true), bank(far, true)],
+        hut: None,
+    };
+    let on = Crossing {
+        banks: [bank(enemy, false), bank(far, true)],
+        hut: Some((9, (0, 0))),
+    };
+    assert_eq!(way(home, &[home], &[]), Some(Vec::new()));
+    assert_eq!(way(home, &[far], &[near_hut.clone()]), Some(vec![(0, 0)]));
+    // The hut stands on the far bank: an engineer on foot does not get there.
+    assert_eq!(way(home, &[far], &[far_hut.clone()]), None);
+    // A hut not seen yet may stand on either bank.
+    assert_eq!(way(home, &[far], &[unseen]), Some(vec![(0, 0)]));
+    // Once over the first bridge, the second's hut on that bank mends it.
+    assert_eq!(
+        way(home, &[enemy], &[on.clone(), far_hut, near_hut]),
+        Some(vec![(2, 0), (0, 1)])
+    );
+    assert_eq!(way(home, &[enemy], &[on]), None);
+}
+
+#[test]
+fn the_land_way_opens_after_mending_a_seen_hut_not_one_on_the_far_bank() {
+    let mut sim = plain_arena();
+    let memory = Memory::default();
+    let reaches = [home_reach(&sim)];
+    let hut = (77, WEST_HUT);
+    // The hut on its own bank: the way opens once the bridge is mended.
+    let land = land_reach(&sim, &home_view(vec![hut]), &memory, &reaches, ENEMY, false);
+    let fix = land.fix().expect("a fix opens the way");
+    assert_eq!(fix.huts, vec![hut]);
+    assert!(fix.unseen.is_empty() && !fix.walls);
+    assert!(land.open());
+    // Its attacks' marks do not close a way the bridge cut.
+    assert!(land_reach(&sim, &home_view(vec![hut]), &memory, &reaches, ENEMY, true).open());
+    // The only hut on the far bank: nothing it can mend on foot.
+    assert_eq!(
+        land_reach(&sim, &home_view(vec![(78, EAST_HUT)]), &memory, &reaches, ENEMY, false),
+        LandReach::No
+    );
+    // No fallen bridge at all: water only.
+    *sim.overlay_grid_mut_for_test() = None;
+    assert_eq!(
+        land_reach(&sim, &home_view(Vec::new()), &memory, &reaches, ENEMY, false),
+        LandReach::No
+    );
+    // Mended: reached by land, unless its attacks found every building out
+    // of reach.
+    set_ground(&mut sim, Split::River, true);
+    let reaches = [home_reach(&sim)];
+    assert_eq!(
+        land_reach(&sim, &home_view(vec![hut]), &memory, &reaches, ENEMY, false),
+        LandReach::Yes
+    );
+    assert_eq!(
+        land_reach(&sim, &home_view(vec![hut]), &memory, &reaches, ENEMY, true),
+        LandReach::No
+    );
+}
+
+#[test]
+fn a_fallen_bridge_whose_hut_it_has_not_looked_for_is_a_way_to_look_at() {
+    let sim = plain_arena();
+    let reaches = [home_reach(&sim)];
+    let land = land_reach(&sim, &home_view(Vec::new()), &Memory::default(), &reaches, ENEMY, false);
+    let fix = land.fix().expect("a fix opens the way");
+    assert!(fix.huts.is_empty());
+    assert_eq!(fix.unseen.len(), 1, "one bridge to look at: {:?}", fix.unseen);
+    let look = fix.unseen[0];
+    assert!(look.0 == WEST_CAP && DECK.contains(&look.1), "its own end of the bridge: {look:?}");
+    // Both ends looked at and no hut seen: nothing mends that bridge.
+    let mut view = home_view(Vec::new());
+    view.sight.add_source((WEST_CAP, 21), 8);
+    assert_eq!(
+        land_reach(&sim, &view, &Memory::default(), &reaches, ENEMY, false),
+        LandReach::No
+    );
+    // Its own end looked at: a hut can only stand on the far bank, where an
+    // engineer on foot does not get.
+    let mut view = home_view(Vec::new());
+    view.sight.add_source((WEST_CAP - 1, 21), 2);
+    assert_eq!(
+        land_reach(&sim, &view, &Memory::default(), &reaches, ENEMY, false),
+        LandReach::No
+    );
+    // The far end looked at: the hut may stand on its own bank.
+    let mut view = home_view(Vec::new());
+    view.sight.add_source((EAST_CAP + 1, 21), 2);
+    let land = land_reach(&sim, &view, &Memory::default(), &reaches, ENEMY, false);
+    assert_eq!(land.fix().map(|fix| fix.unseen.len()), Some(1));
+}
+
+#[test]
+fn walls_it_can_break_through_open_the_way() {
+    let mut sim = rival_arena_with_size(&rules(), 17, SIZE);
+    set_ground(&mut sim, Split::Wall, false);
+    let reaches = [home_reach(&sim)];
+    assert!(!super::reaches(&sim, reaches[0], ENEMY, 5), "the wall cuts the way");
+    let land = land_reach(&sim, &home_view(Vec::new()), &Memory::default(), &reaches, ENEMY, false);
+    assert_eq!(land.fix().map(|fix| fix.walls), Some(true));
+    // Infantry breaks through walls too.
+    let infantry = sim
+        .zone_grid()
+        .unwrap()
+        .map_for(MovementZone::Infantry)
+        .unwrap()
+        .zone_at(HOME.0, HOME.1, MovementLayer::Ground);
+    let reaches = [Reach::new(MovementZone::Infantry, infantry)];
+    let land = land_reach(&sim, &home_view(Vec::new()), &Memory::default(), &reaches, ENEMY, false);
+    assert_eq!(land.fix().map(|fix| fix.walls), Some(true));
+}
+
+#[test]
+fn a_bridge_to_ore_beyond_the_river_is_worth_an_engineer() {
+    let rules = rules();
+    let (sim, owner, _) = arena(&rules, &[], 0);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    view.huts = vec![(77, WEST_HUT)];
+    // Ore beyond the river.
+    assert_eq!(ore_huts(&sim, &view, &profiles, &[(50, 40)]), vec![77]);
+    // Ore on its own bank, or none: nothing to open.
+    assert!(ore_huts(&sim, &view, &profiles, &[(5, 40)]).is_empty());
+    assert!(ore_huts(&sim, &view, &profiles, &[]).is_empty());
+    let mends = Mends {
+        ore: vec![77],
+        way: vec![78],
+        ..Mends::default()
+    };
+    assert_eq!((mends.rank(78), mends.rank(77), mends.rank(79)), (0, 1, 2));
+}
+
+/// An engineer mends first the bridge that joins its home to ore, not the
+/// nearer one that opens nothing (`MendRoutes=`).
+#[test]
+fn an_engineer_mends_the_bridge_to_ore_before_a_nearer_one() {
+    let rules = rules();
+    let mut sim = rival_arena_with_size(&rules, 17, SIZE);
+    sim.intern_rule_type_ids(&rules);
+    let engineer = Own {
+        type_id: sim.interner().get("ENGINEER").unwrap(),
+        ..engineer_at(5, (10, 10))
+    };
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let view = huts_view(
+        100,
+        vec![engineer],
+        vec![(77, (40, 40)), (78, (12, 12))],
+    );
+    let sent = |mends: &Mends| {
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(view.owner, 0, 100);
+        let mut log = Vec::new();
+        super::super::engineers(
+            &sim,
+            &rules,
+            &profiles,
+            &view,
+            &BrainTuning {
+                mend_bridges: true,
+                ..keys(true)
+            },
+            &mut state,
+            &mut orders,
+            None,
+            None,
+            mends,
+            &mut log,
+        );
+        state.hut_trips.get(&5).map(|trip| trip.hut)
+    };
+    assert_eq!(sent(&Mends::default()), Some(78), "the nearer hut, as before");
+    let mends = Mends {
+        ore: vec![77],
+        ..Mends::default()
+    };
+    assert_eq!(sent(&mends), Some(77));
+}
+
+fn commands(groups: Vec<Vec<crate::sim::command::CommandEnvelope>>) -> Vec<Command> {
+    groups
+        .into_iter()
+        .flatten()
+        .map(|envelope| envelope.payload)
+        .collect()
+}
+
+/// With the bridge down and its hut seen on its own bank, a big army goes on
+/// building tanks (`RepairableReach=`); the stable profile stops, as on an
+/// island map.
+#[test]
+fn a_cut_it_can_mend_keeps_its_war_factory_building_tanks() {
+    let rules = rules();
+    let (sim, owner, _) = arena(&rules, &[WEST_HUT], 8);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let tank = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "TANK")
+        .unwrap();
+    let plan = |on: bool| {
+        let mut state = CommanderState::default();
+        think(&sim, &rules, &profiles, &keys(on), owner, &mut state, Dice::new(1), true);
+        (state.plan.unit.contains(&tank), state.army.land_reach)
+    };
+    assert_eq!(plan(false), (false, Some(false)), "the stable profile stops");
+    assert_eq!(plan(true), (true, Some(false)), "the cut is still a cut");
+}
+
+/// With the way cut at a fallen bridge whose hut it has not seen, it trains
+/// an engineer, and the engineer goes to look for the hut (`MendRoutes=`).
+#[test]
+fn an_engineer_goes_to_look_for_the_hut_of_a_bridge_on_the_way() {
+    let rules = rules();
+    let (mut sim, owner, _) = arena(&rules, &[], 0);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let engineer = rules
+        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "ENGINEER")
+        .unwrap();
+    let wants = |sim: &Simulation, on: bool| {
+        let mut state = CommanderState::default();
+        think(sim, &rules, &profiles, &keys(on), owner, &mut state, Dice::new(1), true);
+        state.plan.infantry.contains(&engineer)
+    };
+    assert!(!wants(&sim, false));
+    assert!(wants(&sim, true));
+    let id = sim
+        .spawn_object("ENGINEER", "Russians", 14, 21, 0, &rules)
+        .unwrap();
+    let mut state = CommanderState::default();
+    let sent = commands(think(
+        &sim, &rules, &profiles, &keys(true), owner, &mut state, Dice::new(1), true,
+    ));
+    let to = sent.iter().find_map(|command| match command {
+        Command::Move {
+            entity_id,
+            target_rx,
+            target_ry,
+        } if *entity_id == id => Some((*target_rx, *target_ry)),
+        _ => None,
+    });
+    let to = to.unwrap_or_else(|| panic!("the engineer moves: {id} {sent:?}"));
+    assert!(
+        distance_sq(to, (WEST_CAP, 21)) <= 5 * 5,
+        "toward the bridge's west end: {to:?}"
+    );
+}
+
+/// When the way opens (the bridge mended), the buildings its attacks could
+/// not get at are tried again (`ReachRefresh=`), and the reach follows at
+/// once. The stable profile keeps them and looks again in 900 frames.
+#[test]
+fn a_mended_bridge_takes_back_what_its_attacks_could_not_get_at() {
+    let rules = rules();
+    let (mut sim, owner, enemy) = arena(&rules, &[WEST_HUT], 1);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let run = |sim: &mut Simulation, on: bool| {
+        let mut state = CommanderState::default();
+        remembers(sim, &mut state, enemy);
+        let mut memo = Memo::default();
+        set_ground(sim, Split::River, false);
+        think_with(sim, &rules, &profiles, &keys(on), owner, &mut state, Dice::new(1), true, &mut memo);
+        state.army.stalled.push(enemy);
+        state.army.unreachable.push(enemy);
+        set_ground(sim, Split::River, true);
+        think_with(sim, &rules, &profiles, &keys(on), owner, &mut state, Dice::new(1), true, &mut memo);
+        (state.army.unreachable.is_empty(), state.army.land_reach, memo)
+    };
+    assert_eq!(
+        run(&mut sim, true),
+        (true, Some(true), Memo { zones: Some(true) })
+    );
+    assert_eq!(run(&mut sim, false), (false, Some(false), Memo::default()));
+}
+
+/// Nothing of the reach is saved: after a load the first think finds the
+/// same cut and the same fix, takes the zones it sees as its memo without
+/// taking anything back, and a later opening takes back as in a game played
+/// on.
+#[test]
+fn after_a_load_the_reach_is_read_again_from_the_match() {
+    use crate::sim::snapshot::GameSnapshot;
+
+    crate::test_fixture::on_game_stack(|| {
+        let rules = rules();
+        let (sim, owner, enemy) = arena(&rules, &[WEST_HUT], 1);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let mut state = CommanderState::default();
+        remembers(&sim, &mut state, enemy);
+        let mut memo = Memo::default();
+        let before = commands(think_with(
+            &sim, &rules, &profiles, &keys(true), owner, &mut state, Dice::new(1), true, &mut memo,
+        ));
+        assert_eq!(memo.zones, Some(false));
+        state.army.unreachable.push(enemy);
+        let bytes = GameSnapshot::save_validated(&sim, 1, 2, "reach", 0);
+        let mut loaded = GameSnapshot::load(&bytes)
+            .unwrap()
+            .restore_references_for_test()
+            .unwrap();
+        loaded.intern_rule_type_ids(&rules);
+        loaded.resolve_type_handles(&rules);
+        let profiles = Profiles::new(loaded.interner(), &rules);
+        // The loaded game: the same think, no memo.
+        let mut loaded_state = state.clone();
+        let mut fresh = Memo::default();
+        let mut continued_state = state.clone();
+        let continued = commands(think_with(
+            &sim, &rules, &profiles, &keys(true), owner, &mut continued_state, Dice::new(1), true,
+            &mut memo,
+        ));
+        let after = commands(think_with(
+            &loaded, &rules, &profiles, &keys(true), owner, &mut loaded_state, Dice::new(1), true,
+            &mut fresh,
+        ));
+        assert_eq!(fresh, memo, "the memo is taken again from the zones");
+        assert_eq!(after, continued, "a loaded game orders as one played on");
+        assert_eq!(loaded_state.army.unreachable, vec![enemy], "nothing taken back yet");
+        assert!(!before.is_empty());
+        // The bridge mended after the load: taken back as in a game played on.
+        set_ground(&mut loaded, Split::River, true);
+        think_with(
+            &loaded, &rules, &profiles, &keys(true), owner, &mut loaded_state, Dice::new(1), true,
+            &mut fresh,
+        );
+        assert!(loaded_state.army.unreachable.is_empty());
+    });
+}
