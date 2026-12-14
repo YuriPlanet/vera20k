@@ -572,7 +572,7 @@ the object or cell whose tag holds the trigger), `subject`, `other`, `house`,
 | `Promoted` | `PromotedEvent`: `object`, `rank` (1 veteran, 2 elite) | v1 |
 | `ExperienceGained` | `ExperienceGainedEvent`: `object`, `victim`, `gain` | v1 |
 | `Cloaked`, `Decloaked` | `CloakEvent`: `object` | v1 |
-| `Commanded` | `EventRecord`: `value` the `Command`, `other` and `cell` the target, `value2` a serial per order | v1 |
+| `Commanded` | `EventRecord`: `value` the `Command`, `other` and `cell` the target, `value2` a serial per order, `id` the `CommandIssuer` (0 `Player`, 1 `ClientModule` on local `SimEvent`, 2 `SimModule`) | v1 |
 | `OrderRefused` | `EventRecord`: `subject` (0 for a house-wide order), `house`, `value` the `Command`, `value2` the reason (appendix 8.3 `RefuseReason`) | v1 |
 | `ModuleEvent` | `ModuleEventRecord` ([INI registration](#ini-registration)) | v1 |
 | `PropertyPoll`, `HousePowerPoll`, `ModifierCountPoll`, `DistancePoll`, `VariablePoll` | `PollEvent`: `subject`, `reading` | v1 |

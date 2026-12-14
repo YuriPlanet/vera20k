@@ -499,3 +499,80 @@ fn queue_order_refuses_campaign_player_control_house() {
     assert_eq!(status, Status::Refused);
     assert!(orders.is_empty());
 }
+
+#[test]
+fn commanded_issuer_distinguishes_player_and_house_order_senders() {
+    let rules = rules();
+    let (mut sim, [tank, other, _]) = arena(&rules);
+    sim.set_client_event_forwarding(true);
+    let owner = sim.houses().order()[0];
+    let mut effects = FrameEffects::default();
+    let player_cmd = CommandEnvelope::new(
+        owner,
+        0,
+        Command::Move {
+            entity_id: tank,
+            target_rx: 10,
+            target_ry: 12,
+        },
+    );
+    let module_cmd = CommandEnvelope::new(
+        owner,
+        0,
+        Command::Move {
+            entity_id: other,
+            target_rx: 12,
+            target_ry: 14,
+        },
+    );
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::Player(None),
+        &player_cmd,
+        Ok(()),
+    );
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::HouseOrder,
+        &module_cmd,
+        Ok(()),
+    );
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::HouseOrder,
+        &module_cmd,
+        Err(CommandRefusal::Other),
+    );
+
+    let outbox = sim.take_client_outbox();
+    assert_eq!(outbox.sim_events.len(), 3);
+    let field_i32 = |record: &[u8; 120], at: usize| {
+        i32::from_le_bytes(record[at..at + 4].try_into().unwrap())
+    };
+    let field_i64 = |record: &[u8; 120], at: usize| {
+        i64::from_le_bytes(record[at..at + 8].try_into().unwrap())
+    };
+    // Player-stream command -> Commanded with id == PLAYER (0).
+    assert_eq!(field_i32(&outbox.sim_events[0].record, 4), EVENT_COMMANDED);
+    assert_eq!(field_i64(&outbox.sim_events[0].record, 24), tank as i64);
+    assert_eq!(
+        field_i32(&outbox.sim_events[0].record, 88),
+        command_issuer::PLAYER
+    );
+    // Simulation/bot house order -> Commanded with id == SIM_MODULE (2).
+    assert_eq!(field_i32(&outbox.sim_events[1].record, 4), EVENT_COMMANDED);
+    assert_eq!(field_i64(&outbox.sim_events[1].record, 24), other as i64);
+    assert_eq!(
+        field_i32(&outbox.sim_events[1].record, 88),
+        command_issuer::SIM_MODULE
+    );
+    // Unit OrderRefused keeps id == -1.
+    assert_eq!(
+        field_i32(&outbox.sim_events[2].record, 4),
+        EVENT_ORDER_REFUSED
+    );
+    assert_eq!(field_i32(&outbox.sim_events[2].record, 88), -1);
+}

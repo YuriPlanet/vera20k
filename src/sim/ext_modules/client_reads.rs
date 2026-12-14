@@ -535,6 +535,9 @@ fn object_read(
     match name {
         "Selected" => return Ok((i64::from(view.local.selected.contains(&id)), Status::Ok)),
         "ControlGroup" => {
+            if !own {
+                return Ok((-1, Status::Ok));
+            }
             let group = view
                 .local
                 .control_groups

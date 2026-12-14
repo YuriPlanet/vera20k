@@ -654,7 +654,7 @@ bytes: u32,               // 投递区的字节数
 | 1013 | `TransportExited` | 同 `TransportEntered`（进驻：`value` 为里面剩下的进驻者数） | 离开完成后；进驻者在内部被移除时也引发（移除前） | 对象 | — | v1 |
 | 1014 | `PassengerAdded` | 在载具或建筑（`subject`）上；`other` 乘客，`value` 已占空间，`value2` 驻军标志 | 同 `TransportEntered` | 对象 | — | v1 |
 | 1015 | `PassengerRemoved` | 同 `PassengerAdded` | 同 `TransportExited` | 对象 | — | v1 |
-| 1016 | `Commanded` | 在单位（`subject`）上；`value` 指令（`Command`），`other` 目标对象（可为 0），`cell` 目标格子（可为 0），`value2` 指令序号（一次点击下给多个单位的同一条指令共用） | 模拟执行绑定对象的玩家或 AI 指令后 | 对象 | — | v1 |
+| 1016 | `Commanded` | 在单位（`subject`）上；`value` 指令（`Command`），`other` 目标对象（可为 0），`cell` 目标格子（可为 0），`value2` 指令序号（一次点击下给多个单位的同一条指令共用），`id` 发起方（`CommandIssuer`：0 `Player`、本地 `SimEvent` 投递中为 1 `ClientModule`、2 `SimModule`；0.6.4） | 模拟执行绑定对象的玩家或 AI 指令后 | 对象 | — | v1 |
 | 1017 | `Crushed` | `other` 碾压者，`x`、`y`、`z` 位置（lepton） | 确定碾压后、记录被碾者的击杀前 | 对象 | — | v1 |
 | 1018 | `HouseTransfer` | `house` 新所属方，`value` 1 为心控 | 转移前；转移重新检查 | 对象 | — | later |
 | 1019 | `HouseTransferred` | `house` 原所属方，`value` 1 为心控 | 转移后 | 对象 | — | v1 |
@@ -671,7 +671,7 @@ bytes: u32,               // 投递区的字节数
 | 1053 | `ExperienceGained` | `other` 被击杀者，`value` 获得的经验（百分之一等级，即 `Experience` 的单位） | 击杀经验发放后，每个获得者一次 | 对象 | — | v1 |
 | 1054 | `Cloaked` | — | 隐形完成后 | 对象 | — | v1 |
 | 1055 | `Decloaked` | — | 显形完成后 | 对象 | — | v1 |
-| 1043 | `OrderRefused` | `subject` 被拒绝的单位（所属方级指令为 0），`house` 发出指令的所属方，`value` 指令（`Command`），`value2` 原因（`RefuseReason`），`other`、`cell` 指令的目标，`id` 所属方级指令的类型（其他为 −1）（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） | 指令在执行步骤中被拒绝后，每个单位一次，所属方级指令一次 | 全局 | — | v1 |
+| 1043 | `OrderRefused` | `subject` 被拒绝的单位（所属方级指令为 0），`house` 发出指令的所属方，`value` 指令（`Command`），`value2` 原因（`RefuseReason`），`other`、`cell` 指令的目标，`id` 所属方级指令的类型（其他为 −1）（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)）。当 `client_send_order` 已接受的指令未能进入本地命令流时，也会在本地作为 `SimEvent` 投递给发送它的客户端模块（本地命令槽满时为 `RateLimited`，其余为 `Other`；0.6.4） | 指令在执行步骤中被拒绝后，每个单位一次，所属方级指令一次 | 全局 | — | v1 |
 
 `FatalDamage` 的死亡方案（决定形式的结果，`native` 为引擎自己的方案）：
 
@@ -739,7 +739,7 @@ bytes: u32,               // 投递区的字节数
 | 4 | `MapClick` | `ref` 格子，`value` 0 左键 / 1 右键 | 在地图上点击；已产生 `Click` 或 `Dismiss` 的点击除外 | 总是；光标 `CaptureMapClick` 为 1 时点击不再传给游戏 |
 | 5 | `SelectionChanged` | — | 本地选择变化；用带 `Selected=1` 子句的 `client_find` 读取 | 总是 |
 | 6 | `Notify` | `source`，`id` 通知 ID，`data`、`data_len` | 发给本机的通知到达（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
-| 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件；本玩家看不到的 `other` 填 0；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
+| 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件，并包含 `client_send_order` 未能进入命令流时本地排入的 `OrderRefused`（0.6.4）；`Commanded.id` 携带 `CommandIssuer`（与本机 `client_send_order` 匹配时为 1 `ClientModule`）；本玩家看不到的 `other` 填 0；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
 | 8 | `PlacementEnded` | `id` 建筑的 TechnoType ID，`value` 已点击格子（指令已交给模拟）为 1，取消为 0 | 本地的建筑放置结束，无论由谁开始（0.3.0）；重试会再次进入、再次结束 | 总是 |
 
 ### 4.7 开局投递记录
@@ -1169,7 +1169,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | `OnBridge` | bool | R | seen | v1 | 0.6.0。对象站在高桥桥面上（原生 OnBridge 标志）。低桥铺在地面上，所以从低桥上经过的对象读 0；它所在格的 `BridgeDeck` 读 2 |
 | `UnderConstruction` | bool | R | seen | v1 | 建筑正在建造动画中 |
 | `Parasite` | ref | R | own | v1 | 附着在它身上的寄生单位，没有为 0 |
-| `ControlGroup` | int | R | 客户端专用 | v1（阶段 2） | 本地编队号，没有为 −1；模拟中为 `Unsupported` |
+| `ControlGroup` | int | R | 客户端专用 | v1（阶段 2） | 本方对象的本地编队数字 `0..9`（0.6.4 起由模拟层实时投影接入），未编组、非本方对象或观战者为 −1；模拟中为 `Unsupported` |
 | `Visible` | bool | R（视点） | own | v1 | 视点所属方此刻能看到它：迷雾、隐形和侦测与该玩家的客户端一致（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） |
 | `Engage` | enum `EngageResult` | R（视点为对象，派生·高） | own | v1 | 视点对象作为射手能否打击它；视点须是对象，否则为 `Unsupported`；复用引擎的开火许可和伤害判定 |
 | `Selected` | bool | R | 客户端专用 | v1（阶段 2） | 本地选择；模拟中为 `Unsupported` |
@@ -1573,6 +1573,7 @@ Ares 和 Phobos 的键尚未分类。
 | 25 | `Domain` | 位：0 `Production`、1 `Forces`、2 `Abilities`、3 `SuperWeapons`（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） |
 | 26 | `RefuseReason` | 0 `Other`、1 `Gone`、2 `IgnoresOrders`、3 `IllegalTarget`、4 `Prerequisite`、5 `CannotAfford`、6 `QueueFull`、7 `CannotPlace`、8 `NotReady`、9 `Vetoed`（`CommandAllowed` 或 `ProductionQueued` 否决）、10 `RateLimited` |
 | 27 | `EngageResult` | 0 `Ok`、1 `Illegal`、2 `OutOfRange`、3 `NoDamage` |
+| 28 | `CommandIssuer` | 0 `Player`、1 `ClientModule`（本机 `client_send_order` 在 `SimEvent` 投递时尽力本地标记）、2 `SimModule`（模拟模块的 `order` 或 VERA AI 指挥官）（`Commanded.id`，0.6.4） |
 
 **指令**（`Command`，`Order` 的字段，用于 `order` 和 `client_send_order`）；`—` 的字段为 0，不符合本表的指令为 `Refused`；层级见第 9 节：
 

@@ -896,6 +896,7 @@ pub fn render_frame(
         if let Some(ui) = ctx.match_state.ui_modules.as_mut() {
             ui.started = false;
             ui.outbox = ClientOutbox::default();
+            ui.local.clear_pending_orders();
             ui.last_render = None;
         }
         return Vec::new();
@@ -939,12 +940,30 @@ pub fn render_frame(
             .last_render
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(1.0));
         ui.last_render = Some(now);
+        let control_groups = if viewer.spectator {
+            Vec::new()
+        } else {
+            let viewer_owner = crate::sim::ext_modules::decode_ref(viewer.house)
+                .ok()
+                .flatten()
+                .and_then(|r| match r {
+                    crate::sim::ext_modules::Ref::House(index) => {
+                        runtime.simulation.houses().order().get(index).copied()
+                    }
+                    _ => None,
+                });
+            flatten_control_groups(
+                &runtime.simulation.projected_control_groups(),
+                runtime.simulation.entities(),
+                viewer_owner,
+            )
+        };
         let view = ClientView {
             runtime,
             viewer,
             local: LocalFacts {
                 selected: &selected,
-                control_groups: &[],
+                control_groups: &control_groups,
             },
             source: Source::Mod,
         };
@@ -960,6 +979,28 @@ pub fn render_frame(
         ctx.match_state.match_presentation,
     );
     commands
+}
+
+/// Flattens `Simulation::projected_control_groups()` (indexed by keyboard
+/// digit `0..=9`) into `(object, digit)` pairs for `LocalFacts::control_groups`,
+/// keeping only objects owned by `viewer_owner` (matching player recall keys).
+fn flatten_control_groups(
+    slots: &[Vec<u64>; 10],
+    entities: &crate::sim::entity_store::EntityStore,
+    viewer_owner: Option<crate::sim::intern::InternedId>,
+) -> Vec<(u64, i32)> {
+    let Some(owner) = viewer_owner else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (digit, members) in slots.iter().enumerate() {
+        for &id in members {
+            if entities.get(id).is_some_and(|entity| entity.owner() == owner) {
+                out.push((id, digit as i32));
+            }
+        }
+    }
+    out
 }
 
 /// The decorations' `Tint`, `TintIntensity` and `HideAnchor` on their
@@ -1230,5 +1271,143 @@ mod tests {
         assert_eq!(layout.section_names(), ["VeraUI", "VeraUI.Score"]);
         assert_eq!(sources.map_storage_id, "my-map");
         assert_eq!(map_file_name(&bundled), "Isle.map");
+    }
+
+    #[test]
+    fn flatten_control_groups_maps_projected_digits_to_owned_object_pairs() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::world::intern_rule_type_ids;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=4\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC05);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Americans").expect("Americans");
+        let own_a = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
+        let own_b = sim.spawn_object("MTNK", "Americans", 6, 4, 0, &rules).unwrap();
+        let enemy = sim.spawn_object("MTNK", "Russians", 8, 4, 0, &rules).unwrap();
+
+        let mut slots: [Vec<u64>; 10] = std::array::from_fn(|_| Vec::new());
+        slots[0].push(own_a);
+        slots[1].extend([own_b, enemy]);
+        assert_eq!(
+            flatten_control_groups(&slots, sim.entities(), Some(owner)),
+            vec![(own_a, 0), (own_b, 1)]
+        );
+        assert!(flatten_control_groups(&slots, sim.entities(), None).is_empty());
+    }
+
+    #[test]
+    fn projected_control_groups_wire_live_digits_into_client_control_group_reads() {
+        use crate::app::input::dispatch::schedule_control_group_assignment;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+        use crate::sim::world::intern_rule_type_ids;
+        use vera20k_wasm_ext::property_id;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=4\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC06);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Americans").expect("Americans");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let house_index = sim.houses().index_of(owner).expect("house index");
+        let unit_zero = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
+        let unit_three = sim.spawn_object("MTNK", "Americans", 6, 4, 0, &rules).unwrap();
+        let unassigned = sim.spawn_object("MTNK", "Americans", 8, 4, 0, &rules).unwrap();
+        // Enemy unit carrying a stored Techno group (e.g. map Group= or captured unit)
+        // must never report a player control-group digit.
+        let enemy_grouped = sim.spawn_object("MTNK", "Russians", 10, 4, 0, &rules).unwrap();
+        let enemy_owner = sim.interner().get("Russians").expect("Russians");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(enemy_owner));
+        schedule_control_group_assignment(&mut sim, "Russians", 2, vec![enemy_grouped]).unwrap();
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+        sim.fog_mut_for_test().reveal_cells_for_owner(
+            owner,
+            (0..32_u16).flat_map(|y| (0..32_u16).map(move |x| (x, y))),
+        );
+        schedule_control_group_assignment(&mut sim, "Americans", 0, vec![unit_zero]).unwrap();
+        schedule_control_group_assignment(&mut sim, "Americans", 3, vec![unit_three]).unwrap();
+
+        let control_groups =
+            flatten_control_groups(&sim.projected_control_groups(), sim.entities(), Some(owner));
+        let runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(SimResources::new(rules)),
+        };
+        let prop = property_id("ControlGroup").expect("ControlGroup prop");
+        let view = ClientView {
+            runtime: &runtime,
+            viewer: Viewer {
+                house: crate::sim::ext_modules::house_ref(house_index),
+                spectator: false,
+                sees_whole_map: false,
+            },
+            local: LocalFacts {
+                selected: &[],
+                control_groups: &control_groups,
+            },
+            source: Source::Mod,
+        };
+        assert_eq!(
+            reads::get(&view, unit_zero as i64, prop).unwrap(),
+            (0, vera20k_wasm_ext::Status::Ok)
+        );
+        assert_eq!(
+            reads::get(&view, unit_three as i64, prop).unwrap(),
+            (3, vera20k_wasm_ext::Status::Ok)
+        );
+        assert_eq!(
+            reads::get(&view, unassigned as i64, prop).unwrap(),
+            (-1, vera20k_wasm_ext::Status::Ok)
+        );
+        assert_eq!(
+            reads::get(&view, enemy_grouped as i64, prop).unwrap(),
+            (-1, vera20k_wasm_ext::Status::Ok)
+        );
+        // Even if a foreign object were passed in LocalFacts, client_reads refuses to leak it.
+        let leaky_groups = [(enemy_grouped, 3)];
+        let leaky_view = ClientView {
+            local: LocalFacts {
+                selected: &[],
+                control_groups: &leaky_groups,
+            },
+            ..view
+        };
+        assert_eq!(
+            reads::get(&leaky_view, enemy_grouped as i64, prop).unwrap(),
+            (-1, vera20k_wasm_ext::Status::Ok)
+        );
+        // Spectators receive no control groups.
+        let spectator_view = ClientView {
+            viewer: Viewer {
+                house: 0,
+                spectator: true,
+                sees_whole_map: true,
+            },
+            local: LocalFacts {
+                selected: &[],
+                control_groups: &[],
+            },
+            ..view
+        };
+        assert_eq!(
+            reads::get(&spectator_view, unit_zero as i64, prop).unwrap(),
+            (-1, vera20k_wasm_ext::Status::Ok)
+        );
     }
 }

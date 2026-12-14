@@ -934,6 +934,26 @@ each other while people watch.
   (including `vera_init`, `on_rules`, `on_decide`, `client_init` and `client_on_start`).
   Tests in `crates/wasm-ext/src/{sandbox_tests,decide_tests,client_tests}.rs`.
 
+## Done (client order feedback and live ControlGroup, RFC 0.6.4)
+
+- `CommandIssuer` (enum 28: `0 Player`, `1 ClientModule`, `2 SimModule`) on `Commanded.id`:
+  `crates/wasm-ext/abi/src/lib.rs`, `src/sim/ext_modules/orders.rs`,
+  `src/sim/world/command_schedule.rs`, `src/app/ui_modules/local.rs`. Simulation raises
+  `0` for player-stream commands and `2` for house orders (`CommandSender::HouseOrder`);
+  `LocalState` tracks in-flight `client_send_order` unit commands (two-pass exact then
+  formation-spread match, consumed on `OrderRefused` as well as `Commanded`, cleared on
+  catch-up or frame rewind) and rewrites matching local `SimEvent` records to `1` before
+  fog-zeroing `other`. Zero wire or save changes.
+- Dropped `client_send_order` refusal: `src/app/ui_modules/local.rs` emits a local
+  `OrderRefused` `SimEvent` (`RateLimited` when local command slots are full, `Other`
+  otherwise) to the sending module whenever `try_schedule_command` or command-owner
+  resolution rejects a command accepted by `client_send_order`.
+- Live `ControlGroup`: `src/app/ui_modules/mod.rs` flattens
+  `Simulation::projected_control_groups()` (`0..=9` keyboard digits, empty for spectators)
+  into `LocalFacts::control_groups` on each render frame instead of `&[]`.
+- Tests in `src/app/ui_modules/{local,mod}.rs`, `src/sim/ext_modules/orders_plan_tests.rs`,
+  and `src/headless_scenario/ext_module_tests/ext_modules_order_tests.rs`.
+
 ## Residuals
 
 - `Deployed` and `DeployAllowed` on an MCV and `Birth` for its yard and for building
@@ -1004,8 +1024,13 @@ each other while people watch.
 - Orders: `IgnoreOrders` is not honoured (no `IgnoresOrders` refusal) and no receiver
   refuses for credits (no `CannotAfford`); `EjectBunker` answers `Unsupported`;
   `Enter` skips the entry click's What_Action rows (they read the local player's
-  control view); native AI gives missions without commands, so its units raise no
-  `Commanded`; a rally point `CommandAllowed` narrowed still raises `Commanded` on
+  control view); classic native AI gives missions without commands, so its units raise
+  no `Commanded`, whereas the VERA AI commander issues house orders that raise
+  `Commanded` with `id` 2 (`SimModule`) alongside simulation modules; client
+  `DeployMcv` (6), `UnloadPassengers` (16) and `ToggleInfantryDeploy` (20) encode as
+  native `Unload`, which currently raises neither `Commanded` nor `OrderRefused`
+  (dropped commands before stream entry still queue a local `OrderRefused`); a rally
+  point `CommandAllowed` narrowed still raises `Commanded` on
   every producer named; a player's SUSPEND, mobile PLACE and wall sale refusals carry
   `id` -1; a MEGAMISSION record carrying NavComAux outside Planning Mode, a planned
   path's own leg dispatches and node deletes, and Ares' paid two-stage superweapon
