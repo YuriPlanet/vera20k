@@ -49,13 +49,14 @@ mod liquidation;
 pub(super) mod strategy;
 mod objective;
 pub(crate) mod obstacles;
+pub(crate) mod reach;
 mod scouting;
 pub(crate) mod spy_watch;
 mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
 use scouting::{ore_fields, scout};
-pub(crate) use bridges::{blew, hut_given_up};
+pub(crate) use bridges::{blew, hut_given_up, look_trip_id};
 #[cfg(all(test, tests_sim_commander))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
 use bridges::{blow_bridges, engineers};
@@ -1618,6 +1619,8 @@ fn note_groups(view: &View, groups: &[EnemyGroup], log: &mut Vec<String>) {
     ));
 }
 
+/// [`think_keeping`] with nothing kept from an earlier think.
+#[cfg(all(test, tests_sim_commander))]
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -1635,7 +1638,48 @@ pub(crate) fn think(
     dice: &mut Dice,
     log: &mut Vec<String>,
 ) {
+    think_keeping(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        destroyed_at,
+        dice,
+        &mut reach::Memo::default(),
+        None,
+        log,
+    );
+}
+
+/// One think of the army; `memo` is what it keeps of its land reach from
+/// one think to the next, never saved. `broken_ends` may supply a per-frame
+/// cached scan of fallen bridges shared across commanders. Returns what it
+/// learned of its land way, for the production plan.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+pub(crate) fn think_keeping(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    destroyed_at: &[(u16, u16)],
+    dice: &mut Dice,
+    memo: &mut reach::Memo,
+    broken_ends: Option<&[reach::Fallen]>,
+    log: &mut Vec<String>,
+) -> reach::Outlook {
     let frame = view.frame;
+    let mut outlook = reach::Outlook::default();
     // The army it started with, as each enemy is taken to have.
     if state.start_army == 0 && frame < START_ARMY_FRAMES {
         let army: Vec<&Own> = view.army().collect();
@@ -1856,9 +1900,40 @@ pub(crate) fn think(
         log.push(format!("start places from home: {}", reached.join(" ")));
     }
 
-    // Reach, looked at again every 900 frames or when the enemy base moves.
+    // A way that opened (a bridge mended) takes back what its attacks found
+    // they could not get at (`ReachRefresh=`). When `memo.zones` is empty
+    // after a load, only trigger if `!blocked` (so a `zones == true && blocked`
+    // state never falsely clears on save/load).
+    if tuning.reach_refresh
+        && let Some(home) = enemy_home
+    {
+        let blocked = !enemy_buildings.is_empty()
+            && enemy_buildings
+                .iter()
+                .all(|(id, _, _)| state.unreachable.contains(id));
+        let zones = home_reaches
+            .iter()
+            .take(3)
+            .any(|&reach| reaches(sim, reach, home, 5));
+        let opened = zones
+            && (memo.zones == Some(false)
+                || (memo.zones.is_none() && state.land_reach == Some(false) && !blocked));
+        if opened && (!state.stalled.is_empty() || !state.unreachable.is_empty()) {
+            log.push(format!(
+                "the land way to {:?} opened: trying again the {} buildings its attacks could not get at",
+                home,
+                state.stalled.len().max(state.unreachable.len())
+            ));
+            state.stalled.clear();
+            state.unreachable.clear();
+        }
+        memo.zones = Some(zones);
+    }
+    // Reach, looked at again every 900 frames or when the enemy base moves
+    // (at every think, `ReachRefresh=`).
     if let Some(home) = enemy_home
         && (state.land_reach.is_none()
+            || tuning.reach_refresh
             || frame.saturating_sub(state.reach_frame) > 900
             || distance_sq(home, state.reach_cell) > 100)
     {
@@ -1896,6 +1971,53 @@ pub(crate) fn think(
         state.reach_frame = frame;
         state.reach_cell = home;
     }
+    // A way cut at a bridge it can mend or at walls it can break is a way
+    // it opens (`RepairableReach=`).
+    if tuning.repairable_reach
+        && let Some(home) = enemy_home
+    {
+        let blocked = !enemy_buildings.is_empty()
+            && enemy_buildings
+                .iter()
+                .all(|(id, _, _)| state.unreachable.contains(id));
+        let local_ends;
+        let ends = match broken_ends {
+            Some(cached) => cached,
+            None => {
+                local_ends = reach::broken_ends(sim, view.map_size);
+                &local_ends
+            }
+        };
+        let land = reach::land_reach(
+            sim,
+            rules,
+            view,
+            memory,
+            profiles,
+            state,
+            ends,
+            &home_reaches,
+            home,
+            blocked,
+        );
+        if let Some(fix) = land.fix()
+            && frame % 900 < tuning.think_frames.max(1) as u32
+        {
+            log.push(format!(
+                "the land way to the enemy base {:?} is cut: it opens after {}",
+                home,
+                fix.describe()
+            ));
+        }
+        outlook.land = Some(land);
+    }
+    if tuning.mend_routes {
+        outlook.mends = reach::Mends::plan(sim, view, profiles, state, outlook.land.as_ref());
+    }
+    let land_open = outlook
+        .land
+        .as_ref()
+        .map_or(state.land_reach != Some(false), reach::LandReach::open);
 
     // The ways into the base from the enemy (`Guard=`), found again now and
     // then; the army gathers towards the shortest.
@@ -2578,6 +2700,7 @@ pub(crate) fn think(
         state,
         orders,
         enemy_home,
+        land_open,
         raided,
         alarms.is_empty(),
         log,
@@ -2678,6 +2801,7 @@ pub(crate) fn think(
             tuning,
             state,
             orders,
+            land_open,
             &main,
             &bands,
             &main_fliers,
@@ -2800,8 +2924,19 @@ pub(crate) fn think(
         );
     }
     engineers(
-        sim, rules, profiles, view, tuning, state, orders, dangers, home_reach, log,
+        sim,
+        rules,
+        profiles,
+        view,
+        tuning,
+        state,
+        orders,
+        dangers,
+        home_reach,
+        &outlook.mends,
+        log,
     );
+    outlook
 }
 
 /// Cells the rally point keeps beyond the base's front.
