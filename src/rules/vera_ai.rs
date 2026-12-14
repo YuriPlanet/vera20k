@@ -893,6 +893,33 @@ mod tests {
         );
     }
 
+    /// The watch against enemy spies is VERA AI's: the historical commanders
+    /// keep it off, so their replays and saves stay as they were.
+    #[test]
+    fn spy_watch_is_on_for_vera_ai_only() {
+        assert_eq!(BrainTuning::default().spy_watch, 0);
+        assert_eq!(VeraAiRules::built_in().brain_tuning().spy_watch, 0);
+        assert_eq!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .spy_watch,
+            12
+        );
+        let negative = VeraAiRules::from_text(
+            "[VeraAIBrain]\nSpyWatch=-2\nSpyWatchPercent=-10\nSpyWatchFrames=-5\nSpyWatchCredits=-1\n",
+        );
+        let tuning = negative.brain_tuning();
+        assert_eq!(
+            (
+                tuning.spy_watch,
+                tuning.spy_watch_percent,
+                tuning.spy_watch_frames,
+                tuning.spy_watch_credits
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+
     #[test]
     fn virtual_purifiers_defaults_to_zero_built_in_is_one_and_clamps_invalid() {
         assert_eq!(BrainTuning::default().virtual_purifiers, 0);

@@ -1037,4 +1037,104 @@ fn a_way_round_a_building_through_another_one_is_no_way() {
     let left = ((7, 11), (1, 3));
     let right = ((13, 11), (1, 3));
     assert!(!super::reaches(post, entry, 12, &[between, left, right]));
+    // A building flush along each side strictly between two free corners blocks
+    // the two-corner detour even when both endpoints and corners are clear.
+    let mid = ((9, 11), (3, 3));
+    assert!(super::reaches((9, 10), (11, 14), 12, &[mid]));
+    assert!(!super::reaches(
+        (9, 10),
+        (11, 14),
+        12,
+        &[mid, ((8, 12), (1, 1)), ((12, 12), (1, 1))],
+    ));
+}
+
+/// Regression tests for critic fixes:
+/// - An unreachable stranded dog does not prevent home posts from staying short.
+/// - A newly assigned dog 4-6 cells off its post still moves onto the post.
+/// - Active attack wave and hunt units are not pulled onto spy watch.
+#[test]
+fn unreachable_detector_active_wave_and_initial_positioning_work() {
+    let rules = rules("Americans");
+    let (mut sim, owner) = arena(&rules);
+    // Isolate a far corner behind water and place a dog there.
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        48,
+        (36..48)
+            .map(|x| (x, 36))
+            .chain((36..48).map(|y| (36, y))),
+    );
+    let stranded = sim
+        .spawn_object("DOG", "Russians", 42, 42, 0, &rules)
+        .unwrap();
+    let (w, _) = watch(&sim, &rules, owner, 3);
+    assert!(w.watchers.is_empty(), "stranded dog cannot reach home lab");
+    assert!(
+        w.short(),
+        "uncovered home posts still request training despite stranded detector {stranded}"
+    );
+
+    // An active attack-wave or hunt dog is not pulled onto spy watch.
+    let (mut sim, owner) = arena(&rules);
+    let wave_dog = sim
+        .spawn_object("DOG", "Russians", 24, 24, 0, &rules)
+        .unwrap();
+    let hunt_dog = sim
+        .spawn_object("DOG", "Russians", 24, 25, 0, &rules)
+        .unwrap();
+    let free_dog = sim
+        .spawn_object("DOG", "Russians", 10, 14, 0, &rules)
+        .unwrap();
+    let mut state = ArmyState::default();
+    state.mode = crate::sim::commander_state::Mode::Advance;
+    state.wave.push(wave_dog);
+    state.hunt = Some(crate::sim::commander_state::Hunt {
+        target: 99,
+        cell: (40, 40),
+        units: vec![hunt_dog],
+        frame: 0,
+    });
+    let (w, _) = watch_with(&sim, &rules, owner, &tuning(1), &state);
+    assert_eq!(w.watchers, vec![free_dog]);
+
+    // A freshly assigned dog 5 cells from its post (inside POST_CELLS=6) still
+    // receives a Move order onto its post when it does not hold the post yet.
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let w = plan(
+        &sim,
+        &rules,
+        &view,
+        &Memory::default(),
+        &profiles,
+        &tuning(1),
+        &state,
+    );
+    let post = w.posts[0];
+    mark(&mut view, &w);
+    let unit = view.own.iter_mut().find(|u| u.id == free_dog).unwrap();
+    unit.cell = (post.0.saturating_sub(5), post.1);
+    unit.mission = Some(crate::rules::mission_data::MissionType::AreaGuard);
+    let mut orders = crate::sim::vera_commander::army::Orders::new(owner, 0, 100);
+    super::post(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &w,
+        &mut Vec::new(),
+    );
+    let sent: Vec<Command> = orders
+        .groups
+        .into_iter()
+        .flatten()
+        .map(|envelope| envelope.payload)
+        .collect();
+    assert!(
+        guard_post(&sent, free_dog).is_some(),
+        "unposted watcher 5 cells away moves onto its post: {sent:?}"
+    );
 }
