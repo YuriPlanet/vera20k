@@ -68,6 +68,7 @@ fn arena(
     water: &[(u16, u16)],
 ) -> (Simulation, InternedId) {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 5, SIZE);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(SIZE, SIZE);
     if !water.is_empty() {
         crate::sim::arena_fixture::flood(&mut sim, rules, SIZE, water.iter().copied());
     }
@@ -185,6 +186,21 @@ fn set_frame(sim: &mut Simulation, frame: u32) {
     sim.session_mut_for_test().set_binary_frame_for_test(frame);
 }
 
+/// A commander state whose scouted memory covers the test arena (the test
+/// fixture's `GACNST` has stock `Sight` capped at 11 cells, so scenarios
+/// testing routing over already-scouted fields start from explored memory).
+fn explored_state() -> CommanderState {
+    let mut state = CommanderState::default();
+    state.memory.explored_width = SIZE / crate::sim::commander_state::BLOCK + 1;
+    let step = crate::sim::commander_state::BLOCK;
+    for y in (0..SIZE).step_by(usize::from(step)) {
+        for x in (0..SIZE).step_by(usize::from(step)) {
+            state.memory.mark_explored((x, y), 1);
+        }
+    }
+    state
+}
+
 // -- Scenario: whole thinks -----------------------------------------------
 
 /// A harvester setting out from the refinery goes to the gems 12 cells off,
@@ -209,7 +225,7 @@ fn a_harvester_setting_out_goes_to_the_gems_worth_the_drive() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(on.len(), 1, "{on:?}");
@@ -223,7 +239,7 @@ fn a_harvester_setting_out_goes_to_the_gems_worth_the_drive() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert!(again.is_empty(), "{again:?}");
@@ -235,7 +251,7 @@ fn a_harvester_setting_out_goes_to_the_gems_worth_the_drive() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert!(loading.is_empty(), "{loading:?}");
@@ -246,7 +262,7 @@ fn a_harvester_setting_out_goes_to_the_gems_worth_the_drive() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(next_trip.len(), 1, "{next_trip:?}");
@@ -257,7 +273,7 @@ fn a_harvester_setting_out_goes_to_the_gems_worth_the_drive() {
         &rules,
         owner,
         &tuning(false),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut Routes::default(),
     );
     assert!(
@@ -299,7 +315,7 @@ fn harvesters_setting_out_together_split_a_small_gem_field() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut Routes::default(),
     );
     assert_eq!(orders.len(), 2, "{orders:?}");
@@ -339,7 +355,7 @@ fn the_fields_are_read_again_after_field_frames() {
         &rules,
         owner,
         &tuning,
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert!(near(first[0].1, ORE), "{first:?}");
@@ -363,7 +379,7 @@ fn the_fields_are_read_again_after_field_frames() {
         &rules,
         owner,
         &tuning,
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(cached.len(), 1, "{cached:?}");
@@ -382,7 +398,7 @@ fn the_fields_are_read_again_after_field_frames() {
         &rules,
         owner,
         &tuning,
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(fresh.len(), 1, "{fresh:?}");
@@ -415,7 +431,7 @@ fn a_harvester_keeps_off_the_field_where_harvesters_were_just_lost() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(lost.len(), 1, "{lost:?}");
@@ -430,7 +446,7 @@ fn a_harvester_keeps_off_the_field_where_harvesters_were_just_lost() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut later,
     );
     assert!(near(gems[0].1, GEMS), "the losses are old: {gems:?}");
@@ -474,7 +490,7 @@ fn harvesters_destroyed_by_a_field_are_noted_as_lost_there() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(before.len(), 1, "{before:?}");
@@ -497,7 +513,7 @@ fn harvesters_destroyed_by_a_field_are_noted_as_lost_there() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(
@@ -537,7 +553,7 @@ fn a_harvester_keeps_off_ore_by_the_enemys_base() {
         .spawn_object("GAWEAP", "Americans", GEMS.0 + 14, GEMS.1, 0, &rules)
         .unwrap();
     // Its scouts saw the factory there.
-    let mut state = CommanderState::default();
+    let mut state = explored_state();
     state.memory.objects.insert(
         factory,
         Remembered {
@@ -596,7 +612,7 @@ fn a_harvester_idle_for_a_while_is_sent_to_a_field() {
             &rules,
             owner,
             &tuning,
-            &mut CommanderState::default(),
+            &mut explored_state(),
             &mut routes
         )
         .is_empty()
@@ -608,7 +624,7 @@ fn a_harvester_idle_for_a_while_is_sent_to_a_field() {
             &rules,
             owner,
             &tuning,
-            &mut CommanderState::default(),
+            &mut explored_state(),
             &mut routes
         )
         .is_empty()
@@ -619,7 +635,7 @@ fn a_harvester_idle_for_a_while_is_sent_to_a_field() {
         &rules,
         owner,
         &tuning,
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(
@@ -655,7 +671,7 @@ fn a_harvester_on_a_spent_field_moves_on() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert_eq!(orders.len(), 1, "{orders:?}");
@@ -669,7 +685,7 @@ fn a_harvester_on_a_spent_field_moves_on() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut routes,
     );
     assert!(again.is_empty(), "{again:?}");
@@ -693,7 +709,7 @@ fn a_harvester_on_a_spent_field_moves_on() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut Routes::default(),
     );
     assert!(orders.is_empty(), "27 bales, the best field: {orders:?}");
@@ -713,7 +729,7 @@ fn a_harvester_on_a_spent_field_moves_on() {
         &rules,
         owner,
         &tuning(true),
-        &mut CommanderState::default(),
+        &mut explored_state(),
         &mut Routes::default(),
     );
     assert!(orders.is_empty(), "{orders:?}");
@@ -755,6 +771,7 @@ fn war_miner(cell: (u16, u16)) -> Hauler {
         cell,
         room: 40,
         jumps_back: false,
+        jump_range: 50,
         frames_per_cell: frames_per_cell(4),
         reach: None,
     }
@@ -1078,7 +1095,7 @@ fn a_loaded_game_rebuilds_the_trips_from_the_match() {
             0,
         );
         let profiles = model::Profiles::new(sim.interner(), &rules);
-        let mut state = CommanderState::default();
+        let mut state = explored_state();
         let mut routes = Routes::default();
         routes.lose_for_test(ORE, 1);
         let groups = think_and_route(
@@ -1138,4 +1155,376 @@ fn a_loaded_game_rebuilds_the_trips_from_the_match() {
         assert_eq!(rebuilt.trips_for_test(), routes.trips_for_test());
         assert!(rebuilt.losses_for_test().is_empty());
     });
+}
+
+#[test]
+fn others_at_ignores_returning_harvesters_and_counts_remaining_room() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    // 8 cells of 5 bales = 40 bales of gems: enough room for two harvesters
+    // without crowding, and enough bales for one outbound harvester only when
+    // no active miner claims more than 20 bales.
+    for x in GEMS.0..GEMS.0 + 8 {
+        place_tiberium_on_map(&mut sim, (x, GEMS.1), ResourceType::Gem, 5);
+    }
+    // A returning harvester standing on GEMS must not block an outbound miner.
+    let returning = harvester(
+        &mut sim,
+        &rules,
+        GEMS,
+        MissionType::Harvest,
+        MinerState::ReturnToRefinery,
+        40,
+    );
+    let outbound = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut Routes::default(),
+    );
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert_eq!(orders[0].0, outbound);
+    assert!(
+        orders[0].1.1 == GEMS.1 && (GEMS.0..GEMS.0 + 8).contains(&orders[0].1.0),
+        "returning harvester must not claim bales: {orders:?}"
+    );
+
+    // An actively mining harvester holding 35/40 bales only claims 5 remaining
+    // bales (leaving 35 >= 20), so the outbound miner still picks GEMS.
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(returning)
+        .unwrap()
+        .set_current_for_test(
+            MissionId::from_known(MissionType::Harvest),
+            MinerState::Harvest.cursor(),
+        );
+    hold(&mut sim, &rules, returning, 35);
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut Routes::default(),
+    );
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert_eq!(orders[0].0, outbound);
+    assert!(
+        orders[0].1.1 == GEMS.1 && (GEMS.0..GEMS.0 + 8).contains(&orders[0].1.0),
+        "nearly-full active miner only claims remaining room: {orders:?}"
+    );
+}
+
+#[test]
+fn why_spent_fires_in_live_harvest_state_and_skips_nearly_full_harvesters() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    let spent = (40, 12);
+    place_tiberium_on_map(&mut sim, spent, ResourceType::Ore, 1);
+    place_tiberium_on_map(&mut sim, (41, 12), ResourceType::Ore, 1);
+    let half_empty = harvester(
+        &mut sim,
+        &rules,
+        (40, 13),
+        MissionType::Harvest,
+        MinerState::Harvest,
+        10,
+    );
+    let nearly_full = harvester(
+        &mut sim,
+        &rules,
+        (41, 13),
+        MissionType::Harvest,
+        MinerState::Harvest,
+        25,
+    );
+    set_frame(&mut sim, 3_000);
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut explored_state(),
+        &mut Routes::default(),
+    );
+    assert_eq!(
+        orders.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        [half_empty],
+        "MinerState::Harvest triggers Why::Spent only when less than half full (skipping {nearly_full}): {orders:?}"
+    );
+    assert!(near(orders[0].1, ORE), "{orders:?}");
+}
+
+#[test]
+fn read_fields_skips_outside_playfield_and_structural_bridge_cells() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules, &[], &[], &[]);
+    for cell in [(10, 10), (16, 10), (22, 10)] {
+        place_tiberium_on_map(&mut sim, cell, ResourceType::Ore, 5);
+    }
+    sim.resolved_terrain_mut_for_test()
+        .as_mut()
+        .unwrap()
+        .cell_mut_for_test(16, 10)
+        .unwrap()
+        .outside_playfield = true;
+    sim.resolved_terrain_mut_for_test()
+        .as_mut()
+        .unwrap()
+        .cell_mut_for_test(22, 10)
+        .unwrap()
+        .bridge_facts
+        .raw_flags |= crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+    let fields = read_fields(&sim, &rules);
+    assert_eq!(fields.len(), 1, "{fields:?}");
+    assert_eq!(fields[0].cells.len(), 1);
+    assert_eq!(fields[0].cells[0].cell, (10, 10));
+}
+
+#[test]
+fn unseen_shrouded_gems_are_not_peeked_until_explored() {
+    let rules = rules();
+    // GEMS at (30, 31) sits 22 cells from GACNST (8, 30), outside stock 11-cell
+    // sight. Mark only ORE explored first so GEMS remain shrouded.
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    let first = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    set_frame(&mut sim, 3_000);
+    let mut state = CommanderState::default();
+    state.memory.explored_width = SIZE / crate::sim::commander_state::BLOCK + 1;
+    for y in ORE.1 - 2..=ORE.1 + 2 {
+        for x in ORE.0 - 2..=ORE.0 + 2 {
+            state.memory.mark_explored((x, y), 1);
+        }
+    }
+    let mut routes = Routes::default();
+    let orders = sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes);
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert_eq!(orders[0].0, first);
+    assert!(
+        near(orders[0].1, ORE),
+        "must not peek unseen shrouded gems at {GEMS:?}: {orders:?}"
+    );
+
+    // Once scouted/explored, the next harvester routes to GEMS after the
+    // field cache expires.
+    for y in GEMS.1 - 2..=GEMS.1 + 2 {
+        for x in GEMS.0 - 2..=GEMS.0 + 2 {
+            state.memory.mark_explored((x, y), 3_000);
+        }
+    }
+    let second = harvester(
+        &mut sim,
+        &rules,
+        (PAD.0, PAD.1 + 1),
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    set_frame(&mut sim, 3_000 + FIELD_FRAMES);
+    let orders = sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes);
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert_eq!(orders[0].0, second);
+    assert!(
+        near(orders[0].1, GEMS),
+        "explored gems are now routed: {orders:?}"
+    );
+}
+
+#[test]
+fn idle_skips_full_harvesters_and_houses_without_refineries() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    let full = harvester(
+        &mut sim,
+        &rules,
+        (16, 40),
+        MissionType::Guard,
+        MinerState::SearchOre,
+        40,
+    );
+    set_frame(&mut sim, 6_000);
+    let mut routes = Routes::default();
+    let mut state = explored_state();
+    assert!(sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes).is_empty());
+    set_frame(&mut sim, 6_000 + IDLE_FRAMES);
+    let orders = sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes);
+    assert!(
+        orders.iter().all(|&(id, _)| id != full),
+        "full harvester must not be ordered to mine: {orders:?}"
+    );
+
+    // Without any refinery, an idle empty harvester is not looped on Harvest.
+    let ref_id = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, e)| sim.interner().resolve(e.type_ref()) == "GAREFN")
+        .map(|(id, _)| id)
+        .unwrap();
+    sim.despawn_entity_for_test(ref_id);
+    let empty_idle = harvester(
+        &mut sim,
+        &rules,
+        (16, 44),
+        MissionType::Guard,
+        MinerState::SearchOre,
+        0,
+    );
+    set_frame(&mut sim, 8_000);
+    assert!(sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes).is_empty());
+    set_frame(&mut sim, 8_000 + IDLE_FRAMES);
+    let orders = sent(&sim, &rules, owner, &tuning(true), &mut state, &mut routes);
+    assert!(
+        orders.iter().all(|&(id, _)| id != empty_idle),
+        "0-refinery house must not spam idle Harvest orders: {orders:?}"
+    );
+}
+
+#[test]
+fn threats_uses_garrison_rider_range_and_skips_aa_and_anti_ship_only() {
+    use crate::sim::arena_fixture::clear_ground_ini;
+    let text = format!(
+        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=NASAM\n3=CABUNK\n\
+         [InfantryTypes]\n0=E1\n\
+         [VehicleTypes]\n0=SUB\n\
+         [Warheads]\n0=AP\n\
+         [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
+         [NASAM]\nStrength=400\nCost=1000\nOwner=Americans,Russians\nIsBaseDefense=yes\nPrimary=SAMGun\nTechLevel=1\n\
+         [CABUNK]\nStrength=600\nCost=0\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\nFoundation=2x2\n\
+         [E1]\nStrength=125\nCost=200\nSpeed=4\nOccupier=yes\nPrimary=Rifle\nOccupyWeapon=Rifle\nOwner=Americans,Russians\nTechLevel=1\n\
+         [SUB]\nStrength=600\nCost=1000\nSpeed=4\nNaval=yes\nNavalTargeting=2\nPrimary=Torp\nOwner=Americans,Russians\nTechLevel=1\n\
+         [SAMGun]\nDamage=50\nROF=30\nRange=8\nWarhead=AP\nProjectile=AAONLY\n\
+         [AAONLY]\nAA=yes\nAG=no\n\
+         [Rifle]\nDamage=20\nROF=20\nRange=6\nWarhead=AP\nProjectile=BULLET\n\
+         [Torp]\nDamage=100\nROF=60\nRange=6\nWarhead=AP\nProjectile=TORP\n\
+         [BULLET]\nAG=yes\n\
+         [TORP]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
+        tiberium_rules_text()
+    );
+    let custom_rules = RuleSet::from_ini(&clear_ground_ini(&text)).unwrap();
+    let (mut sim, owner) = arena(&custom_rules, &[], &[], &[]);
+    set_frame(&mut sim, 30_000);
+    let profiles = model::Profiles::new(sim.interner(), &custom_rules);
+    let view = view::View::read(&sim, &custom_rules, &profiles, owner, false, false).unwrap();
+    let enemy = sim.interner().get("Americans").unwrap();
+    let gems = square(GEMS, 11, 50);
+    let edge = GEMS.0 + 2;
+
+    // AA-only SAM site outside doorstep (17 cells away) does not count as ground defense.
+    let mut mem = view::Memory::default();
+    mem.objects.insert(
+        1,
+        Remembered {
+            owner: enemy,
+            type_id: sim.interner().get("NASAM").unwrap(),
+            cell: (edge + 17, GEMS.1),
+            hp: 400,
+            seen: 1,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    assert_eq!(
+        Threats::read(&view, &mem, &profiles, &[]).danger(&gems),
+        None
+    );
+
+    // Anti-ship-only submarine near field does not scare land harvesters.
+    let mut mem_sub = view::Memory::default();
+    for id in 1..=2 {
+        mem_sub.objects.insert(
+            id,
+            Remembered {
+                owner: enemy,
+                type_id: sim.interner().get("SUB").unwrap(),
+                cell: (edge + 4, GEMS.1),
+                hp: 600,
+                seen: 29_900,
+                building: false,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    }
+    assert_eq!(
+        Threats::read(&view, &mem_sub, &profiles, &[]).danger(&gems),
+        None
+    );
+
+    // Garrisoned building uses its rider's occupied reach (default 1x1
+    // foundation + stock OccupyWeaponRange 5 = 5, plus margin 3 = 8 cells),
+    // not the unarmed building's own 0/1 range.
+    let mut mem_occ = view::Memory::default();
+    mem_occ.objects.insert(
+        1,
+        Remembered {
+            owner: enemy,
+            type_id: sim.interner().get("CABUNK").unwrap(),
+            cell: (edge + 8, GEMS.1),
+            hp: 600,
+            seen: 1,
+            building: true,
+            lost: false,
+            cargo: vec![sim.interner().get("E1").unwrap()],
+        },
+    );
+    assert_eq!(
+        Threats::read(&view, &mem_occ, &profiles, &[]).danger(&gems),
+        Some(Danger::Defense)
+    );
+    mem_occ.objects.get_mut(&1).unwrap().cell = (edge + 9, GEMS.1);
+    assert_eq!(
+        Threats::read(&view, &mem_occ, &profiles, &[]).danger(&gems),
+        Some(Danger::Doorstep)
+    );
+}
+
+#[test]
+fn chrono_miner_weighs_excess_drive_beyond_chrono_harv_too_far_distance() {
+    let sim = Simulation::with_seed(1);
+    let refinery = [(15, 31)];
+    let far_ore = square((ORE.0 + 60, ORE.1), 11, 25);
+    let never = |_, _| false;
+    let short_jump = Hauler {
+        jumps_back: true,
+        jump_range: 50,
+        ..war_miner(PAD)
+    };
+    let long_jump = Hauler {
+        jumps_back: true,
+        jump_range: 100,
+        ..war_miner(PAD)
+    };
+    let r_short = weigh(&sim, &short_jump, 0, &far_ore, &refinery, 0, 0, &never)
+        .unwrap()
+        .rate;
+    let r_long = weigh(&sim, &long_jump, 0, &far_ore, &refinery, 0, 0, &never)
+        .unwrap()
+        .rate;
+    assert!(
+        r_long > r_short,
+        "field past ChronoHarvTooFarDistance must weigh the excess drive before jumping: {r_long} vs {r_short}"
+    );
 }

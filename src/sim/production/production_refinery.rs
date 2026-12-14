@@ -75,7 +75,7 @@ pub(crate) fn building_free_unit_site(
         let object = interner.object_type(entity.type_ref(), rules)?;
         let human = houses
             .get(&entity.owner())
-            .is_some_and(|house| house.uses_player_rules(session.rule_policy()));
+            .is_some_and(|house| house.uses_player_economy_or_combat_rules(session.rule_policy()));
         if human
             && entity.production_start_price() != 0
             && entity.production_start_price() <= rules.type_cost(object)

@@ -1331,6 +1331,286 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
     assert!(untouched.passenger_role().occupants().is_empty());
 }
 
+/// Red Alert 2's civilian buildings: no `CanOccupyFire=`, the garrison gun on
+/// the building's own slots (`[CAFRMA] Primary=AlliedOccupyW`,
+/// `Secondary=SovietOccupyW`). `CABNK` is a Yuri's Revenge-style garrison
+/// that names `CanOccupyFire=`. Red Alert 2's garrison gun skips
+/// `OccupyDamageMultiplier=` but, as the sim does, keeps
+/// `OccupyROFMultiplier=`.
+const RA2_GARRISON_RULES: &str = "\
+[Countries]
+0=Americans
+1=Russians
+2=Neutral
+[Sides]
+GDI=Americans
+Nod=Russians
+Civilian=Neutral
+[Neutral]
+MultiplayPassive=true
+Side=Civilian
+[CombatDamage]
+OccupyDamageMultiplier=1.5
+OccupyROFMultiplier=2.0
+OccupyWeaponRange=5
+[BuildingTypes]
+0=NAPOWR
+1=GAPOWR
+2=CAFRMA
+3=CABNK
+[InfantryTypes]
+0=E1
+1=E2
+[NAPOWR]
+Strength=750
+Cost=600
+Owner=Russians
+TechLevel=1
+Power=100
+[GAPOWR]
+Strength=750
+Cost=600
+Owner=Americans
+TechLevel=1
+Power=100
+[CAFRMA]
+Strength=400
+TechLevel=-1
+CanBeOccupied=yes
+MaxNumberOccupants=10
+Primary=AlliedOccupyW
+Secondary=SovietOccupyW
+[CABNK]
+Strength=400
+TechLevel=-1
+CanBeOccupied=yes
+CanOccupyFire=yes
+MaxNumberOccupants=5
+[E1]
+Strength=125
+Cost=200
+Speed=4
+Sight=5
+Owner=Americans
+TechLevel=1
+Occupier=yes
+Primary=M60
+OccupyWeapon=UCM60
+[E2]
+Strength=125
+Cost=100
+Speed=4
+Sight=5
+Owner=Russians
+TechLevel=1
+Occupier=yes
+Primary=M1Carbine
+[AlliedOccupyW]
+Damage=30
+ROF=15
+Range=7
+Warhead=SA
+Projectile=BULLET
+[SovietOccupyW]
+Damage=20
+ROF=20
+Range=7
+Warhead=SA
+Projectile=BULLET
+[M60]
+Damage=15
+ROF=20
+Range=4
+Warhead=SA
+Projectile=BULLET
+[UCM60]
+Damage=20
+ROF=10
+Range=4
+Warhead=SA
+Projectile=BULLET
+[M1Carbine]
+Damage=10
+ROF=20
+Range=4
+Warhead=SA
+Projectile=BULLET
+[BULLET]
+AG=yes
+[Warheads]
+0=SA
+[SA]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+";
+
+/// In RA2 Mode a garrison's occupants fire the building's own Primary,
+/// plain, once each, as far as it reaches; a Yuri's Revenge garrison keeps
+/// its occupants' `OccupyWeapon=` under the multipliers. Without RA2 Mode a
+/// building lacking `CanOccupyFire=` holds no shooters.
+#[test]
+fn ra2_garrison_riders_fire_the_buildings_own_gun() {
+    use model::Part;
+    for ra2 in [false, true] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            RA2_GARRISON_RULES,
+        ))
+        .unwrap();
+        rules.set_ra2_for_test(ra2);
+        let mut interner = crate::sim::intern::StringInterner::new();
+        for name in ["E1", "E2", "CAFRMA", "CABNK", "NAPOWR"] {
+            interner.intern(name);
+        }
+        let profiles = model::Profiles::new(&interner, &rules);
+        let id = |name: &str| interner.get(name).unwrap();
+        let target = profiles.get(id("NAPOWR")).unwrap();
+        let farm = profiles.get(id("CAFRMA")).unwrap();
+        let bunker = profiles.get(id("CABNK")).unwrap();
+        assert_eq!(farm.occupy_fire, ra2, "ra2={ra2}");
+        assert_eq!(bunker.occupy_fire, !ra2, "ra2={ra2}");
+        // An empty occupiable building never fires its garrison gun on its own.
+        assert_eq!(farm.rate_vs(target), 0, "ra2={ra2}");
+        assert_eq!(farm.range, 0, "ra2={ra2}");
+        let gi = profiles.part(Part::Rider(id("CAFRMA"), id("E1")));
+        let conscript = profiles.part(Part::Rider(id("CAFRMA"), id("E2")));
+        let mut empty = model::Force::default();
+        empty.add_loaded(&profiles, id("CAFRMA"), farm.hp, &[]);
+        let mut held = model::Force::default();
+        held.add_loaded(&profiles, id("CAFRMA"), farm.hp, &[id("E2"); 5]);
+        let total_rate = |force: &model::Force| -> i64 {
+            force
+                .parts()
+                .map(|(part, count, _)| {
+                    profiles.part(part).unwrap().rate_vs(target) * count / 100
+                })
+                .sum()
+        };
+        assert_eq!(total_rate(&empty), 0, "ra2={ra2}");
+        if ra2 {
+            // AlliedOccupyW: 30 every 15 frames, whoever pulls the trigger,
+            // without the damage multiplier but twice as often, 7 cells out.
+            for rider in [gi.unwrap(), conscript.unwrap()] {
+                assert_eq!(rider.rate_vs(target), 30 * 1000 / 15 * 2);
+                assert_eq!(rider.range, 7);
+                assert_eq!(rider.armor, farm.armor);
+                assert_eq!(rider.kind, model::Kind::Infantry);
+            }
+            // A held farm counts its five guns and no extra empty-shell gun.
+            assert_eq!(held.hp, i64::from(farm.hp) + 5 * 125);
+            assert_eq!(total_rate(&held), 5 * (30 * 1000 / 15 * 2));
+            assert!(
+                held.parts()
+                    .any(|(part, _, _)| part == Part::Rider(id("CAFRMA"), id("E2")))
+            );
+        } else {
+            assert!(gi.is_none() && conscript.is_none());
+            assert_eq!(held.hp, i64::from(farm.hp));
+            assert_eq!(total_rate(&held), 0);
+        }
+        // A Yuri's Revenge garrison: the GI's UCM60, 20 every 10 frames,
+        // 1.5 times as hard and twice as often, five cells past half a 1x1
+        // foundation.
+        let bunker_gi = profiles.part(Part::Rider(id("CABNK"), id("E1")));
+        if ra2 {
+            // In RA2 Mode it too fires its own Primary, which it lacks.
+            assert!(bunker_gi.is_none());
+        } else {
+            let bunker_gi = bunker_gi.unwrap();
+            assert_eq!(bunker_gi.rate_vs(target), 20 * 1000 / 10 * 150 / 100 * 2);
+            assert_eq!(bunker_gi.range, 5);
+        }
+    }
+}
+
+/// In RA2 Mode, whose civilian buildings name no `CanOccupyFire=`, a VERA
+/// Conscript still claims the empty farmhouse by its base; the same building
+/// without RA2 Mode is no garrison and stays empty. Synthetic rules: no
+/// retail data needed.
+#[test]
+fn a_vera_conscript_garrisons_an_ra2_farmhouse() {
+    assert!(
+        ra2_farmhouse_claimed(true),
+        "RA2 Mode: the Conscript moves in"
+    );
+    assert!(
+        !ra2_farmhouse_claimed(false),
+        "no CanOccupyFire without RA2 Mode: nothing to fire from"
+    );
+}
+
+fn ra2_farmhouse_claimed(ra2: bool) -> bool {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        RA2_GARRISON_RULES,
+    ))
+    .unwrap();
+    rules.set_ra2_for_test(ra2);
+    let rules = &rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 379, 56);
+    let ai = sim.intern("Russians");
+    let player = sim.intern("Americans");
+    let neutral = sim.intern("Neutral");
+    let mut civilians = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civilians,
+        rules,
+        Some("Neutral"),
+    );
+    sim.register_house(civilians);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(56, 56);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let house = sim.houses_mut_for_test().get_mut(&ai).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, rules, 0, 0);
+    crate::sim::commander_bridge::fixtures::set_base_center(house, (12, 16));
+    sim.spawn_object("NAPOWR", "Russians", 12, 16, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 48, 48, 0, rules)
+        .unwrap();
+    let farm = sim
+        .spawn_object("CAFRMA", "Neutral", 16, 16, 0, rules)
+        .unwrap();
+    for x in 7..16 {
+        sim.spawn_object("E2", "Russians", x, 12, 0, rules).unwrap();
+    }
+    attach(&mut sim);
+    for _ in 0..600 {
+        sim.advance_app_frame(
+            &[],
+            rules,
+            33,
+            TickLane::Ordinary,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+        if sim
+            .entities()
+            .get(farm)
+            .unwrap()
+            .passenger_role()
+            .occupants()
+            .ids()
+            .iter()
+            .any(|&id| {
+                sim.entities()
+                    .get(id)
+                    .is_some_and(|soldier| soldier.owner() == ai)
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[test]
 fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
     use crate::rules::vera_ai::AiProfile;

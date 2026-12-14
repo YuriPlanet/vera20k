@@ -14,6 +14,7 @@
 //! | `IonStormActive` | `lightning_storm::raging` (LightningStorm::IsActive `0x0053A100`) |
 //! | `Zone.<MovementZone>` | `ZoneGrid::get_zone_id_native` (MapClass::GetZoneID `0x0056D230`, bridge check off): the connected area the pathfinder's zone precheck compares; `Unsupported` before the zones are built |
 //! | `Obstructed` | a building in the cell's ground list (`OccupancyGrid::first_building_on_layer`, Look_up_building_in_cell `0x0047C520`), or an overlay RecalcZoneType (`0x00483C80`) makes Wall or Impassable (`overlay_reduced_zone_type`: walls, rocks, wheel speed 0) |
+//! | `BridgeDeck` | 1 for a high bridge's standing deck: the structural bit `0x100` of the cell's bridge flags (`CellClass+0x140`, `BridgeCellFacts::has_structural_bridge`), which the bridge stamp sets and a collapse clears; 2 for a standing low bridge: an ordinary bridge overlay short of its collapsed caps (`bridge_state::ordinary::standing`, the band ApplyDamageToCell `0x005871C8` and the radar `0x0047C060` read); 0 otherwise |
 //! | `AutomationAllowed` | the room switch "Allow automation" (`ExtModules::automation_allowed`, from `PersonalRules::automation_allowed`), 0 by default |
 //!
 //! Residuals:
@@ -31,9 +32,11 @@
 use vera20k_wasm_ext::{Area, FindPage, Invalid, NAME_OVERLAY, NAME_TECHNO_TYPE, Query, Status};
 
 use super::{Reader, Ref, View, cell_ref, decode_ref, techno_type, type_ref};
-use crate::map::resolved_terrain::{overlay_reduced_zone_type, zone_class};
+use crate::map::resolved_terrain::{ResolvedTerrainCell, overlay_reduced_zone_type, zone_class};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
+use crate::sim::bridge_state::ordinary;
+use crate::sim::bridge_state::ramp_repair::Family;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::trigger_runtime::trigger_difficulty;
 
@@ -55,6 +58,21 @@ fn zone_movement_zone(name: &str) -> Option<MovementZone> {
         "CrusherAll" => MovementZone::CrusherAll,
         _ => return None,
     })
+}
+
+/// `BridgeDeck` of a cell with `overlay`: 1 for a high bridge's standing
+/// deck, 2 for a standing low bridge, 0 for none (module docs). A high
+/// bridge's deck takes precedence.
+pub(super) fn bridge_deck(cell: &ResolvedTerrainCell, overlay: Option<u8>) -> i64 {
+    if cell.bridge_facts.has_structural_bridge() {
+        return 1;
+    }
+    let standing = overlay.is_some_and(|id| {
+        [Family::Low, Family::High]
+            .into_iter()
+            .any(|family| ordinary::standing(i32::from(id), family))
+    });
+    if standing { 2 } else { 0 }
 }
 
 /// The SpeedType a `Passable.<SpeedType>` property names.
@@ -124,6 +142,7 @@ impl Reader<'_> {
                 Err(status) => return (0, status),
             },
             "Placeable" => return self.placeable(x, y, view),
+            "BridgeDeck" => bridge_deck(cell, overlay().and_then(|o| o.overlay_id)),
             "Obstructed" => {
                 let building = self
                     .occupancy

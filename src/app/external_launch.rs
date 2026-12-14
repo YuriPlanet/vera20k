@@ -1,4 +1,4 @@
-//! The external launch (docs/en/spawn.md): what a CnCNet `-SPAWN` or browser
+//! The external launch (docs/en/spawn.md): what a `-SPAWN` or browser
 //! launch keeps from its start to its report, and the local result of its
 //! match or of an online lobby match. The launch begins, fails, observes its
 //! match and runs its scripted actions through the operations here; the
@@ -71,7 +71,7 @@ pub struct ExternalLaunchProgress {
     /// (`spawn_frame_cost`), kept from the match's first frame on screen.
     pub frame_cost: Option<FrameCost>,
     /// Every opposing playing participant had left or disconnected while
-    /// the local player was still in the match (see `cncnet::opponents_left`).
+    /// the local player was still in the match (see `spawn_launch::opponents_left`).
     pub opponents_left: bool,
     /// Scripted actions (docs/en/spawn.md "Scripted leave and resign") waiting
     /// to run, and which desktop test switches already fired.

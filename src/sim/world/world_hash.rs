@@ -1133,6 +1133,11 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
             }
             commander.hash(hasher);
         }
+        // A bot seat on the player's economy (RFC 0001 6j): a launch from a
+        // build without it differs at the start check.
+        if house.bot_uses_player_economy(session.rule_policy()) {
+            b"house-bot-player-economy-v1".hash(hasher);
+        }
         // A sim-bench handicap (docs/en/vera-ai.md): no game a player starts
         // sets one.
         if house.bench_handicap() != crate::sim::house_state::BenchHandicap::default() {

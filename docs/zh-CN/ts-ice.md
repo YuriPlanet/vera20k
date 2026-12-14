@@ -57,9 +57,7 @@ IceBreakingWeight=4.0
 3. 重开编辑器并加载一张雪地地图。在图块浏览器里选 **VERA Ice 1**、**VERA Ice 2**、**VERA Ice 3** 或 **VERA Ice Shore**，用上面的键保存地图。想检查配置是否正确，可以打开冰湖样例：它中央的过口应当在两岸都显示冰，而远离中间的池面应当是开阔水面。
 4. 把完成的地图放进 VERA 的 `Maps` 文件夹，只把地图文件分享给其他玩家——加载地图时由 VERA 提供图块美术。[游戏文件声明](../../LEGAL.md#game-files)涵盖这些自带图块美术。
 
-编辑器按图块在地形中出现的顺序编号，并在其文件管理器配置里支持具名 MIX 档案。
-[World-Altering Editor 地形加载器](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Rendering/TheaterGraphics.cs#L290-L363)
-· [编辑器文件配置](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Config/Default/FileManagerConfig.ini)
+编辑器按图块在地形中出现的顺序编号，并在其文件管理器配置里支持具名 MIX 档案（遵循 World-Altering Editor 的地形图块排序与 `FileManagerConfig.ini` 档案配置）。
 
 ## 使用 mod 自带的冰地形
 

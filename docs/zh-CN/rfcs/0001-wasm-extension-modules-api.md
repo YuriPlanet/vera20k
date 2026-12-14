@@ -392,7 +392,7 @@ bytes: u32,               // 投递区的字节数
 | # | 函数 | 签名 | 语义 | 可用于 |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | 当前帧号；不会失败，直接返回值，没有状态 | all、decide |
-| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | 写入 `[lo, hi]` 的 `i32` 整数，取自模块随机流；在 `on_decide` 中取自按当前这条请求派生的子流（键见 [RFC 4](0001-wasm-extension-modules.md#4-确定性)），不改变主随机流；`lo > hi` 为非法参数；0.1.0 在 `vera_init` 和 `on_rules` 中写入 0 并返回 `Ok` | all、decide |
+| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | 写入 `[lo, hi]` 的 `i32` 整数（跨度可达整个 `i32` 范围），取自模块随机流；在 `on_decide` 中取自按当前这条请求派生的子流（键见 [RFC 4](0001-wasm-extension-modules.md#4-确定性)），不改变主随机流；`lo > hi` 为非法参数；0.1.0 在 `vera_init` 和 `on_rules` 中写入 0 并返回 `Ok` | all、decide |
 | 3 | `log` | `(ptr, len)` | 写一行游戏内日志 | init、rules、all、decide |
 | 4 | `has_kind` | `(table: i32, id: i32) -> i32` | 表 `table`（`Table`）中的 `id` 可用为 1，未知或本局关闭为 0 | init、rules、all、decide |
 | 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | 名字解析为 `i32` ID（8.1）写入 `out`；没有时为 −1 和 `NotFound` | init、rules、all、decide |
@@ -527,7 +527,7 @@ bytes: u32,               // 投递区的字节数
 
 ### 4.1 原版事件 0..61
 
-类型 `R` 投递，`H` House 标签轮询，`L` Logic 标签轮询；字段 `S` subject，`O` other，`Hs` house；“持久”表示写入持久状态。H、L 均为全局绑定；R 默认绑定对象，例外见表。除 0、24、31、33、51、53、54、59 为 `later` 外都是 `v1`，不可决定。
+类型 `R` 投递，`H` House 标签轮询，`L` Logic 标签轮询；字段 `S` subject，`O` other，`Hs` house；“持久”表示写入持久状态。H、L 均为全局绑定；R 默认绑定对象，例外见表。除 0、24、33、51、53、54、59 为 `later` 外都是 `v1`，不可决定。
 
 | # | API 名称 | 参数 | 类型 | 字段 | 绑定例外及备注 |
 | --- | --- | --- | --- | --- | --- |
@@ -562,7 +562,7 @@ bytes: u32,               // 投递区的字节数
 | 28 | `GlobalIsClear` | `value` 0..49 | L | — |  |
 | 29 | `DestroyedByAnythingNotInfiltrate` | 忽略 | R | S、O |  |
 | 30 | `LowPower` | `value` 所属方 | H | Hs |  |
-| 31 | `BridgeDestroyed` | 忽略 | R | `cell` | 绑定格子 |
+| 31 | `BridgeDestroyed` | 忽略 | R | `cell` | 绑定格子。0.6.0：坍塌遍历的桥段上每个绑定格子都触发（高桥和低桥都是，未塌的格子也算），在该格的地图 CellTag 之后；`cell` 和 `holder` 为该格。一次坍塌可能重复触发，桥段已有缺口时桥头堡被毁也会再次触发，与地图 CellTag 相同。修复不触发 |
 | 32 | `BuildingExists` | `value` BuildingType 下标 | H | Hs | 持久 |
 | 33 | `SelectedByPlayer` | 忽略 | R | S | 联机不引发；客户端形式 `SelectionChanged`（4.6） |
 | 34 | `ComesNearWaypoint` | `value` 路径点 | R | S | 0x500 lepton 以内 |
@@ -1116,6 +1116,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | 230 | 7.1 对象（0.2.0） | 230 `ImageOverride` |
 | 231..234 | 0.3.0：7.2 可修饰、7.5 所属方、7.7 类型 | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
 | 240 | 0.5.0：7.8 全局引用（RFC 6j；235..239 见英文版） | 240 `SeatHouse` |
+| 241..242 | 0.6.0：7.1 对象、7.6 地格 | 241 `OnBridge`、242 `BridgeDeck` |
 
 `TargetArmor`（7.2，preview）没有 ID：0.1.0 未实现。
 
@@ -1163,6 +1164,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | `Destination` | ref | R | own | v1 | 移动目的地（格子或对象），没有为 0 |
 | `WeaponReady` | bool | R | own | v1 | 主武器冷却完毕 |
 | `Deployed` | bool | R | own | v1 | 已部署 |
+| `OnBridge` | bool | R | seen | v1 | 0.6.0。对象站在高桥桥面上（原生 OnBridge 标志）。低桥铺在地面上，所以从低桥上经过的对象读 0；它所在格的 `BridgeDeck` 读 2 |
 | `UnderConstruction` | bool | R | seen | v1 | 建筑正在建造动画中 |
 | `Parasite` | ref | R | own | v1 | 附着在它身上的寄生单位，没有为 0 |
 | `ControlGroup` | int | R | 客户端专用 | v1（阶段 2） | 本地编队号，没有为 −1；模拟中为 `Unsupported` |
@@ -1305,6 +1307,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `Waypoint` | int | R | all | v1 | 该格的路径点编号，没有为 −1 |
 | `Zone.<MovementZone>` | int | R | all | v1 | 该移动区域下的连通编号：两格编号相等即可达；每个 `MovementZone` 一个 |
 | `Obstructed` | bool | R | seen | v1 | 被建筑、墙或不可通过的覆盖物占据 |
+| `BridgeDeck` | int | R | seen | v1 | 0.6.0。该格上立着的桥：1 为高桥桥面（地格的结构桥标志，坍塌时清除、修复时重新设置），2 为低桥（未坍塌的木制或水泥低桥构件；桥头构件读 0），0 为无。高桥桥面即使压在低桥构件上也读 1。坍塌遍历到绑定格子所在桥段时，该格收到原版事件 31；塌了哪些格子要读 `BridgeDeck` |
 
 ### 7.7 类型与规则
 

@@ -220,6 +220,10 @@ pub struct BrainTuning {
     /// `OccupyROFMultiplier=`), behind its armor. Infantry at home also
     /// defends owned bunkers and visible civilian garrisons near the base.
     pub rate_garrisons: bool,
+    /// Its base defenses leave out tank bunkers (`Bunker=`), which it never
+    /// fills and which stand empty. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub skip_tank_bunkers: bool,
     /// Its factories weigh the enemy's fliers as a front of their own, by
     /// their share of the worth of the enemy units it knows, so that
     /// anti-air answers the fliers it has seen.
@@ -255,6 +259,25 @@ pub struct BrainTuning {
     /// Its engineers mend a broken bridge on the way to the enemy too, not
     /// only one near its base.
     pub mend_ways: bool,
+    /// A way cut by a broken bridge an engineer can mend (its repair hut
+    /// seen on a bank the engineer gets to, or its ends not yet looked at for
+    /// a hut), or by walls, counts as a way it opens: it goes on building its land army,
+    /// expanding and planning as on a land map while it mends or breaks
+    /// through, and turns to ships, transports and fliers only where no fix
+    /// opens the way. Off in the stable profile; on for the selectable VERA
+    /// AI (`vera_ai_adaptive.ini`).
+    pub repairable_reach: bool,
+    /// It looks at whether its land army reaches the enemy at every think,
+    /// not once in 900 frames, and once a way opens it tries again the
+    /// buildings its attacks could not get at. Off in the stable profile; on
+    /// for the selectable VERA AI.
+    pub reach_refresh: bool,
+    /// Its engineers mend first the bridge that opens the most: the way to
+    /// the enemy, then a way to ore or to its refineries, also far from its
+    /// base; with the way to the enemy cut at a broken bridge whose hut it has
+    /// not seen, it trains an engineer and sends it to look for the hut. Off
+    /// in the stable profile; on for the selectable VERA AI.
+    pub mend_routes: bool,
     /// It follows the enemy groups it sees, where each heads and what it is
     /// worth: it meets a group on its way to its buildings or miners before
     /// it gets there, with enough to beat it, and answers each raid apart.
@@ -376,6 +399,7 @@ impl Default for BrainTuning {
             drop_lessons: true,
             hidden_army: false,
             rate_garrisons: true,
+            skip_tank_bunkers: false,
             air_front: true,
             balance_fronts: true,
             hold_drones: true,
@@ -385,6 +409,9 @@ impl Default for BrainTuning {
             shun_army: true,
             blow_bridges: false,
             mend_ways: true,
+            repairable_reach: false,
+            reach_refresh: false,
+            mend_routes: false,
             read_groups: true,
             strike_away: true,
             hunt_exposed: true,
@@ -462,6 +489,7 @@ impl BrainTuning {
             drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
+            skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
             air_front: section.read_bool("AirFront", default.air_front),
             balance_fronts: section.read_bool("BalanceFronts", default.balance_fronts),
             hold_drones: section.read_bool("HoldDrones", default.hold_drones),
@@ -471,6 +499,9 @@ impl BrainTuning {
             shun_army: section.read_bool("ShunArmy", default.shun_army),
             blow_bridges: section.read_bool("BlowBridges", default.blow_bridges),
             mend_ways: section.read_bool("MendWays", default.mend_ways),
+            repairable_reach: section.read_bool("RepairableReach", default.repairable_reach),
+            reach_refresh: section.read_bool("ReachRefresh", default.reach_refresh),
+            mend_routes: section.read_bool("MendRoutes", default.mend_routes),
             read_groups: section.read_bool("ReadGroups", default.read_groups),
             strike_away: section.read_bool("StrikeAway", default.strike_away),
             hunt_exposed: section.read_bool("HuntExposed", default.hunt_exposed),
@@ -760,6 +791,32 @@ impl<'a> AiRules<'a> {
 mod tests {
     use super::*;
 
+    /// Repairable reach, the refresh and the mending by what a bridge opens
+    /// are VERA AI's: the historical commanders keep their reach as it was,
+    /// so their replays and saves stay as they were.
+    #[test]
+    fn repairable_reach_keys_are_on_for_vera_ai_only() {
+        for tuning in [
+            BrainTuning::default(),
+            VeraAiRules::built_in().brain_tuning().clone(),
+        ] {
+            assert!(!tuning.repairable_reach);
+            assert!(!tuning.reach_refresh);
+            assert!(!tuning.mend_routes);
+        }
+        let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
+        assert!(adaptive.repairable_reach);
+        assert!(adaptive.reach_refresh);
+        assert!(adaptive.mend_routes);
+        let custom = VeraAiRules::from_text(
+            "[VeraAIBrain]\nRepairableReach=yes\nReachRefresh=no\nMendRoutes=yes\n",
+        );
+        let tuning = custom.brain_tuning();
+        assert!(tuning.repairable_reach);
+        assert!(!tuning.reach_refresh);
+        assert!(tuning.mend_routes);
+    }
+
     /// Finishing the crossings under way is VERA AI's: the historical
     /// commanders keep their ferries as they were, so their replays and saves
     /// stay as they were.
@@ -882,6 +939,17 @@ mod tests {
                 .brain_tuning()
                 .harvester_route
         );
+    }
+
+    /// Skipping tank bunkers is VERA AI's: the historical commanders keep
+    /// building them as before, so their replays and saves stay as they were.
+    #[test]
+    fn tank_bunkers_are_skipped_by_vera_ai_only() {
+        assert!(!BrainTuning::default().skip_tank_bunkers);
+        let stable = VeraAiRules::built_in().brain_tuning().clone();
+        assert!(!stable.skip_tank_bunkers);
+        let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
+        assert!(adaptive.skip_tank_bunkers);
     }
 
     /// Paradrops are VERA AI's: the historical commanders keep playing

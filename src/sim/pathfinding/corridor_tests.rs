@@ -551,6 +551,167 @@ fn an_urgent_retry_only_counts_on_a_distant_driver_clearing_a_different_slot() {
 }
 
 #[test]
+fn an_urgent_retry_prices_a_moving_column_below_a_long_detour() {
+    struct Line {
+        ahead: (u16, u16),
+        other: Option<(u16, u16)>,
+        closed: bool,
+        opposing: bool,
+    }
+
+    impl SearchFootEntry for Line {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            match (layer, pos) {
+                (MovementLayer::Ground, (4, 18)) => Some(self.ahead),
+                (MovementLayer::Ground, (3, 17)) => self.other,
+                (MovementLayer::Ground, (3, 19)) if self.opposing => Some((0, 19)),
+                _ => None,
+            }
+        }
+
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((4, 18)) if !self.closed => 2,
+                SearchEntryCandidate::CopiedCoord((4, 1..=35)) => 7,
+                _ => 0,
+            })
+        }
+
+        fn code2_chain_jams(&self, _: (u16, u16), _: MovementLayer) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    let grid = PathGrid::new(32, 37);
+    let goal = (25, 18);
+    let through = |ahead, other, closed, opposing| {
+        let line = Line {
+            ahead,
+            other,
+            closed,
+            opposing,
+        };
+        let path = search(&grid, (3, 18), goal, &line).unwrap();
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path.iter().any(|p| (p.rx, p.ry) == (4, 18))
+    };
+    let adjacent = Some((25, 17));
+    assert!(through((25, 19), adjacent, false, false));
+    assert!(!through((25, 19), None, false, false));
+    assert!(!through((25, 19), Some((3, 17)), false, false));
+    assert!(!through((1, 18), adjacent, false, false));
+    assert!(!through((4, 18), adjacent, false, false));
+    assert!(!through(goal, adjacent, false, false));
+    assert!(!through((25, 19), adjacent, true, false));
+    assert!(!through((25, 19), adjacent, false, true));
+}
+
+#[test]
+fn an_urgent_retry_leaves_a_column_that_opposing_traffic_has_stopped() {
+    struct Lane {
+        /// A friendly vehicle heading west.
+        opposing: Option<(u16, u16)>,
+        /// Destination of a second vehicle on the lane's row.
+        along: Option<(u16, u16)>,
+        /// Whether the traffic in front of the column is jammed.
+        jammed: bool,
+        /// An allied player's vehicle heading west.
+        ally: Option<(u16, u16)>,
+        /// Whether the vehicles in front of the column can be followed.
+        readable: bool,
+    }
+
+    impl SearchFootEntry for Lane {
+        fn corridor_driver(&self) -> bool {
+            true
+        }
+
+        fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            match (layer, pos) {
+                (MovementLayer::Ground, (4, 18)) => Some((25, 19)),
+                (MovementLayer::Ground, (3, 17)) => Some((25, 17)),
+                (MovementLayer::Ground, (12, 18)) if self.along.is_some() => self.along,
+                (MovementLayer::Ground, cell) if Some(cell) == self.opposing => Some((0, cell.1)),
+                _ => None,
+            }
+        }
+
+        fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+            self.corridor_peer(pos, layer).or_else(|| {
+                (layer == MovementLayer::Ground && Some(pos) == self.ally).then_some((0, pos.1))
+            })
+        }
+
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((4, 18)) => 2,
+                SearchEntryCandidate::CopiedCoord((4, 1..=35)) => 7,
+                _ => 0,
+            })
+        }
+
+        fn code2_chain_jams(&self, cell: (u16, u16), layer: MovementLayer) -> Result<bool, String> {
+            assert_eq!((cell, layer), ((4, 18), MovementLayer::Ground));
+            if self.readable {
+                Ok(self.jammed)
+            } else {
+                Err("the line ahead cannot be followed".into())
+            }
+        }
+    }
+
+    let grid = PathGrid::new(32, 37);
+    let goal = (25, 18);
+    let queues_beside = |opposing, along, jammed, ally| {
+        let lane = Lane {
+            opposing,
+            along,
+            jammed,
+            ally,
+            readable: true,
+        };
+        let path = search(&grid, (3, 18), goal, &lane).unwrap();
+        assert_eq!(path.last().map(|p| (p.rx, p.ry)), Some(goal));
+        path.iter().any(|p| (p.rx, p.ry) == (4, 18))
+    };
+    let queues = |opposing, along, jammed| queues_beside(opposing, along, jammed, None);
+    // One-way traffic queues whatever the vehicles ahead are doing.
+    assert!(queues(None, None, true));
+    assert!(queues(None, Some((25, 20)), true));
+    // An opposing vehicle ahead matters once the column has nowhere to go.
+    assert!(queues(Some((12, 18)), None, false));
+    assert!(!queues(Some((12, 18)), None, true));
+    assert!(!queues(Some((19, 30)), None, true));
+    // Beyond the scan or behind the driver it does not.
+    assert!(queues(Some((20, 18)), None, true));
+    assert!(queues(Some((1, 18)), None, true));
+    // An ally's vehicle counts like the player's own.
+    assert!(queues_beside(None, None, false, Some((12, 18))));
+    assert!(!queues_beside(None, None, true, Some((12, 18))));
+    assert!(queues_beside(None, None, true, Some((20, 18))));
+    // One driving the other way right beside the driver always counts.
+    assert!(!queues_beside(None, None, false, Some((3, 19))));
+    assert!(!queues_beside(Some((2, 19)), None, false, None));
+    // A line that cannot be followed fails the search, as an unreadable
+    // cell does.
+    let unreadable = Lane {
+        opposing: None,
+        along: None,
+        jammed: true,
+        ally: None,
+        readable: false,
+    };
+    assert!(matches!(
+        search(&grid, (3, 18), goal, &unreadable),
+        Err(PathSearchFailure::CellEntryUnavailable(_))
+    ));
+}
+
+#[test]
 fn a_moving_bridge_queue_can_beat_a_long_retreat_on_an_urgent_retry() {
     struct Ramp {
         slot: (u16, u16),

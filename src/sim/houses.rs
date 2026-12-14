@@ -35,6 +35,11 @@ pub struct Houses {
     /// holds none.
     #[serde(skip)]
     module_seats: Vec<InternedId>,
+    /// The Houses currently marked as bot seats ([`HouseState::bot_seat`]),
+    /// in registration order. Derived from launch/claims (never saved) so
+    /// per-tick `sync_module_seats` returns in O(1) when empty or unchanged.
+    #[serde(skip)]
+    bot_seats: Vec<InternedId>,
     /// Derived summary `(any_is_human, any_player_control)` built lazily on
     /// first read and cleared on any mutable house access so AI-only skirmish
     /// matches skip `BTreeMap` lookups in `owner_is_human` / `is_human`.
@@ -103,9 +108,13 @@ impl Houses {
         self.note_write();
         house.configure_spatial_threat_grid(self.cell_grid);
         let name = house.name();
+        let is_bot_seat = house.bot_seat();
         match self.states.entry(name) {
             btree_map::Entry::Vacant(slot) => {
                 self.order.push(name);
+                if is_bot_seat {
+                    self.bot_seats.push(name);
+                }
                 slot.insert(house)
             }
             btree_map::Entry::Occupied(_) => panic!("House {name:?} is already registered"),
@@ -189,6 +198,7 @@ impl Houses {
             states: keys.into_iter().zip(cloned).collect(),
             order: self.order.clone(),
             module_seats: self.module_seats.clone(),
+            bot_seats: self.bot_seats.clone(),
             human_flags: OnceLock::new(),
             writes: 0,
         }
@@ -254,6 +264,47 @@ impl Houses {
         added
     }
 
+    /// The Houses currently marked as bot seats, in registration order.
+    pub fn bot_seats(&self) -> &[InternedId] {
+        &self.bot_seats
+    }
+
+    /// The Houses at registration indices `indices` (ascending) are bot seats'
+    /// (RFC 0001 6j, [`HouseState::bot_seat`]) and no other is. Returns without
+    /// allocating or mutating when the set is unchanged.
+    pub fn mark_bot_seats(&mut self, indices: impl IntoIterator<Item = usize>) {
+        let mut resolved = indices
+            .into_iter()
+            .filter_map(|index| self.order.get(index).copied());
+        let mut prefix = 0usize;
+        let mut mismatch = None;
+        for name in resolved.by_ref() {
+            if self.bot_seats.get(prefix) == Some(&name) {
+                prefix += 1;
+            } else {
+                mismatch = Some(name);
+                break;
+            }
+        }
+        if mismatch.is_none() && prefix == self.bot_seats.len() {
+            return;
+        }
+        let mut seats = Vec::with_capacity(prefix + 1);
+        seats.extend_from_slice(&self.bot_seats[..prefix]);
+        if let Some(first) = mismatch {
+            seats.push(first);
+            seats.extend(resolved);
+        }
+        self.bot_seats = seats;
+        self.note_write();
+        for (&name, house) in self.states.iter_mut() {
+            let is_bot = self.bot_seats.contains(&name);
+            if house.bot_seat() != is_bot {
+                house.seat_bot(is_bot);
+            }
+        }
+    }
+
     /// The native House id: the House's index in registration order.
     pub fn index_of(&self, name: InternedId) -> Option<usize> {
         self.order.iter().position(|&registered| registered == name)
@@ -286,7 +337,19 @@ impl Houses {
     pub fn insert_for_test(&mut self, house: HouseState) -> Option<HouseState> {
         self.note_write();
         match self.states.get_mut(&house.name()) {
-            Some(slot) => Some(std::mem::replace(slot, house)),
+            Some(slot) => {
+                let is_bot = house.bot_seat();
+                let prev = std::mem::replace(slot, house);
+                if prev.bot_seat() != is_bot {
+                    self.bot_seats = self
+                        .order
+                        .iter()
+                        .copied()
+                        .filter(|id| self.states.get(id).is_some_and(HouseState::bot_seat))
+                        .collect();
+                }
+                Some(prev)
+            }
             None => {
                 self.register(house);
                 None
@@ -302,7 +365,16 @@ impl Houses {
             .states
             .get_mut(&house.name())
             .expect("replaced House is registered");
+        let changed = slot.bot_seat() != house.bot_seat();
         *slot = house;
+        if changed {
+            self.bot_seats = self
+                .order
+                .iter()
+                .copied()
+                .filter(|id| self.states.get(id).is_some_and(HouseState::bot_seat))
+                .collect();
+        }
     }
 
     /// Drop a House from the array, for fixtures of a missing House.
@@ -310,6 +382,8 @@ impl Houses {
     pub fn remove_for_test(&mut self, name: &InternedId) -> Option<HouseState> {
         self.note_write();
         self.order.retain(|registered| registered != name);
+        self.bot_seats.retain(|registered| registered != name);
+        self.module_seats.retain(|registered| registered != name);
         self.states.remove(name)
     }
 
@@ -332,6 +406,8 @@ impl Houses {
         self.note_write();
         self.states.clear();
         self.order.clear();
+        self.bot_seats.clear();
+        self.module_seats.clear();
     }
 
     /// Exchange two Houses' registration slots.
@@ -375,6 +451,7 @@ impl TryFrom<SavedHouses> for Houses {
             order: saved.order,
             cell_grid: Default::default(),
             module_seats: Vec::new(),
+            bot_seats: Vec::new(),
             human_flags: OnceLock::new(),
             writes: 0,
         })

@@ -2676,6 +2676,8 @@ pub(crate) fn counts_as_purifier(
 /// and skirmish enables it. A Brutal VERA commander on player rules skips
 /// retail `AIVirtualPurifiers=` and instead adds `[VeraAIBrain]
 /// VirtualPurifiers=` (1 by default) to the real purifiers its house owns.
+/// A bot seat's house (RFC 0001 6j) counts its real purifiers alone, as a
+/// player's does.
 pub(crate) fn effective_purifier_count(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -2690,7 +2692,7 @@ pub(crate) fn effective_purifier_count(
         return real;
     };
     let policy = session.rule_policy();
-    if house.is_human() || !policy.uses_ai_economy() {
+    if house.is_human() || !policy.uses_ai_economy() || house.bot_uses_player_economy(policy) {
         return real;
     }
     if house.commander_uses_player_rules(policy) {

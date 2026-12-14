@@ -21,13 +21,15 @@ const SEED: u32 = 0x1269;
 /// Handler keys: halve `native`; leave the record alone; call `var_set`;
 /// draw `random(0, 999_999)` into memory and halve; answer 0; answer 0 to
 /// the first request whose `value` is 2 (`CommandAllowed`'s Stop) and leave
-/// the others alone, counting those requests at 696.
+/// the others alone, counting those requests at 696; draw
+/// `random(0, i32::MAX)` into memory and halve.
 pub(super) const HALVE: i32 = 1;
 pub(super) const IGNORE: i32 = 2;
 const WRITE: i32 = 3;
 const DRAW: i32 = 4;
 pub(super) const REFUSE: i32 = 5;
 const REFUSE_FIRST_STOP: i32 = 6;
+const DRAW_WIDE: i32 = 7;
 
 fn scenario() -> Option<HeadlessScenario> {
     let (retail, _) = crate::rules::retail_ini_fixture::retail_assets()?;
@@ -48,7 +50,8 @@ fn decide_def(kind: i32, key: i32) -> Vec<u8> {
 
 /// Creates the trigger in `on_scenario_start` and binds it to `target`
 /// (statuses at 72 and 76). `on_decide` copies its record to 512, then
-/// answers by key; `DRAW` appends each draw to 700 and counts them at 696.
+/// answers by key; `DRAW` and `DRAW_WIDE` append each draw to 700 and count
+/// them at 696.
 /// Its delivery area is one `DecideRecord` at 1024.
 pub(super) fn module(kind: i32, key: i32, target: i64) -> Vec<u8> {
     let def = decide_def(kind, key);
@@ -66,6 +69,10 @@ pub(super) fn module(kind: i32, key: i32, target: i64) -> Vec<u8> {
     (i64.store offset=136 (local.get $ptr)
       (i64.div_s (i64.load offset=120 (local.get $ptr)) (i64.const 2)))
     (i32.store offset=144 (local.get $ptr) (i32.const 1)))
+  (func $draw (param $hi i32)
+    (drop (call $random (i32.const 0) (local.get $hi)
+      (i32.add (i32.const 700) (i32.shl (i32.load (i32.const 696)) (i32.const 2)))))
+    (i32.store (i32.const 696) (i32.add (i32.load (i32.const 696)) (i32.const 1))))
   (func $refuse (param $ptr i32)
     (i64.store offset=136 (local.get $ptr) (i64.const 0))
     (i32.store offset=144 (local.get $ptr) (i32.const 1)))
@@ -80,11 +87,9 @@ pub(super) fn module(kind: i32, key: i32, target: i64) -> Vec<u8> {
     (if (i32.eq (local.get $key) (i32.const {WRITE}))
       (then (drop (call $var_set (i64.const 0) (i32.const 3) (i64.const 1)))))
     (if (i32.eq (local.get $key) (i32.const {DRAW}))
-      (then
-        (drop (call $random (i32.const 0) (i32.const 999999)
-          (i32.add (i32.const 700) (i32.shl (i32.load (i32.const 696)) (i32.const 2)))))
-        (i32.store (i32.const 696) (i32.add (i32.load (i32.const 696)) (i32.const 1)))
-        (call $halve (local.get $ptr))))
+      (then (call $draw (i32.const 999999)) (call $halve (local.get $ptr))))
+    (if (i32.eq (local.get $key) (i32.const {DRAW_WIDE}))
+      (then (call $draw (i32.const 2147483647)) (call $halve (local.get $ptr))))
     (if (i32.eq (local.get $key) (i32.const {REFUSE})) (then (call $refuse (local.get $ptr))))
     (if (i32.and
           (i32.eq (local.get $key) (i32.const {REFUSE_FIRST_STOP}))
@@ -278,6 +283,32 @@ fn decision_random_leaves_the_main_stream_and_runs_hash_alike() {
     assert_eq!(&draws[..4], &2i32.to_le_bytes());
     assert_ne!(draws[4..8], draws[8..12], "the second request continues");
     assert_eq!(run(), Some((draws, hash)));
+}
+
+/// A decision's `random(0, i32::MAX)` draws inside the interval from its
+/// substream: the native ranged draw would answer `i32::MIN` to every
+/// request without drawing.
+#[test]
+fn decision_random_draws_a_wide_span_inside_it() {
+    let Some((mut scene, victim)) = decided_scene(DRAW_WIDE) else {
+        return;
+    };
+    let main = scene.sim().ext_modules().slot_rng_state_for_test(0);
+    for _ in 0..3 {
+        hit(&mut scene, victim, 10);
+    }
+    assert_eq!(scene.sim().ext_modules().slot_rng_state_for_test(0), main);
+    let memory = memory(&scene);
+    assert_eq!(&memory[696..700], &3i32.to_le_bytes());
+    let draws: Vec<i32> = memory[700..712]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| i32::from_le_bytes(*b))
+        .collect();
+    assert!(draws.iter().all(|&d| d >= 0), "{draws:?}");
+    assert!(draws.windows(2).any(|w| w[0] != w[1]), "{draws:?}");
+    assert_eq!(scene.sim().ext_modules().status()[0].1, None);
 }
 
 #[test]

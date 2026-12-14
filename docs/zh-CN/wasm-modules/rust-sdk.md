@@ -358,7 +358,7 @@ fn start() {
 | `.and(kind)` | 再加一个事件；所有事件都要发生 |
 | `.value(v)`、`.id(id)` | 最后加的那个事件的参数（原版事件的所属方下标或数量、类型 ID） |
 | `.where_prop(prop, op, value)`、`.where_other(..)`、`.where_house(..)`、`.where_var(var, op, value)` | 最后加的那个事件的筛选条件：针对主体、另一个对象、触发器的所属方、全局变量 |
-| `.bind(reference)` | 一个对象、一个 TechnoType（该类型的所有对象，包括之后造出的）、一个武器、弹头或抛射体类型（用于 `Fire`），或者一个地格（原版事件 25 和 26） |
+| `.bind(reference)` | 一个对象、一个 TechnoType（该类型的所有对象，包括之后造出的）、一个武器、弹头或抛射体类型（用于 `Fire`），或者一个地格（原版事件 25、26 和 31） |
 | `.house(house)` | 触发器的所属方，代替主体的所有者 |
 | `.once()` | 每个实例只触发一次 |
 | `.disabled()` | 创建时处于禁用状态 |

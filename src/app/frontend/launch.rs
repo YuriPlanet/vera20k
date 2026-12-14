@@ -440,7 +440,7 @@ fn parse_generate_map_args(
 pub enum AppLaunchMode {
     /// Ordinary launch, carrying whatever the retail switch table decided.
     Interactive(RetailStartupOptions),
-    /// CnCNet's offline launch contract; configuration is read before creating a window.
+    /// External `-SPAWN` launch contract; configuration is read before creating a window.
     Spawn(RetailStartupOptions),
     /// Watch a strictly reconstructed recording through the normal renderer.
     Replay(ReplayLaunchRequest),

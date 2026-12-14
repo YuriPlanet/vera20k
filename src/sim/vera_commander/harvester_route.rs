@@ -9,17 +9,18 @@
 //! wait on them while full fields lie farther out.
 //!
 //! So each time one of its harvesters sets out empty, the commander weighs
-//! the map's ore fields for that trip, reading the ore as it lies, as the
-//! harvesters' own search does: what the harvester would bring back from
-//! each (the ore's worth per bale, by its `[Tiberiums]` `Value=`: gems are
-//! worth twice ore in the stock rules), over the frames the trip takes there,
-//! loading and back to the nearest refinery (a Chrono Miner jumps back),
-//! less what the harvesters already working or headed there take first, and
-//! less when there are more of them than the field has room for. A field
-//! that would not fill half its hold is no goal. It sends the harvester to
-//! the best field, unless the one it goes to already is about as good. A
-//! harvester that has stood idle for a while, or searches on a field left
-//! with less than it has room for, gets the same choice.
+//! the map's explored ore fields for that trip (cells currently in sight or
+//! previously explored and outside any hostile Gap Generator): what the
+//! harvester would bring back from each (the ore's worth per bale, by its
+//! `[Tiberiums]` `Value=`: gems are worth twice ore in the stock rules), over
+//! the frames the trip takes there, loading and back to the nearest refinery
+//! (a Chrono Miner jumps back within `ChronoHarvTooFarDistance=`), less what
+//! the active harvesters already working or headed there still need, and less
+//! when there are more of them than the field has room for. A field that would
+//! not fill half its hold is no goal. It sends the harvester to the best
+//! field, unless the one it goes to already is about as good. A harvester that
+//! has stood idle for a while, or works/searches on a field left with less
+//! than it has room for while under half full, gets the same choice.
 //!
 //! It leaves out fields:
 //! - near an enemy defense it knows (within its reach and a little more),
@@ -44,8 +45,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::army::{Reach, reach_of};
-use super::model::{Kind, Profiles, distance_sq, isqrt};
+use super::model::{Kind, Part, Profiles, distance_sq, isqrt};
 use super::view::{Memory, Own, View};
+use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::TargetKind;
@@ -54,6 +56,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::intern::InternedId;
 use crate::sim::miner::MinerState;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::Simulation;
 
 /// Ore cells this close (across or down, in cells) belong to one field.
@@ -107,6 +110,21 @@ pub(crate) const LOSS_AVOID_FRAMES: u32 = 5400;
 /// commits to a way yet (`|_, _| false`).
 pub(crate) type Opens<'a> = &'a dyn Fn(Reach, (u16, u16)) -> bool;
 
+/// One raw harvestable ore cell on the map before per-house vision filtering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RawOre {
+    pub cell: OreCell,
+    pub gem: bool,
+}
+
+/// Cached clustered fields and cell-to-field index for one house.
+#[derive(Clone, Debug)]
+struct CachedFields {
+    frame: u32,
+    fields: Vec<Field>,
+    cell_index: BTreeMap<(u16, u16), usize>,
+}
+
 /// What the commander keeps between its thinks for its harvesters' trips.
 /// Never saved or hashed: a loaded game starts it empty (module docs).
 #[derive(Clone, Debug, Default)]
@@ -117,8 +135,8 @@ pub(crate) struct Routes {
     harvesters: BTreeMap<u64, Tracked>,
     /// Where its harvesters were lost, and when, the latest last.
     losses: Vec<((u16, u16), u32)>,
-    /// The fields it read last, and when.
-    fields: Option<(u32, Vec<Field>)>,
+    /// The fields it read last, their cell index, and when.
+    fields: Option<CachedFields>,
 }
 
 /// One of its harvesters as it last saw it.
@@ -228,21 +246,23 @@ impl Field {
     }
 }
 
-/// The map's ore fields, in the order of their first cell (top row first):
-/// ore land with bales on it, cells within `FIELD_GAP` of each other in one
-/// field.
-pub(crate) fn read_fields(sim: &Simulation, rules: &RuleSet) -> Vec<Field> {
+/// Harvestable raw ore cells inside the playfield and not on structural high
+/// bridge spans. Shared across VERA AI houses on `ProfilesCache`.
+pub(crate) fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
     let (Some(terrain), Some(overlays)) = (sim.resolved_terrain(), sim.overlay_grid()) else {
         return Vec::new();
     };
     let ore_land = LandType::Tiberium.as_index();
     let registry = rules.overlay_registry();
-    let mut ore: BTreeMap<(u16, u16), (OreCell, bool)> = BTreeMap::new();
+    let mut raw = Vec::new();
     for y in 0..terrain.height().min(overlays.height()) {
         for x in 0..terrain.width().min(overlays.width()) {
-            if !terrain
-                .cell(x, y)
-                .is_some_and(|cell| cell.land_type == ore_land)
+            let Some(cell) = terrain.cell(x, y) else {
+                continue;
+            };
+            if cell.outside_playfield
+                || cell.land_type != ore_land
+                || (cell.bridge_flags() & BRIDGE_FLAG_STRUCTURAL) != 0
             {
                 continue;
             }
@@ -263,40 +283,46 @@ pub(crate) fn read_fields(sim: &Simulation, rules: &RuleSet) -> Vec<Field> {
                 continue;
             }
             let gem = view.resource_type == crate::sim::miner::ResourceType::Gem;
-            ore.insert(
-                (y, x),
-                (
-                    OreCell {
-                        cell: (x, y),
-                        bales,
-                        bale_value: i64::from(kind.value),
-                    },
-                    gem,
-                ),
-            );
+            raw.push(RawOre {
+                cell: OreCell {
+                    cell: (x, y),
+                    bales,
+                    bale_value: i64::from(kind.value),
+                },
+                gem,
+            });
         }
     }
+    raw
+}
+
+/// Clusters ore cells no more than `FIELD_GAP` apart into fields in top-row
+/// order, removing each cell from the open map when pushed so no cell is
+/// queued more than once.
+fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
+    let mut ore: BTreeMap<(u16, u16), RawOre> = raw
+        .map(|entry| ((entry.cell.cell.1, entry.cell.cell.0), entry))
+        .collect();
     let mut fields = Vec::new();
-    while let Some((&first, _)) = ore.iter().next() {
+    while let Some((&first_key, _)) = ore.iter().next() {
+        let first = ore.remove(&first_key).expect("peeked first ore cell");
         let mut cells = Vec::new();
         let mut gem_bales = 0;
         let mut open = vec![first];
-        while let Some(at) = open.pop() {
-            let Some((cell, gem)) = ore.remove(&at) else {
-                continue;
-            };
-            if gem {
-                gem_bales += cell.bales;
+        while let Some(entry) = open.pop() {
+            if entry.gem {
+                gem_bales += entry.cell.bales;
             }
-            cells.push(cell);
-            let (y, x) = (i32::from(at.0), i32::from(at.1));
+            let at = entry.cell.cell;
+            cells.push(entry.cell);
+            let (x, y) = (i32::from(at.0), i32::from(at.1));
             for dy in -FIELD_GAP..=FIELD_GAP {
                 for dx in -FIELD_GAP..=FIELD_GAP {
                     let (Ok(ny), Ok(nx)) = (u16::try_from(y + dy), u16::try_from(x + dx)) else {
                         continue;
                     };
-                    if ore.contains_key(&(ny, nx)) {
-                        open.push((ny, nx));
+                    if let Some(next) = ore.remove(&(ny, nx)) {
+                        open.push(next);
                     }
                 }
             }
@@ -305,6 +331,21 @@ pub(crate) fn read_fields(sim: &Simulation, rules: &RuleSet) -> Vec<Field> {
         fields.push(Field::new(cells, gem_bales));
     }
     fields
+}
+
+/// The map's ore fields, in the order of their first cell (top row first):
+/// ore land with bales on it, cells within `FIELD_GAP` of each other in one
+/// field.
+pub(crate) fn read_fields(sim: &Simulation, rules: &RuleSet) -> Vec<Field> {
+    cluster_fields(read_raw_ore(sim, rules).into_iter())
+}
+
+/// Whether this commander fairly knows the ore on `cell`: currently in sight,
+/// or previously explored and not hidden under a hostile Gap Generator.
+fn knows_ore_cell(view: &View, memory: &Memory, cell: (u16, u16)) -> bool {
+    view.sight.sees(cell)
+        || ((memory.is_explored(cell) || memory.seen_frame(cell) > 0)
+            && !view.sight.in_hostile_gap(cell))
 }
 
 /// Why a field is not safe for its harvesters.
@@ -361,10 +402,25 @@ impl Threats {
                 continue;
             };
             if object.building {
-                if profile.kind == Kind::Defense
-                    || (profile.occupy_fire && !object.cargo.is_empty())
-                {
+                if profile.kind == Kind::Defense && profile.hits_ground() {
                     defenses.push((object.cell, profile.ground_range.max(1)));
+                } else if profile.occupy_fire && !object.cargo.is_empty() {
+                    let rider_range = object
+                        .cargo
+                        .iter()
+                        .filter_map(|&rider| {
+                            profiles
+                                .part(Part::Rider(object.type_id, rider))
+                                .or_else(|| profiles.get(rider))
+                        })
+                        .filter(|rider| {
+                            rider.hits_ground() && rider.hits_land && !rider.only_submerged
+                        })
+                        .map(|rider| rider.ground_range)
+                        .max();
+                    if let Some(range) = rider_range {
+                        defenses.push((object.cell, range.max(1)));
+                    }
                 }
                 if profile.kind.building() {
                     bases.push(object.cell);
@@ -372,6 +428,8 @@ impl Threats {
             } else if !object.lost
                 && profile.kind.fights()
                 && profile.hits_ground()
+                && profile.hits_land
+                && !profile.only_submerged
                 && frame.saturating_sub(object.seen) <= ARMY_FRAMES
             {
                 army.push((object.cell, i64::from(profile.cost)));
@@ -464,6 +522,9 @@ pub(crate) struct Hauler {
     pub room: i64,
     /// It jumps back to a refinery (a Chrono Miner).
     pub jumps_back: bool,
+    /// Max return distance in cells a teleporter can directly jump
+    /// (`ChronoHarvTooFarDistance=`).
+    pub jump_range: i64,
     /// Frames it takes to drive one cell, times 100.
     pub frames_per_cell: i64,
     pub reach: Option<Reach>,
@@ -505,8 +566,11 @@ pub(crate) fn weigh(
     let map = hauler
         .reach
         .and_then(|reach| sim.zone_grid()?.map_for(reach.zone()));
+    // Ore lies on ground, never on a high bridge deck.
     let drives = |cell: (u16, u16)| match (hauler.reach, map) {
-        (Some(reach), Some(map)) => reach.stands(map, cell.0, cell.1),
+        (Some(reach), Some(map)) => {
+            map.zone_at(cell.0, cell.1, MovementLayer::Ground) == reach.component()
+        }
         _ => true,
     };
     let nearest = |admit: &dyn Fn((u16, u16)) -> bool| {
@@ -529,14 +593,14 @@ pub(crate) fn weigh(
         }
     };
     let there = i64::from(isqrt(distance_sq(hauler.cell, cell)));
+    let nearest_refinery = refineries
+        .iter()
+        .map(|&refinery| i64::from(isqrt(distance_sq(refinery, cell))))
+        .min();
     let back = if hauler.jumps_back {
-        0
+        nearest_refinery.map_or(0, |dist| (dist - hauler.jump_range).max(0))
     } else {
-        refineries
-            .iter()
-            .map(|&refinery| i64::from(isqrt(distance_sq(refinery, cell))))
-            .min()
-            .unwrap_or(there)
+        nearest_refinery.unwrap_or(there)
     };
     let frames =
         (there + back) * hauler.frames_per_cell / 100 + take * LOAD_FRAMES_PER_BALE + DOCK_FRAMES;
@@ -646,6 +710,9 @@ fn own_harvesters<'a>(
                 .mission(object.id)
                 .and_then(|mission| entity.miner_state(Some(miner), mission));
             let ty = sim.interner().object_type(object.type_id, rules)?;
+            if !ty.harvester || ty.weeder {
+                return None;
+            }
             Some(Harvester {
                 own: object,
                 cargo: miner.cargo().len() as i64,
@@ -703,6 +770,17 @@ fn idle(harvester: &Harvester<'_>, moved: bool) -> bool {
     }
 }
 
+/// Whether `harvester` is actively outbound to or mining a field (not docked,
+/// returning, unloading, waiting, or off-harvest).
+fn actively_working(harvester: &Harvester<'_>) -> bool {
+    !harvester.own.docked
+        && harvester.own.mission == Some(MissionType::Harvest)
+        && matches!(
+            harvester.state,
+            Some(MinerState::SearchOre | MinerState::Harvest)
+        )
+}
+
 /// Every think: note its harvesters lost since the last, and send each that
 /// sets out empty, stood idle `IDLE_FRAMES`, works a spent field or heads for
 /// a field where harvesters were just lost, to the best field for its trip
@@ -715,6 +793,7 @@ pub(crate) fn route(
     memory: &Memory,
     profiles: &Profiles,
     routes: &mut Routes,
+    raw_ore: &mut Option<(u32, Vec<RawOre>)>,
     opens: Opens<'_>,
     groups: &mut Vec<Vec<CommandEnvelope>>,
     log: &mut Vec<String>,
@@ -722,6 +801,12 @@ pub(crate) fn route(
     let frame = view.frame;
     let harvesters = own_harvesters(sim, rules, view, profiles);
     let lost = note_losses(sim, view.owner, routes, &harvesters, frame);
+    let has_refinery = view.own.iter().any(|object| {
+        object.kind.building()
+            && profiles
+                .get(object.type_id)
+                .is_some_and(|profile| profile.refinery && !profile.mobile_refinery)
+    });
     let mut due: Vec<(usize, Why)> = Vec::new();
     for (index, harvester) in harvesters.iter().enumerate() {
         let id = harvester.own.id;
@@ -760,23 +845,29 @@ pub(crate) fn route(
         {
             due.push((index, Why::SetsOut));
         } else if rested
+            && has_refinery
+            && harvester.cargo < harvester.capacity
             && idle_since.is_some_and(|since| frame.saturating_sub(since) >= IDLE_FRAMES)
         {
             due.push((index, Why::Idle));
         } else if rested
             && harvesting
-            && harvester.state == Some(MinerState::SearchOre)
+            && matches!(
+                harvester.state,
+                Some(MinerState::SearchOre | MinerState::Harvest)
+            )
             && harvester.cargo > 0
-            && harvester.cargo < harvester.capacity
+            && harvester.cargo * 2 < harvester.capacity
         {
             // Weighed once the fields are read.
             due.push((index, Why::Spent));
-        } else if harvester.cargo == 0
-            && routes.trips.get(&id).is_some_and(|&to| {
-                lost.iter()
-                    .any(|&at| distance_sq(at, to) <= LOSS_CELLS * LOSS_CELLS)
-            })
+        } else if !lost.is_empty()
+            && harvesting
+            && harvester.state == Some(MinerState::SearchOre)
+            && harvester.cargo == 0
+            && routes.trips.contains_key(&id)
         {
+            // Verified against the target field once fields are read.
             due.push((index, Why::Lost));
         }
     }
@@ -784,8 +875,28 @@ pub(crate) fn route(
         return;
     }
     let read = match routes.fields.take() {
-        Some((at, fields)) if frame.saturating_sub(at) < FIELD_FRAMES => (at, fields),
-        _ => (frame, read_fields(sim, rules)),
+        Some(cached) if frame.saturating_sub(cached.frame) < FIELD_FRAMES => cached,
+        _ => {
+            let shared = match raw_ore {
+                Some((at, cells)) if frame.saturating_sub(*at) < FIELD_FRAMES => cells.as_slice(),
+                _ => {
+                    *raw_ore = Some((frame, read_raw_ore(sim, rules)));
+                    raw_ore.as_ref().expect("just populated").1.as_slice()
+                }
+            };
+            let fields = cluster_fields(
+                shared
+                    .iter()
+                    .copied()
+                    .filter(|entry| knows_ore_cell(view, memory, entry.cell.cell)),
+            );
+            let cell_index = field_of_cells(&fields);
+            CachedFields {
+                frame,
+                fields,
+                cell_index,
+            }
+        }
     };
     send(
         sim,
@@ -798,8 +909,10 @@ pub(crate) fn route(
         groups,
         log,
         &harvesters,
+        &lost,
         due,
-        &read.1,
+        &read.fields,
+        &read.cell_index,
     );
     routes.fields = Some(read);
 }
@@ -817,18 +930,31 @@ fn send(
     groups: &mut Vec<Vec<CommandEnvelope>>,
     log: &mut Vec<String>,
     harvesters: &[Harvester<'_>],
+    lost: &[(u16, u16)],
     mut due: Vec<(usize, Why)>,
     fields: &[Field],
+    cell_fields: &BTreeMap<(u16, u16), usize>,
 ) {
     let frame = view.frame;
-    let cell_fields = field_of_cells(fields);
     // Spent: on a field that holds less than it has room for.
-    due.retain(|&(index, why)| {
-        why != Why::Spent || {
+    // Lost: headed for a cell or field within `LOSS_CELLS` of a fresh loss.
+    due.retain(|&(index, why)| match why {
+        Why::Spent => {
             let harvester = &harvesters[index];
-            field_at(&cell_fields, harvester.own.cell)
+            field_at(cell_fields, harvester.own.cell)
                 .is_some_and(|field| fields[field].bales < harvester.capacity - harvester.cargo)
         }
+        Why::Lost => {
+            let id = harvesters[index].own.id;
+            routes.trips.get(&id).is_some_and(|&to| {
+                let target_field = field_at(cell_fields, to);
+                lost.iter().any(|&at| {
+                    distance_sq(at, to) <= LOSS_CELLS * LOSS_CELLS
+                        || target_field.is_some_and(|field| fields[field].within(at, LOSS_CELLS))
+                })
+            })
+        }
+        _ => true,
     });
     if due.is_empty() || fields.is_empty() {
         return;
@@ -836,41 +962,68 @@ fn send(
     let threats = Threats::read(view, memory, profiles, &routes.losses);
     let dangers: Vec<Option<Danger>> = fields.iter().map(|field| threats.danger(field)).collect();
     let refineries = refineries(sim, rules, view, profiles);
-    // Who works or heads for each field, and the bales they hold room for.
-    let mut working: Vec<Option<usize>> = harvesters
-        .iter()
-        .map(|harvester| {
-            let id = harvester.own.id;
-            routes
-                .trips
-                .get(&id)
-                .and_then(|&to| field_at(&cell_fields, to))
-                .or_else(|| {
-                    heading(sim, id, harvester.own.cell)
-                        .into_iter()
-                        .find_map(|at| field_at(&cell_fields, at))
-                })
-        })
-        .collect();
+    let jump_range = i64::from(rules.general.chrono_harv_too_far_distance.max(0));
+    // Who actively works or heads for each field, and the remaining room they
+    // still need from it. Precomputed in O(H) for O(1) lookup per field.
+    let mut working: Vec<Option<usize>> = Vec::with_capacity(harvesters.len());
+    let mut field_load: Vec<(i64, i64)> = vec![(0, 0); fields.len()];
+    for harvester in harvesters {
+        if !actively_working(harvester) {
+            working.push(None);
+            continue;
+        }
+        let id = harvester.own.id;
+        let field = routes
+            .trips
+            .get(&id)
+            .and_then(|&to| field_at(cell_fields, to))
+            .or_else(|| {
+                heading(sim, id, harvester.own.cell)
+                    .into_iter()
+                    .find_map(|at| field_at(cell_fields, at))
+            });
+        if let Some(field) = field {
+            let room = (harvester.capacity - harvester.cargo).max(0);
+            field_load[field].0 += 1;
+            field_load[field].1 += room;
+        }
+        working.push(field);
+    }
+    let assign_working = |working: &mut [Option<usize>],
+                          field_load: &mut [(i64, i64)],
+                          index: usize,
+                          room: i64,
+                          new_field: Option<usize>| {
+        if let Some(old) = working[index] {
+            field_load[old].0 -= 1;
+            field_load[old].1 -= room;
+        }
+        working[index] = new_field;
+        if let Some(new) = new_field {
+            field_load[new].0 += 1;
+            field_load[new].1 += room;
+        }
+    };
     for (index, why) in due {
         let harvester = &harvesters[index];
         let id = harvester.own.id;
+        let room = (harvester.capacity - harvester.cargo).max(0);
         let hauler = Hauler {
             cell: harvester.own.cell,
-            room: harvester.capacity - harvester.cargo,
+            room,
             jumps_back: harvester.jumps_back,
+            jump_range,
             frames_per_cell: frames_per_cell(harvester.speed),
             reach: reach_of(sim, profiles, harvester.own),
         };
         let at = working[index];
         let others_at = |field: usize| {
-            harvesters
-                .iter()
-                .enumerate()
-                .filter(|&(other, _)| other != index && working[other] == Some(field))
-                .fold((0i64, 0i64), |(count, bales), (_, other)| {
-                    (count + 1, bales + other.capacity.max(other.cargo))
-                })
+            let (count, claimed) = field_load[field];
+            if at == Some(field) {
+                (count - 1, claimed - room)
+            } else {
+                (count, claimed)
+            }
         };
         let weighed = |field: usize| {
             let (others, claimed) = others_at(field);
@@ -892,6 +1045,10 @@ fn send(
         let Some(best) = best else {
             if why == Why::SetsOut {
                 routes.trips.insert(id, harvester.own.cell);
+            } else if matches!(why, Why::Idle | Why::Spent)
+                && let Some(tracked) = routes.harvesters.get_mut(&id)
+            {
+                tracked.sent = Some(frame);
             }
             continue;
         };
@@ -900,14 +1057,23 @@ fn send(
             .and_then(weighed);
         if let Some(current) = current.filter(|&current| keeps(why, current, best)) {
             routes.trips.insert(id, current.cell);
-            working[index] = Some(current.field);
+            assign_working(
+                &mut working,
+                &mut field_load,
+                index,
+                room,
+                Some(current.field),
+            );
             continue;
         }
         if why == Why::Spent && at == Some(best.field) {
+            if let Some(tracked) = routes.harvesters.get_mut(&id) {
+                tracked.sent = Some(frame);
+            }
             continue;
         }
         routes.trips.insert(id, best.cell);
-        working[index] = Some(best.field);
+        assign_working(&mut working, &mut field_load, index, room, Some(best.field));
         if matches!(why, Why::Idle | Why::Spent)
             && let Some(tracked) = routes.harvesters.get_mut(&id)
         {
