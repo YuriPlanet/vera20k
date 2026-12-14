@@ -317,6 +317,9 @@ pub struct UiModules {
     consumed_buttons: u8,
     /// Lines for the console that came before it could show them (load).
     pending_lines: Vec<(String, bool)>,
+    /// Precomputed dynamic hidden-section gate for `client_rules_get`, built
+    /// once at `install` so every render-frame lookup is O(1).
+    rules_gate: Option<reads::ClientRulesGate>,
 }
 
 /// What one round of calls left for the app.
@@ -404,6 +407,7 @@ impl UiModules {
             epoch: Instant::now(),
             consumed_buttons: 0,
             pending_lines: Vec::new(),
+            rules_gate: None,
         }
     }
 
@@ -424,6 +428,7 @@ impl UiModules {
             pictures,
             local,
             status,
+            rules_gate,
             ..
         } = self;
         let mut failed = Vec::new();
@@ -432,6 +437,7 @@ impl UiModules {
             // Names without a `mod.`/`map.` prefix are the caller's own.
             let view = ClientView {
                 source: slot.source,
+                rules_gate: base.rules_gate.or(rules_gate.as_ref()),
                 ..*base
             };
             let result = {
@@ -525,6 +531,27 @@ impl UiModules {
             module.render(host, dt, alpha)
         });
     }
+}
+
+/// The match's merged scenario rules INI for `client_rules_get`: prefers the
+/// simulation's own `ExtModules` copy when simulation modules are installed
+/// (so client and simulation `rules_get` agree even after map terrain-type
+/// allocation), falling back to the process rules owner (available for fresh
+/// matches and restored saves even without simulation modules).
+fn scenario_rules_ini<'a>(
+    process_assets: &'a ProcessAssets,
+    runtime: &'a crate::sim::runtime::SimRuntime,
+) -> Option<&'a IniFile> {
+    runtime
+        .simulation
+        .ext_modules()
+        .rules_ini()
+        .or_else(|| {
+            process_assets
+                .native_rules()
+                .and_then(|rules| rules.saved_scenario_rules())
+                .map(|processed| processed.ini())
+        })
 }
 
 fn source_label(source: Source) -> &'static str {
@@ -753,11 +780,15 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
             .sim_runtime
             .runtime()
             .expect("checked above");
+        let rules_ini = scenario_rules_ini(ctx.process_assets, runtime);
+        ui.rules_gate = rules_ini.map(reads::ClientRulesGate::from_ini);
         let view = ClientView {
             runtime,
             viewer,
             local: LocalFacts::default(),
             source: Source::Mod,
+            rules_ini,
+            rules_gate: None,
         };
         let mut out = CallOutput::default();
         let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
@@ -966,6 +997,8 @@ pub fn render_frame(
                 control_groups: &control_groups,
             },
             source: Source::Mod,
+            rules_ini: scenario_rules_ini(ctx.process_assets, runtime),
+            rules_gate: None,
         };
         ui.local.set_playback(playback);
         ui.run_frame(gui, &view, &inputs, &selected, dt, &mut out);
@@ -1362,6 +1395,8 @@ mod tests {
                 control_groups: &control_groups,
             },
             source: Source::Mod,
+            rules_ini: None,
+            rules_gate: None,
         };
         assert_eq!(
             reads::get(&view, unit_zero as i64, prop).unwrap(),
@@ -1408,6 +1443,85 @@ mod tests {
         assert_eq!(
             reads::get(&spectator_view, unit_zero as i64, prop).unwrap(),
             (-1, vera20k_wasm_ext::Status::Ok)
+        );
+    }
+
+    #[test]
+    fn frame_host_serves_client_rules_get_without_sim_modules() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+        use crate::sim::world::intern_rule_type_ids;
+        use vera20k_wasm_ext::Status;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nSpeed=4\nPrerequisite=GAWEAP\n\
+             [Units]\n0=Russians,MTNK,256,8,8,0,Guard\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC07);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        sim.resolve_type_handles(&rules);
+        assert!(sim.ext_modules().is_empty());
+        let owner = sim.interner().get("Americans").expect("Americans");
+        let house_index = sim.houses().index_of(owner).expect("house index");
+        let runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(SimResources::new(rules)),
+        };
+        let gate = reads::ClientRulesGate::from_ini(&ini);
+        let view = ClientView {
+            runtime: &runtime,
+            viewer: Viewer {
+                house: crate::sim::ext_modules::house_ref(house_index),
+                spectator: false,
+                sees_whole_map: false,
+            },
+            local: LocalFacts::default(),
+            source: Source::Mod,
+            rules_ini: Some(&ini),
+            rules_gate: Some(&gate),
+        };
+        let mut gui = Gui::new(64);
+        let mut tree = UiTree::new();
+        let pictures = crate::render::ui_pictures::UiPictures::default();
+        let mut status = status::ModuleStatus::default();
+        let mut local = LocalState::new();
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
+            "frame-host-rules-get",
+        );
+        let mut storage = Storage::open(dir.path(), "test");
+        let mut effects = LocalEffects::default();
+        let mut log = Vec::new();
+        let inputs = LocalInputs {
+            camera_cell: None,
+            placement: None,
+            placement_submits: (0, None),
+        };
+        let mut host = FrameHost {
+            source: Source::Mod,
+            map_ui: MapUi::Overlay,
+            view: &view,
+            inputs: &inputs,
+            gui: &mut gui,
+            tree: &mut tree,
+            pictures: &pictures,
+            status: &mut status,
+            local: &mut local,
+            storage: &mut storage,
+            effects: &mut effects,
+            log: &mut log,
+        };
+        use vera20k_wasm_ext::ClientHost;
+        assert_eq!(
+            host.rules_get("MTNK", "Prerequisite").unwrap(),
+            (Some("GAWEAP".into()), Status::Ok)
+        );
+        assert_eq!(
+            host.rules_get("Units", "0").unwrap(),
+            (None, Status::Refused)
         );
     }
 }

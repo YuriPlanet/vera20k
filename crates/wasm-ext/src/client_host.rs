@@ -52,6 +52,7 @@ macro_rules! for_each_client_import {
         $wrap!(client_host, "client_storage_write", storage_write(key: i32, key_len: i32, data: i32, data_len: i32) -> i32);
         $wrap!(client_host, "client_status", status_template(ptr: i32, len: i32) -> i32);
         $wrap!(client_host, "client_budget_left", budget_left() -> i32);
+        $wrap!(client_host, "client_rules_get", rules_get(sec: i32, sec_len: i32, key: i32, key_len: i32, out: i32, cap: i32, len_out: i32) -> i32);
     };
 }
 pub(crate) use for_each_client_import;
@@ -427,4 +428,51 @@ pub(crate) fn storage_write(
     let data = copy_input(g, data, data_len)?;
     let result = client(g)?.storage_write(&key, &data);
     status(g, result)
+}
+
+/// `client_rules_get`: raw INI value of `[section] key=` from the match's
+/// merged rules, gated to non-scenario rules sections. A value longer than
+/// `cap` writes its full length to `len_out` and nothing to `out`; any
+/// non-`Ok` status (`NotFound`, `Refused`, `Unsupported`) writes `-1` to
+/// `len_out` and nothing to `out`. Unavailable in `client_init`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rules_get(
+    g: &mut dyn Guest,
+    sec: i32,
+    sec_len: i32,
+    key: i32,
+    key_len: i32,
+    out: i32,
+    cap: i32,
+    len_out: i32,
+) -> R<i32> {
+    let cap = count_arg(cap, "capacity").map_err(|e| fail(g, e))?;
+    input_buffer(g, sec, sec_len)?;
+    input_buffer(g, key, key_len)?;
+    check_buffer(g, out, cap, 1).map_err(|e| fail(g, e))?;
+    check_buffer(g, len_out, 1, 4).map_err(|e| fail(g, e))?;
+    if in_init(g) {
+        return unsupported(g, Some((len_out, &(-1i32).to_le_bytes())));
+    }
+    charge(g, HOST_CALL_COST)?;
+    let section = read_str(g, sec, sec_len)?;
+    let key = read_str(g, key, key_len)?;
+    let result = client(g)?.rules_get(&section, &key);
+    let (value, status) = result.map_err(|e| fail(g, e))?;
+    let (value, status) = match (value, status) {
+        (Some(value), Status::Ok) => (value, Status::Ok),
+        (None, Status::Ok) => (String::new(), Status::NotFound),
+        (_, status) => (String::new(), status),
+    };
+    charge(g, value.len() as u64)?;
+    if status == Status::Ok && value.len() <= cap {
+        write(g, out, value.as_bytes())?;
+    }
+    let len = if status == Status::Ok {
+        i32::try_from(value.len()).unwrap_or(i32::MAX)
+    } else {
+        -1
+    };
+    write(g, len_out, &len.to_le_bytes())?;
+    Ok(status as i32)
 }
