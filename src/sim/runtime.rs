@@ -1233,6 +1233,12 @@ where
         let miner_count = sim.substrate.miners.records().len();
         log::info!("Miner components attached: {}", miner_count);
     }
+    // A map without objects skips their pass, and with it the Phobos limbo
+    // hooks' settling: without Phobos they stay off here too.
+    crate::sim::house_tracking::settle_phobos_limbo_control(
+        &mut sim.substrate.phobos_limbo_control,
+        rules.phobos(),
+    );
     if authored_overlay_registry.is_none() && !resolved_terrain.tile_animations().is_empty() {
         let spawned = spawn_terrain_tile_animations(sim, rules, resolved_terrain.tile_animations());
         log::info!(

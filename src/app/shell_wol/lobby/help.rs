@@ -32,7 +32,7 @@ pub fn status_help(
     };
     let ui = &lobby.ui;
     if let Some(popup) = ui.popup.as_ref() {
-        return (popup.create.is_some().then(|| ui.hovered()).flatten())
+        return (popup.create.then(|| ui.hovered()).flatten())
             .and_then(create_tooltip_key)
             .map(|key| strings.text(key))
             .unwrap_or_default();
@@ -82,7 +82,9 @@ fn modern_game_help(
 ) -> Option<String> {
     let (summary, capacity, campaign) = if row.watch {
         let watch = lobby.matches.get(row.record)?;
-        let capacity = if watch.watchable {
+        let capacity = if watch.other_version {
+            strings.text("TXT_MISMATCH")
+        } else if watch.watchable {
             crate::i18n::tr_fill(
                 "VERA:LobbyWatchCapacity",
                 &[("count", &watch.watchers), ("max", &watch.max_watchers)],
@@ -102,14 +104,15 @@ fn modern_game_help(
         let campaign = cooperative_campaign(runtime, room)
             .and_then(|campaign| runtime.cooperative_campaign_name(campaign))
             .map(|key| strings.text(key));
-        (
-            room.summary.as_ref(),
+        let capacity = if room.other_version {
+            strings.text("TXT_MISMATCH")
+        } else {
             crate::i18n::tr_fill(
                 "VERA:LobbyRoomCapacity",
                 &[("count", &room.users), ("max", &room.max_users)],
-            ),
-            campaign,
-        )
+            )
+        };
+        (room.summary.as_ref(), capacity, campaign)
     };
     let mut details = Vec::new();
     if let Some(summary) = summary {

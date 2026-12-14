@@ -191,10 +191,8 @@ pub(super) fn run(
         }
     };
     request.validate()?;
-    let mut config = GameConfig::load()?;
-    if let Some(dir) = ra2_dir {
-        config = config.with_retail_directory(dir.canonicalize()?)?;
-    }
+    let ra2_dir = ra2_dir.map(Path::canonicalize).transpose()?;
+    let mut config = GameConfig::load_with_game(ra2_dir.as_deref())?;
     let dir = config.paths.settings_dir().to_owned();
     let installed = crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir);
     let _guard = if request.writing() {

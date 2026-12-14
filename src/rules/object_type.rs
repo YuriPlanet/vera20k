@@ -28,6 +28,7 @@
 use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
+use crate::rules::ini_parser::ini_value::PartialIntPair;
 pub use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
@@ -857,6 +858,11 @@ pub struct ObjectType {
     /// Phobos `StartFacing.Random=` (BuildingType). `None` inherits
     /// `[General] BuildingStartFacing.Random=`.
     start_facing_random: Option<bool>,
+    /// Phobos `BuildingTypeExt::GuardRetryDelay` (`GuardRetryDelay=`): the
+    /// armed `Mission_Guard` retry in frames, a single value or a two-value
+    /// range. `None` inherits `[General] BuildingGuardRetryDelay=`, and neither
+    /// keeps the stock `[Guard] AARate` delay.
+    guard_retry_delay: Option<PartialIntPair>,
     /// Canonical Speed percent,0..100 (0 is immobile). TechnoType
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.
@@ -1192,7 +1198,6 @@ pub struct ObjectType {
     pub phobos_passengers_by_size: bool,
     /// Phobos `TechnoTypeExt` Iron Curtain / Force Shield overrides
     /// (`IronCurtain.*`, `ForceShield.*`).
-    #[cfg(feature = "phobos")]
     pub phobos_invulnerability: crate::rules::invulnerability_rules::PhobosInvulnerability,
     /// Rules LeptonMindControlOffset: Type+3DC ctor710D28=70, read714145.
     pub lepton_mind_control_offset: i32,
@@ -2391,6 +2396,12 @@ pub struct ObjectType {
     /// selected dock, and Jumpjet State 1 (`0x54BC99`) treats the building as a
     /// factory even without the stock factory flags.
     pub phobos_barracks_exit_cell: Option<[i32; 2]>,
+    /// Phobos `BuildingTypeExt::BuildingRadioLink_SyncOwner=`
+    /// (`Ext/BuildingType/Body.cpp:730`): `Nullable<bool>`; `None` inherits
+    /// `[General] BuildingRadioLink.SyncOwner`. `false` makes the
+    /// `BuildingClass::SetOwiningHouse` hook (`0x4485DB`, skip `0x4486C8`)
+    /// leave a ROGER contact in place, then continue with the next contact.
+    pub phobos_building_radio_link_sync_owner: Option<bool>,
 
     // -- Cursor / interaction capability flags --
     // These drive which cursor is shown when hovering this unit/building.
@@ -3007,6 +3018,12 @@ pub struct ObjectType {
     /// falls back to slot 0. The vector is sized by `NumberOfDocks`; it stays
     /// empty for non-buildings and nonpositive dock counts.
     pub phobos_aircraft_docking_dirs: Vec<Option<u8>>,
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART):
+    /// `None` inherits `[AudioVisual] AircraftDockingDir.DefaultToPoseDir=`;
+    /// `Some(false)` sends an aircraft without an explicit docking direction
+    /// to this building's current `PrimaryFacing` on a non-production landing
+    /// query instead of `PoseDir`.
+    pub phobos_aircraft_docking_dir_default_to_pose_dir: Option<bool>,
 
     /// Whether this building can be toggled on/off by the player.
     /// Parsed from `TogglePower=yes` in rules.ini.

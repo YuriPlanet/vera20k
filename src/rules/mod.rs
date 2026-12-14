@@ -132,7 +132,6 @@ pub mod kratos_freeze;
 pub mod kratos_switch;
 pub(crate) mod npatch_side_features;
 pub mod npatch_switch;
-#[cfg(feature = "phobos")]
 pub mod invulnerability_rules;
 pub mod phobos_parallel_ai_queues;
 pub mod phobos_switch;
@@ -309,6 +308,7 @@ pub mod projectile_type;
 pub mod radar_event_config;
 pub mod recoil;
 pub mod secret_lab;
+pub mod retail_art_hash;
 pub mod retail_sources;
 pub mod room_inis;
 pub mod rule_policy;

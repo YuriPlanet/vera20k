@@ -775,6 +775,60 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Phobos curtain organics, extra tint and deploy carry change damage,
+        // death and the converted object's invulnerability state. Hash the
+        // globals while Phobos plays; a type override enters only when its
+        // resolved tuple differs from the global tuple, so an explicit value
+        // equal to the default does not split a room.
+        if self.phobos() {
+            b"phobos-invulnerability-v1".hash(&mut hasher);
+            let globals = &self.invulnerability_globals;
+            let global_effective =
+                |options: &crate::rules::invulnerability_rules::CurtainTypeOptions,
+                 curtain: &crate::rules::invulnerability_rules::CurtainGlobals| {
+                    (
+                        options.kept_on_deploy.unwrap_or(curtain.kept_on_deploy),
+                        options
+                            .effect_on_organics
+                            .unwrap_or(curtain.effect_on_organics),
+                        options
+                            .kill_warhead
+                            .clone()
+                            .or_else(|| curtain.kill_organics_warhead.clone()),
+                    )
+                };
+            let global_curtains = (
+                global_effective(&Default::default(), &globals.iron_curtain),
+                global_effective(&Default::default(), &globals.force_shield),
+            );
+            let global = (
+                global_curtains,
+                globals.iron_curtain_extra_tint.to_bits(),
+                globals.force_shield_extra_tint.to_bits(),
+            );
+            global.hash(&mut hasher);
+            let type_overrides = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let effective = (
+                        global_effective(
+                            &object.phobos_invulnerability.iron_curtain,
+                            &globals.iron_curtain,
+                        ),
+                        global_effective(
+                            &object.phobos_invulnerability.force_shield,
+                            &globals.force_shield,
+                        ),
+                    );
+                    (effective != global.0)
+                        .then_some(((object.category, object.id.to_ascii_uppercase()), effective))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !type_overrides.is_empty() {
+                type_overrides.hash(&mut hasher);
+            }
+        }
         // A warhead's shield overrides and the global decloak fallback change
         // damage and cloak outcomes. Hash each only when it leaves the stock
         // value, so a stock game keeps its original digest.
@@ -1471,6 +1525,13 @@ impl RuleSet {
                     .map(|(name, terrain)| (name, &terrain.spawns_tiberium_ext)),
             )
             .hash(&mut hasher);
+            b"phobos-terrain-animation-destroy-v1".hash(&mut hasher);
+            Self::by_upper_id(
+                self.terrain_object_types
+                    .iter()
+                    .map(|(name, terrain)| (name, &terrain.phobos_terrain_ext)),
+            )
+            .hash(&mut hasher);
         }
         // TerrainTypeReadINI71DEA0 retains post-read writes and ReadInt
         // defaults across Process calls. Equal current text can admit
@@ -1942,6 +2003,16 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        let building_guard_retry_delay = Self::by_upper_id(
+            self.object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Building)
+                .filter_map(|object| object.guard_retry_delay().map(|delay| (&object.id, delay))),
+        );
+        if self.phobos() && !building_guard_retry_delay.is_empty() {
+            b"building-guard-retry-delay-v1".hash(&mut hasher);
+            building_guard_retry_delay.hash(&mut hasher);
+        }
         b"vehicle-deploy-settings-v1".hash(&mut hasher);
         Self::by_upper_id(self.object_list.iter().map(|object| {
             (
@@ -2086,7 +2157,15 @@ impl RuleSet {
                 b"phobos-globals-v3".hash(&mut hasher);
                 let mut gameplay = self.phobos_globals;
                 gameplay.type_select_use_ifv_mode = false;
-                gameplay.hash(&mut hasher);
+                gameplay.hash_legacy(&mut hasher);
+            }
+            if self.phobos()
+                && let Some(delay) = self.phobos_globals.building_guard_retry_delay
+            {
+                // A set-key block of its own: absent keeps `phobos-globals-v3`
+                // unchanged for a game that never sets the key.
+                b"phobos-building-guard-retry-delay-v1".hash(&mut hasher);
+                delay.hash(&mut hasher);
             }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()
@@ -3072,6 +3151,13 @@ impl RuleSet {
     /// delayed-fire animation, an Ares superweapon's own lists, with its
     /// `Bolts=` image height) with other frames in two games still takes
     /// their battles apart; a mod's files are compared with the mod.
+    ///
+    /// MAINTENANCE: changing what this method folds (or `StateHasher` or any
+    /// folded asset catalog) changes the unmodified retail baseline digests in
+    /// `rules::retail_art_hash::ORIGINAL_THEATER_ART_HASHES`. Update
+    /// those constants and verify
+    /// `rules::retail_art_hash::tests::retail_shipped_art_hashes_match_and_ignore_language_archives`
+    /// with retail assets whenever this digest changes.
     pub fn file_inputs_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         b"rules-file-inputs-v1".hash(&mut hasher);
@@ -3296,11 +3382,52 @@ impl RuleSet {
                     object.phobos_aircraft_docking_dirs.hash(hasher);
                 }
             }
+            let docking_default = self.general.aircraft_docking_dir_default_to_pose_dir;
+            let docking_default_changed = !docking_default
+                || self.object_list.iter().any(|object| {
+                    object.category == ObjectCategory::Building
+                        && object
+                            .phobos_aircraft_docking_dir_default_to_pose_dir
+                            .is_some_and(|value| value != docking_default)
+                });
+            if docking_default_changed {
+                b"phobos-aircraft-docking-default-v1".hash(hasher);
+                docking_default.hash(hasher);
+                for object in &self.object_list {
+                    if object.category != ObjectCategory::Building {
+                        continue;
+                    }
+                    if let Some(value) = object.phobos_aircraft_docking_dir_default_to_pose_dir
+                        && value != docking_default
+                    {
+                        object.id.to_ascii_uppercase().hash(hasher);
+                        value.hash(hasher);
+                    }
+                }
+            }
             b"phobos-barracks-exit-cell-v1".hash(hasher);
             for object in &self.object_list {
                 if object.phobos_barracks_exit_cell.is_some() {
                     object.id.to_ascii_uppercase().hash(hasher);
                     object.phobos_barracks_exit_cell.hash(hasher);
+                }
+            }
+            // Phobos `BuildingRadioLink.SyncOwner=` changes whether a building
+            // takes its radio-linked units along. Hash only a non-stock
+            // combination: a global true with no `false` type override keeps
+            // the stock take-along and therefore the older digest.
+            let radio_link_sync = self.general.phobos_building_radio_link_sync_owner;
+            let type_disables = self.object_list.iter().any(|object| {
+                object.phobos_building_radio_link_sync_owner == Some(false)
+            });
+            if !radio_link_sync || type_disables {
+                b"phobos-building-radio-link-sync-owner-v1".hash(hasher);
+                radio_link_sync.hash(hasher);
+                for object in &self.object_list {
+                    if let Some(value) = object.phobos_building_radio_link_sync_owner {
+                        object.id.to_ascii_uppercase().hash(hasher);
+                        value.hash(hasher);
+                    }
                 }
             }
         }

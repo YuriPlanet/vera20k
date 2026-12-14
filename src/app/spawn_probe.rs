@@ -947,8 +947,8 @@ pub(crate) fn run_desktop_art_check(
     art_probe(&config, &profile, active_mod, ares)
 }
 
-/// The configuration a desktop probe reads: `config.toml`, or `ra2_dir` in
-/// its place, with RA2 mode and the interface language as startup takes them
+/// The configuration a desktop probe reads: VERA.INI's, or with `ra2_dir`
+/// as its game folder, with RA2 mode and the interface language as startup takes them
 /// (`initialize.rs`), before mod checks and CSF loading so `load_csf` layers
 /// the chosen language file over retail strings. `room_ra2` is an online
 /// room's pin, which overrides the profile's RA2 mode.
@@ -961,15 +961,14 @@ fn desktop_config(
     crate::util::config::GameConfig,
     crate::app::persistence::options_profile::RetailOptionsProfile,
 )> {
-    let config = crate::util::config::GameConfig::load()?;
-    let mut config = match ra2_dir {
-        Some(directory) => config.with_retail_directory(
+    let ra2_dir = ra2_dir
+        .map(|directory| {
             directory
                 .canonicalize()
-                .with_context(|| format!("retail directory {}", directory.display()))?,
-        )?,
-        None => config,
-    };
+                .with_context(|| format!("retail directory {}", directory.display()))
+        })
+        .transpose()?;
+    let mut config = crate::util::config::GameConfig::load_with_game(ra2_dir.as_deref())?;
     let profile = existing_profile(config.paths.settings_dir());
     init_probe_language(config.paths.settings_dir(), &profile, lang);
     match room_ra2 {

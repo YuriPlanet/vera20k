@@ -475,6 +475,13 @@ impl ObjectType {
             } else {
                 None
             },
+            guard_retry_delay: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section.read_phobos_nullable_partial_int_pair("GuardRetryDelay", None)
+                })
+            } else {
+                None
+            },
             speed: section.read_techno_speed("Speed", 0),
             // Phobos `UnitTypeExt::DamagedSpeed` (`Nullable<double>`): the
             // Drive/Ship damaged-mover multiplier. It lives on UnitTypeExt, so
@@ -789,9 +796,9 @@ impl ObjectType {
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
-            #[cfg(feature = "phobos")]
-            phobos_invulnerability:
-                crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section),
+            phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
+            }),
             // Replaced by the ordered retained Type reader in RuleSet.
             lepton_mind_control_offset: DEFAULT_LEPTON_MIND_CONTROL_OFFSET,
             build_cat: section
@@ -1552,6 +1559,15 @@ impl ObjectType {
                     .then(|| section.read_phobos_nullable_int_pair("BarracksExitCell", None))
                     .flatten()
             }),
+            // Phobos `BuildingTypeExt::BuildingRadioLink_SyncOwner`
+            // (`Body.cpp:730`), a `Nullable<bool>` from a building section.
+            phobos_building_radio_link_sync_owner: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section.read_phobos_nullable_bool("BuildingRadioLink.SyncOwner", None)
+                })
+            } else {
+                None
+            },
 
             // Cursor / interaction capability flags. An InfantryType's
             // Engineer, C4, Infiltrate and Agent start at the constructor's
@@ -1849,6 +1865,7 @@ impl ObjectType {
             can_be_hidden: true,
             silo_damage: false,
             refinery_use_normal_active_anim: false,
+            phobos_aircraft_docking_dir_default_to_pose_dir: None,
             custom_palette: None,
             reveal_to_all: section.read_bool("RevealToAll", false),
             reveal_to_all_radius: if category == ObjectCategory::Building {

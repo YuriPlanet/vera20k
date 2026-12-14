@@ -151,7 +151,7 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       inQueue: 'Игроков в очереди',
       searchingCount: (n) => `В поиске: ${n}`,
       streamDelay: 'Задержка трансляции',
-      delayRanked: '120с (Рейтинг)',
+      delayRanked: 'Прямой эфир (0с)',
     },
     watch: {
       title: 'СМОТРЕТЬ МАТЧИ В ЭФИРЕ',

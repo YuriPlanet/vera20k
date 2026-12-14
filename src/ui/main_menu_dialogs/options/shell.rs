@@ -1538,13 +1538,7 @@ impl OptionsDialogState {
             return false;
         }
         self.shell_sync(layout);
-        let step = ((lines * 3.0).round() as i32).clamp(-30, 30);
-        let step = if step == 0 {
-            lines.signum() as i32
-        } else {
-            step
-        };
-        let handled = self.shell.gui.wheel_popup(-step, x, y, 0);
+        let handled = crate::ui::shell::page::wheel_popup(&mut self.shell.gui, lines, x, y, 0);
         self.shell_events(layout);
         handled
     }

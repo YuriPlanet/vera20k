@@ -34,6 +34,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Unit power](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)
 - [Target scan and guard ranges](phobos-guard-range.md)
+- [Armed building guard retry delay](phobos-guard-retry-delay.md) (`[General] BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`)
 - [Team-member considered-as types](phobos-team-member-considered-as.md)
 - [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload`)
 - [Global default values](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` and `MindControlRingOffset`)
@@ -69,6 +70,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
 - [Custom ore spawners](phobos-ore-spawners.md)
+- [Animated terrain and destruction effects](phobos-terrain-animation.md) (`IsAnimated` for non-spawners, `AnimationLength`, `DestroyAnim` and `DestroySound`)
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [Custom paradrop missions](phobos-paradrop-missions.md) (`ParadropMission` and `AIParadropMission` for Infantry and Units)
 - [Paradrop drop delays](phobos-paradrop-delays.md) (`ParadropDelay` and `ParadropEndDelay` between a paradrop plane's drops)
@@ -104,16 +106,19 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Unit power](phobos-unit-power.md) (`UnitPowerDrain` lets present infantry, vehicles and aircraft contribute their `Power=` to house power)
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lets hunting units and Phobos' attack script actions pick targets outside their movement zone)
 - [Target scan and guard ranges](phobos-guard-range.md) (`AreaGuardRange` replaces `GuardRange` on Area Guard, and `MaxGuardRange` caps the doubled scan range)
+- [Armed building guard retry delay](phobos-guard-retry-delay.md) (`BuildingGuardRetryDelay` globally and `GuardRetryDelay` per building type replace the armed `Mission_Guard` AARate wait)
 - [Team-member considered-as types](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lets an existing unit fill a listed type's TaskForce slot in AI and `Create Team` recruitment)
 - [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload` for harvesters)
 - [Deploy direction and animation](phobos-deploy-direction.md) (`DeployDir`, `DeployingAnims`, `DeployingAnim.*` and `IsSimpleDeployer.*` for vehicles)
-- [Custom landing direction](phobos-landing-direction.md) (`LandingDir` per aircraft and `AircraftDockingDirN` per dock, with `PoseDir` / `PoseDir.Field` as the fallback)
+- [Custom landing direction](phobos-landing-direction.md) (`LandingDir` per aircraft, `AircraftDockingDirN` per dock, and `AircraftDockingDir.DefaultToPoseDir` for the building-facing fallback)
 - [Custom barracks exit cell](phobos-barracks-exit-cell.md) (a BuildingType's `BarracksExitCell` replaces the stock preferred-cell offsets and applies `ExitCoord` to the selected dock)
+- [Building radio-link owner sync](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` globally and per BuildingType controls whether a building takes its docked and linked units when it changes owner)
 - [Customize whether an aircraft is a cargo plane](phobos-is-a-loaner.md) (an AircraftType's `IsALoaner` replaces the stock UnLimbo determination)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` clears and kills a blacked-out spawner's children; `MissileSpawnAttackCell` aims a launched missile at the target's cell)
 - [Global default values for some vanilla/Ares keys](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` and `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` back up the per-type keys)
 - [Subterranean travel height and speed](phobos-subterranean.md) (`SubterraneanHeight` and `SubterraneanSpeed` globally and per TechnoType)
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` keeps a fired weapon out of the native recoil arm; the recoil keys themselves are native)
+- [Iron Curtain and Force Shield organics, tint and deploy carry](phobos-invulnerability.md) (`IronCurtain.*` and `ForceShield.*` on `[CombatDamage]`, `[AudioVisual]` and TechnoTypes)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (left-edge superweapon cameos, toggle and positional hotkeys)
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` for crawling and non-crawling prone infantry)
 - [Land-only secondary-fire sequences](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` keeps `SecondaryFire`/`SecondaryProne` off the water)
@@ -183,6 +188,9 @@ The features ported here originate with:
   modifications **Starkku**; absorption/passthrough **Morton**; respawn
   animation and weapon **Ollerus**.
 - Custom ore spawners - **Kerbiter**.
+- Animated TerrainTypes (`IsAnimated` for non-spawners and `AnimationLength`) -
+  **Starkku**.
+- Terrain `DestroyAnim` and `DestroySound` - **Otamaa**.
 - Custom gather animations - **secsome**, **Uranusian**.
 - Ore-stage animation hiding (`HideIfNoOre` threshold) - **Otamaa**.
 - Superweapon techno gates (`SW.AuxTechnos`, `SW.NegTechnos`,
@@ -253,8 +261,9 @@ the merged pull requests that carried each chain:
   explosion behaviour, the airstrike flare colours, AttachEffect with the
   critical-hit chain, the building-provided self-heal chain, the team-member
   considered-as chain, the global default-value chain, the target
-  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, and
-  the `$Include`/`$Inherits` native hooks.
+  scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, the
+  `$Include`/`$Inherits` native hooks, and terrain animation with
+  `DestroyAnim`/`DestroySound`.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
 
 The project's full contributor list is in

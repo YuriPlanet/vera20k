@@ -11,8 +11,12 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::ui::game_screen::GameScreen;
+use crate::ui::sidebar::command_bar::{BAR_BUTTONS, COMMAND_NAMES};
 
-/// Where the command bar's twelve buttons take the pointer, in frame pixels
+/// The thumb's index after every command.
+const THUMB: usize = COMMAND_NAMES.len();
+
+/// Where the command bar's buttons take the pointer, in frame pixels
 /// (none: no button), and the thumb's id.
 ///
 /// TabClass::Init @ 0x006D03A0 -> InitCommandBarButtons @ 0x006D0FD0 gives
@@ -27,7 +31,7 @@ use crate::ui::game_screen::GameScreen;
 /// scenario the sidebar stays shown and its hidden branch has no effect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CommandBarPlaces {
-    pub(crate) rects: [Option<Rect>; 12],
+    pub(crate) rects: [Option<Rect>; BAR_BUTTONS],
     pub(crate) thumb_id: u16,
 }
 
@@ -74,7 +78,7 @@ fn places_for(
 ) -> CommandBarPlaces {
     let rects = std::array::from_fn(|command| {
         let rect = layout.and_then(|(layout, slots)| {
-            if command == 11 {
+            if command == THUMB {
                 Some(layout.left_cap)
             } else {
                 slots
@@ -93,22 +97,22 @@ fn places_for(
 }
 
 /// The command bar's buttons under `bar`, each also the picture it draws:
-/// command `i` is `0xD6 + i`, Team01..03 take both buttons (0x55), the rest
-/// the left (5); the thumb is last.
-pub(super) fn build(gui: &mut Gui, bar: NodeId) -> Result<[NodeId; 12], Refused> {
-    let mut nodes = [bar; 12];
+/// command `i` is `0xD6 + i` (VERA's own 0xE1..0xE3), Team01..03 take both
+/// buttons (0x55), the rest the left (5); the thumb is last.
+pub(super) fn build(gui: &mut Gui, bar: NodeId) -> Result<[NodeId; BAR_BUTTONS], Refused> {
+    let mut nodes = [bar; BAR_BUTTONS];
     for (command, node) in nodes.iter_mut().enumerate() {
-        let id = if command == 11 { 0xF0 } else { 0xD6 + command as u16 };
+        let id = if command == THUMB { 0xF0 } else { 0xD6 + command as u16 };
         *node = drawn_button(gui, bar, id, if command < 3 { BOTH } else { LEFT })?;
     }
     Ok(nodes)
 }
 
-pub(super) fn sync(gui: &mut Gui, nodes: &[NodeId; 12], places: &CommandBarPlaces) {
+pub(super) fn sync(gui: &mut Gui, nodes: &[NodeId; BAR_BUTTONS], places: &CommandBarPlaces) {
     for (node, rect) in nodes.iter().zip(places.rects) {
         place(gui, *node, rect, true);
     }
-    let _ = gui.set(nodes[11], Prop::Id, Value::Int(i32::from(places.thumb_id)));
+    let _ = gui.set(nodes[THUMB], Prop::Id, Value::Int(i32::from(places.thumb_id)));
 }
 
 /// TabClass::AddCommandBarButtons @ 0x006D1200 gives each placed command
@@ -116,7 +120,7 @@ pub(super) fn sync(gui: &mut Gui, nodes: &[NodeId; 12], places: &CommandBarPlace
 /// through ShapeButtonClass::SetToolTip 0x006D09C0), and the hide button
 /// 0xF0 `Tip:ThumbOpen` last. A command without a slot has no button
 /// (ShapeButtonClass::GetButton 0x006CFD40 returns NULL) and gets no tip.
-const COMMAND_TIPS: [(usize, &str); 11] = [
+const COMMAND_TIPS: [(usize, &str); COMMAND_NAMES.len()] = [
     (5, "Tip:AttackMove"),
     (7, "Tip:Beacon"),
     (10, "Tip:Cheer"),
@@ -128,6 +132,10 @@ const COMMAND_TIPS: [(usize, &str); 11] = [
     (1, "Tip:Team02"),
     (2, "Tip:Team03"),
     (3, "Tip:TypeSelect"),
+    // VERA's own buttons (`i18n/vera20k.*.ini`).
+    (11, "VERA:TipZoomReset"),
+    (12, "VERA:TipAttackMoveToggle"),
+    (13, "VERA:TipDeselect"),
 ];
 
 /// The command bar's registered tooltips `(id, button rect, CSF label)`, in
@@ -144,7 +152,7 @@ pub(crate) fn tooltips(places: &CommandBarPlaces) -> Vec<(u16, Rect, &'static st
             places.rects[command].map(|rect| (0xD6 + command as u16, rect, label))
         })
         .collect();
-    if let Some(rect) = places.rects[11] {
+    if let Some(rect) = places.rects[THUMB] {
         let id = places.thumb_id;
         tips.push((
             id,
@@ -216,7 +224,7 @@ pub(super) fn apply(
             .command_bar_closed = !opening;
         return CommandBarClick::Consumed;
     }
-    if !(0xD6..0xE1).contains(&id) {
+    if !(0xD6..0xD6 + COMMAND_NAMES.len() as u16).contains(&id) {
         return CommandBarClick::Ignored;
     }
     // Original6D0660 routes these IDs by command identity. Existing action
@@ -230,11 +238,15 @@ pub(super) fn apply(
 /// The bar's pushed looks. The PlanningMode button's look (slot 9) is the
 /// PlanMgr owner's mode, written every frame by
 /// `sidebar_gadgets::update_sidebar_gadget_state`.
-pub(super) fn publish(presentation: &mut MatchPresentationState, pressed: [bool; 12]) {
+pub(super) fn publish(presentation: &mut MatchPresentationState, pressed: [bool; BAR_BUTTONS]) {
     let out = presentation.sidebar_mut().gadgets_mut();
     out.command_pressed[..9].copy_from_slice(&pressed[..9]);
     out.command_pressed[10] = pressed[10];
-    out.command_thumb_pressed = pressed[11];
+    // VERA's own; the attack-move toggle (12) is
+    // the input's mode, written every frame like PlanningMode.
+    out.command_pressed[11] = pressed[11];
+    out.command_pressed[13] = pressed[13];
+    out.command_thumb_pressed = pressed[THUMB];
 }
 
 #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
@@ -294,10 +306,10 @@ mod tests {
         edge(&mut gui, 8, 570, GuiButton::Left, true);
         assert_eq!(edge(&mut gui, 8, 570, GuiButton::Left, false).1, [(0xF0, false)]);
         sync(&mut gui, &bar, &places_for(Some(&(layout(false), slots)), true, native));
-        assert!(bar[..11].iter().all(|node| !enabled(&gui, *node)));
-        assert_eq!(rect_of(&gui, bar[11]), Some(Rect::new(576, 568, 28, 32)));
+        assert!(bar[..THUMB].iter().all(|node| !enabled(&gui, *node)));
+        assert_eq!(rect_of(&gui, bar[THUMB]), Some(Rect::new(576, 568, 28, 32)));
         assert!(edge(&mut gui, 580, 570, GuiButton::Left, true).1.is_empty());
-        assert_eq!(gui.pressed_in(nodes.layer), Some(bar[11]));
+        assert_eq!(gui.pressed_in(nodes.layer), Some(bar[THUMB]));
         assert_eq!(edge(&mut gui, 580, 570, GuiButton::Left, false).1, [(0xF1, false)]);
         assert_eq!(gui.pressed_in(nodes.layer), None);
     }

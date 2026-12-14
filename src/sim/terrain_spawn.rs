@@ -74,6 +74,14 @@ pub struct TerrainAnimationState {
     animation_probability: NativeF32Bits,
     animation_rate_ticks: i32,
     frame_count: i16,
+    /// Phobos `AnimationLength=`. `None` keeps the image-derived default:
+    /// `frame_count / (2 * (HasDamagedFrames + 1))`.
+    #[serde(default)]
+    animation_length: Option<i32>,
+    /// Phobos `HasDamagedFrames=`. It halves the default animation budget once
+    /// more; damaged-frame drawing remains a separate mechanism.
+    #[serde(default)]
+    has_damaged_frames: bool,
     current_frame: i32,
     rate: i32,
     timer: CdTimer,
@@ -92,11 +100,23 @@ impl TerrainAnimationState {
             animation_probability,
             animation_rate_ticks,
             frame_count: frame_count as i16,
+            animation_length: None,
+            has_damaged_frames: false,
             current_frame: 0,
             rate: 0,
             // Terrain constructor/reset71BB9E..71BBD1,71BC86..71BCA5.
             timer: CdTimer::started(binary_frame as i32, 0),
         }
+    }
+
+    pub(crate) fn with_phobos_fields(
+        mut self,
+        animation_length: Option<i32>,
+        has_damaged_frames: bool,
+    ) -> Self {
+        self.animation_length = animation_length;
+        self.has_damaged_frames = has_damaged_frames;
+        self
     }
 
     pub(crate) fn type_ref(&self) -> InternedId {
@@ -114,11 +134,15 @@ impl TerrainAnimationState {
 
     /// Terrain AI71C730, including the same-visit timer test after a hit.
     /// Stock resets Stage/rate/timer before its forced spread at midpoint11.
+    /// With Phobos on, `TerrainClass_AI_Animated @ 0x0071C84D` resets every
+    /// `IsAnimated` type at its `AnimationLength` (or the image-derived half /
+    /// quarter) and only a `SpawnsTiberium` type then spreads ore.
     fn tick(
         &mut self,
         binary_frame: u32,
         is_animated: bool,
         spawns_tiberium: bool,
+        phobos: bool,
         rng: &mut SimRng,
     ) -> bool {
         let now = binary_frame as i32;
@@ -135,18 +159,26 @@ impl TerrainAnimationState {
         }
         self.current_frame = self.current_frame.wrapping_add(1);
         self.timer.start(now, self.rate);
-        if is_animated && spawns_tiberium && self.current_frame == i32::from(self.frame_count) / 2 {
+        let animation_length = self.animation_length.unwrap_or_else(|| {
+            i32::from(self.frame_count) / (2 * (1 + i32::from(self.has_damaged_frames)))
+        });
+        let reset_at = if phobos {
+            animation_length
+        } else {
+            i32::from(self.frame_count) / 2
+        };
+        if is_animated && self.current_frame == reset_at && (phobos || spawns_tiberium) {
             self.current_frame = 0;
             self.rate = 0;
             self.timer.start(now, 0);
-            return true;
+            return spawns_tiberium;
         }
         false
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn advance_for_test(&mut self, binary_frame: u32, rng: &mut SimRng) {
-        self.tick(binary_frame, true, true, rng);
+        self.tick(binary_frame, true, true, false, rng);
     }
 }
 
@@ -304,6 +336,7 @@ fn tick_terrain_animation(
             session.binary_frame(),
             is_animated,
             spawns_tiberium,
+            rules.phobos(),
             &mut *rng,
         )
     };
@@ -757,9 +790,10 @@ pub fn seed_terrain_spawner_animation(
         let Some(t) = rules.terrain_object_type_case_insensitive(name) else {
             continue;
         };
-        if !t.is_animated {
+        if !t.is_animated || (!t.spawns_tiberium && !rules.phobos()) {
             continue;
         }
+        let phobos = rules.phobos();
         let frame_count = rules.terrain_spawner_frame_count(name).unwrap_or(0);
         terrain_objects.seed_animation(
             stable_id,
@@ -769,6 +803,12 @@ pub fn seed_terrain_spawner_animation(
                 t.animation_rate,
                 frame_count,
                 session.binary_frame(),
+            )
+            .with_phobos_fields(
+                phobos
+                    .then_some(t.phobos_terrain_ext.animation_length)
+                    .flatten(),
+                phobos && t.phobos_terrain_ext.has_damaged_frames,
             ),
         );
         seeded += 1;
@@ -909,14 +949,28 @@ mod tests {
         }
 
         fn new_with_terrain_extra(extra: &str) -> Self {
-            let text = format!(
+            Self::from_text(&format!(
                 "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
                  [TerrainTypes]\n0=TIBTRE_HALF\n\
                  [TIBTRE_HALF]\nIsAnimated=yes\nSpawnsTiberium=yes\n\
                  {extra}{}",
                 crate::sim::tiberium::test_support::tiberium_rules_text(),
-            );
-            let ini = IniFile::from_str(&text);
+            ))
+        }
+
+        /// A terrain type that is animated but does not spawn Tiberium.
+        fn new_with_animated_only(extra: &str) -> Self {
+            Self::from_text(&format!(
+                "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+                 [TerrainTypes]\n0=TREE_ANIM\n\
+                 [TREE_ANIM]\nIsAnimated=yes\n\
+                 {extra}{}",
+                crate::sim::tiberium::test_support::tiberium_rules_text(),
+            ))
+        }
+
+        fn from_text(text: &str) -> Self {
+            let ini = IniFile::from_str(text);
             let layers = crate::rules::native_processing::RulesLayerStack::new(ini.clone());
             let rules = RuleSet::from_rules_layers(&layers).expect("spawn world rules");
             let registry = OverlayTypeRegistry::from_ini(&ini, None);
@@ -1081,6 +1135,125 @@ mod tests {
         let a = run(42);
         let b = run(42);
         assert_eq!(a, b, "same seed must produce identical state");
+    }
+
+    #[test]
+    fn phobos_seeds_animation_for_a_non_spawning_animated_terrain() {
+        let run = |extra: &str| {
+            let mut world = SpawnWorld::new_with_animated_only(extra);
+            let mut spawners = BTreeMap::new();
+            spawners.insert(
+                (10, 10),
+                spawner(&mut world.sim.interner, "TREE_ANIM", 500_000),
+            );
+            let mut rng = SimRng::new(42);
+            world.tick(&mut spawners, &mut rng);
+            let seeded = seed_terrain_spawner_animation(
+                &world.sim.interner,
+                &mut world.sim.terrain_objects,
+                &world.sim.session,
+                &world.rules,
+            );
+            let id = world.sim.terrain_objects.id_at((10, 10));
+            let state = id.and_then(|id| world.sim.terrain_objects.animations().get(&id).cloned());
+            (world.rules.phobos(), seeded, state)
+        };
+
+        let (stock_switch, stock_seeded, stock_state) = run("");
+        assert!(!stock_switch, "no Phobos key is present");
+        assert_eq!(
+            stock_seeded, 0,
+            "stock only seeds spawners, so this tree stays static"
+        );
+        assert!(stock_state.is_none());
+
+        let (phobos_switch, phobos_seeded, phobos_state) =
+            run("AnimationLength=5\nHasDamagedFrames=no\n");
+        assert!(phobos_switch, "AnimationLength opens the per-game switch");
+        assert_eq!(
+            phobos_seeded, 1,
+            "Phobos seeds every animated terrain, spawner or not"
+        );
+        let state = phobos_state.expect("seeded terrain animation");
+        assert_eq!(state.animation_length, Some(5));
+        assert!(!state.has_damaged_frames);
+    }
+
+    #[test]
+    fn phobos_animation_length_resets_non_spawners_without_growing_ore() {
+        let mut state = TerrainAnimationState::new(
+            StringInterner::default().intern("TREE_ANIM"),
+            NativeF32Bits::from_bits(1.0f32.to_bits()),
+            1,
+            10,
+            0,
+        )
+        .with_phobos_fields(Some(5), false);
+        let mut rng = SimRng::new(42);
+        let mut spread = false;
+        for frame in 0..=5 {
+            spread |= state.tick(frame, true, false, true, &mut rng);
+            assert!(state.current_frame <= 5, "AnimationLength caps the cycle");
+        }
+        assert!(
+            !spread,
+            "a non-spawning terrain never performs the ore spread"
+        );
+        assert_eq!(state.current_frame, 0, "AnimationLength=5 restarts at 0");
+        assert_eq!(state.rate, 0, "the reset restarts the animation timer");
+
+        let mut stock = TerrainAnimationState::new(
+            StringInterner::default().intern("TREE_ANIM"),
+            NativeF32Bits::from_bits(1.0f32.to_bits()),
+            1,
+            10,
+            0,
+        );
+        let mut rng = SimRng::new(42);
+        for frame in 0..=5 {
+            assert!(!stock.tick(frame, true, false, false, &mut rng));
+        }
+        assert_eq!(
+            stock.current_frame, 5,
+            "stock leaves a non-spawner's frame counter alone"
+        );
+    }
+
+    #[test]
+    fn phobos_animation_length_defaults_split_the_image_frames() {
+        let mut half = TerrainAnimationState::new(
+            StringInterner::default().intern("TREE_ANIM"),
+            NativeF32Bits::from_bits(1.0f32.to_bits()),
+            1,
+            10,
+            0,
+        )
+        .with_phobos_fields(None, false);
+        let mut rng = SimRng::new(42);
+        for frame in 0..=5 {
+            assert!(!half.tick(frame, true, false, true, &mut rng));
+        }
+        assert_eq!(
+            half.current_frame, 0,
+            "without damaged frames the cycle is half the image"
+        );
+
+        let mut quarter = TerrainAnimationState::new(
+            StringInterner::default().intern("TREE_ANIM"),
+            NativeF32Bits::from_bits(1.0f32.to_bits()),
+            1,
+            12,
+            0,
+        )
+        .with_phobos_fields(None, true);
+        let mut rng = SimRng::new(42);
+        for frame in 0..=3 {
+            assert!(!quarter.tick(frame, true, false, true, &mut rng));
+        }
+        assert_eq!(
+            quarter.current_frame, 0,
+            "damaged frames divide the cycle by four"
+        );
     }
 
     #[test]

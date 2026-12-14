@@ -354,6 +354,11 @@ pub struct ArtEntry {
     /// `BuildingTypeExt::LoadFromINIFile`; consumed by the hooks at
     /// `0x445FE4` and `0x450DAA` (`src/Ext/Building/Hooks.Refinery.cpp`).
     pub refinery_use_normal_active_anim: bool,
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART): an
+    /// optional per-building override of the global `[AudioVisual]` switch.
+    /// `None` inherits the rules INI value; `Some(false)` makes an aircraft
+    /// with no explicit docking direction use the building's current facing.
+    pub phobos_aircraft_docking_dir_default_to_pose_dir: Option<bool>,
     /// Phobos `ZShapePointMove.OnBuildup=` (BuildingType ART, default false):
     /// keep the `ZShapePointMove` origin during the Construction and Selling
     /// buildups, which the original skips at `0x0043D712` after the mission
@@ -1959,6 +1964,8 @@ impl ArtRegistry {
                     silo_damage: section.read_bool("SiloDamage", false),
                     refinery_use_normal_active_anim: section
                         .read_bool("Refinery.UseNormalActiveAnim", false),
+                    phobos_aircraft_docking_dir_default_to_pose_dir: section
+                        .read_phobos_nullable_bool("AircraftDockingDir.DefaultToPoseDir", None),
                     z_shape_point_move_on_buildup: section
                         .read_bool("ZShapePointMove.OnBuildup", false),
                     delayed_fire_delay,

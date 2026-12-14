@@ -421,8 +421,6 @@ pub struct WolCreateGameLayout {
     pub name: Option<(RectPx, RectPx)>,
     /// VERA's online popup's Ranked game box, below Allow spectators.
     pub ranked: Option<RectPx>,
-    /// VERA's online popup's Watching box, below Ranked game.
-    pub watching: Option<RectPx>,
     pub ok: RectPx,
     pub cancel: RectPx,
     /// Its own status line `0x695`.
@@ -479,7 +477,6 @@ pub fn wol_create_game_layout(screen_w: i32, screen_h: i32, online: bool) -> Wol
         room: None,
         name: None,
         ranked: None,
-        watching: None,
         ok: child(33, 128, 83, 15),
         cancel: child(184, 128, 83, 15),
         status,
@@ -517,7 +514,6 @@ pub fn wol_create_game_layout(screen_w: i32, screen_h: i32, online: bool) -> Wol
         }),
         name: Some((name_label, field(name))),
         ranked: Some(check(5)),
-        watching: Some(check(6)),
         ok,
         cancel: RectPx {
             x: right - ok.w,
@@ -552,7 +548,6 @@ vera20k_gui::scaled_rects!(WolCreateGameLayout {
     room,
     name,
     ranked,
-    watching,
     ok,
     cancel,
     status

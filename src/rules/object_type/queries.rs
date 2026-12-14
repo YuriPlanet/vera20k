@@ -2,6 +2,7 @@
 //! render and UI read from a parsed type (weapons, voices and sounds, pips,
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
+use crate::rules::ini_parser::ini_value::PartialIntPair;
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::sound_ini::SoundRegistry;
@@ -915,6 +916,20 @@ impl ObjectType {
             .or(rules.general.parasite_allow_water_exit)
     }
 
+    /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
+    /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
+    /// switched on reads the key; the stock answer is true.
+    pub fn building_radio_link_sync_owner(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        if !rules.phobos() {
+            return true;
+        }
+        self.phobos_building_radio_link_sync_owner
+            .unwrap_or(rules.general.phobos_building_radio_link_sync_owner)
+    }
+
     /// Phobos `TiltsWhenCrushes.Vehicles`: the type's value, else the stock
     /// `TiltsWhenCrushes=` byte. Only a game with Phobos switched on reads the
     /// Phobos key; without it the stock byte answers as before.
@@ -1202,6 +1217,17 @@ impl ObjectType {
     /// Phobos `StartFacing.Random=`; `None` inherits the rules global.
     pub fn start_facing_random(&self) -> Option<bool> {
         self.start_facing_random
+    }
+
+    /// Phobos `GuardRetryDelay=`; `None` inherits
+    /// `[General] BuildingGuardRetryDelay=`, then the stock AARate delay.
+    pub const fn guard_retry_delay(&self) -> Option<PartialIntPair> {
+        self.guard_retry_delay
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_guard_retry_delay_for_test(&mut self, delay: Option<PartialIntPair>) {
+        self.guard_retry_delay = delay;
     }
 
     /// Native fixed-ART ShadowIndex, retained by the ordered Type reader.
@@ -2334,8 +2360,9 @@ impl ObjectType {
     /// an aircraft in dock contact slot `slot`. A slot without its own
     /// `AircraftDockingDirN` falls back to `AircraftDockingDir`/slot 0, as the
     /// documentation defines those keys; an unknown or absent contact also
-    /// reads slot 0. `None` means the building has no override and the
-    /// aircraft's own `LandingDir` applies.
+    /// reads slot 0. `None` means the building has no explicit override and
+    /// the docking-default branch decides between `LandingDir`/`PoseDir` and
+    /// the building's current facing.
     pub fn phobos_aircraft_docking_dir(&self, slot: Option<usize>) -> Option<u8> {
         let slot_zero = self.phobos_aircraft_docking_dirs.first().copied().flatten();
         match slot {
@@ -2347,6 +2374,26 @@ impl ObjectType {
                 .or(slot_zero),
             None => slot_zero,
         }
+    }
+
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART):
+    /// whether a dock landing with no explicit `AircraftDockingDir*` falls
+    /// through to the aircraft's `LandingDir`/`PoseDir` (`true`, the default)
+    /// instead of the building's current `PrimaryFacing` (`false`). The
+    /// building's ART key overrides the `[AudioVisual]` value in `global`.
+    pub fn phobos_aircraft_docking_dir_default_to_pose_dir(&self, global: bool) -> bool {
+        self.phobos_aircraft_docking_dir_default_to_pose_dir
+            .unwrap_or(global)
+    }
+
+    /// Store this building's ART `AircraftDockingDir.DefaultToPoseDir=` value.
+    pub(crate) fn project_phobos_aircraft_docking_dir_default_to_pose_dir(
+        &mut self,
+        art: &crate::rules::art_data::ArtRegistry,
+    ) {
+        self.phobos_aircraft_docking_dir_default_to_pose_dir = art
+            .resolve_metadata_entry(&self.id, &self.image)
+            .and_then(|entry| entry.phobos_aircraft_docking_dir_default_to_pose_dir);
     }
 
     /// BuildingType virtual used by the Building receive-damage prelude and
