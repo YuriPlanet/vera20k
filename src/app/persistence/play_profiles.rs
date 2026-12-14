@@ -1190,6 +1190,105 @@ pub fn sync_options_edits_into_active_profile_mut(
     false
 }
 
+/// Sync external Options edits (such as the Desktop Launcher Options UI) into
+/// the active Play Profile only when:
+///
+/// 1. At least one allowlisted non-Skirmish setting actually changed between
+///    `before` and `after` (unrelated edits like audio volume never fork presets).
+/// 2. `mod_ctx` matches `baseline.last_mod` (confirming `VERA.INI` actually
+///    belongs to that mod/vanilla context rather than an unlaunched mod picked
+///    in the launcher before starting it).
+pub fn sync_external_options_edits_into_active_profile_mut(
+    settings_dir: &Path,
+    mod_ctx: Option<&ActiveModProfile>,
+    before: &RetailOptionsProfile,
+    after: &mut RetailOptionsProfile,
+) -> bool {
+    let dummy_skirmish = SessionOptions::default();
+    let mut changed_keys = Vec::new();
+    for spec in SETTING_SPECS {
+        if is_skirmish_session_key(spec.key) {
+            continue;
+        }
+        let prev_val = read_live_setting(spec.key, before, &dummy_skirmish);
+        let next_val = read_live_setting(spec.key, after, &dummy_skirmish);
+        if prev_val != next_val
+            && let Some(val) = next_val
+        {
+            changed_keys.push((spec.key, val));
+        }
+    }
+    if changed_keys.is_empty() {
+        return false;
+    }
+
+    let baseline = load_baseline(settings_dir);
+    let requested_mod = mod_ctx
+        .map(|ctx| ctx.mod_folder.as_str())
+        .filter(|folder| !folder.is_empty());
+    if baseline.last_mod.as_deref() != requested_mod {
+        return false;
+    }
+
+    let id = after.active_profile_id().to_owned();
+    let shipped = shipped_of(mod_ctx);
+    let Some(mut current) = load_exact_profile_with_mod(settings_dir, shipped, &id) else {
+        return false;
+    };
+    let diffs: Vec<(&'static str, SettingValue)> = changed_keys
+        .into_iter()
+        .filter(|(key, val)| {
+            current.settings.contains_key(*key) && current.settings.get(*key) != Some(val)
+        })
+        .collect();
+    if diffs.is_empty() {
+        return false;
+    }
+
+    if current.built_in_preset {
+        let existing = list_profiles_with_mod(settings_dir, shipped);
+        let desired_name = unique_copy_name(
+            existing.iter().map(|p| p.name.as_str()),
+            &current.name,
+            "Custom",
+        );
+        let new_id = unique_custom_id(settings_dir, &desired_name);
+        let mut forked = current.duplicate_as(&desired_name, new_id);
+        for (key, value) in diffs {
+            forked.settings.insert(key.to_owned(), value);
+        }
+        match save_profile(settings_dir, &forked) {
+            Ok(_) => {
+                let mut baseline = baseline;
+                capture_vanilla_before_entering_mod(&mut baseline, mod_ctx, &id);
+                baseline.applied_keys = forked.settings.keys().cloned().collect();
+                baseline.applied_superweapon_limits = forked.superweapon_limits.is_some();
+                remember_context_profile(&mut baseline, mod_ctx, &forked.id, true);
+                if let Err(error) = save_baseline(settings_dir, &baseline) {
+                    log::warn!("Could not save Play Profile baseline: {error}");
+                }
+                after.set_active_profile_id(&forked.id);
+                return true;
+            }
+            Err(error) => {
+                log::warn!("Could not fork Play Profile {}: {error}", current.id);
+                return false;
+            }
+        }
+    }
+
+    for (key, value) in diffs {
+        current.settings.insert(key.to_owned(), value);
+    }
+    if let Err(error) = save_profile(settings_dir, &current) {
+        log::warn!(
+            "Could not sync external Options edits into Play Profile {}: {error}",
+            current.id
+        );
+    }
+    false
+}
+
 /// Read-only variant for immutable callers (e.g. quit persistence): keeps keys
 /// already tracked by a saved writable profile in sync.
 pub fn sync_options_edits_into_active_profile(
@@ -2323,6 +2422,109 @@ mod tests {
 
         reconcile_startup_profile(&dir, Some(&ctx_c_with_profile), &mut options).unwrap();
         assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn external_options_sync_guards_mismatched_mods_and_unrelated_edits() {
+        let dir = temp_dir("external-options-sync-guards");
+        let mut options = RetailOptionsProfile::default();
+        options.commit_settings(&dir).unwrap();
+
+        // Launch Mod A (sets AutoRepair=true, HealthBars=Original).
+        let mod_a = PlayProfile::from_mod_json_bytes(
+            br#"{
+                "version": 1,
+                "name": "Mod A",
+                "settings": { "AutoRepair": true, "HealthBars": "Original" }
+            }"#,
+            "Mod A",
+        )
+        .unwrap();
+        let ctx_a = ActiveModProfile::new("ModA", Some(mod_a));
+        reconcile_startup_profile(&dir, Some(&ctx_a), &mut options).unwrap();
+        assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
+
+        // Case 1: Unlaunched Mod B selected in Desktop Launcher while VERA.INI still
+        // belongs to Mod A -> MUST NOT fork Mod B or overwrite Mod A's applied_keys!
+        let mod_b = PlayProfile::from_mod_json_bytes(
+            br#"{
+                "version": 1,
+                "name": "Mod B",
+                "settings": { "HealthBars": "AllUnits" }
+            }"#,
+            "Mod B",
+        )
+        .unwrap();
+        let ctx_b = ActiveModProfile::new("ModB", Some(mod_b));
+        let before = options.clone();
+        let mut after_b = options.clone();
+        after_b.choose_health_bars(HealthBarMode::AlwaysExceptFull);
+        assert!(!sync_external_options_edits_into_active_profile_mut(
+            &dir,
+            Some(&ctx_b),
+            &before,
+            &mut after_b
+        ));
+        assert_eq!(after_b.active_profile_id(), MOD_PROFILE_ID);
+        let bl = load_baseline(&dir);
+        assert_eq!(bl.last_mod.as_deref(), Some("moda"));
+        assert!(bl.applied_keys.contains("AutoRepair"));
+        assert!(!bl.mod_profiles.contains_key("modb"));
+
+        // Case 2: Unrelated edit (VSync / non-portable key) on matching Mod A while
+        // VERA.INI already differs manually -> MUST NOT spuriously fork mod-default!
+        let mut manual = options.clone();
+        manual.choose_health_bars(HealthBarMode::Always);
+        let mut after_unrelated = manual.clone();
+        after_unrelated.tick_box(C::VSync, false);
+        assert!(!sync_external_options_edits_into_active_profile_mut(
+            &dir,
+            Some(&ctx_a),
+            &manual,
+            &mut after_unrelated
+        ));
+        assert_eq!(after_unrelated.active_profile_id(), MOD_PROFILE_ID);
+
+        // Case 3: Genuine edit to an owned portable key (HealthBars) on matching Mod A
+        // cleanly forks mod-default into a custom copy and remembers it for Mod A.
+        let mut after_same = options.clone();
+        after_same.choose_health_bars(HealthBarMode::Always);
+        assert!(sync_external_options_edits_into_active_profile_mut(
+            &dir,
+            Some(&ctx_a),
+            &options,
+            &mut after_same
+        ));
+        let forked_id = after_same.active_profile_id().to_owned();
+        assert_ne!(forked_id, MOD_PROFILE_ID);
+        assert_eq!(
+            load_baseline(&dir).mod_profiles.get("moda").map(String::as_str),
+            Some(forked_id.as_str())
+        );
+        let forked = load_exact_profile(&dir, &forked_id).unwrap();
+        assert_eq!(
+            forked.settings.get("HealthBars"),
+            Some(&SettingValue::Choice("AllUnits".to_owned()))
+        );
+
+        // Case 4: Vanilla active (`Classic YR`), unlaunched Mod B selected in Launcher ->
+        // MUST NOT fork or pollute `mod_profiles["modb"]`.
+        let mut live_skirmish = SessionOptions::default();
+        reconcile_startup_profile(&dir, None, &mut options).unwrap();
+        let classic = PlayProfile::classic_yr_preset();
+        switch_active_profile(&dir, None, &classic, &mut options, &mut live_skirmish).unwrap();
+        let mut after_vanilla_with_b = options.clone();
+        after_vanilla_with_b.choose_health_bars(HealthBarMode::Always);
+        assert!(!sync_external_options_edits_into_active_profile_mut(
+            &dir,
+            Some(&ctx_b),
+            &options,
+            &mut after_vanilla_with_b
+        ));
+        assert_eq!(after_vanilla_with_b.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+        assert!(!load_baseline(&dir).mod_profiles.contains_key("modb"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
