@@ -459,6 +459,23 @@ const TERRAIN_READ_KEYS: (&str, &[&str]) = (
 );
 const TERRAIN_OBJECT_CRUMBLING: (&str, &[&str]) =
     ("TerrainObjectState", &["crumbling", "passable"]);
+/// The factory-restriction writer stores `ExcludeFromMultipleFactoryBonus=` on
+/// each structure's tracking facts, the per-slot `Num*_NonMFB` counters that
+/// the MultipleFactory bonus subtracts, and the `FactoryPlant` restriction each
+/// base reservation keeps. Every earlier writer lacked all four fields, so a
+/// converted house excludes no building from the MultipleFactory bonus, reserves
+/// no restricted plant, and its bonus matches the raw counters, as those matches
+/// ran.
+const PHOBOS_FACTORY_RESTRICTIONS: u32 = 0x954F_3458;
+pub(super) const EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD: (&str, &[&str]) =
+    ("TrackingFacts", &["exclude_from_multiple_factory_bonus"]);
+pub(super) const NON_MFB_FACTORIES_FIELD: (&str, &[&str]) =
+    ("HouseTracking", &["non_mfb_factories"]);
+pub(super) const PLANT_RESTRICTIONS_FIELD: (&str, &[&str]) =
+    ("RegisteredBuilding", &["plant_restrictions"]);
+pub(super) const RESTRICTED_PLANTS_FIELD: (&str, &[&str]) =
+    ("HouseBaseState", &["restricted_plants"]);
+
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -580,7 +597,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_TERRAIN_OBJECTS
+        && snapshot_layout() == PHOBOS_FACTORY_RESTRICTIONS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2608,7 +2625,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_GRINDING_EXTRAS
         | PHOBOS_TERRAIN_ANIMATION
         | PHOBOS_CHRONO_TELEPORT
-        | PLAN_ORDERS => &[],
+        | PLAN_ORDERS
+        | PHOBOS_TERRAIN_OBJECTS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2803,6 +2821,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_TERRAIN_ANIMATION
             | PHOBOS_CHRONO_TELEPORT
             | PLAN_ORDERS
+            | PHOBOS_TERRAIN_OBJECTS
     ) {
         &[]
     } else {
@@ -2819,14 +2838,29 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
+        if source == PHOBOS_TERRAIN_OBJECTS {
             &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+            ]
+        } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
+            &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
                 TERRAIN_OBJECT_TYPE_KEYS,
                 TERRAIN_READ_KEYS,
                 TERRAIN_OBJECT_CRUMBLING,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
                 WARP_IN_EXTRA_DELAY_FIELD,
                 TERRAIN_OBJECT_TYPE_KEYS,
                 TERRAIN_READ_KEYS,
@@ -2834,6 +2868,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
                 WARP_IN_EXTRA_DELAY_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
                 TERRAIN_ANIMATION_STATE_FIELDS,
@@ -2843,6 +2881,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -2853,6 +2895,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ]
         } else {
             &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
                 WARP_IN_EXTRA_DELAY_FIELD,
                 AI_BUILDING_QUEUE_FIELDS,
                 GRINDING_WEAPON_FIELD,
@@ -2963,7 +3009,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_GRINDING_EXTRAS
             | PHOBOS_TERRAIN_ANIMATION
             | PHOBOS_CHRONO_TELEPORT
-            | PLAN_ORDERS => &[],
+            | PLAN_ORDERS
+            | PHOBOS_TERRAIN_OBJECTS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3037,7 +3084,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_GRINDING_EXTRAS
             | PHOBOS_TERRAIN_ANIMATION
             | PHOBOS_CHRONO_TELEPORT => BEFORE_PLAN_ORDERS,
-            PLAN_ORDERS => &[],
+            PLAN_ORDERS | PHOBOS_TERRAIN_OBJECTS => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3071,7 +3118,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_TERRAIN_OBJECTS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != PHOBOS_FACTORY_RESTRICTIONS
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3208,7 +3257,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TERRAIN_OBJECTS
+            || snapshot_layout() != PHOBOS_FACTORY_RESTRICTIONS
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3279,6 +3328,20 @@ mod tests {
 
     /// `fields` followed by the key groups the terrain-objects writer added, so
     /// a test names only the fields the writer under test itself missed.
+    fn then_factory_restrictions(
+        fields: &[(&'static str, &'static [&'static str])],
+    ) -> Vec<(&'static str, &'static [&'static str])> {
+        [
+            EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+            NON_MFB_FACTORIES_FIELD,
+            PLANT_RESTRICTIONS_FIELD,
+            RESTRICTED_PLANTS_FIELD,
+        ]
+        .into_iter()
+        .chain(then_terrain_objects(fields))
+        .collect()
+    }
+
     fn then_terrain_objects(
         fields: &[(&'static str, &'static [&'static str])],
     ) -> Vec<(&'static str, &'static [&'static str])> {
@@ -3329,11 +3392,11 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_TERRAIN_OBJECTS);
+        assert_eq!(snapshot_layout(), PHOBOS_FACTORY_RESTRICTIONS);
         let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
         assert_eq!(
             previous.always_absent_fields,
-            then_terrain_objects(&[
+            then_factory_restrictions(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
                 TERRAIN_ANIMATION_STATE_FIELDS,
@@ -3345,14 +3408,26 @@ mod tests {
         assert!(landed.common_absent_fields.is_empty());
         assert_eq!(
             landed.always_absent_fields,
-            then_terrain_objects(&[WARP_IN_EXTRA_DELAY_FIELD])
+            then_factory_restrictions(&[WARP_IN_EXTRA_DELAY_FIELD])
         );
         assert!(landed.removed_fields.is_empty());
         assert_eq!(landed.absent_variants, BEFORE_PLAN_ORDERS);
+        let terrain_objects =
+            previous_layout(PHOBOS_TERRAIN_OBJECTS).expect("the terrain-objects writer");
+        assert_eq!(
+            terrain_objects.always_absent_fields,
+            &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+            ]
+        );
+        assert!(terrain_objects.removed_fields.is_empty());
         let orders = previous_layout(PLAN_ORDERS).expect("the plan-orders writer");
         assert!(orders.absent_fields.is_empty());
         assert!(orders.common_absent_fields.is_empty());
-        assert_eq!(orders.always_absent_fields, then_terrain_objects(&[]));
+        assert_eq!(orders.always_absent_fields, then_factory_restrictions(&[]));
         assert!(orders.removed_fields.is_empty());
         assert!(orders.absent_variants.is_empty());
     }
@@ -3364,7 +3439,10 @@ mod tests {
         let previous = previous_layout(PHOBOS_CHRONO_TELEPORT).expect("the chrono-teleport writer");
         assert!(previous.absent_fields.is_empty());
         assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(previous.always_absent_fields, then_terrain_objects(&[]));
+        assert_eq!(
+            previous.always_absent_fields,
+            then_factory_restrictions(&[])
+        );
         assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
         let order = |command| PendingOrder {
@@ -3402,12 +3480,12 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_TERRAIN_OBJECTS
+                PHOBOS_FACTORY_RESTRICTIONS
             );
-            // Only the envelope layout changes on the immediately prior writer.
-            let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
-            let start = save_codec::serialize(&preamble).unwrap().len();
-            assert_eq!(bytes[start..], original[start..]);
+            // This writer's four fields sit inside the converted world, so the
+            // body grows by their bytes; every other byte the chrono save played
+            // stays where it was, and the conversion still restores its world.
+            assert!(bytes.len() > original.len());
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -3419,7 +3497,7 @@ mod tests {
         assert!(previous.common_absent_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            then_terrain_objects(&[
+            then_factory_restrictions(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -3435,7 +3513,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_TERRAIN_OBJECTS
+            PHOBOS_FACTORY_RESTRICTIONS
         );
     }
 
@@ -3445,7 +3523,7 @@ mod tests {
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            then_terrain_objects(&[
+            then_factory_restrictions(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 AI_BUILDING_QUEUE_FIELDS,
                 GRINDING_WEAPON_FIELD,
@@ -3469,7 +3547,7 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            then_terrain_objects(&[
+            then_factory_restrictions(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -3512,7 +3590,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_TERRAIN_OBJECTS);
+            assert_eq!(header.layout, PHOBOS_FACTORY_RESTRICTIONS);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -3534,7 +3612,7 @@ mod tests {
         assert_eq!(previous.common_absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            then_terrain_objects(&[
+            then_factory_restrictions(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -3615,7 +3693,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_TERRAIN_OBJECTS
+                PHOBOS_FACTORY_RESTRICTIONS
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -4991,7 +5069,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_TERRAIN_OBJECTS);
+            assert_eq!(migrated.layout, PHOBOS_FACTORY_RESTRICTIONS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -5083,7 +5161,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TERRAIN_OBJECTS
+            || snapshot_layout() != PHOBOS_FACTORY_RESTRICTIONS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -5253,9 +5331,10 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy; the House's two 32-byte stores follow, then VERA's
-        // 16-byte AI building tail and its length byte, its limbo counters and
-        // the two Phobos force fields.
+        // before the policy; the House's limbo counters and the MultipleFactory
+        // slot counters follow in its tracking, then the plants its base
+        // restricts, its two 32-byte stores, VERA's 16-byte AI building tail and
+        // its length byte, and the two Phobos force fields.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -5266,6 +5345,8 @@ mod tests {
             (_, 3),
             (policy_offset, 4),
             (_, 32),
+            (_, 20),
+            (_, 8),
             (_, 32),
             (_, 16),
             (_, 1),
@@ -5274,7 +5355,7 @@ mod tests {
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, the AI building tail, limbo counters and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

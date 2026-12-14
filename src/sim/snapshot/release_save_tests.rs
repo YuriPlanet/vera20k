@@ -122,6 +122,7 @@ released_saves! {
     phobos_chrono_teleport: "phobos-chrono-teleport", 0xCC17_05D7, Skirmish;
     module_plan_orders: "module-plan-orders", 0xDFF4_DA15, Skirmish;
     phobos_terrain_objects: "phobos-terrain-objects", 0xA82C_EA1A, Skirmish;
+    phobos_factory_restrictions: "phobos-factory-restrictions", 0x954F_3458, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

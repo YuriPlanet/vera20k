@@ -97,6 +97,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-chrono-teleport.sav` | `7d6bb2ed23` (Phobos chrono teleport delays and warp animations, PR #6371) | `skirmish` |
 | `module-plan-orders.sav` | current writer (converted from `phobos-chrono-teleport`) | `skirmish` |
 | `phobos-terrain-objects.sav` | current writer (converted from `module-plan-orders`) | `skirmish` |
+| `phobos-factory-restrictions.sav` | `93039dfdf0` (Phobos factory restrictions, PR #6299) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -340,8 +341,18 @@ through the terrain-objects writer's migration, layout `0xA82CEA1A`. It adds
 and `crumbling_sound`, the same three keys on `TerrainTypeReadState`, and each
 live `TerrainObjectState`'s `crumbling` timer and `passable` flag. Every earlier
 world converts with no key, no collapse and a blocking cell: the constructor
-answer, which is how those matches played. It is the current writer's frozen
-player save until the next layout change adds another.
+answer, which is how those matches played.
+
+The `phobos-factory-restrictions` writer stores Phobos'
+`ExcludeFromMultipleFactoryBonus=` on each structure's tracking facts, the
+per-slot `Num*_NonMFB` counters (`HouseTracking::non_mfb_factories`) that the
+MultipleFactory bonus subtracts, and the factory-plant restriction each base
+reservation keeps (`RegisteredBuilding::plant_restrictions`,
+`HouseBaseState::restricted_plants`), layout `0x954F3458`. Every earlier world
+converts with all four empty, so no building is excluded, the bonus matches the
+raw counters, and no reservation consumes a restricted plant, as those matches
+ran. It is the current writer's frozen player save until the next layout change
+adds another.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
