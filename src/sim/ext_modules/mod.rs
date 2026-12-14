@@ -1394,6 +1394,9 @@ const READABLE: &[&str] = &[
     "OnMap",
     "UnderConstruction",
     "Parasite",
+    // Bridges (props.rs, cells.rs; RFC 0001 0.6.0).
+    "OnBridge",
+    "BridgeDeck",
     // Objects past the first set (props.rs).
     "Cloaked",
     "NearbyEnemyCount",

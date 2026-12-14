@@ -272,7 +272,7 @@ module (merge timers into one function).
   per implemented atomic kind (`Action::*` holds the kind numbers `ActionDef` uses).
 
 - Event coverage for module triggers: stock object events 1, 4, 6, 7, 29, 34, 35,
-  38..44, 48, 49 (object Tag funnel `0x006E53A0`); cell events 25, 26 (cell binding);
+  38..44, 48, 49 (object Tag funnel `0x006E53A0`); cell events 25, 26, 31 (cell binding; 31 since 0.6.0);
   stock house events 5, 8..12, 15..22, 30, 32, 52, 55..58 (polled every 8th frame) and
   logic events 13, 14, 27, 28, 36, 37, 45..47, 60, 61 (every frame), all through the
   stock predicates map triggers use. New events `Birth` (RecordLastBuilt `0x004FB6B0`),
@@ -506,6 +506,13 @@ RFC 0001 section 6i's read surface (claims and orders are separate work):
   House slot factory or, for a computer house, the first building-held one.
 - Cells: `Zone.<MovementZone>` (MapClass::GetZoneID `0x0056D230`), `Obstructed`
   (a building in the cell, or a wall or impassable overlay).
+- Bridges (0.6.0): object `OnBridge` (OnBridge `Object+0x8C`; a low bridge is ground,
+  so 0 there), cell `BridgeDeck` (1 for the structural bit `0x100` of a high deck, 2
+  for an ordinary low bridge overlay short of its collapsed caps, 0 otherwise; in
+  `src/sim/ext_modules/cells.rs`), and stock event 31 for module triggers bound to a
+  cell, raised after the map's CellTag at the collapse's per-cell span walk
+  (`Simulation::dispatch_bridge_cell_tag_event`). A repair raises no event. Tests
+  `src/headless_scenario/ext_module_tests/ext_modules_bridge_tests.rs`.
 - Global `AutomationAllowed` reads 0 until the lobby offers the room switch.
 - Superweapons: references (bit 46, house index and `[SuperWeaponTypes]` index),
   `Type`, `Owner`, `Ready`, `ChargePercent` (writing runs stock action 129), and
@@ -891,7 +898,7 @@ each other while people watch.
 
 - The stopped-module notice is translated (`VERA:ModuleStopped`), but the fault
   reason inside it is English only.
-- Events not raised: stock 0, 24, 31, 33, 51, 53, 54, 59, Ares 87, 88; 4.3
+- Events not raised: stock 0, 24, 33, 51, 53, 54, 59, Ares 87, 88; 4.3
   `HitByWarhead`, `SpawnFire`, `HitTarget`, `ProjectileIncoming`, `HouseTransfer`,
   `ProductionCancelled`, `MissionChanged` (reasons in `events.rs` and `control.rs`).
   `Birth` misses paradrops, spawned aircraft, crate units and starting objects;
