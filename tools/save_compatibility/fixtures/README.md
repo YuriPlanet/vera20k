@@ -96,6 +96,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-terrain-animation.sav` | converted from `phobos-grinder-extras` | `skirmish` |
 | `phobos-chrono-teleport.sav` | `7d6bb2ed23` (Phobos chrono teleport delays and warp animations, PR #6371) | `skirmish` |
 | `module-plan-orders.sav` | current writer (converted from `phobos-chrono-teleport`) | `skirmish` |
+| `phobos-terrain-objects.sav` | current writer (converted from `module-plan-orders`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -332,6 +333,15 @@ Planning Mode house orders append four `OrderCommand` tags (`PlanWaypoint`,
 queue. Earlier saves keep their queued orders; their reader refuses the four
 new tags. It is the current writer's frozen player save until the next layout
 change adds another.
+
+The `phobos-terrain-objects` fixture is the `module-plan-orders` world converted
+through the terrain-objects writer's migration, layout `0xA82CEA1A`. It adds
+`TerrainObjectType`'s `is_passable`, `can_be_built_on`, `has_crumbling_frames`
+and `crumbling_sound`, the same three keys on `TerrainTypeReadState`, and each
+live `TerrainObjectState`'s `crumbling` timer and `passable` flag. Every earlier
+world converts with no key, no collapse and a blocking cell: the constructor
+answer, which is how those matches played. It is the current writer's frozen
+player save until the next layout change adds another.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
