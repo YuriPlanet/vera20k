@@ -664,9 +664,9 @@ fn disabling_building_radio_link_sync_owner_continues_with_the_next_contact() {
     s.rules.general.phobos_building_radio_link_sync_owner = false;
     s.rules.set_phobos_for_test(true);
     // The first contact answers ROGER and is skipped by the Phobos hook. A
-    // moving second contact answers NEGATORY: the native loop tail must still
-    // read it, and its send-away targets the first contact slot. Stopping the
-    // loop here would leave both contacts linked.
+    // moving second contact answers NEGATORY: the loop must still reach it and
+    // send RUN_AWAY/OVER_OUT directly to that second contact, leaving slot 0
+    // untouched.
     let second = spawn_returning_miner(&mut s, (28, 20));
     s.sim
         .substrate
@@ -713,13 +713,57 @@ fn disabling_building_radio_link_sync_owner_continues_with_the_next_contact() {
     let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
     assert_eq!(
         refinery.seldom.radio_contacts.slot(0),
-        None,
-        "the next contact's native send-away targets the first contact slot"
+        Some(s.miner),
+        "the skipped ROGER contact stays in slot 0"
     );
     assert_eq!(
         refinery.seldom.radio_contacts.slot(1),
-        Some(second),
-        "the loop continues to the next contact after the skipped one"
+        None,
+        "the moving second contact is sent away and cleared from slot 1"
+    );
+}
+
+#[test]
+fn stock_multi_contact_capture_sends_away_non_roger_contact_in_second_slot() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    s.rules.set_phobos_for_test(false);
+    let second = spawn_returning_miner(&mut s, (28, 20));
+    s.sim
+        .substrate
+        .entities
+        .get_mut(second)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(30, 20)));
+    frame(&mut s);
+    let refinery = s.sim.substrate.entities.get_mut(s.refinery).unwrap();
+    *refinery.seldom.radio_contacts = crate::sim::radio::Contacts::with_capacity(2);
+    refinery.seldom.radio_contacts.insert(s.miner).unwrap();
+    refinery.seldom.radio_contacts.insert(second).unwrap();
+    let russians = s.sim.interner.intern("Russians");
+    s.sim
+        .houses
+        .register(crate::sim::house_state::HouseState::new(
+            russians, 1, None, false, 0, 10,
+        ));
+    s.sim.change_owner_with_rules(
+        s.refinery,
+        russians,
+        &s.rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
+    assert_eq!(
+        refinery.seldom.radio_contacts.slot(0),
+        None,
+        "slot 0 is sent away in stock capture"
+    );
+    assert_eq!(
+        refinery.seldom.radio_contacts.slot(1),
+        None,
+        "slot 1 is also sent away directly rather than targeting empty slot 0"
     );
 }
 

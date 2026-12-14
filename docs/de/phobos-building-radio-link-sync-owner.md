@@ -37,11 +37,10 @@ BuildingRadioLink.SyncOwner=      ; Boolean, Standard aus [General]
 `true` behält das originale Mitnehmen. Bei `false` springt der Hook bei
 `0x4485DB` nach einer `ROGER`-Antwort zu `0x4486C8`: Dieser Kontakt wird
 weder mitgenommen noch weggeschickt, und die Schleife fährt mit dem nächsten
-Kontakt fort. Kontakte ohne `ROGER`-Antwort sowie Nicht-`Foot`-Objekte werden
-über den nativen Null-Ziel-Pfad (`0x4485AA` → `0x65A970`) weggeschickt; dieser
-löst auf den ersten Kontakt-Slot auf und kann bei mehreren Kontakten auch einen
-zuvor übersprungenen Kontakt treffen. Das Gebäude wechselt danach allein den
-Eigentümer.
+Kontakt fort. Bewegliche Kontakte ohne `ROGER`-Antwort erhalten `RUN_AWAY` und
+`OVER_OUT` direkt auf diesem Kontakt; Nicht-`Foot`-Kontakte werden über den
+Null-Ziel-Pfad weggeschickt, der auf den ersten Kontakt-Slot auflöst. Das
+Gebäude wechselt danach allein den Eigentümer.
 
 Bekannte Nebenwirkungen bei `false`, wie in Phobos: Ändert sich während der
 Schiffsreparatur der Hafeneigentümer, kann die Reparaturanimation
@@ -51,7 +50,7 @@ Zustände räumt normalerweise der übersprungene Originalblock auf.
 
 Der BuildingType-Schlüssel wird nur aus einem Gebäudeabschnitt gelesen; ein
 gleichnamiger Schlüssel an einem anderen Typ wird ignoriert und aktiviert
-Phobos nicht. `<default>` und `none` löschen die typweise Übersteuerung.
+Phobos nicht. `<default>`, `none` und `<none>` löschen die typweise Übersteuerung.
 `[General] Phobos=no` und die Phobos-Einstellung des Spielers erzwingen das
 Originalverhalten.
 

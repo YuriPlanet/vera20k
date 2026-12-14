@@ -36,10 +36,10 @@ BuildingRadioLink.SyncOwner=      ; boolean, default to [General]
 `true` keeps the vanilla take-along. With `false`, the hook at `0x4485DB`
 returns to `0x4486C8` when a linked unit answers `ROGER`: that contact is
 neither taken along nor sent away, and the loop continues with the next
-contact. Contacts that did not answer `ROGER`, or that are not `Foot` objects,
-are sent away through the native null-target path (`0x4485AA` → `0x65A970`),
-which resolves to the first contact slot; with several contacts this can
-include an earlier skipped contact. The building then changes owner alone.
+contact. Mobile contacts that did not answer `ROGER` receive `RUN_AWAY` and
+`OVER_OUT` directly on that contact; non-`Foot` contacts are sent away through
+the null-target path, which resolves to the first contact slot. The building
+then changes owner alone.
 
 Known side effects with `false`, matching Phobos: changing a shipyard's owner
 while it repairs a ship can leave the repair animation playing; the repaired
@@ -48,9 +48,9 @@ ship can enter the `enter` state, while a vehicle on a repair depot stays in
 clears.
 
 The BuildingType key is read only from a building section; a same-named key on
-another type is ignored and does not enable Phobos. `<default>` and `none`
-clear the type override. `[General] Phobos=no` and the player's Phobos setting
-keep the vanilla behavior.
+another type is ignored and does not enable Phobos. `<default>`, `none`, and
+`<none>` clear the type override. `[General] Phobos=no` and the player's Phobos
+setting keep the vanilla behavior.
 
 Native hook: `BuildingClass_SetOwningHouse_SyncLinkedOwner` `0x4485DB`
 (`SkipGameCode 0x4486C8`).
