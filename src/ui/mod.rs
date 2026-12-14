@@ -15,7 +15,6 @@ pub mod chat_translation;
 pub mod game_screen;
 pub mod lan_shell;
 pub mod left_sw_bar;
-pub mod watcher_offer;
 pub mod main_menu_dialogs;
 pub mod main_menu_shell;
 pub mod added_parts;
