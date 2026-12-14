@@ -439,7 +439,7 @@ pub(crate) fn dispatch_launcher_parent_result(
         LauncherParentResult::Profiles => {
             persist_options_profile_mut(config, settings);
             crate::app::shell_play_profiles::open_play_profiles_page(
-                config.game_config(),
+                config,
                 &renderer.gpu,
                 &mut frontend.chrome,
                 &mut frontend.main_menu,
