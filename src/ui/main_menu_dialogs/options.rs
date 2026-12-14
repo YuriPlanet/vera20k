@@ -2719,7 +2719,10 @@ mod tests {
             .flat_map(|page| page.settings())
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
+        // Every checkbox except `ShowAllVeraOptions`, which lives exclusively on
+        // the launcher's main Options screen (`shell::launcher_pages`).
         let boxes = LauncherCheckboxId::COUNT
+            - 1
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
