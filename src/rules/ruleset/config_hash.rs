@@ -1573,13 +1573,39 @@ impl RuleSet {
                     .map(|(name, terrain)| (name, &terrain.spawns_tiberium_ext)),
             )
             .hash(&mut hasher);
-            b"phobos-terrain-animation-destroy-v1".hash(&mut hasher);
+b"phobos-terrain-animation-destroy-v1".hash(&mut hasher);
             Self::by_upper_id(
                 self.terrain_object_types
                     .iter()
                     .map(|(name, terrain)| (name, &terrain.phobos_terrain_ext)),
             )
             .hash(&mut hasher);
+            // TerrainTypeExt's crumbling layout, passability and buildability
+            // change movement admission, placement and the collapse lifecycle,
+            // so a game without them plays differently. The `[General]` pair
+            // each type falls back to is part of the same answer.
+            // `CrumblingSound` and `ConditionYellow.Terrain` are presentation
+            // only, and `AnimationLength` / `HasDamagedFrames` are already
+            // hashed with `phobos_terrain_ext` above.
+            b"phobos-terrain-object-keys-v1".hash(&mut hasher);
+            Self::by_upper_id(self.terrain_object_types.iter().map(|(name, terrain)| {
+                (
+                    name,
+                    (
+                        terrain.is_passable,
+                        terrain.can_be_built_on,
+                        terrain.has_crumbling_frames,
+                    ),
+                )
+            }))
+            .hash(&mut hasher);
+            (
+                self.general.tibtree_is_passable,
+                self.general.terrain_is_passable,
+                self.general.tibtree_can_be_built_on,
+                self.general.terrain_can_be_built_on,
+            )
+                .hash(&mut hasher);
         }
         // TerrainTypeReadINI71DEA0 retains post-read writes and ReadInt
         // defaults across Process calls. Equal current text can admit

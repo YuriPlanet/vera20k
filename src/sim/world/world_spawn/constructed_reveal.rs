@@ -203,17 +203,9 @@ impl Simulation {
             return;
         };
         let origin = (entity.position.rx(), entity.position.ry());
-        let cells: Vec<(u16, u16)> = ty
-            .foundation
-            .cell_offsets()
-            .map(|(dx, dy)| {
-                (
-                    origin.0.wrapping_add(dx as u16),
-                    origin.1.wrapping_add(dy as u16),
-                )
-            })
-            .collect();
-        for cell in cells {
+        for cell in
+            crate::sim::crew_survival::foundation_cells(origin.0, origin.1, &ty.foundation)
+        {
             let Some(id) = self.terrain_objects.id_at(cell) else {
                 continue;
             };

@@ -587,8 +587,9 @@ impl RuleSet {
         self.buildup_assets.insert_sell_rate_for_test(type_id, rate);
     }
 
-    /// Raw SHP header count used by `TerrainClass::AI` animation timing. It is
-    /// bound for every `IsAnimated` type; stock consumes only spawners.
+/// Raw SHP header count `TerrainClass::AI` reads: stock's spawner
+    /// midpoint, Phobos's animated `Stage` reset and the `Frames / 2`
+    /// collapse end.
     pub fn terrain_spawner_frame_count(&self, name: &str) -> Option<u16> {
         self.terrain_assets.frame_count(name)
     }

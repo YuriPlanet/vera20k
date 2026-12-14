@@ -1729,13 +1729,15 @@ fn terrain_draw_frame_with_phobos(
         && max_health > 0
         && f64::from(health) / f64::from(max_health) <= condition_yellow;
     let damaged_flag = i32::from(damaged);
-    let animation_length = animation_length.unwrap_or_else(|| {
-        frame_count / (2 * (damaged_flag + 1))
-    });
+    // The native line divides by the type's `HasDamagedFrames`, not by the
+    // health test: `Frames / (2 * (HasDamagedFrames + 1))`.
+    let damaged_frames = i32::from(has_damaged_frames);
+    let animation_length =
+        animation_length.unwrap_or_else(|| frame_count / (2 * (damaged_frames + 1)));
     if let Some(value) = crumbling_frame {
         if is_animated {
             animation_length
-                .wrapping_mul(damaged_flag + 1)
+                .wrapping_mul(damaged_frames + 1)
                 .wrapping_add(1)
                 .wrapping_add(value)
         } else {

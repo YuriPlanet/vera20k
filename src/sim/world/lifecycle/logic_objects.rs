@@ -377,14 +377,7 @@ impl Simulation {
     /// two-frame Stage timer to `Frames / 2`.
     pub(crate) fn begin_terrain_crumbling(&mut self, stable_id: u64, rules: &RuleSet) -> bool {
         let now = self.session.binary_frame() as i32;
-        let Some((type_ref, coordinate)) =
-            self.terrain_objects
-                .object_mut(stable_id)
-                .and_then(|terrain| {
-                    terrain
-                        .begin_crumbling(now)
-                        .then(|| (terrain.type_ref(), terrain.world_coord()))
-                })
+        let Some((type_ref, coordinate)) = self.terrain_objects.begin_crumbling(stable_id, now)
         else {
             return false;
         };

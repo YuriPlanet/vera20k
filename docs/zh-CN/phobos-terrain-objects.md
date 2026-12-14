@@ -57,5 +57,7 @@ CanBeBuiltOn=                 ; 布尔值
 - VERA 没有移植 Phobos `FindBuildLocation` 的 `EvaluatingBuildLocation` 标志。玩家和 AI 放置共用的 `is_clear_to_build` 已处理可建造地形，但绕过该所有者的 AI 选址路径仍会把地形对象当作阻挡。
 - 建筑放下时 Phobos 先用 `TerrainTypeExt::FindCustomFoundationTerrain` 定位与地基匹配的 `HasCustomFoundation` 地形，回退分支只移除不带该标志的格首地形（`0x005684B1`、`0x005FD2B6`）。VERA 按地基覆盖的格子移除格首的可建造地形，因此当地形带 `HasCustomFoundation` 时被移除的对象可能与 Phobos 不同。
 - 激光栅栏的放置预览没有绘制可建造地形（Phobos `TacticalClass_DrawLaserFencePlacement_BuildableTerrain @ 0x006D57C1` 未移植），预览仍把该格当作被占据。
+- 倒塌开始时 Phobos 还会 `Mark(Change)` 并 `Disappear(true)`（`0x71BB2C`）。VERA 保留对象的格子占用位和可选中性直到倒塌结束，因为本仓库没有可核对的 `Disappear` 语义；如果该调用其实会清掉占位，单位在倒塌期间就应该能穿过这一格。
+- Phobos `TerrainClass_FireOut_Crumbling @ 0x0071C6EE` 会在最后一帧火焰动画离开时，为尚未倒塌的 `HasCrumblingFrames` 地形启动倒塌；VERA 只在致命伤害里启动，所以烧完却仍活着的地形会留在原地。
 
 这些字段保留在规则所有者上，并且只在 Phobos 开关打开时进入模拟配置哈希。存档记录运行时开关，而不是构建能力。

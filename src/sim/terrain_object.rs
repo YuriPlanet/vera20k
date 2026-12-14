@@ -720,10 +720,40 @@ impl TerrainObjectStore {
         self.objects.get(&stable_id)
     }
 
-    /// Mutable access for a field that owns no cell/list index (`crumbling`).
-    /// Structural changes still go through the cell lifecycle owners.
-    pub(crate) fn object_mut(&mut self, stable_id: u64) -> Option<&mut TerrainObjectState> {
-        self.objects.get_mut(&stable_id)
+    /// Phobos `Start_To_Crumble @ 0x0071C8E0` through the store: the instance
+    /// keeps its cell and list entry and only its Stage pair changes. Returns
+    /// the type and position the caller needs for the collapse sound.
+    pub(crate) fn begin_crumbling(
+        &mut self,
+        stable_id: u64,
+        now: i32,
+    ) -> Option<(
+        InternedId,
+        crate::sim::projectile::ProjectileCoord,
+    )> {
+        let terrain = self.objects.get_mut(&stable_id)?;
+        terrain
+            .begin_crumbling(now)
+            .then(|| (terrain.type_ref(), terrain.world_coord()))
+    }
+
+    /// One `TerrainClass::AI` visit's Stage step for a collapsing instance.
+    pub(crate) fn tick_crumbling(&mut self, stable_id: u64, now: i32) -> bool {
+        self.objects
+            .get_mut(&stable_id)
+            .is_some_and(|terrain| terrain.tick_crumbling(now))
+    }
+
+    /// Phobos `IsPassable`, applied after construction for an instance whose
+    /// type key only became readable later.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_passable(&mut self, stable_id: u64) -> bool {
+        self.objects
+            .get_mut(&stable_id)
+            .is_some_and(|terrain| {
+                terrain.set_passable();
+                true
+            })
     }
 
     #[inline]
@@ -1945,7 +1975,7 @@ mod tests {
             find_blocking_object(&occupancy, &entities, &store, cell, MovementLayer::Ground),
             Some(BlockingObject::Terrain(_))
         ));
-        store.object_mut(78).expect("terrain").set_passable();
+        store.set_passable(78);
         assert!(
             find_blocking_object(&occupancy, &entities, &store, cell, MovementLayer::Ground)
                 .is_none()

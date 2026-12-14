@@ -232,9 +232,7 @@ pub(crate) fn tick_terrain_object_ai(
             return Ok(false);
         };
         let now = session.binary_frame() as i32;
-        let advanced = terrain_objects
-            .object_mut(stable_id)
-            .is_some_and(|terrain| terrain.tick_crumbling(now));
+        let advanced = terrain_objects.tick_crumbling(stable_id, now);
         if !advanced {
             return Ok(false);
         }
