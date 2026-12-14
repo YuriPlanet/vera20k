@@ -28,11 +28,10 @@ use crate::app::input::dispatch::{
     selected_stable_ids_in_order, selection_navigation, unselect_all,
 };
 use crate::app::input::entity_pick::{
-    SelectionMutation, compute_box_selection_snapshot_with_playfield,
-    compute_click_selection_snapshot_with_playfield,
-    compute_double_click_type_select_with_playfield,
-    compute_type_select_box_mutation_with_playfield,
-    compute_type_select_click_mutation_with_playfield, map_entity_creation_order,
+    SelectionMutation, compute_box_selection_snapshot_for_source,
+    compute_click_selection_snapshot_for_source, compute_double_click_type_select,
+    compute_type_select_box_mutation, compute_type_select_click_mutation,
+    map_entity_creation_order,
     pick_entity_at_point,
 };
 use crate::app::input::sidebar_eva;
@@ -997,7 +996,7 @@ fn tactical_left_up(
                         sim.resolved_terrain(),
                     );
                     queued_selection = if let Some(clicked_id) = picked {
-                        Some(compute_type_select_click_mutation_with_playfield(
+                        Some(compute_type_select_click_mutation(
                             sim,
                             scope_order,
                             &current_selection,
@@ -1014,10 +1013,9 @@ fn tactical_left_up(
                                 .match_presentation
                                 .toggles()
                                 .type_select_use_ifv_mode(),
-                            sim.playfield_bounds().is_some(),
                         ))
                     } else {
-                        compute_click_selection_snapshot_with_playfield(
+                        compute_click_selection_snapshot_for_source(
                             match_state.presented_world(
                                 config,
                                 crate::app::shell_rules::active_rules(
@@ -1040,13 +1038,12 @@ fn tactical_left_up(
                                 match_state.sim_runtime.rules(),
                             ),
                             Some(sim.interner()),
-                            sim.playfield_bounds().is_some(),
                             sim.resolved_terrain(),
                         )
                     };
                     held_type_select_batch = true;
                 } else {
-                    queued_selection = compute_click_selection_snapshot_with_playfield(
+                    queued_selection = compute_click_selection_snapshot_for_source(
                         match_state.presented_world(
                             config,
                             crate::app::shell_rules::active_rules(
@@ -1069,7 +1066,6 @@ fn tactical_left_up(
                             match_state.sim_runtime.rules(),
                         ),
                         Some(sim.interner()),
-                        sim.playfield_bounds().is_some(),
                         sim.resolved_terrain(),
                     );
                 }
@@ -1088,7 +1084,7 @@ fn tactical_left_up(
                     max_y / z + match_state.input.camera_y(),
                 );
                 if held_type_select {
-                    queued_selection = Some(compute_type_select_box_mutation_with_playfield(
+                    queued_selection = Some(compute_type_select_box_mutation(
                         match_state.presented_world(
                             config,
                             crate::app::shell_rules::active_rules(
@@ -1118,14 +1114,13 @@ fn tactical_left_up(
                             .match_presentation
                             .toggles()
                             .type_select_use_ifv_mode(),
-                        sim.playfield_bounds().is_some(),
                     ));
                     held_type_select_batch = true;
                 } else {
                     let preflight_order = band_preflight_order
                         .as_deref()
                         .unwrap_or(screen_order.as_slice());
-                    queued_selection = compute_box_selection_snapshot_with_playfield(
+                    queued_selection = compute_box_selection_snapshot_for_source(
                         match_state.presented_world(
                             config,
                             crate::app::shell_rules::active_rules(
@@ -1152,7 +1147,6 @@ fn tactical_left_up(
                         ),
                         Some(sim.houses()),
                         Some(sim.interner()),
-                        sim.playfield_bounds().is_some(),
                     );
                 }
             }
@@ -1259,7 +1253,7 @@ fn double_click_type_select(
     let world_y = sy / match_state.input.zoom_level() + match_state.input.camera_y();
     let fog = (!match_state.control.sandbox_full_visibility())
         .then_some((sim.fog(), sim.house_alliances().as_map()));
-    compute_double_click_type_select_with_playfield(
+    compute_double_click_type_select(
         match_state.presented_world(config, rules, sim),
         &click_order,
         &screen_order,
@@ -1273,7 +1267,6 @@ fn double_click_type_select(
             .match_presentation
             .toggles()
             .type_select_use_ifv_mode(),
-        sim.playfield_bounds().is_some(),
         sim.resolved_terrain(),
     )
 }
