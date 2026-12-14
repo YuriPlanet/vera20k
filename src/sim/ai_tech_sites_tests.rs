@@ -16,7 +16,7 @@ fn tech_rules() -> RuleSet {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
-         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n\
+         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n11=VAULT\n\
          [YARD]\nStrength=1000\nCost=3000\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
          [REFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\n\
          [WEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nFactory=UnitType\nTechLevel=1\n\
@@ -28,6 +28,7 @@ fn tech_rules() -> RuleSet {
          [WALL]\nStrength=300\nCost=100\nWall=yes\nGuardRange=5\nInsignificant=yes\nBaseNormal=no\nOwner=Americans,Russians\nTechLevel=1\n\
          [CLON]\nStrength=600\nCost=2500\nPower=-200\nCloning=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [BARR]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Americans,Russians\nTechLevel=1\n\
+         [VAULT]\nStrength=800\nCost=2000\nPower=-50\nOwner=Americans,Russians\nTechLevel=1\n\
          [NUKEDEATH]\nDamage=600\nRange=1\nWarhead=NUKE\n[NUKE]\nCellSpread=10\n\
          [GUN]\nDamage=10\nRange=5\nWarhead=AP\n[AP]\nCellSpread=0\n";
     RuleSet::from_ini_with_fixed_art_for_test(
@@ -35,7 +36,7 @@ fn tech_rules() -> RuleSet {
         &IniFile::from_str(
             "[YARD]\nFoundation=3x3\n[REFN]\nFoundation=3x3\n[WEAP]\nFoundation=3x3\n\
              [LAB]\nFoundation=3x3\n[REACTOR]\nFoundation=4x4\n[POWR]\nFoundation=2x2\n\
-             [PILL]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n[CLON]\nFoundation=3x3\n[BARR]\nFoundation=2x2\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n",
+             [PILL]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n[CLON]\nFoundation=3x3\n[BARR]\nFoundation=2x2\n[VAULT]\nFoundation=6x4\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n",
         ),
     )
     .unwrap()
@@ -720,6 +721,39 @@ fn vera_ai_buys_only_its_rings_posts_and_their_fill_closes_it() {
 }
 
 #[test]
+fn vera_ai_posts_a_wide_ring_a_fill_reach_apart() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    // A 6x4 building's 8x6 ring: the long sides' corners are 7 apart, past
+    // the fill's reach of 5, so each takes a post 5 from its first corner.
+    sim.spawn_object("VAULT", "Russians", 40, 40, 0, &rules)
+        .unwrap();
+    let vault = rules.object("VAULT").unwrap();
+    assert_eq!(
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            vault,
+            (40, 40),
+            None,
+            Some(&registry)
+        ),
+        24
+    );
+    let ring: BTreeSet<(i32, i32)> = ring_cells((40, 40), (6, 4), 1).into_iter().collect();
+    let mut bought = 0;
+    while walls_anywhere(&sim, &registry) != ring {
+        build(&mut sim, &rules, "WALL", Some(&registry)).expect("each wall goes up");
+        bought += 1;
+        assert!(bought <= 6, "only the posts are bought");
+    }
+    // Six walls of 24: the corners and a post on each long side.
+    assert_eq!(bought, 6);
+}
+
+#[test]
 fn a_tech_walls_fill_leaves_the_door_of_a_factory_that_came_first_open() {
     let rules = tech_rules();
     let registry = wall_registry();
@@ -1048,6 +1082,31 @@ fn a_wall_whose_fill_reaches_its_yard_factory_or_refinery_fills_by_a_door() {
         assert!(
             !fill_by_door(&sim, &rules, Some(&registry), owner, wall, (33, 35)),
             "{profile:?}: another house's wall"
+        );
+    }
+}
+
+#[test]
+fn a_wall_whose_fill_runs_by_a_factory_either_way_on_either_axis_fills_by_a_door() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let wall = rules.object("WALL").unwrap();
+    // A barracks at (45, 45), 2x2: (44..=47, 44) and (44, 44..=47) lie by
+    // it. Each site, clear of it, fills the four cells past it to the wall
+    // five off: north, east, south and west.
+    for (site, standing) in [
+        ((44, 48), (44, 43)),
+        ((43, 44), (48, 44)),
+        ((44, 43), (44, 48)),
+        ((48, 44), (43, 44)),
+    ] {
+        let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+        sim.spawn_object("BARR", "Russians", 45, 45, 0, &rules)
+            .unwrap();
+        stamp_walls(&mut sim, owner, &[standing]);
+        assert!(
+            fill_by_door(&sim, &rules, Some(&registry), owner, wall, site),
+            "{site:?} fills to {standing:?} by the barracks"
         );
     }
 }
