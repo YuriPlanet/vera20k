@@ -205,6 +205,41 @@ fn stalled(
     true
 }
 
+/// `ScoutTurnBack=`: what of the scout's progress a think without stall
+/// detection keeps: the wait of a scout that turned back
+/// ([`turn_back`]) until it is over, with `turn_back` frames set.
+fn kept_progress(progress: ScoutProgress, turn_back: u32, frame: u32) -> ScoutProgress {
+    ScoutProgress {
+        stalled: progress
+            .stalled
+            .filter(|&(_, _, until)| turn_back > 0 && frame < until),
+        ..ScoutProgress::default()
+    }
+}
+
+/// `ScoutTurnBack=`: whether `scout` turned back, finding no way it lives
+/// through, and still waits at the rally point.
+fn waits(progress: &ScoutProgress, scout: u64, frame: u32) -> bool {
+    progress
+        .stalled
+        .is_some_and(|(unit, _, until)| unit == scout && frame < until)
+}
+
+/// `ScoutTurnBack=`: `scout`, out and heading for `place`, found no way it
+/// lives through to any place it would look at; it waits at the rally point
+/// for `turn_back` frames.
+fn turn_back(
+    progress: &mut ScoutProgress,
+    scout: u64,
+    place: (u16, u16),
+    turn_back: u32,
+    frame: u32,
+) {
+    if turn_back > 0 {
+        progress.stalled = Some((scout, place, frame.saturating_add(turn_back)));
+    }
+}
+
 /// The scout's way to `cell` around the fire it knows, if it lives through
 /// it; without `Routes=`, the straight way.
 #[allow(
@@ -393,14 +428,16 @@ pub(super) fn scout(
     let frame = view.frame;
     let finding = buildings.is_empty() && !unexplored.is_empty();
     let reroute = tuning.next_gen && tuning.cheap_scout && finding;
+    let wait_frames = tuning.scout_turn_back.max(0) as u32;
     let progress = &mut state.strategy.scouting;
     if !reroute {
-        *progress = ScoutProgress::default();
+        *progress = kept_progress(*progress, wait_frames, frame);
     } else {
         if progress.stalled.is_some_and(|(_, _, until)| frame >= until) {
             progress.stalled = None;
         }
         if let Some(unit) = land.iter().find(|u| Some(u.id) == state.scout)
+            && !(wait_frames > 0 && waits(progress, unit.id, frame))
             && stalled(progress, unit.id, unit.cell, state.scout_cell, frame)
         {
             log.push(format!(
@@ -624,6 +661,13 @@ pub(super) fn scout(
     else {
         return;
     };
+    // A scout that turned back waits at the rally point before it heads out
+    // again (`ScoutTurnBack=`): the enemy it saw is still about when it is
+    // out of sight.
+    if wait_frames > 0 && waits(&state.strategy.scouting, scout.id, frame) {
+        orders.move_to(state, &[scout], state.rally);
+        return;
+    }
     let fire = match (dangers, profiles.get(scout.type_id)) {
         (Some(dangers), Some(own)) => dangers.fire_at(profiles, own),
         _ => Vec::new(),
@@ -675,11 +719,22 @@ pub(super) fn scout(
                 );
                 (cost, distance, cell)
             });
+            let any_start = !starts.is_empty();
             let chosen = starts.into_iter().find_map(|cell| {
                 Some((cell, scout_way(sim, profiles, dangers, &fire, scout, cell)?))
             });
             let Some((cell, way)) = chosen else {
                 // Every unexplored start is blocked by known fire: wait at rally.
+                if alive && any_start {
+                    let place = state.scout_cell;
+                    turn_back(
+                        &mut state.strategy.scouting,
+                        scout.id,
+                        place,
+                        wait_frames,
+                        frame,
+                    );
+                }
                 orders.move_to(state, &[scout], state.rally);
                 return;
             };
@@ -744,6 +799,16 @@ pub(super) fn scout(
         });
         let Some((cell, way)) = chosen else {
             // Nothing to watch it lives to see: it waits at the rally point.
+            if alive && !scored.is_empty() {
+                let place = state.scout_cell;
+                turn_back(
+                    &mut state.strategy.scouting,
+                    scout.id,
+                    place,
+                    wait_frames,
+                    frame,
+                );
+            }
             orders.move_to(state, &[scout], state.rally);
             return;
         };
@@ -813,6 +878,38 @@ mod tests {
         assert!(!stalled(&mut p, 9, (136, 173), goal, 2192));
         assert!(!stalled(&mut p, 9, (151, 173), goal, 3092));
         assert!(!stalled(&mut p, 9, (285, 196), goal, 3992));
+    }
+
+    /// `ScoutTurnBack=`: the scout that turned back waits until its wait is
+    /// over, no other scout does, and a think without stall detection keeps
+    /// only that wait, and only with the key set.
+    #[test]
+    fn a_turned_back_scout_waits_out_its_turn_back() {
+        let mut p = ScoutProgress::default();
+        turn_back(&mut p, 7, (40, 40), 0, 100);
+        assert_eq!(p, ScoutProgress::default());
+        turn_back(&mut p, 7, (40, 40), 1500, 100);
+        assert!(waits(&p, 7, 1599));
+        assert!(!waits(&p, 8, 1599));
+        assert!(!waits(&p, 7, 1600));
+        let watching = ScoutProgress {
+            unit: Some(7),
+            anchor: (30, 30),
+            since: 90,
+            ..p
+        };
+        assert_eq!(
+            kept_progress(watching, 1500, 1599),
+            ScoutProgress {
+                stalled: Some((7, (40, 40), 1600)),
+                ..ScoutProgress::default()
+            }
+        );
+        assert_eq!(
+            kept_progress(watching, 1500, 1600),
+            ScoutProgress::default()
+        );
+        assert_eq!(kept_progress(watching, 0, 1599), ScoutProgress::default());
     }
 
     #[test]

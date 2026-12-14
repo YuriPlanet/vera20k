@@ -161,6 +161,12 @@ pub struct BrainTuning {
     pub air_routes: bool,
     /// Once it found the enemy, a cheap unit keeps scouting all match.
     pub keep_scouting: bool,
+    /// A scout out that finds no way it lives through to any place it would
+    /// look at waits at the rally point this many frames before it heads out
+    /// again. 0: it heads out again as soon as a way seems clear. Off in the
+    /// stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub scout_turn_back: i32,
     /// It finds the land ways into its base from the enemy, posts a cheap
     /// unit at each one its army does not watch, and answers an enemy at
     /// one as a raid.
@@ -382,6 +388,7 @@ impl Default for BrainTuning {
             routes: true,
             air_routes: false,
             keep_scouting: true,
+            scout_turn_back: 0,
             guard: true,
             guard_percent: 100,
             home_guard_percent: 0,
@@ -471,6 +478,7 @@ impl BrainTuning {
             routes: section.read_bool("Routes", default.routes),
             air_routes: section.read_bool("AirRoutes", default.air_routes),
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
+            scout_turn_back: int("ScoutTurnBack", default.scout_turn_back).max(0),
             guard: section.read_bool("Guard", default.guard),
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
             home_guard_percent: int("HomeGuardPercent", default.home_guard_percent).max(0),
@@ -792,6 +800,20 @@ mod tests {
     /// Finishing the crossings under way is VERA AI's: the historical
     /// commanders keep their ferries as they were, so their replays and saves
     /// stay as they were.
+    /// A turned-back scout's wait is VERA AI's: the historical commanders
+    /// scout as they did, so their replays and saves stay as they were.
+    #[test]
+    fn scout_turn_back_is_on_for_vera_ai_only() {
+        assert_eq!(BrainTuning::default().scout_turn_back, 0);
+        assert_eq!(VeraAiRules::built_in().brain_tuning().scout_turn_back, 0);
+        assert_eq!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .scout_turn_back,
+            1500
+        );
+    }
+
     #[test]
     fn finish_crossings_is_on_for_vera_ai_only() {
         assert!(!BrainTuning::default().finish_crossings);

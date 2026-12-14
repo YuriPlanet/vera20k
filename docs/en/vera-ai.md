@@ -207,7 +207,9 @@ fall between two of those think together on the next one.
   lately, by a way it lives through. A scout that dies is replaced after a
   cooldown (`KeepScouting=`, `CheapScout=`: watch scouts stay cheap, early
   opening searches prefer cheap fast units without sending main battle tanks
-  one by one, and scouts hold at rally if every known route is lethal). It
+  one by one, and scouts hold at rally if every known route is lethal;
+  VERA AI's scout, turned back so, waits there a while before it heads
+  out again instead of walking back and forth, `ScoutTurnBack=`). It
   reckons each enemy has spent `EnemySpendPercent=` of what it spent itself,
   and counts half of what it has not seen of that as more of the army it last
   saw (bounded once the enemy base is scouted under `SmartMacro=`), so an
