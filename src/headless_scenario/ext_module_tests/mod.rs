@@ -7,6 +7,9 @@ mod action_tests;
 #[path = "ext_modules_bot_tests.rs"]
 mod bot_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
+#[path = "ext_modules_bridge_tests.rs"]
+mod bridge_tests;
+#[cfg(all(test, tests_sim_ext_modules))]
 #[path = "ext_modules_claim_tests.rs"]
 mod claim_tests;
 #[cfg(all(test, tests_sim_ext_modules))]

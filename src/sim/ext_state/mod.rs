@@ -57,7 +57,8 @@ pub(crate) use decide::{
 pub use decide::{DecideAsk, Decided};
 pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
-    raise_module_global_stock_event, raise_module_line_events, raise_module_super_weapon_launched,
+    module_bridge_offers, raise_module_global_stock_event, raise_module_line_events,
+    raise_module_super_weapon_launched,
 };
 pub use held::{ext_module_door, ext_module_image, ext_module_images};
 pub(crate) use held::{ext_module_forbids, ext_module_ignores_prerequisites};
