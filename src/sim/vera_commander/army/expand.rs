@@ -71,9 +71,12 @@ const BRIDGE_HUT_CELLS: i32 = 16;
 /// `ShorePackCheck=`: whether a way by land from `from` to the enemy base at
 /// `to` is open or can be opened, as far as it knows: by ground that only
 /// walls or crushable things block (they can be broken), or across broken
-/// bridges that a repair hut it has seen within `BRIDGE_HUT_CELLS` of an end
-/// can mend, or whose ends it has not explored yet (the map shows its
-/// bridges, not whether a hut is left to mend them).
+/// bridges its engineers can mend. Engineers walk, so a bridge counts only
+/// when a repair hut it has seen within `BRIDGE_HUT_CELLS` of an end stands
+/// on its own side (its home ground, or across a bridge it already counts),
+/// or when an end on its own side is not explored yet (the map shows its
+/// bridges, not whether a hut is left to mend them). A hut on the far bank
+/// only, or an unexplored far end, does not open the way.
 pub(crate) fn land_way_can_open(
     sim: &Simulation,
     view: &View,
@@ -121,32 +124,59 @@ pub(crate) fn land_way_can_open(
         }
         zone
     }
+    // Whether one of `zones` is joined to its home ground.
+    let at_home = |parent: &std::collections::BTreeMap<ZoneId, ZoneId>, zones: &[ZoneId]| {
+        zones.iter().any(|&zone| {
+            let zone = root(parent, zone);
+            home.iter().any(|&h| root(parent, h) == zone)
+        })
+    };
     let near = |a: (u16, u16), b: (u16, u16), cells: i32| distance_sq(a, b) <= cells * cells;
-    if let Some(bridges) = sim.bridge_state() {
-        for record in bridges
-            .endpoint_records()
-            .iter()
-            .filter(|record| !record.active)
-        {
-            let (a, b) = (record.endpoint_a, record.endpoint_b);
-            let mendable = !memory.is_explored(a)
-                || !memory.is_explored(b)
-                || view.huts.iter().any(|&(_, hut)| {
-                    near(hut, a, BRIDGE_HUT_CELLS) || near(hut, b, BRIDGE_HUT_CELLS)
-                });
-            if !mendable {
-                continue;
-            }
-            let mut ends = zones_near(a, 2);
-            ends.extend(zones_near(b, 2));
-            let Some((&first, rest)) = ends.split_first() else {
-                continue;
-            };
-            for &zone in rest {
-                let (x, y) = (root(&parent, first), root(&parent, zone));
-                if x != y {
-                    parent.insert(x.max(y), x.min(y));
-                }
+    // Each broken bridge with the ground zones by its two ends.
+    let mut broken: Vec<((u16, u16), (u16, u16), Vec<ZoneId>, Vec<ZoneId>)> = sim
+        .bridge_state()
+        .map(|bridges| {
+            bridges
+                .endpoint_records()
+                .iter()
+                .filter(|record| !record.active)
+                .map(|record| {
+                    let (a, b) = (record.endpoint_a, record.endpoint_b);
+                    (a, b, zones_near(a, 2), zones_near(b, 2))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // The ground zones by each repair hut it has seen.
+    let huts: Vec<((u16, u16), Vec<ZoneId>)> = view
+        .huts
+        .iter()
+        .map(|&(_, hut)| (hut, zones_near(hut, 2)))
+        .collect();
+    // A bridge mended from its side joins the land beyond to that side, from
+    // where the next one may be mended; each bridge joins once.
+    loop {
+        let found = broken.iter().position(|(a, b, zones_a, zones_b)| {
+            let (home_a, home_b) = (at_home(&parent, zones_a), at_home(&parent, zones_b));
+            (home_a && !memory.is_explored(*a))
+                || (home_b && !memory.is_explored(*b))
+                || huts.iter().any(|(hut, zones)| {
+                    (near(*hut, *a, BRIDGE_HUT_CELLS) || near(*hut, *b, BRIDGE_HUT_CELLS))
+                        && at_home(&parent, zones)
+                })
+        });
+        let Some(index) = found else {
+            break;
+        };
+        let (_, _, mut ends, zones_b) = broken.swap_remove(index);
+        ends.extend(zones_b);
+        let Some((&first, rest)) = ends.split_first() else {
+            continue;
+        };
+        for &zone in rest {
+            let (x, y) = (root(&parent, first), root(&parent, zone));
+            if x != y {
+                parent.insert(x.max(y), x.min(y));
             }
         }
     }

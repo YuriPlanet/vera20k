@@ -330,10 +330,10 @@ pub struct BrainTuning {
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub refinery_needs_ore: bool,
     /// With `expand_bases`: it packs up its construction yard for the shore
-    /// only when no way by land to the enemy can be opened (a broken bridge
-    /// with a repair hut that can mend it, or a wall), waits 3000 frames
-    /// after a pack-up order that did not take effect before ordering it
-    /// again, and takes a shore site only by water that reaches the enemy.
+    /// only when no way by land to the enemy can be opened (a wall, or a
+    /// broken bridge that a repair hut on its side can mend), waits 3000
+    /// frames after a pack-up order that did not take effect before ordering
+    /// it again, and takes a shore site only by water that reaches the enemy.
     /// Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub shore_pack_check: bool,
