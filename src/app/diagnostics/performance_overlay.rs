@@ -26,8 +26,8 @@ use crate::render::gpu::GpuContext;
 use crate::render::hud_paint::Material;
 
 use super::state::FrameTimer;
-use panel::{DOT, GREEN, HOT, PanelStats, Part, TRACK, WARM};
 pub use panel::MatchSample;
+use panel::{DOT, GREEN, HOT, PanelStats, Part, TRACK, WARM};
 use view::PanelView;
 
 /// The gap between the panel and the battlefield's or window's top and left
@@ -73,6 +73,8 @@ struct OverlayFrame {
     /// In a match, how far down the battlefield the panel reaches: see
     /// [`PerformanceOverlay::message_top`]. 0 elsewhere.
     message_top: i32,
+    /// Bottom of the shown panel in window pixels; 0.0 while hidden.
+    window_bottom: f32,
 }
 
 /// The Logic frames per second on the panel's Sim row, counted over
@@ -178,6 +180,7 @@ impl PerformanceOverlay {
                 simulation_rate: SimulationRate::default(),
                 stats: PanelStats::default(),
                 message_top: 0,
+                window_bottom: 0.0,
             }),
         }
     }
@@ -196,10 +199,7 @@ impl PerformanceOverlay {
     }
 
     /// One finished in-game render's phase spans, for the Most CPU row.
-    pub fn record_render_phases(
-        &self,
-        phases: crate::app::diagnostics::state::RenderPhases,
-    ) {
+    pub fn record_render_phases(&self, phases: crate::app::diagnostics::state::RenderPhases) {
         if self.visible {
             self.frame.borrow_mut().stats.record_render(phases);
         }
@@ -246,6 +246,14 @@ impl PerformanceOverlay {
             return 0;
         }
         self.frame.borrow_mut().message_top
+    }
+
+    /// Bottom of the shown panel in window pixels (0.0 while hidden).
+    pub fn window_bottom(&self) -> f32 {
+        if !self.visible {
+            return 0.0;
+        }
+        self.frame.borrow().window_bottom
     }
 
     /// Whether [`encode_at`](Self::encode_at) at `now` will close the current
@@ -307,6 +315,7 @@ impl PerformanceOverlay {
         if !self.visible {
             frame.stats = PanelStats::default();
             frame.message_top = 0;
+            frame.window_bottom = 0.0;
             return;
         }
         let size = [destination.width(), destination.height()];
@@ -327,25 +336,24 @@ impl PerformanceOverlay {
                 let scale =
                     crate::ui::shell::geom::shell_scale_for_window(size[0] as i32, size[1] as i32)
                         .factor();
-                (PanelPlacement::top_left(dx, dy, size[0] as f32, scale), None)
+                (
+                    PanelPlacement::top_left(dx, dy, size[0] as f32, scale),
+                    None,
+                )
             }
         };
         if frame.stats.due(now) {
             let frame_ms = frame.timer.frame_ms_mean();
             let tps = frame.simulation_rate.tps;
             let gpu_ms = gpu.timer().take_frame_ms();
-            frame.stats.close_window(
-                now,
-                frame_ms,
-                tps,
-                sample,
-                simulation_cpu,
-                gpu_ms,
-            );
+            frame
+                .stats
+                .close_window(now, frame_ms, tps, sample, simulation_cpu, gpu_ms);
         }
         let frame = &mut *frame;
         let mut rows = panel::rows(&frame.stats.shown, self.thread_rows);
         let bottom = layout_rows(font, &mut rows, placement, &mut frame.view);
+        frame.window_bottom = bottom;
         frame.message_top = if over_battlefield {
             placement.battlefield_rows(bottom)
         } else {
@@ -397,7 +405,9 @@ impl PerformanceOverlay {
         };
         gpu.queue()
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
-        frame.pool.upload(gpu, POOL_KEY, frame.view.painted().instances());
+        frame
+            .pool
+            .upload(gpu, POOL_KEY, frame.view.painted().instances());
         let view = destination.create_view(&wgpu::TextureViewDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Window FPS"),
