@@ -119,8 +119,9 @@ fn a_unit_steps_out_of_the_danger_of_a_slow_flier_it_outranges() {
 }
 
 /// A Flak Track the Kirov is about to bomb, in a whole think: with
-/// `KiteAir=` it steps back out from under it; without, the army's other
-/// orders leave it there.
+/// `KiteAir=` it steps back out from under it, and no other order of that
+/// think (here the army's attack move) sends it back; without, the army's
+/// other orders leave it there.
 #[test]
 fn kite_air_pulls_a_flak_track_out_from_under_a_kirov() {
     let rules = rules();
@@ -180,6 +181,32 @@ fn kite_air_pulls_a_flak_track_out_from_under_a_kirov() {
         "it steps back away from the Kirov: {to:?}"
     );
     assert_eq!(step_back_order(false), None);
+    // The step back is held: no later order of the same think sends it back.
+    let tuning = BrainTuning {
+        kite_air: true,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    let orders: Vec<Command> = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    )
+    .into_iter()
+    .flatten()
+    .map(|envelope| envelope.payload)
+    .filter(|command| {
+        let text = format!("{command:?}");
+        text.contains(&format!("entity_id: {flak},"))
+            || text.contains(&format!("attacker_id: {flak},"))
+    })
+    .collect();
+    assert_eq!(orders.len(), 1, "only the step back: {orders:?}");
 }
 
 /// A Flak Track under a Kirov whose only way back is water: with
