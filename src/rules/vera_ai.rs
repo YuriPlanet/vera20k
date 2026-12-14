@@ -329,6 +329,14 @@ pub struct BrainTuning {
     /// construction yards. Off in the stable profile; on for the selectable
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub refinery_needs_ore: bool,
+    /// With `expand_bases`: it packs up its construction yard for the shore
+    /// only when no way by land to the enemy can be opened (a broken bridge
+    /// with a repair hut that can mend it, or a wall), waits 3000 frames
+    /// after a pack-up order that did not take effect before ordering it
+    /// again, and takes a shore site only by water that reaches the enemy.
+    /// Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub shore_pack_check: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -441,6 +449,7 @@ impl Default for BrainTuning {
             mcv_prerequisites: false,
             refineries_per_field: false,
             refinery_needs_ore: false,
+            shore_pack_check: false,
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
@@ -534,6 +543,7 @@ impl BrainTuning {
             refineries_per_field: section
                 .read_bool("RefineriesPerField", default.refineries_per_field),
             refinery_needs_ore: section.read_bool("RefineryNeedsOre", default.refinery_needs_ore),
+            shore_pack_check: section.read_bool("ShorePackCheck", default.shore_pack_check),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
@@ -986,6 +996,19 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .refinery_needs_ore
+        );
+    }
+
+    /// The shore pack-up check is VERA AI's: the historical commanders keep
+    /// packing up as before, so their replays and saves stay as they were.
+    #[test]
+    fn shore_pack_check_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().shore_pack_check);
+        assert!(!VeraAiRules::built_in().brain_tuning().shore_pack_check);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .shore_pack_check
         );
     }
 

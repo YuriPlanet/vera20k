@@ -266,7 +266,14 @@ fall between two of those think together on the next one.
   Construction Yard) to the nearest deployable shoreline and re-opens naval
   production; on land maps when home ore runs low and its army and credits are
   healthy, it builds a second MCV, deploys beside a safe remote ore field, and
-  places subsequent Refineries near the ore-rich yard. VERA AI first builds
+  places subsequent Refineries near the ore-rich yard. With
+  `ShorePackCheck=yes` (on only in `vera_ai_adaptive.ini`), it packs up its
+  Construction Yard for the shore only when no way by land to the enemy can
+  be opened: not while only a wall stands between them, or a broken bridge
+  whose ends it has not explored or by whose end it has seen a repair hut
+  that can mend it; after a pack-up order that did not take effect it waits
+  3000 frames before ordering that yard again, and it goes only to water that
+  comes within 14 cells of the enemy's base. VERA AI first builds
   the building its MCV's `Prerequisite=` lacks, such as the service depot the
   retail MCVs need and the original AI's base plan leaves out
   (`McvPrerequisites=`). Where the original AI's search

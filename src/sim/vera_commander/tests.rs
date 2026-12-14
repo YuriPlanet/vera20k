@@ -2605,6 +2605,7 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
             false,
             4_500,
             9_000,
+            false,
         ),
         "rich remote ore field with low home ore and healthy army/credits should request an expansion MCV"
     );
@@ -2798,6 +2799,7 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
             (16, 16),
             45,
             None,
+            false,
         ),
         None
     );
