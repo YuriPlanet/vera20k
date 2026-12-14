@@ -376,6 +376,13 @@ impl HouseAiProduction {
         self.queued_buildings_len = kept_len as u8;
     }
 
+    /// VERA: drop queued entries from `len` onward, keeping the validated prefix.
+    pub(crate) fn truncate_queued_buildings(&mut self, len: usize) {
+        let keep = len.min(self.queued_len());
+        self.queued_buildings[keep..AI_BUILDING_QUEUE_CAPACITY].fill(0);
+        self.queued_buildings_len = keep as u8;
+    }
+
     pub(crate) fn queued_buildings(&self) -> &[i32] {
         &self.queued_buildings[..self.queued_len()]
     }
@@ -850,15 +857,106 @@ fn unit_choice_is_harvester(
         .is_some_and(|index| index == house.ai_unit_choices().get(UnitChoiceKind::Unit))
 }
 
+/// Whether `node` is an unplaced WallTower node that `choose_building` routes
+/// through the defense/wall placement branch rather than direct construction.
+fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
+    node.packed_cell == 0
+        && rules.building_type_at(node.type_or_control).is_some_and(|ty| {
+            rules
+                .general
+                .building_types
+                .wall_tower
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&ty.id))
+        })
+}
+
+/// Read-only counterpart of [`find_node`]'s open-node test (`wanted == -1`):
+/// whether `node` is currently unsatisfied and eligible to be built or rebuilt.
+fn node_is_open_in_plan(
+    substrate: &ObjectSubstrate,
+    session: &ScenarioSession,
+    houses: &Houses,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+    owner: InternedId,
+    node: &BasePlanNode,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    if node_satisfied(substrate, overlays, rules, owner, node, registry) {
+        return false;
+    }
+    if session.rule_policy().ai_base() == AiBasePolicy::RetainAuthoredNodes || !node.filled {
+        return true;
+    }
+    let forbid_yard_node = rules.phobos()
+        && rules.general.ai_forbid_con_yard
+        && rules
+            .building_type_at(node.type_or_control)
+            .is_some_and(|ty| ty.construction_yard);
+    !forbid_yard_node
+        && node_may_replan(
+            &substrate.occupancy,
+            &substrate.entities,
+            houses,
+            session.binary_frame(),
+            rules,
+            owner,
+            node,
+        )
+}
+
+/// Whether choosing `ty` requires splicing a power plant first, given `power`
+/// plus any pending drain (`extra_drain`) from already-chosen/queued structures.
+fn building_needs_power_splice(
+    power: &PowerState,
+    rules: &RuleSet,
+    session: &ScenarioSession,
+    extra_drain: i64,
+    ty: &ObjectType,
+) -> bool {
+    let drain = ty.power_drain();
+    if drain <= 0 || ty.build_const_eligible() {
+        return false;
+    }
+    if !rules.ra2()
+        && (power.blackout_remaining(session.binary_frame()) > 0
+            || power.has_drained_power_source())
+    {
+        return false;
+    }
+    let output = power
+        .total_output()
+        .wrapping_sub(power.power_surplus(rules));
+    if extra_drain == 0 {
+        power.total_drain().wrapping_add(drain) > output
+    } else {
+        i64::from(power.total_drain())
+            .saturating_add(extra_drain)
+            .saturating_add(i64::from(drain))
+            > i64::from(output)
+    }
+}
+
 /// VERA: the next concrete node a computer keeps behind its current building
 /// when `[General] BuildingProductionQueue=` is on. The plan node stays open;
 /// only its type joins the AI tail, which
 /// [`HouseAiProduction::advance_building_choice`] promotes after the current
 /// building leaves the yard.
+///
+/// The walk stays strictly in base-plan order: it never skips past a defense /
+/// wall / perimeter control node, an unplaced wall tower, a destroyed building
+/// awaiting rebuild, an unsatisfied prerequisite, or a building whose drain
+/// would require splicing a power plant first. If live power or base-plan state
+/// invalidates part of an existing tail, the tail is truncated to its valid
+/// prefix so `choose_building` regains control in order.
 fn queue_next_planned_building(
     substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
     houses: &mut Houses,
     overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
@@ -872,27 +970,156 @@ fn queue_next_planned_building(
     let current = house.ai_production().building_choice;
     let queued = house.ai_production().queued_buildings();
     let naval_allowed = house.ai_production().naval_allowed;
-    let candidate = house
-        .base_plan()
-        .nodes()
-        .iter()
-        .find(|node| {
-            node.type_or_control >= 0
-                && !node.filled
-                && node.type_or_control != current
-                && !queued.contains(&node.type_or_control)
-                && !node_satisfied(substrate, overlays, rules, owner, node, registry)
-                && rules
-                    .building_type_at(node.type_or_control)
-                    .is_some_and(|ty| naval_allowed || !ty.naval)
-        })
-        .map(|node| node.type_or_control);
-    let Some(type_index) = candidate else {
-        return;
-    };
-    if let Some(house) = houses.get_mut(&owner) {
-        house.ai_production_mut().push_queued_building(type_index);
+    let unpowered = PowerState::default();
+    let power = power_states.get(&owner).unwrap_or(&unpowered);
+    // Count the current building's drain conservatively without assuming an
+    // unplaced power plant's output is already online.
+    let mut pending_drain: i64 = rules
+        .building_type_at(current)
+        .map_or(0, |ty| i64::from(ty.power_drain().max(0)));
+    let mut seen_current = false;
+    let mut matched_queued = 0usize;
+    let mut next_candidate: Option<i32> = None;
+
+    for node in house.base_plan().nodes() {
+        if !node_is_open_in_plan(
+            substrate, session, houses, overlays, rules, owner, node, registry,
+        ) {
+            continue;
+        }
+        if node.type_or_control >= 0
+            && !naval_allowed
+            && rules
+                .building_type_at(node.type_or_control)
+                .is_some_and(|ty| ty.naval)
+        {
+            continue;
+        }
+        if node.type_or_control < 0 || is_unplaced_wall_tower(rules, node) {
+            break;
+        }
+        let Some(ty) = rules.building_type_at(node.type_or_control) else {
+            break;
+        };
+        if node.type_or_control == current {
+            if !seen_current {
+                seen_current = true;
+                continue;
+            }
+            // A second open node of the same type cannot be pushed into the
+            // deduplicated tail; stop here so later nodes do not jump ahead of it.
+            break;
+        }
+        // Destroyed filled nodes are replanned by `find_node`, not pushed into
+        // the unfilled-only tail; stop here so nothing queues past them.
+        if node.filled {
+            break;
+        }
+        if matched_queued < queued.len() && node.type_or_control == queued[matched_queued] {
+            if !crate::sim::production::owns_prerequisites(
+                &substrate.entities,
+                interner,
+                rules,
+                house,
+                ty,
+            ) || building_needs_power_splice(power, rules, session, pending_drain, ty)
+            {
+                break;
+            }
+            pending_drain = pending_drain.saturating_add(i64::from(ty.power_drain().max(0)));
+            matched_queued += 1;
+            continue;
+        }
+        if !queued[..matched_queued].contains(&node.type_or_control)
+            && crate::sim::production::owns_prerequisites(
+                &substrate.entities,
+                interner,
+                rules,
+                house,
+                ty,
+            )
+            && !building_needs_power_splice(power, rules, session, pending_drain, ty)
+        {
+            next_candidate = Some(node.type_or_control);
+        }
+        break;
     }
+
+    if let Some(house) = houses.get_mut(&owner) {
+        house
+            .ai_production_mut()
+            .truncate_queued_buildings(matched_queued);
+        if let Some(type_index) = next_candidate {
+            house.ai_production_mut().push_queued_building(type_index);
+        }
+    }
+}
+
+/// Whether `exit_building` may immediately promote the head of the AI building
+/// tail after the just-placed building is on the map, rather than clearing back
+/// to `choose_building` to run wall/defense selection, power splicing, or
+/// replanning.
+fn can_promote_queued_building(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    owner: InternedId,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    if house.commander_uses_player_rules(session.rule_policy()) {
+        return false;
+    }
+    let Some(&next_type) = house.ai_production().queued_buildings().first() else {
+        return false;
+    };
+    let Some(next_ty) = rules.building_type_at(next_type) else {
+        return false;
+    };
+    let naval_allowed = house.ai_production().naval_allowed;
+    if !naval_allowed && next_ty.naval {
+        return false;
+    }
+    if !crate::sim::production::owns_prerequisites(
+        &substrate.entities,
+        interner,
+        rules,
+        house,
+        next_ty,
+    ) {
+        return false;
+    }
+    let unpowered = PowerState::default();
+    let power = power_states.get(&owner).unwrap_or(&unpowered);
+    if building_needs_power_splice(power, rules, session, 0, next_ty) {
+        return false;
+    }
+    for node in house.base_plan().nodes() {
+        if !node_is_open_in_plan(
+            substrate, session, houses, overlays, rules, owner, node, registry,
+        ) {
+            continue;
+        }
+        if node.type_or_control >= 0
+            && !naval_allowed
+            && rules
+                .building_type_at(node.type_or_control)
+                .is_some_and(|ty| ty.naval)
+        {
+            continue;
+        }
+        return !node.filled
+            && node.type_or_control >= 0
+            && !is_unplaced_wall_tower(rules, node)
+            && node.type_or_control == next_type;
+    }
+    false
 }
 
 /// `HouseClass::AI_Choose_Building @ 0x004FE3E0`.
@@ -931,7 +1158,17 @@ pub(crate) fn choose_building(
         // running behind the current choice. Stock still waits for the
         // yard's factory before choosing another node.
         if rules.general.building_production_queue && !player_rules {
-            queue_next_planned_building(substrate, houses, overlays, rules, owner, registry);
+            queue_next_planned_building(
+                substrate,
+                interner,
+                session,
+                houses,
+                overlays,
+                power_states,
+                rules,
+                owner,
+                registry,
+            );
         }
         return;
     }
@@ -1555,19 +1792,7 @@ fn power_plant_to_splice(
     let side = houses.get(&owner)?.side_index();
     let unpowered = PowerState::default();
     let power = power_states.get(&owner).unwrap_or(&unpowered);
-    let drain = ty.power_drain();
-    // `0x004FE6FC..0x004FE71D`: dword SUB, ADD and a signed compare.
-    let output = power
-        .total_output()
-        .wrapping_sub(power.power_surplus(rules));
-    let short = power.total_drain().wrapping_add(drain) > output;
-    if !short
-        || ty.build_const_eligible()
-        || drain <= 0
-        || (!rules.ra2()
-            && (power.blackout_remaining(session.binary_frame()) > 0
-                || power.has_drained_power_source()))
-    {
+    if !building_needs_power_splice(power, rules, session, 0, ty) {
         return None;
     }
     if rules.ares_form() {
@@ -1843,12 +2068,45 @@ pub(crate) fn exit_building(
         owner,
         true,
     );
-    if let Some(house) = sim.houses.get_mut(&owner) {
-        house.prune_ai_building_queue();
-        house
-            .ai_production_mut()
-            .advance_building_choice(rules.general.building_production_queue);
+    if !rules.general.building_production_queue
+        && let Some(house) = sim.houses.get_mut(&owner)
+    {
+        house.ai_production_mut().clear_building_choice();
     }
+    let result = exit_building_placement(sim, rules, owner, ty, product, registry, effects);
+    if rules.general.building_production_queue {
+        if let Some(house) = sim.houses.get_mut(&owner) {
+            house.prune_ai_building_queue();
+        }
+        let promote = matches!(result, BuildingExit::Placed)
+            && can_promote_queued_building(
+                &sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                sim.map.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                owner,
+                registry,
+            );
+        if let Some(house) = sim.houses.get_mut(&owner) {
+            house.ai_production_mut().advance_building_choice(promote);
+        }
+    }
+    result
+}
+
+fn exit_building_placement(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    product: u64,
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> BuildingExit {
+    let policy = sim.session.rule_policy();
     // `0x0042EB20` with the product type's index (`+0xDF8`): the node or none.
     let node = rules.building_type_index(&ty.id).and_then(|index| {
         find_node(
