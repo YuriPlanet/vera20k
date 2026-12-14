@@ -62,6 +62,32 @@ pub(crate) trait ReloadHost {
     fn roger(&mut self, contact: u64, message: RadioMessage) -> bool;
     /// The contact's Health (`+0x6C`) equals its type's Strength (`+0xA0`).
     fn full_strength(&mut self, contact: u64) -> bool;
+    /// Whether the contact is strictly damaged (`Health < Strength`), used by
+    /// the Phobos periodic repair arm (`0x44C836`).
+    fn is_damaged(&mut self, contact: u64) -> bool {
+        !self.full_strength(contact)
+    }
+    /// Phobos `BuildingTypeExt::Units_RepairRate` on this airfield. `None`
+    /// keeps the stock per-visit repair; `Some` replaces it with the periodic
+    /// arm at `0x44C836`.
+    fn custom_repair_rate(&mut self) -> Option<f64> {
+        None
+    }
+    /// `Unsorted::CurrentFrame`, for the periodic arm's modulo.
+    fn current_frame(&mut self) -> i32 {
+        0
+    }
+    /// `FootClass::IsInAir`, which skips airborne links in the periodic arm.
+    fn in_air(&mut self, _contact: u64) -> bool {
+        false
+    }
+    /// REPAIR_TICK with Phobos' transient SeparateRepair flag. The stock
+    /// visits send it false; the periodic arm sends it true so the receiver
+    /// does not suppress the paid step.
+    fn request_repair(&mut self, contact: u64, separate: bool) -> bool {
+        let _ = separate;
+        self.roger(contact, RadioMessage::RepairTick)
+    }
     /// The contact's vt+0x184 `Get_Mission`.
     fn mission(&mut self, contact: u64) -> MissionId;
     /// The contact's vt+0x1E8 `Queue_Mission(Sleep, 0)`.
@@ -71,6 +97,36 @@ pub(crate) trait ReloadHost {
     fn release(&mut self, contact: u64);
     /// The airfield's vt+0x1E8 `Queue_Mission(Guard, 0)`.
     fn queue_guard(&mut self);
+}
+
+/// Phobos `BuildingClass_Mission_Repair_UnitReload` (`0x44C836`): when the
+/// airfield carries `Units.RepairRate`, every `max(rate*900, 1)` frames send
+/// REPAIR_TICK to every radio link that is grounded, damaged and answers
+/// NEED_TO_MOVE. `SeparateRepair` is true only for these sends; the stock
+/// arm's own REPAIR_TICK remains suppressed in the receiver. A negative rate
+/// skips the arm entirely.
+fn periodic_unit_repairs(host: &mut impl ReloadHost) -> bool {
+    let Some(rate) = host.custom_repair_rate() else {
+        return false;
+    };
+    if rate < 0.0 {
+        return false;
+    }
+    let period = (rate * 900.0).max(1.0) as i32;
+    if host.current_frame() % period != 0 {
+        return false;
+    }
+    let mut sent = false;
+    for slot in 0..host.capacity() {
+        if let Some(contact) = host.contact(slot)
+            && !host.in_air(contact)
+            && host.is_damaged(contact)
+            && host.roger(contact, RadioMessage::NeedToMove)
+        {
+            sent |= host.request_repair(contact, true);
+        }
+    }
+    sent
 }
 
 /// One visit of the arm with `[General] ReloadRate=` `reload_rate`
@@ -99,7 +155,7 @@ pub(crate) fn reload_visit(reload_rate: f64, host: &mut impl ReloadHost) -> i32 
                     false
                 } else {
                     !host.roger(contact, RadioMessage::Reload)
-                        && !host.roger(contact, RadioMessage::RepairTick)
+                        && !host.request_repair(contact, false)
                 }
             };
             if release {
@@ -202,7 +258,7 @@ pub(crate) fn ares_reload_visit(host: &mut impl AresReloadHost) -> i32 {
                     continue;
                 }
                 release = !host.roger(contact, RadioMessage::Reload)
-                    && !host.roger(contact, RadioMessage::RepairTick);
+                    && !host.request_repair(contact, false);
             }
             if release {
                 host.release(contact);
@@ -238,6 +294,52 @@ pub(crate) fn mission_reload(
     } else {
         reload_visit(rules.general.reload_rate, &mut host)
     }
+}
+
+/// VERA schedules the Phobos periodic repair arm from the building's Repair
+/// AI, not from the stock `Mission_Repair` dispatch: `Units.RepairRate` can be
+/// shorter than the stock `ReloadRate`, and the stock dispatch still returns
+/// `ReloadRate * 900` without letting the repair period also alter reloading.
+pub(crate) fn periodic_repairs_for_dock(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    dock: u64,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
+    let Some(building) = sim.substrate.entities.get(dock) else {
+        return false;
+    };
+    let Some(object) = sim.object_type(building.type_ref(), rules) else {
+        return false;
+    };
+    if !object.unit_reload
+        || object.construction_yard
+        || object.hospital
+        || object.armory()
+        || object.unit_repair
+        || !object
+            .phobos_units_repair_rate
+            .is_some_and(|rate| rate >= 0.0)
+    {
+        return false;
+    }
+    {
+        let mut host = WorldReload {
+            sim,
+            rules,
+            dock,
+            effects: effects.reborrow(),
+            detached_timers: DockReloadTimers::default(),
+        };
+        if !periodic_unit_repairs(&mut host) {
+            return false;
+        }
+    }
+    sim.apply_call_follow_ups(rules, effects);
+    true
 }
 
 struct WorldReload<'a> {
@@ -315,6 +417,62 @@ impl ReloadHost for WorldReload<'_> {
             })
     }
 
+    fn is_damaged(&mut self, contact: u64) -> bool {
+        self.sim
+            .substrate
+            .entities
+            .get_with_core(contact)
+            .is_some_and(|(entity, core)| {
+                self.sim
+                    .object_type(entity.type_ref(), self.rules)
+                    .is_some_and(|object| core.health().current() < object.strength)
+            })
+    }
+
+    fn current_frame(&mut self) -> i32 {
+        self.sim.session.binary_frame() as i32
+    }
+
+    fn custom_repair_rate(&mut self) -> Option<f64> {
+        if !self.rules.phobos() {
+            return None;
+        }
+        self.sim
+            .substrate
+            .entities
+            .get(self.dock)
+            .and_then(|building| self.sim.object_type(building.type_ref(), self.rules))
+            .and_then(|object| object.phobos_units_repair_rate)
+    }
+
+    fn in_air(&mut self, contact: u64) -> bool {
+        let Some((entity, status)) = self.sim.substrate.entities.get_with_status(contact) else {
+            return false;
+        };
+        crate::sim::movement::air_movement::is_high_flying(
+            entity,
+            status,
+            self.sim.map.resolved_terrain.as_ref(),
+            Some((self.rules, &self.sim.interner)),
+        )
+    }
+
+    fn request_repair(&mut self, contact: u64, separate: bool) -> bool {
+        radio::transmit(
+            self.sim,
+            self.dock,
+            contact,
+            RadioMessage::RepairTick,
+            if separate {
+                RadioPayload::separate_repair()
+            } else {
+                RadioPayload::default()
+            },
+            self.rules,
+            &mut self.effects,
+        ) == RadioResponse::Roger
+    }
+
     fn mission(&mut self, contact: u64) -> MissionId {
         self.sim
             .substrate
@@ -371,7 +529,9 @@ impl ReloadHost for WorldReload<'_> {
     }
 
     fn queue_guard(&mut self) {
-        if let Some((building, mission)) = self.sim.substrate.entities.get_mut_with_mission(self.dock) {
+        if let Some((building, mission)) =
+            self.sim.substrate.entities.get_mut_with_mission(self.dock)
+        {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 building,
                 mission,

@@ -41,7 +41,6 @@ impl ReloadHost for Recorder<'_> {
         self.calls.push("count".into());
         self.count
     }
-
     fn contact(&mut self, slot: usize) -> Option<u64> {
         self.calls.push(format!("contact {slot}"));
         let held = self.input["slots"][slot].as_str()?;
@@ -182,6 +181,7 @@ struct AresDock {
     reloads: Vec<bool>,
     timers: DockReloadTimers,
     calls: Vec<String>,
+    repair_sends: Vec<(u64, bool)>,
 }
 
 impl ReloadHost for AresDock {
@@ -204,6 +204,11 @@ impl ReloadHost for AresDock {
 
     fn full_strength(&mut self, _: u64) -> bool {
         true
+    }
+
+    fn request_repair(&mut self, contact: u64, separate: bool) -> bool {
+        self.repair_sends.push((contact, separate));
+        self.roger(contact, RadioMessage::RepairTick)
     }
 
     fn mission(&mut self, contact: u64) -> MissionId {
@@ -251,6 +256,7 @@ fn ares_dockers_reload_on_their_own_timers() {
         reloads: vec![true, true],
         timers: DockReloadTimers::default(),
         calls: Vec::new(),
+        repair_sends: Vec::new(),
     };
     assert_eq!(ares_reload_visit(&mut dock), 1);
     assert_eq!(
@@ -290,4 +296,122 @@ fn ares_dockers_reload_on_their_own_timers() {
         ]
     );
     assert_eq!(dock.timers.get(0), -1);
+}
+
+/// Under Ares + Phobos, `DockReloadTimers` keeps each docked aircraft's own
+/// ammo `ReloadRate` while sending `separate = false` on `RepairTick` so the
+/// receiver suppresses per-reload repair when `Units.RepairRate` is authored.
+#[test]
+fn ares_reload_timers_keep_each_dockers_own_rate_and_mark_repair_non_separate() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let mut dock = AresDock {
+        frame: 100,
+        contacts: vec![Some(0), Some(1)],
+        missions: vec![MissionType::Guard, MissionType::Guard],
+        reloads: vec![true, true],
+        timers: DockReloadTimers::default(),
+        calls: Vec::new(),
+        repair_sends: Vec::new(),
+    };
+    assert_eq!(ares_reload_visit(&mut dock), 1);
+    dock.frame = 101;
+    assert_eq!(ares_reload_visit(&mut dock), 1);
+    assert_eq!(dock.timers.get(0), 101 + 90);
+    assert_eq!(dock.timers.get(1), 101 + 180);
+    dock.frame = 191;
+    dock.reloads[0] = false;
+    assert_eq!(ares_reload_visit(&mut dock), 1);
+    assert_eq!(dock.repair_sends, [(0, false)]);
+}
+
+/// The periodic arm of Phobos' `BuildingClass_Mission_Repair_UnitReload`
+/// (`0x44C836`): every `max(rate*900, 1)` frames it repairs the grounded,
+/// damaged links, sends SeparateRepair REPAIR_TICKs, and a negative rate
+/// disables the arm.
+struct PeriodicDock {
+    rate: Option<f64>,
+    frame: i32,
+    repaired: Vec<(u64, bool)>,
+}
+
+impl ReloadHost for PeriodicDock {
+    fn capacity(&mut self) -> usize {
+        2
+    }
+
+    fn contact(&mut self, slot: usize) -> Option<u64> {
+        [Some(2), Some(3)][slot]
+    }
+
+    fn roger(&mut self, _contact: u64, message: RadioMessage) -> bool {
+        message == RadioMessage::NeedToMove
+    }
+
+    fn full_strength(&mut self, _contact: u64) -> bool {
+        false
+    }
+
+    fn mission(&mut self, _contact: u64) -> MissionId {
+        MissionId::from_raw(0)
+    }
+
+    fn queue_sleep(&mut self, _contact: u64) {}
+
+    fn release(&mut self, _contact: u64) {
+        unreachable!("periodic repairs release nobody");
+    }
+
+    fn queue_guard(&mut self) {
+        unreachable!("periodic repairs queue no Guard");
+    }
+
+    fn custom_repair_rate(&mut self) -> Option<f64> {
+        self.rate
+    }
+
+    fn current_frame(&mut self) -> i32 {
+        self.frame
+    }
+
+    fn in_air(&mut self, contact: u64) -> bool {
+        contact == 3
+    }
+
+    fn request_repair(&mut self, contact: u64, separate: bool) -> bool {
+        self.repaired.push((contact, separate));
+        true
+    }
+}
+
+#[test]
+fn periodic_unit_repairs_follow_the_custom_rate_and_skip_airborne_links() {
+    let mut dock = PeriodicDock {
+        rate: Some(0.1),
+        frame: 0,
+        repaired: Vec::new(),
+    };
+    periodic_unit_repairs(&mut dock);
+    assert_eq!(dock.repaired, [(2, true)]);
+
+    dock.repaired.clear();
+    dock.frame = 1;
+    assert!(!periodic_unit_repairs(&mut dock));
+    assert!(dock.repaired.is_empty());
+
+    dock.frame = 90;
+    assert!(periodic_unit_repairs(&mut dock));
+    assert_eq!(dock.repaired, [(2, true)]);
+
+    dock.repaired.clear();
+    dock.rate = Some(-1.0);
+    assert!(!periodic_unit_repairs(&mut dock));
+    assert!(dock.repaired.is_empty());
+
+    // The stock visit keeps its native ReloadRate cadence; the periodic arm
+    // is scheduled separately from the Repair AI and does not change it.
+    dock.rate = Some(0.1);
+    dock.frame = 0;
+    assert_eq!(reload_visit(0.3, &mut dock), 269);
+    dock.frame = 7;
+    assert_eq!(reload_visit(0.3, &mut dock), 269);
 }

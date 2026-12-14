@@ -1913,6 +1913,29 @@ phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
             // Native identity/control coverage: building_repair.depot_service.md.
             unit_repair: section.read_bool("UnitRepair", false),
             unit_reload: section.read_bool("UnitReload", false),
+            // Phobos BuildingTypeExt::Units_Repair* reads these only on a
+            // BuildingType. Each key itself selects Phobos; a `Phobos=no`
+            // master switch retains the values but keeps them inert.
+            phobos_units_repair_rate: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_double("Units.RepairRate", None))
+            } else {
+                None
+            },
+            phobos_units_repair_step: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("Units.RepairStep", None))
+            } else {
+                None
+            },
+            phobos_units_repair_percent: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_double("Units.RepairPercent", None))
+            } else {
+                None
+            },
+            phobos_units_use_repair_cost: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("Units.UseRepairCost", None))
+            } else {
+                None
+            },
             bunker: section.read_bool("Bunker", false),
             bunker_state_update_delay: phobos_read(|| {
                 (category == ObjectCategory::Building)

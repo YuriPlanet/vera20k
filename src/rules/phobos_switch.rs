@@ -154,10 +154,12 @@
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
 //! and the custom overpower thresholds (a BuildingType's
 //! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
-//! `ElectricAssaultLevel`), and the Iron Curtain / Force Shield organic
+//! `ElectricAssaultLevel`), the Iron Curtain / Force Shield organic
 //! outcomes, extra tint and deploy carry (`[CombatDamage]` and `[AudioVisual]`
 //! curtain keys and a TechnoType's `IronCurtain.*`/`ForceShield.*`
-//! overrides). `AllowParallelAIQueues`, which Ares reads too, turns
+//! overrides), and the custom unit-repair buildings (a BuildingType's
+//! `Units.RepairRate`/`Units.RepairStep`/`Units.RepairPercent`/
+//! `Units.UseRepairCost`). `AllowParallelAIQueues`, which Ares reads too, turns
 //! neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

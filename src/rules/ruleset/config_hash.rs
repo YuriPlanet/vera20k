@@ -3478,6 +3478,35 @@ impl RuleSet {
                     }
                 }
             }
+            // Phobos custom unit repair buildings (`Units.RepairRate/Step/
+            // Percent/UseRepairCost`): hash only when authored on at least one
+            // building so stock and unused-Phobos digests stay unchanged.
+            let custom_unit_repair: std::collections::BTreeMap<_, _> = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.category == ObjectCategory::Building
+                        && (object.phobos_units_repair_rate.is_some()
+                            || object.phobos_units_repair_step.is_some()
+                            || object.phobos_units_repair_percent.is_some()
+                            || object.phobos_units_use_repair_cost.is_some())
+                })
+                .map(|object| {
+                    (
+                        object.id.to_ascii_uppercase(),
+                        (
+                            object.phobos_units_repair_rate.map(f64::to_bits),
+                            object.phobos_units_repair_step,
+                            object.phobos_units_repair_percent.map(f64::to_bits),
+                            object.phobos_units_use_repair_cost,
+                        ),
+                    )
+                })
+                .collect();
+            if !custom_unit_repair.is_empty() {
+                b"phobos-custom-unit-repair-v1".hash(hasher);
+                custom_unit_repair.hash(hasher);
+            }
         }
     }
 

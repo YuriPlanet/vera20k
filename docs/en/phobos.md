@@ -131,6 +131,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Building damage sound gate](phobos-disable-damage-sound.md) (a BuildingType's `DisableDamageSound` mutes its own and the global struck cue)
 - [Customize overpower logic](phobos-custom-overpower.md) (`Overpower.KeepOnline`, `Overpower.ChargeWeapon` and `ElectricAssaultLevel` set Tesla-coil charge thresholds)
 - [Tank bunker improvements](phobos-tank-bunker-improvements.md) (odd foundations use the foundation centre, `BunkerStateUpdateDelay` sets the install cadence, and `BunkerableAnyway` waives the static admission checks)
+- [Customize repair buildings](phobos-custom-unit-repair.md) (`Units.RepairRate`, `Units.RepairStep`, `Units.RepairPercent` and `Units.UseRepairCost` tune depot, hospital, reload and armory service)
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` per warhead and globally, and the airborne `DamageSelf` fix)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in a `[Projectiles]` entry)
 - [Custom explosion behaviour](phobos-explodes-customization.md) (`Explodes.KillPassengers` and `Explodes.DuringBuildup`, globally and per type)
