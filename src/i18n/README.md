@@ -146,8 +146,9 @@ is explained at the top of [`mod.rs`](mod.rs).
   text is kept. A game in Traditional Chinese shows its own text in Simplified characters
   when the player chooses 简体中文, converted with
   [`zh-Hant-Hans.tsv`](zh-Hant-Hans.tsv), a table made from
-  [OpenCC](https://github.com/BYVoid/OpenCC) (Apache License 2.0); a few misspellings in
-  the game's own text, such as the Bay of Pigs map's 豬纙灣, are corrected in
+  [OpenCC](https://github.com/BYVoid/OpenCC) (Apache License 2.0). A few characters and
+  phrases the table keeps or converts wrongly, such as 砲 (炮) and 沿著 (沿着), and the
+  misspellings in the game's own text, such as the Bay of Pigs map's 豬纙灣, are added in
   [`chinese.rs`](chinese.rs). A game label that the
   English file also has is VERA's own wording, and is used in every language.
 - **The README and project page** are `docs/readme/README.<code>.md` and `docs/<code>/index.md`.

@@ -1839,6 +1839,29 @@ mod tests {
         assert_eq!(csf.text("NAME:WEEK35"), "猪猡湾（2-6）");
     }
 
+    /// The howitzer, which the game's Traditional text names 榴彈砲 with a
+    /// Taiwan form the table keeps, shows as 榴弹炮 in 简体中文, its
+    /// briefing's particles as 着, and a misspelt line as what it means.
+    #[test]
+    fn the_howitzer_shows_as_its_simplified_name() {
+        let mut csf = crate::assets::csf_file::test_csf(&[
+            ("NAME:HOWI", "榴彈砲"),
+            ("VOX:MT1DS07", "現在命令您的部隊沿著馬路往下走。"),
+            (
+                "MSG:PLANNINGMODEHETEROSEL",
+                "所有選擇部隊必須必須於相同路徑點路線",
+            ),
+            ("GUI:ShortGame", "快速遊戲"),
+        ]);
+        apply_catalog(&shipped_catalog("zh-CN"), &mut csf, false);
+        assert_eq!(csf.text("NAME:HOWI"), "榴弹炮");
+        assert_eq!(csf.text("VOX:MT1DS07"), "现在命令您的部队沿着马路往下走。");
+        assert_eq!(
+            csf.text("MSG:PLANNINGMODEHETEROSEL"),
+            "所有选择部队必须于相同路径点路线"
+        );
+    }
+
     /// A mod can rename VERA's own labels too, including counted labels.
     #[test]
     fn mod_strings_rename_veras_own_labels() {
