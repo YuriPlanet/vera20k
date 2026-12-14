@@ -539,6 +539,9 @@ pub struct RetailOptionsProfile {
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
     upgrade_symbols: bool,
+    /// `[VERA] ActiveProfile=`: slug identifier of the currently active Play
+    /// Profile (empty means the built-in `"default"` profile).
+    active_profile: String,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -676,6 +679,7 @@ impl Default for RetailOptionsProfile {
             left_support_power_numbers: false,
             build_perimeter: true,
             upgrade_symbols: true,
+            active_profile: String::new(),
         }
     }
 }
@@ -693,7 +697,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 77 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 78 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1051,6 +1055,8 @@ impl RetailOptionsProfile {
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
             self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
+            let active_profile = vera.read_string("ActiveProfile", &self.active_profile, 64);
+            self.set_active_profile_id(&active_profile);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1413,6 +1419,7 @@ impl RetailOptionsProfile {
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
                 ("Font", self.font.ini_value().to_owned()),
+                ("ActiveProfile", self.active_profile.clone()),
             ],
         }
     }
@@ -1938,6 +1945,44 @@ impl RetailOptionsProfile {
     /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
     pub fn upgrade_symbols(&self) -> bool {
         self.upgrade_symbols
+    }
+
+    /// Update `[VERA] UpgradeSymbols=`.
+    pub fn set_upgrade_symbols(&mut self, on: bool) {
+        self.upgrade_symbols = on;
+    }
+
+    /// Currently active Play Profile id (`"default"` when unset).
+    pub fn active_profile_id(&self) -> &str {
+        if self.active_profile.is_empty() {
+            crate::util::play_profiles::DEFAULT_PROFILE_ID
+        } else {
+            self.active_profile.as_str()
+        }
+    }
+
+    /// Record the active Play Profile id (empty or `"default"` clears the key).
+    pub fn set_active_profile_id(&mut self, id: &str) {
+        let trimmed = id.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case(crate::util::play_profiles::DEFAULT_PROFILE_ID)
+        {
+            self.active_profile.clear();
+        } else {
+            self.active_profile = crate::util::play_profiles::slugify_id(trimmed);
+        }
+    }
+
+    /// Update the extra skirmish rule toggles exposed in Skirmish Game Options.
+    pub fn set_skirmish_rule_switches(
+        &mut self,
+        original_ai: bool,
+        building_production_queue: bool,
+        auto_repair: bool,
+    ) {
+        self.original_ai = original_ai;
+        self.building_production_queue = building_production_queue;
+        self.auto_repair = auto_repair;
     }
 
     /// Whether an Options page box shows ticked from the profile: false for
@@ -3800,5 +3845,24 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(!read(b"[VERA]\nUpgradeSymbols=no\n").upgrade_symbols());
         let profile = read(b"[VERA]\nUpgradeSymbols=no\n");
         assert!(!read(&profile.transform_settings(b"")).upgrade_symbols());
+    }
+
+    #[test]
+    fn active_profile_defaults_to_default_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert_eq!(read(b"").active_profile_id(), "default");
+        let mut profile = read(b"[VERA]\nActiveProfile=classic-yr\n");
+        assert_eq!(profile.active_profile_id(), "classic-yr");
+        assert_eq!(
+            read(&profile.transform_settings(b"")).active_profile_id(),
+            "classic-yr"
+        );
+        profile.set_active_profile_id("Default");
+        assert_eq!(profile.active_profile_id(), "default");
+        assert_eq!(
+            read(&profile.transform_settings(b"")).active_profile_id(),
+            "default"
+        );
     }
 }
