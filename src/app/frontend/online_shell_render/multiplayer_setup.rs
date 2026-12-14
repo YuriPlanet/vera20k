@@ -1283,6 +1283,18 @@ fn roster_random_marker(column: SetupColumn, choice: &SetupChoice) -> bool {
     }
 }
 
+/// VERA's Start button while the host's countdown runs: its face reads Abort,
+/// in place of the page's CSF caption. Out of a countdown the label is that
+/// caption's key, which the page's own caption words.
+fn start_face(view: &SetupView, id: u16) -> Option<String> {
+    if id != START {
+        return None;
+    }
+    let label = view.start_label.as_ref()?;
+    let caption_key = view.page().button(id).map(|spec| spec.csf_key);
+    (caption_key != Some(label.as_str())).then(|| label.clone())
+}
+
 /// The room's own texts for its widgets: the lists' faces, the page
 /// buttons' captions and the trackbars' values the room words itself, and
 /// its statics' words: the column labels, the roster's page line, its
@@ -1336,6 +1348,9 @@ fn widget_text(
                 .text
                 .clone(),
         );
+    }
+    if let Some(label) = start_face(view, id) {
+        return Some(label);
     }
     if let Some(spec) = view.page().button(id) {
         let key = spec.csf_key;
@@ -1571,6 +1586,24 @@ mod tests {
         ai.ai = true;
         ai.ping_ms = Some(400);
         assert!(room_picture(&ai_ping, i32::from(ROW_PING)).is_none());
+        let counting = SetupView {
+            start_label: Some("Abort".into()),
+            ..view(Some(2))
+        };
+        assert_eq!(start_face(&counting, START).as_deref(), Some("Abort"));
+        assert_eq!(start_face(&counting, CHOOSE_MAP), None);
+        assert_eq!(start_face(&view(Some(2)), START), None);
+        // Out of a countdown the face is the page's worded caption, never
+        // the raw key.
+        let idle = SetupView {
+            start_label: Some("GUI:StartGame".into()),
+            ..view(Some(2))
+        };
+        assert_eq!(
+            idle.page().button(START).map(|spec| spec.csf_key),
+            Some("GUI:StartGame")
+        );
+        assert_eq!(start_face(&idle, START), None);
         assert!(matches!(
             room_picture(&known, i32::from(BADGE)),
             Some(Picture::Badge("badge-12"))
