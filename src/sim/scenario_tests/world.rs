@@ -37,6 +37,8 @@ mod jumpjet_cruise_retail_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 pub(super) mod jumpjet_infantry_tests;
 #[cfg(all(test, tests_sim_headless_world))]
+mod jumpjet_playfield_retail_tests;
+#[cfg(all(test, tests_sim_headless_world))]
 mod move_sound_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod ore_spread_oracle_tests;

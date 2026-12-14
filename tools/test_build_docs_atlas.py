@@ -33,8 +33,6 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 "  - extension: Kratos\n"
                 "    state: planned\n"
                 "    experimental: true\n"
-                "  - extension: VeraX\n"
-                "    state: in-progress\n"
                 "    default-off: true\n"
                 "  - extension: NPBug\n"
                 "    state: not-applicable\n"
@@ -67,11 +65,7 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 {"extension": "Ares", "state": "unknown", "optional": False},
                 {
                     "extension": "Kratos", "state": "planned",
-                    "optional": False, "experimental": True,
-                },
-                {
-                    "extension": "VeraX", "state": "in-progress",
-                    "optional": False, "default-off": True,
+                    "optional": False, "experimental": True, "default-off": True,
                 },
                 {"extension": "NPBug", "state": "not-applicable", "optional": False},
             ]

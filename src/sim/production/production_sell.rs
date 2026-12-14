@@ -977,6 +977,7 @@ pub fn sell_stage_zero(
             &sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             sim.map.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             id,

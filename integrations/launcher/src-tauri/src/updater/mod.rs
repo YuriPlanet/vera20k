@@ -603,7 +603,7 @@ pub fn install_downloaded_launcher(
     let dl_dir = downloads_dir();
     let (canon_file, lower_name) = validate_downloaded_installer_in_dir(raw_path, &dl_dir)?;
     if !lower_name.starts_with("vera20k-launcher-") {
-        return Err("Selected file is not a VERA 20000 LAUNCHER installer.".to_string());
+        return Err("Selected file is not a VERA20K Launcher installer.".to_string());
     }
 
     #[cfg(windows)]

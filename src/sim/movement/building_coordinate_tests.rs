@@ -108,6 +108,7 @@ fn building_navigation_matches_all_native_dispatch_and_direction_rows() {
             object,
             &contacts(input),
             requester,
+            false,
             || {
                 let mut c = coord(&input["requester"]);
                 match input["requester_kind"].as_str() {
@@ -194,9 +195,7 @@ fn building_navigation_capture_command_preserves_the_native_dock_coordinate() {
         .unwrap()
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
-    sim.substrate
-        .entities
-        .insert_pair((engineer, engineer_hot));
+    sim.substrate.entities.insert_pair((engineer, engineer_hot));
     sim.substrate
         .entities
         .status_mut_for_test(engineer_id)
@@ -315,6 +314,47 @@ fn building_navcom_reads_live_type_requester_and_radio_slots_after_restore() {
         checked += 1;
     }
     assert_eq!(checked, 136, "representable live Foot-requester cases");
+}
+
+/// Phobos 0x447BE3: `GetDockCoord` returns `GetCenterCoords()` for a bunker
+/// whose foundation width is odd. `GetCenterCoords` is the centre cell of a
+/// discrete foundation, so the requester-coordinate callback must not run.
+#[test]
+fn odd_width_bunker_docks_at_the_center_without_asking_for_the_requester() {
+    let ini = IniFile::from_str(
+        "[BuildingTypes]\n0=BUILDING\n\
+         [BUILDING]\nStrength=1000\nArmor=heavy\nBunker=yes\n",
+    );
+    let art = IniFile::from_str("[BUILDING]\nFoundation=3x3\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let object = rules.object("BUILDING").unwrap();
+    let center = DriveCoord {
+        x: 10 * 256 + 128,
+        y: 10 * 256 + 128,
+        z: 3,
+    };
+    let mut asked = false;
+    let result = dock_coordinate(
+        DriveCoord {
+            x: center.x - 500,
+            y: center.y - 500,
+            z: center.z,
+        },
+        center,
+        object,
+        &Contacts::with_capacity(0),
+        Some(1),
+        true,
+        || {
+            asked = true;
+            Ok(center)
+        },
+    );
+    assert_eq!(result.unwrap(), center);
+    assert!(
+        !asked,
+        "odd foundations have no approach-dependent sub-cell"
+    );
 }
 
 /// game.exe's Mission_Unload (`0x00449530`) sends a non-Drive product to

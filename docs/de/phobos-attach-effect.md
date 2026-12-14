@@ -190,6 +190,25 @@ BunkerDamageMultiplier=              ; die Stufe des Panzerbunkers
 
 `OccupyDamageMultiplier` und `BunkerDamageMultiplier` sind `BuildingTypeExt`-Schlüssel: VERA20K liest sie nur aus einem `[BuildingTypes]`-Abschnitt, daher übernimmt ein Vehicle-/Infantry-/Aircraft-Abschnitt mit demselben Schlüssel weder den Wert noch schaltet er Phobos ein.
 
+Dieselben `BuildingTypeExt`-Nullable-Regeln decken die Nachlade-Divisoren der Kampfstufen und die Wandgeräusche eines Panzerbunkers ab:
+
+```ini
+[CombatDamage]
+OccupyROFMultiplier=1.0              ; globaler Nachlade-Divisor der Besatzung
+BunkerROFMultiplier=1.0              ; globaler Nachlade-Divisor des Panzerbunkers
+[AudioVisual]
+BunkerWallsUpSound=                  ; globales Geräusch beim Einsteigen
+BunkerWallsDownSound=                ; globales Geräusch beim Aussteigen
+[BARRACKS]
+OccupyROFMultiplier=                 ; fehlt: erbt [CombatDamage]
+[BUNKER]
+BunkerROFMultMultiplier=             ; Phobos-Schreibweise; fehlt: erbt [CombatDamage]
+BunkerWallsUpSound=                  ; fehlt: erbt [AudioVisual]
+BunkerWallsDownSound=                ; fehlt: erbt [AudioVisual]
+```
+
+`BunkerROFMultMultiplier` behält das doppelte `Mult` aus Phobos und gilt nur für Gebäude. Fehlt ein Geräusch, gilt die globale Einstellung. Ohne gleichnamigen Eintrag in der Soundliste schalten `none` und `<none>` das Geräusch ab. Andere unbekannte Namen wie `<default>` lassen die vorherige Auswahl bestehen. Alle vier Schlüssel folgen `[General] Phobos=`.
+
 ## Wo VERA20K es besitzt
 
 - `rules/attach_effect.rs`: der `[AttachEffectTypes]`-Katalog (`AttachEffectTypeClass`, ein `Enumerable`, dessen Einträge bei jedem erreichten Regeldurchlauf ihren eigenen Abschnitt neu lesen und dabei den vorherigen Wert für einen fehlenden Schlüssel beibehalten).
@@ -197,10 +216,14 @@ BunkerDamageMultiplier=              ; die Stufe des Panzerbunkers
 - `rules/warhead_type.rs`, `rules/weapon_type.rs` und `rules/object_type.rs`: die Sprengkopf-, Waffen- und TechnoType-seitigen `AttachEffect.*`-Listen sowie `OpenTopped.CheckTransportDisableWeapons`.
 - `sim/attach_effect.rs`: Der Timing-Status einer Instanz und der AI-Walk pro Frame – anfängliche Verzögerung, Verzögerung bei der Neuerstellung, Daueraktualisierung, Dauertick und die Animation, die jeder Effekt zeigt (`AttachEffectClass::AI`).
 - `sim/attach_effect/combat.rs`: ein gemeinsamer `AttachEffectAttachInfo`-Durchgang für Sprengkopfdetonationen und Waffenfeuer; `sim/combat/world_fire.rs` ruft den Waffendurchgang bei `FireAt_BeforeTruelyFire` auf.
+- `sim/combat/world_fire.rs` und `sim/combat/rof.rs`: die Schadens- und Nachlade-Stufen der Besatzung und des Panzerbunkers lesen die Nullable-Werte des Gebäudetyps und fallen auf `[CombatDamage]` zurück.
+- `sim/docking/bunker_link.rs`: die Wandgeräusche beim Ein- und Aussteigen lesen das Geräusch des Gebäudetyps und fallen auf `[AudioVisual]` zurück.
 - `sim/game_entity/attach_effect.rs`: die trägerseitigen Befestigungsstellen (`CreateAndAttach` Gate, Stacking Counts, Source House).
 - `sim/combat/world_receiver.rs`: Schadenszeit-Waffen – verfallen/Rachewaffen bei Tod (`0x702050`), reflektieren Schaden und den Durchgang pro Ziel, der AttachEffect-Listen und kritische Treffer vor dem nativen Bereichsschaden ausführt (`BulletClass_Detonate 0x46920B`, `MapClass_DamageArea 0x489286`).
 - `sim/combat/fire_error.rs` und das waffenseitige Tor: `Required`/ `Disallowed` Typen und Gruppen, Zählungen, `CheckOnFirer`, `IgnoreFromSameSource`, `SameSourceOnly`, `Required.Any`/ `Disallowed.Any`, `Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`); `DisableWeapons` antwortet Rearm (`0x6FC0C5`) und `OpenTopped.CheckTransportDisableWeapons` antwortet OutOfRange nach T32/T33 und vor T34 (`0x6FC5C7`).
 - Darstellung: Der Tönungsblock speist die vorhandene Schadens-Tönungsspur; der `ForceDecloak` eines Trägers durchläuft die Original-Cloak-Übergänge.
+
+Mit `ApplyPerTargetEffectsOnDetonate=yes` wirken Effekte auf einzelne Ziele vor der Hauptwirkung, etwa der Gedankenkontrolle. Bei positivem `CellSpread` wird jedes Boden- und Luftziel in Reichweite einmal geprüft.
 
 ## Reste
 
@@ -208,4 +231,3 @@ BunkerDamageMultiplier=              ; die Stufe des Panzerbunkers
 - `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.
 - `Duration.ApplyFirepowerMult` und `Duration.ApplyArmorMultOnTarget` falten die aktuelle Feuerkraft des Aufrufers und die aktuelle Panzerung des Ziels in `RefreshDuration`, auch bei einer Override-Dauer. Eine aktualisierte Animation folgt `Animation.ResetOnReapply`; ein temporal eingefrorenes Ziel wendet `Animation.TemporalAction` in seinem Temporal-Durchlauf an; und eine kumulative Liste mit `CumulativeAnimations.RestartOnChange=no` ändert den Typ der vorhandenen AnimClass an Ort und Stelle und behält den Prozentwert durch `End`. `DiscardOn.OwnerChange.IgnoreRevertOnExit` liest das Transport-Exit-Revert-Latch, aber VERA20K setzt `Passengers.SyncOwner_RevertOnExit` derzeit nirgends, sodass dieser Zweig bis zum Producer ruht.
 - Der Dauer-Panzerungsfaktor faltet jetzt die Einheitenpanzerung, die Kategorie-Panzerung des Besitzerlandes, das unbedingte AttachEffect-Produkt und die STRONGER-Rangstufe; bei der Konstruktion multipliziert zusätzlich der eigene unbedingte `ArmorMultiplier` des neuen Typs in diesen Divisor, und ein erneutes Anhängen wendet seinen eigenen `DurationOverrides`-Wert an. Der bedingte AttachEffect-Panzerungszweig, dessen Chance pro Effekt mit Sprengkopf und Quellhaus gezogen wird, fehlt noch. Der Feuerkraftfaktor faltet jetzt die Besatzungs-, Bunker- und typbezogenen Open-Topped-/Transport-Stufen über ihren Globals.
-- Der Pro-Ziel-Pass läuft nur im normalen Schadensarm der Kugeldetonation und `DamageArea`; ein Sprengkopf an einem Spezialarm (Ivan-Bombe, Gedankenkontrolle, Zeit-, Bewegungs-, ...) überspringt seine zielbezogenen Effekte und Präfixzüge.

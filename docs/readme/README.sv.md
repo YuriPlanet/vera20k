@@ -98,7 +98,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Redigera VERA.INI och ange din spelmapp i GameDir innan du kör:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 Nu borde spelet starta. Ha så kul med att utveckla och testa det!
@@ -223,7 +223,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [WebAssembly-förhandsversion](../en/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
 - [Moddningsguide](../en/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
 - [INI-profiler](../en/ini-roots.md): välja regel-, grafik- och AI-filer.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) och [VeraX](../en/verax.md): stöd för tilläggen och deras begränsningar.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) och [NPatch](../en/npatch.md): stöd för tilläggen och deras begränsningar.
 - [Motoröversikt](../en/index.md): kodens upplägg och hur motorns delar hänger ihop.
 - [Utvecklarverktyg](../../tools/README.md): byggen, tester och granskning av spelresurser.
 - [Karttester](../../tools/map_observation.md): skriptade scenarier, skärmbilder och observationer av matcher.

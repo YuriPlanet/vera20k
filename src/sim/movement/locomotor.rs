@@ -87,7 +87,7 @@ pub struct LocomotorState {
     /// cached on the active object. `Bridge` is the Ground layer with the
     /// Foot's OnBridge set. A Fly or Jumpjet answers its layer from its
     /// height and a Rocket as Air (`world::entity_layer`); nothing reads a
-    /// Fly's or Rocket's cache, and only VeraX AutoLoad reads a Jumpjet's.
+    /// Fly's or Rocket's cache, and only VERA's AutoLoad reads a Jumpjet's.
     layer: MovementLayer,
     /// Stay airborne after reaching destination (BalloonHover=yes).
     balloon_hover: bool,

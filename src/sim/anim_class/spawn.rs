@@ -1065,10 +1065,9 @@ pub(crate) fn trigger_play_anim_at_cell(
 /// RESIDUAL: a local anim runs the whole AnimClass::AI, as gamemd's does.
 /// A MoveFlash type that damages, leaves a scorch or crater, spawns
 /// particles, a `TrailerAnim=` or a `Next=` anim or marks `MakeInfantry=`
-/// cells would change the clicking game alone, as in gamemd. A
-/// `Layer=Ground` one keeps its own list (`DisplayLayers::local_ground`),
-/// so it moves no shared member, but draws after every Ground member
-/// rather than at its sort key. Retail RING does none of these.
+/// cells would change the clicking game alone, as in gamemd. Each layer keeps
+/// its local anims in its own list (`DisplayLayers::local_members`), so a
+/// local anim moves no shared member. Retail RING does none of these.
 pub(crate) fn spawn_move_flash(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,

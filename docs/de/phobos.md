@@ -36,12 +36,6 @@ Online stimmen die Teilnehmer sie über `settings.phobos` und die gemeinsame INI
 Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 [NPatch](npatch.md#cross-extension-compatibility).
 
-Bei aktivem Phobos erscheint oben rechts in der taktischen Ansicht folgender Hinweis in Rot auf Schwarz.
-
-```
-Phobos v0.5.0.0-alpha1. Please test the build before shipping.
-```
-
 ### Beispiele für die automatische Erkennung
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
@@ -90,6 +84,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Abwurf-Intervalle im Fallschirmabwurf](phobos-paradrop-delays.md) (`ParadropDelay` und `ParadropEndDelay` zwischen den Abwürfen eines Fallschirmflugzeugs)
 - [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
 - [Optionale aktive Animationen der Raffinerie](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` verwendet die gewöhnlichen Gebäudeanimations-Slots)
+- [Schreddererweiterungen](phobos-grinder-extras.md) (Aufnahme, Ton, die Waffe aus gesammelten Rückerstattungen und die in Build #36 entfernte Rückerstattungsanzeige)
+- [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Digital display](phobos-digital-display.md) (numerische Werte für Gesundheit/Munition/Ladung/Timer in der Nähe der Gesundheitsleiste)
 - [Placement preview](phobos-placement-preview.md) (Aufbau von Kunstwerken und Rastertransluzenz beim Platzieren)
 - [Benutzerdefinierte Insignien](phobos-custom-insignia.md) (`[InsigniaTypes]`, Formen und Frames pro Typ, Turm-/Passagiervarianten und Zeichnungsversätze)
@@ -125,6 +121,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Sekundärfeuer-Sequenzen nur an Land](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` hält `SecondaryFire`/`SecondaryProne` vom Wasser)
 - [Type select for buildings](phobos-building-type-selectable.md) (`BuildingTypeSelectable` für jeden Gebäudetyp)
 - [ZShapePointMove während des Gebäudeaufbaus](phobos-zshape-point-move-buildup.md) (`ZShapePointMove.OnBuildup` behält den Z-Shape-Versatz beim Bauen und Verkaufen)
+- [DeployFire für Gebäude](phobos-building-deploy-fire.md) (`DeployFire`, `DeployFireWeapon` und `DeployFireDelay` feuern die Waffe eines Gebäudes aus `Unload` auf die eigene Zelle)
+- [Kein AlphaImage während des Aufbaus](phobos-building-no-alpha-image-on-buildup.md) (globales und Gebäude-`NoAlphaImageOnBuildup` verstecken das AlphaImage während der Aufbauanimation)
 - [Benutzerdefinierte Verkaufsaufbau-Länge](phobos-sell-buildup-length.md) (`SellBuildupLength` ändert, wie viele Aufbau-Frames ein verkauftes `UndeploysInto=`-Gebäude spielt)
 - [IFV-Typauswahl nach Modus](phobos-ifv-type-select.md) (`TypeSelectUseIFVMode`, global und im Client, sowie `WeaponGroupAsN` je Fahrzeug)
 - [Erweiterte Flugzeugmissionen](phobos-extended-aircraft-missions.md) (Wegpunkte, Wasserziele, Guard/AreaGuard/Attack Move, Schleifenpatrouille, FastScramble und alle `ExtendedAircraftMissions.*`-Schlüssel)
@@ -133,6 +131,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Power plant enhancers](phobos-power-plant-enhancer.md) (`PowerPlantEnhancer.*` Ausgangsverstärkungen, `PowerPlant.DamageFactor` und Platzierungsbereichsringe)
 - [Schadensound von Gebäuden abschalten](phobos-disable-damage-sound.md) (`DisableDamageSound` eines BuildingType unterdrückt den eigenen und den globalen Treffersound)
 - [Überlastungslogik anpassen](phobos-custom-overpower.md) (`Overpower.KeepOnline`, `Overpower.ChargeWeapon` und `ElectricAssaultLevel` setzen die Ladeschwellen der Tesla-Spule)
+- [Verbesserungen am Panzerbunker](phobos-tank-bunker-improvements.md) (ungerade Fundamente nutzen die Fundamentmitte, `BunkerStateUpdateDelay` setzt den Installationsrhythmus und `BunkerableAnyway` erlässt die statischen Zulassungsprüfungen)
 - [Warhead self-damage](phobos-allow-damage-on-self.md) (`AllowDamageOnSelf` pro Gefechtskopf und global, und die luftgestützte `DamageSelf` Lösung)
 - [Projectile gravity](phobos-projectile-gravity.md) (`Gravity=` in einem `[Projectiles]`-Eintrag)
 - [Benutzerdefiniertes Explosionsverhalten](phobos-explodes-customization.md) (`Explodes.KillPassengers` und `Explodes.DuringBuildup`, global und pro Typ)
@@ -163,7 +162,6 @@ Die folgenden Seiten beschreiben Phobos-Funktionen, die sich in VERA20K noch nic
 
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Sidebar positions](phobos-sidebar-gdi.md) (GDI/NOD-Seitenleistenkoordinaten pro Seite)
-- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (weitere Spielerfarben aus `[Colors]`)
 - [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` hinter `[Phobos] ShowFlashOnSelecting`)
 
 ## Originalprojekt und Autoren
@@ -208,7 +206,6 @@ Die hier portierten Funktionen stammen aus:
 - Techno-Typen als andere Teammitglieder (`TeamMember.ConsideredAs`) – **NetsuNegi**.
 - Erntefahrzeug-Steuerung (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate`, `HarvesterScanAfterUnload`) – **Noble Fish**.
 - Globale Standardwerte für `PreventScatter`, `LeptonMindControlOffset` und `MindControlRingOffset` – **Noble_Fish**.
-- Unbegrenzte Gefechtsfarben – **Morton**.
 - Superwaffen-Seitenleiste – **NetsuNegi**, **CrimRecya**.
 - Anpassung der Liegegeschwindigkeit – **TaranDahl**.
 - Sekundärfeuer-Sequenzen nur an Land – **TaranDahl**.
@@ -228,9 +225,8 @@ Die hier portierten Funktionen stammen aus:
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
-- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles` und der Hintergrund des zentrierten Pausenmenüs. Dazu Gebäudeproduktionswarteschlange, Dehardcodierung der Gefechts-KI, Verbote der parallelen KI-Warteschlange, unbegrenzte Gefechtsfarben, Superwaffen-Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo, Kraftwerksverstärker, semantische Aliase für den Locomotor und Auswahlblitz. Schließlich `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, benutzerdefiniertes Explosionsverhalten, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer, die Kette für selbstheilende Gebäude, die Kette für Teammitglieder als andere Typen, die Kette für globale Standardwerte, die Kette für Zielsuch- und Wachreichweiten, den `DisableOveroptimizationInTargeting`-Schalter und die nativen `$Include`/`$Inherits`-Hooks.
+- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles` und der Hintergrund des zentrierten Pausenmenüs. Dazu Gebäudeproduktionswarteschlange, Dehardcodierung der Gefechts-KI, Verbote der parallelen KI-Warteschlange, Superwaffen-Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo, Kraftwerksverstärker, semantische Aliase für den Locomotor und Auswahlblitz. Schließlich `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, benutzerdefiniertes Explosionsverhalten, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer, die Kette für selbstheilende Gebäude, die Kette für Teammitglieder als andere Typen, die Kette für globale Standardwerte, die Kette für Zielsuch- und Wachreichweiten, den `DisableOveroptimizationInTargeting`-Schalter und die nativen `$Include`/`$Inherits`-Hooks.
 - **Krisztiaan** – der Fix für die Hakenreihenfolge bei Schildschaden/Wiederherstellung.
-- **CCDawn** – die Beschreibung des Phobos-Builds oben rechts in der taktischen Ansicht.
 
 Die vollständige Mitwirkendenliste des Projekts finden Sie unter [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md). VERAs Include- und Vererbungsdurchlauf passt auch `IniFile` von ra2-mono an; siehe [INI directives](ini-directives.md#source-mapping).
 

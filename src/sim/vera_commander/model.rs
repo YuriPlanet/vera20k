@@ -838,6 +838,13 @@ pub(crate) struct Profiles {
     pub(crate) occupant_by_pip: BTreeMap<u32, InternedId>,
     /// How a force's fire is weighed (`FocusFire=`): see [`Force::rate_vs`].
     pub focus_fire: bool,
+    /// The fire of the house that weighs a fight and of its enemies, in
+    /// percent of a house whose `Firepower=` and `ROF=` are 1 (`HouseFire=`,
+    /// `commander_bridge::house_fire_percent`): [`ratio`] and [`edge`] scale
+    /// each side's strength by its own, its forces first and the enemy's
+    /// second. 100 each with the key off.
+    pub own_fire: i64,
+    pub enemy_fire: i64,
 }
 
 impl Profiles {
@@ -897,6 +904,8 @@ impl Profiles {
             riders,
             occupant_by_pip,
             focus_fire: true,
+            own_fire: 100,
+            enemy_fire: 100,
         }
     }
 
@@ -1336,12 +1345,13 @@ fn outranged_rate(own: &Profile, their: &Profile) -> i64 {
     }
 }
 
-/// `a`'s strength over `b`'s, in percent, capped at 10000.
+/// `a`'s strength over `b`'s, in percent, capped at 10000: `a` its own
+/// force, `b` the enemy's, each by its side's fire ([`Profiles::own_fire`]).
 pub(crate) fn ratio(a: &Force, b: &Force, profiles: &Profiles) -> i64 {
     // Only the parts that fight each other count ([`Force::engaged`]).
     let (a, b) = (&a.engaged(b, profiles), &b.engaged(a, profiles));
-    let ours = a.strength_vs(b, profiles);
-    let theirs = b.strength_vs(a, profiles);
+    let ours = a.strength_vs(b, profiles) * i128::from(profiles.own_fire.max(1));
+    let theirs = b.strength_vs(a, profiles) * i128::from(profiles.enemy_fire.max(1));
     if theirs <= 0 {
         return if ours > 0 || b.is_empty() { 10000 } else { 100 };
     }
@@ -1349,7 +1359,7 @@ pub(crate) fn ratio(a: &Force, b: &Force, profiles: &Profiles) -> i64 {
 }
 
 /// The strength of `army` over `enemy` as a fraction, uncapped:
-/// millionths.
+/// millionths, each by its side's fire ([`Profiles::own_fire`]).
 pub(crate) fn edge(army: &Force, enemy: &Force, profiles: &Profiles) -> i128 {
     // Only the parts that fight each other count ([`Force::engaged`]): a
     // unit that neither hurts the enemy nor is hurt by it adds nothing.
@@ -1357,8 +1367,8 @@ pub(crate) fn edge(army: &Force, enemy: &Force, profiles: &Profiles) -> i128 {
         &army.engaged(enemy, profiles),
         &enemy.engaged(army, profiles),
     );
-    let ours = army.strength_vs(enemy, profiles);
-    let theirs = enemy.strength_vs(army, profiles).max(1);
+    let ours = army.strength_vs(enemy, profiles) * i128::from(profiles.own_fire.max(1));
+    let theirs = enemy.strength_vs(army, profiles).max(1) * i128::from(profiles.enemy_fire.max(1));
     ours * 1_000_000 / theirs
 }
 

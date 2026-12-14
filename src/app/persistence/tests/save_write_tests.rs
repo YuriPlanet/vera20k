@@ -23,7 +23,7 @@ fn snapshot(description: &str, timestamp: u64) -> Vec<u8> {
 }
 
 #[test]
-#[cfg(not(any(feature = "phobos", feature = "verax")))]
+#[cfg(not(feature = "phobos"))]
 fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path() {
     use super::save_migration::SaveMigrationError;
 
@@ -94,7 +94,7 @@ fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path() {
 }
 
 #[test]
-#[cfg(not(any(feature = "phobos", feature = "verax")))]
+#[cfg(not(feature = "phobos"))]
 fn conversion_preserves_the_replaced_slot_and_takes_the_current_rules() {
     use super::save_migration::SaveMigrationError;
     use crate::sim::snapshot::migration;

@@ -1365,18 +1365,25 @@ fn unit_building_click_action_with(
         )
         || target_status.is_warped_out()
         || target.category() != EntityCategory::Structure
-        || crate::sim::radio::receive::can_load_query(
-            occupancy,
-            entities,
-            interner,
-            alliances,
-            ares_tunnels,
-            target_id,
-            actor_id,
-            rules,
-        ) != crate::sim::radio::RadioResponse::Roger
     {
         return None;
+    }
+    let target_obj = interner.object_type(target.type_ref(), rules)?;
+    if crate::sim::radio::receive::can_load_query(
+        occupancy,
+        entities,
+        interner,
+        alliances,
+        ares_tunnels,
+        target_id,
+        actor_id,
+        rules,
+    ) != crate::sim::radio::RadioResponse::Roger
+    {
+        // UnitClass::What_Action hook 0x740134: a `Grinding` target that the
+        // receiver refuses answers NoEnter; any other target leaves the base
+        // action. Phobos-off keeps the stock Select action instead.
+        return (rules.phobos() && target_obj.grinding).then_some(EntryClickAction::NoEnter);
     }
     if interner.object_type(actor.type_ref(), rules)?.movement_zone
         == crate::rules::locomotor_type::MovementZone::Fly
@@ -1384,14 +1391,21 @@ fn unit_building_click_action_with(
         return Some(EntryClickAction::NoEnter);
     }
     {
-        let target_obj = interner.object_type(target.type_ref(), rules)?;
-        Some(
-            if target_obj.grinding || (rules.ra2() && target_obj.cloning) {
+        if target_obj.grinding && rules.phobos() {
+            let admitted = crate::sim::building_entry::can_grind_techno(
+                entities, interner, alliances, target_id, actor_id, rules,
+            );
+            return Some(if admitted {
                 EntryClickAction::Grind
             } else {
-                EntryClickAction::Enter
-            },
-        )
+                EntryClickAction::NoEnter
+            });
+        }
+        Some(if target_obj.grinding || (rules.ra2() && target_obj.cloning) {
+            EntryClickAction::Grind
+        } else {
+            EntryClickAction::Enter
+        })
     }
 }
 
@@ -1408,14 +1422,15 @@ fn unit_building_click_action_with(
 ///   RA2 mode it runs for every base action that reaches it: an armed
 ///   tank, whose base action over an ally's building is 0, enters that
 ///   ally's Service Depot.
-/// - An Infantryman's passenger row comes first; only when it leaves the
-///   base action Select does the grinder row (`0x0051F0AF..0x0051F111`)
-///   answer, without asking: a `Grinding=` building (`+0x16AD`) that is
-///   not 1x1-with-undeploy (IsStrange vt+0x80, `0x00457620`) answers Grind
-///   when the player owns it (GetOwningHouse `+0x21C` against PlayerPtr
-///   `0x00A83D4C`), else NoEnter. An Engineer's own arm answers before
-///   both ([`Self::engineer_building_action`]); its other building rows
-///   have their own owners.
+/// - An Infantryman's grinder row (`0x0051F0AF..0x0051F111`) runs before the
+///   passenger row for Select: stock answers Grind when the target owner is
+///   PlayerPtr (`0x00A83D4C`) and IsStrange (`0x00457620`) is clear, and
+///   NoEnter for another owner; a 1x1-with-undeploy target falls through to
+///   its passenger row. Phobos' `0x51F0AF` hook instead requires an allied
+///   target, no warp and (`Grinding.AllowAllies` or Select), allows the 1x1
+///   target, and answers Grind/NoEnter from `CanGrindTechno`. An Engineer's
+///   own arm answers before both ([`Self::engineer_building_action`]); its
+///   other building rows have their own owners.
 /// - The passenger rows: [`Self::passenger_click_action`].
 /// - A Carryall's Tote rung ([`Self::carryall_tote_action`]) runs for base
 ///   action Select over an allied Unit; Aircraft ClickedAction
@@ -1542,7 +1557,7 @@ pub fn entry_click_action_with(
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
     let actor = entities.get(actor_id)?;
-    let target = entities.get(target_id)?;
+    let (target, target_status) = entities.get_with_status(target_id)?;
     let select = base == EntryBaseAction::Select;
     match actor.category() {
         EntityCategory::Unit => {
@@ -1567,7 +1582,12 @@ pub fn entry_click_action_with(
                 None
             }
             .filter(|&action| select || action != EntryClickAction::NoEnter);
-            if building == Some(EntryClickAction::NoEnter) {
+            if building == Some(EntryClickAction::NoEnter)
+                || building == Some(EntryClickAction::Grind)
+            {
+                // A Grinding target answers Grind (`UnitClass::What_Action_OnObject`
+                // hook 0x740134); the passenger row below would otherwise turn a
+                // grinder with free passenger capacity into Enter.
                 return building;
             }
             passenger_click_action(
@@ -1587,6 +1607,45 @@ pub fn entry_click_action_with(
             .or(building)
         }
         EntityCategory::Infantry => {
+            let target_obj = interner.object_type(target.type_ref(), rules)?;
+            if target.category() == EntityCategory::Structure
+                && target_obj.grinding
+                && control.can_order(actor.owner())
+            {
+                if rules.phobos() {
+                    // Phobos 0x51F0AF: the grinder row runs before the
+                    // passenger row and needs an allied target, no warp and
+                    // no 1x1-with-undeploy exclusion (the hook removes the
+                    // stock IsStrange gate). It answers for Select, or for
+                    // another base action when Grinding.AllowAllies is set.
+                    if target_status.is_warped_out() {
+                        return Some(EntryClickAction::NoEnter);
+                    }
+                    if alliances.is_allied(interner, actor.owner(), target.owner())
+                        && (target_obj.grinding_allow_allies || select)
+                    {
+                        return Some(
+                            if crate::sim::building_entry::can_grind_techno(
+                                entities, interner, alliances, target_id, actor_id, rules,
+                            ) {
+                                EntryClickAction::Grind
+                            } else {
+                                EntryClickAction::NoEnter
+                            },
+                        );
+                    }
+                } else if select && !target_obj.is_1x1_with_undeploy() {
+                    // Stock 0x51F0AF answers Grind only for the current
+                    // player's own building. Other owners answer NoEnter; a
+                    // 1x1-with-undeploy target falls through to its passenger
+                    // row.
+                    return Some(if control.native_current_player(target.owner()) {
+                        EntryClickAction::Grind
+                    } else {
+                        EntryClickAction::NoEnter
+                    });
+                }
+            }
             if let Some(action) = passenger_click_action(
                 occupancy,
                 entities,
@@ -1603,16 +1662,28 @@ pub fn entry_click_action_with(
             ) {
                 return Some(action);
             }
-            let target_obj = interner.object_type(target.type_ref(), rules)?;
             (select
                 && target.category() == EntityCategory::Structure
+                && !target_status.is_warped_out()
                 && (target_obj.grinding || (rules.ra2() && target_obj.cloning))
                 && control.can_order(actor.owner())
                 && !target_obj.is_1x1_with_undeploy())
             .then(|| {
-                // The delegated form of the 0x0051F0AF ownership check
-                // keeps the infantry and its Grinder in the same House.
-                if actor.owner() == target.owner()
+                // Phobos 0x51F0AF: a Grinding target the grinder admits (and
+                // the owner/alliance lists permit) answers Grind; otherwise
+                // NoEnter. The target owner no longer has to be controllable
+                // by the local player, so an ally's grinder can be entered.
+                if target_obj.grinding {
+                    if alliances.is_allied(interner, actor.owner(), target.owner())
+                        && crate::sim::building_entry::can_grind_techno(
+                            entities, interner, alliances, target_id, actor_id, rules,
+                        )
+                    {
+                        EntryClickAction::Grind
+                    } else {
+                        EntryClickAction::NoEnter
+                    }
+                } else if actor.owner() == target.owner()
                     && control
                         .local_command_house()
                         .is_some_and(|player| control.can_order_from(target.owner(), player))
@@ -2621,7 +2692,16 @@ impl Simulation {
             return Some(if !full {
                 EngineerBuildingAction::Repair(true)
             } else if object.grinding || (rules.ra2() && object.cloning) {
-                EngineerBuildingAction::EnterGrinder
+                if rules.phobos()
+                    && object.grinding
+                    && !self.can_grind_techno(target_id, actor_id, rules)
+                {
+                    // Phobos 0x51E63A: an inadmissible grinder answers
+                    // NoGRepair, which VERA's no-order action represents.
+                    EngineerBuildingAction::NoEnter
+                } else {
+                    EngineerBuildingAction::EnterGrinder
+                }
             } else {
                 EngineerBuildingAction::Repair(false)
             });
@@ -3984,4 +4064,3 @@ impl Simulation {
         )
     }
 }
-

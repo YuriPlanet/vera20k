@@ -598,6 +598,27 @@ impl ObjectType {
         self.reveal_to_all_radius
     }
 
+    /// Phobos `BuildingTypeExt::DeployFireDelay`: the configured gap between
+    /// building deploy-fire attempts, or `None` for the native
+    /// `RandomRanged(0, 2) + 14`.
+    pub fn deploy_fire_delay(&self) -> Option<i32> {
+        self.deploy_fire_delay
+    }
+
+    /// Phobos `BuildingClass_Mission_Unload_DeployFire` reaches its arm only
+    /// when the building is neither a `GapGenerator=`, nor a `Factory=` (whose
+    /// primary-factory self action owns the click). Actual passengers keep the
+    /// stock unload arm ahead of it; an empty `Passengers=` capacity does not.
+    pub fn building_deploy_fire_admitted(&self) -> bool {
+        self.deploy_fire && !self.gap_generator && !self.has_factory()
+    }
+
+    /// Phobos `BuildingTypeExt::NoAlphaImageOnBuildup`: the per-type answer,
+    /// or `None` to inherit `[AudioVisual] NoAlphaImageOnBuildup=`.
+    pub fn no_alpha_image_on_buildup(&self) -> Option<bool> {
+        self.no_alpha_image_on_buildup
+    }
+
     /// Ares `SpyEffect.RevealProduction`, which the status text asks.
     pub fn spy_reveals_production(&self) -> bool {
         self.infiltration.reveal_production
@@ -1087,6 +1108,36 @@ impl ObjectType {
     /// `[CombatDamage] BunkerDamageMultiplier=`.
     pub fn bunker_damage_multiplier(&self) -> Option<f32> {
         self.bunker_damage_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingOccupyROFMult`; `None` inherits
+    /// `[CombatDamage] OccupyROFMultiplier=`.
+    pub fn occupy_rof_multiplier(&self) -> Option<f32> {
+        self.occupy_rof_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingBunkerROFMult`; `None` inherits
+    /// `[CombatDamage] BunkerROFMultiplier=`.
+    pub fn bunker_rof_multiplier(&self) -> Option<f32> {
+        self.bunker_rof_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BunkerWallsUpSound`; `None` inherits
+    /// `[AudioVisual] BunkerWallsUpSound=`.
+    /// `Some(None)` explicitly silences the cue.
+    pub fn bunker_walls_up_sound(&self) -> Option<Option<&str>> {
+        self.bunker_walls_up_sound
+            .as_ref()
+            .map(|cue| cue.as_deref())
+    }
+
+    /// Phobos `BuildingTypeExt::BunkerWallsDownSound`; `None` inherits
+    /// `[AudioVisual] BunkerWallsDownSound=`.
+    /// `Some(None)` explicitly silences the cue.
+    pub fn bunker_walls_down_sound(&self) -> Option<Option<&str>> {
+        self.bunker_walls_down_sound
+            .as_ref()
+            .map(|cue| cue.as_deref())
     }
 
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`; `None` inherits
@@ -1808,6 +1859,17 @@ impl ObjectType {
         // ctor710FA5=-1. Unknown/empty later reads retain a valid override.
         self.mind_cleared_sound = section
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
+        if self.category == ObjectCategory::Building {
+            let wall_cue = |key| {
+                section.and_then(|section| {
+                    crate::rules::phobos_switch::phobos_read(|| {
+                        SoundRegistry::read_nullable_reference(Some(sounds), section, key)
+                    })
+                })
+            };
+            self.bunker_walls_up_sound = wall_cue("BunkerWallsUpSound");
+            self.bunker_walls_down_sound = wall_cue("BunkerWallsDownSound");
+        }
         // The Ares TypeExt sound keys bind only for Rules read the Ares way.
         if !crate::rules::ares_switch::ares_way() {
             return;
@@ -1911,6 +1973,7 @@ impl ObjectType {
             .promotion_sounds
             .iter()
             .chain(&self.cloak_sounds)
+            .chain([&self.bunker_walls_up_sound, &self.bunker_walls_down_sound])
             .flatten();
         let airstrike_voices = [false, true]
             .into_iter()

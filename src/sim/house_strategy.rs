@@ -21,9 +21,17 @@
 //!    not the house, not passive and not defeated takes one anger point,
 //!    ally or not. The anger rescan ([`update_anger_nodes`]) picks the enemy.
 //!    Original RA2 (game.exe `0x004E8990`) reads each candidate's own centre
-//!    coordinate, so the strictly nearest one takes the point
+//!    coordinate, so the strictly nearest one takes the point, ally or not
 //!    ([`ra2_nearest_peer`]); a house without a centre has none (no
 //!    alternate centre there).
+//!    Fix Original Gameplay Bugs
+//!    ([`RuleSet::fixes_original_ai_enemy_search`]), for every computer
+//!    house: the three reads (`0x004FD63A`, `0x004FD649`, `0x004FD651`) take
+//!    the candidate's centre, so the strictly nearest house takes the point
+//!    ([`yr_nearest_peer`]), and in both modes the search passes the house's
+//!    allies, which the rescan never takes as the enemy. When every
+//!    candidate is an ally the original's choice stands. Ties and
+//!    Computer_Paranoid stay as the original has them.
 //!    Its own per-house timer (`+0x5640`/`+0x5648`) starts from
 //!    `AIHateDelays[difficulty]` during non-campaign Post_Map_Init
 //!    (`0x00686A12..0x00686A2B`); Strategy never restarts it.
@@ -225,6 +233,7 @@ fn building_strategy(
         rules.ares_form(),
         NearestEnemy::of(rules, sim.map.resolved_terrain.as_ref()),
         rules.ra2(),
+        NearestEnemy::fixed_search(rules, sim.map.resolved_terrain.as_ref()),
     );
     forget_defeated_enemy(
         &sim.interner,
@@ -448,6 +457,7 @@ fn pick_enemy(
     ares: bool,
     nearest_enemy: Option<NearestEnemy<'_>>,
     ra2: bool,
+    fixed_search: Option<NearestEnemy<'_>>,
 ) {
     let policy = session.rule_policy();
     if !policy.runs_ai_strategy() {
@@ -491,17 +501,34 @@ fn pick_enemy(
             })
             .min_by_key(|peer| nearest.distance(origin, &houses[peer]))
     });
-    // If the option found no opponent, use this mode's normal search.
-    let pick = nearest.or_else(|| {
+    let allied = |peer: InternedId| house_alliances.is_allied(interner, owner, peer);
+    // Fix Original Gameplay Bugs: the search as it means to run, which also
+    // passes the house's allies. The search runs only while the house has no
+    // enemy, to give it one, and the anger rescan never takes an ally
+    // ([`update_anger_nodes`]; game.exe `0x004EEC0D..0x004EEC2E`): an ally's
+    // point leaves the house without an enemy, and the next search angers
+    // the same ally again. When every candidate is an ally, the mode's
+    // normal search below decides, as without the fix. With
+    // `AINearestEnemy=` set, its own search decides and its fallback is the
+    // normal search too.
+    let fixed = fixed_search
+        .filter(|_| nearest_enemy.is_none())
+        .and_then(|measure| {
+            if ra2 {
+                ra2_nearest_peer(houses, owner, allied)
+            } else {
+                yr_nearest_peer(houses, owner, measure, allied)
+            }
+        });
+    // Without either, this mode's normal search.
+    let pick = nearest.or(fixed).or_else(|| {
         if ra2 {
             // VERA's RA2 Mode lobby teams (game.exe's lobby has none): any
             // computer slot on a team keeps Computer_Paranoid off, and the
             // search passes the computer's allies, which would take the anger
             // and leave it no enemy.
             let teams = session.computer_slot_has_team();
-            ra2_nearest_peer(houses, owner, |peer| {
-                teams && house_alliances.is_allied(interner, owner, peer)
-            })
+            ra2_nearest_peer(houses, owner, |peer| teams && allied(peer))
         } else {
             houses.order().iter().copied().find(|&peer| {
                 peer != owner
@@ -534,6 +561,43 @@ fn pick_enemy(
             );
         }
     }
+}
+
+/// gamemd's enemy search (`0x004FD5EB..0x004FD715`) as it means to run,
+/// under Fix Original Gameplay Bugs
+/// ([`RuleSet::fixes_original_ai_enemy_search`]): the three reads at
+/// `0x004FD63A`, `0x004FD649` and `0x004FD651` take the candidate's centre
+/// (`ESI`) where the original takes the searching house's (`EBX`). The
+/// intent shows in the search itself, which measures each distance
+/// (`0x004FD6A5..0x004FD6F1`) and keeps the least (`0x004FD6F6..0x004FD6FC`),
+/// and in game.exe's same search (`0x004E8990`), which reads the candidate.
+/// The rest is the original's: of the houses in HouseClass::Array order that
+/// are not `owner`, not passive and not defeated, the first whose centre
+/// ([`NearestEnemy::centre`]) lies strictly nearest `owner`'s; none past
+/// `i32::MAX`. A house `passed` answers true for is no candidate.
+fn yr_nearest_peer(
+    houses: &Houses,
+    owner: InternedId,
+    measure: NearestEnemy<'_>,
+    passed: impl Fn(InternedId) -> bool,
+) -> Option<InternedId> {
+    let origin = measure.centre(houses.get(&owner)?);
+    let mut nearest = None;
+    let mut least = i32::MAX;
+    for &peer in houses.order() {
+        let Some(house) = houses.get(&peer) else {
+            continue;
+        };
+        if peer == owner || house.multiplay_passive() || house.is_defeated() || passed(peer) {
+            continue;
+        }
+        let distance = measure.distance(origin, house);
+        if distance < least {
+            least = distance;
+            nearest = Some(peer);
+        }
+    }
+    nearest
 }
 
 /// game.exe's enemy search (`0x004E8A2B..0x004E8AF7`): of the houses in
@@ -923,6 +987,22 @@ impl<'t> NearestEnemy<'t> {
     /// The option as `rules` sets it, on the map of `terrain`.
     pub(crate) fn of(rules: &RuleSet, terrain: Option<&'t ResolvedTerrainGrid>) -> Option<Self> {
         rules.general.ai_nearest_enemy.then_some(Self {
+            terrain,
+            ra2: rules.ra2(),
+        })
+    }
+
+    /// The enemy search as it means to run, under Fix Original Gameplay Bugs
+    /// ([`RuleSet::fixes_original_ai_enemy_search`]); `None` without it.
+    /// Outside RA2 mode its distances are the ones gamemd's search means to
+    /// measure ([`yr_nearest_peer`]); in RA2 mode game.exe's, whose search
+    /// already reads each candidate ([`ra2_nearest_peer`]). Both pass the
+    /// house's allies.
+    pub(crate) fn fixed_search(
+        rules: &RuleSet,
+        terrain: Option<&'t ResolvedTerrainGrid>,
+    ) -> Option<Self> {
+        rules.fixes_original_ai_enemy_search().then_some(Self {
             terrain,
             ra2: rules.ra2(),
         })

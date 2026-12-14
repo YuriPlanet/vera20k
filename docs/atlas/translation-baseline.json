@@ -752,11 +752,6 @@
       "sourceHash": "c863206bdaf85756e0802565e19e65797ebbd05237ceedad947ced3bb33f7f9c",
       "translationHash": "69bab9603567bf4024fb00622166f428cbbc5e3cafc42448a9a834d401914d7b"
     },
-    "de/phobos-skirmish-unlimited-colors.md": {
-      "source": "en/phobos-skirmish-unlimited-colors.md",
-      "sourceHash": "3443fc1e6ab636201527f072cf32e73e8e856ea4ec8a0f7e2317d7878ca2086f",
-      "translationHash": "70fceb23062ca66571f440ac39868c09e60473810afeffb2c03ec31882ee05ba"
-    },
     "de/phobos-superweapon-sidebar.md": {
       "source": "en/phobos-superweapon-sidebar.md",
       "sourceHash": "eaa78d61772ef9d873d111dc6d1e8b0ac6c4bd2ee67f531b7566172ad3008c4c",
@@ -926,11 +921,6 @@
       "source": "en/vera-ai.md",
       "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
       "translationHash": "9575d37191bef747e64e35de273d05525d2328ee059e4c8bc1fb6fed5348f820"
-    },
-    "de/verax.md": {
-      "source": "en/verax.md",
-      "sourceHash": "9e4a9c37f889ad321f3cedfc836cdbf895ab41cab296206387eabce3d7b2ee5f",
-      "translationHash": "c621ff0ff5ec174109078824f8f9161fc6fbf945adc1d1abc142e27698549691"
     },
     "de/wasm-net.md": {
       "source": "en/wasm-net.md",
@@ -1757,11 +1747,6 @@
       "sourceHash": "c863206bdaf85756e0802565e19e65797ebbd05237ceedad947ced3bb33f7f9c",
       "translationHash": "7ce4d335e10989051d64c552fa8fc89fb7caa9e188b33748b175a14742f51407"
     },
-    "zh-CN/phobos-skirmish-unlimited-colors.md": {
-      "source": "en/phobos-skirmish-unlimited-colors.md",
-      "sourceHash": "3443fc1e6ab636201527f072cf32e73e8e856ea4ec8a0f7e2317d7878ca2086f",
-      "translationHash": "d0d93d44de683fa5dc356e276b7c394af827cede4c8b151a95e4a42a11d2fb43"
-    },
     "zh-CN/phobos-superweapon-sidebar.md": {
       "source": "en/phobos-superweapon-sidebar.md",
       "sourceHash": "eaa78d61772ef9d873d111dc6d1e8b0ac6c4bd2ee67f531b7566172ad3008c4c",
@@ -1946,11 +1931,6 @@
       "source": "en/vera-ai.md",
       "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
       "translationHash": "0d6eb0847245ff3f31939324807009620c64b6c3def87da87bf92436122b37f0"
-    },
-    "zh-CN/verax.md": {
-      "source": "en/verax.md",
-      "sourceHash": "9e4a9c37f889ad321f3cedfc836cdbf895ab41cab296206387eabce3d7b2ee5f",
-      "translationHash": "b95bb1af3815800d9d1f37dcd551c265f8005febb462b89b11a9bc4f879d3ac6"
     },
     "zh-CN/wasm-modules/README.md": {
       "source": "en/wasm-modules/README.md",

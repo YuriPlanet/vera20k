@@ -52,6 +52,7 @@ pub(super) fn navigation_coordinate(
     object: &ObjectType,
     contacts: &Contacts,
     requester: Option<u64>,
+    phobos: bool,
     requester_coordinate: impl FnOnce() -> Result<DriveCoord, String>,
 ) -> Result<DriveCoord, String> {
     //447E90 chooses +A8 only for these three flags. A refinery alone still
@@ -65,6 +66,7 @@ pub(super) fn navigation_coordinate(
         object,
         contacts,
         requester,
+        phobos,
         requester_coordinate,
     )
 }
@@ -78,6 +80,7 @@ pub(crate) fn dock_coordinate(
     object: &ObjectType,
     contacts: &Contacts,
     requester: Option<u64>,
+    phobos: bool,
     requester_coordinate: impl FnOnce() -> Result<DriveCoord, String>,
 ) -> Result<DriveCoord, String> {
     //447B2D: Weeder+16BC, NOT Shipyard. ReadBool4604C1 uses81AC50="Weeder".
@@ -94,6 +97,11 @@ pub(crate) fn dock_coordinate(
             x: center.x.wrapping_add(128),
             ..center
         });
+    }
+    // Phobos 0x447BE3: a discrete centre cell (odd foundation width) docks at
+    // the building centre, not the cell closest to the requester's approach.
+    if phobos && object.bunker && crate::sim::ai_base_site::foundation_size(object).0 % 2 != 0 {
+        return Ok(center);
     }
     if object.bunker && requester.is_some() {
         let target = requester_coordinate()?;

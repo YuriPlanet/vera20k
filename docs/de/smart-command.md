@@ -63,4 +63,4 @@ Strg+D postet eine einheitliche EVA-Zeile, die durch die Option „Detaillierter
 - `src/app/input/smart_command.rs` – Moduserkennung, Zielaufzählung, gleichmäßig verteilte Zuweisung und Befehlsgenerierung.
 - `src/app/input/autoload.rs` – der von Modus 1 wiederverwendete Transport-Ladeplaner.
 - `src/app/input/dispatch.rs` – leitet `HotkeyCommand::AutoLoad` an den Smart-Befehl weiter.
-- Siehe [VeraX](verax.md) für den Erweiterungs-Namespace, aus dem dieser Hotkey verschoben wurde.
+- Die ursprüngliche Idee zum automatischen Beladen orientiert sich an einem Video des Bilibili-Nutzers [335956233](https://space.bilibili.com/335956233); VERA setzt eigene Zuweisungs-, Reichweiten- und Befehlsregeln ohne fremde Binärdateien oder Quelltexte um.

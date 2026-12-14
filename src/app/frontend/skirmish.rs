@@ -55,9 +55,8 @@ pub fn house_color_map_for_launch_session(
     for slot in normalized_launch_slots(session) {
         // `slot.color_index` is the colour priority gamemd hands
         // `Game_GetLinkedColor` (0x69A310); resolve it to a `[Colors]` entry
-        // index. The vanilla build divides the priority table's odd index by
-        // two, VERA's extra lobby colours name their entry, and Phobos
-        // SkirmishUnlimitedColors makes the index itself the entry.
+        // index. The vanilla priorities divide the table's odd index by two,
+        // and VERA's extra lobby colours name their entry.
         let entry = skirmish_colors.entry_for_priority(slot.color_index as i32) as u8;
         colors.insert(slot.owner_name, HouseColorIndex(entry));
     }

@@ -65,6 +65,38 @@ class TestGroupTests(unittest.TestCase):
     def read(self, name):
         return (self.root / name).read_text(encoding='utf-8')
 
+    def test_inline_scopes_follow_source_order_including_siblings_and_paths(self):
+        source = (
+            '#[path = "../shared"]\n'
+            'pub(crate) mod outer {\n'
+            '    fn f() { let s = "quoted \\" } mod decoy {"; }\n'
+            '    // } mod another_decoy {\n'
+            '    mod first { mod inside; }\n'
+            '    mod second { mod next; }\n'
+            '    mod last;\n'
+            '}\n'
+            'mod outside;\n'
+        )
+        scope = group_tests.InlineModules(source)
+        outer = ('outer', '../shared')
+        self.assertEqual(scope.at(source.index('mod outer')), [])
+        self.assertEqual(scope.at(source.index('mod inside')), [outer, ('first', None)])
+        self.assertEqual(scope.at(source.index('mod next')), [outer, ('second', None)])
+        self.assertEqual(scope.at(source.index('mod last')), [outer])
+        self.assertEqual(scope.at(source.index('mod outside')), [])
+        with self.assertRaises(ValueError):
+            scope.at(0)
+
+    def test_nested_redirects_keep_multiple_attributes_and_exclude_plain_modules(self):
+        (self.root / 'src/core_lib.rs').write_text('#[path = "sim/ammo.rs"]\nmod ammo;\n')
+        (self.root / 'src/sim/ammo.rs').write_text(
+            'mod plain;\n#[cfg(test)]\n#[path = "alternate.rs"]\npub(crate) mod tests;\n')
+        (self.root / 'src/sim/alternate.rs').write_text('#[path = "more.rs"]\nmod more;\n')
+        crate = group_tests.load(self.root)['vera20k-core']
+        self.assertIn('src/sim/alternate.rs', crate.owned_files)
+        self.assertIn('src/sim/more.rs', crate.owned_files)
+        self.assertNotIn('src/sim/plain.rs', crate.owned_files)
+
     def test_a_filter_names_every_group_its_tests_can_be_in(self):
         crate = group_tests.load(self.root)['vera20k-core']
         self.assertEqual(crate.groups_for_filter('sim::combat::armor'), ['sim-combat'])

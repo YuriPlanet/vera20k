@@ -66,7 +66,7 @@ pub mod app {
     // Lower client layers re-exported at their exact `crate::app::...` paths.
     pub use vera20k_app_leaf::app::{
         PlatformState, audio_runtime, config, frontend, movie_playback, movie_subtitles,
-        outcome_banner_art, persistence, phobos_version, process_assets, process_random,
+        outcome_banner_art, persistence, process_assets, process_random,
         renderer_state, shell_rules, state, strings, terrain_picture, types, ui_sound,
         window_ui_surface,
     };

@@ -284,7 +284,10 @@ impl RuleSet {
         )
         .hash(&mut hasher);
         // Peers must list the same lobby colours and draw a priority alike.
+        // The leading `false` held the retired `unlimited` field and keeps a
+        // released game's hash.
         b"skirmish-colors-v1".hash(&mut hasher);
+        false.hash(&mut hasher);
         self.skirmish_color_mode.hash(&mut hasher);
         // Which plant a computer house splices is simulation state.
         if self.ares {
@@ -644,6 +647,26 @@ impl RuleSet {
                     )
                 })
                 .collect();
+            // Keep the existing object tuple and digest for Phobos saves
+            // that do not override the reload divisors.
+            let reloads: BTreeMap<_, _> = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let occupy = object.occupy_rof_multiplier().map(f32::to_bits);
+                    let bunker = object.bunker_rof_multiplier().map(f32::to_bits);
+                    (occupy.is_some() || bunker.is_some()).then(|| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (occupy, bunker),
+                        )
+                    })
+                })
+                .collect();
+            if !reloads.is_empty() {
+                b"phobos-building-reload-v1".hash(&mut hasher);
+                reloads.hash(&mut hasher);
+            }
             let weapons: BTreeMap<String, _> = self
                 .weapon_entries()
                 .map(|(id, weapon)| {
@@ -792,6 +815,38 @@ impl RuleSet {
             self.general
                 .ready_to_next_mission_moving_check
                 .hash(&mut hasher);
+            // Tank-bunker admission and its install cadence change what a
+            // match does; hash authored values only, so a Phobos game that
+            // never uses the feature keeps its earlier digest.
+            let has_bunker = self.object_list.iter().any(|object| object.bunker);
+            let bunker_types: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                if has_bunker {
+                    self.object_list
+                        .iter()
+                        .filter(|object| {
+                            object.bunkerable_anyway
+                                || (object.bunker
+                                    && object.bunker_state_update_delay.is_some_and(|delay| {
+                                        delay != self.general.bunker_state_update_delay
+                                    }))
+                        })
+                        .map(|object| {
+                            (
+                                (object.category, object.id.to_ascii_uppercase()),
+                                (object.bunkerable_anyway, object.bunker_state_update_delay),
+                            )
+                        })
+                        .collect()
+                } else {
+                    BTreeMap::new()
+                };
+            if (has_bunker && self.general.bunker_state_update_delay != 15)
+                || !bunker_types.is_empty()
+            {
+                b"phobos-bunker-enhancement-v1".hash(&mut hasher);
+                self.general.bunker_state_update_delay.hash(&mut hasher);
+                bunker_types.hash(&mut hasher);
+            }
             // ApproachTarget.PursuitTarget and StopWhenInRange change where a
             // mover ends up and when it stops; hash only authored values so a
             // Phobos game without them keeps its earlier digest.
@@ -864,6 +919,43 @@ impl RuleSet {
                 b"phobos-firing-force-scatter-v1".hash(&mut hasher);
                 self.aircraft_firing_force_scatter.hash(&mut hasher);
                 scatter_values.hash(&mut hasher);
+            }
+            // Grinding permissions and extras change which units a grinder
+            // accepts, whether it plays their death sounds, and whether a
+            // refund fires its weapon. A stock Phobos grinder adds no tag.
+            let grinding_values: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.category == crate::rules::object_type::ObjectCategory::Building
+                            && (object.grinding_allow_allies
+                                || !object.grinding_allow_owner
+                                || !object.grinding_allow_types.is_empty()
+                                || !object.grinding_disallow_types.is_empty()
+                                || !object.grinding_play_die_sound
+                                || object.grinding_sound.is_some()
+                                || object.grinding_weapon.is_some()
+                                || object.grinding_weapon_required_credits != 0)
+                    })
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object.grinding_allow_allies,
+                                object.grinding_allow_owner,
+                                object.grinding_allow_types.clone(),
+                                object.grinding_disallow_types.clone(),
+                                object.grinding_play_die_sound,
+                                object.grinding_sound.clone(),
+                                object.grinding_weapon.clone(),
+                                object.grinding_weapon_required_credits,
+                            ),
+                        )
+                    })
+                    .collect();
+            if !grinding_values.is_empty() {
+                b"phobos-grinding-extras-v1".hash(&mut hasher);
+                grinding_values.hash(&mut hasher);
             }
             // ConsideredVehicle replaces the stock `IsVehicle` answer for a
             // BuildingType, changing EVA, selection and unit-count decisions.
@@ -2980,6 +3072,13 @@ impl RuleSet {
     /// delayed-fire animation, an Ares superweapon's own lists, with its
     /// `Bolts=` image height) with other frames in two games still takes
     /// their battles apart; a mod's files are compared with the mod.
+    ///
+    /// MAINTENANCE: changing what this method folds (or `StateHasher` or any
+    /// folded asset catalog) changes the unmodified retail baseline digests in
+    /// `rules::retail_art_hash::ORIGINAL_THEATER_ART_HASHES`. Update
+    /// those constants and verify
+    /// `rules::retail_art_hash::tests::retail_shipped_art_hashes_match_and_ignore_language_archives`
+    /// with retail assets whenever this digest changes.
     pub fn file_inputs_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         b"rules-file-inputs-v1".hash(&mut hasher);

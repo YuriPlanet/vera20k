@@ -1043,6 +1043,41 @@ fn group_forces_keep_guard_credits_standing_base_defenses() {
         "GroupForces=yes should credit standing base defenses so fortified bases commit their full army, got {:?}",
         grouped_guard
     );
+
+    // Raided lately or not, `HomeGuardPercent=` keeps that share of the
+    // attack home ($7,000 of tanks: 20% keeps two), at most a third: three.
+    let quiet = ArmyState::default();
+    let floor = |percent: i32| {
+        let tuning = BrainTuning {
+            home_guard_percent: percent,
+            ..BrainTuning::default()
+        };
+        keep_guard(&view, &profiles, &tuning, &quiet, &group).len()
+    };
+    assert_eq!(floor(0), 0);
+    assert_eq!(floor(20), 2);
+    assert_eq!(floor(90), 3);
+    // With the raid, the larger of the two.
+    let floored = BrainTuning {
+        home_guard_percent: 20,
+        ..grouped_tuning
+    };
+    assert_eq!(
+        keep_guard(&view, &profiles, &floored, &state, &group).len(),
+        2
+    );
+    // Without the floor (the historical commanders), the raid's guard still
+    // goes past a third by one unit ($4,000 wanted, $2,310 a third: four
+    // tanks, $2,800); with it, the guard stops at three.
+    assert_eq!(legacy_guard.len(), 4);
+    let capped = BrainTuning {
+        home_guard_percent: 15,
+        ..legacy_tuning
+    };
+    assert_eq!(
+        keep_guard(&view, &profiles, &capped, &state, &group).len(),
+        3
+    );
 }
 
 #[test]
@@ -4734,4 +4769,378 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
         ),
         0
     );
+}
+
+/// A strip of water down the middle of a 64-cell arena: home on the west
+/// shore at (10, 30), an enemy refinery on the east shore at (52, 30), and a
+/// landing craft out on the water carrying two tanks to (42, 30).
+struct FerryField {
+    rules: RuleSet,
+    sim: Simulation,
+    profiles: Profiles,
+    view: View,
+    home: Reach,
+    refinery: InternedId,
+}
+
+impl FerryField {
+    fn new() -> Self {
+        use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=LCRF\n1=MTNK\n[BuildingTypes]\n0=GAREFN\n\
+             [LCRF]\nStrength=400\nCost=900\nSpeed=8\nPassengers=5\nSizeLimit=3\n\
+             MovementZone=Amphibious\n\
+             [MTNK]\nStrength=300\nCost=700\nSpeed=7\n\
+             [GAREFN]\nStrength=900\nCost=2000\nRefinery=yes\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena_with_size(&rules, 4, 64);
+        flood(
+            &mut sim,
+            &rules,
+            64,
+            (0..64).flat_map(|y| (24..40).map(move |x| (x, y))),
+        );
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let home = reach_at(&sim, MovementZone::Normal, (10, 30)).unwrap();
+        let mut view = huts_view(
+            600,
+            vec![Own {
+                type_id: sim.interner().get("LCRF").unwrap(),
+                kind: Kind::Transport,
+                category: crate::map::entities::EntityCategory::Unit,
+                hp: 400,
+                mission: Some(MissionType::Move),
+                passengers: 2,
+                ..engineer_at(10, (30, 30))
+            }],
+            Vec::new(),
+        );
+        view.owner = sim.interner().get("Americans").unwrap();
+        view.enemies = vec![sim.interner().get("Russians").unwrap()];
+        view.base_center = (10, 30);
+        view.map_size = (64, 64);
+        let refinery = sim.interner().get("GAREFN").unwrap();
+        Self {
+            rules,
+            sim,
+            profiles,
+            view,
+            home,
+            refinery,
+        }
+    }
+
+    fn crossing(&self) -> ArmyState {
+        ArmyState {
+            rally: (12, 30),
+            landing: Some((42, 30)),
+            landing_target: Some(50),
+            trips: vec![Trip {
+                transport: 10,
+                passengers: vec![11, 12],
+                leg: Leg::Crossing,
+                frame: 500,
+            }],
+            ..ArmyState::default()
+        }
+    }
+
+    /// One think of the ferry, knowing `buildings`; the commands it gives.
+    fn think(
+        &self,
+        tuning: &BrainTuning,
+        state: &mut ArmyState,
+        buildings: &[(u64, (u16, u16), InternedId)],
+    ) -> Vec<Command> {
+        let mut orders = Orders::new(self.view.owner, u64::from(self.view.frame), self.view.frame);
+        let transports: Vec<&Own> = self
+            .view
+            .own
+            .iter()
+            .filter(|unit| unit.kind == Kind::Transport)
+            .collect();
+        let walkers: Vec<&Own> = self
+            .view
+            .own
+            .iter()
+            .filter(|unit| unit.kind.fights())
+            .collect();
+        transports::ferry(
+            &self.sim,
+            &self.rules,
+            &self.view,
+            &Memory::default(),
+            &self.profiles,
+            tuning,
+            state,
+            &mut orders,
+            &walkers,
+            &transports,
+            buildings,
+            &[],
+            &[self.home],
+            &mut Vec::new(),
+        );
+        orders
+            .groups
+            .into_iter()
+            .flatten()
+            .map(|envelope| envelope.payload)
+            .collect()
+    }
+}
+
+fn finishing() -> BrainTuning {
+    BrainTuning {
+        finish_crossings: true,
+        ..BrainTuning::default()
+    }
+}
+
+/// A landing craft is out on the water with two tanks when the land army
+/// comes to reach the enemy: here an enemy refinery stands on the home
+/// shore, as when a bridge is mended behind the boats. `FinishCrossings=`
+/// sails it on to its landing, unloads there and brings it home; without it
+/// the boat loses its landing and waits on the water with the tanks aboard.
+#[test]
+fn a_ferry_under_way_lands_when_its_army_reaches_the_enemy_by_land() {
+    let mut field = FerryField::new();
+    let across = (50, (52, 30), field.refinery);
+    let near = (51, (16, 30), field.refinery);
+    // The east shore is over the water; the west shore is not.
+    assert!(!reaches(&field.sim, field.home, across.1, 5));
+    assert!(reaches(&field.sim, field.home, near.1, 5));
+    let both = [across, near];
+    let tuning = finishing();
+    let mut state = field.crossing();
+
+    // Out on the water: it keeps its landing and drives on to it.
+    let commands = field.think(&tuning, &mut state, &both);
+    assert_eq!(state.landing, Some((42, 30)));
+    assert_eq!(state.trips[0].leg, Leg::Crossing);
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::Move {
+                entity_id: 10,
+                target_rx: 42,
+                target_ry: 30
+            }
+        )),
+        "{commands:?}"
+    );
+
+    // At the landing it unloads.
+    field.view.frame = 660;
+    field.view.own[0].cell = (41, 30);
+    let commands = field.think(&tuning, &mut state, &both);
+    assert_eq!(state.trips[0].leg, Leg::Landing);
+    assert!(
+        commands
+            .iter()
+            .any(|command| matches!(command, Command::UnloadPassengers { transport_id: 10 })),
+        "{commands:?}"
+    );
+
+    // Empty, it comes home.
+    field.view.frame = 720;
+    field.view.own[0].passengers = 0;
+    field.think(&tuning, &mut state, &both);
+    assert_eq!(state.trips[0].leg, Leg::Returning);
+    field.view.frame = 780;
+    let commands = field.think(&tuning, &mut state, &both);
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::Move {
+                entity_id: 10,
+                target_rx: 12,
+                target_ry: 30
+            }
+        )),
+        "{commands:?}"
+    );
+
+    // Home again, the trip ends and so does the landing.
+    field.view.frame = 840;
+    field.view.own[0].cell = (13, 30);
+    field.think(&tuning, &mut state, &both);
+    assert!(state.trips.is_empty());
+    assert_eq!(state.landing, None);
+    assert_eq!(state.landing_target, None);
+
+    // Without the key the boat loses its landing and gets no order, even at
+    // the landing with the tanks aboard.
+    let mut field = FerryField::new();
+    let mut state = field.crossing();
+    let off = BrainTuning::default();
+    assert!(field.think(&off, &mut state, &both).is_empty());
+    assert_eq!(state.landing, None);
+    field.view.frame = 660;
+    field.view.own[0].cell = (41, 30);
+    assert!(field.think(&off, &mut state, &both).is_empty());
+    assert_eq!(state.trips[0].leg, Leg::Crossing);
+}
+
+/// The target a crossing goes for is gone, and no target left over the
+/// water has a landing place (here: no transport whose reach can find one).
+/// The crossing keeps the landing it has (`FinishCrossings=`); without the
+/// key the landing is dropped and the boat gets no order.
+#[test]
+fn a_crossing_keeps_its_landing_when_its_target_goes() {
+    let mut field = FerryField::new();
+    // A boat whose reach is unknown: no landing can be found for it.
+    field.view.own[0].type_id = InternedId::default();
+    let other = [(60, (54, 20), field.refinery)];
+
+    let mut state = field.crossing();
+    let commands = field.think(&finishing(), &mut state, &other);
+    assert_eq!(state.landing, Some((42, 30)));
+    assert_eq!(state.landing_target, Some(50));
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::Move {
+                entity_id: 10,
+                target_rx: 42,
+                target_ry: 30
+            }
+        )),
+        "{commands:?}"
+    );
+
+    let mut state = field.crossing();
+    assert!(
+        field
+            .think(&BrainTuning::default(), &mut state, &other)
+            .is_empty()
+    );
+    assert_eq!(state.landing, None);
+}
+
+/// When a crossing's old target vanishes and no new target has a landing,
+/// `FinishCrossings=` winds down without boarding or launching home boats onto
+/// the dead shore, and brings the returning craft all the way back to rally
+/// even after `state.landing` clears.
+#[test]
+fn stale_landing_winds_down_without_boarding_new_waves_or_stranding_returning_craft() {
+    let mut field = FerryField::new();
+    let lcrf = field.sim.interner().get("LCRF").unwrap();
+    let tank = field.sim.interner().get("MTNK").unwrap();
+    // Second loaded transport waiting Ready at home, plus a third idle boat
+    // and spare tanks at home that must not be boarded onto the stale shore.
+    field.view.own.push(Own {
+        type_id: lcrf,
+        kind: Kind::Transport,
+        category: crate::map::entities::EntityCategory::Unit,
+        hp: 400,
+        mission: Some(MissionType::Guard),
+        passengers: 2,
+        ..engineer_at(20, (12, 30))
+    });
+    field.view.own.push(Own {
+        type_id: lcrf,
+        kind: Kind::Transport,
+        category: crate::map::entities::EntityCategory::Unit,
+        hp: 400,
+        mission: Some(MissionType::Guard),
+        passengers: 0,
+        ..engineer_at(30, (12, 31))
+    });
+    for id in [40, 41, 42] {
+        field.view.own.push(Own {
+            type_id: tank,
+            kind: Kind::Vehicle,
+            category: crate::map::entities::EntityCategory::Unit,
+            hp: 300,
+            mission: Some(MissionType::Guard),
+            passengers: 0,
+            ..engineer_at(id, (12, 29))
+        });
+    }
+    // Only remaining enemy building sits 11 cells offshore in deep water
+    // (outside `zone_cell`'s 8-cell search radius), so no new landing exists
+    // while old target 50 is gone and `(42, 30)` remains on the east shore.
+    crate::sim::arena_fixture::flood(
+        &mut field.sim,
+        &field.rules,
+        64,
+        (0..64).flat_map(|y| (24..40).chain(44..64).map(move |x| (x, y))),
+    );
+    field.home = reach_at(&field.sim, MovementZone::Normal, (10, 30)).unwrap();
+    let other = [(60, (54, 30), field.refinery)];
+    let tuning = finishing();
+    let mut state = field.crossing();
+    state.trips.push(Trip {
+        transport: 20,
+        passengers: vec![21, 22],
+        leg: Leg::Ready,
+        frame: 500,
+    });
+
+    // Ready boat at home unloads and drops; idle boat stays unboarded;
+    // crossing boat 10 sails on to its landing.
+    let commands = field.think(&tuning, &mut state, &other);
+    assert_eq!(state.trips.len(), 1, "{:?}", state.trips);
+    assert_eq!(state.trips[0].transport, 10);
+    assert_eq!(state.trips[0].leg, Leg::Crossing);
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::UnloadPassengers { transport_id: 20 })),
+        "{commands:?}"
+    );
+    assert!(
+        commands.iter().any(|c| matches!(
+            c,
+            Command::Move {
+                entity_id: 10,
+                target_rx: 42,
+                target_ry: 30
+            }
+        )),
+        "{commands:?}"
+    );
+
+    // Boat 10 arrives, unloads, and becomes Returning.
+    field.view.frame = 660;
+    field.view.own[0].cell = (41, 30);
+    field.think(&tuning, &mut state, &other);
+    assert_eq!(state.trips[0].leg, Leg::Landing);
+
+    field.view.frame = 720;
+    field.view.own[0].passengers = 0;
+    field.think(&tuning, &mut state, &other);
+    assert_eq!(state.trips[0].leg, Leg::Returning);
+
+    // Next tick: landing clears now that nothing is Crossing/Landing, yet the
+    // Returning boat is STILL ordered back to rally (not stranded).
+    field.view.frame = 780;
+    let commands = field.think(&tuning, &mut state, &other);
+    assert_eq!(state.landing, None);
+    assert_eq!(state.landing_target, None);
+    assert_eq!(state.trips.len(), 1);
+    assert!(
+        commands.iter().any(|c| matches!(
+            c,
+            Command::Move {
+                entity_id: 10,
+                target_rx: 12,
+                target_ry: 30
+            }
+        )),
+        "{commands:?}"
+    );
+
+    // Also when targets becomes empty while `landing` is already `None`, a
+    // Returning trip still finishes and prunes on arrival at rally.
+    field.view.frame = 840;
+    field.view.own[0].cell = (13, 30);
+    field.think(&tuning, &mut state, &[]);
+    assert!(state.trips.is_empty());
 }

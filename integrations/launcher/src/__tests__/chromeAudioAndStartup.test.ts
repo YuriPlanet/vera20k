@@ -2201,29 +2201,47 @@ describe('Chrome, Audio Cues, Localization, Branding & Startup Reveal', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('uses VERA 20000 LAUNCHER across window config, HTML title, document.title, and Updates Center while preserving bundle identifier', () => {
+  it('uses VERA20K Launcher across window config, HTML title, document.title, and Updates Center while preserving bundle identifier and OS upgrade paths', () => {
     const tauriConf = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8')
     ) as {
       productName: string;
       identifier: string;
       app: { windows: Array<{ title: string }> };
+      bundle?: {
+        linux?: { deb?: { conflicts?: string[]; replaces?: string[] } };
+        windows?: { nsis?: { installerHooks?: string } };
+      };
       plugins?: { 'deep-link'?: { desktop?: { schemes?: string[] } } };
     };
-    expect(tauriConf.productName).toBe('VERA 20000 LAUNCHER');
-    expect(tauriConf.app.windows[0]?.title).toBe('VERA 20000 LAUNCHER');
+    expect(tauriConf.productName).toBe('VERA20K Launcher');
+    expect(tauriConf.app.windows[0]?.title).toBe('VERA20K Launcher');
     expect(tauriConf.identifier).toBe('org.yuriplanet.vera20k.desktop-launcher');
+    expect(tauriConf.bundle?.linux?.deb?.conflicts).toEqual(
+      expect.arrayContaining(['vera-20000-launcher', 'vera-20-000-launcher'])
+    );
+    expect(tauriConf.bundle?.linux?.deb?.replaces).toEqual(
+      expect.arrayContaining(['vera-20000-launcher', 'vera-20-000-launcher'])
+    );
+    expect(tauriConf.bundle?.windows?.nsis?.installerHooks).toBe('nsis/hooks.nsh');
+    const nsisHooks = fs.readFileSync(
+      path.join(repoRoot, 'src-tauri', tauriConf.bundle!.windows!.nsis!.installerHooks!),
+      'utf8'
+    );
+    expect(nsisHooks).toContain('!macro NSIS_HOOK_PREINSTALL');
+    expect(nsisHooks).toContain('!macro NSIS_HOOK_POSTINSTALL');
+    expect(nsisHooks).toContain('VERA 20000 LAUNCHER');
     expect(tauriConf.plugins?.['deep-link']?.desktop?.schemes).toEqual(['vera20k']);
 
     const parsedDoc = new DOMParser().parseFromString(indexHtml, 'text/html');
-    expect(parsedDoc.title).toBe('VERA 20000 LAUNCHER');
+    expect(parsedDoc.title).toBe('VERA20K Launcher');
 
     for (const lang of ['en', 'de'] as const) {
       app.setUiLang(lang);
-      expect(document.title).toBe('VERA 20000 LAUNCHER');
+      expect(document.title).toBe('VERA20K Launcher');
       app.openUpdatesCenter();
       const modalText = document.getElementById('modal-root')?.textContent ?? '';
-      expect(modalText).toContain('VERA 20000 LAUNCHER');
+      expect(modalText).toContain('VERA20K Launcher');
       app.closeModal();
     }
     app.setUiLang('en');

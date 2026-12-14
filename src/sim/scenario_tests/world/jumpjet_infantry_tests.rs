@@ -1133,3 +1133,56 @@ fn retail_jumpjet_infantry_all_hover_attack() {
         assert!(rules.object(id).unwrap().hover_attack, "{id}");
     }
 }
+
+/// A Rocketeer shot down past the map's `Size=` diamond still lands and is
+/// removed, without Fix Original Gameplay Bugs: State 5 drops him by
+/// `JumpjetCrash=` only over a cell `In_Bounds` admits (`0x0054CBC2`), but
+/// Update's descent lowers him wherever he is (`ObjectClass::SetHeight @
+/// 0x005F6060` has no bounds test), so he falls more slowly and the impact
+/// (`0x0054CC16`) still meets the ground. Unlike the Fly wreck
+/// (`crash_tests`), the Jumpjet crash has nothing for the switch to fix.
+#[test]
+fn a_rocketeer_shot_down_off_the_map_still_lands() {
+    let removed_on = |off_map: bool| {
+        let input = serde_json::json!({
+            "doing": 23,
+            "fraction": 0.0,
+            "owner": {"phase": 2, "moving": true},
+        });
+        let (mut sim, rules, shooter) = rocketeer_crash_fixture(&input);
+        if off_map {
+            // The diamond's far diagonal x + y = 64 + 2 * 10 = 84 is short
+            // of (52, 52).
+            sim.set_playfield_size_height_for_test(Some(10));
+            assert!(!sim.map_cell_in_bounds((52, 52)));
+        }
+        shoot_the_rocketeer(&mut sim, &rules, shooter);
+        assert!(
+            sim.test_parts()
+                .substrate
+                .entities
+                .get(1)
+                .unwrap()
+                .crash
+                .is_crashing()
+        );
+        let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
+        (1001..=1300).find(|&frame| {
+            sim.test_parts_mut()
+                .session
+                .set_binary_frame_for_test(frame);
+            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            !sim.test_parts()
+                .substrate
+                .entities
+                .hot_of(1)
+                .is_some_and(|hot| hot.status().lifecycle().object_alive())
+        })
+    };
+    let over = removed_on(false).expect("a Rocketeer shot down over the map is removed");
+    let past = removed_on(true).expect("a Rocketeer shot down off the map is removed");
+    assert!(
+        past > over,
+        "off the map only Update's descent brings him down"
+    );
+}

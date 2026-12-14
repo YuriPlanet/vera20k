@@ -136,7 +136,6 @@ pub(crate) use vera20k_app_frontend::app::new_mod;
 pub(crate) mod online_driver;
 pub(crate) use vera20k_app_leaf::app::outcome_banner_art;
 pub(crate) mod persistence;
-pub(crate) use vera20k_app_leaf::app::phobos_version;
 pub(crate) use vera20k_app_presentation::app::presentation;
 mod redraw_policy;
 pub(crate) use vera20k_app_leaf::app::rmg_prep;
@@ -233,8 +232,7 @@ pub const WINDOW_TITLE: &str = if crate::rules::PHOBOS_ENABLED {
 };
 
 /// Identity stamp shared by the status screen and the telemetry capture. Not a
-/// retail build string, and not the tactical view's version description —
-/// that one is Phobos's own text ([`phobos_version`]).
+/// retail build string.
 pub(crate) const BUILD_STAMP: &str = concat!("VERA20K ", env!("CARGO_PKG_VERSION"));
 
 /// The build two games must share to play together: the package version and

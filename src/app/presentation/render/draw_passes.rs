@@ -1747,37 +1747,6 @@ pub(super) fn dispatch_draw_passes<S>(
     draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, screen);
     pass.set_scissor_rect(0, 0, target_width, target_height);
 
-    // --- Step 10.7: build description ---
-    // Original4F4480's tail: MessageListClass::Draw `0x4F455D`(->`0x5D49A0`),
-    // the CCToolTip vtable+0xC call `0x4F4570` and the debug-stats call
-    // `0x4F457E` all precede the Phobos VersionDescription hook `0x4F4583`,
-    // which precedes the mouse-restore vtable+0x3C call `0x4F4593`. The black
-    // box and red text at the tactical view's top right therefore go down at
-    // the frame tail, after messages and tooltips. The dialog-vs-version-text
-    // order is unpinned natively; this draws the description after the dialog.
-    // `draw_pooled_ui_passthrough` keeps depth compare Always with no depth
-    // write, so the late draw cannot be depth-rejected by the message/tooltip
-    // quads that wrote depth, and it stays before
-    // `stage_pre_cursor_composition`, so the text is inside the
-    // ScreenCapture-retained pre-cursor composition (0x537BC0 hides the mouse
-    // while copying).
-    if text_in_frame {
-        draw_pooled_ui_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            solid,
-            "build_text_fill",
-        );
-        draw_pooled_ui_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            Some(renderer.bit_font.atlas()),
-            "build_text_text",
-        );
-    }
-
     // Active YR ScreenCaptureCommandClass::Execute (0x00537BC0) hides
     // WWMouse while copying the already-presented client. This frame keeps
     // every completed UI/sidebar surface and no cursor: the cursor goes over
@@ -2243,8 +2212,6 @@ mod tests {
             source_offset("pass.set_scissor_rect(0, 0, target_width, target_height);");
         let first_screen_submission = source_offset("\"message_text\"");
         let tooltip_text = source_offset("\"tooltip_text\"");
-        let build_fill = source_offset("\"build_text_fill\"");
-        let build_text = source_offset("\"build_text_text\"");
         let pre_cursor_capture = source_offset(".stage_in_place_composition(");
         let cursor = source_offset("\"software_cursor\"");
 
@@ -2279,15 +2246,7 @@ mod tests {
         assert!(screen_fixed < sidebar_blit);
         assert!(sidebar_blit < full_window_scissor);
         assert!(full_window_scissor < first_screen_submission);
-        // The description lives in the chrome pass, after the scissor reset.
-        assert!(full_window_scissor < build_fill);
-        // Native tail: CCToolTip 0x4F4570 then Phobos 0x4F4583.
-        assert!(tooltip_text < build_fill);
-        // Fill box first, then the red text, like every pooled text pair.
-        assert!(build_fill < build_text);
-        // The text stays inside the pre-cursor composition (mouse restore
-        // 0x4F4593 follows the Phobos hook 0x4F4583 natively).
-        assert!(build_text < pre_cursor_capture);
+        assert!(tooltip_text < pre_cursor_capture);
         // The software cursor draws after the retained composition.
         assert!(pre_cursor_capture < cursor);
 
@@ -2297,16 +2256,7 @@ mod tests {
             5,
             "PixelFX, the two timer submissions and VERA's module battlefield layer \
              (its fills and named pictures, then its text after its picture files) \
-             precede the native result draw; the Phobos build description now draws \
-             at the RenderFrame_main tail"
-        );
-        // Exhaustiveness: the description draws exactly once in the span from
-        // tooltips to cursor, pinning it out of the tactical tail.
-        let tail = &PRODUCTION[tooltip_text..cursor];
-        assert_eq!(
-            tail.matches("\"build_text_fill\"").count(),
-            1,
-            "the Phobos build description draws exactly once, at the frame tail"
+             precede the native result draw"
         );
     }
 

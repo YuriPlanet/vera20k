@@ -78,8 +78,6 @@ wasm-threads = [
     "dep:wasm_sync",
 ]
 dev-overlays = ["vera20k-sim-world/dev-overlays"]
-phobos = ["vera20k-sim-world/phobos", "vera20k-sim-production/phobos"]
-verax = ["vera20k-sim-world/verax", "vera20k-sim-production/verax"]
 telemetry = [
     "vera20k-util/telemetry",
     "vera20k-sim-base/telemetry",

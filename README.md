@@ -99,7 +99,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Set [Paths] GameDir in VERA.INI to your game folder before running.
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 The game should now start up. Have fun developing and testing!
@@ -225,8 +225,8 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [WebAssembly preview](docs/en/wasm.md): an opt-in single-player build that runs in a browser.
 - [Modding guide](docs/en/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
 - [INI profiles](docs/en/ini-roots.md): choosing rules, art and AI files.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md),
-  [NPatch](docs/en/npatch.md) and [VeraX](docs/en/verax.md): extension support and limitations.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md)
+  and [NPatch](docs/en/npatch.md): extension support and limitations.
 - [Engine overview](docs/en/index.md): code layout and how the engine fits together.
 - [Developer tools](tools/README.md): builds, tests and asset inspection.
 - [Map testing](tools/map_observation.md): scripted scenarios, screenshots and match observations.

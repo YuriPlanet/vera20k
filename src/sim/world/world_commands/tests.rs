@@ -549,3 +549,61 @@ fn fix_original_bugs_refuses_an_archive_to_an_object_being_sold() {
         );
     }
 }
+
+/// Phobos's Stop exception (hook `0x4C75DA`) as [`aircraft_holds_its_pad`]
+/// reads it: an Aircraft that is not spawned, on Sleep, Guard or Enter (so
+/// also one still coming down onto its pad), whose dock is its first radio
+/// contact. A dock it is no longer linked to, another first contact or any
+/// other mission lets Stop's BREAK through.
+#[test]
+fn aircraft_holds_its_pad_on_sleep_guard_or_enter_linked_to_its_dock() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::mission::MissionType;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AircraftTypes]\n0=ORCA\n[BuildingTypes]\n0=GAAIRC\n\
+         [ORCA]\nStrength=150\nAmmo=1\nLandable=yes\nAirportBound=yes\nDock=GAAIRC\n\
+         Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+         [GAAIRC]\nStrength=1000\nFoundation=2x2\nHelipad=yes\nUnitReload=yes\n",
+    ))
+    .expect("rules");
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, None, true, 0, 10));
+    let pad = sim
+        .spawn_object_at_height("GAAIRC", "Americans", 10, 10, 0, 0, &rules)
+        .expect("pad");
+    let orca = sim
+        .spawn_object_at_height("ORCA", "Americans", 24, 12, 0, 0, &rules)
+        .expect("aircraft");
+    let holds =
+        |sim: &mut Simulation, mission: MissionType, contact: Option<u64>, spawned: bool| {
+            let entity = sim.substrate.entities.get_mut(orca).unwrap();
+            let note = entity.note_names();
+            entity.ammo_mut().unwrap().set_dock(Some(pad), note);
+            entity.seldom.radio_contacts.clear_all();
+            if let Some(contact) = contact {
+                entity.seldom.radio_contacts.set_slot(0, contact);
+            }
+            entity
+                .seldom
+                .spawn_owner_id
+                .set_for_test(spawned.then_some(pad));
+            sim.substrate
+                .entities
+                .mission_mut_for_test(orca)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(mission), 0);
+            let (entity, hot) = sim.substrate.entities.get_with_hot(orca).unwrap();
+            aircraft_holds_its_pad(entity, hot.mission())
+        };
+    for mission in [MissionType::Sleep, MissionType::Guard, MissionType::Enter] {
+        assert!(holds(&mut sim, mission, Some(pad), false), "{mission:?}");
+    }
+    assert!(!holds(&mut sim, MissionType::Move, Some(pad), false));
+    assert!(!holds(&mut sim, MissionType::Enter, None, false));
+    assert!(!holds(&mut sim, MissionType::Enter, Some(u64::MAX), false));
+    assert!(!holds(&mut sim, MissionType::Enter, Some(pad), true));
+    let (building, hot) = sim.substrate.entities.get_with_hot(pad).unwrap();
+    assert!(!aircraft_holds_its_pad(building, hot.mission()));
+}

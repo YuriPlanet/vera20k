@@ -4913,3 +4913,87 @@ fn structure_avoidance_handles_special_buildings_water_and_halts() {
     let orca_own = view.own.iter().find(|u| u.id == orca_id).unwrap();
     assert_eq!(avoid.snap_cell_for_unit(orca_own, (16, 16)), Some((16, 16)));
 }
+
+/// `HouseFire=` weighs each side by the `Firepower=` and `ROF=` its house
+/// plays with: a Brutal Original AI plays the hardest row, whose `ROF=.8`
+/// fires a quarter more often, so its force counts a quarter stronger. Only
+/// the fire the engine set for the house counts; `Armor=` and `BuildTime=`
+/// count for nothing.
+#[test]
+fn house_fire_weighs_the_enemy_by_its_difficulty_rof() {
+    use crate::rules::rule_policy::RulePolicy;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Easy]\nArmor=1.2\nROF=.8\nBuildTime=.8\n\
+         [Normal]\nArmor=1.0\nROF=1.0\nBuildTime=1.0\n\
+         [Difficult]\nArmor=1.5\nROF=1.0\nBuildTime=1.5\n\
+         [VehicleTypes]\n0=MTNK\n[Warheads]\n0=AP\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nPrimary=Gun\n\
+         [Gun]\nDamage=50\nROF=30\nRange=5\nWarhead=AP\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 7);
+    sim.intern_rule_type_ids(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let enemy = sim.interner().get("Americans").unwrap();
+    let play = |sim: &mut Simulation, house: InternedId, difficulty| {
+        let name = sim.interner().resolve(house).to_string();
+        let country = rules.country_difficulty_biases(&name);
+        sim.houses_mut_for_test()
+            .get_mut(&house)
+            .unwrap()
+            .set_difficulty_from_rules_for_test(
+                difficulty,
+                &rules.general,
+                country,
+                RulePolicy::stock_multiplayer(),
+                0,
+                0,
+            );
+    };
+    play(&mut sim, owner, HouseDifficulty::Normal);
+    play(&mut sim, enemy, HouseDifficulty::Normal);
+    assert_eq!(house_fires(&sim, owner), (100, 100));
+    // The hardest row: ROF=.8 fires a quarter more often.
+    play(&mut sim, enemy, HouseDifficulty::Hard);
+    assert_eq!(house_fires(&sim, owner), (100, 125));
+    // From the enemy's side, its own fire is the faster one.
+    assert_eq!(house_fires(&sim, enemy), (125, 100));
+    // The easiest row here changes only Armor= and BuildTime=: no fire.
+    play(&mut sim, enemy, HouseDifficulty::Easy);
+    assert_eq!(house_fires(&sim, owner), (100, 100));
+
+    let mut profiles = model::Profiles::new(sim.interner(), &rules);
+    let tank = sim.interner().get("MTNK").unwrap();
+    let force = |profiles: &model::Profiles, count: usize| {
+        let mut force = model::Force::default();
+        for _ in 0..count {
+            force.add(tank, profiles.get(tank).unwrap(), 300);
+        }
+        force
+    };
+    let (ours, theirs) = (force(&profiles, 5), force(&profiles, 4));
+    let normal = model::ratio(&ours, &theirs, &profiles);
+    let normal_edge = model::edge(&ours, &theirs, &profiles);
+    (profiles.own_fire, profiles.enemy_fire) = (100, 125);
+    let hard = model::ratio(&ours, &theirs, &profiles);
+    let hard_edge = model::edge(&ours, &theirs, &profiles);
+    // Five tanks against four: 25 / 16 by the square law, then a quarter off
+    // for the faster enemy.
+    assert!((155..=157).contains(&normal), "got {normal}");
+    assert!(
+        (hard - normal * 100 / 125).abs() <= 1,
+        "got {hard} against {normal}"
+    );
+    assert!(hard_edge * 125 / 100 <= normal_edge && normal_edge - hard_edge * 125 / 100 <= 1);
+    // Our own faster fire counts for us the same way.
+    (profiles.own_fire, profiles.enemy_fire) = (125, 100);
+    let ours_hard = model::ratio(&ours, &theirs, &profiles);
+    assert!(
+        (ours_hard - normal * 125 / 100).abs() <= 1,
+        "got {ours_hard} against {normal}"
+    );
+}
