@@ -475,6 +475,13 @@ pub(super) const PLANT_RESTRICTIONS_FIELD: (&str, &[&str]) =
     ("RegisteredBuilding", &["plant_restrictions"]);
 pub(super) const RESTRICTED_PLANTS_FIELD: (&str, &[&str]) =
     ("HouseBaseState", &["restricted_plants"]);
+/// The overlay-id writer stores `[OverlayTypes]` ids above 254: a cell keeps
+/// the byte every older writer stored as the id's low byte and adds a high
+/// byte beside it. A stored byte is 0..=254 and never needs one, so every
+/// earlier writer converts with a zero high byte and its walls, ore and crates
+/// keep the id they were saved with.
+const OVERLAY_IDS_ABOVE_A_BYTE: u32 = 0x8552_7908;
+pub(super) const OVERLAY_HIGH_FIELD: (&str, &[&str]) = ("OverlayCell", &["overlay_id_high"]);
 
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
@@ -597,7 +604,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_FACTORY_RESTRICTIONS
+        && snapshot_layout() == OVERLAY_IDS_ABOVE_A_BYTE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2626,7 +2633,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_TERRAIN_ANIMATION
         | PHOBOS_CHRONO_TELEPORT
         | PLAN_ORDERS
-        | PHOBOS_TERRAIN_OBJECTS => &[],
+        | PHOBOS_TERRAIN_OBJECTS
+        | PHOBOS_FACTORY_RESTRICTIONS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2822,6 +2830,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_CHRONO_TELEPORT
             | PLAN_ORDERS
             | PHOBOS_TERRAIN_OBJECTS
+            | PHOBOS_FACTORY_RESTRICTIONS
     ) {
         &[]
     } else {
@@ -2838,12 +2847,15 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_TERRAIN_OBJECTS {
+        if source == PHOBOS_FACTORY_RESTRICTIONS {
+            &[OVERLAY_HIGH_FIELD]
+        } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
                 EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
                 NON_MFB_FACTORIES_FIELD,
                 PLANT_RESTRICTIONS_FIELD,
                 RESTRICTED_PLANTS_FIELD,
+                OVERLAY_HIGH_FIELD,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -2854,6 +2866,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_OBJECT_TYPE_KEYS,
                 TERRAIN_READ_KEYS,
                 TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -2865,6 +2878,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_OBJECT_TYPE_KEYS,
                 TERRAIN_READ_KEYS,
                 TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -2878,6 +2892,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_OBJECT_TYPE_KEYS,
                 TERRAIN_READ_KEYS,
                 TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -2892,6 +2907,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_OBJECT_TYPE_KEYS,
                 TERRAIN_READ_KEYS,
                 TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
             ]
         } else {
             &[
@@ -2907,6 +2923,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_OBJECT_TYPE_KEYS,
                 TERRAIN_READ_KEYS,
                 TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3010,7 +3027,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_TERRAIN_ANIMATION
             | PHOBOS_CHRONO_TELEPORT
             | PLAN_ORDERS
-            | PHOBOS_TERRAIN_OBJECTS => &[],
+            | PHOBOS_TERRAIN_OBJECTS
+            | PHOBOS_FACTORY_RESTRICTIONS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3084,7 +3102,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_GRINDING_EXTRAS
             | PHOBOS_TERRAIN_ANIMATION
             | PHOBOS_CHRONO_TELEPORT => BEFORE_PLAN_ORDERS,
-            PLAN_ORDERS | PHOBOS_TERRAIN_OBJECTS => &[],
+            PLAN_ORDERS | PHOBOS_TERRAIN_OBJECTS | PHOBOS_FACTORY_RESTRICTIONS => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3119,7 +3137,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
     if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_FACTORY_RESTRICTIONS
+        || target != OVERLAY_IDS_ABOVE_A_BYTE
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -3257,7 +3275,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_FACTORY_RESTRICTIONS
+            || snapshot_layout() != OVERLAY_IDS_ABOVE_A_BYTE
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3352,6 +3370,7 @@ mod tests {
                 TERRAIN_OBJECT_TYPE_KEYS,
                 TERRAIN_READ_KEYS,
                 TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
             ])
             .collect()
     }
@@ -3392,7 +3411,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_FACTORY_RESTRICTIONS);
+        assert_eq!(snapshot_layout(), OVERLAY_IDS_ABOVE_A_BYTE);
         let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
         assert_eq!(
             previous.always_absent_fields,
@@ -3416,11 +3435,12 @@ mod tests {
             previous_layout(PHOBOS_TERRAIN_OBJECTS).expect("the terrain-objects writer");
         assert_eq!(
             terrain_objects.always_absent_fields,
-            &[
+            [
                 EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
                 NON_MFB_FACTORIES_FIELD,
                 PLANT_RESTRICTIONS_FIELD,
                 RESTRICTED_PLANTS_FIELD,
+                OVERLAY_HIGH_FIELD,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
@@ -3430,6 +3450,55 @@ mod tests {
         assert_eq!(orders.always_absent_fields, then_factory_restrictions(&[]));
         assert!(orders.removed_fields.is_empty());
         assert!(orders.absent_variants.is_empty());
+        let restrictions =
+            previous_layout(PHOBOS_FACTORY_RESTRICTIONS).expect("the factory-restrictions writer");
+        assert!(restrictions.absent_fields.is_empty());
+        assert!(restrictions.common_absent_fields.is_empty());
+        assert_eq!(restrictions.always_absent_fields, &[OVERLAY_HIGH_FIELD]);
+        assert!(restrictions.removed_fields.is_empty());
+        assert!(restrictions.absent_variants.is_empty());
+    }
+
+    #[test]
+    fn saved_cells_keep_overlay_ids_above_a_byte() {
+        use crate::sim::intern::InternedId;
+        use crate::sim::overlay_grid::OverlayCell;
+
+        let one_byte = previous_layout(PHOBOS_FACTORY_RESTRICTIONS).unwrap();
+        let cell = |id| OverlayCell {
+            overlay_id: id,
+            overlay_data: 7,
+            wall_owner: Some(InternedId::default()),
+            rubble_building_type: None,
+        };
+
+        for id in [None, Some(0), Some(254), Some(255), Some(300), Some(0xFFFE)] {
+            let saved = save_codec::serialize(&cell(id)).unwrap();
+            assert_eq!(
+                save_codec::deserialize::<OverlayCell>(&saved).unwrap(),
+                cell(id),
+                "id {id:?} round trip"
+            );
+        }
+        assert!(
+            save_codec::serialize(&cell(Some(crate::rules::overlay_types::NO_OVERLAY_ID))).is_err(),
+            "the no-overlay sentinel is not a stored id"
+        );
+
+        // A writer that stored one byte converts by gaining one zero high byte:
+        // its ids are 0..=254, so the high byte is always the same.
+        for id in [None, Some(0), Some(254)] {
+            let old = save_codec::serialize_previous(&cell(id), &one_byte).unwrap();
+            let current = save_codec::serialize(&cell(id)).unwrap();
+            assert_eq!(current.len(), old.len() + 1, "one high byte for {id:?}");
+            let mut missing = Vec::new();
+            let (decoded, rest) =
+                save_codec::deserialize_previous::<OverlayCell>(&old, one_byte, &mut missing)
+                    .unwrap();
+            assert!(rest.is_empty());
+            assert_eq!(decoded, cell(id), "converted id {id:?}");
+            assert_eq!(missing.len(), 1, "the high byte reads as zero for {id:?}");
+        }
     }
 
     #[test]
@@ -3480,9 +3549,9 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_FACTORY_RESTRICTIONS
+                OVERLAY_IDS_ABOVE_A_BYTE
             );
-            // This writer's four fields sit inside the converted world, so the
+            // This writer's fields sit inside the converted world, so the
             // body grows by their bytes; every other byte the chrono save played
             // stays where it was, and the conversion still restores its world.
             assert!(bytes.len() > original.len());
@@ -3513,7 +3582,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_FACTORY_RESTRICTIONS
+            OVERLAY_IDS_ABOVE_A_BYTE
         );
     }
 
@@ -3590,7 +3659,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_FACTORY_RESTRICTIONS);
+            assert_eq!(header.layout, OVERLAY_IDS_ABOVE_A_BYTE);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -3693,7 +3762,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_FACTORY_RESTRICTIONS
+                OVERLAY_IDS_ABOVE_A_BYTE
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -5069,7 +5138,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_FACTORY_RESTRICTIONS);
+            assert_eq!(migrated.layout, OVERLAY_IDS_ABOVE_A_BYTE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -5161,7 +5230,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_FACTORY_RESTRICTIONS
+            || snapshot_layout() != OVERLAY_IDS_ABOVE_A_BYTE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

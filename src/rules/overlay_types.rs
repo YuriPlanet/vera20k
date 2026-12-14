@@ -49,17 +49,27 @@ pub enum TiberiumImageError {
     InvalidSlope { tiberium: TiberiumTypeId, slope: u8 },
 }
 
+/// Overlay type index stored by a cell.
+///
+/// Phobos raises the `[OverlayTypes]` ceiling above 255 for maps written with
+/// `NewINIFormat >= 5`; `0xFFFF` is reserved as the pack sentinel, so the
+/// addressable range is `0..=0xFFFE`.
+pub type OverlayId = u16;
+
+/// The `OverlayPack` sentinel for "no overlay" in the wide format.
+pub const NO_OVERLAY_ID: OverlayId = u16::MAX;
+
 /// Overlay id bands whose radar colour comes back with green and blue swapped.
 ///
 /// Two contiguous bands are re-packed on the way out; everything else is copied
 /// straight through. Copying all of them straight through leaves these bands the
 /// wrong hue while the rest look correct, which is a miserable thing to spot by
 /// eye.
-const SWAPPED_CHANNEL_BANDS: [(u8, u8); 2] = [(0x7F, 0x8A), (0x93, 0x9E)];
+const SWAPPED_CHANNEL_BANDS: [(OverlayId, OverlayId); 2] = [(0x7F, 0x8A), (0x93, 0x9E)];
 
 /// OverlayTypeClass::GetRadarColor5FED34..5FED8E swaps these SHP-header channels.
 /// Callers selecting a Rules RadarColor use that separate triple unchanged.
-pub const fn overlay_radar_channel_order(overlay_id: u8, rgb: [u8; 3]) -> [u8; 3] {
+pub const fn overlay_radar_channel_order(overlay_id: OverlayId, rgb: [u8; 3]) -> [u8; 3] {
     let mut band = 0;
     while band < SWAPPED_CHANNEL_BANDS.len() {
         let (low, high) = SWAPPED_CHANNEL_BANDS[band];
@@ -74,7 +84,7 @@ pub const fn overlay_radar_channel_order(overlay_id: u8, rgb: [u8; 3]) -> [u8; 3
 /// Check if an overlay index is a bridge overlay. The original engine identifies
 /// bridges by hardcoded index position in `[OverlayTypes]`, not by INI flags.
 /// These indices must not be reordered without breaking bridge logic.
-pub fn is_bridge_overlay_index(id: u8) -> bool {
+pub fn is_bridge_overlay_index(id: OverlayId) -> bool {
     matches!(
         id,
         24 | 25             // BRIDGE1, BRIDGE2 (high concrete)
@@ -87,7 +97,7 @@ pub fn is_bridge_overlay_index(id: u8) -> bool {
 }
 
 /// Check if a bridge overlay index is a HIGH bridge (elevated, 3-cell-wide).
-pub fn is_high_bridge_index(id: u8) -> bool {
+pub fn is_high_bridge_index(id: OverlayId) -> bool {
     matches!(id, 24 | 25 | 237 | 238)
 }
 
@@ -286,11 +296,11 @@ pub struct OverlayTypeRegistry {
     /// The Rock row when that byte is 2, which the Recalc then writes on an
     /// overlay cell behind a cliff (`0x0047D53E`).
     cliff_back_rock: Option<crate::rules::terrain_rules::LandTypeSemantics>,
-    /// Bitset over `0..256` marking overlay IDs with `flags.wall == true`.
-    wall_mask: [u64; 4],
-    /// Bitset over `0..256` marking overlay IDs that are walls, crates, or
+    /// Bitset over `0..=65535` marking overlay IDs with `flags.wall == true`.
+    wall_mask: Box<[u64; 1024]>,
+    /// Bitset over `0..=65535` marking overlay IDs that are walls, crates, or
     /// unregistered (`flags(id).is_none_or(|f| f.wall || f.crate_type)`).
-    wall_or_crate_mask: [u64; 4],
+    wall_or_crate_mask: Box<[u64; 1024]>,
 }
 
 impl OverlayTypeRegistry {
@@ -375,6 +385,15 @@ impl OverlayTypeRegistry {
                 ..Self::empty()
             };
         }
+        if names.len() > usize::from(NO_OVERLAY_ID) {
+            // Ids are registry positions; `NO_OVERLAY_ID` is the word pack's
+            // no-overlay sentinel, so the entries past it can never be placed.
+            log::warn!(
+                "[OverlayTypes] registers {} overlay types; only the first {} are reachable",
+                names.len(),
+                usize::from(NO_OVERLAY_ID),
+            );
+        }
 
         // Land is a retained global table, not a re-read of merged INI keys.
         // RecalcAttributes47D2B0 and RecalcZoneType483C80 use that same table.
@@ -387,7 +406,7 @@ impl OverlayTypeRegistry {
         for (idx, type_section) in sections.enumerate() {
             // Bridge overlays are identified by hardcoded index position in
             // [OverlayTypes], matching the original engine's direct index checks.
-            let bridge_deck = is_bridge_overlay_index(idx as u8);
+            let bridge_deck = OverlayId::try_from(idx).is_ok_and(is_bridge_overlay_index);
             // The overlay can predate a building with the same name.
             // Use the overlay's own accumulated keys at this map index.
             if type_section.entry_count() != 0 {
@@ -480,15 +499,15 @@ impl OverlayTypeRegistry {
             cliff_back_impassability,
             cliff_back_rock: (cliff_back_impassability == 2)
                 .then(|| *terrain_rules.row(LandType::Rock)),
-            wall_mask,
-            wall_or_crate_mask,
+            wall_mask: Box::new(wall_mask),
+            wall_or_crate_mask: Box::new(wall_or_crate_mask),
         }
     }
 
-    fn build_masks(flags: &[OverlayTypeFlags]) -> ([u64; 4], [u64; 4]) {
-        let mut wall_mask = [0u64; 4];
-        let mut wall_or_crate_mask = [0u64; 4];
-        for id in 0..256usize {
+    fn build_masks(flags: &[OverlayTypeFlags]) -> ([u64; 1024], [u64; 1024]) {
+        let mut wall_mask = [0u64; 1024];
+        let mut wall_or_crate_mask = [0u64; 1024];
+        for id in 0..=usize::from(u16::MAX) {
             let word = id >> 6;
             let bit = 1u64 << (id & 63);
             match flags.get(id) {
@@ -554,20 +573,20 @@ impl OverlayTypeRegistry {
             images: Vec::new(),
             cliff_back_impassability: 0,
             cliff_back_rock: None,
-            wall_mask: [0u64; 4],
-            wall_or_crate_mask: [u64::MAX; 4],
+            wall_mask: Box::new([0u64; 1024]),
+            wall_or_crate_mask: Box::new([u64::MAX; 1024]),
         }
     }
 
-    /// 256-bit mask of overlay IDs with `wall == true`.
+    /// 65536-bit mask of overlay IDs with `wall == true`.
     #[inline]
-    pub fn wall_mask(&self) -> &[u64; 4] {
+    pub fn wall_mask(&self) -> &[u64; 1024] {
         &self.wall_mask
     }
 
-    /// 256-bit mask of overlay IDs that are walls, crates, or unregistered.
+    /// 65536-bit mask of overlay IDs that are walls, crates, or unregistered.
     #[inline]
-    pub fn wall_or_crate_mask(&self) -> &[u64; 4] {
+    pub fn wall_or_crate_mask(&self) -> &[u64; 1024] {
         &self.wall_or_crate_mask
     }
 
@@ -589,17 +608,17 @@ impl OverlayTypeRegistry {
     }
 
     /// Look up the name for an overlay ID. Returns None if out of range.
-    pub fn name(&self, overlay_id: u8) -> Option<&str> {
+    pub fn name(&self, overlay_id: OverlayId) -> Option<&str> {
         self.names
-            .get(overlay_id as usize)
+            .get(usize::from(overlay_id))
             .filter(|s| !s.is_empty())
             .map(|s| s.as_str())
     }
 
     /// Look up the rendering flags for an overlay ID.
     #[inline]
-    pub fn flags(&self, overlay_id: u8) -> Option<&OverlayTypeFlags> {
-        self.flags.get(overlay_id as usize)
+    pub fn flags(&self, overlay_id: OverlayId) -> Option<&OverlayTypeFlags> {
+        self.flags.get(usize::from(overlay_id))
     }
 
     /// Look up flags by overlay name (case-sensitive).
@@ -627,12 +646,14 @@ impl OverlayTypeRegistry {
         art.resolve_declared_picture(&self.names[index], image)
     }
 
-    /// Look up overlay_id by name (case-insensitive). Returns None if not found.
-    pub fn id_for_name(&self, name: &str) -> Option<u8> {
+    /// Look up overlay_id by name (case-insensitive). Returns None if not found
+    /// or if its index is the reserved wide-pack sentinel.
+    pub fn id_for_name(&self, name: &str) -> Option<OverlayId> {
         self.names
             .iter()
             .position(|n| n.eq_ignore_ascii_case(name))
-            .and_then(|i| u8::try_from(i).ok())
+            .and_then(|i| OverlayId::try_from(i).ok())
+            .filter(|&id| id != NO_OVERLAY_ID)
     }
 
     /// Stock flat Riparius overlay variants (`TIB01..TIB12`) in registry order.
@@ -642,8 +663,8 @@ impl OverlayTypeRegistry {
     /// come from the parsed registry positions and require `Tiberium=yes`, so no
     /// internal overlay IDs are baked into Rust.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn stock_flat_riparius_variant_ids(&self) -> Option<[u8; 12]> {
-        let mut ids: Vec<u8> = Vec::with_capacity(STOCK_FLAT_RIPARIUS_VARIANT_COUNT);
+    pub fn stock_flat_riparius_variant_ids(&self) -> Option<[OverlayId; 12]> {
+        let mut ids: Vec<OverlayId> = Vec::with_capacity(STOCK_FLAT_RIPARIUS_VARIANT_COUNT);
         let mut found = [false; STOCK_FLAT_RIPARIUS_VARIANT_COUNT];
 
         for (idx, name) in self.names.iter().enumerate() {
@@ -654,7 +675,7 @@ impl OverlayTypeRegistry {
                 return None;
             }
             found[variant] = true;
-            ids.push(u8::try_from(idx).ok()?);
+            ids.push(OverlayId::try_from(idx).ok()?);
         }
 
         if !found.iter().all(|present| *present) {
@@ -675,8 +696,9 @@ impl OverlayTypeRegistry {
         Ok(base)
     }
 
-    fn tiberium_image_slot(&self, ordinal: i32) -> Result<u8, TiberiumImageError> {
-        let id = u8::try_from(ordinal).map_err(|_| TiberiumImageError::MissingOverlay(ordinal))?;
+    fn tiberium_image_slot(&self, ordinal: i32) -> Result<OverlayId, TiberiumImageError> {
+        let id = OverlayId::try_from(ordinal)
+            .map_err(|_| TiberiumImageError::MissingOverlay(ordinal))?;
         self.name(id)
             .ok_or(TiberiumImageError::MissingOverlay(ordinal))?;
         Ok(id)
@@ -689,7 +711,7 @@ impl OverlayTypeRegistry {
         &self,
         ty: &TiberiumType,
         variant: u32,
-    ) -> Result<u8, TiberiumImageError> {
+    ) -> Result<OverlayId, TiberiumImageError> {
         let base = self.tiberium_image_base(ty)?;
         self.tiberium_image_slot(base.wrapping_add(variant as i32))
     }
@@ -700,7 +722,7 @@ impl OverlayTypeRegistry {
     pub fn flat_tiberium_variant_ids(
         &self,
         ty: &TiberiumType,
-    ) -> Result<[u8; 12], TiberiumImageError> {
+    ) -> Result<[OverlayId; 12], TiberiumImageError> {
         let mut slots = [0; 12];
         for (variant, slot) in slots.iter_mut().enumerate() {
             *slot = self.tiberium_placement_overlay_id(ty, variant as u32)?;
@@ -715,7 +737,7 @@ impl OverlayTypeRegistry {
     pub fn tiberium_type_for_overlay(
         &self,
         tiberium_types: &TiberiumTypeRegistry,
-        overlay_id: u8,
+        overlay_id: OverlayId,
     ) -> Result<Option<TiberiumTypeId>, TiberiumImageError> {
         let flags = self
             .flags(overlay_id)
@@ -746,7 +768,7 @@ impl OverlayTypeRegistry {
         let Some(base) = ty.image().base_overlay().map(|base| base as usize) else {
             return 0..0;
         };
-        let limit = self.names.len().min(256);
+        let limit = self.names.len().min(usize::from(u16::MAX) + 1);
         let count = ty
             .image()
             .primary_count()
@@ -762,11 +784,11 @@ impl OverlayTypeRegistry {
     pub fn tiberium_display_overlay_id(
         &self,
         tiberium_types: &TiberiumTypeRegistry,
-        overlay_id: u8,
+        overlay_id: OverlayId,
         rx: u16,
         ry: u16,
         slope: u8,
-    ) -> Result<Option<u8>, TiberiumImageError> {
+    ) -> Result<Option<OverlayId>, TiberiumImageError> {
         let Some(type_id) = self.tiberium_type_for_overlay(tiberium_types, overlay_id)? else {
             return Ok(None);
         };
@@ -1040,7 +1062,7 @@ NoUseTileLandType=no
             let last_id =
                 first_id + (ty.image().primary_count() + ty.image().slope_count()) as u32 - 1;
             for (overlay_id, name) in [(first_id, first), (last_id, last)] {
-                let overlay_id = u8::try_from(overlay_id).unwrap();
+                let overlay_id = u16::try_from(overlay_id).unwrap();
                 assert_eq!(overlays.name(overlay_id), Some(name), "slot {slot}");
                 assert_eq!(
                     overlays

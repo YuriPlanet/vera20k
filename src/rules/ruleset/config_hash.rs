@@ -449,6 +449,11 @@ impl RuleSet {
                 b"phobos-missile-spawn-attack-cell-off-v1".hash(&mut hasher);
                 false.hash(&mut hasher);
             }
+            // AdjacentWallDamage decides how much damage a destroyed wall
+            // passes to its four linked neighbours, so two matches that
+            // differ in it play differently.
+            b"phobos-adjacent-wall-damage-v1".hash(&mut hasher);
+            self.adjacent_wall_damage().hash(&mut hasher);
             // Custom falling damage changes what a bridge or paradrop landing
             // does to a surviving/damaged unit. The ratios are binary64, so
             // hash their bits rather than the platform-formatted float.

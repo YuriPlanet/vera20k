@@ -421,7 +421,7 @@ impl RuleSet {
     /// type is later rejected as `Unsellable=`.
     pub fn first_building_type_for_overlay(
         &self,
-        overlay_id: u8,
+        overlay_id: crate::rules::overlay_types::OverlayId,
         overlays: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) -> Option<&ObjectType> {
         self.object_list.iter().find(|object| {
@@ -1390,6 +1390,19 @@ impl RuleSet {
     #[inline]
     pub fn detaches_destroyed_wall_targets(&self) -> bool {
         self.fixes_original_bugs()
+    }
+
+    /// `[CombatDamage] AdjacentWallDamage=` — the damage a destroyed wall
+    /// passes to its four linked neighbours. Phobos hooks the native
+    /// `push 200` at `0x00480EA8` (`CellClass::DestroyOverlay`), so a stock
+    /// game keeps 200 whatever the key says.
+    #[inline]
+    pub fn adjacent_wall_damage(&self) -> i32 {
+        if self.phobos() {
+            self.combat_damage.adjacent_wall_damage
+        } else {
+            200
+        }
     }
 
     /// Whether Stop leaves an aircraft its pad: an aircraft on Sleep, Guard

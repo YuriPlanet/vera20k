@@ -40,7 +40,7 @@ pub(crate) fn depth_cell(
     registry: Option<&OverlayTypeRegistry>,
     coord: [i16; 2],
 ) -> DepthCell {
-    let rock = |id: Option<u8>| {
+    let rock = |id: Option<crate::rules::overlay_types::OverlayId>| {
         id.map(|id| {
             registry
                 .and_then(|r| r.flags(id))

@@ -133,7 +133,10 @@ impl<'a> CellBuildings<'a> {
     fn building_with_mission(
         &self,
         cell: &CellRef<'_>,
-    ) -> Option<(&'a crate::sim::game_entity::GameEntity, crate::sim::mission::MissionCom)> {
+    ) -> Option<(
+        &'a crate::sim::game_entity::GameEntity,
+        crate::sim::mission::MissionCom,
+    )> {
         let CellRef::Real(cell) = cell else {
             return None;
         };
@@ -228,7 +231,13 @@ pub(crate) struct CellObstructionProbe<'p, 'a> {
     pub shot: LineOfFireShot,
 }
 
-fn overlay(cell: &CellRef<'_>, los: &LineOfFireInputs<'_>) -> (Option<u8>, Option<InternedId>) {
+fn overlay(
+    cell: &CellRef<'_>,
+    los: &LineOfFireInputs<'_>,
+) -> (
+    Option<crate::rules::overlay_types::OverlayId>,
+    Option<InternedId>,
+) {
     match cell {
         CellRef::Real(cell) => los.overlay_grid.map_or((None, None), |grid| {
             let entry = grid.cell(cell.rx, cell.ry);

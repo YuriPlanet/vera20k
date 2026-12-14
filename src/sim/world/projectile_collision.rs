@@ -86,7 +86,13 @@ impl ProjectileCollisionWorld<'_> {
             .is_allied(self.interner, source.owner(), other.owner())
     }
 
-    fn overlay(&self, cell: &CellRef<'_>) -> (Option<u8>, Option<crate::sim::intern::InternedId>) {
+    fn overlay(
+        &self,
+        cell: &CellRef<'_>,
+    ) -> (
+        Option<crate::rules::overlay_types::OverlayId>,
+        Option<crate::sim::intern::InternedId>,
+    ) {
         match cell {
             CellRef::Real(cell) => self.overlays.map_or((None, None), |grid| {
                 let overlay = grid.cell(cell.rx, cell.ry);
@@ -199,37 +205,40 @@ impl ProjectileCollisionWorld<'_> {
             .is_some_and(|warhead| warhead.em_effect);
         let target = match projectile.target() {
             ProjectileTarget::Entity(id) => {
-                self.entities.get_with_status(id).map(|(target, target_status)| {
-                    let coords = self.location(target);
-                    let object_type = self.interner.object_type(target.type_ref(), self.rules);
-                    let offset_coords = crate::sim::movement::ground_pose::object_target_coords(
-                        target,
-                        target_status.on_bridge(),
-                        self.terrain,
-                        object_type,
-                    );
-                    ImpactLadderTarget {
-                        coords,
-                        aim: coords,
-                        offset_coords: ProjectileCoord::new(
-                            offset_coords.x,
-                            offset_coords.y,
-                            offset_coords.z,
-                        ),
-                        in_air: self.high_flying(projectile.target()),
-                        ground_layer: super::display_registry::entity_layer(
+                self.entities
+                    .get_with_status(id)
+                    .map(|(target, target_status)| {
+                        let coords = self.location(target);
+                        let object_type = self.interner.object_type(target.type_ref(), self.rules);
+                        let offset_coords = crate::sim::movement::ground_pose::object_target_coords(
                             target,
-                            target_status,
+                            target_status.on_bridge(),
                             self.terrain,
-                            Some((self.rules, self.interner)),
-                        ) == super::display_layers::DisplayLayer::GROUND,
-                        distance: self
-                            .target_distance(location, projectile.target())
-                            .expect("represented impact target"),
-                        building_offset: target.category() == EntityCategory::Structure
-                            && object_type.is_some_and(|kind| kind.target_coord_offset() != [0; 3]),
-                    }
-                })
+                            object_type,
+                        );
+                        ImpactLadderTarget {
+                            coords,
+                            aim: coords,
+                            offset_coords: ProjectileCoord::new(
+                                offset_coords.x,
+                                offset_coords.y,
+                                offset_coords.z,
+                            ),
+                            in_air: self.high_flying(projectile.target()),
+                            ground_layer: super::display_registry::entity_layer(
+                                target,
+                                target_status,
+                                self.terrain,
+                                Some((self.rules, self.interner)),
+                            ) == super::display_layers::DisplayLayer::GROUND,
+                            distance: self
+                                .target_distance(location, projectile.target())
+                                .expect("represented impact target"),
+                            building_offset: target.category() == EntityCategory::Structure
+                                && object_type
+                                    .is_some_and(|kind| kind.target_coord_offset() != [0; 3]),
+                        }
+                    })
             }
             // Terrain is Object RTTI36, not a Techno or Building. Its +48,
             // +58 (410540) and +A4 (41BDD0) all use the retained Location.
@@ -1697,8 +1706,20 @@ mod tests {
                 .unwrap()
                 .position
                 .set_exact_z_leptons_for_test(Some(z - if voxel { 300 } else { 0 }));
-            assert!(sim.substrate.entities.status(source).unwrap().in_playfield());
-            assert!(sim.substrate.entities.status(target).unwrap().in_playfield());
+            assert!(
+                sim.substrate
+                    .entities
+                    .status(source)
+                    .unwrap()
+                    .in_playfield()
+            );
+            assert!(
+                sim.substrate
+                    .entities
+                    .status(target)
+                    .unwrap()
+                    .in_playfield()
+            );
             sim.substrate
                 .entities
                 .body_facing_mut_for_test(source)
@@ -2007,7 +2028,7 @@ mod tests {
             let overlay = cell["overlay"].as_i64().unwrap_or(-1);
             if overlay >= 0 {
                 let mut grid = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
-                grid.place_overlay(2, 2, overlay as u8, 0);
+                grid.place_overlay(2, 2, overlay as u16, 0);
                 sim.map.overlay_grid = Some(grid);
             }
             if row["source"].as_bool().unwrap_or(true) {

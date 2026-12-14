@@ -169,9 +169,11 @@ impl RepairHost for LiveOrdinary<'_, '_> {
     fn search_in_bounds(&self, p: CellCoord, family: Family) -> bool {
         let sim = &*self.live.sim;
         match family {
-            Family::High => {
-                crate::sim::cell_rect::native_start_bounds_from_session(sim.session(), self.live.terrain()).contains(p)
-            }
+            Family::High => crate::sim::cell_rect::native_start_bounds_from_session(
+                sim.session(),
+                self.live.terrain(),
+            )
+            .contains(p),
             Family::Low => {
                 let Some((w, h)) =
                     map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height())
@@ -324,4 +326,3 @@ mod walk_failed_path_tests;
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "walk_prehead_response_tests.rs"]
 mod walk_prehead_response_tests;
-

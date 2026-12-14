@@ -212,9 +212,9 @@ mod tests {
     /// Overlay ids: `ORE` = 0 (outside every native image range, so it falls
     /// back to the first TiberiumClass), `GEM` = 27 (the native Cruentus
     /// `Image=2` range `27..=38`), `ROCK` = 28.
-    const ORE: u8 = 0;
-    const GEM: u8 = 27;
-    const ROCK: u8 = 28;
+    const ORE: crate::rules::overlay_types::OverlayId = 0;
+    const GEM: crate::rules::overlay_types::OverlayId = 27;
+    const ROCK: crate::rules::overlay_types::OverlayId = 28;
 
     fn two_class_rules() -> (RuleSet, OverlayTypeRegistry) {
         let mut ini = String::from(

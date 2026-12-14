@@ -223,7 +223,7 @@ pub struct GeneralBuildingTypes {
     /// first four are the GDI, Nod, third and fourth side wall overlays and
     /// later entries extend the same mapping to later sides. All entries also
     /// answer ordinary wall queries. Empty keeps the stock overlay choices.
-    pub overlay_walls: Vec<u8>,
+    pub overlay_walls: Vec<crate::rules::overlay_types::OverlayId>,
     /// NPatch `[General] PlayableCountries=`: the highest Country index a
     /// Random draw may reach. `None` keeps the stock `9`.
     pub playable_countries: Option<u32>,
@@ -273,8 +273,8 @@ impl GeneralBuildingTypes {
     /// NPatch `OverlayWalls=` side mapping: entries are indexed by Side;
     /// missing entries fall back to the stock GAWALL, NAWALL, Yuri wall and
     /// fourth wall choices.
-    pub fn wall_overlay_for_side(&self, side: usize) -> u8 {
-        const DEFAULTS: [u8; 4] = [2, 26, 243, 250];
+    pub fn wall_overlay_for_side(&self, side: usize) -> crate::rules::overlay_types::OverlayId {
+        const DEFAULTS: [crate::rules::overlay_types::OverlayId; 4] = [2, 26, 243, 250];
         self.overlay_walls
             .get(side)
             .copied()
@@ -283,9 +283,9 @@ impl GeneralBuildingTypes {
 
     /// NPatch's effective wall-overlay set: the configured `OverlayWalls=`
     /// list, or the stock fourth-side-aware defaults when the key is absent.
-    pub fn is_wall_overlay(&self, overlay_id: u8) -> bool {
+    pub fn is_wall_overlay(&self, overlay_id: crate::rules::overlay_types::OverlayId) -> bool {
         if self.overlay_walls.is_empty() {
-            const DEFAULTS: [u8; 4] = [2, 26, 243, 250];
+            const DEFAULTS: [crate::rules::overlay_types::OverlayId; 4] = [2, 26, 243, 250];
             DEFAULTS.contains(&overlay_id)
         } else {
             self.overlay_walls.contains(&overlay_id)

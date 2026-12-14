@@ -96,8 +96,9 @@ and executes the saved command before it accepts the fixture.
 | `phobos-terrain-animation.sav` | converted from `phobos-grinder-extras` | `skirmish` |
 | `phobos-chrono-teleport.sav` | `7d6bb2ed23` (Phobos chrono teleport delays and warp animations, PR #6371) | `skirmish` |
 | `module-plan-orders.sav` | current writer (converted from `phobos-chrono-teleport`) | `skirmish` |
-| `phobos-terrain-objects.sav` | current writer (converted from `module-plan-orders`) | `skirmish` |
+| `phobos-terrain-objects.sav` | converted from `module-plan-orders` | `skirmish` |
 | `phobos-factory-restrictions.sav` | `93039dfdf0` (Phobos factory restrictions, PR #6299) | `skirmish` |
+| `wide-overlay-ids.sav` | current writer (converted from `phobos-factory-restrictions`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -351,8 +352,15 @@ reservation keeps (`RegisteredBuilding::plant_restrictions`,
 `HouseBaseState::restricted_plants`), layout `0x954F3458`. Every earlier world
 converts with all four empty, so no building is excluded, the bonus matches the
 raw counters, and no reservation consumes a restricted plant, as those matches
-ran. It is the current writer's frozen player save until the next layout change
-adds another.
+ran.
+
+The `wide-overlay-ids` fixture is the `phobos-factory-restrictions` world
+converted through the overlay-id writer's migration, layout `0x85527908`. An
+`OverlayCell` now keeps `[OverlayTypes]` ids above 254: the byte every earlier
+writer stored stays as the id's low byte and `overlay_id_high` sits beside it.
+Every earlier world converts with a zero high byte, so its walls, ore and
+crates keep the id they were saved with. It is the current writer's frozen
+player save until the next layout change adds another.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

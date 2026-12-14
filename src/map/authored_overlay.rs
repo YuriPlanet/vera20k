@@ -21,7 +21,7 @@ use crate::map::resolved_terrain::{
     TerrainTileAnimation,
 };
 use crate::rules::locomotor_type::SpeedType;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::rule_policy::AuthoredCratePolicy;
 use crate::rules::tiberium_type::TiberiumTypeRegistry;
 
@@ -51,9 +51,9 @@ impl FinalizedOverlayCell {
         self.identity
     }
 
-    pub const fn overlay_id(self) -> Option<u8> {
-        if self.identity >= 0 && self.identity < u8::MAX as i32 {
-            Some(self.identity as u8)
+    pub const fn overlay_id(self) -> Option<OverlayId> {
+        if self.identity >= 0 && self.identity < u16::MAX as i32 {
+            Some(self.identity as OverlayId)
         } else {
             None
         }
@@ -183,7 +183,7 @@ pub trait AuthoredOverlayLoadHost {
 
     fn try_construct_overlay(
         &mut self,
-        overlay_id: u8,
+        overlay_id: OverlayId,
         cell: (u16, u16),
     ) -> Result<Option<Self::Handle>, Self::Error>;
 
@@ -252,15 +252,15 @@ pub enum AuthoredOverlayFinalizeError<E> {
         height: i32,
     },
     MalformedOverlayType {
-        overlay_id: u8,
+        overlay_id: OverlayId,
     },
     ConstructedUnallocatedAnchor {
-        overlay_id: u8,
+        overlay_id: OverlayId,
         cell: (u16, u16),
     },
     /// `Is_Clear_To_Build` refused a wall while ScenarioInit was raised.
     WallRefused {
-        overlay_id: u8,
+        overlay_id: OverlayId,
         cell: (u16, u16),
     },
     /// Mark reached a callback the load host does not provide; each one is
@@ -273,7 +273,7 @@ pub enum AuthoredOverlayFinalizeError<E> {
         identity: i32,
     },
     RecalcMissingOverlayType {
-        overlay_id: u8,
+        overlay_id: OverlayId,
     },
     RecalcCellIndexOutOfBounds {
         index: usize,
@@ -461,7 +461,7 @@ pub struct AuthoredOverlayFinalizer<'load, 'resources, H> {
     shape: NativeOverlayMapShape,
     overlay_types: &'resources OverlayTypeRegistry,
     tiberium_types: &'resources TiberiumTypeRegistry,
-    overlay_shp_ids: &'resources BTreeSet<u8>,
+    overlay_shp_ids: &'resources BTreeSet<OverlayId>,
     signed_new_ini_format: i32,
     authored_crate_policy: AuthoredCratePolicy,
     host: &'load mut H,
@@ -474,7 +474,7 @@ impl<'load, 'resources, H: AuthoredOverlayLoadHost> AuthoredOverlayFinalizer<'lo
         shape: NativeOverlayMapShape,
         overlay_types: &'resources OverlayTypeRegistry,
         tiberium_types: &'resources TiberiumTypeRegistry,
-        overlay_shp_ids: &'resources BTreeSet<u8>,
+        overlay_shp_ids: &'resources BTreeSet<OverlayId>,
         signed_new_ini_format: i32,
         authored_crate_policy: AuthoredCratePolicy,
         host: &'load mut H,
@@ -500,7 +500,7 @@ impl<'load, 'resources, H: AuthoredOverlayLoadHost> AuthoredOverlayFinalizer<'lo
         shape: NativeOverlayMapShape,
         overlay_types: &'resources OverlayTypeRegistry,
         tiberium_types: &'resources TiberiumTypeRegistry,
-        overlay_shp_ids: &'resources BTreeSet<u8>,
+        overlay_shp_ids: &'resources BTreeSet<OverlayId>,
         signed_new_ini_format: i32,
         authored_crate_policy: AuthoredCratePolicy,
         host: &'load mut H,
@@ -541,12 +541,13 @@ impl<'load, 'resources, H: AuthoredOverlayLoadHost> AuthoredOverlayFinalizer<'lo
                 crate::map::cell_index::CellGrid::for_map_size(self.shape.width, self.shape.height)
                     .side();
             let bridge_decks = self.authored_high_bridge_decks(&identity, side);
+            let no_overlay = identity.no_overlay_id();
             for y in 0..side {
                 for x in 0..side {
-                    let Some(overlay_id) = identity.read_byte(x, y) else {
+                    let Some(overlay_id) = identity.read_id(x, y) else {
                         continue;
                     };
-                    if overlay_id == u8::MAX {
+                    if overlay_id == no_overlay {
                         continue;
                     }
                     self.run_identity_row(x, y, overlay_id, bridge_decks.get(&(x, y)).copied())?;
@@ -598,7 +599,7 @@ impl<'load, 'resources, H: AuthoredOverlayLoadHost> AuthoredOverlayFinalizer<'lo
         let anchors = (0..side)
             .flat_map(|y| (0..side).map(move |x| (x, y)))
             .filter_map(|(x, y)| {
-                let id = identity.read_byte(x, y)?;
+                let id = identity.read_id(x, y)?;
                 let stamp = high_bridge_stamp_for_overlay(id)?;
                 let flags = self.overlay_types.flags(id)?;
                 (self.overlay_shp_ids.contains(&id) || flags.cell_anim.is_some())
@@ -614,7 +615,7 @@ impl<'load, 'resources, H: AuthoredOverlayLoadHost> AuthoredOverlayFinalizer<'lo
         &mut self,
         x: u16,
         y: u16,
-        overlay_id: u8,
+        overlay_id: OverlayId,
         span_deck: Option<i16>,
     ) -> Result<(), AuthoredOverlayFinalizeError<H::Error>> {
         // gamemd-derived: ReadMapOverlayPacks row corridor @
@@ -784,7 +785,7 @@ impl<H: AuthoredOverlayLoadHost> OverlayMarkHost for FinalizerMarkHost<'_, '_, H
     fn write_identity(
         &mut self,
         cell: NativeOverlayCellTarget,
-        overlay_id: u8,
+        overlay_id: OverlayId,
     ) -> Result<(), Self::Error> {
         self.cells.write_identity(cell, i32::from(overlay_id));
         Ok(())
@@ -1223,7 +1224,7 @@ mod tests {
         tiberium_types: &TiberiumTypeRegistry,
         host: &mut LoadHost,
         coord: (i16, i16),
-        overlay_id: u8,
+        overlay_id: OverlayId,
     ) -> Result<OverlayMarkOutcome, AuthoredOverlayFinalizeError<Infallible>> {
         let mut recalc = LoadCellRecalcState::synthetic(overlay_types, terrain.cells().len());
         let request = OverlayMarkRequest {
@@ -1256,7 +1257,7 @@ mod tests {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum LoadEvent {
-        Construct(u8, (u16, u16), u32),
+        Construct(OverlayId, (u16, u16), u32),
         Begin(u32, AuthoredOverlayCellRef),
         Dirty(MapLoadDirtyKind, AuthoredOverlayCellRef),
         Scenario(u32),
@@ -1287,7 +1288,7 @@ mod tests {
 
         fn try_construct_overlay(
             &mut self,
-            overlay_id: u8,
+            overlay_id: OverlayId,
             cell: (u16, u16),
         ) -> Result<Option<Self::Handle>, Self::Error> {
             if self.null_allocations.contains(&cell) {
@@ -1446,9 +1447,14 @@ mod tests {
         let shape = NativeOverlayMapShape::new(6, 6);
         let registry = registry_with_count(0xEF);
         let tiberium_types = TiberiumTypeRegistry::default();
-        let shp_ids = BTreeSet::from([0x18, 0x19, 0xED, 0xEE]);
+        let shp_ids = BTreeSet::from([
+            OverlayId::from(0x18u8),
+            OverlayId::from(0x19u8),
+            OverlayId::from(0xEDu8),
+            OverlayId::from(0xEEu8),
+        ]);
 
-        for (earlier_dir6, later_dir0, y) in [(0x19, 0x18, 5u16), (0xEE, 0xED, 6)] {
+        for (earlier_dir6, later_dir0, y) in [(0x19u8, 0x18u8, 5u16), (0xEEu8, 0xEDu8, 6u16)] {
             let mut terrain = flat_terrain(16, 16);
             let packs = raw_packs(&[(6, y, earlier_dir6), (7, y, later_dir0)], &[]);
             let mut host = LoadHost::default();
@@ -1476,7 +1482,7 @@ mod tests {
                 .find_map(|event| match event {
                     LoadEvent::Recalc(cell, value)
                         if cell.coord == (7, y as i16)
-                            && value.overlay_id() == Some(later_dir0) =>
+                            && value.overlay_id() == Some(OverlayId::from(later_dir0)) =>
                     {
                         Some(*value)
                     }
@@ -1487,7 +1493,10 @@ mod tests {
 
             let (_, _, cells, _) = payload.into_parts();
             let anchor_index = usize::from(y) * 16 + 7;
-            assert_eq!(cells[anchor_index].overlay_id(), Some(later_dir0));
+            assert_eq!(
+                cells[anchor_index].overlay_id(),
+                Some(OverlayId::from(later_dir0))
+            );
             assert_eq!(cells[anchor_index].state(), 9);
         }
     }

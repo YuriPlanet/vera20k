@@ -68,8 +68,8 @@ pub fn house_color_map_for_launch_session(
 pub struct OverlayPresentationAssets {
     pub overlay_atlas: Option<OverlayAtlas>,
     pub bridge_atlas: Option<BridgeAtlas>,
-    pub overlay_names: BTreeMap<u8, String>,
-    pub overlay_radar_colors: HashMap<(u8, u8), [u8; 3]>,
+    pub overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
+    pub overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
 }
 
 /// Build resident images from the current world descriptors. Fresh loading
@@ -113,8 +113,9 @@ pub fn build_overlay_presentation(
 
     // Every registered type is named: a cell draws whichever identity it holds,
     // whether the map authored it or the simulation wrote it after load.
-    let overlay_names: BTreeMap<u8, String> = render_overlay_names(overlay_registry);
-    let mut unmapped_ids: Vec<u8> = overlays
+    let overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String> =
+        render_overlay_names(overlay_registry);
+    let mut unmapped_ids: Vec<crate::rules::overlay_types::OverlayId> = overlays
         .iter()
         .map(|entry| entry.overlay_id)
         .filter(|overlay_id| !overlay_names.contains_key(overlay_id))
@@ -144,7 +145,7 @@ pub fn build_overlay_presentation(
         .cloned()
         .or_else(|| first_palette(&["temperat.pal", "snow.pal", "urban.pal"]));
 
-    let overlay_radar_colors: HashMap<(u8, u8), [u8; 3]> =
+    let overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> =
         overlay_atlas::compute_overlay_radar_colors(
             asset_manager,
             overlay_registry,

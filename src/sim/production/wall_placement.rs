@@ -8,7 +8,7 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
@@ -30,7 +30,7 @@ const CARDINAL_DIRECTIONS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 pub(crate) fn linked_overlay_id(
     object_type: &ObjectType,
     registry: &OverlayTypeRegistry,
-) -> Option<u8> {
+) -> Option<OverlayId> {
     let overlay_id = registry.id_for_name(object_type.to_overlay.as_deref()?)?;
     registry
         .flags(overlay_id)
@@ -65,7 +65,7 @@ fn scan_autofill_direction(
     object_type: &ObjectType,
     origin: (u16, u16),
     owner: InternedId,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     direction: (i32, i32),
     native_cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Vec<(u16, u16)> {
@@ -147,7 +147,7 @@ pub(super) fn autofill_cells(
     object_type: &ObjectType,
     origin: (u16, u16),
     owner: InternedId,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     native_cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Vec<(u16, u16)> {
     let mut cells = Vec::new();

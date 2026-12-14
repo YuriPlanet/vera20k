@@ -43,7 +43,7 @@ fn engineer_family_selector_matches_original_boundary_and_dummy() {
             let c = &mut terrain.cells_mut_for_test()[y * 16 + x];
             c.final_tile_index = row[2].as_i64().unwrap() as i32;
             overlays.cell_mut_for_test(x as u16, y as u16).overlay_id =
-                u8::try_from(row[3].as_i64().unwrap()).ok();
+                u16::try_from(row[3].as_i64().unwrap()).ok();
         }
         let allocated: Vec<_> = (8..=12)
             .flat_map(|y| (8..=12).map(move |x| (x, y)))

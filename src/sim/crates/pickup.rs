@@ -45,7 +45,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::powerups::{
     POWERUP_ARMOR, POWERUP_COUNT, POWERUP_FIREPOWER, POWERUP_HEAL_BASE, POWERUP_MONEY,
     POWERUP_REVEAL, POWERUP_SPEED, POWERUP_SQUAD, POWERUP_UNIT, POWERUP_VETERAN,
@@ -137,7 +137,7 @@ pub(super) fn select_pickup_outcome(
     rng: &mut SimRng,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
-    overlay_id: Option<u8>,
+    overlay_id: Option<OverlayId>,
     stored_selection: u8,
     policy: RulePolicy,
     extra_upgrades: bool,

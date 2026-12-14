@@ -56,7 +56,7 @@ fn world(rules: &RuleSet, input: &Value) -> Simulation {
     // This fixture compares admission/continuation, not valid bridge topology.
     let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(64, 64);
     let anchor_overlay = overlays.cell_mut_for_test(9, 20);
-    anchor_overlay.overlay_id = Some(input["anchor_overlay"].as_u64().unwrap() as u8);
+    anchor_overlay.overlay_id = Some(input["anchor_overlay"].as_u64().unwrap() as u16);
     anchor_overlay.overlay_data = 255;
     for y in 17..24 {
         for x in 7..14 {

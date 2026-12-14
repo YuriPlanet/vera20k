@@ -790,8 +790,11 @@ pub fn construct_terrain_objects_with_rules(
                     before.0,
                     before.1,
                     |id| {
+                        let Ok(id) = crate::rules::overlay_types::OverlayId::try_from(id) else {
+                            return false;
+                        };
                         overlay_registry
-                            .flags(id as u8)
+                            .flags(id)
                             .is_some_and(|flags| flags.tiberium)
                     },
                 );
@@ -1167,7 +1170,13 @@ mod tests {
                 .collect()
         }
 
-        fn placed_with_overlay(&self) -> Vec<((u16, u16), Option<u8>, u8)> {
+        fn placed_with_overlay(
+            &self,
+        ) -> Vec<(
+            (u16, u16),
+            Option<crate::rules::overlay_types::OverlayId>,
+            u8,
+        )> {
             self.sim
                 .map
                 .overlay_grid

@@ -1993,7 +1993,8 @@ fn commit_entity(
         // Uncloak70281D, smoke and retaliation, not at app sound publication.
         // Original executed controls: input_oracle/unit_voice_playback.
         if receive_state == damage::DamageState::Yellow
-            && let Some((target, target_status)) = world.substrate.entities.get_with_status(target_id)
+            && let Some((target, target_status)) =
+                world.substrate.entities.get_with_status(target_id)
             && let Some(object) = world.interner.object_type(target.type_ref(), rules)
             && !object.voice_feedback.is_empty()
             && world.main_rng.next_range_i32_inclusive(0, 99) < 0x1E
@@ -3221,7 +3222,8 @@ pub(crate) fn area_routes_to_wall(
                 grid.cell(rx as u16, ry as u16).overlay_id
             }
             crate::map::cell_index::NativeCellIdentity::Dummy => {
-                u8::try_from(query.dummy_overlay_identity()).ok()
+                crate::rules::overlay_types::OverlayId::try_from(query.dummy_overlay_identity())
+                    .ok()
             }
         }
     } else {

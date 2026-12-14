@@ -70,7 +70,10 @@ fn overlay_body_frame(is_crate: bool, overlay_data: u8) -> u8 {
 /// The ordinary overlay pass must not own any identity whose live numeric ID
 /// dispatches through native high-bridge Mark, even when layered rules rename
 /// its art away from the stock BRIDGE1/2 family.
-fn ordinary_overlay_accepts_identity(overlay_id: u8, name: &str) -> bool {
+fn ordinary_overlay_accepts_identity(
+    overlay_id: crate::rules::overlay_types::OverlayId,
+    name: &str,
+) -> bool {
     !is_high_bridge_body_identity(overlay_id, name)
 }
 
@@ -78,7 +81,7 @@ fn ordinary_overlay_accepts_identity(overlay_id: u8, name: &str) -> bool {
 /// literal live identities (`CMP [Cell+0x44],0xA7` at `0x0047F6AC`, `0xB2` at
 /// `0x0047F6B7`); retail `[OverlayTypes]` declares `USELESS` and
 /// `VEINHOLEDUMMY` there.
-fn body_draw_skips_live_identity(overlay_id: u8) -> bool {
+fn body_draw_skips_live_identity(overlay_id: crate::rules::overlay_types::OverlayId) -> bool {
     matches!(overlay_id, 0xA7 | 0xB2)
 }
 
@@ -102,7 +105,7 @@ struct OverlayBodyDepth {
 }
 
 fn ordinary_overlay_z(
-    overlay_id: u8,
+    overlay_id: crate::rules::overlay_types::OverlayId,
     flags: Option<&OverlayTypeFlags>,
     slope: u8,
     level: u8,
@@ -175,10 +178,10 @@ fn rubble_sprite_key(
 /// draw. Low-bridge damage and repair mutate the identity in place, so a map
 /// pack entry is only the iteration anchor once live cell authority exists.
 pub(super) fn overlay_render_identity(
-    static_overlay_id: u8,
+    static_overlay_id: crate::rules::overlay_types::OverlayId,
     static_overlay_data: u8,
     live_cell: Option<&crate::sim::overlay_grid::OverlayCell>,
-) -> Option<(u8, u8)> {
+) -> Option<(crate::rules::overlay_types::OverlayId, u8)> {
     let Some(live_cell) = live_cell else {
         return Some((static_overlay_id, static_overlay_data));
     };
@@ -198,14 +201,14 @@ pub(super) fn overlay_render_identity(
 /// image for the resolved slope. Missing metadata/non-resource overlays keep
 /// the live identity. Native-invalid slope selectors are skipped safely.
 fn overlay_display_identity(
-    live_overlay_id: u8,
+    live_overlay_id: crate::rules::overlay_types::OverlayId,
     overlay_data: u8,
     rx: u16,
     ry: u16,
     slope_type: Option<u8>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     tiberium_types: Option<&crate::rules::tiberium_type::TiberiumTypeRegistry>,
-) -> Option<(u8, u8)> {
+) -> Option<(crate::rules::overlay_types::OverlayId, u8)> {
     let (Some(overlay_registry), Some(tiberium_types)) = (overlay_registry, tiberium_types) else {
         return Some((live_overlay_id, overlay_data));
     };
@@ -727,11 +730,12 @@ pub(crate) fn build_display_effect_instances_with_stats(
                     .object_type(unit.type_ref(), input.rules)
                     .is_none_or(|object| object.deploying_anim_use_unit_drawer) =>
             {
-                palette_light.with_colour_word(
-                    crate::app::presentation::lighting::shp_colour_word(unit, sim, input.rules, || {
-                        false
-                    }),
-                )
+                palette_light.with_colour_word(crate::app::presentation::lighting::shp_colour_word(
+                    unit,
+                    sim,
+                    input.rules,
+                    || false,
+                ))
             }
             _ => palette_light,
         };
@@ -1049,7 +1053,7 @@ pub(super) fn anim_world_render_coords(
 /// atlas; walls keep their unremapped colours. Trigger: every wall draw.
 /// Effect: remap-range wall pixels show source colours. Presentation only.
 fn ordinary_overlay_palette_light(
-    overlay_id: u8,
+    overlay_id: crate::rules::overlay_types::OverlayId,
     flags: Option<&OverlayTypeFlags>,
     light_grid: &crate::map::lighting::CellLightGrid,
     cell: (u16, u16),
@@ -1075,7 +1079,7 @@ fn ordinary_overlay_palette_light(
 struct CellOverlayInputs<'a> {
     entries: &'a [crate::map::overlay::OverlayEntry],
     atlas: &'a crate::render::overlay_atlas::OverlayAtlas,
-    names: &'a std::collections::BTreeMap<u8, String>,
+    names: &'a std::collections::BTreeMap<crate::rules::overlay_types::OverlayId, String>,
     live_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
     registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
     /// Rules and interner resolving a rubble cell's recorded building type.
@@ -1109,7 +1113,11 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
     // string per cell: the live and display ids fix the name and the
     // tiberium prefix.
     let mut sprites: crate::util::lookup_hash::LookupMap<
-        (u8, u8, u8),
+        (
+            crate::rules::overlay_types::OverlayId,
+            crate::rules::overlay_types::OverlayId,
+            u8,
+        ),
         Option<&crate::render::overlay_atlas::OverlaySpriteEntry>,
     > = Default::default();
     for entry in input.entries {
@@ -1394,7 +1402,8 @@ pub(crate) fn build_overlay_instances(
     let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
     let (origin_y, world_height) = match_state
         .match_presentation
-        .map_view().terrain_grid()
+        .map_view()
+        .terrain_grid()
         .map(|g| (g.origin_y, g.world_height))
         .unwrap_or((0.0, 1.0));
 
@@ -1404,9 +1413,11 @@ pub(crate) fn build_overlay_instances(
             .presentation()
             .map_or((None, None, false), |runtime| {
                 let sim = &runtime.simulation;
-                let viewer = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
-                    .as_deref()
-                    .and_then(|name| sim.interner().get(name));
+                let viewer = crate::app::input::commands::preferred_local_owner_name(
+                    &match_state.sim_runtime,
+                )
+                .as_deref()
+                .and_then(|name| sim.interner().get(name));
                 (
                     viewer.filter(|_| {
                         config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
@@ -1627,7 +1638,8 @@ pub(crate) fn build_overlay_instances(
         );
         let tint: [f32; 3] = match_state
             .match_presentation
-            .effects().lighting()
+            .effects()
+            .lighting()
             .grid()
             .terrain_object_tint_for_type(obj.cell(), spawns_tiberium);
         // Terrain DrawIt 0071C286..0071C304: SpawnsTiberium selects the
@@ -1800,8 +1812,8 @@ pub(crate) fn build_weapon_wave_instances(
     let observer = crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner));
-    let camera =
-        [match_state.input.camera_x(), match_state.input.camera_y()].map(|value| value.floor() as i32);
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()]
+        .map(|value| value.floor() as i32);
     let rules = &match_state
         .sim_runtime
         .presentation()
@@ -2303,7 +2315,10 @@ mod tests {
                 &[],
             )
             .unwrap();
-            assert_eq!(rules.mind_control.controlled_anim.as_deref(), Some("MINDANIM"));
+            assert_eq!(
+                rules.mind_control.controlled_anim.as_deref(),
+                Some("MINDANIM")
+            );
             assert_eq!(
                 rules.mind_control.perma_controlled_anim.as_deref(),
                 Some("PERMANIM")
@@ -2321,8 +2336,14 @@ mod tests {
         assert!(!stock_rules.npatch_fixes());
 
         let mut sim = Simulation::new();
-        let mut victim =
-            GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+        let mut victim = GameEntity::test_default_of_category(
+            1,
+            "MTNK",
+            "Americans",
+            10,
+            10,
+            EntityCategory::Unit,
+        );
         let mut cloak = CloakRuntime::new(0);
         cloak.set_state_for_test(2);
         victim.set_cloak_for_test(Some(Box::new(cloak)));
@@ -2348,19 +2369,31 @@ mod tests {
         let plain = spawn(&mut sim, "PLAIN");
         let atlas = test_anim_atlas(&["MINDANIM", "PERMANIM", "PLAIN"]);
 
-        let ids = |drawn: Vec<crate::app::presentation::render::draw_plan_lowering::OwnedPlannedObject>| {
+        let ids = |drawn: Vec<
+            crate::app::presentation::render::draw_plan_lowering::OwnedPlannedObject,
+        >| {
             let mut ids: Vec<u64> = drawn.into_iter().map(|entry| entry.parent.id).collect();
             ids.sort_unstable();
             ids
         };
 
         assert_eq!(
-            ids(draw_effects_on_presentation_copy(&mut sim, &npatch_rules, &atlas, plain)),
+            ids(draw_effects_on_presentation_copy(
+                &mut sim,
+                &npatch_rules,
+                &atlas,
+                plain
+            )),
             vec![plain],
             "NPatch hides both control rings on a cloaked victim on a presentation copy"
         );
         assert_eq!(
-            ids(draw_effects_on_presentation_copy(&mut sim, &stock_rules, &atlas, plain)),
+            ids(draw_effects_on_presentation_copy(
+                &mut sim,
+                &stock_rules,
+                &atlas,
+                plain
+            )),
             vec![ring, perma, plain],
             "stock rules still draw control rings on a cloaked victim"
         );
@@ -2372,7 +2405,12 @@ mod tests {
             .unwrap()
             .set_state_for_test(1);
         assert_eq!(
-            ids(draw_effects_on_presentation_copy(&mut sim, &npatch_rules, &atlas, plain)),
+            ids(draw_effects_on_presentation_copy(
+                &mut sim,
+                &npatch_rules,
+                &atlas,
+                plain
+            )),
             vec![plain],
             "NPatch also hides control rings during a cloak transition"
         );
@@ -2384,7 +2422,12 @@ mod tests {
             .unwrap()
             .set_state_for_test(0);
         assert_eq!(
-            ids(draw_effects_on_presentation_copy(&mut sim, &npatch_rules, &atlas, plain)),
+            ids(draw_effects_on_presentation_copy(
+                &mut sim,
+                &npatch_rules,
+                &atlas,
+                plain
+            )),
             vec![ring, perma, plain],
             "control rings reappear once the owner decloaks"
         );
@@ -2429,8 +2472,14 @@ mod tests {
 
         let mut sim = Simulation::new();
         sim.session_mut_for_test().set_binary_frame_for_test(1050);
-        let mut unit =
-            GameEntity::test_default_of_category(1, "MTNK", "Americans", 10, 10, EntityCategory::Unit);
+        let mut unit = GameEntity::test_default_of_category(
+            1,
+            "MTNK",
+            "Americans",
+            10,
+            10,
+            EntityCategory::Unit,
+        );
         unit.invulnerability = Some(InvulnerabilityState::with_tint(
             CdTimer::from_raw(1050, 1000),
             InvulnKind::IronCurtain,

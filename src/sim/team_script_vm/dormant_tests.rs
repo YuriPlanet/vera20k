@@ -82,6 +82,12 @@ fn roster_hash(sim: &Simulation) -> u64 {
 
 #[test]
 fn a_new_world_saves_and_hashes_the_same_with_and_without_the_scripts() {
+    crate::test_fixture::on_game_stack(
+        a_new_world_saves_and_hashes_the_same_with_and_without_the_scripts_body,
+    );
+}
+
+fn a_new_world_saves_and_hashes_the_same_with_and_without_the_scripts_body() {
     let rules = rules();
     let without = on_purpose(world(&rules, false, false));
     let early = world(&rules, true, false);
@@ -143,6 +149,12 @@ fn a_new_world_saves_and_hashes_the_same_with_and_without_the_scripts() {
 
 #[test]
 fn a_saves_live_team_passes_through_a_world_without_the_scripts() {
+    crate::test_fixture::on_game_stack(
+        a_saves_live_team_passes_through_a_world_without_the_scripts_body,
+    );
+}
+
+fn a_saves_live_team_passes_through_a_world_without_the_scripts_body() {
     let rules = rules();
     let mut original = world(&rules, true, false);
     let member = original
