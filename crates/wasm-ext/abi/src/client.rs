@@ -82,6 +82,7 @@ pub const CLIENT_IMPORTS: &[(&str, &str)] = &[
         "(key: ptr, key_len: i32, data: ptr, data_len: i32) -> status",
     ),
     ("client_status", "(ptr, len: i32) -> status"),
+    ("client_budget_left", "() -> i32"),
 ];
 
 /// Client event kinds (appendix 4.6), the `kind` of a [`ClientEventRecord`].

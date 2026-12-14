@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/rfcs/0001-wasm-extension-modules-api.md)
 
-Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.6.0, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
+Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.6.3, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 
 ## Contents
 
@@ -87,7 +87,7 @@ enum Status {
 }
 ```
 
-- Host imports return at most one value, because stable Rust and AssemblyScript cannot import functions with multiple results (Rust lowers a returned pair to a hidden result pointer). An import that reads a value or creates a handle returns `status: i32` and writes the value through a trailing out pointer into module memory, in little endian: an `i32` or `i64` as its signature states, or a `FindResult` for paged calls. Pure writes return status. `frame` and `client_frame` cannot fail and return the frame number directly. Success is `Ok`. Each interface defines its empty value on failure, and the host writes that empty value through the out pointer on any non-`Ok` status. An out pointer whose target lies outside module memory is an invalid argument. In this appendix, `(value, Status)` names the value written through the out pointer and the returned status.
+- Host imports return at most one value, because stable Rust and AssemblyScript cannot import functions with multiple results (Rust lowers a returned pair to a hidden result pointer). An import that reads a value or creates a handle returns `status: i32` and writes the value through a trailing out pointer into module memory, in little endian: an `i32` or `i64` as its signature states, or a `FindResult` for paged calls. Pure writes return status. `frame`, `client_frame`, `budget_left` and `client_budget_left` cannot fail and return their value directly. Success is `Ok`. Each interface defines its empty value on failure, and the host writes that empty value through the out pointer on any non-`Ok` status. An out pointer whose target lies outside module memory is an invalid argument. In this appendix, `(value, Status)` names the value written through the out pointer and the returned status.
 - Multiple return values remain allowed inside modules ([RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation)). Only host imports avoid them.
 - The SDK can return the value alone or both value and status. Actions without a handle return status directly. Hot paths use scalars or caller-provided buffers.
 - Out-of-range IDs or indices, negative counts or capacities, invalid enums (probes return 0 for unknown entries), wrong variable scope, invalid action parameters or filter clauses, and writes during `on_decide` disable the module.
@@ -409,6 +409,7 @@ In the availability column, `init` means `vera_init`, `rules` means `on_rules`, 
 | 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | Notify players of house `to`, or observers when `to` is 0. Exceeding the size or per-frame count limit returns `Refused`. | all |
 | 23 | `order` | `(house: i64, ptr, len) -> i32` | Queue a standard player command (`Order`) for computer house `house`. It executes next frame, validated like that house's player input ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). | all |
 | 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | Register an INI name (`IniKind`, [RFC 6h](0001-wasm-extension-modules.md#6h-ini-registration)). `section` is an `IniSection` for `Key`, 0 for an object event or 1 for a global event for `Event`, and 0 for `Registry`. `key` is the handler's dispatch key (ignored for `Event`). `out` receives an `i32`: the event ID for `Event`, otherwise 0. A name already registered or beginning with `Vera.` returns `Refused`. An invalid name, exceeding the count limit or calling outside the initialization function is an invalid argument. | init |
+| 25 | `budget_left` | `() -> i32` | Operations remaining in the running call (clamped to `i32::MAX`) after charging this call's 50-operation cost (faults if less remains). Reads the shared load-time operation meter, so every runtime reports the same count. Cannot fail, so it returns the value without a status. Not implemented before 0.6.3. | init, rules, all, decide |
 
 - In `on_rules`, `set` on type and global rules references is equivalent to `rules_set` with the value in INI text form (not implemented in 0.1.0: it returns `Unsupported`). `get` reads values processed up to that point in the current layer. Trigger, action, variable, modifier and `find` calls and reads or writes on other references return `Unsupported`.
 - Write functions are `set`, `modify`, `unmodify`, `rules_set`, `var_set`, `trigger_create`, `trigger_remove`, `trigger_bind`, `trigger_unbind`, `action`, `send_notify`, `order` and `ini_register`.
@@ -460,8 +461,9 @@ Reads expose only what the current player's UI can show (Client column in sectio
 | 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | Read storage for this module's origin. Write the length (`i32`) to `len_out`, or −1 and `NotFound` for no entry ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)). |
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | Write storage. `data_len` of 0 deletes the key. ASCII keys of 1..64 bytes, values ≤ 16 KiB, ≤ 256 keys and ≤ 256 KiB total keys plus values per origin. Exceeding a limit returns `Refused` and preserves storage. |
 | 21 | `client_status` | `(ptr, len) -> i32` | Register, replace or remove one of this source's status templates over the battlefield, given as the keys of its INI section with `Name=` first ([status templates](../wasm-modules/status-templates.md)). A template of a name the source already has replaces it; one without `ElementN=` removes it. A key that does not parse, a name that does not resolve or a limit passed returns `Refused` and logs why; text that is not UTF-8 is an invalid argument. Not implemented before 0.2.0 |
+| 22 | `client_budget_left` | `() -> i32` | Operations remaining in the running call (clamped to `i32::MAX`) after charging this call's 50-operation cost (faults if less remains). Reports the one-time budget in `client_init` and `client_on_start`, and the remaining shared render-frame budget in `client_on_events` and `client_on_render` (so event handlers must leave headroom for `client_on_render`). Cannot fail, so it returns the value without a status. Not implemented before 0.6.3. |
 
-Only `client_lookup`, `client_name_of`, `client_has_kind` and `client_log` are available in `client_init`.
+Only `client_lookup`, `client_name_of`, `client_has_kind`, `client_log` and `client_budget_left` are available in `client_init`.
 
 ### 2.2 Exports
 
@@ -1621,8 +1623,9 @@ Tables with a tier column follow that column. This section covers the rest. Each
 
 | Table | `v1` | `later` or with phase 2 |
 | --- | --- | --- |
-| Simulation imports | All 24 (`send_notify` came with phase 2) | — |
+| Simulation imports | All 25 (`send_notify` came with phase 2, `budget_left` with 0.6.3) | — |
 | Simulation exports | All 7 (`on_message` came with phase 2) | — |
+| Client imports | All 22 (`client_status` came with 0.2.0, `client_budget_left` with 0.6.3) | — |
 | Stock and Ares actions | 1, 2, 4, 5, 7, 8, 10..12, 14, 16..18, 20..35, 41..48, 51, 53..73, 76..80, 82..90, 92..97, 100..110, 112, 114..118, 125, 127..129, 131..145, 148, 149 | The rest |
 | TechnoType properties | `Name`, `Category`, `Buildable`, `Strength`, `Cost`, `Points`, `Soylent`, `Speed`, `ROT`, `Crushable`, `Selfhealing`, `Explodes`, `Power`, `Sight`, `Ammo`, `InitialAmmo`, `Storage`, `Passengers`, `SizeLimit`, `TechLevel` | The rest |
 | Weapon properties | `Name`, `Damage`, `ROF`, `Burst`, `MinimumRange`, `Range` | The rest |

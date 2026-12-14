@@ -415,6 +415,7 @@ bytes: u32,               // 投递区的字节数
 | 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | 通知所属方 `to` 的玩家；`to` 为 0 时发给观战者；超出大小或每帧条数为 `Refused` | all |
 | 23 | `order` | `(house: i64, ptr, len) -> i32` | 为电脑所属方 `house` 排入一条标准玩家指令（`Order`），下一帧执行，像该所属方的玩家输入一样校验（[RFC 6g](0001-wasm-extension-modules.md#6g-所属方指令)） | all |
 | 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | 注册一个 INI 名字（`IniKind`，[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；`section` 对 `Key` 为 `IniSection`，对 `Event` 为 0 对象事件、1 全局事件，对 `Registry` 为 0；`key` 为处理函数的分派键（`Event` 忽略）；`out` 写入 `i32`：`Event` 为事件 ID，其他为 0。名字已被注册或以 `Vera.` 开头为 `Refused`；名字不合法、超过数量上限或不在初始化函数中调用为非法参数 | init |
+| 25 | `budget_left` | `() -> i32` | 扣除本次调用的 50 次运算费用后，当前调用剩余的运算次数（余量不足则触发故障，上限钳制为 `i32::MAX`）。读取加载时改写插入的共享运算计量器，每个运行时结果一致；不会失败，直接返回值，没有状态。0.6.3 之前没有 | init、rules、all、decide |
 
 - `on_rules` 中对类型引用和全局规则引用的 `set` 等于以值的 INI 文本调用 `rules_set`（0.1.0 未实现：返回 `Unsupported`）；`get` 读到本层之前处理过的值。触发器、动作、变量、修饰器、`find` 和其他引用的读写返回 `Unsupported`。
 - 写入函数：`set`、`modify`、`unmodify`、`rules_set`、`var_set`、`trigger_create`、`trigger_remove`、`trigger_bind`、`trigger_unbind`、`action`、`send_notify`、`order`、`ini_register`。
@@ -466,8 +467,9 @@ bytes: u32,               // 投递区的字节数
 | 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 读模块来源的存储，长度（`i32`）写进 `len_out`；没有为 −1 和 `NotFound`（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） |
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | 写存储；`data_len` 为 0 时删除该键；键 1..64 字节 ASCII，值 ≤ 16 KiB，每个来源 ≤ 256 个键、键和值合计 ≤ 256 KiB；超出为 `Refused`，存储不变 |
 | 21 | `client_status` | `(ptr, len) -> i32` | 注册、替换或移除本来源的一个战场状态模板，内容是它的 INI 段的键，`Name=` 在最前（[状态模板](../wasm-modules/status-templates.md)）。同名模板替换旧的；没有 `ElementN=` 的移除它。键无法解析、名字找不到或超出限制时返回 `Refused` 并记录原因；不是 UTF-8 的文本是无效参数。0.2.0 之前没有 |
+| 22 | `client_budget_left` | `() -> i32` | 扣除本次调用的 50 次运算费用后，当前调用剩余的运算次数（余量不足则触发故障，上限钳制为 `i32::MAX`）。在 `client_init` 与 `client_on_start` 中报告一次性预算余量，在 `client_on_events` 与 `client_on_render` 中报告整个渲染帧共享预算的余量（事件处理需为 `client_on_render` 留出余量）；不会失败，直接返回值，没有状态。0.6.3 之前没有 |
 
-`client_init` 中只可用 `client_lookup`、`client_name_of`、`client_has_kind`、`client_log`。
+`client_init` 中只可用 `client_lookup`、`client_name_of`、`client_has_kind`、`client_log`、`client_budget_left`。
 
 ### 2.2 导出
 
@@ -1618,8 +1620,9 @@ Ares 和 Phobos 的键尚未分类。
 
 | 表 | `v1` | `later` 或随阶段 2 |
 | --- | --- | --- |
-| 模拟导入 | 全部 24 个（`send_notify` 随阶段 2 加入） | — |
+| 模拟导入 | 全部 25 个（`send_notify` 随阶段 2 加入，`budget_left` 随 0.6.3 加入） | — |
 | 模拟导出 | 全部 7 个（`on_message` 随阶段 2 加入） | — |
+| 客户端导入 | 全部 22 个（`client_status` 随 0.2.0 加入，`client_budget_left` 随 0.6.3 加入） | — |
 | 原版和 Ares 动作 | 1、2、4、5、7、8、10..12、14、16..18、20..35、41..48、51、53..73、76..80、82..90、92..97、100..110、112、114..118、125、127..129、131..145、148、149 | 其余 |
 | TechnoType 属性 | `Name`、`Category`、`Buildable`、`Strength`、`Cost`、`Points`、`Soylent`、`Speed`、`ROT`、`Crushable`、`Selfhealing`、`Explodes`、`Power`、`Sight`、`Ammo`、`InitialAmmo`、`Storage`、`Passengers`、`SizeLimit`、`TechLevel` | 其余 |
 | Weapon 属性 | `Name`、`Damage`、`ROF`、`Burst`、`MinimumRange`、`Range` | 其余 |
