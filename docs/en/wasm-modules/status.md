@@ -456,7 +456,9 @@ seat budgets are separate work).
     (`mcv_deploy::yield_base_hunts`), so Mission_Hunt's deploy arm does not deploy it.
   - `Forces`: team creation and AI triggers (`update_team_creation`), the house's
     teams in `TeamClass::AI` (`team_ai`, the teams stand still), `All_To_Hunt` in the
-    strategy tick, the regroup after an MCV deploys.
+    strategy tick, the regroup after an MCV deploys, and `Mission_Capture`'s computer
+    Hunt for a capturer or C4 unit with no target (`mission::capture`), so a
+    `CaptureBuilding` or `PlantC4` order walks to its building.
   - `Abilities`: the computer-only unit arms: the AI auto-deploy of `Deployer=`
     infantry, `Mission_Hunt`'s computer undeploy, the computer capture arm
     (engineer capture, spy infiltration, garrisoning).
@@ -465,8 +467,8 @@ seat budgets are separate work).
   draw keep running; a building already in the yard when `Production` is claimed is
   still placed; the production mode still steps at exits; `Abilities` has no
   house-level entry (house AI ability orders mostly come through team scripts);
-  ungarrisoning, the base defense response and a capturer's Hunt after capture are
-  not gated; a claimed house's emptied team is not dissolved until the claim goes.
+  ungarrisoning and the base defense response are not gated; a claimed house's
+  emptied team is not dissolved until the claim goes.
   The lobby does not offer "mod AI" yet (it must send `mod_ai_slots`; an older
   game refuses such a launch, `deny_unknown_fields`).
 - Demo mod `wasm-sdk/examples/rust/ai-takeover` (`rulesmd.ini` with `Controller=yes`, Chinese

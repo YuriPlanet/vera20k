@@ -314,6 +314,9 @@ let _ = set(me(), Prop::ControlDomains, 15 & !SUPER_WEAPONS);
 Write 15 again to take it back. Another module cannot claim your house's domains, and
 you cannot claim another house's.
 
+Keep `Forces` while you order engineers to capture or C4 units to plant charges. Without
+it, the game's AI sends such a unit hunting before it sets off.
+
 ## 9. Stay inside the budget
 
 Every bot gets the same budget: 500,000 operations each frame, and 32 MiB of memory.
