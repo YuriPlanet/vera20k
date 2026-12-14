@@ -1755,6 +1755,9 @@ pub(crate) fn mix(sim: &Simulation, force: &model::Force, most: usize) -> String
                     sim.interner().resolve(carrier)
                 ),
                 model::Part::Hull(carrier) => format!("{}(hull)", sim.interner().resolve(carrier)),
+                model::Part::AirHull(carrier) => {
+                    format!("{}(air-hull)", sim.interner().resolve(carrier))
+                }
             };
             (count, name)
         })

@@ -252,6 +252,18 @@ fn a_hull_fires_nothing() {
     let tank = profiles.get(id("HTNK")).unwrap();
     assert!(ifv.rate_vs(tank) > 0);
     assert_eq!(hull.rate_vs(tank), 0);
+    assert!(!hull.hits_air());
+    assert_eq!(
+        (
+            hull.air_range,
+            hull.deployed_range,
+            hull.repair_range,
+            hull.splash,
+            hull.parasite,
+            hull.drains_buildings,
+        ),
+        (0, 0, 0, 0, false, false)
+    );
     assert_eq!(
         (hull.hp, hull.armor, hull.cost),
         (ifv.hp, ifv.armor, ifv.cost)
@@ -259,6 +271,79 @@ fn a_hull_fires_nothing() {
     assert_eq!(tank.rate_vs(hull), tank.rate_vs(ifv));
     // Only `Gunner=` carriers have one.
     assert!(profiles.part(Part::Hull(id("HTNK"))).is_none());
+}
+
+/// Against an all-air or air-heavy enemy, ground-only infantry must not board
+/// and disarm an empty anti-aircraft IFV purely for hull health, while
+/// against a ground-heavy army with a lone aircraft a Sniper still boards.
+#[test]
+fn ground_only_gunners_do_not_disarm_aa_ifvs_against_air() {
+    let air_rules = format!(
+        "{SNIPER_RULES}[AircraftTypes]
+0=ROCKE
+[ROCKE]
+Strength=200
+Armor=light
+Cost=600
+Speed=12
+Primary=RocketeerGun
+[RocketeerGun]
+Damage=15
+ROF=15
+Range=6
+Projectile=AAHeatSeeker2
+Warhead=SA
+"
+    );
+    let rules = RuleSet::from_ini(&IniFile::from_str(&air_rules)).unwrap();
+    let mut interner = StringInterner::new();
+    for name in ["SNIPE", "E1", "FV", "HTNK", "ROCKE"] {
+        interner.intern(name);
+    }
+    let profiles = Profiles::new(&interner, &rules);
+    let id = |name: &str| interner.get(name).unwrap();
+    let (fv, e1, snipe, rocke, htnk) = (id("FV"), id("E1"), id("SNIPE"), id("ROCKE"), id("HTNK"));
+
+    // Air-hull fires only at flying targets.
+    let air_hull = profiles.part(Part::AirHull(fv)).unwrap();
+    assert!(air_hull.rate_vs(profiles.get(rocke).unwrap()) > 0);
+    assert_eq!(air_hull.rate_vs(profiles.get(htnk).unwrap()), 0);
+    assert!(profiles.part(Part::AirHull(htnk)).is_none());
+
+    // All-air enemy: neither GI nor Sniper boards an AA IFV even with a 2nd IFV present.
+    let two_ifvs = force(&interner, &profiles, &[("FV", 2)]);
+    let all_air = force(&interner, &profiles, &[("ROCKE", 4)]);
+    assert!(!would_board(&two_ifvs, &all_air, &profiles, fv, e1));
+    assert!(!would_board(&two_ifvs, &all_air, &profiles, fv, snipe));
+    assert!(
+        boarding_crew(
+            &force(&interner, &profiles, &[("FV", 1)]),
+            &all_air,
+            &profiles,
+            fv,
+            &[(e1, 200), (snipe, 600)],
+        )
+        .is_empty()
+    );
+
+    // Air-heavy mixed enemy (6 Rocketeers + 1 GI): GI must not disarm an AA IFV.
+    let air_heavy = force(&interner, &profiles, &[("ROCKE", 6), ("E1", 1)]);
+    assert!(!would_board(&two_ifvs, &air_heavy, &profiles, fv, e1));
+
+    // Ground-heavy enemy with a lone Rocketeer: Sniper still boards its IFV.
+    let ground_heavy = force(
+        &interner,
+        &profiles,
+        &[("HTNK", 4), ("E1", 6), ("ROCKE", 1)],
+    );
+    let mixed_army = force(&interner, &profiles, &[("HTNK", 2), ("FV", 2)]);
+    assert!(would_board(
+        &mixed_army,
+        &ground_heavy,
+        &profiles,
+        fv,
+        snipe
+    ));
 }
 
 /// A Brutal VERA house (Russians, yard at 10,10) at home with `own`, and

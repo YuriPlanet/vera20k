@@ -110,9 +110,23 @@ pub(crate) fn aboard(
     }
     let mut beside = army.clone();
     if carrying.gunner {
-        let hull = profiles.part(Part::Hull(carrier))?;
+        let armed = profiles.part(Part::Gunner(carrier, unit))?;
+        // A gunner that hurts nothing in `enemy` must not board purely for
+        // hull health (e.g. a ground-only gunner disarming an AA IFV against
+        // aircraft). When a ground-only gunner replaces an anti-aircraft
+        // carrier's turret, keep the carrier's anti-aircraft fire beside so
+        // air-heavy fights do not lose needed anti-aircraft carriers.
+        if !enemy.hit_by(armed, profiles) {
+            return None;
+        }
+        let hull_part = if carrying.hits_air() && !armed.hits_air() {
+            Part::AirHull(carrier)
+        } else {
+            Part::Hull(carrier)
+        };
+        let hull = profiles.part(hull_part)?;
         beside.remove(Part::Plain(carrier), carrying, carrier_hp);
-        beside.add_part(Part::Hull(carrier), hull, carrier_hp, 100);
+        beside.add_part(hull_part, hull, carrier_hp, 100);
     }
     let share = i64::from(walking.speed.max(0)) * 100 / i64::from(carrying.speed.max(1));
     if share < 100 {
@@ -161,6 +175,9 @@ pub(crate) fn boarding_crew(
     carrier: InternedId,
     crew: &[(InternedId, i32)],
 ) -> Vec<(InternedId, i32)> {
+    if crew.is_empty() || enemy.is_empty() {
+        return Vec::new();
+    }
     let Some(carrying) = profiles.get(carrier) else {
         return Vec::new();
     };
