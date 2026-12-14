@@ -890,6 +890,23 @@ pub fn terrain_object_feedback(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<CursorFeedbackKind> {
+    // Phobos `TechnoClass_WhatAction_PassableTerrain` (0x7002E9): a
+    // controllable current-player Techno over a passable Terrain object
+    // answers Move unless this is a force-fire query. The stock attack
+    // action and Infantry weapon answers never run before that.
+    if !forced
+        && let Some(rules) = rules
+        && rules.phobos()
+        && let Some(terrain) = sim.terrain_objects().get(terrain_id)
+        && let Some(ty) =
+            rules.terrain_object_type_case_insensitive(sim.interner().resolve(terrain.type_ref()))
+        && ty.is_passable(
+            rules.general.tibtree_is_passable,
+            rules.general.terrain_is_passable,
+        )
+    {
+        return Some(CursorFeedbackKind::Move);
+    }
     let target = combat::TargetKind::Entity(terrain_id);
     let action = super::context_order::attack_action(
         sim,

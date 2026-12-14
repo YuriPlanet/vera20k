@@ -1496,7 +1496,8 @@ pub(crate) fn build_overlay_instances(
     };
     // What a type's name resolves to, asked once per draw and not per tree:
     // its rules flags, and each frame's body and shadow sprites.
-    let mut type_flags: BTreeMap<crate::sim::intern::InternedId, (bool, bool)> = BTreeMap::new();
+    let mut type_flags: BTreeMap<crate::sim::intern::InternedId, (bool, bool, i32)> =
+        BTreeMap::new();
     let mut type_pieces: BTreeMap<(crate::sim::intern::InternedId, i32), _> = BTreeMap::new();
     for obj in sim.terrain_objects().objects().values() {
         if !obj.is_live() {
@@ -1548,14 +1549,19 @@ pub(crate) fn build_overlay_instances(
 
         let type_ref = obj.type_ref();
         let name = sim.interner().resolve(type_ref);
-        let (is_animated, spawns_tiberium) = *type_flags.entry(type_ref).or_insert_with(|| {
-            let terrain_type =
-                rules.and_then(|rules| rules.terrain_object_type_case_insensitive(name));
-            (
-                terrain_type.is_some_and(|terrain_type| terrain_type.is_animated),
-                terrain_type.is_some_and(|terrain_type| terrain_type.spawns_tiberium),
-            )
-        });
+        let terrain_type = rules.and_then(|rules| rules.terrain_object_type_case_insensitive(name));
+        let (is_animated, spawns_tiberium, frame_count) =
+            *type_flags.entry(type_ref).or_insert_with(|| {
+                (
+                    terrain_type.is_some_and(|terrain_type| terrain_type.is_animated),
+                    terrain_type.is_some_and(|terrain_type| terrain_type.spawns_tiberium),
+                    i32::from(
+                        rules
+                            .and_then(|rules| rules.terrain_spawner_frame_count(name))
+                            .unwrap_or(0),
+                    ),
+                )
+            });
         // Terrain DrawIt71C208 selects the Stage written by Terrain AI.
         // Wall-clock presentation cannot advance or restart a spawner.
         let stage = is_animated.then(|| {
@@ -1575,7 +1581,23 @@ pub(crate) fn build_overlay_instances(
             }
             frame
         } else {
-            terrain_draw_frame(stage, obj.health())
+            let phobos = rules.is_some_and(|rules| rules.phobos());
+            let has_damaged_frames =
+                phobos && terrain_type.is_some_and(|ty| ty.has_damaged_frames());
+            let animation_length = terrain_type.and_then(|ty| ty.animation_length());
+            let condition_yellow =
+                rules.map_or(0.5, |rules| rules.general.condition_yellow_terrain());
+            terrain_draw_frame_with_phobos(
+                stage,
+                obj.health(),
+                obj.max_health(),
+                is_animated,
+                frame_count,
+                obj.crumbling_frame(),
+                has_damaged_frames,
+                animation_length,
+                condition_yellow,
+            )
         };
         let (body, shadow) = if obj.veinhole().is_some() {
             // `VeinholeMonsterClass` loads `VEINHOLE.<theater>` at 0x4AD097 and
@@ -1678,6 +1700,57 @@ fn terrain_draw_frame(stage: Option<i32>, health: i32) -> i32 {
     // Original71C208 keeps the whole signed Stage; frame bounds belong to
     // the image/atlas, not the cell overlay-data byte's0..255 domain.
     stage.unwrap_or_else(|| i32::from(health < 2))
+}
+
+/// Phobos `TerrainClass_Draw_PickFrame` (`0x71C1FE`): the same stock Stage,
+/// but an `HasDamagedFrames` type tests `GetHealthPercentage() <=
+/// ConditionYellow.Terrain` instead of `health < 2`, and an `IsCrumbling`
+/// object draws the collapse frames after the ordinary/damaged frames.
+///
+/// Static: `frame = 1 + Stage` while crumbling, else the damaged frame 1.
+/// Animated: `frame = Stage + isDamaged * AnimationLength` normally, and
+/// `AnimationLength * (HasDamagedFrames + 1) + 1 + Stage` crumbling, where
+/// `AnimationLength` defaults to `Frames / (2 * (HasDamagedFrames + 1))`.
+fn terrain_draw_frame_with_phobos(
+    stage: Option<i32>,
+    health: i32,
+    max_health: i32,
+    is_animated: bool,
+    frame_count: i32,
+    crumbling_frame: Option<i32>,
+    has_damaged_frames: bool,
+    animation_length: Option<i32>,
+    condition_yellow: f64,
+) -> i32 {
+    if !has_damaged_frames && crumbling_frame.is_none() {
+        return terrain_draw_frame(stage, health);
+    }
+    let damaged = has_damaged_frames
+        && max_health > 0
+        && f64::from(health) / f64::from(max_health) <= condition_yellow;
+    let damaged_flag = i32::from(damaged);
+    // The native line divides by the type's `HasDamagedFrames`, not by the
+    // health test: `Frames / (2 * (HasDamagedFrames + 1))`.
+    let damaged_frames = i32::from(has_damaged_frames);
+    let animation_length =
+        animation_length.unwrap_or_else(|| frame_count / (2 * (damaged_frames + 1)));
+    if let Some(value) = crumbling_frame {
+        if is_animated {
+            animation_length
+                .wrapping_mul(damaged_frames + 1)
+                .wrapping_add(1)
+                .wrapping_add(value)
+        } else {
+            1i32.wrapping_add(value)
+        }
+    } else if is_animated {
+        stage.unwrap_or(0)
+            .wrapping_add(damaged_flag.wrapping_mul(animation_length))
+    } else if damaged {
+        1
+    } else {
+        0
+    }
 }
 
 /// Ordinary Terrain DrawIt 0071C304/0071C34E: both stored frames share one

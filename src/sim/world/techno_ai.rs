@@ -1058,7 +1058,7 @@ impl Simulation {
                     rules,
                     &mut ctx.effects,
                 );
-                if let Err(error) = crate::sim::terrain_spawn::tick_terrain_object_ai(
+                match crate::sim::terrain_spawn::tick_terrain_object_ai(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
                     self.object_placement_scope_depth(),
@@ -1085,12 +1085,38 @@ impl Simulation {
                     rules,
                     ctx.overlay_registry,
                 ) {
-                    outcome.frame_error = Some(super::FrameAdvanceError::new(
-                        self.session.tick(),
-                        self.session.binary_frame(),
-                        id,
-                        error.to_string(),
-                    ));
+                    Ok(true) => {
+                        // Phobos `TerrainClass_AI_Crumbling` reaches
+                        // `Frames / 2`: the ordinary destroy effect and
+                        // UnInit tail runs now, not in the lethal hit.
+                        if let Some((cell, spawns_tiberium)) = self
+                            .terrain_objects
+                            .get(id)
+                            .map(|terrain| (terrain.cell(), terrain.spawns_tiberium()))
+                        {
+                            let mut finalizing = std::collections::BTreeSet::from([id]);
+                            self.terrain_lethal_uninit(
+                                crate::sim::terrain_object::TerrainLethalDamage {
+                                    stable_id: id,
+                                    cell,
+                                    spawns_tiberium,
+                                    crumbles: true,
+                                },
+                                &mut finalizing,
+                                crate::sim::world::UninitContext::new(rules)
+                                    .with_effects(&mut ctx.effects),
+                            );
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        outcome.frame_error = Some(super::FrameAdvanceError::new(
+                            self.session.tick(),
+                            self.session.binary_frame(),
+                            id,
+                            error.to_string(),
+                        ));
+                    }
                 }
                 return outcome;
             }

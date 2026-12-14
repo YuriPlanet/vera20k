@@ -1580,6 +1580,32 @@ impl RuleSet {
                     .map(|(name, terrain)| (name, &terrain.phobos_terrain_ext)),
             )
             .hash(&mut hasher);
+            // TerrainTypeExt's crumbling layout, passability and buildability
+            // change movement admission, placement and the collapse lifecycle,
+            // so a game without them plays differently. The `[General]` pair
+            // each type falls back to is part of the same answer.
+            // `CrumblingSound` and `ConditionYellow.Terrain` are presentation
+            // only, and `AnimationLength` / `HasDamagedFrames` are already
+            // hashed with `phobos_terrain_ext` above.
+            b"phobos-terrain-object-keys-v1".hash(&mut hasher);
+            Self::by_upper_id(self.terrain_object_types.iter().map(|(name, terrain)| {
+                (
+                    name,
+                    (
+                        terrain.is_passable,
+                        terrain.can_be_built_on,
+                        terrain.has_crumbling_frames,
+                    ),
+                )
+            }))
+            .hash(&mut hasher);
+            (
+                self.general.tibtree_is_passable,
+                self.general.terrain_is_passable,
+                self.general.tibtree_can_be_built_on,
+                self.general.terrain_can_be_built_on,
+            )
+                .hash(&mut hasher);
         }
         // TerrainTypeReadINI71DEA0 retains post-read writes and ReadInt
         // defaults across Process calls. Equal current text can admit
@@ -3465,9 +3491,10 @@ impl RuleSet {
             // combination: a global true with no `false` type override keeps
             // the stock take-along and therefore the older digest.
             let radio_link_sync = self.general.phobos_building_radio_link_sync_owner;
-            let type_disables = self.object_list.iter().any(|object| {
-                object.phobos_building_radio_link_sync_owner == Some(false)
-            });
+            let type_disables = self
+                .object_list
+                .iter()
+                .any(|object| object.phobos_building_radio_link_sync_owner == Some(false));
             if !radio_link_sync || type_disables {
                 b"phobos-building-radio-link-sync-owner-v1".hash(hasher);
                 radio_link_sync.hash(hasher);

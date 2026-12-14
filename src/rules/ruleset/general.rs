@@ -812,6 +812,18 @@ pub struct GeneralRules {
     /// Health ratio threshold below which the bar turns yellow (ConditionYellow= in [AudioVisual]).
     /// Default 0.5 (50%).
     pub condition_yellow: f64,
+    /// Phobos `[AudioVisual] ConditionYellow.Terrain=`. `None` falls back to
+    /// [`Self::condition_yellow`] (`RulesExt::Global()->ConditionYellow_Terrain.Get(...)`
+    /// in `0x71C1FE`/`0x71B98B`).
+    pub condition_yellow_terrain: Option<f64>,
+    /// Phobos `[General]Tibtree.IsPassable=`/`Terrain.IsPassable=`. Both
+    /// `Valueable<bool>` constructor defaults are false; a TerrainType's
+    /// `IsPassable` picks the one its `SpawnsTiberium` names.
+    pub tibtree_is_passable: bool,
+    pub terrain_is_passable: bool,
+    /// Phobos `[General]Tibtree.CanBeBuiltOn=`/`Terrain.CanBeBuiltOn=`.
+    pub tibtree_can_be_built_on: bool,
+    pub terrain_can_be_built_on: bool,
     /// Health ratio threshold below which the bar turns red (ConditionRed= in [AudioVisual]).
     /// Constructor default0.5 at667568..66756E; retail authors0.25.
     /// Native reader evidence: tools/rules_oracle/bridge_landing_inputs.
@@ -2629,6 +2641,11 @@ impl Default for GeneralRules {
             tree_targeting: false,
             tree_strength: 25,
             condition_yellow: 0.5,
+            condition_yellow_terrain: None,
+            tibtree_is_passable: false,
+            terrain_is_passable: false,
+            tibtree_can_be_built_on: false,
+            terrain_can_be_built_on: false,
             condition_red: 0.5,
             cloaking_stages: 9,
             no_alpha_image_on_buildup: false,
@@ -3066,6 +3083,13 @@ fn read_anim_name(section: &IniSection, key: &str, default: &Option<String>) -> 
 }
 
 impl GeneralRules {
+    /// Phobos `[AudioVisual] ConditionYellow.Terrain=`, falling back to the
+    /// stock `ConditionYellow`.
+    pub fn condition_yellow_terrain(&self) -> f64 {
+        self.condition_yellow_terrain
+            .unwrap_or(self.condition_yellow)
+    }
+
     pub fn allow_shrouded_subterannean_moves(&self) -> bool {
         self.allow_shrouded_subterannean_moves
     }
@@ -3391,6 +3415,28 @@ impl GeneralRules {
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
         let condition_yellow_native = audio_visual.read_double("ConditionYellow", 0.5);
+        // `TerrainTypeExt`'s global inputs: `ConditionYellow.Terrain` is a
+        // Phobos Nullable<double>, and the four passability/build defaults are
+        // Phobos `Valueable<bool>` reads in `RulesExt::LoadAfterTypeData`.
+        let condition_yellow_terrain_native = phobos_read(|| {
+            audio_visual.read_phobos_nullable_double("ConditionYellow.Terrain", None)
+        });
+        let tibtree_is_passable_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Tibtree.IsPassable", false)
+        });
+        let terrain_is_passable_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Terrain.IsPassable", false)
+        });
+        let tibtree_can_be_built_on_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Tibtree.CanBeBuiltOn", false)
+        });
+        let terrain_can_be_built_on_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Terrain.CanBeBuiltOn", false)
+        });
         let condition_red_native = audio_visual.read_double("ConditionRed", defaults.condition_red);
         // Fixed-catalog IDs are read by the retained native Process owner;
         // this scalar projection alone has no catalog or sound-name reader.
@@ -3561,6 +3607,11 @@ impl GeneralRules {
                 ai_mass_team_phase,
                 vera_ai,
                 condition_yellow: condition_yellow_native,
+                condition_yellow_terrain: condition_yellow_terrain_native,
+                tibtree_is_passable: tibtree_is_passable_native,
+                terrain_is_passable: terrain_is_passable_native,
+                tibtree_can_be_built_on: tibtree_can_be_built_on_native,
+                terrain_can_be_built_on: terrain_can_be_built_on_native,
                 condition_red: condition_red_native,
                 path_delay,
                 attack_delay,
@@ -4020,6 +4071,11 @@ impl GeneralRules {
             // projects it before Terrain parsing; this is only the ctor value.
             tree_strength: defaults.tree_strength,
             condition_yellow: condition_yellow_native,
+            condition_yellow_terrain: condition_yellow_terrain_native,
+            tibtree_is_passable: tibtree_is_passable_native,
+            terrain_is_passable: terrain_is_passable_native,
+            tibtree_can_be_built_on: tibtree_can_be_built_on_native,
+            terrain_can_be_built_on: terrain_can_be_built_on_native,
             condition_red: condition_red_native,
             cloaking_stages: general.read_int("CloakingStages", 9),
             no_alpha_image_on_buildup: phobos_read(|| {

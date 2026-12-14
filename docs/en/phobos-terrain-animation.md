@@ -50,12 +50,11 @@ scenario's deterministic RNG stream. An empty list draws no animation.
 
 ## Residuals
 
-- `HasDamagedFrames=yes` changes the default cycle length only. Phobos' damaged
-  frame offset and its crumbling-frame arm (`TerrainClass_Draw_PickFrame @
-  0x0071C1FE` and `TerrainClass_AI_Crumbling @ 0x0071C812`) are not ported;
-  VERA keeps the stock frame choice, so a damaged animated terrain may show the
-  wrong half of its image.
-- `HasCrumblingFrames=` and `CrumblingSound=` are not read by this chain.
+- `HasDamagedFrames=yes` changes the default cycle length here; the damaged
+  frame offset itself, the crumbling arm (`TerrainClass_Draw_PickFrame @
+  0x0071C1FE` and `TerrainClass_AI_Crumbling @ 0x0071C812`) and
+  `HasCrumblingFrames=`/`CrumblingSound=` belong to [terrain damaged frames,
+  crumbling and passability](phobos-terrain-objects.md).
 - `AnimationLength=0` is an accepted integer but cannot form a usable cycle;
   treat it as unsupported custom data.
 
