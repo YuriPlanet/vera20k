@@ -24,12 +24,6 @@ lang: zh-CN
 
 存档和回放会保留处理后的规则。联机时，各方通过 `settings.phobos` 和约定的 INI 保持设置一致，详见[联机说明](Networking.md)。Phobos 可以独立使用，也可以和 [Ares](ares.md)、[NPatch](npatch.md#cross-extension-compatibility) 一起使用。
 
-启用 Phobos 后，战术画面右上角会显示以下黑底红字。
-
-```
-Phobos v0.5.0.0-alpha1. Please test the build before shipping.
-```
-
 ### 自动模式可识别的扩展示例
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
@@ -157,7 +151,6 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Sidebar positions](phobos-sidebar-gdi.md)（每侧 GDI/NOD 侧边栏坐标）
-- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md)（使用 `[Colors]` 中的更多玩家颜色）
 - [Selection flash](phobos-selection-flash.md)（`[AudioVisual] SelectionFlashDuration`在`[Phobos] ShowFlashOnSelecting`后面）
 
 ## 原始项目和作者
@@ -201,7 +194,6 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 小队成员视为其他类型（`TeamMember.ConsideredAs`）- **NetsuNegi**。
 - 矿车控制（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload`）- **Noble Fish**。
 - `PreventScatter`、`LeptonMindControlOffset` 与 `MindControlRingOffset` 的全局默认值 - **Noble_Fish**。
-- 无限的遭遇战颜色 - **莫顿**。
 - 超级武器侧边栏 - **NetsuNegi**、**CrimRecya**。
 - 俯卧速度定制 - **TaranDahl**。
 - 仅陆地副武器开火序列 - **TaranDahl**。
@@ -221,9 +213,8 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 
-- **1372704087** — 此处命名的Phobos链：护盾、自定义辐射类型、三个矿石链、超级武器技术门、数字显示、放置预览、侧边栏 GDI/NOD 位置、步兵自动部署、`FlyNoWobbles`、居中暂停菜单背景、建筑生产队列、小规模冲突 AI 解硬编码、并行 AI 队列禁止、无限小规模冲突颜色、超级武器侧边栏、俯卧速度、建筑物的类型选择、计时器闪烁颜色、缺少图标、发电厂增强器、语义运动别名、选择闪光、`AllowDamageOnSelf`、`DecloakDamagedTargets`、射弹重力、自定义殉爆、空袭照明弹颜色、带有暴击链的 AttachEffect、建筑提供的自愈链、小队成员视为其他类型链、全局默认值链、目标扫描与警戒范围链、`DisableOveroptimizationInTargeting` 开关以及 `$Include`/`$Inherits` 原生钩子。
+- **1372704087** — 此处命名的Phobos链：护盾、自定义辐射类型、三个矿石链、超级武器技术门、数字显示、放置预览、侧边栏 GDI/NOD 位置、步兵自动部署、`FlyNoWobbles`、居中暂停菜单背景、建筑生产队列、小规模冲突 AI 解硬编码、并行 AI 队列禁止、超级武器侧边栏、俯卧速度、建筑物的类型选择、计时器闪烁颜色、缺少图标、发电厂增强器、语义运动别名、选择闪光、`AllowDamageOnSelf`、`DecloakDamagedTargets`、射弹重力、自定义殉爆、空袭照明弹颜色、带有暴击链的 AttachEffect、建筑提供的自愈链、小队成员视为其他类型链、全局默认值链、目标扫描与警戒范围链、`DisableOveroptimizationInTargeting` 开关以及 `$Include`/`$Inherits` 原生钩子。
 - **Krisztiaan** — 护盾伤害/恢复钩子排序修复。
-- **CCDawn** — Phobos构建描述绘制在战术视图的右上角。
 
 该项目的完整贡献者列表位于[Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md)。 VERA的包含和继承遍历也适应了ra2-mono的`IniFile`；参见[INI directives](ini-directives.md#source-mapping)。
 

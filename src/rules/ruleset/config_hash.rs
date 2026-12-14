@@ -284,7 +284,10 @@ impl RuleSet {
         )
         .hash(&mut hasher);
         // Peers must list the same lobby colours and draw a priority alike.
+        // The leading `false` held the retired `unlimited` field and keeps a
+        // released game's hash.
         b"skirmish-colors-v1".hash(&mut hasher);
+        false.hash(&mut hasher);
         self.skirmish_color_mode.hash(&mut hasher);
         // Which plant a computer house splices is simulation state.
         if self.ares {

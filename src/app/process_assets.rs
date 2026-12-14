@@ -1764,7 +1764,6 @@ impl ProcessAssets {
     /// The resident manager for a scenario rescan, which registers loose YRO
     /// archives; its PKT titles resolve through the string table
     /// ([`crate::app::strings::Strings::table`]).
-    #[cfg(feature = "verax")]
     pub fn scenario_rescan_manager(&mut self) -> Option<&mut AssetManager> {
         self.manager.as_mut()
     }

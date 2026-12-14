@@ -26,12 +26,6 @@ Online players agree on it through `settings.phobos` and the agreed INI
 ([Networking](Networking.md)). Phobos can run independently or alongside
 [Ares](ares.md) and [NPatch](npatch.md#cross-extension-compatibility).
 
-When active, Phobos shows the following message in red on black at the top right of the tactical view.
-
-```
-Phobos v0.5.0.0-alpha1. Please test the build before shipping.
-```
-
 ### Examples of extensions detected in Auto mode
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
@@ -157,7 +151,6 @@ These pages describe Phobos features that the VERA20K runtime switch cannot enab
 
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Sidebar positions](phobos-sidebar-gdi.md) (per-side GDI/NOD sidebar coordinates)
-- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (additional `[Colors]` entries as player colours)
 - [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` behind `[Phobos] ShowFlashOnSelecting`)
 
 ## Original project and authors
@@ -220,7 +213,6 @@ The features ported here originate with:
 - Harvester controls (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate`, `HarvesterScanAfterUnload`) - **Noble Fish**.
 - Global default values for `PreventScatter`, `LeptonMindControlOffset` and
   `MindControlRingOffset` - **Noble_Fish**.
-- Unlimited skirmish colours - **Morton**.
 - Superweapon sidebar - **NetsuNegi**, **CrimRecya**.
 - Prone speed customization - **TaranDahl**.
 - Land-only secondary-fire sequences - **TaranDahl**.
@@ -252,7 +244,7 @@ the merged pull requests that carried each chain:
   display, placement preview, sidebar GDI/NOD positions, infantry auto
   deploy, `FlyNoWobbles`, the centred pause-menu background, building
   production queue, skirmish AI dehardcoding, parallel AI queue forbids,
-  unlimited skirmish colours, the superweapon sidebar, prone speed, type
+  the superweapon sidebar, prone speed, type
   select for buildings, timer blink colour, missing cameo, power plant
   enhancers, semantic locomotor aliases, selection flash,
   `AllowDamageOnSelf`, `DecloakDamagedTargets`, projectile gravity, custom
@@ -262,8 +254,6 @@ the merged pull requests that carried each chain:
   scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, and
   the `$Include`/`$Inherits` native hooks.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
-- **CCDawn** — the Phobos build description drawn at the tactical view's
-  top right.
 
 The project's full contributor list is in
 [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md).

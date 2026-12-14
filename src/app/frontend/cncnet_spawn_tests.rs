@@ -159,18 +159,17 @@ fn a_lone_spectator_watches_two_ai_offline() {
 }
 
 /// `[MPColors] Color=` carries the client's colour index: YR's eight
-/// priorities and VERA's extra lobby colours 9..30, or a `[Colors]` entry
-/// when a Phobos build admits SkirmishUnlimitedColors. Priority 8 is the
+/// priorities and VERA's extra lobby colours 9..30. Priority 8 is the
 /// observer's.
 #[test]
-fn spawn_colour_index_width_follows_the_phobos_capability() {
+fn spawn_colour_index_admits_lobby_colours_and_rejects_observer() {
     assert!(SpawnRequest::parse(SKIRMISH).is_ok());
     let color = |value: u32| {
         SpawnRequest::parse(&SKIRMISH.replacen("Color=2", &format!("Color={value}"), 1))
     };
     assert!(color(9).is_ok() && color(30).is_ok());
-    assert_eq!(color(8).is_ok(), crate::rules::PHOBOS_ENABLED);
-    assert_eq!(color(31).is_ok(), crate::rules::PHOBOS_ENABLED);
+    assert!(color(8).is_err());
+    assert!(color(31).is_err());
 }
 
 /// One participant's multiplayer file (docs/en/spawn.md): every human `P{s}`

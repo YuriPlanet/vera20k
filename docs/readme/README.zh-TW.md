@@ -205,7 +205,7 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 - [WebAssembly 預覽版](../zh-CN/wasm.md)：在瀏覽器中執行的可選單人版本。
 - [模組製作指南](../en/modding.md)：模組能做什麼、不能做什麼，以及 VERA20K 與原版遊戲的區別。
 - [INI 配置方案](../en/ini-roots.md)：選擇規則、美術和 AI 檔案。
-- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md)、[NPatch](../en/npatch.md) 和 [VeraX](../zh-CN/verax.md)：擴充套件的支援情況與限制。
+- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md) 和 [NPatch](../en/npatch.md)：擴充套件的支援情況與限制。
 - [引擎概覽](../en/index.md)：程式碼結構以及引擎各部分如何協同工作。
 - [開發者工具](../../tools/README.md)：構建、測試和資源檢查。
 - [地圖測試](../../tools/map_observation.md)：指令碼化場景、截圖和對局觀察。
