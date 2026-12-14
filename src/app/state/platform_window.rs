@@ -195,6 +195,24 @@ impl PlatformWindow {
         }
     }
 
+    /// Restore a minimised window. Window systems without minimising (Web,
+    /// Wayland) ignore it.
+    pub fn set_minimized(&self, minimized: bool) {
+        if let Some(window) = self.winit() {
+            window.set_minimized(minimized);
+        }
+    }
+
+    /// Ask the window system to bring the window to the front with input
+    /// focus. It may refuse (Wayland, X11 window managers that prevent
+    /// focus stealing, the browser), and Windows raises only a visible,
+    /// restored window.
+    pub fn focus_window(&self) {
+        if let Some(window) = self.winit() {
+            window.focus_window();
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub fn set_cursor_position(
         &self,

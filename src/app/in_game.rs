@@ -487,6 +487,7 @@ impl App {
             presentation,
         );
         if !hidden {
+            platform.window_shown();
             platform.window.request_redraw();
         }
     }
