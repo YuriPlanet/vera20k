@@ -82,6 +82,7 @@ pub(super) fn request_start(
             session_mode,
             process_assets,
             strings,
+            true,
         );
     }
     super::super::remember_setup(
@@ -462,6 +463,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
     session_mode: SessionMode,
     process_assets: &ProcessAssets,
     strings: &Strings,
+    check_ready: bool,
 ) -> anyhow::Result<()> {
     use super::super::campaign_room;
     let is_wol = super::super::dialog(wol.as_ref(), shell_layout, session, session_mode).wol();
@@ -551,6 +553,23 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             "VERA:CampaignRoomRoster",
             &[],
         );
+        return Ok(());
+    }
+    if is_wol
+        && check_ready
+        && !all_ready(
+            renderer,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
+            dialogs,
+            shell_layout,
+            session,
+            session_mode,
+            strings,
+        )
+    {
         return Ok(());
     }
     session.accept_campaign_room(Some(room), launch.options.game_speed)?;

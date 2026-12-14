@@ -738,9 +738,18 @@ pub fn service_event(
                 .local_player_index;
             let ready = session.network_player_ready(index);
             let protocol = protocol.as_mut().expect("setup owns protocol");
+            if dialog.host
+                || protocol.locked
+                || protocol.quick_match
+                || protocol.external
+                || protocol.start_phase.in_progress()
+            {
+                return Ok(SetupServiceOutcome::None);
+            }
             protocol.start_requested = true;
-            // WOL 7A2750 also enables Accept before flashing it.
-            if dialog.wol() {
+            // WOL 7A2750 also enables Accept before flashing it; VERA's modern
+            // online room keeps refuse_local_acceptance in charge of eligibility.
+            if dialog.wol() && !dialog.modern {
                 protocol.accept_eligible = true;
             }
             if !ready {
@@ -1576,6 +1585,7 @@ pub fn invalidate_network_agreement(
     if let Some(protocol) = protocol.as_mut() {
         protocol.start_requested = false;
         protocol.accept_eligible = local_map == Some(1) && protocol.transfer_progress.is_none();
+        protocol.ready.rearm_accept_call();
         protocol
             .requests
             .retain(|request| !matches!(request, NetworkSetupRequest::Ready(_)));
