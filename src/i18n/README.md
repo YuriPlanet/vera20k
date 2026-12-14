@@ -141,6 +141,15 @@ is explained at the top of [`mod.rs`](mod.rs).
 - **The original game's text**, such as unit names and missions, comes from the player's
   game files. A language file can replace it using the game's own labels, such as
   `NAME:MTNK=` or `GUI:Ok=`, as the Vietnamese file does. Ask on Discord for the list of
-  labels, and keep any `%s` or `%d` in that text.
+  labels, and keep any `%s` or `%d` in that text. These lines are for players whose game is
+  in another language: when the player's game is already in the chosen language, its own
+  text is kept. A game in Traditional Chinese shows its own text in Simplified characters
+  when the player chooses 简体中文, converted with
+  [`zh-Hant-Hans.tsv`](zh-Hant-Hans.tsv), a table made from
+  [OpenCC](https://github.com/BYVoid/OpenCC) (Apache License 2.0). A few characters and
+  phrases the table keeps or converts wrongly, such as 砲 (炮) and 沿著 (沿着), and the
+  misspellings in the game's own text, such as the Bay of Pigs map's 豬纙灣, are added in
+  [`chinese.rs`](chinese.rs). A game label that the
+  English file also has is VERA's own wording, and is used in every language.
 - **The README and project page** are `docs/readme/README.<code>.md` and `docs/<code>/index.md`.
 - **The website** (vera20k.org) isn't in this repository. Ask on Discord.

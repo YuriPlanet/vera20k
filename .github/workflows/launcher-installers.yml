@@ -129,9 +129,11 @@ jobs:
             artifact: launcher-windows
           # One universal app for Apple Silicon and Intel Macs, so one image
           # to sign and notarize, built on the game's Apple Silicon image.
+          # Tauri builds only the .app; launcher_dmg.sh wraps it in a headless
+          # Retina-backed disk image (Tauri's DMG bundler skips styling under --ci).
           - os: macos-15
             target: macos-universal
-            bundles: app,dmg
+            bundles: app
             tauri-target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             artifact: launcher-macos-unsigned
@@ -210,11 +212,26 @@ jobs:
             args+=(--target "$TAURI_TARGET")
           fi
           # Stamp CFBundleVersion on macOS just like the game (release.yml) so
-          # About VERA 20000 LAUNCHER and crash logs tell two dev builds apart.
+          # About VERA20K Launcher and crash logs tell two dev builds apart.
           bundle_ver="${STAMP/-/.}"
           npx --no-install tauri build "${args[@]}" \
             --config "{\"bundle\":{\"resources\":{\"notices/THIRD_PARTY_LICENSES.html\":\"THIRD_PARTY_LICENSES.html\"},\"macOS\":{\"bundleVersion\":\"$bundle_ver\"}}}" \
             -- --locked
+      # Build the macOS disk image headlessly with a Retina backdrop, custom
+      # volume icon and Finder layout matching the game (release.yml / app.sh).
+      - name: Package the macOS disk image
+        if: matrix.target == 'macos-universal'
+        shell: bash
+        env:
+          TAURI_TARGET: ${{ matrix.tauri-target }}
+        run: |
+          set -euo pipefail
+          bundle="integrations/launcher/src-tauri/target/${TAURI_TARGET:+$TAURI_TARGET/}release/bundle"
+          app="$bundle/macos/VERA20K Launcher.app"
+          test -d "$app" || { echo "::error::Expected $app from tauri build."; exit 1; }
+          rm -rf "$bundle/dmg"
+          mkdir -p "$bundle/dmg"
+          bash .github/release/macos/launcher_dmg.sh "$app" "$bundle/dmg/VERA20K Launcher.dmg"
       # Tauri's .deb builder adds a GStreamer plugin for audio and video over
       # asset:// (libgsttauriasset.so, downloaded against a pinned hash). Its
       # runtime loads it only in apps built with the protocol-asset feature,
@@ -289,10 +306,16 @@ jobs:
               mount="$(mktemp -d)"
               hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image" > /dev/null
               trap 'hdiutil detach "$mount" > /dev/null || true' EXIT
-              app="$mount/VERA 20000 LAUNCHER.app"
+              app="$mount/VERA20K Launcher.app"
               plist="$app/Contents/Info.plist"
-              test -f "$plist" || { echo '::error::The image lacks VERA 20000 LAUNCHER.app.'; exit 1; }
+              test -f "$plist" || { echo '::error::The image lacks VERA20K Launcher.app.'; exit 1; }
               test -L "$mount/Applications"
+              # The window's Retina background, volume icon and layout (dmg_settings.py).
+              test -f "$mount/.background.tiff"
+              test -f "$mount/.VolumeIcon.icns"
+              # dmgbuild ignores SetFile's exit status; verify kHasCustomIcon (bit 0x04 in FinderInfo byte 8).
+              xattr -px com.apple.FinderInfo "$mount" | python3 -c 'import sys; info = bytes.fromhex(sys.stdin.read()); assert len(info) >= 16 and (info[8] & 0x04), "volume lacks custom icon flag"'
+              test -f "$mount/.DS_Store"
               program="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
               shown="$(plutil -extract CFBundleShortVersionString raw "$plist")"
               test "$shown" = "$VERSION" || { echo "::error::The app's version is $shown."; exit 1; }
@@ -328,10 +351,19 @@ jobs:
               glibc="$(objdump -T "$root/usr/bin/vera20k-desktop-launcher" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -uV | tail -n 1)"
               test "$(printf '%s\n' "$glibc" GLIBC_2.35 | sort -V | tail -n 1)" = GLIBC_2.35 \
                 || { echo "::error::The launcher needs $glibc, newer than Ubuntu 22.04's 2.35."; exit 1; }
-              # Tauri names the package after productName. Under another name it
-              # would clash with the launcher already installed, not upgrade it.
+              # Tauri names the package after productName; Conflicts/Replaces
+              # let apt/dpkg cleanly upgrade earlier launcher package names
+              # instead of clashing on /usr/bin/vera20k-desktop-launcher.
               name="$(dpkg-deb --field "$image" Package)"
-              test "$name" = vera-20000-launcher || { echo "::error::The package is named $name."; exit 1; }
+              test "$name" = vera20k-launcher || { echo "::error::The package is named $name."; exit 1; }
+              conflicts="$(dpkg-deb --field "$image" Conflicts)"
+              replaces="$(dpkg-deb --field "$image" Replaces)"
+              for legacy in vera-20000-launcher vera-20-000-launcher; do
+                grep -qE "(^|, )$legacy(,|$)" <<< "$conflicts" \
+                  || { echo "::error::The package does not conflict with $legacy: $conflicts"; exit 1; }
+                grep -qE "(^|, )$legacy(,|$)" <<< "$replaces" \
+                  || { echo "::error::The package does not replace $legacy: $replaces"; exit 1; }
+              done
               shown="$(dpkg-deb --field "$image" Version)"
               test "$shown" = "$VERSION" || { echo "::error::The package's version is $shown."; exit 1; }
               arch="$(dpkg-deb --field "$image" Architecture)"
@@ -352,8 +384,24 @@ jobs:
                 test -n "$(find "$root" -type f -name "$file" -print -quit)" \
                   || { echo "::error::The package lacks $file."; exit 1; }
               done
+              # Install a dummy legacy vera-20000-launcher package owning the
+              # same binary path, then upgrade with the new .deb to verify
+              # Conflicts/Replaces replace it cleanly instead of clashing.
+              legacy="$(mktemp -d)"
+              mkdir -p "$legacy/pkg/DEBIAN" "$legacy/pkg/usr/bin"
+              printf 'Package: vera-20000-launcher\nVersion: 0.4.9\nArchitecture: amd64\nMaintainer: VERA20k\nDescription: Legacy launcher transition check\n' \
+                > "$legacy/pkg/DEBIAN/control"
+              printf '#!/bin/sh\necho legacy\n' > "$legacy/pkg/usr/bin/vera20k-desktop-launcher"
+              chmod 0755 "$legacy/pkg/usr/bin/vera20k-desktop-launcher"
+              dpkg-deb --root-owner-group --build "$legacy/pkg" "$legacy/vera-20000-launcher.deb" > /dev/null
+              dpkg -i "$legacy/vera-20000-launcher.deb"
+              rm -rf "$legacy"
               # Install the .deb for real and smoke-test the installed binary.
               DEBIAN_FRONTEND=noninteractive apt-get install -y "$image"
+              if dpkg-query -W -f='${Status}\n' vera-20000-launcher 2>/dev/null | grep -q 'install ok installed'; then
+                echo '::error::Legacy vera-20000-launcher remained installed after upgrade.'
+                exit 1
+              fi
               banner="$(/usr/bin/vera20k-desktop-launcher --version)"
               test "$banner" = "vera20k-desktop-launcher $VERSION" \
                 || { echo "::error::Unexpected Linux launcher --version output: '$banner'."; exit 1; }
@@ -397,7 +445,79 @@ jobs:
             throw 'NSIS uninstall left vera20k-desktop-launcher.exe behind'
           }
           Remove-Item -Recurse -Force $installDir -ErrorAction SilentlyContinue
-          Write-Output "Windows NSIS setup silently installed, passed --version ($banner) and uninstalled cleanly."
+
+          # Also smoke-test upgrading from a legacy VERA 20000 LAUNCHER install
+          # with /UPDATE (nsis/hooks.nsh): verify old files, uninstall key and
+          # shortcuts are cleaned up and new VERA20K Launcher shortcuts are created.
+          $legacyDir = Join-Path $env:RUNNER_TEMP 'launcher-legacy-smoke'
+          $upgradeDir = Join-Path $env:RUNNER_TEMP 'launcher-upgrade-smoke'
+          $legacyReg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VERA 20000 LAUNCHER'
+          $smDir = [Environment]::GetFolderPath('Programs')
+          $deskDir = [Environment]::GetFolderPath('Desktop')
+          $legacySmLnk = Join-Path $smDir 'VERA 20000 LAUNCHER.lnk'
+          $legacyDeskLnk = Join-Path $deskDir 'VERA 20000 LAUNCHER.lnk'
+          $newSmLnk = Join-Path $smDir 'VERA20K Launcher.lnk'
+          $newDeskLnk = Join-Path $deskDir 'VERA20K Launcher.lnk'
+          try {
+            Remove-Item -Recurse -Force $legacyDir, $upgradeDir -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Path $legacyDir -Force | Out-Null
+            $legacyExe = Join-Path $legacyDir 'vera20k-desktop-launcher.exe'
+            Set-Content -Path $legacyExe -Value 'legacy' -NoNewline
+            Set-Content -Path (Join-Path $legacyDir 'uninstall.exe') -Value 'legacy' -NoNewline
+            Set-Content -Path (Join-Path $legacyDir 'LICENSE-GPL') -Value 'legacy' -NoNewline
+            New-Item -Path $legacyReg -Force | Out-Null
+            New-ItemProperty -Path $legacyReg -Name 'InstallLocation' -Value "`"$legacyDir`"" -PropertyType String -Force | Out-Null
+            $shell = New-Object -ComObject WScript.Shell
+            foreach ($lnkPath in $legacySmLnk, $legacyDeskLnk) {
+              $sc = $shell.CreateShortcut($lnkPath)
+              $sc.TargetPath = $legacyExe
+              $sc.Save()
+            }
+
+            $upProc = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList "/S /UPDATE /D=$upgradeDir"
+            if ($upProc.ExitCode -ne 0) {
+              throw "Legacy-upgrade NSIS install failed with exit code $($upProc.ExitCode)"
+            }
+            if (Test-Path $legacyDir) {
+              throw "Legacy directory $legacyDir was not removed during /UPDATE migration"
+            }
+            if (Test-Path $legacyReg) {
+              throw "Legacy uninstall registry key $legacyReg was not removed during /UPDATE migration"
+            }
+            foreach ($stale in $legacySmLnk, $legacyDeskLnk) {
+              if (Test-Path $stale) {
+                throw "Stale legacy shortcut $stale was not removed during /UPDATE migration"
+              }
+            }
+            $upExe = (Get-Item (Join-Path $upgradeDir 'vera20k-desktop-launcher.exe')).FullName
+            foreach ($migrated in $newSmLnk, $newDeskLnk) {
+              if (-not (Test-Path $migrated)) {
+                throw "Migrated shortcut $migrated was not created during /UPDATE migration"
+              }
+              $target = (Get-Item ($shell.CreateShortcut($migrated).TargetPath)).FullName
+              if ($target -ne $upExe) {
+                throw "Migrated shortcut $migrated targets '$target', expected '$upExe'"
+              }
+            }
+            $upBanner = (& $upExe --version | Out-String).Trim()
+            if ($upBanner -ne "vera20k-desktop-launcher $env:VERSION") {
+              throw "Unexpected upgraded Windows launcher --version output: '$upBanner'"
+            }
+            $upUninst = Start-Process -FilePath (Join-Path $upgradeDir 'uninstall.exe') -Wait -PassThru -ArgumentList "/S _?=$upgradeDir"
+            if ($upUninst.ExitCode -ne 0) {
+              throw "Upgraded NSIS uninstall failed with exit code $($upUninst.ExitCode)"
+            }
+            foreach ($leftover in $upExe, $newSmLnk, $newDeskLnk) {
+              if (Test-Path $leftover) {
+                throw "Upgraded NSIS uninstall left $leftover behind"
+              }
+            }
+          } finally {
+            Remove-Item -Recurse -Force $legacyDir, $upgradeDir -ErrorAction SilentlyContinue
+            Remove-Item -Force $legacySmLnk, $legacyDeskLnk, $newSmLnk, $newDeskLnk -ErrorAction SilentlyContinue
+            Remove-Item -Path $legacyReg -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          Write-Output "Windows NSIS setup silently installed, migrated legacy install, passed --version ($banner) and uninstalled cleanly."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}

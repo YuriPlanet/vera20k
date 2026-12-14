@@ -108,6 +108,12 @@ pub struct GeneralRules {
     /// override for the default direction of a field landing. `None` follows
     /// `PoseDir * 32`, preserving stock's eight-way `PoseDir=`.
     pub pose_dir_field_override: Option<i32>,
+    /// Phobos `[AudioVisual] AircraftDockingDir.DefaultToPoseDir=`: whether an
+    /// aircraft docking at a building without its own `AircraftDockingDir*`
+    /// falls through to `LandingDir`/`PoseDir` instead of the building's
+    /// current facing. Default true. A BuildingType's ART key of the same name
+    /// overrides it.
+    pub aircraft_docking_dir_default_to_pose_dir: bool,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -813,6 +819,10 @@ pub struct GeneralRules {
     /// `[General] CloakingStages=` — native signed progress divisor. The
     /// constructor and stock rules both use 9.
     pub cloaking_stages: i32,
+    /// Phobos `[AudioVisual] NoAlphaImageOnBuildup=` (RulesExt, default false):
+    /// suppress the AlphaImage while a building plays its construction
+    /// animation. A BuildingType key can override this global.
+    pub no_alpha_image_on_buildup: bool,
     /// `[General] CloakDelay=` converted from minutes with native truncation
     /// toward zero (`ftol(minutes * 900)`). Stock `.02` becomes 18 frames.
     /// Rules66716C..667172 seeds0; ReadGeneral670AEB..670B0C retains it.
@@ -2389,6 +2399,7 @@ impl Default for GeneralRules {
             pose_dir: 0,
             pose_dir_production_override: None,
             pose_dir_field_override: None,
+            aircraft_docking_dir_default_to_pose_dir: true,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -2597,6 +2608,7 @@ impl Default for GeneralRules {
             condition_yellow: 0.5,
             condition_red: 0.5,
             cloaking_stages: 9,
+            no_alpha_image_on_buildup: false,
             cloak_delay_frames: 0,
             cloak_sound: None,
             ares_decloak_sound: None,
@@ -3313,6 +3325,12 @@ impl GeneralRules {
             phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Production", None));
         let pose_dir_field_override =
             phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Field", None));
+        let aircraft_docking_dir_default_to_pose_dir = phobos_read(|| {
+            audio_visual.read_bool(
+                "AircraftDockingDir.DefaultToPoseDir",
+                defaults.aircraft_docking_dir_default_to_pose_dir,
+            )
+        });
         let deploy_dir = audio_visual
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
@@ -3470,6 +3488,7 @@ impl GeneralRules {
                 pose_dir,
                 pose_dir_production_override,
                 pose_dir_field_override,
+                aircraft_docking_dir_default_to_pose_dir,
                 deploy_dir,
                 iq_production,
                 iq_harvester,
@@ -3558,6 +3577,7 @@ impl GeneralRules {
             pose_dir,
             pose_dir_production_override,
             pose_dir_field_override,
+            aircraft_docking_dir_default_to_pose_dir,
             deploy_dir,
             max_waypoint_path_length: general
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),
@@ -3946,6 +3966,9 @@ impl GeneralRules {
             condition_yellow: condition_yellow_native,
             condition_red: condition_red_native,
             cloaking_stages: general.read_int("CloakingStages", 9),
+            no_alpha_image_on_buildup: phobos_read(|| {
+                audio_visual.read_bool("NoAlphaImageOnBuildup", defaults.no_alpha_image_on_buildup)
+            }),
             cloak_delay_frames: (general.read_double("CloakDelay", 0.0) * 900.0)
                 .trunc()
                 .clamp(i32::MIN as f64, i32::MAX as f64) as i32,

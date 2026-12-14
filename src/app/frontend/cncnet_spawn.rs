@@ -1220,11 +1220,7 @@ const fn max_campaign_side(ares: bool) -> i32 {
 /// The largest `Color=` value this build reads (see [`color`]): YR's eight
 /// priorities and VERA's extra lobby colours after the observer's.
 pub const fn max_spawn_color_index() -> i32 {
-    if crate::rules::PHOBOS_ENABLED {
-        255
-    } else {
-        FIRST_EXTRA_PRIORITY as i32 + MAX_EXTRA_COLORS as i32 - 1
-    }
+    FIRST_EXTRA_PRIORITY as i32 + MAX_EXTRA_COLORS as i32 - 1
 }
 
 fn country(section: &IniSection, key: &str) -> Result<LaunchCountry> {
@@ -1241,17 +1237,14 @@ fn color(section: &IniSection, key: &str) -> Result<u8> {
     // [Colors] scheme-entry index. Existing house color binding resolves it
     // through Game_GetLinkedColor (0x69A310).
     //
-    // A phobos build admits Phobos SkirmishUnlimitedColors, where the spawner
-    // sends the [Colors] entry index instead; that build therefore accepts the
-    // whole byte and the loaded rules decide which entries exist. Without the
-    // feature a launcher sends YR's eight priorities or *(VERA)* the extra
-    // lobby colours 9..30, as VERA's own rooms do (`SkirmishColorMode`). This
-    // early reader admits the list's whole width; the loaded rules' list
-    // resolves the entry, and a priority past it keeps the native pass-through.
-    // Priority 8 is the observer's, never a player's.
+    // A launcher sends YR's eight priorities or VERA's extra lobby colours
+    // 9..30, as VERA's own rooms do (`SkirmishColorMode`). This early reader
+    // admits the list's whole width; the loaded rules' list resolves the entry,
+    // and a priority past it keeps the native pass-through. Priority 8 is the
+    // observer's, never a player's.
     let priority = ranged(section, key, -1, 0, max_spawn_color_index())?;
     ensure!(
-        crate::rules::PHOBOS_ENABLED || priority != i32::from(OBSERVER_PRIORITY),
+        priority != i32::from(OBSERVER_PRIORITY),
         "{key}={priority} is the observer's colour, not a player's"
     );
     Ok(priority as u8)

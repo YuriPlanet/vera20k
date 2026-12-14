@@ -105,8 +105,10 @@
 //! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), the per-mode IFV type
 //! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
 //! `WeaponGroupAsN`), custom landing directions (a BuildingType's
-//! `AircraftDockingDir`/`AircraftDockingDirN` and an AircraftType's
-//! `LandingDir`), a BuildingType's `DisableDamageSound`, custom barracks exit
+//! `AircraftDockingDir`/`AircraftDockingDirN`, an AircraftType's `LandingDir`,
+//! and `[AudioVisual] AircraftDockingDir.DefaultToPoseDir`, with a BuildingType
+//! ART override of that default), a BuildingType's `DisableDamageSound`,
+//! custom barracks exit
 //! cells (a BuildingType's `BarracksExitCell`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,

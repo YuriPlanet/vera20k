@@ -228,7 +228,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [WebAssembly önizlemesi](../en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
 - [Mod yapım kılavuzu](../en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
 - [INI profilleri](../en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) ve [VeraX](../en/verax.md): eklenti desteği ve sınırlamaları.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) ve [NPatch](../en/npatch.md): eklenti desteği ve sınırlamaları.
 - [Motora genel bakış](../en/index.md): kodun düzeni ve motorun parçalarının nasıl bir araya geldiği.
 - [Geliştirici araçları](../../tools/README.md): derlemeler, testler ve oyun kaynaklarının incelenmesi.
 - [Harita testleri](../../tools/map_observation.md): betikli test senaryoları, ekran görüntüleri ve maç gözlemleri.

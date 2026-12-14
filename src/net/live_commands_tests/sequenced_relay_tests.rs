@@ -757,6 +757,123 @@ fn sequenced_pause_stops_at_one_boundary_and_recovers_a_lost_resume() {
     );
 }
 
+/// A browser page too busy to run a frame for 20 s right after its player
+/// confirmed Abort, then running a pass only every 2.4 s: its socket thread
+/// queues what the relay sends, and the game reads it at its next pass. The
+/// relay pushes nothing to a reader it stopped hearing, and the page's route
+/// lapsed, so it handshakes again first. None of that silence is an
+/// unreachable relay: no pass may leave without the queued EXIT (the app's
+/// `exit_awaits_unreachable_relay`, a `disconnected` result). The EXIT reaches
+/// both games, so the page leaves by it (`quit`).
+#[test]
+fn a_starved_game_still_delivers_its_queued_exit() {
+    use crate::sim::command::{EXIT_OPCODE, ExitRecord};
+
+    let (mut worlds, rules, _, boundaries, mut relay) = sequenced_pair();
+    let page = boundaries[1].live.borrow().primary_addr().unwrap();
+    let [other_world, page_world] = &mut worlds;
+    let (other, starved) = (&boundaries[0], &boundaries[1]);
+    // Frames as the app admits them (the pause test's `step`).
+    let play = |world: &mut Simulation, boundary: &Boundary, most: usize| {
+        for _ in 0..most {
+            let frame = world.session().binary_frame();
+            if world.quit_requested()
+                || (!world.pending_network_wait()
+                    && frame != 0
+                    && frame > boundary.live.borrow().committed_frontier())
+                || !production_frame(world, &rules, boundary)
+                    .tick
+                    .frame_committed
+            {
+                break;
+            }
+        }
+        assert!(world.pending_network_interruption().is_none());
+    };
+    // The frame-start service (`lan_service`'s poll).
+    let serve = |world: &mut Simulation, boundary: &Boundary, now_ms: u64| {
+        boundary.now.set((now_ms >> 4) as u32);
+        boundary
+            .live
+            .borrow_mut()
+            .service_pending_commands(&mut world.network_command_queues(), (now_ms >> 4) as u32);
+    };
+    let exits = |boundary: &Boundary| {
+        boundary
+            .applied
+            .borrow()
+            .iter()
+            .filter(|(_, record, ok)| record.opcode() == EXIT_OPCODE && *ok)
+            .count()
+    };
+    let reconnecting = |world: &Simulation, now_ms: u64| {
+        starved
+            .live
+            .borrow()
+            .recovery_status(now_ms as u32, world.session().binary_frame())
+            == Some(NetworkRecoveryStatus::Reconnecting)
+    };
+    let mut now_ms = 16_000;
+    while [&*other_world, &*page_world]
+        .iter()
+        .any(|world| world.session().binary_frame() < 30)
+    {
+        assert!(now_ms < 40_000, "both games play");
+        now_ms += 16;
+        serve(other_world, other, now_ms);
+        serve(page_world, starved, now_ms);
+        relay.pass(now_ms, |_| true);
+        play(other_world, other, 4);
+        play(page_world, starved, 4);
+    }
+
+    let exit = ExitRecord {
+        house_id: 1,
+        frame: 0,
+    }
+    .encode()
+    .unwrap();
+    let tick = page_world.session().tick();
+    assert!(page_world.issue_local_command(CommandEnvelope::synchronized(exit, tick)));
+    starved.live.borrow_mut().keep_running_for_exit();
+    let frozen_until = now_ms + 20_000;
+    let held = RefCell::new(Vec::<Vec<u8>>::new());
+    let mut next_pass = frozen_until;
+    let mut passes = 0;
+    while exits(starved) == 0 || exits(other) == 0 {
+        assert!(now_ms < frozen_until + 120_000, "the queued EXIT reaches both games");
+        now_ms += 16;
+        serve(other_world, other, now_ms);
+        if now_ms >= next_pass {
+            next_pass = now_ms + 2_400;
+            passes += 1;
+            for bytes in held.take() {
+                relay.socket.send_to(&bytes, page).unwrap();
+            }
+            settle_loopback();
+            serve(page_world, starved, now_ms);
+            assert!(starved.live.borrow().exit_requested());
+            assert!(
+                !reconnecting(page_world, now_ms),
+                "pass {passes} at {now_ms} ms: the page's own silence is no unreachable relay"
+            );
+            play(page_world, starved, 300);
+        }
+        // Frozen, the page reads nothing; after, it reads at its next pass.
+        let frozen = now_ms < frozen_until;
+        relay.pass(now_ms, |reply| {
+            if reply.endpoint == page && !frozen {
+                held.borrow_mut().push(reply.bytes.clone());
+            }
+            reply.endpoint != page
+        });
+        play(other_world, other, 4);
+    }
+    assert_eq!([exits(other), exits(starved)], [1, 1]);
+    assert!(passes > 3, "the page handshakes and catches up over several passes");
+    assert!(page_world.quit_requested(), "the page leaves by its EXIT");
+}
+
 #[test]
 fn sequenced_player_input_passes_an_unacknowledged_checksum_batch() {
     use crate::sim::command::{Command, MEGAMISSION_OPCODE};

@@ -221,7 +221,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [معاينة WebAssembly](../en/wasm.md): بنية اختيارية للعب الفردي تعمل في المتصفح.
 - [دليل التعديلات](../en/modding.md): ما تستطيع التعديلات فعله وما لا تستطيعه، وكيف يختلف VERA20K عن اللعبة الأصلية.
 - [ملفات تعريف INI](../en/ini-roots.md): اختيار ملفات القواعد والرسوم والذكاء الاصطناعي.
-- [Ares](../en/ares.md) و[Phobos](../en/phobos.md) و[Kratos](../en/kratos.md) و[NPatch](../en/npatch.md) و[VeraX](../en/verax.md): دعم الإضافات وحدوده.
+- [Ares](../en/ares.md) و[Phobos](../en/phobos.md) و[Kratos](../en/kratos.md) و[NPatch](../en/npatch.md): دعم الإضافات وحدوده.
 - [نظرة عامة على المحرك](../en/index.md): تنظيم الشيفرة وكيف تترابط أجزاء المحرك.
 - [أدوات المطورين](../../tools/README.md): البناء والاختبارات وفحص موارد اللعبة.
 - [اختبار الخرائط](../../tools/map_observation.md): سيناريوهات مبرمجة ولقطات شاشة وملاحظات عن المباريات.

@@ -318,7 +318,7 @@ VERA20k 还支持这些地图设置：
 
 - [INI 根和档案名](ini-roots.md)：选择你自己的资源文件名。
 - [界面布局](interface-layout.md)：用 `veraui.ini` 布置比赛屏幕。
-- [Ares](ares.md)、[Phobos](phobos.md)、[NPatch](npatch.md)、[VeraX](verax.md) 和 [Kratos](kratos.md)：每个扩展涵盖什么，以及如何开启它或用它构建 VERA20k。官方下载包含全部 Ares（由游戏数据开启），不含其他扩展。Kratos 只在最初几部分：每场比赛的开关和俯卧射击偏移。
+- [Ares](ares.md)、[Phobos](phobos.md)、[NPatch](npatch.md) 和 [Kratos](kratos.md)：每个扩展涵盖什么，以及如何开启它或用它构建 VERA20k。官方下载包含全部 Ares（由游戏数据开启），不含其他扩展。Kratos 只在最初几部分：每场比赛的开关和俯卧射击偏移。
 
 ## 有问题？
 

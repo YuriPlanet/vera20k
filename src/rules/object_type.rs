@@ -2593,6 +2593,11 @@ pub struct ObjectType {
     /// (`0x0071113A`).
     pub deploy_fire_weapon: i32,
 
+    /// Phobos `BuildingTypeExt::DeployFireDelay` (`DeployFireDelay=`): frames
+    /// between building deploy-fire attempts. `None` keeps the native
+    /// `RandomRanged(0, 2) + 14`; an explicit value replaces that draw.
+    deploy_fire_delay: Option<i32>,
+
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`: re-enables the undeployed
     /// `Approach_Target` arm at `0x00522434` for this type. Unset defers to
     /// `[General] InfantryAutoDeploy`.
@@ -3002,6 +3007,12 @@ pub struct ObjectType {
     /// falls back to slot 0. The vector is sized by `NumberOfDocks`; it stays
     /// empty for non-buildings and nonpositive dock counts.
     pub phobos_aircraft_docking_dirs: Vec<Option<u8>>,
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART):
+    /// `None` inherits `[AudioVisual] AircraftDockingDir.DefaultToPoseDir=`;
+    /// `Some(false)` sends an aircraft without an explicit docking direction
+    /// to this building's current `PrimaryFacing` on a non-production landing
+    /// query instead of `PoseDir`.
+    pub phobos_aircraft_docking_dir_default_to_pose_dir: Option<bool>,
 
     /// Whether this building can be toggled on/off by the player.
     /// Parsed from `TogglePower=yes` in rules.ini.
@@ -3114,6 +3125,10 @@ pub struct ObjectType {
     /// `Sight=` (`BuildingTypeExt::RevealToAll_Radius.Get(pType->Sight)`).
     /// Read through `phobos_read`, so the key itself selects Phobos.
     reveal_to_all_radius: Option<i32>,
+
+    /// Phobos `NoAlphaImageOnBuildup=` (`BuildingTypeExt`, nullable): override
+    /// the global `[AudioVisual]` answer for this building. `None` inherits it.
+    no_alpha_image_on_buildup: Option<bool>,
 
     // -- Naval flags --
     /// Building requires water placement (WaterBound=yes in INI).

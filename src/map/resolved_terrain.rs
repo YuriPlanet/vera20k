@@ -472,6 +472,10 @@ pub struct TerrainTileAnimation {
 /// Damage-fire roots remain part of the established closure. Terrain animation
 /// names come exclusively from resolved theater `Tile##Anim` data, so custom
 /// names take the same path without a WA/TUNTOP name table in Rust.
+///
+/// MAINTENANCE: keep `rules::retail_art_hash::bare_scheduler_anim_roots` in
+/// sync with the non-`tile_animations` roots collected here so shipped-archive
+/// baseline hashes match stock theater binding.
 pub fn scheduler_anim_roots(
     rules: &RuleSet,
     tile_animations: &[TerrainTileAnimation],

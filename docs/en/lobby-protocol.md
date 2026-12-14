@@ -880,6 +880,25 @@ one past its lobby phase refuses it (409 `room_busy`). A lobby from before it li
 `visit_lobby` in the sign-in's `features` and refuses the command as unknown. `locate`
 names the visitor's room, not the lobby.
 
+## Auto-ready
+
+A lobby that lists `auto_ready_option` in the sign-in's `features` takes the host's
+Auto-ready in a room's options: a top-level `auto_ready` boolean beside `watching`. The
+host's game sends `auto_ready:false` while its team bar's Auto-ready is unticked, and no
+field while it is ticked, so its options are the ones it sent before the switch. The
+field stays out of `launch.options`, which games read strictly.
+
+| `auto_ready` | What a guest's game does |
+| --- | --- |
+| missing or `true` | Accepts each revision as soon as it can, as before this switch. Its Accept, in the host's Start place, only shows Accept or Ready, greyed. |
+| `false` | Waits for its player: Accept (or the ready star on its own row) sends `ready`, the button then reads Ready, pressed, and a second click sends `ready:false`. A chat line tells the player once each time the host switches it. |
+
+The lobby checks only the field's type and passes it on with the options; readiness and the
+start check are the same as in any room. A game from before the field ignores it and accepts
+by itself. A lobby without `auto_ready_option` gets no field, and the host's Auto-ready
+stays ticked and greyed. Quick Match rooms never carry it. A LAN host's Auto-ready rides in
+its options the same way (`auto_ready`, missing is on).
+
 ## Watching
 
 A player in the lobby can watch a match being played. Their game runs it from its first

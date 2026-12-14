@@ -194,7 +194,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [WebAssembly 미리보기](../en/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
 - [모드 제작 가이드](../en/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
 - [INI 프로필](../en/ini-roots.md): 규칙, 아트, AI 파일 선택.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md), [VeraX](../en/verax.md): 확장 기능 지원 범위와 제한 사항.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md): 확장 기능 지원 범위와 제한 사항.
 - [엔진 개요](../en/index.md): 코드 구조와 엔진의 구성 방식.
 - [개발자 도구](../../tools/README.md): 빌드, 테스트, 게임 리소스 분석.
 - [맵 테스트](../../tools/map_observation.md): 스크립트 시나리오, 스크린샷, 대전 관찰.

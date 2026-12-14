@@ -398,6 +398,11 @@ pub(super) fn options(
                 )
             })
             .map(str::to_owned),
+        // Only a host's VERA room has one, on a lobby that takes it.
+        auto_ready: crate::app::shell_network_setup::published_auto_ready(
+            frontend.wol.as_ref(),
+            frontend.network_setup_protocol.as_ref(),
+        ),
     };
     check_map_capacity(&options)?;
     Ok(options)
@@ -407,7 +412,15 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
     let Some(accepted) = service.room().accepted_options().cloned() else {
         return;
     };
-    let result = decode::<wire::Options>(accepted)
+    let decoded = decode::<wire::Options>(accepted);
+    // A guest's room keeps its host's Auto-ready (missing is on).
+    if let Ok(options) = decoded.as_ref()
+        && !state.match_state.session.host()
+        && let Some(protocol) = state.frontend.network_setup_protocol.as_mut()
+    {
+        protocol.set_auto_ready(options.auto_ready.unwrap_or(true));
+    }
+    let result = decoded
         .and_then(|options| options.into_setup_events(state.frontend.wol_account.nickname()))
         .and_then(|events| {
             events

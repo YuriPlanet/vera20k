@@ -284,7 +284,10 @@ impl RuleSet {
         )
         .hash(&mut hasher);
         // Peers must list the same lobby colours and draw a priority alike.
+        // The leading `false` held the retired `unlimited` field and keeps a
+        // released game's hash.
         b"skirmish-colors-v1".hash(&mut hasher);
+        false.hash(&mut hasher);
         self.skirmish_color_mode.hash(&mut hasher);
         // Which plant a computer house splices is simulation state.
         if self.ares {
@@ -3069,6 +3072,13 @@ impl RuleSet {
     /// delayed-fire animation, an Ares superweapon's own lists, with its
     /// `Bolts=` image height) with other frames in two games still takes
     /// their battles apart; a mod's files are compared with the mod.
+    ///
+    /// MAINTENANCE: changing what this method folds (or `StateHasher` or any
+    /// folded asset catalog) changes the unmodified retail baseline digests in
+    /// `rules::retail_art_hash::ORIGINAL_THEATER_ART_HASHES`. Update
+    /// those constants and verify
+    /// `rules::retail_art_hash::tests::retail_shipped_art_hashes_match_and_ignore_language_archives`
+    /// with retail assets whenever this digest changes.
     pub fn file_inputs_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         b"rules-file-inputs-v1".hash(&mut hasher);
@@ -3291,6 +3301,29 @@ impl RuleSet {
                     object.id.to_ascii_uppercase().hash(hasher);
                     object.phobos_landing_dir.hash(hasher);
                     object.phobos_aircraft_docking_dirs.hash(hasher);
+                }
+            }
+            let docking_default = self.general.aircraft_docking_dir_default_to_pose_dir;
+            let docking_default_changed = !docking_default
+                || self.object_list.iter().any(|object| {
+                    object.category == ObjectCategory::Building
+                        && object
+                            .phobos_aircraft_docking_dir_default_to_pose_dir
+                            .is_some_and(|value| value != docking_default)
+                });
+            if docking_default_changed {
+                b"phobos-aircraft-docking-default-v1".hash(hasher);
+                docking_default.hash(hasher);
+                for object in &self.object_list {
+                    if object.category != ObjectCategory::Building {
+                        continue;
+                    }
+                    if let Some(value) = object.phobos_aircraft_docking_dir_default_to_pose_dir
+                        && value != docking_default
+                    {
+                        object.id.to_ascii_uppercase().hash(hasher);
+                        value.hash(hasher);
+                    }
                 }
             }
             b"phobos-barracks-exit-cell-v1".hash(hasher);

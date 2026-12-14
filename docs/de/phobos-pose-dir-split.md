@@ -22,9 +22,9 @@ PoseDir.Field=                        ; Ganzzahl, 256tel eines Kreises, Standard
 
 Beide sind Phobos-`Nullable`-Ganzzahlen, gelesen nach dem Retail-`PoseDir`: Ein fehlender, leerer, `none`- oder ungültiger Wert erbt den obigen Standard, ein gesetzter Wert wird wie Phobos' `static_cast<DirType>` auf ein Byte gekürzt. Jeder der beiden Schlüssel schaltet Phobos für dieses Spiel ein (`rules::phobos_switch`); `[General] Phobos=no` behält beide Retail-Ausrichtungen, auch wenn die Sektion die Schlüssel trägt.
 
-`PoseDir.Production` wird in die `SecondaryFacing` eines Flugzeugs geschrieben, also in die Ausrichtung, mit der ein Fly-Locomotor zeichnet und dreht. Die `PrimaryFacing` des Rumpfs behält das Retail-`PoseDir`, außer die effektive `ExtendedAircraftMissions` des Flugzeugs ist an; dann schreibt Phobos `PoseDir.Production` auch dorthin. Der Produktionsausgang fragt `GetLandingDir` einmal mit `isProduction=false`: Mit dem Standard `[AudioVisual] AircraftDockingDir.DefaultToPoseDir=true` und einem Fabrikdock ohne `AircraftDockingDir*` erreicht dieser Aufruf das Retail-`PoseDir`. Ein Retail-Spiel schreibt das Retail-`PoseDir` in beide Ausrichtungen.
+`PoseDir.Production` wird in die `SecondaryFacing` eines Flugzeugs geschrieben, also in die Ausrichtung, mit der ein Fly-Locomotor zeichnet und dreht. Die `PrimaryFacing` des Rumpfs behält die Unlimbo-Ausrichtung, außer die effektive `ExtendedAircraftMissions` des Flugzeugs ist an; dann schreibt Phobos `PoseDir.Production` auch dorthin. Der Produktionsausgang fragt `GetLandingDir` zweimal: Der erste Aufruf (`0x443FC7`, `isProduction=false`) liefert die Unlimbo-Ausrichtung, also gewinnt eine ausdrückliche `AircraftDockingDir*`-Angabe; sonst verwendet ein effektives `AircraftDockingDir.DefaultToPoseDir=false` die aktuelle `PrimaryFacing` des Gebäudes; sonst wird das Retail-`PoseDir` erreicht. Der zweite Aufruf (`0x44402E`, `isProduction=true`) liefert die Produktionsausrichtung: eine ausdrückliche Dock-Richtung, sonst `PoseDir.Production`. Ein Retail-Spiel schreibt das Retail-`PoseDir` in beide Ausrichtungen.
 
-Ein Gebäude mit `HoverPad=true` und `[General] SeparateAircraft=false` erzeugt beim Grand Opening außerdem sein erstes `[General] PadAircraft` am Dock, richtet es mit `PoseDir.Production` aus, stellt Guard in die Warteschlange und beantwortet HELLO und TETHER. Der native Block prüft das Capture-Argument statt ScenarioInit, daher öffnet auch ein auf der Karte platziertes HoverPad mit einem Flugzeug.
+Ein Gebäude mit `HoverPad=true` und `[General] SeparateAircraft=false` erzeugt beim Grand Opening außerdem sein erstes `[General] PadAircraft` am Dock, richtet es mit einer ausdrücklichen `AircraftDockingDir*`-Angabe oder `PoseDir.Production` aus, stellt Guard in die Warteschlange und beantwortet HELLO und TETHER. Der native Block prüft das Capture-Argument statt ScenarioInit, daher öffnet auch ein auf der Karte platziertes HoverPad mit einem Flugzeug.
 
 `PoseDir.Field` liefert den Feldlandungs-Fallback, wenn kein Kontakt und keine
 andere Landungsüberschreibung greift. Sein Standard `32 * PoseDir` entspricht
@@ -48,12 +48,23 @@ Quelle: `src/Ext/Rules/Body.h`, `src/Ext/Rules/Body.cpp`, `src/Ext/Aircraft/Body
 
 - `rules/ruleset/general.rs`: die beiden nullbaren Überschreibungen, gelesen über `phobos_switch::phobos_read`.
 - `rules/ruleset/lookup.rs`: `pose_dir_production` und `pose_dir_field` wenden die Standards an und kürzen auf ein Byte; `[General] Phobos=no` liefert die Retail-Bytes.
-- `sim/production/production_queue.rs`: `exit_aircraft` unlimboed mit Retail-`PoseDir` und richtet danach `barrel_facing` (SecondaryFacing, mit der Fly zeichnet) auf `pose_dir_production` aus; bei `ExtendedAircraftMissions` auch `body_facing`.
-- `sim/building_art.rs`: Der HoverPad-Block in `grand_opening` konstruiert das erste `[General] PadAircraft` am Dock, richtet es mit `pose_dir_production` aus, stellt Guard ein und sendet HELLO/TETHER.
+- `sim/production/production_queue.rs`: `exit_aircraft` wählt die Unlimbo-Richtung aus einer ausdrücklichen Dock-Überschreibung, der aktuellen Gebäudeausrichtung bei effektivem `AircraftDockingDir.DefaultToPoseDir=false` oder dem Retail-`PoseDir`; die Produktionsrichtung aus einer ausdrücklichen Überschreibung oder `pose_dir_production`. Danach richtet es `barrel_facing` (SecondaryFacing, mit der Fly zeichnet) auf diese Produktionsrichtung aus, bei `ExtendedAircraftMissions` auch `body_facing`.
+- `sim/building_art.rs`: Der HoverPad-Block in `grand_opening` konstruiert das erste `[General] PadAircraft` am Dock, richtet es mit einer ausdrücklichen `AircraftDockingDir*`-Angabe oder `pose_dir_production` aus, stellt Guard ein und sendet HELLO/TETHER. Das effektive `DefaultToPoseDir=false` wird bei dieser Produktionsabfrage nicht berücksichtigt.
 - `sim/aircraft/landing_base.rs`: Der Feld-Fallback von `landing_direction` liefert `rules.pose_dir_field() << 8`; der Retail-Pfad behält die Achtwege-Rundung für Kontakt und Passagiere, und die benutzerdefinierten Landungszweige besitzen ihre Dock-/Link-/`LandingDir`-Überschreibungen.
 - `sim/world/fly_process.rs`: Die sekundäre Landeausrichtung und die Landeausrichtung übergeben Retail-`PoseDir` mit Rules und Interner; der Feld-Fallback liest `pose_dir_field` innerhalb von `landing_direction`.
 - `rules/ruleset/config_hash.rs`: Jede der beiden Überschreibungen geht in die Mehrspieler-Regelübersicht ein, solange Phobos spielt.
 
 ## Restpunkte
 
-VERA20K deckt weiterhin weder die `SpawnOwner`-Ausrichtung eines Spawnee noch `AircraftDockingDir.DefaultToPoseDir=no` ab. `LandingDir`, `AircraftDockingDir*` sowie die Kontakt- und Dockzweige gehören zur Funktion für benutzerdefinierte Landungsausrichtungen im Flight-Update; diese Funktion ergänzt ihren `PoseDir.Field`-Fallback. Produktionsausgänge und GrandOpening verwenden `PoseDir.Production` direkt und ignorieren `LandingDir` und Dock-Überschreibungen weiterhin. Der Produktionsausgang verwendet für `PrimaryFacing` das Retail-`PoseDir`, außer `ExtendedAircraftMissions` ist an, und entspricht damit Phobos' Standard `AircraftDockingDir.DefaultToPoseDir=true`; ein Dock, das diesen Schlüssel auf `no` setzt, würde die Gebäudeausrichtung verlangen und ist nicht abgedeckt.
+VERA20K deckt weiterhin die `SpawnOwner`-Ausrichtung eines Spawnee nicht ab.
+`LandingDir`, `AircraftDockingDir*` sowie die Kontakt- und Dockzweige gehören
+zur Funktion für benutzerdefinierte Landungsausrichtungen im Flight-Update;
+diese Funktion ergänzt ihren `PoseDir.Field`-Fallback.
+
+Fabrikausgänge und GrandOpening lesen `LandingDir` des Flugzeugs nicht: Eine
+ausdrückliche Dock-Richtung und `PoseDir.Production` sind abgedeckt, aber ein
+Typ, dessen `LandingDir` vor dem Produktionsstandard gelten soll, verwendet
+weiterhin den Pose-Standard. `AircraftDockingDir.DefaultToPoseDir=false` ist für
+die erste Fabrikabfrage (`0x443FC7`, Nicht-Produktion) abgedeckt, die Unlimbo
+liefert. GrandOpening ist eine Produktionsabfrage; dieser `false`-Standard
+ändert sie nicht.

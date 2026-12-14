@@ -253,7 +253,7 @@ impl PassengerCargo {
     /// `0x00737430`, message 0x0F, compares `total + Size <= Passengers=` and
     /// `Size <= SizeLimit=` (original gamemd instructions).
     ///
-    /// Both the radio and VeraX's selection planner ask this owner. Planning
+    /// Both the radio and VERA's AutoLoad selection planner ask this owner. Planning
     /// boards into a cargo clone with [`Self::board_forced_chain`], preserving
     /// CargoTotalSize's head-first, per-passenger truncation order.
     pub fn size_fits_transport(total: i32, size: f64, capacity: i32, size_limit: f64) -> bool {

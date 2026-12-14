@@ -144,8 +144,6 @@ pub mod app {
         pub mod wol_profile;
     }
 
-    pub mod phobos_version;
-
     pub mod presentation {
         pub mod sidebar_surface;
     }
