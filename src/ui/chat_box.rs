@@ -227,7 +227,68 @@ pub struct ChatBox {
     tall: bool,
     size: (i32, i32),
     draft: String,
+    /// Where the box was last drawn, for clicks.
+    layout: Option<ChatBoxLayout>,
+    /// The names drawn in the log, for a click on a name.
+    names: Vec<(BoxRect, String)>,
+    /// A drag on the resize grip: where it started and the size then.
+    resize_from: Option<((i32, i32), (i32, i32))>,
+    /// The other players' names, as `/w` takes them.
+    players: Vec<String>,
 }
+
+/// A rectangle in screen pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BoxRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl BoxRect {
+    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+}
+
+/// Where the box's parts land on the screen this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChatBoxLayout {
+    pub frame: BoxRect,
+    /// The full box's tab bar, its tabs left to right, its expand button and
+    /// its resize grip; None while idle.
+    pub tabs: Option<[BoxRect; 4]>,
+    pub expand: Option<BoxRect>,
+    pub grip: Option<BoxRect>,
+    pub log: BoxRect,
+    pub input: BoxRect,
+    pub full: bool,
+    pub line_height: i32,
+    /// Lines the log shows.
+    pub lines: usize,
+}
+
+/// What a click on the box landed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatBoxHit {
+    Tab(ChatTab),
+    Expand,
+    Grip,
+    Input,
+    /// A player's name in the log.
+    Name(String),
+    /// Elsewhere on the full box.
+    Frame,
+}
+
+/// Space between the box and the battlefield's edges, and inside the box.
+const CHAT_BOX_MARGIN: i32 = 8;
+const CHAT_BOX_PAD: i32 = 4;
 
 impl Default for ChatBox {
     fn default() -> Self {
@@ -249,6 +310,10 @@ impl ChatBox {
             tall: false,
             size: CHAT_BOX_DEFAULT_SIZE,
             draft: String::new(),
+            layout: None,
+            names: Vec::new(),
+            resize_from: None,
+            players: Vec::new(),
         }
     }
 
@@ -291,13 +356,143 @@ impl ChatBox {
         );
     }
 
-    /// How many lines the log shows now.
+    /// How many lines the log shows now: five while idle; in full, as many
+    /// as the box's height holds, or more once expanded.
     pub fn line_count(&self, now_ms: u64) -> usize {
-        if self.tall && self.full(now_ms) {
-            CHAT_BOX_TALL_LINES
-        } else {
-            CHAT_BOX_IDLE_LINES
+        self.lines_for(self.full(now_ms), 19)
+    }
+
+    fn lines_for(&self, full: bool, line_height: i32) -> usize {
+        if !full {
+            return CHAT_BOX_IDLE_LINES;
         }
+        let bars = 2 * (line_height + 6) + 2 * CHAT_BOX_PAD;
+        let fits = usize::try_from((self.size.1 - bars) / line_height.max(1)).unwrap_or(0);
+        let lines = fits.max(CHAT_BOX_IDLE_LINES);
+        if self.tall {
+            lines.max(CHAT_BOX_TALL_LINES)
+        } else {
+            lines
+        }
+    }
+
+    /// The box's place on the battlefield `tactical` (x, y, w, h): anchored
+    /// to its bottom-left corner, growing up and to the right, and never
+    /// past the battlefield's edges.
+    pub fn layout(&self, tactical: BoxRect, line_height: i32, now_ms: u64) -> ChatBoxLayout {
+        let line_height = line_height.max(1);
+        let full = self.full(now_ms);
+        let bar = line_height + 6;
+        let width = self
+            .size
+            .0
+            .min(tactical.w - 2 * CHAT_BOX_MARGIN)
+            .max(bar * 6);
+        let room = tactical.h - 2 * CHAT_BOX_MARGIN;
+        let fixed = bar + 2 * CHAT_BOX_PAD + if full { bar } else { 0 };
+        let most = usize::try_from((room - fixed) / line_height)
+            .unwrap_or(0)
+            .max(1);
+        let lines = self.lines_for(full, line_height).min(most);
+        let log_height = i32::try_from(lines).unwrap_or(0) * line_height + 2 * CHAT_BOX_PAD;
+        let height = log_height + bar + if full { bar } else { 0 };
+        let x = tactical.x + CHAT_BOX_MARGIN;
+        let bottom = tactical.y + tactical.h - CHAT_BOX_MARGIN;
+        let top = bottom - height;
+        let frame = BoxRect::new(x, top, width, height);
+        let input = BoxRect::new(x, bottom - bar, width, bar);
+        let log = BoxRect::new(x, input.y - log_height, width, log_height);
+        let (tabs, expand, grip) = if full {
+            let grip = BoxRect::new(x + width - bar, top, bar, bar);
+            let expand = BoxRect::new(grip.x - bar, top, bar, bar);
+            let tab_w = (expand.x - x) / 4;
+            let tabs = [0, 1, 2, 3].map(|n| BoxRect::new(x + n * tab_w, top, tab_w, bar));
+            (Some(tabs), Some(expand), Some(grip))
+        } else {
+            (None, None, None)
+        };
+        ChatBoxLayout {
+            frame,
+            tabs,
+            expand,
+            grip,
+            log,
+            input,
+            full,
+            line_height,
+            lines,
+        }
+    }
+
+    /// The other players in the match, for the input's label.
+    pub fn set_players(&mut self, players: Vec<String>) {
+        self.players = players;
+    }
+
+    /// Where the line being typed goes now.
+    pub fn label(&self) -> ChatDestination {
+        let players: Vec<&str> = self.players.iter().map(String::as_str).collect();
+        self.destination(&players)
+    }
+
+    /// Keeps where the box was drawn, and its names, for clicks.
+    pub fn set_drawn(&mut self, layout: ChatBoxLayout, names: Vec<(BoxRect, String)>) {
+        self.layout = Some(layout);
+        self.names = names;
+    }
+
+    /// Hides the box until it is drawn again.
+    pub fn clear_drawn(&mut self) {
+        self.layout = None;
+        self.names.clear();
+        self.resize_from = None;
+    }
+
+    /// What a click at (x, y) lands on. The idle box takes clicks only on
+    /// its input bar; the rest passes through to the battlefield.
+    pub fn hit(&self, x: i32, y: i32) -> Option<ChatBoxHit> {
+        let layout = self.layout.as_ref()?;
+        if layout.input.contains(x, y) {
+            return Some(ChatBoxHit::Input);
+        }
+        if !layout.full || !layout.frame.contains(x, y) {
+            return None;
+        }
+        if layout.grip.is_some_and(|grip| grip.contains(x, y)) {
+            return Some(ChatBoxHit::Grip);
+        }
+        if layout.expand.is_some_and(|expand| expand.contains(x, y)) {
+            return Some(ChatBoxHit::Expand);
+        }
+        if let Some(tabs) = layout.tabs
+            && let Some(n) = tabs.iter().position(|tab| tab.contains(x, y))
+        {
+            return Some(ChatBoxHit::Tab(ChatTab::ALL[n]));
+        }
+        if let Some((_, name)) = self.names.iter().find(|(rect, _)| rect.contains(x, y)) {
+            return Some(ChatBoxHit::Name(name.clone()));
+        }
+        Some(ChatBoxHit::Frame)
+    }
+
+    /// A press on the resize grip at (x, y).
+    pub fn begin_resize(&mut self, x: i32, y: i32) {
+        self.resize_from = Some(((x, y), self.size));
+    }
+
+    pub fn resizing(&self) -> bool {
+        self.resize_from.is_some()
+    }
+
+    /// The grip dragged to (x, y): right widens, up heightens.
+    pub fn drag_resize(&mut self, x: i32, y: i32) {
+        if let Some(((x0, y0), (w, h))) = self.resize_from {
+            self.resize(w + (x - x0), h - (y - y0));
+        }
+    }
+
+    pub fn end_resize(&mut self) {
+        self.resize_from = None;
     }
 
     pub fn draft(&self) -> &str {
@@ -680,6 +875,74 @@ mod tests {
     }
 
     #[test]
+    fn the_box_sits_bottom_left_and_only_its_input_bar_takes_clicks_when_idle() {
+        let mut chat = ChatBox::new();
+        let field = BoxRect::new(0, 20, 800, 580);
+        let idle = chat.layout(field, 19, 0);
+        assert!(!idle.full && idle.tabs.is_none());
+        assert_eq!(idle.lines, CHAT_BOX_IDLE_LINES);
+        assert_eq!(idle.frame.x, 8);
+        assert_eq!(idle.frame.y + idle.frame.h, 20 + 580 - 8);
+        assert_eq!(idle.input.y + idle.input.h, idle.frame.y + idle.frame.h);
+        chat.set_drawn(
+            idle,
+            vec![(BoxRect::new(8, idle.log.y, 30, 19), "Ann".into())],
+        );
+        assert_eq!(chat.hit(20, idle.input.y + 2), Some(ChatBoxHit::Input));
+        assert_eq!(chat.hit(20, idle.log.y + 2), None);
+
+        chat.open(None);
+        let full = chat.layout(field, 19, 0);
+        let tabs = full.tabs.unwrap();
+        assert_eq!(full.frame.y + full.frame.h, idle.frame.y + idle.frame.h);
+        assert!(full.frame.y < idle.frame.y);
+        chat.set_drawn(
+            full,
+            vec![(BoxRect::new(8, full.log.y, 30, 19), "Ann".into())],
+        );
+        assert_eq!(
+            chat.hit(tabs[1].x + 2, tabs[1].y + 2),
+            Some(ChatBoxHit::Tab(ChatTab::Allied))
+        );
+        let expand = full.expand.unwrap();
+        assert_eq!(
+            chat.hit(expand.x + 1, expand.y + 1),
+            Some(ChatBoxHit::Expand)
+        );
+        let grip = full.grip.unwrap();
+        assert_eq!(grip.x + grip.w, full.frame.x + full.frame.w);
+        assert_eq!(chat.hit(grip.x + 1, grip.y + 1), Some(ChatBoxHit::Grip));
+        assert_eq!(
+            chat.hit(10, full.log.y + 2),
+            Some(ChatBoxHit::Name("Ann".into()))
+        );
+        assert_eq!(chat.hit(300, full.log.y + 2), Some(ChatBoxHit::Frame));
+        assert_eq!(chat.hit(700, 100), None);
+    }
+
+    #[test]
+    fn the_grip_grows_the_box_up_and_right_and_it_stays_on_the_field() {
+        let mut chat = ChatBox::new();
+        chat.open(None);
+        let field = BoxRect::new(0, 0, 640, 400);
+        let before = chat.layout(field, 19, 0);
+        chat.begin_resize(100, 100);
+        chat.drag_resize(160, 0);
+        chat.end_resize();
+        assert!(!chat.resizing());
+        let after = chat.layout(field, 19, 0);
+        assert_eq!(after.frame.w, before.frame.w + 60);
+        assert!(after.lines > before.lines);
+        assert_eq!(
+            after.frame.y + after.frame.h,
+            before.frame.y + before.frame.h
+        );
+        chat.resize(10_000, 10_000);
+        let most = chat.layout(field, 19, 0);
+        assert!(most.frame.y >= 8 && most.frame.x + most.frame.w <= 640 - 8);
+    }
+
+    #[test]
     fn expand_and_resize_stay_within_limits() {
         let mut chat = ChatBox::new();
         chat.resize(10, 10_000);
@@ -687,6 +950,10 @@ mod tests {
         chat.toggle_tall();
         assert_eq!(chat.line_count(0), CHAT_BOX_IDLE_LINES);
         chat.open(None);
+        assert!(chat.line_count(0) >= CHAT_BOX_TALL_LINES);
+        chat.resize(0, 0);
         assert_eq!(chat.line_count(0), CHAT_BOX_TALL_LINES);
+        chat.toggle_tall();
+        assert_eq!(chat.line_count(0), CHAT_BOX_IDLE_LINES);
     }
 }
