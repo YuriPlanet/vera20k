@@ -318,6 +318,22 @@ impl OverlayGrid {
             .is_none_or(|p| p.matches_mask(registry.wall_or_crate_mask()))
     }
 
+    /// Whether any cell currently holds a collapsed ordinary bridge cap overlay
+    /// (IDs 100, 101 for low bridges and 231, 232 for high ordinary bridges).
+    /// Conservatively answers `true` if presence tracking was invalidated.
+    #[inline]
+    pub fn has_collapsed_ordinary_bridge(&self) -> bool {
+        const MASK: [u64; 4] = [
+            0,
+            (1u64 << (100 - 64)) | (1u64 << (101 - 64)),
+            0,
+            (1u64 << (231 - 192)) | (1u64 << (232 - 192)),
+        ];
+        self.presence
+            .as_deref()
+            .is_none_or(|p| p.matches_mask(&MASK))
+    }
+
     /// Borrow the exact live CellClass identity/state pair for one load-time
     /// Recalc. Runtime-only owner metadata is deliberately excluded.
     pub fn finalized_map_cell(&self, rx: u16, ry: u16) -> Option<FinalizedOverlayCell> {

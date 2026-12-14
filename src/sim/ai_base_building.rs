@@ -1598,16 +1598,120 @@ fn power_plant_to_splice(
             // helper compares BuildingTypes, so a prerequisite never matches
             // and the advanced plant passes only when it has no prerequisite
             // (`+0x648`, `0x00505368..0x00505379`). Retail NANRCT needs NATECH
-            // and NACNST, so every such house splices NAPOWR.
+            // and NACNST, so every such house splices NAPOWR. Fix Original
+            // Gameplay Bugs hands it the types of those buildings
+            // ([`RuleSet::fixes_original_ai_advanced_power`]).
             _ => index(plants.nod_advanced_power.as_deref())
                 .filter(|&advanced| {
-                    rules
-                        .building_type_at(advanced)
-                        .is_some_and(|advanced| advanced.prerequisite.is_empty())
+                    rules.building_type_at(advanced).is_some_and(|advanced| {
+                        if rules.fixes_original_ai_advanced_power() {
+                            can_splice_advanced_power(
+                                entities,
+                                interner,
+                                type_tech_levels,
+                                production,
+                                session,
+                                debug_tools,
+                                houses,
+                                triggers,
+                                ext_modules,
+                                rules,
+                                owner,
+                                advanced,
+                            )
+                        } else {
+                            advanced.prerequisite.is_empty()
+                        }
+                    })
                 })
                 .or_else(|| index(plants.nod_regular_power.as_deref())),
         }
     }
+}
+
+/// Under [`RuleSet::fixes_original_ai_advanced_power`]: whether house `owner`
+/// owns every `Prerequisite=` of `advanced` ([`prerequisites_satisfied`]) and
+/// can legally construct `advanced` (tech level, country/owner gates, build
+/// limits, and NPatch limits), falling back to `NodRegularPower=` otherwise so
+/// tech-locked or capped plants never stall base construction.
+///
+/// [`prerequisites_satisfied`]: crate::sim::base_plan_generation::prerequisites_satisfied
+fn can_splice_advanced_power(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    advanced: &ObjectType,
+) -> bool {
+    use crate::sim::ai_buildable::{house_country_bit, owner_allows};
+    use crate::sim::production::{
+        CanBuild, can_build, npatch_ai_limit_reached, player_factory_for_new_order,
+    };
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    let owned: Vec<&ObjectType> = house
+        .base_projection()
+        .buildings()
+        .iter()
+        .filter_map(|&id| {
+            interner.object_type_in_category(
+                entities.get(id)?.type_ref(),
+                ObjectCategory::Building,
+                rules,
+            )
+        })
+        .collect();
+    if !crate::sim::base_plan_generation::prerequisites_satisfied(advanced, &owned, rules) {
+        return false;
+    }
+    if house.commander_uses_player_rules(session.rule_policy()) {
+        return player_factory_for_new_order(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            advanced,
+        )
+        .is_some();
+    }
+    let country_bit = house_country_bit(rules, interner.resolve(house.house_type_id()));
+    let may_build = |skip_tech| {
+        can_build(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            advanced,
+            skip_tech,
+            true,
+        ) == CanBuild::Yes
+    };
+    owner_allows(advanced, country_bit, rules)
+        && may_build(false)
+        && may_build(true)
+        && !npatch_ai_limit_reached(interner, houses, rules, owner, advanced)
 }
 
 /// Ares 3.0 replaces the stock choice (`0x004FE782`, six bytes, resuming at
@@ -1770,36 +1874,122 @@ pub(crate) fn exit_building(
         }
         return BuildingExit::Failed;
     }
-    let site = building_site(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.base_reservations,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.houses,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+    let house = &sim.houses[&owner];
+    let commander = house.plays_commander();
+    let player_rules = house.commander_uses_player_rules(policy);
+    // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
+    // `TechWalls=` house locks strictly to its planned ring cell beside a live
+    // building of its own; otherwise it is abandoned instead of falling back to
+    // the base search and scattering stray walls.
+    let locked_wall_site = match crate::sim::ai_tech_sites::planned_tech_wall_site(
+        &sim.substrate,
+        &sim.houses,
         rules,
         owner,
         ty,
         node,
-    );
+    ) {
+        Some(Ok(cell)) if !player_rules || sim.player_build_area_admits(rules, owner, ty, cell) => {
+            Some(cell)
+        }
+        Some(_) => {
+            forget_failed_site(&mut sim.houses, rules, owner, node, (0, 0));
+            return BuildingExit::Failed;
+        }
+        None => None,
+    };
+    // VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): a house VERA
+    // AI's commander plays puts a refinery by the ore no refinery of it
+    // serves yet ([`refinery_ore_site`]).
+    let vera_site = if locked_wall_site.is_some() {
+        None
+    } else {
+        let ore_site = refinery_ore_site(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            rules,
+            owner,
+            ty,
+        );
+        // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
+        // AI's commander plays puts a tech building where it is safest from what
+        // it knows (`sim::ai_tech_sites`).
+        ore_site.or_else(|| {
+            crate::sim::ai_tech_sites::tech_site(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                rules,
+                owner,
+                ty,
+            )
+        })
+    };
+    if let Some(open) = vera_site
+        && let Some(index) = node
+        && let Some(house) = sim.houses.get_mut(&owner)
+    {
+        house.base_plan_mut().assign_site(
+            index,
+            pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
+        );
+    }
+    let site = locked_wall_site.or(vera_site).unwrap_or_else(|| {
+        building_site(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.base_reservations,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules,
+            owner,
+            ty,
+            node,
+        )
+    });
     // VERA improvement (docs/en/vera-ai.md): where the retail search finds no
-    // site, a house VERA AI's commander plays takes an open one
-    // ([`open_site`]), so the building it built still goes up.
-    let house = &sim.houses[&owner];
-    let commander = house.plays_commander();
-    let player_rules = house.commander_uses_player_rules(policy);
-    let needs_open_site =
+    // site (or places a door/dock touching a tech wall), a house VERA AI's
+    // commander plays takes an open one ([`open_site`]).
+    let building_site_invalid =
         site == (0, 0) || player_rules && !sim.player_build_area_admits(rules, owner, ty, site);
+    let touches_tech_wall = vera_site.is_none()
+        && crate::sim::ai_tech_sites::door_touches_tech_wall(
+            &sim.houses,
+            &sim.map,
+            rules,
+            owner,
+            ty,
+            site,
+        );
+    let needs_open_site = locked_wall_site.is_none()
+        && vera_site.is_none()
+        && (building_site_invalid || touches_tech_wall);
     let site = if commander && needs_open_site {
         match open_site(
             sim.playfield_bounds(),
@@ -1827,7 +2017,7 @@ pub(crate) fn exit_building(
                 }
                 open
             }
-            None if player_rules => {
+            None if player_rules && building_site_invalid => {
                 forget_failed_site(&mut sim.houses, rules, owner, node, site);
                 return BuildingExit::Failed;
             }
@@ -1836,6 +2026,36 @@ pub(crate) fn exit_building(
     } else {
         site
     };
+    // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a tech wall that
+    // would stand, or fill, at the door or dock of a building that came
+    // beside its ring first is dropped.
+    if crate::sim::ai_tech_sites::wall_by_door(
+        &sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        rules,
+        owner,
+        ty,
+        site,
+    ) || crate::sim::ai_tech_sites::fill_by_door(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.map,
+        rules,
+        registry,
+        owner,
+        ty,
+        site,
+    ) {
+        forget_failed_site(&mut sim.houses, rules, owner, node, site);
+        return BuildingExit::Failed;
+    }
     // Phobos `AICleanWallNode=yes` (`0x4451F8`): a wall with no
     // `ProtectWithWall=` building among its eight neighbours is refused; the
     // `0x4454E6` failure path removes the wall node.
@@ -1894,6 +2114,25 @@ pub(crate) fn exit_building(
                 return BuildingExit::Failed;
             }
             carry_wall_tower_site(&mut sim.houses, rules, owner, ty, node, site);
+            // VERA improvement (docs/en/vera-ai.md, `TechWalls=`).
+            crate::sim::ai_tech_sites::plan_tech_walls(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.map,
+                rules,
+                owner,
+                ty,
+                site,
+                node,
+                registry,
+            );
             log::info!(
                 "{} placed {} at ({}, {})",
                 sim.interner.resolve(owner),
@@ -1944,9 +2183,21 @@ fn open_site(
         (0, 0) => house.base_origin(),
         center => center,
     };
-    let terrain = map.resolved_terrain.as_ref()?;
-    let level = |x: i32, y: i32| {
-        i32::from(crate::sim::cell_rect::get_cellclass_fallback(Some(terrain), x, y).signed_level())
+    let test = OpenSiteTest {
+        bounds,
+        placement_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        map,
+        terrain: map.resolved_terrain.as_ref()?,
+        rules,
+        owner,
+        ty,
     };
     let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
     let name = interner.resolve(owner);
@@ -1955,7 +2206,7 @@ fn open_site(
             return None;
         }
         let center = (i32::from(anchor.0), i32::from(anchor.1));
-        let center_level = level(center.0, center.1);
+        let center_level = test.level(center.0, center.1);
         for reach in 0..=max_reach {
             for dy in -reach..=reach {
                 for dx in -reach..=reach {
@@ -1963,76 +2214,8 @@ fn open_site(
                         continue;
                     }
                     let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
-                    let (Ok(sx), Ok(sy), Ok(ux), Ok(uy)) = (
-                        i16::try_from(x),
-                        i16::try_from(y),
-                        u16::try_from(x),
-                        u16::try_from(y),
-                    ) else {
-                        continue;
-                    };
-                    if (sx, sy) == (0, 0) || !ty.naval && (level(x, y) - center_level).abs() >= 3 {
-                        continue;
-                    }
-                    if !can_place_building_at(
-                        bounds,
-                        placement_depth,
-                        &substrate.occupancy,
-                        &substrate.raw_cell_occupation,
-                        &substrate.entities,
-                        interner,
-                        terrain_objects,
-                        session,
-                        debug_tools,
-                        houses,
-                        Some(terrain),
-                        map.overlay_grid.as_ref(),
-                        rules,
-                        Some(rules.overlay_registry()),
-                        ty,
-                        (sx, sy),
-                        Some(owner),
-                        None,
-                        None,
-                    ) {
-                        continue;
-                    }
-                    // The ring round the foundation holds no building or terrain
-                    // object, so units pass between it and its neighbours.
-                    let ring_free = ty.naval
-                        || (x - 1..=x + width).all(|cx| {
-                            (y - 1..=y + height).all(|cy| {
-                                let inner =
-                                    (x..x + width).contains(&cx) && (y..y + height).contains(&cy);
-                                let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy))
-                                else {
-                                    return true;
-                                };
-                                inner
-                                    || substrate
-                                        .occupancy
-                                        .first_building_on_layer(cx, cy, MovementLayer::Ground)
-                                        .is_none()
-                                        && !terrain_objects.cell_index().contains_key(&(cx, cy))
-                            })
-                        });
-                    if ring_free
-                        && crate::sim::production::is_within_build_area(
-                            &substrate.occupancy,
-                            &substrate.entities,
-                            interner,
-                            session,
-                            debug_tools,
-                            alliances,
-                            houses,
-                            rules,
-                            name,
-                            ty,
-                            ux,
-                            uy,
-                        )
-                    {
-                        return Some((sx, sy));
+                    if let Some(site) = test.admits(x, y, center_level) {
+                        return Some(site);
                     }
                 }
             }
@@ -2075,6 +2258,191 @@ fn open_site(
             .clamp(0, OPEN_SITE_REACH);
         search(anchor, reach)
     })
+}
+
+/// The test [`open_site`] puts a site to: the top-left cell (x, y) of `ty`'s
+/// foundation, within two levels of `center_level` (but for a naval yard),
+/// where the house's player could place it by hand, with a ring of one cell
+/// round the foundation free of buildings and terrain objects.
+pub(crate) struct OpenSiteTest<'a> {
+    pub bounds: Option<PlayfieldBounds>,
+    pub placement_depth: u32,
+    pub substrate: &'a ObjectSubstrate,
+    pub interner: &'a StringInterner,
+    pub terrain_objects: &'a TerrainObjectStore,
+    pub session: &'a ScenarioSession,
+    pub debug_tools: &'a DebugTools,
+    pub alliances: &'a crate::sim::house_diplomacy::HouseAlliances,
+    pub houses: &'a Houses,
+    pub map: &'a crate::sim::world::WorldMap,
+    pub terrain: &'a ResolvedTerrainGrid,
+    pub rules: &'a RuleSet,
+    pub owner: InternedId,
+    pub ty: &'a ObjectType,
+}
+
+impl OpenSiteTest<'_> {
+    /// The level of the cell (x, y).
+    pub(crate) fn level(&self, x: i32, y: i32) -> i32 {
+        i32::from(
+            crate::sim::cell_rect::get_cellclass_fallback(Some(self.terrain), x, y).signed_level(),
+        )
+    }
+
+    /// The site (x, y) as a signed cell, when it passes the test.
+    pub(crate) fn admits(&self, x: i32, y: i32, center_level: i32) -> Option<(i16, i16)> {
+        let ty = self.ty;
+        let substrate = self.substrate;
+        let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
+        let (Ok(sx), Ok(sy), Ok(ux), Ok(uy)) = (
+            i16::try_from(x),
+            i16::try_from(y),
+            u16::try_from(x),
+            u16::try_from(y),
+        ) else {
+            return None;
+        };
+        if (sx, sy) == (0, 0) || !ty.naval && (self.level(x, y) - center_level).abs() >= 3 {
+            return None;
+        }
+        if !can_place_building_at(
+            self.bounds,
+            self.placement_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            self.interner,
+            self.terrain_objects,
+            self.session,
+            self.debug_tools,
+            self.houses,
+            Some(self.terrain),
+            self.map.overlay_grid.as_ref(),
+            self.rules,
+            Some(self.rules.overlay_registry()),
+            ty,
+            (sx, sy),
+            Some(self.owner),
+            None,
+            None,
+        ) {
+            return None;
+        }
+        // The ring round the foundation holds no building or terrain
+        // object, so units pass between it and its neighbours.
+        // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): nor a wall of
+        // a house that walls its tech buildings in, before a door or dock.
+        let walls = crate::sim::ai_tech_sites::ring_walls(self);
+        let ring_free = ty.naval
+            || (x - 1..=x + width).all(|cx| {
+                (y - 1..=y + height).all(|cy| {
+                    let inner = (x..x + width).contains(&cx) && (y..y + height).contains(&cy);
+                    let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
+                        return true;
+                    };
+                    inner
+                        || substrate
+                            .occupancy
+                            .first_building_on_layer(cx, cy, MovementLayer::Ground)
+                            .is_none()
+                            && !self.terrain_objects.cell_index().contains_key(&(cx, cy))
+                            && !walls.as_ref().is_some_and(|walled| walled(cx, cy))
+                })
+            });
+        (ring_free
+            && crate::sim::production::is_within_build_area(
+                &substrate.occupancy,
+                &substrate.entities,
+                self.interner,
+                self.session,
+                self.debug_tools,
+                self.alliances,
+                self.houses,
+                self.rules,
+                self.interner.resolve(self.owner),
+                ty,
+                ux,
+                uy,
+            ))
+        .then_some((sx, sy))
+    }
+}
+
+/// VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): the site of a
+/// refinery a house VERA AI's commander plays builds, where the most ore no
+/// refinery of the house serves lies in its reach
+/// ([`crate::sim::ai_ore_sites`]), at least `SITE_MIN_VALUE`, and
+/// [`open_site`]'s test admits it, at the yard's level. `None` for any other
+/// building or house, a refinery that undeploys into a unit (Yuri's slave
+/// miner), or with no such site: the base's own search places it then.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the owners the open-site test and the ore read take, as open_site takes them"
+)]
+pub(crate) fn refinery_ore_site(
+    bounds: Option<PlayfieldBounds>,
+    placement_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> Option<(i16, i16)> {
+    use crate::sim::ai_ore_sites::{OreSites, OreWorld, SITE_MIN_VALUE};
+    if !ty.refinery || ty.undeploys_into.is_some() || ty.naval {
+        return None;
+    }
+    let house = houses.get(&owner)?;
+    if !house.plays_commander()
+        || !house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|tuning| tuning.refinery_at_ore)
+    {
+        return None;
+    }
+    let terrain = map.resolved_terrain.as_ref()?;
+    let sites = OreSites::read(
+        &OreWorld {
+            entities: &substrate.entities,
+            interner,
+            terrain,
+            overlays: map.overlay_grid.as_ref(),
+            spawners: terrain_objects.spawning_cells(),
+            rules,
+        },
+        owner,
+    )?;
+    let test = OpenSiteTest {
+        bounds,
+        placement_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        map,
+        terrain,
+        rules,
+        owner,
+        ty,
+    };
+    sites
+        .candidates(
+            terrain,
+            crate::sim::ai_base_site::foundation_size(ty),
+            SITE_MIN_VALUE,
+        )
+        .into_iter()
+        .find_map(|candidate| test.admits(candidate.site.0, candidate.site.1, candidate.yard_level))
 }
 
 /// `0x00444F65..0x004451AA`: the node's cell when it has one and
@@ -2541,11 +2909,29 @@ pub(crate) fn find_node(
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
+    let tech_walls = crate::sim::ai_tech_sites::tech_walls_enabled(&*houses, rules, owner);
     let mut index = 0;
     let mut defer = None;
     // The count is re-read every step (`0x0042EBAE`).
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
+        let is_tech_wall_node = tech_walls
+            && rules
+                .building_type_at(node.type_or_control)
+                .is_some_and(|ty| ty.wall);
+        if is_tech_wall_node
+            && (node.packed_cell == 0
+                || !crate::sim::ai_tech_sites::wall_cell_protects_own_building(
+                    &substrate.occupancy,
+                    &substrate.entities,
+                    rules,
+                    owner,
+                    node.packed_cell,
+                ))
+        {
+            remove_node(houses, owner, index);
+            continue;
+        }
         if wanted == -1 {
             // Only generic, unassigned defense slots wait. Leave the slot
             // in the plan and keep looking for economy or tech work.
@@ -2585,7 +2971,9 @@ pub(crate) fn find_node(
                         &node,
                     )
                 {
-                    if let Some(house) = houses.get_mut(&owner) {
+                    if !is_tech_wall_node
+                        && let Some(house) = houses.get_mut(&owner)
+                    {
                         house.base_plan_mut().assign_site(index, 0);
                     }
                     return Some(index);
@@ -2813,7 +3201,7 @@ fn build_walls(
 /// `0x0050C346..0x0050C39D`: the first `[AI] ConcreteWalls=` type planned
 /// for the side, as its array index; -1 without one, which then inserts `-1`
 /// nodes as native does.
-fn wall_type(rules: &RuleSet, side_index: i32) -> i32 {
+pub(crate) fn wall_type(rules: &RuleSet, side_index: i32) -> i32 {
     rules
         .concrete_wall_types
         .iter()
@@ -2897,3 +3285,7 @@ mod tests;
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "ai_base_perimeter_tests.rs"]
 mod perimeter_tests;
+
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "ai_advanced_power_tests.rs"]
+mod advanced_power_tests;

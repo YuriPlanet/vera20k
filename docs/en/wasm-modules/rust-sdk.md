@@ -443,7 +443,7 @@ fn start() {
 | `.and(kind)` | Another event; all must occur |
 | `.value(v)`, `.id(id)` | The latest event's arguments (a stock event's house index or amount, a type ID) |
 | `.where_prop(prop, op, value)`, `.where_other(..)`, `.where_house(..)`, `.where_var(var, op, value)` | Filter clauses on the latest event: on the subject, the other object, the trigger's house, a global variable |
-| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25 and 26) |
+| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25, 26 and 31) |
 | `.house(house)` | The trigger's house, instead of the subject's owner |
 | `.once()` | Fires once per instance |
 | `.disabled()` | Starts disabled |
@@ -670,10 +670,11 @@ let me = House(seat.unwrap_or(0)); // House(0) is no seat
 | --- | --- | --- |
 | Reads: `get`, `get_many`, `find`, `var_get`, `rules_get`, names, `has_kind`, `random`, `log` | Always | |
 | `order` | Its own house | Any other house |
-| `set` | `ControlDomains` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
+| `set` | `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
 | `trigger_create` | Triggers whose actions are all `Module` deliveries, with no decision | Any other action, or a decision (`decide_key`) |
 | `trigger_remove`, `trigger_bind`, `trigger_unbind` | Its own triggers | Another module's triggers |
-| `action`, `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
+| `action` | `AddMoney` on its own house | Every other action |
+| `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
 
 The mod's and the map's modules cannot order, set missions on or claim a bot's house.
 A bot may write `ControlDomains` on its own house to give a domain back to the game's
@@ -687,8 +688,9 @@ or declares variables (`vera.vars`) is not seated, and the match does not start.
 
 **When a bot stops.** A trap, a call over budget or an invalid call stops that bot alone,
 on every machine at the same frame. Every player is told the bot's file, its seat and the
-reason. Its house keeps all four domains and stands idle: its units still defend
-themselves, but the game's AI does not take over.
+reason. Its queued production is cancelled and refunded, then the game's AI takes over
+its house and plays it to the end of the match; the house stays the bot's seat, so no
+other module can claim it.
 
 **Logs.** A bot's lines in the chat list name it: `first-bot.wasm (seat 2): ...`. They
 share the 8 lines a frame shown with every module; the log file keeps them all.

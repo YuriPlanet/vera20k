@@ -390,7 +390,7 @@ impl<'a> PresentationMatch<'a> {
             |frame| self.radar_aperture_for_hit(frame),
             settings,
         );
-        let over_left_sw_bar = self
+        let over_left_sw_bar = (self
             .match_presentation
             .sidebar()
             .projection()
@@ -400,6 +400,11 @@ impl<'a> PresentationMatch<'a> {
                 .match_presentation
                 .sidebar()
                 .left_sw_bar()
+                .contains_point(self.input.cursor_x(), self.input.cursor_y()))
+            || self
+                .match_presentation
+                .sidebar()
+                .watcher_offer()
                 .contains_point(self.input.cursor_x(), self.input.cursor_y());
         let (timer_x, timer_y) = crate::app::presentation::super_timers::cursor_in_view(
             platform,

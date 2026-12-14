@@ -293,6 +293,8 @@ export interface RoomSummary {
   locked: boolean;
   ranked: boolean;
   watching: string;
+  otherVersion?: boolean;
+  version?: string | null;
   mod: string | null;
   odds: string;
   oddsZh: string;

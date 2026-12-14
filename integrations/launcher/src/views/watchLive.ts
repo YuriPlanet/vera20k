@@ -145,7 +145,7 @@ export function renderWatchLive(stage: HTMLElement, ctx: WatchLiveViewContext): 
                     <img src="${esc(wPrev.src)}" alt="${esc(mt.name)}" ${wPrev.isWeb ? 'referrerpolicy="no-referrer"' : ''} data-preview-fallback-src="${esc(wPrev.fallbackSrc)}" ${wPrev.isWeb && wPrev.onlineSha ? `data-preview-online-sha="${esc(wPrev.onlineSha)}"` : ''} class="w-full h-full object-cover" />
                     <div class="absolute inset-0 bg-gradient-to-t from-[#050c19] via-[#050c19]/25 to-transparent"></div>
                     <div class="absolute top-3 left-3 flex items-center gap-2">
-                      <span class="px-2 py-0.5 rounded-[2px] text-xs font-mono font-bold bg-[#9a1b1b]/90 border border-[#ff6b6b] text-white">${esc(w.delaySeconds === 0 ? t.live0s : `${w.delaySeconds ?? 120}s`)}</span>
+                      <span class="px-2 py-0.5 rounded-[2px] text-xs font-mono font-bold bg-[#9a1b1b]/90 border border-[#ff6b6b] text-white">${esc((w.delaySeconds ?? 0) === 0 ? t.live0s : `${w.delaySeconds}s`)}</span>
                       <span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#061224]/85 border border-[#52a8ff]/45 text-[#c8e4ff]">${esc(w.elapsed || '00:00')}</span>
                     </div>
                   </div>

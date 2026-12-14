@@ -1703,6 +1703,7 @@ fn fire_damage_stages(
     obj: &ObjectType,
     is_garrison: bool,
     occupant_crates: bool,
+    bunker: Option<&ObjectType>,
 ) -> damage::attacker::FireDamageStages {
     let firer = entities.get(snap.stable_id);
     let mut stages = firepower_stages(
@@ -1712,6 +1713,7 @@ fn fire_damage_stages(
         Some(obj),
         self::veterancy::rank_from_u16(snap.veterancy),
         is_garrison,
+        bunker,
     );
     if occupant_crates
         && is_garrison
@@ -1744,6 +1746,7 @@ fn firepower_stages(
     obj: Option<&ObjectType>,
     rank: self::veterancy::VeterancyRank,
     is_garrison: bool,
+    bunker: Option<&ObjectType>,
 ) -> damage::attacker::FireDamageStages {
     use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
     let f32_bits = |value: f32| NativeF32Bits::from_bits(value.to_bits());
@@ -1767,13 +1770,29 @@ fn firepower_stages(
         // helper applies the same type flags without requiring an occupant.
         // Original RA2 has no OccupyDamageMultiplier: the garrison gun deals
         // its plain WeaponType damage. YR applies the global multiplier.
-        occupied: (!rules.ra2() && is_garrison)
-            .then(|| f32_bits(multipliers.occupy_damage_multiplier)),
+        occupied: (!rules.ra2() && is_garrison).then(|| {
+            let multiplier = if rules.phobos() {
+                obj.and_then(ObjectType::occupy_damage_multiplier)
+                    .unwrap_or(multipliers.occupy_damage_multiplier)
+            } else {
+                multipliers.occupy_damage_multiplier
+            };
+            f32_bits(multiplier)
+        }),
         // `+0x2E4` on a non-building: a unit installed in a Tank Bunker.
         bunkered: firer
             .filter(|firer| firer.category() != EntityCategory::Structure)
             .and_then(|firer| firer.bunker.link().installed_in())
-            .map(|_| f32_bits(multipliers.bunker_damage_multiplier)),
+            .map(|_| {
+                let multiplier = if rules.phobos() {
+                    bunker
+                        .and_then(ObjectType::bunker_damage_multiplier)
+                        .unwrap_or(multipliers.bunker_damage_multiplier)
+                } else {
+                    multipliers.bunker_damage_multiplier
+                };
+                f32_bits(multiplier)
+            }),
         open_topped: firer
             .filter(|firer| firer.passenger_role().in_open_transport())
             .map(|_| f32_bits(multipliers.open_topped_damage_multiplier)),
@@ -1792,7 +1811,30 @@ fn fireat_damage(
     weapon: &crate::rules::weapon_type::WeaponType,
     is_garrison: bool,
 ) -> i32 {
-    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison, false);
+    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison, false, None);
+    damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &stages)
+}
+
+#[cfg(test)]
+fn fireat_damage_with_bunker(
+    entities: &EntityStore,
+    houses: &Houses,
+    rules: &RuleSet,
+    snap: &AttackerSnapshot,
+    obj: &ObjectType,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    bunker: &ObjectType,
+) -> i32 {
+    let stages = fire_damage_stages(
+        entities,
+        houses,
+        rules,
+        snap,
+        obj,
+        false,
+        false,
+        Some(bunker),
+    );
     damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &stages)
 }
 
@@ -1842,6 +1884,16 @@ pub(crate) fn bullet_init_firepower_multiplier(
         && object.is_some_and(|object| {
             object.can_be_occupied && object.can_occupy_fire && object.max_number_occupants > 0
         });
+    let bunker = (firer.category() != EntityCategory::Structure)
+        .then(|| {
+            firer
+                .bunker
+                .link()
+                .installed_in()
+                .and_then(|id| substrate.entities.get(id))
+                .and_then(|building| interner.object_type(building.type_ref(), rules))
+        })
+        .flatten();
     let stages = firepower_stages(
         Some(firer),
         houses,
@@ -1849,6 +1901,7 @@ pub(crate) fn bullet_init_firepower_multiplier(
         object,
         firer.veterancy.rank_kind(),
         occupied,
+        bunker,
     );
     Some(phobos_firepower_multiplier(&stages))
 }
@@ -2017,7 +2070,7 @@ fn reveal_on_fire(
                     resolved_terrain,
                     house,
                     local_origin,
-                    6,
+                    config.area_border_radius(3),
                     context.reborrow(),
                 );
             }
@@ -2040,9 +2093,11 @@ fn reveal_on_fire(
 /// created the Fire, Spark and Railgun systems just before
 /// (`0x006FF15F..0x006FF26E`); GetROF reads the actual +304, +308 and +314
 /// links, including a retained earlier system.
+#[cfg(test)]
 fn fireat_get_rof(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -2053,6 +2108,7 @@ fn fireat_get_rof(
     fireat_get_rof_for_occupant(
         scenario_rng,
         substrate,
+        interner,
         houses,
         rules,
         snap,
@@ -2066,6 +2122,7 @@ fn fireat_get_rof(
 fn fireat_get_rof_for_occupant(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -2082,6 +2139,7 @@ fn fireat_get_rof_for_occupant(
     snapshot_get_rof_for_occupant(
         scenario_rng,
         substrate,
+        interner,
         houses,
         rules,
         snap,
@@ -2095,12 +2153,13 @@ fn fireat_get_rof_for_occupant(
 
 /// `TechnoClass::GetROF` (vt+0x318) of the object `snap` describes, for
 /// `rof_weapon` at `burst_index` with the `live` particle systems it holds:
-/// FireAt's shot ([`fireat_get_rof`]) and the C4 plant's `GetROF(1)`
+/// FireAt's shot ([`fireat_get_rof_for_occupant`]) and the C4 plant's `GetROF(1)`
 /// (`sim::c4_plant`), also the receiving gunner's GetROF7/0
 /// (`sim::passenger`).
 pub(crate) fn snapshot_get_rof(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -2112,6 +2171,7 @@ pub(crate) fn snapshot_get_rof(
     snapshot_get_rof_for_occupant(
         scenario_rng,
         substrate,
+        interner,
         houses,
         rules,
         snap,
@@ -2126,6 +2186,7 @@ pub(crate) fn snapshot_get_rof(
 fn snapshot_get_rof_for_occupant(
     scenario_rng: &mut SimRng,
     substrate: &ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -2136,6 +2197,11 @@ fn snapshot_get_rof_for_occupant(
     rof_occupant: Option<i32>,
 ) -> i32 {
     let firer = substrate.entities.get(snap.stable_id);
+    let bunker = firer
+        .filter(|entity| entity.category() != EntityCategory::Structure)
+        .and_then(|entity| entity.bunker.link().installed_in())
+        .and_then(|id| substrate.entities.get(id))
+        .and_then(|building| interner.object_type(building.type_ref(), rules));
     super::rof::get_rof(
         &super::rof::RofQuery {
             npatch: rules.npatch_fixes(),
@@ -2201,8 +2267,22 @@ fn snapshot_get_rof_for_occupant(
                         crate::sim::docking::bunker_link::BunkerLink::Installed(_)
                     )
                 }),
-            occupy_rof_multiplier: rules.garrison_rules.occupy_rof_multiplier,
-            bunker_rof_multiplier: rules.garrison_rules.bunker_rof_multiplier,
+            occupy_rof_multiplier: if rules.phobos() {
+                obj.occupy_rof_multiplier()
+                    .unwrap_or(rules.garrison_rules.occupy_rof_multiplier)
+            } else {
+                rules.garrison_rules.occupy_rof_multiplier
+            },
+            bunker_rof_multiplier: if rules.phobos() {
+                // Phobos divides only by a positive value. The stock
+                // bunker calculation accepts any nonzero divisor.
+                bunker
+                    .and_then(ObjectType::bunker_rof_multiplier)
+                    .unwrap_or(rules.garrison_rules.bunker_rof_multiplier)
+                    .max(0.0)
+            } else {
+                rules.garrison_rules.bunker_rof_multiplier
+            },
         },
         scenario_rng,
     )
@@ -2607,6 +2687,17 @@ pub(super) fn emit_admitted_fire(
         .get(snap.stable_id)
         .map_or(0, |entity| entity.building.prism_support_count.count());
     let warhead = selected.warhead;
+    let bunker = (snap.category != EntityCategory::Structure)
+        .then(|| {
+            world
+                .substrate
+                .entities
+                .get(snap.stable_id)
+                .and_then(|firer| firer.bunker.link().installed_in())
+                .and_then(|id| world.substrate.entities.get(id))
+                .and_then(|building| world.interner.object_type(building.type_ref(), rules))
+        })
+        .flatten();
     let damage_stages = fire_damage_stages(
         &world.substrate.entities,
         &world.houses,
@@ -2615,6 +2706,7 @@ pub(super) fn emit_admitted_fire(
         obj,
         is_garrison,
         world.session.extra_upgrade_crates(),
+        bunker,
     );
     let base_damage =
         damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &damage_stages);
@@ -2670,6 +2762,7 @@ pub(super) fn emit_admitted_fire(
         let rof = fireat_get_rof_for_occupant(
             &mut world.scenario_rng,
             &world.substrate,
+            &world.interner,
             &world.houses,
             rules,
             snap,
@@ -3380,6 +3473,7 @@ pub(super) fn emit_admitted_fire(
     let rof = fireat_get_rof_for_occupant(
         &mut world.scenario_rng,
         &world.substrate,
+        &world.interner,
         &world.houses,
         rules,
         snap,

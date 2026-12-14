@@ -358,7 +358,7 @@ fn start() {
 | `.and(kind)` | 再加一个事件；所有事件都要发生 |
 | `.value(v)`、`.id(id)` | 最后加的那个事件的参数（原版事件的所属方下标或数量、类型 ID） |
 | `.where_prop(prop, op, value)`、`.where_other(..)`、`.where_house(..)`、`.where_var(var, op, value)` | 最后加的那个事件的筛选条件：针对主体、另一个对象、触发器的所属方、全局变量 |
-| `.bind(reference)` | 一个对象、一个 TechnoType（该类型的所有对象，包括之后造出的）、一个武器、弹头或抛射体类型（用于 `Fire`），或者一个地格（原版事件 25 和 26） |
+| `.bind(reference)` | 一个对象、一个 TechnoType（该类型的所有对象，包括之后造出的）、一个武器、弹头或抛射体类型（用于 `Fire`），或者一个地格（原版事件 25、26 和 31） |
 | `.house(house)` | 触发器的所属方，代替主体的所有者 |
 | `.once()` | 每个实例只触发一次 |
 | `.disabled()` | 创建时处于禁用状态 |
@@ -535,16 +535,17 @@ let me = House(seat.unwrap_or(0)); // House(0) 表示没有座位
 | --- | --- | --- |
 | 读取：`get`、`get_many`、`find`、`var_get`、`rules_get`、名字、`has_kind`、`random`、`log` | 总是 | |
 | `order` | 自己的阵营 | 其他任何阵营 |
-| `set` | 自己阵营的 `ControlDomains`、自己单位的 `Mission`、自己触发器的 `Enabled` | 其他所有属性和对象 |
+| `set` | 自己阵营的 `ControlDomains`、`IgnorePrerequisites` 和 `InstantProduction`，自己单位的 `Mission`，自己触发器的 `Enabled` | 其他所有属性和对象 |
 | `trigger_create` | 所有动作都是 `Module` 投递、且不做决策的触发器 | 带其他动作，或带决策（`decide_key`） |
 | `trigger_remove`、`trigger_bind`、`trigger_unbind` | 自己的触发器 | 其他模块的触发器 |
-| `action`、`modify`、`unmodify`、`var_set`、`rules_set`、`ini_register`、`send_notify` | | 总是 |
+| `action` | 对自己阵营的 `AddMoney` | 其他所有动作 |
+| `modify`、`unmodify`、`var_set`、`rules_set`、`ini_register`、`send_notify` | | 总是 |
 
 mod 和地图的模块不能给机器人的阵营下指令、设置任务或认领领域。机器人可以在自己的阵营上写 `ControlDomains`，把某个领域交还给游戏 AI。
 
 **预算和内存。** 每个机器人每帧有 500,000 次运算，`[VeraWasm]` 的键和 `WasmBudget` 都改不了它；内存 32 MiB。`vera_init` 和 `on_scenario_start` 的一次性预算是 5,000,000。导出 `on_rules` 或声明了变量（`vera.vars`）的机器人不会被安排上座位，对局不会开始。
 
-**机器人停止时。** 陷阱、超出预算或无效调用会让这个机器人单独停止，所有机器在同一帧停止它。每名玩家都会看到机器人的文件、座位和原因。它的阵营保留全部四个领域并闲置：单位仍会自卫，但游戏 AI 不会接管。
+**机器人停止时。** 陷阱、超出预算或无效调用会让这个机器人单独停止，所有机器在同一帧停止它。每名玩家都会看到机器人的文件、座位和原因。它排在队列里的生产会被取消并退款，之后游戏 AI 接管它的阵营，一直打到对局结束；这个阵营仍是机器人的座位，其他模块不能认领它。
 
 **日志。** 机器人显示在聊天栏里的行会标明它：`first-bot.wasm (seat 2): ...`。它们和所有模块共用每帧 8 行的显示上限；日志文件全部保留。
 

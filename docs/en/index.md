@@ -87,6 +87,7 @@ simulation, session and network command owners.
 - [RA2 Mode](ra2-mode.md): switch between original Red Alert 2 and Yuri’s Revenge.
 - [Lobby player colours](skirmish-colors.md): the thirty colours a lobby lists, and `[SkirmishColors]` for a mod's own.
 - [Interface layout](interface-layout.md): `veraui.ini`, a mod's own places for the sidebar, the command bar and the sidebar's parts.
+- [Play Profiles](play-profiles.md): switchable, shareable presets of Skirmish rules, HUD/widget preferences, pinned Skirmish Game Options controls and optional `veraui.ini` layouts.
 - [VERA AI](vera-ai.md): the stronger computer opponent skirmish and online matches play, and the Options box that brings back the original game's AI.
 - [Computer players pick the nearest enemy](ai-nearest-enemy.md): the `[General] AINearestEnemy=` rules key that stops every computer player in a free-for-all from choosing the human as its enemy.
 - [Jumpjets land beside a taken cell](jumpjet-land-nearby.md): the `[JumpjetControls] LandNearby=` rules key that sends a Nighthawk refused its landing cell to the nearest clear one.
@@ -109,6 +110,7 @@ simulation, session and network command owners.
 - [No Harvester Auto-Attack](no-harvester-auto-attack.md): the Game Options box that stops units choosing harvesters as targets by themselves, while harvesters still take damage.
 - [Upgrade Crate Limit](upgrade-crate-limit.md): the skirmish Game Options slider that lets one unit take the same Armor, Firepower or Speed crate up to 1024 times.
 - [Extra Upgrade Crates](extra-upgrade-crates.md): the skirmish Game Options checkbox that adds Range, Rate of Fire, HP and Healing crates.
+- [Upgrade Symbols](upgrade-symbols.md): the symbols under a unit for the upgrade crates it holds, and the pop-up of a gain.
 - [Tiberian Sun ice](ts-ice.md): Ice Lake, the bundled ice tiles for snow maps, and Firestorm's ice mechanics.
 - [Stock rules retail leaves off](dormant-stock-rules.md): `Assaulter=`, `CanDetonateTimeBomb=` and other gamemd keys only a mod or map switches on.
 - [Tiberian Sun Ion Cannon](ts-ion-cannon.md): `Type=IonCannon`, the Tiberian Sun superweapon that fires an ion blast at a cell, which a mod or map switches on by listing it.

@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/rfcs/0001-wasm-extension-modules-api.md)
 
-Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.4.3, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
+Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.6.3, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 
 ## Contents
 
@@ -87,7 +87,7 @@ enum Status {
 }
 ```
 
-- Host imports return at most one value, because stable Rust and AssemblyScript cannot import functions with multiple results (Rust lowers a returned pair to a hidden result pointer). An import that reads a value or creates a handle returns `status: i32` and writes the value through a trailing out pointer into module memory, in little endian: an `i32` or `i64` as its signature states, or a `FindResult` for paged calls. Pure writes return status. `frame` and `client_frame` cannot fail and return the frame number directly. Success is `Ok`. Each interface defines its empty value on failure, and the host writes that empty value through the out pointer on any non-`Ok` status. An out pointer whose target lies outside module memory is an invalid argument. In this appendix, `(value, Status)` names the value written through the out pointer and the returned status.
+- Host imports return at most one value, because stable Rust and AssemblyScript cannot import functions with multiple results (Rust lowers a returned pair to a hidden result pointer). An import that reads a value or creates a handle returns `status: i32` and writes the value through a trailing out pointer into module memory, in little endian: an `i32` or `i64` as its signature states, or a `FindResult` for paged calls. Pure writes return status. `frame`, `client_frame`, `budget_left` and `client_budget_left` cannot fail and return their value directly. Success is `Ok`. Each interface defines its empty value on failure, and the host writes that empty value through the out pointer on any non-`Ok` status. An out pointer whose target lies outside module memory is an invalid argument. In this appendix, `(value, Status)` names the value written through the out pointer and the returned status.
 - Multiple return values remain allowed inside modules ([RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation)). Only host imports avoid them.
 - The SDK can return the value alone or both value and status. Actions without a handle return status directly. Hot paths use scalars or caller-provided buffers.
 - Out-of-range IDs or indices, negative counts or capacities, invalid enums (probes return 0 for unknown entries), wrong variable scope, invalid action parameters or filter clauses, and writes during `on_decide` disable the module.
@@ -386,7 +386,7 @@ In the availability column, `init` means `vera_init`, `rules` means `on_rules`, 
 | # | Function | Signature | Semantics | Available in |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | Current frame number. Cannot fail, so it returns the value without a status. | all, decide |
-| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Write an `i32` integer in `[lo, hi]` drawn from the module stream. In `on_decide`, use a substream derived from the current request's key ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) without advancing the main stream. `lo > hi` is invalid. In `vera_init` and `on_rules` 0.1.0 writes 0 and returns `Ok` | all, decide |
+| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Write an `i32` integer in `[lo, hi]`, full `i32` spans included, drawn from the module stream. In `on_decide`, use a substream derived from the current request's key ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) without advancing the main stream. `lo > hi` is invalid. In `vera_init` and `on_rules` 0.1.0 writes 0 and returns `Ok` | all, decide |
 | 3 | `log` | `(ptr, len)` | Write one line to the in-game log | init, rules, all, decide |
 | 4 | `has_kind` | `(table: i32, id: i32) -> i32` | 1 if `id` in `table` (`Table`) is available, 0 if unknown or disabled in this match | init, rules, all, decide |
 | 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | Resolve a name and write its `i32` ID (8.1) to `out`, or −1 and `NotFound` | init, rules, all, decide |
@@ -409,6 +409,7 @@ In the availability column, `init` means `vera_init`, `rules` means `on_rules`, 
 | 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | Notify players of house `to`, or observers when `to` is 0. Exceeding the size or per-frame count limit returns `Refused`. | all |
 | 23 | `order` | `(house: i64, ptr, len) -> i32` | Queue a standard player command (`Order`) for computer house `house`. It executes next frame, validated like that house's player input ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). | all |
 | 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | Register an INI name (`IniKind`, [RFC 6h](0001-wasm-extension-modules.md#6h-ini-registration)). `section` is an `IniSection` for `Key`, 0 for an object event or 1 for a global event for `Event`, and 0 for `Registry`. `key` is the handler's dispatch key (ignored for `Event`). `out` receives an `i32`: the event ID for `Event`, otherwise 0. A name already registered or beginning with `Vera.` returns `Refused`. An invalid name, exceeding the count limit or calling outside the initialization function is an invalid argument. | init |
+| 25 | `budget_left` | `() -> i32` | Operations remaining in the running call (clamped to `i32::MAX`) after charging this call's 50-operation cost (faults if less remains). Reads the shared load-time operation meter, so every runtime reports the same count. Cannot fail, so it returns the value without a status. Not implemented before 0.6.3. | init, rules, all, decide |
 
 - In `on_rules`, `set` on type and global rules references is equivalent to `rules_set` with the value in INI text form (not implemented in 0.1.0: it returns `Unsupported`). `get` reads values processed up to that point in the current layer. Trigger, action, variable, modifier and `find` calls and reads or writes on other references return `Unsupported`.
 - Write functions are `set`, `modify`, `unmodify`, `rules_set`, `var_set`, `trigger_create`, `trigger_remove`, `trigger_bind`, `trigger_unbind`, `action`, `send_notify`, `order` and `ini_register`.
@@ -460,8 +461,9 @@ Reads expose only what the current player's UI can show (Client column in sectio
 | 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | Read storage for this module's origin. Write the length (`i32`) to `len_out`, or −1 and `NotFound` for no entry ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)). |
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | Write storage. `data_len` of 0 deletes the key. ASCII keys of 1..64 bytes, values ≤ 16 KiB, ≤ 256 keys and ≤ 256 KiB total keys plus values per origin. Exceeding a limit returns `Refused` and preserves storage. |
 | 21 | `client_status` | `(ptr, len) -> i32` | Register, replace or remove one of this source's status templates over the battlefield, given as the keys of its INI section with `Name=` first ([status templates](../wasm-modules/status-templates.md)). A template of a name the source already has replaces it; one without `ElementN=` removes it. A key that does not parse, a name that does not resolve or a limit passed returns `Refused` and logs why; text that is not UTF-8 is an invalid argument. Not implemented before 0.2.0 |
+| 22 | `client_budget_left` | `() -> i32` | Operations remaining in the running call (clamped to `i32::MAX`) after charging this call's 50-operation cost (faults if less remains). Reports the one-time budget in `client_init` and `client_on_start`, and the remaining shared render-frame budget in `client_on_events` and `client_on_render` (so event handlers must leave headroom for `client_on_render`). Cannot fail, so it returns the value without a status. Not implemented before 0.6.3. |
 
-Only `client_lookup`, `client_name_of`, `client_has_kind` and `client_log` are available in `client_init`.
+Only `client_lookup`, `client_name_of`, `client_has_kind`, `client_log` and `client_budget_left` are available in `client_init`.
 
 ### 2.2 Exports
 
@@ -521,7 +523,7 @@ See [RFC 5](0001-wasm-extension-modules.md#5-execution-model), [RFC 6a](0001-was
 
 ### 4.1 Stock events 0..61
 
-Class `R` is delivered, `H` polls a House tag, and `L` polls a Logic tag. Fields `S`, `O` and `Hs` denote subject, other and house. “Persistent” means the event writes persistent state. H and L are global. R defaults to object binding, with exceptions in the table. All are `v1` except `later` events 0, 24, 31, 33, 51, 53, 54 and 59 and have no decision form.
+Class `R` is delivered, `H` polls a House tag, and `L` polls a Logic tag. Fields `S`, `O` and `Hs` denote subject, other and house. “Persistent” means the event writes persistent state. H and L are global. R defaults to object binding, with exceptions in the table. All are `v1` except `later` events 0, 24, 33, 51, 53, 54 and 59 and have no decision form.
 
 | # | API name | Arguments | Class | Fields | Binding exceptions and notes |
 | --- | --- | --- | --- | --- | --- |
@@ -556,7 +558,7 @@ Class `R` is delivered, `H` polls a House tag, and `L` polls a Logic tag. Fields
 | 28 | `GlobalIsClear` | `value` 0..49 | L | — |  |
 | 29 | `DestroyedByAnythingNotInfiltrate` | Ignored | R | S, O |  |
 | 30 | `LowPower` | `value` house | H | Hs |  |
-| 31 | `BridgeDestroyed` | Ignored | R | `cell` | Cell binding |
+| 31 | `BridgeDestroyed` | Ignored | R | `cell` | Cell binding. 0.6.0: raised on each bound cell of the span a collapse walks (high and low bridges), cells that still stand included, after the map's CellTag there; `cell` and `holder` are that cell. It can repeat for one collapse, and a bridge hut's death over a span with a gap raises it again, as for the map's CellTags. A repair raises nothing |
 | 32 | `BuildingExists` | `value` BuildingType index | H | Hs | Persistent |
 | 33 | `SelectedByPlayer` | Ignored | R | S | Disabled online. Client form: `SelectionChanged` (4.6) |
 | 34 | `ComesNearWaypoint` | `value` waypoint | R | S | Within 0x500 leptons |
@@ -1113,6 +1115,7 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 235..238 | 0.4.0: 7.10 client nodes | 235 `ArtFrame`, 236 `ArtFrames`, 237 `ArtSpeed`, 238 `ArtLoop` |
 | 239 | 0.4.3: 7.1 objects | 239 `OnMap` |
 | 240 | 0.5.0: 7.8 global references (RFC 6j) | 240 `SeatHouse` |
+| 241..242 | 0.6.0: 7.1 objects, 7.6 cells | 241 `OnBridge`, 242 `BridgeDeck` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1161,6 +1164,7 @@ Properties of a `Techno`. Only the final row supports modifiers.
 | `WeaponReady` | bool | R | own | v1 | Primary weapon cooldown finished |
 | `Deployed` | bool | R | own | v1 | Deployed |
 | `OnMap` | bool | R | seen | v1 | 0.4.3. The object stands on the map: alive (IsAlive) and not in limbo. An object still in its factory, carried by a transport or garrisoning a building reads 0; `find` lists such objects too, so an `OnMap=1` clause keeps only those on the map. An object playing its death sequence, or an infantry corpse, still reads 1 until it is removed: test `HealthPercent` for that |
+| `OnBridge` | bool | R | seen | v1 | 0.6.0. The object stands on a high bridge's deck (the native OnBridge flag). A low bridge lies on the ground, so an object crossing one reads 0; its cell's `BridgeDeck` reads 2 |
 | `UnderConstruction` | bool | R | seen | v1 | Building is in its construction animation |
 | `Parasite` | ref | R | own | v1 | Parasite unit attached to it, or 0 |
 | `ControlGroup` | int | R | Client only | v1 (phase 2) | Local control group number, or −1. `Unsupported` in the simulation |
@@ -1304,6 +1308,7 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `Cell` | ref (cell) | R | all | v1 | The cell's own reference. Read through a waypoint reference, the waypoint's cell (`NotFound` when the map does not set it or sets it off the map): a multiplayer map's start positions are waypoints 0 to 7, or 0 to `[Basic] MaxPlayers`−1 on a map for more than eight players |
 | `Zone.<MovementZone>` | int | R | all | v1 | Connected-area number for this movement zone: two cells with equal numbers are mutually reachable. One per `MovementZone` |
 | `Obstructed` | bool | R | seen | v1 | Occupied by a building, wall or impassable overlay |
+| `BridgeDeck` | int | R | seen | v1 | 0.6.0. The bridge standing on the cell: 1 a high bridge's deck (the cell's structural bridge flag, which a collapse clears and a repair sets again), 2 a low bridge (a wooden or concrete low bridge piece that has not collapsed; the end pieces read 0), 0 none. A high deck answers 1 even over a low bridge piece. Stock event 31 tells a bound cell that a collapse walked its span; read `BridgeDeck` to see what fell |
 
 ### 7.7 Types and rules
 
@@ -1604,8 +1609,13 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 25 | `Enter` | Object | — | Units |
 | 26 | `Harvest` | Cell | — | Harvester |
 | 27 | `TakeProduct` | — | Factory kind (index of `Factory.<Kind>`: 0 `Building` … 5 `Aircraft`) | None |
+| 28 | `PlanWaypoint` | What the command in `value` takes; `Guard` an object or cell | The waypoint's command: 0 `Move`, 1 `MoveToObject`, 3 `Attack`, 4 `AttackMove`, 5 `Guard`, 17 `CaptureBuilding`, 18 `PlantC4`, 21 `ForceAttackCell`, 25 `Enter` or 26 `Harvest` | Units |
+| 29 | `PlanConnect` | Cell or object of a waypoint the house planned | — | Units |
+| 30 | `PlanCommit` | — | — | None |
 
 `Scatter` moves units a short distance aside, as the scatter key does. `TogglePrimaryFactory` toggles a factory's primary flag, as clicking a factory that is not primary does. `Enter` boards a transport or enters a bunker, repair depot, refinery or Grinder, as clicking it does.
+
+`PlanWaypoint`, `PlanConnect` and `PlanCommit` are the player's Planning Mode, for `order` only ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). `PlanWaypoint` adds a waypoint to each unit's path, as a Planning Mode click with the command in `value` does: the unit carries out that command there, then goes on to the next waypoint. `PlanConnect` is a click on a planned waypoint: on the units' own path it closes a loop there, and a unit with no path joins that path from the waypoint on. `PlanCommit` leaves Planning Mode: the house's paths start.
 
 ## 9. Version 1 inventory
 
@@ -1613,8 +1623,9 @@ Tables with a tier column follow that column. This section covers the rest. Each
 
 | Table | `v1` | `later` or with phase 2 |
 | --- | --- | --- |
-| Simulation imports | All 24 (`send_notify` came with phase 2) | — |
+| Simulation imports | All 25 (`send_notify` came with phase 2, `budget_left` with 0.6.3) | — |
 | Simulation exports | All 7 (`on_message` came with phase 2) | — |
+| Client imports | All 22 (`client_status` came with 0.2.0, `client_budget_left` with 0.6.3) | — |
 | Stock and Ares actions | 1, 2, 4, 5, 7, 8, 10..12, 14, 16..18, 20..35, 41..48, 51, 53..73, 76..80, 82..90, 92..97, 100..110, 112, 114..118, 125, 127..129, 131..145, 148, 149 | The rest |
 | TechnoType properties | `Name`, `Category`, `Buildable`, `Strength`, `Cost`, `Points`, `Soylent`, `Speed`, `ROT`, `Crushable`, `Selfhealing`, `Explodes`, `Power`, `Sight`, `Ammo`, `InitialAmmo`, `Storage`, `Passengers`, `SizeLimit`, `TechLevel` | The rest |
 | Weapon properties | `Name`, `Damage`, `ROF`, `Burst`, `MinimumRange`, `Range` | The rest |

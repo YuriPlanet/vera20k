@@ -38,7 +38,7 @@ lang: zh-CN
 
 - **它的阵营。** 对局开始时，游戏把座位的阵营交给机器人，并关掉这个阵营的游戏自带 AI。
 - **它做什么。** 它读取游戏状态，给自己的阵营下指令：建这个、放在那里、移动这些单位、进攻那里。
-- **它不能做什么。** 它不能直接改变游戏（不能造成伤害、给钱、凭空造单位），也碰不到其他阵营。两个机器人按同样的规则对战。
+- **它不能做什么。** 它不能直接改变游戏（不能造成伤害、凭空造单位），也碰不到其他阵营。它只能帮自己的阵营：给自己钱、让自己的生产立即完成、跳过自己的前置条件（第 14 节）。两个机器人按同样的规则对战：不论座位是什么难度，机器人的阵营都按玩家的经济规则玩，拿不到电脑额外的资金和采矿收益。
 - **机器人对战。** 每个电脑座位都可以放不同的机器人。玩家选“观战者”观看时，不同的人写的机器人就能互相对战。
 - **每台机器都一样。** 联机时，每名玩家同步运行同样的机器人字节：对局用文件名和 SHA-256 指明每个机器人，文件不同的游戏会拒绝开局。
 
@@ -268,6 +268,8 @@ let _ = set(me(), Prop::ControlDomains, 15 & !SUPER_WEAPONS);
 
 再写 15 就能拿回来。其他模块不能认领你阵营的领域，你也不能认领别的阵营的。
 
+命令工程师占领或命令 C4 单位安放炸药时，要保留 `Forces`。没有它，游戏的 AI 会在单位出发前把它派去 Hunt。
+
 ## 9. 不超出预算
 
 每个机器人的预算都一样：每帧 500,000 次运算，32 MiB 内存。搜索和读取都要花运算；一次调用用完预算或者陷入陷阱的机器人会被停止（第 12 节）。
@@ -333,7 +335,7 @@ let start = get(Waypoint::number(n), Prop::Cell).map(Cell);
 
 `core::fmt` 会引入引擎不加载的代码，所以完整代码用一个小的 `Line` 辅助类型拼接日志行，而不用 `format!`。
 
-机器人陷入陷阱或用完预算时，会在所有机器上的同一帧停止。所有人都会看到是哪个机器人、在哪个座位、因为什么停止。它的阵营保留全部四个领域并闲置下来。它的单位仍会自卫，但游戏 AI 不会接管，所以这局的结果算在这个机器人头上。
+机器人陷入陷阱或用完预算时，会在所有机器上的同一帧停止。所有人都会看到是哪个机器人、在哪个座位、因为什么停止。之后游戏 AI 接管它的阵营，接手它留下的基地、单位和资金，一直打到对局结束，所以机器人之间的对局总能打完。机器人排在队列里的生产会被取消并退款。这个阵营仍是机器人的座位，其他模块不能认领它。要把停止算作输的比赛，可以看这条停止提示。
 
 ## 13. 测试：无界面运行和 `spawn.ini`
 
@@ -345,6 +347,27 @@ vera20k-play --map Dustbowl.mmx --opponents 2 --spectate \
 ```
 
 在标准输入里发送 `{"cmd":"tick","ticks":4096}` 行；只剩一个机器人时，最后的回答是带 `match_ended` 的 `finished`。用同样的种子跑两次，`state_hash` 一样。如果不一样，说明机器人不具备确定性。
+
+**批量对局和报告。** `sim-bench` 不开窗口、不用输入就能打完一整局遭遇战，速度只受机器限制，适合评估和回归测试。它的 `--bot N=FILE` 让机器人操控第 N 个电脑阵营（从 1 开始），可以重复以安排多个座位；和 `vera20k-play` 一样，所有机器人文件必须在同一个文件夹里。在 VERA20K 源码里编译优化版本；它从 `--ra2-dir` 或 `RA2_DIR` 读取游戏文件：
+
+```sh
+python3 -m tools.cargo_run -- build --profile fast -p vera20k-core --bin sim-bench
+sim_bench="$(python3 -m tools.cargo_run --resolve sim-bench --profile fast)"
+"$sim_bench" --map amazon.mmx --scenario skirmish --computers 2 \
+  --bot 1=bots/first-bot.wasm --seed 1 --ticks 3000
+```
+
+这里电脑 2 由游戏 AI 操控；加上 `--bot 2=bots/rival.wasm` 就是机器人对机器人。要打完整局，加上 `--watchers 1`（对局分出胜负时结束运行）和更大的 `--ticks`，例如 40000。座位的 `--difficulty` 决定机器人停止后由哪种 AI 接管。每条日志在它所在的帧之后输出为 `module_log tick=N ...`，除非一帧里超过 256 行，否则不会丢失；每个机器人座位在运行结束时输出两行：
+
+```text
+bot seat=1 house=Computer1 launch_seat=2 file=first-bot.wasm sha256=<64 位十六进制> stopped=no stop_tick=- frames=3000 ops_p50=67 ops_p99=1550 ops_max=15786 domains=0xf domains_seen=0xf reason=-
+bot_audit seat=1 add_money=0 add_money_credits=0 ignore_prerequisites=0 instant_production=0 ignore_prerequisites_end=0 instant_production_end=0x0
+```
+
+- `bot`：文件和它的 SHA-256；机器人是否停止、停在哪一帧、原因（JSON 字符串；还在运行时为 `-`）；它运行了多少帧；它的 `on_frame` 用掉的操作数（中位数、99 百分位和最大值，每帧上限 500,000）；它的阵营在结束时和整局中出现过的 `ControlDomains`。`launch_seat` 是游戏提示和日志里使用的座位号。
+- `bot_audit`：机器人给自己阵营加钱（`AddMoney` 的次数和请求的总金额）以及打开 `IgnorePrerequisites`、`InstantProduction` 的次数，和这两项在结束时的值。争夺成绩的机器人这里都应该是零，或者事先约定同样的帮助。
+
+最后的 `final_hash` 是对局的状态哈希：同样的种子和机器人跑两次，输出相同。
 
 **用 `spawn.ini`。** 启动器用 `[HouseBots]` 安排机器人，并在 `[HouseBotDigests]` 里写每个文件的 SHA-256（[外部启动](../spawn.md#bot-seats)）。文件放在玩家的 Bots 文件夹里：
 
@@ -374,13 +397,16 @@ Multi3=<64 hex digits>
 | 调用 | 被拒绝的情况 |
 | --- | --- |
 | `order` | 自己以外的任何阵营 |
-| `set` | 除自己阵营的 `ControlDomains`、自己单位的 `Mission` 和自己触发器的 `Enabled` 以外的所有属性 |
-| `action`、`modify`、`unmodify`、`var_set`、`rules_set`、`send_notify` | 总是 |
+| `set` | 除自己阵营的 `ControlDomains`、`IgnorePrerequisites` 和 `InstantProduction`，自己单位的 `Mission`，自己触发器的 `Enabled` 以外的所有属性 |
+| `action` | 除对自己阵营的 `AddMoney` 以外的所有动作 |
+| `modify`、`unmodify`、`var_set`、`rules_set`、`send_notify` | 总是 |
 | `trigger_create` | 带 `Module` 以外的动作，或带决策的触发器 |
 | `trigger_remove`、`trigger_bind`、`trigger_unbind` | 其他模块的触发器 |
 | `ini_register` | 总是 |
 
 导出 `on_rules` 或声明了变量（`vera.vars`）的机器人不会被安排上座位，对局不会开始。所有读取都允许。完整的表见 [Rust SDK 参考](rust-sdk.md#机器人)。
+
+机器人可以像开发者训练器帮玩家那样，帮自己的阵营做玩家做不到的事：`Action::add_money(me, amount)` 给自己钱（负数是扣钱，余额可能变成负数）；`set(me, Prop::InstantProduction, kinds)` 让自己这些工厂种类的生产立即完成（每一步照常付钱；位 0 `Building` … 位 5 `Aircraft`）；`set(me, Prop::IgnorePrerequisites, 1)` 让自己能造科技还不允许的东西。游戏不会提示这些调用，所以要和第 10 节的公平规则一样，在对局前约定好。这些调用是机器人仅有的加成：不论什么难度，它的阵营都按玩家的经济规则玩，没有电脑的开局资金、虚拟精炼器和全额出售退款。
 
 ## 15. 完整代码
 

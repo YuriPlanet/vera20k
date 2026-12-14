@@ -25,9 +25,14 @@ das Projekt entwickelt.
 ## Herunterladen und spielen
 
 1. Installiere Red Alert 2: Yuri's Revenge über Steam oder die EA app.
-2. Lade VERA20K für dein System von der [Release-Seite](https://github.com/YuriPlanet/vera20k/releases) herunter.
-3. Öffne die heruntergeladene Datei. Sie findet dein Spiel und richtet VERA20K in einem eigenen
-   Ordner ein.
+2. Lade VERA20K für dein System von der [Release-Seite](https://github.com/YuriPlanet/vera20k/releases/latest) herunter.
+3. Öffne die heruntergeladene Datei und folge den Anweisungen.
+
+**Auf einem Mac** brauchst du den gesamten Spielordner von Yuri’s Revenge aus deiner
+Windows-Installation. Kopiere ihn auf den Mac. Wähle die DMG-Datei mit der Endung
+`macos-arm64.dmg` für Apple-Chips oder `macos-x64.dmg` für Intel-Prozessoren.
+Ziehe VERA20K in den Ordner „Programme“ und öffne es. Wähle auf Nachfrage den
+Ordner aus, der sowohl `ra2md.mix` als auch `ra2.mix` enthält.
 
 Kommst du nicht weiter? Schau auf der [Hilfeseite](https://vera20k.org/de/help) nach.
 
@@ -95,7 +100,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Bearbeite VERA.INI und setze GameDir auf deinen Spielordner, bevor du das Spiel startest:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 Das Spiel sollte jetzt starten. Viel Spaß beim Entwickeln und Testen!
@@ -223,7 +228,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [WebAssembly-Vorschau](../en/wasm.md): ein optionaler Einzelspieler-Build, der im Browser läuft.
 - [Modding-Anleitung](../en/modding.md): was Mods können und was nicht und worin sich VERA20K vom Originalspiel unterscheidet.
 - [INI-Profile](../en/ini-roots.md): Regel-, Grafik- und KI-Dateien auswählen.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) und [VeraX](../en/verax.md): Unterstützung der Erweiterungen und ihre Grenzen.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) und [NPatch](../en/npatch.md): Unterstützung der Erweiterungen und ihre Grenzen.
 - [Engine-Überblick](../en/index.md): Aufbau des Codes und wie die Teile der Engine zusammenspielen.
 - [Entwicklerwerkzeuge](../../tools/README.md): Builds, Tests und Untersuchung der Spieldaten.
 - [Kartentests](../../tools/map_observation.md): geskriptete Szenarien, Screenshots und Beobachtungen von Partien.

@@ -1004,12 +1004,23 @@ mod clamp_tests;
 /// Enumerated as it is walked, as the native enumerator is: a walk builds no
 /// list.
 pub fn cell_spread_offsets(spread: usize) -> CellSpreadOffsets {
-    /// `CellSpreadEnumerator::Max`.
-    const MAX_SPREAD: usize = 0x100;
+    cell_spread_from_ring(spread, 0)
+}
+
+/// Largest radius handled by the extended cell spread walk.
+pub const MAX_CELL_SPREAD: u16 = 256;
+
+/// Start at the first offset in an outer ring without visiting the interior.
+pub(crate) fn cell_spread_from_ring(spread: usize, first: usize) -> CellSpreadOffsets {
+    let first = first.min(usize::from(MAX_CELL_SPREAD) + 1);
     CellSpreadOffsets {
-        spread: spread.min(MAX_SPREAD),
-        curspread: 0,
-        current: (0, 0),
+        spread: spread.min(usize::from(MAX_CELL_SPREAD)),
+        curspread: first,
+        current: if first == 0 {
+            (0, 0)
+        } else {
+            (-1, -(first as i16))
+        },
         has_two: true,
         had_two: true,
     }

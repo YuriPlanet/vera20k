@@ -24,8 +24,13 @@ palabra sobre su rumbo.
 ## Descargar y jugar
 
 1. Instala Red Alert 2: Yuri's Revenge desde Steam o la app de EA.
-2. Descarga VERA20K para tu sistema desde la [página de versiones](https://github.com/YuriPlanet/vera20k/releases).
-3. Abre el archivo que descargaste. Encuentra tu juego e instala VERA20K en su propia carpeta.
+2. Descarga VERA20K para tu sistema desde la [página de versiones](https://github.com/YuriPlanet/vera20k/releases/latest).
+3. Abre el archivo descargado y sigue las instrucciones de instalación.
+
+**En un Mac**, copia la carpeta completa de Yuri’s Revenge desde tu instalación de Windows.
+Elige el archivo que termina en `macos-arm64.dmg` si tu Mac tiene un chip de Apple o
+`macos-x64.dmg` si tiene un procesador Intel. Arrastra VERA20K a Aplicaciones y ábrelo.
+Si te pide la carpeta del juego, elige la que contiene tanto `ra2md.mix` como `ra2.mix`.
 
 ¿Algo no funciona? Consulta la [página de ayuda](https://vera20k.org/es/help).
 
@@ -95,7 +100,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Edita VERA.INI y asigna a GameDir la carpeta de tu juego antes de ejecutar:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 El juego ya debería iniciarse. ¡Diviértete desarrollándolo y probándolo!
@@ -222,7 +227,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Vista previa en WebAssembly](../en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
 - [Guía de modding](../en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
 - [Perfiles INI](../en/ini-roots.md): elegir los archivos de reglas, arte e IA.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) y [VeraX](../en/verax.md): compatibilidad con las extensiones y sus limitaciones.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) y [NPatch](../en/npatch.md): compatibilidad con las extensiones y sus limitaciones.
 - [Visión general del motor](../en/index.md): organización del código y cómo encajan las piezas del motor.
 - [Herramientas para desarrolladores](../../tools/README.md): compilaciones, pruebas e inspección de recursos.
 - [Pruebas de mapas](../../tools/map_observation.md): escenarios con scripts, capturas de pantalla y observación de partidas.

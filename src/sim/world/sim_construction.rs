@@ -57,9 +57,45 @@ impl Simulation {
     /// looks its name up (`spawn_move_flash`), since a name only the clicking
     /// game added would renumber that game's later names.
     ///
+    /// The raw occupation grid's infantry owner reset follows the rules here
+    /// too ([`RuleSet::counts_cell_infantry_for_owner_reset`]), at init and
+    /// after a load, which does not save it.
+    ///
     /// [`StringInterner::bind_types`]: crate::sim::intern::StringInterner::bind_types
     pub fn resolve_type_handles(&mut self, rules: &RuleSet) {
+        self.substrate
+            .raw_cell_occupation
+            .follow_owner_reset_rule(rules);
         resolve_type_handles(&mut self.interner, &mut self.rule_handles, rules)
+    }
+
+    /// Rebuild the raw occupation grid's ground infantry counts, which a
+    /// save does not hold, from the infantry on the map
+    /// ([`crate::sim::movement::walk_head::infantry_ground_raw_marks`]).
+    /// A player load runs it once the map is back.
+    pub fn rebuild_raw_infantry_counts(&mut self) {
+        let marks = crate::sim::movement::walk_head::infantry_ground_raw_marks(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            self.map.path_grid.as_deref(),
+        );
+        self.substrate
+            .raw_cell_occupation
+            .rebuild_infantry_counts(marks);
+    }
+
+    /// Cells whose live ground infantry count differs from what
+    /// [`Self::rebuild_raw_infantry_counts`] would rebuild:
+    /// `(cell, live, rebuilt)`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn raw_infantry_count_mismatches(&self) -> Vec<((u16, u16), i32, i32)> {
+        self.substrate
+            .raw_cell_occupation
+            .infantry_count_mismatches(crate::sim::movement::walk_head::infantry_ground_raw_marks(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                self.map.path_grid.as_deref(),
+            ))
     }
 }
 

@@ -346,7 +346,7 @@ export function openUpdateModal(ctx: UpdateModalContext): void {
           <div class="recessed-panel rounded-[3px] p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2">
-                <span class="font-bold text-sm text-white">VERA 20000 LAUNCHER</span>
+                <span class="font-bold text-sm text-white">VERA20K Launcher</span>
                 ${lnVerifyChip}
               </div>
               ${lnBadge}

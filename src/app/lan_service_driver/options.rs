@@ -109,6 +109,12 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         game_speed,
         admissions,
         body: body.clone(),
+        auto_ready: state
+            .frontend
+            .network_setup_protocol
+            .as_ref()
+            .filter(|protocol| !protocol.auto_ready())
+            .map(|_| false),
     })?;
     let admitted = queue_payload(
         state.match_state.lan_service.as_mut(),
@@ -195,6 +201,10 @@ fn apply_host_room(
     envelope: &ExtendedOptions,
     host_setup: Option<HostOptions>,
 ) -> Result<()> {
+    // The host's Auto-ready first, so these options' own Accept follows it.
+    if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+        protocol.set_auto_ready(envelope.auto_ready.unwrap_or(true));
+    }
     match (&envelope.body, host_setup) {
         (TaggedOptionsBody::Stock { room, .. }, Some(options)) => {
             state

@@ -248,7 +248,7 @@ impl SkirmishLaunchMode {
     }
 
     /// Stock YR `MPModesMD.ini` row `id` after its override INI, the one
-    /// versioned copy of the retail rows. Fixed launches (headless, CnCNet
+    /// versioned copy of the retail rows. Fixed launches (headless, external
     /// spawn) take their row here. A test pins every row to the retail
     /// roster.
     pub fn stock(id: i32) -> Option<Self> {

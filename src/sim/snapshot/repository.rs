@@ -199,6 +199,11 @@ impl SaveRepository {
         if trimmed.is_empty() {
             return None;
         }
+        #[cfg(target_os = "horizon")]
+        {
+            Some(horizon_filename_part(trimmed))
+        }
+        #[cfg(not(target_os = "horizon"))]
         Some(
             trimmed
                 .chars()
@@ -240,6 +245,7 @@ impl SaveRepository {
         })?;
         let path = self.directory.join(file_name);
         file_system::write_new(&path, &self.stored(bytes)?).map_err(SaveWriteError::write_file)?;
+        file_system::commit_storage().map_err(SaveWriteError::write_file)?;
         Ok(path)
     }
 
@@ -272,7 +278,9 @@ impl SaveRepository {
                 .create_new(true)
                 .open(path)
                 .map_err(SaveWriteError::write_file)?;
-            let result = file.write_all(&stored).and_then(|()| file.sync_all());
+            let result = file
+                .write_all(&stored)
+                .and_then(|()| file_system::sync_file(&file));
             drop(file);
             if let Err(source) = result {
                 let _ = file_system::remove_file(path);
@@ -328,7 +336,8 @@ impl SaveRepository {
             file_system::write_staged(directory, &stored, |stage| {
                 validate().and_then(|()| std::fs::rename(stage, path))
             })
-            .map_err(SaveWriteError::write_file)
+            .map_err(SaveWriteError::write_file)?;
+            file_system::commit_storage().map_err(SaveWriteError::write_file)
         }
     }
 
@@ -367,6 +376,7 @@ impl SaveRepository {
             self.replace_file(&path, bytes, |_| true)?;
         } else {
             self.create_new_file(&path, bytes)?;
+            file_system::commit_storage().map_err(SaveWriteError::write_file)?;
         }
         Ok(path)
     }
@@ -383,7 +393,8 @@ impl SaveRepository {
     }
 
     pub fn delete(&self, path: &Path) -> io::Result<()> {
-        file_system::remove_file(path)
+        file_system::remove_file(path)?;
+        file_system::commit_storage()
     }
 
     pub fn exists(&self, path: &Path) -> bool {
@@ -530,6 +541,7 @@ impl SaveRepository {
                         file_system::persist_noclobber(stage, target)
                     })
                 })?;
+                file_system::commit_storage().map_err(SaveMigrationError::Write)?;
                 target.to_owned()
             }
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -625,4 +637,36 @@ fn require_regular_slot(path: &Path) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Horizon's `sdmc:/` `fsdev` rejects non-ASCII and special characters during
+/// file creation with `ENOENT`. Keep the full UTF-8 description in the save
+/// header and restrict only the generated filename on disk.
+#[cfg(any(target_os = "horizon", test))]
+fn horizon_filename_part(trimmed: &str) -> String {
+    let ascii: String = trimmed
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+        .take(48)
+        .collect();
+    if ascii.is_empty() {
+        "slot".to_owned()
+    } else {
+        ascii
+    }
+}
+
+#[cfg(all(test, tests_sim_snapshot))]
+mod tests {
+    use super::horizon_filename_part;
+
+    #[test]
+    fn horizon_filename_part_strips_non_ascii_and_falls_back_to_slot() {
+        assert_eq!(horizon_filename_part("盟军第一关"), "slot");
+        assert_eq!(horizon_filename_part("Mission_01-A!"), "Mission_01-A");
+        assert_eq!(horizon_filename_part("第1关_save"), "1_save");
+        assert_eq!(horizon_filename_part("../a/b:c"), "abc");
+        let long = "a".repeat(80);
+        assert_eq!(horizon_filename_part(&long).len(), 48);
+    }
 }

@@ -381,6 +381,79 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
     );
 }
 
+/// A crusher's wall crush (`CellClass::DestroyOverlay` at `0x0073B056`) has
+/// no cell-target detach sweep, so a tank force-firing the crushed wall keeps
+/// its Cell target; Fix Original Gameplay Bugs sweeps every wall the crush
+/// destroys (Phobos `0x480EF6`).
+#[test]
+fn crushed_wall_keeps_its_attacker_on_the_ground_natively() {
+    crushed_wall_detaches_its_attacker_with(false);
+}
+
+#[test]
+fn fix_original_bugs_detaches_the_attacker_of_a_crushed_wall() {
+    crushed_wall_detaches_its_attacker_with(true);
+}
+
+fn crushed_wall_detaches_its_attacker_with(fix: bool) {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n\
+         [VehicleTypes]\n0=BFRT\n1=MTNK\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n0=GAWALL\n\
+         [OverlayTypes]\n0=GASAND\n1=CYCL\n2=GAWALL\n\
+         [GAWALL]\nStrength=400\nArmor=concrete\nWall=yes\nDamageLevels=4\n\
+         [BFRT]\nCrusher=yes\nMovementZone=CrusherAll\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [MTNK]\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    let mut rules = RuleSet::from_ini(&ini).expect("rules parse");
+    rules.general.fix_original_bugs = fix;
+    assert_eq!(rules.detaches_destroyed_wall_targets(), fix);
+    let registry = OverlayTypeRegistry::from_ini(&ini, None);
+    let mut sim = vehicle_on_overlay(&rules, "BFRT", 2);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(2)
+        .unwrap()
+        .set_omni_crusher_for_test(rules.object("BFRT").unwrap().omni_crusher);
+    let mut shooter = GameEntity::test_default(3, "MTNK", "Test", 1, 1);
+    shooter.set_type_ref_for_test(sim.interner.intern("MTNK"));
+    sim.substrate.entities.insert(shooter);
+    sim.substrate
+        .entities
+        .status_mut_for_test(3)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(3)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Cell(5, 5)));
+    sim.substrate.entities.rebuild_class_registries();
+
+    sim.per_cell_process(
+        2,
+        crate::sim::movement::PerCellReason::TurnComplete,
+        &rules,
+        Some(&registry),
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        None,
+        "the crusher removed the wall"
+    );
+    let target = sim.substrate.entities.attack_target(3).unwrap().target();
+    if fix {
+        assert_eq!(target, None, "the sweep drops the vanished wall");
+    } else {
+        assert_eq!(target, Some(TargetKind::Cell(5, 5)));
+    }
+}
+
 /// `UnitClass::PerCellProcess @ 0x0073B013..B034`: a `Crushable=yes` overlay
 /// (fences, sandbags) falls to any crusher whatever its locomotor, a plain
 /// `Wall=yes` overlay only to a `MovementZone=CrusherAll` one; the overlay

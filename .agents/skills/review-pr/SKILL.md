@@ -62,7 +62,7 @@ oracles, scripts) until steps 1 and 2 are clean.
    - claims upstream or maintainer approval, or its description does not match
      its diff.
 
-   Feature names of supported extensions (Ares, Phobos, NPatch, VeraX) are not
+   Feature names of supported extensions (Ares, Phobos, NPatch, Kratos) are not
    branding, and neither is a credit link to a project whose code or behavior is
    ported. The guard's `[brand]` and `[identity removed]` lines are leads.
 4. **Authenticity.** Choose the 1–3 claims the behavior depends on most.

@@ -8,10 +8,11 @@
 //! `client_log`, `client_has_kind`, `client_lookup`, `client_name_of`,
 //! `client_get`, `client_get_many`, `client_find`, `client_var_get`) are
 //! [`crate::host`]'s own functions, which reach either world's host. In
-//! `client_init` only `client_lookup`, `client_name_of`, `client_has_kind`
-//! and `client_log` are available; the others answer `Unsupported` with
-//! their empty value, as unavailable imports do in `vera_init` (RFC 0001
-//! section 3, "Initialization"), and `client_frame` answers 0.
+//! `client_init` only `client_lookup`, `client_name_of`, `client_has_kind`,
+//! `client_log` and `client_budget_left` are available; the others answer
+//! `Unsupported` with their empty value, as unavailable imports do in
+//! `vera_init` (RFC 0001 section 3, "Initialization"), and `client_frame`
+//! answers 0.
 
 use crate::client::{NodeInit, client_action, node_kind};
 use crate::host::{
@@ -23,7 +24,7 @@ use crate::{
 };
 
 /// The imports the appendix defines "as" their simulation twins.
-pub(crate) use crate::host::{has_kind, log, lookup, name_of};
+pub(crate) use crate::host::{budget_left, has_kind, log, lookup, name_of};
 
 /// Every client import: this module, its name, the function implementing it
 /// and its core Wasm signature. `$wrap!` links one import into a runtime.
@@ -50,6 +51,7 @@ macro_rules! for_each_client_import {
         $wrap!(client_host, "client_storage_read", storage_read(key: i32, key_len: i32, out: i32, cap: i32, len_out: i32) -> i32);
         $wrap!(client_host, "client_storage_write", storage_write(key: i32, key_len: i32, data: i32, data_len: i32) -> i32);
         $wrap!(client_host, "client_status", status_template(ptr: i32, len: i32) -> i32);
+        $wrap!(client_host, "client_budget_left", budget_left() -> i32);
     };
 }
 pub(crate) use for_each_client_import;

@@ -131,23 +131,18 @@ impl View {
     }
 }
 
-/// Cells of the map that see as far as their radius, in buckets of
-/// [`Sources::BUCKET`] cells a side. A cell asks only the sources in its
-/// own bucket and the eight around it, so a source of a radius up to the
-/// bucket's side is never missed.
-///
-/// An inline 32x32-bucket bitmask (`active_buckets`, covering maps up to
-/// 512x512 cells) rejects out-of-sight cells in two instructions without
-/// touching the bucket vectors.
+/// Bucket the sources by cell. In ordinary games the eight adjacent
+/// buckets suffice. Ares sources can see across several bucket boundaries.
 struct Sources {
     /// The sources in each bucket, in the order they came: `rows[by][bx]`,
     /// each row as long as its furthest bucket with one.
     rows: Vec<Vec<Vec<((u16, u16), i32)>>>,
-    /// Bit `(ny * 32 + nx)` is set whenever a source exists within 1 bucket of
-    /// `(nx, ny)` (for `nx < 32 && ny < 32`).
+    /// Search distance in buckets, including modded sight beyond 16 cells.
+    span: usize,
+    ares: bool,
+    /// Bit for a bucket with a source in reach of its square neighbourhood.
     active_buckets: [u64; 16],
-    /// Set if any source landed with `bx >= 31 || by >= 31` (maps larger than
-    /// 496x496 cells), disabling the bitmask shortcut.
+    /// Fall back to the bucket lists when coverage extends beyond the mask.
     mask_overflow: bool,
 }
 
@@ -156,6 +151,8 @@ impl Default for Sources {
         Self {
             rows: Vec::new(),
             active_buckets: [0; 16],
+            span: 1,
+            ares: false,
             mask_overflow: false,
         }
     }
@@ -184,17 +181,20 @@ impl Sources {
         // Deduplicate sources sharing an exact cell (e.g. stacked units or
         // garrisoned structures), keeping the widest sight radius.
         if let Some(existing) = bucket.iter_mut().find(|(c, _)| *c == cell) {
-            if radius > existing.1 {
-                existing.1 = radius;
+            if radius <= existing.1 {
+                return;
             }
-            return;
+            existing.1 = radius;
+        } else {
+            bucket.push((cell, radius));
         }
-        bucket.push((cell, radius));
-        if bx + 1 >= Self::MASK_SIDE || by + 1 >= Self::MASK_SIDE {
+        let span = (radius as usize).div_ceil(usize::from(Self::BUCKET)).max(1);
+        self.span = self.span.max(span);
+        if bx + span >= Self::MASK_SIDE || by + span >= Self::MASK_SIDE {
             self.mask_overflow = true;
         } else {
-            for ny in by.saturating_sub(1)..=(by + 1) {
-                for nx in bx.saturating_sub(1)..=(bx + 1) {
+            for ny in by.saturating_sub(span)..=(by + span) {
+                for nx in bx.saturating_sub(span)..=(bx + span) {
                     let bit = ny * Self::MASK_SIDE + nx;
                     self.active_buckets[bit / 64] |= 1u64 << (bit % 64);
                 }
@@ -202,8 +202,7 @@ impl Sources {
         }
     }
 
-    /// Whether a source in `cell`'s bucket or one beside it has `cell`
-    /// within its radius.
+    /// Whether a source covers this cell.
     #[inline]
     fn reach(&self, cell: (u16, u16)) -> bool {
         let (bx, by) = (
@@ -219,16 +218,19 @@ impl Sources {
                 return false;
             }
         }
+        let span = self.span;
         self.rows
             .iter()
-            .take(by + 2)
-            .skip(by.saturating_sub(1))
+            .take(by + span + 1)
+            .skip(by.saturating_sub(span))
             .any(|row| {
                 row.iter()
-                    .take(bx + 2)
-                    .skip(bx.saturating_sub(1))
+                    .take(bx + span + 1)
+                    .skip(bx.saturating_sub(span))
                     .flatten()
-                    .any(|&(source, radius)| distance_sq(source, cell) <= radius * radius)
+                    .any(|&(source, radius)| {
+                        crate::sim::commander_bridge::sight_reaches(source, cell, radius, self.ares)
+                    })
             })
     }
 }
@@ -300,6 +302,10 @@ impl View {
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
         let fog_of_war = sim.session().game_options().fog_of_war;
         let mut sight = Sight {
+            sources: Sources {
+                ares: rules.ares(),
+                ..Sources::default()
+            },
             satellite: house.spy_sat_active() && !fog_of_war,
             ..Sight::default()
         };
@@ -322,7 +328,7 @@ impl View {
         for object in entities.live_slots() {
             let ent_owner = object.owner();
             if ent_owner != owner {
-                if !fog_of_war
+                if (!fog_of_war || memory.is_some())
                     && object.category() == EntityCategory::Structure
                     && !object.status().in_limbo()
                 {
@@ -473,10 +479,11 @@ impl View {
             let cell = (entity.position.rx(), entity.position.ry());
             let allied = relations.allied(ent_owner);
             let in_sight = sight.sees(cell);
-            let explored_landmark_possible = !fog_of_war
-                && memory.is_some_and(|mem| mem.is_explored(cell) || mem.seen_frame(cell) > 0)
+            let explored_cell = memory
+                .is_some_and(|mem| mem.is_explored(cell) || mem.seen_frame(cell) > 0)
                 && !sight.in_hostile_gap(cell);
-            if !allied && !in_sight && !explored_landmark_possible {
+            let explored_tech_possible = !fog_of_war && explored_cell;
+            if !allied && !in_sight && !explored_cell {
                 return None;
             }
             let profile = profiles.get(entity.type_ref())?;
@@ -497,7 +504,14 @@ impl View {
                     seen: None,
                 });
             }
-            let known = in_sight || (landmark && explored_landmark_possible);
+            // Bridge repair huts are indestructible static neutral map structures,
+            // so remembering an explored hut (outside a hostile gap) stays fair
+            // under Fog of War and keeps `view.huts` symmetric with `reach::looked_at`.
+            // Capturable tech buildings can change owner in fog, so they stay gated
+            // on `!fog_of_war`.
+            let known = in_sight
+                || (profile.bridge_hut && explored_cell)
+                || (profile.capturable_tech && !allied && explored_tech_possible);
             if !known
                 || !crate::sim::commander_bridge::object_visible_on_known_cell(
                     sim, entity, rules, owner,
@@ -658,11 +672,14 @@ impl View {
             .iter()
             .map(|object| profiles.get(object.type_id).map(|p| p.sight))
             .collect();
+        let ares = self.sight.sources.ares;
         for &start in self.starts.iter().skip(1) {
             if !memory.start_seen(start)
                 && self.own.iter().zip(&sights).any(|(object, sight)| {
-                    let sight = sight.unwrap_or(1) - 1;
-                    distance_sq(object.cell, start) <= sight.max(2) * sight.max(2)
+                    let sight = sight.unwrap_or(1);
+                    let radius = (sight - 1).max(2);
+                    let radius = if ares { radius.min(sight) } else { radius };
+                    crate::sim::commander_bridge::sight_reaches(object.cell, start, radius, ares)
                 })
             {
                 memory.seen_starts.push(start);
@@ -671,7 +688,16 @@ impl View {
         for (object, sight) in self.own.iter().zip(&sights) {
             // What its sight covers, a block at a time.
             let sight = sight.unwrap_or(1);
-            let reach = sight * 7 / 10;
+            if ares && sight == 0 {
+                continue;
+            }
+            // Along a diagonal an Ares ring costs d + floor(d / 2).
+            // A circular sample can cross into an entirely unseen block.
+            let reach = if ares {
+                (2 * sight + 1) / 3
+            } else {
+                sight * 7 / 10
+            };
             for (dx, dy) in [
                 (0, 0),
                 (sight, 0),
@@ -685,8 +711,8 @@ impl View {
             ] {
                 let x = i32::from(object.cell.0) + dx;
                 let y = i32::from(object.cell.1) + dy;
-                if x >= 0 && y >= 0 {
-                    memory.mark_explored((x as u16, y as u16), self.frame);
+                if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
+                    memory.mark_explored((x, y), self.frame);
                 }
             }
         }
@@ -713,7 +739,10 @@ impl View {
         // What each object has well in sight, at most 5 cells away, which
         // its bucket and those beside it hold; a reach past a bucket's side,
         // which no profile gives, is asked of each such object.
-        let mut near = Sources::default();
+        let mut near = Sources {
+            ares,
+            ..Sources::default()
+        };
         let mut far = Vec::new();
         for (object, sight) in self.own.iter().zip(&sights) {
             let reach = sight.unwrap_or(1).min(5);
@@ -942,10 +971,26 @@ impl<'a> Relations<'a> {
 mod tests {
     use super::*;
 
-    /// The buckets answer as a walk of every source does for a radius up
-    /// to a bucket's side, about the buckets' edges and the map's top and
-    /// left edges too; a source of a longer radius reaches only into the
-    /// buckets beside its own, as the commander's sight always has.
+    #[test]
+    fn extended_sight_reaches_across_buckets_without_revealing_the_corners() {
+        let mut sources = Sources {
+            ares: true,
+            ..Sources::default()
+        };
+        let origin = (47, 47);
+        sources.add(origin, 4);
+        sources.add(origin, 30);
+        assert!(sources.reach((77, 47)));
+        assert!(!sources.reach((78, 47)));
+        assert!(!sources.reach((69, 67)));
+        let visible = (0..96)
+            .flat_map(|x| (0..96).map(move |y| (x, y)))
+            .filter(|&cell| sources.reach(cell))
+            .count();
+        assert_eq!(visible, 2521);
+    }
+
+    /// Check the bucket edges and the top and left of the map.
     #[test]
     fn sources_answer_as_a_walk_of_every_source() {
         let mut seed = 7_u32;
@@ -972,7 +1017,8 @@ mod tests {
         let mut far = Sources::default();
         far.add((0, 0), 40);
         assert!(far.reach((20, 20)));
-        assert!(!far.reach((32, 0)), "two buckets over");
+        assert!(far.reach((32, 0)), "two buckets over");
+        assert!(!far.reach((41, 0)));
         assert!(!Sources::default().reach((0, 0)));
 
         // Same-cell dedup keeps the maximum radius even when added in

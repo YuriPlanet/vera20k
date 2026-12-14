@@ -210,6 +210,67 @@ fn offset_cell(origin: (u16, u16), dx: i32, dy: i32) -> Option<(u16, u16)> {
     ))
 }
 
+/// The cells [`autofill_walls`] would fill if wall `object_type` went up at
+/// `origin` for `owner` now, in its order, with its `AINodeWallsOnly=` gate.
+/// Each direction's fillers stand off every other direction's line, so a
+/// later direction's scan reads the same cells it would after the earlier
+/// fillers went up.
+pub(crate) fn autofill_preview(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
+    rules: &RuleSet,
+    registry: &OverlayTypeRegistry,
+    object_type: &ObjectType,
+    origin: (u16, u16),
+    owner: InternedId,
+) -> Vec<(u16, u16)> {
+    let Some(overlay_id) = linked_overlay_id(object_type, registry) else {
+        return Vec::new();
+    };
+    let node_gate = rules.phobos()
+        && rules.general.ai_node_walls_only
+        && !crate::sim::world::owner_is_human(session, houses, owner);
+    let mut cells = Vec::new();
+    for (dx, dy) in CARDINAL_DIRECTIONS {
+        if node_gate
+            && !offset_cell(origin, dx, dy)
+                .is_some_and(|cell| wall_cell_is_base_node(houses, rules, owner, object_type, cell))
+        {
+            continue;
+        }
+        cells.extend(scan_autofill_direction(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            rules,
+            registry,
+            object_type,
+            origin,
+            owner,
+            overlay_id,
+            (dx, dy),
+            None,
+        ));
+    }
+    cells
+}
+
 /// `MapClass588750`: after successful origin Unlimbo, construct every filler
 /// nearest-to-click in cardinal order and call its ordinary Building Unlimbo.
 /// Both HousePlace4FB29A and BuildingExit445408 reach this same scan.

@@ -416,6 +416,12 @@ impl ProcessedRulesLayers {
         Some((terrain, constructors.pop()))
     }
 
+    /// Each smudge keeps the rules it read even if a later map building
+    /// shares its name.
+    pub(crate) fn smudge_type_read_sections(&self) -> impl Iterator<Item = (&str, &IniSection)> {
+        self.member_states(RulesTypeFamily::Smudge, |member| &member.body)
+    }
+
     /// Ordered immutable Overlay projection. ProcessedType retains the input
     /// fields and resource requests; registry construction performs no reads.
     pub(crate) fn overlay_type_states(
@@ -423,6 +429,7 @@ impl ProcessedRulesLayers {
     ) -> impl Iterator<
         Item = (
             &str,
+            &IniSection,
             i32,
             bool,
             Option<&str>,
@@ -439,6 +446,7 @@ impl ProcessedRulesLayers {
             .map(|member| {
                 (
                     member.native_stored_id.as_str(),
+                    &member.body,
                     member.overlay_damage_levels,
                     member.overlay_explodes,
                     member.overlay_cell_anim.as_deref(),

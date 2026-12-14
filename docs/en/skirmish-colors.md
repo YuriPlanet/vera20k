@@ -118,7 +118,7 @@ colours. A team with no chosen colour keeps the plain text colour.
 - `app/frontend/skirmish_shell_render/controls.rs`: the swatches (`house_color_tint`)
   and a team name's colour (`team_caption_tint`).
 - `ui/team_tools.rs`: Team Colors' ranges (`colors_by_team`), which Skirmish and game rooms use.
-- `app/frontend/cncnet_spawn.rs`: the colours a `spawn.ini` may name (`color`), and
+- `app/frontend/spawn_ini.rs`: the colours a `spawn.ini` may name (`color`), and
   `app/spawn_probe.rs` the list `--probe` reports (`color_names`).
 
 ## Residuals
@@ -128,9 +128,8 @@ colours. A team with no chosen colour keeps the plain text colour.
 - Quick Match plays in the original eight. A saved new colour goes as Random there.
 - A match started from a `spawn.ini` takes colours 0 to 7 and 9 to 30, as a room
   does; 8 is the observer's and is refused. `--probe` lists the extra colours the
-  rules hold. A `phobos` build's `spawn.ini` takes any number, and there 9 to 30 mean
-  this list unless `SkirmishUnlimitedColors` is on. A launcher should send 9 to 30
-  only to this version or later: an older game refuses the `spawn.ini`.
+  rules hold. A launcher should send 9 to 30 only to this version or later: an
+  older game refuses the `spawn.ini`.
 - A `spawn.ini` colour from 9 to 30 that the rules' list does not hold (a mod's own
   shorter `[SkirmishColors]`) is not refused: it goes through gamemd's conversion and
   can look like one of the eight another player has. Retail rules list all 22.
@@ -139,9 +138,6 @@ colours. A team with no chosen colour keeps the plain text colour.
   another one there; in the match it is right.
 - A host does not yet turn a colour number its lobby does not list, sent by a changed
   game, into Random. It draws as a grey or other house colour, as before this list.
-- With Phobos [`SkirmishUnlimitedColors`](phobos-skirmish-unlimited-colors.md) on, the
-  lobby lists the original eight only: that hook gives every colour number its own
-  meaning.
 - A map whose own rules change `[SkirmishColors]` changes what a picked colour is in
   that match; the lobby shows the list from the rules loaded before the map.
 - Ares' `uimd.ini` colour slots are still not read

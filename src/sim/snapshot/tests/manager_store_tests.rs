@@ -4,6 +4,43 @@ use super::super::{GameSnapshot, adopt_manager_caches_for_test};
 use super::manager_state_fixture;
 
 #[test]
+fn a_split_load_keeps_every_bale_through_both_installs_and_resaving() {
+    use crate::rules::tiberium_type::TiberiumTypeId;
+    use crate::sim::miner::{CargoBale, ResourceType};
+    use crate::sim::slave_manager::SlaveLink;
+
+    let (mut sim, id) = manager_state_fixture();
+    let first = CargoBale {
+        tiberium_type: TiberiumTypeId(0),
+        resource_type: ResourceType::Ore,
+        value: 25,
+    };
+    let later = CargoBale {
+        tiberium_type: TiberiumTypeId(2),
+        value: 40,
+        ..first
+    };
+    sim.update_miner_for_test(id, |miner| miner.set_cargo_for_test(vec![first]))
+        .unwrap();
+    *sim.entity_mut_for_test(id).unwrap().seldom.slave = SlaveLink::for_test(None, vec![later; 3]);
+    let check = |sim: &crate::sim::world::Simulation| {
+        let entity = sim.entities().get(id).unwrap();
+        assert!(entity.seldom.slave.cargo().is_empty());
+        assert_eq!(
+            sim.miner_of(entity).unwrap().cargo(),
+            [first, later, later, later]
+        );
+    };
+    for _ in 0..2 {
+        let bytes = GameSnapshot::save(&sim, 0, 0, "split cargo", 0);
+        let decoded = GameSnapshot::load(&bytes).unwrap();
+        check(&decoded.sim);
+        sim = decoded.restore_references_for_test().unwrap();
+        check(&sim);
+    }
+}
+
+#[test]
 fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
     let (mut sim, id) = manager_state_fixture();
     // The fixture's direct installs and the owner's stores must hold the same
@@ -55,6 +92,16 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
             .0;
 
     let id = crate::sim::snapshot_restore::seed_legacy_manager_entity_for_test(&mut snapshot.sim);
+    // The converter keeps the original entity bytes. Adopting this
+    // cargo into the outgoing table too would pay it twice on load.
+    let split = crate::sim::snapshot_restore::seed_legacy_manager_entity_for_test(&mut snapshot.sim);
+    let ore = crate::sim::miner::CargoBale {
+        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+        resource_type: crate::sim::miner::ResourceType::Ore,
+        value: 25,
+    };
+    *snapshot.sim.entity_mut_for_test(split).unwrap().seldom.slave =
+        crate::sim::slave_manager::SlaveLink::for_test(None, vec![ore]);
     snapshot.layout = OLD_LAYOUT;
 
     let mut old = save_codec::serialize_previous(&snapshot, &previous).expect("old layout");
@@ -75,6 +122,9 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     migration::migrate(&mut old).expect("convert the manager caches");
 
     let restored = GameSnapshot::load(&old).expect("converted snapshot").sim;
+    let carried = restored.entities().get(split).unwrap();
+    assert!(carried.seldom.slave.cargo().is_empty());
+    assert_eq!(restored.miner_of(carried).unwrap().cargo(), [ore]);
     let source = snapshot.sim.entities().get(id).unwrap();
     let target = restored.entities().get(id).unwrap();
     let source_stores = snapshot.sim.manager_stores_for_test();

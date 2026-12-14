@@ -376,6 +376,7 @@ mod tests {
             "LICENSE",
             "mod.ini",
             "veraui.ini",
+            "veraprofile.json",
             ".DS_Store",
             // The mod's text (`i18n::is_mod_strings_file`).
             "strings.ini",

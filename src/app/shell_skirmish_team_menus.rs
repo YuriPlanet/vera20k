@@ -60,6 +60,7 @@ pub fn run_skirmish_menu_pick(
             );
         }
         MenuPick::Seats(action) => skirmish_seat_action(skirmish_shell, maps, action),
+        MenuPick::Profile(_) | MenuPick::CustomizeProfiles => {}
     }
     platform.window.request_redraw();
 }

@@ -60,6 +60,33 @@ pub fn persist_options_profile(
     };
     if let Err(error) = profile.commit_settings(config.paths.settings_dir()) {
         log::warn!("Failed to persist Options profile to VERA.INI: {error}");
+    } else {
+        crate::app::persistence::play_profiles::sync_options_edits_into_active_profile(
+            config.paths.settings_dir(),
+            profile,
+        );
+    }
+}
+
+/// Commit Options or hotkey edits with mutable profile access so editing an
+/// Options key explicitly owned by an active built-in or mod Play Profile forks
+/// it cleanly into a custom copy before writing `VERA.INI`.
+pub fn persist_options_profile_mut(
+    config: &crate::app::config::Config,
+    profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+) {
+    let mod_ctx = config.active_mod_profile();
+    let Some(game_config) = config.game_config() else {
+        return;
+    };
+    let settings_dir = game_config.paths.settings_dir();
+    let _ = crate::app::persistence::play_profiles::sync_options_edits_into_active_profile_mut(
+        settings_dir,
+        mod_ctx,
+        profile,
+    );
+    if let Err(error) = profile.commit_settings(settings_dir) {
+        log::warn!("Failed to persist Options profile to VERA.INI: {error}");
     }
 }
 

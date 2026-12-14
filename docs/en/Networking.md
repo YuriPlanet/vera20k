@@ -997,6 +997,12 @@ room, the guests receive `channel_left` when the host leaves. Released games alr
 close the room on that event. Rolling the lobby back can also show the old generic
 refusal before the close. A lobby from before host handover closes every such room.
 
+A host's Auto-ready (docs/en/lobby-protocol.md "Auto-ready") rides in its options as
+`auto_ready`, sent only while it is off and only to a lobby that lists
+`auto_ready_option`; LAN rooms carry it the same way. Missing is on: a released game ignores
+the field and accepts by itself, and the lobby's start still needs every player's `ready`,
+so a mixed room starts the same way.
+
 In a VERA room before its start, the host and every guest can press Lobby to look round
 the public lobby while staying in the room, and Back to Room shows the room again
 (docs/en/lobby-protocol.md "Visiting the lobby"). The room goes on hidden: its chat, picks,

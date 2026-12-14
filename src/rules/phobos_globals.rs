@@ -4,7 +4,10 @@
 //! and `RulesExt::LoadFromINIFile`). Only keys with a stock-safe default are
 //! here; the switch itself is `rules.phobos()`.
 
+use std::hash::{Hash, Hasher};
+
 use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::ini_value::PartialIntPair;
 
 /// Phobos globals consumed by shrapnel admission and targeting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43,6 +46,11 @@ pub struct PhobosGlobals {
     /// one instead of refusing (`Ext/House/Hooks.cpp`: the
     /// `BeaconsPlacedOrder` hooks and `0x4AC9B2`).
     pub auto_remove_earliest_beacon: bool,
+    /// `[General] BuildingGuardRetryDelay=`, constructor default unset
+    /// (`Ext/Rules/Body.cpp:579`): the armed building `Mission_Guard` retry in
+    /// frames, a single value or a two-value range. A BuildingType's
+    /// `GuardRetryDelay=` wins.
+    pub building_guard_retry_delay: Option<PartialIntPair>,
     /// `[General] DestroyAnim.Random=`, constructor default **yes**
     /// (`Ext/Rules/Body.cpp:222`, `Body.h:681`): a destroyed unit's
     /// `DestroyAnim=` list takes a random entry; `no` selects by facing.
@@ -68,6 +76,7 @@ impl Default for PhobosGlobals {
             laser_position_update_stop_on_firer_convert: false,
             allow_beacon_hot_key_in_single_player: false,
             auto_remove_earliest_beacon: false,
+            building_guard_retry_delay: None,
             destroy_anim_random: true,
             type_select_use_ifv_mode: false,
         }
@@ -156,6 +165,15 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            building_guard_retry_delay: general.map_or(
+                defaults.building_guard_retry_delay,
+                |section| {
+                    section.read_phobos_nullable_partial_int_pair(
+                        "BuildingGuardRetryDelay",
+                        defaults.building_guard_retry_delay,
+                    )
+                },
+            ),
             destroy_anim_random: general.map_or(defaults.destroy_anim_random, |section| {
                 section.read_bool("DestroyAnim.Random", defaults.destroy_anim_random)
             }),
@@ -168,13 +186,36 @@ impl PhobosGlobals {
         }
     }
 
-    /// Whether the gameplay inputs in this block differ from their defaults.
-    /// `TypeSelectUseIFVMode` is a client input switch, so it is not part of
-    /// the simulation rules digest.
+    /// The fields of the legacy `phobos-globals-v3` digest, in the order
+    /// `derive(Hash)` uses before `BuildingGuardRetryDelay` existed: a game
+    /// that leaves the key unset keeps the old digest. The retry delay gets
+    /// its own block.
+    pub(crate) fn hash_legacy<H: Hasher>(&self, state: &mut H) {
+        self.shrapnel_affects_ground.hash(state);
+        self.shrapnel_affects_buildings.hash(state);
+        self.shrapnel_ignore_hit_buildings.hash(state);
+        self.shrapnel_use_weapon_targeting.hash(state);
+        self.shrapnel_obey_warhead_trigger_conditions.hash(state);
+        self.ignore_invoker_state.hash(state);
+        self.laser_position_update_stop_on_firer_convert.hash(state);
+        self.allow_beacon_hot_key_in_single_player.hash(state);
+        self.auto_remove_earliest_beacon.hash(state);
+        self.destroy_anim_random.hash(state);
+        self.type_select_use_ifv_mode.hash(state);
+    }
+
+    /// Whether the gameplay inputs in the legacy `phobos-globals-v3` block
+    /// differ from their defaults. `TypeSelectUseIFVMode` is a client input
+    /// switch, and `BuildingGuardRetryDelay` has its own digest block; the
+    /// legacy hash leaves both out so a game without them keeps the old digest.
     pub(crate) fn rules_digest_default(&self) -> bool {
         let mut gameplay = *self;
-        gameplay.type_select_use_ifv_mode = Self::default().type_select_use_ifv_mode;
-        gameplay == Self::default()
+        gameplay.type_select_use_ifv_mode = false;
+        gameplay.building_guard_retry_delay = None;
+        let mut defaults = Self::default();
+        defaults.type_select_use_ifv_mode = false;
+        defaults.building_guard_retry_delay = None;
+        gameplay == defaults
     }
 }
 
@@ -182,6 +223,35 @@ impl PhobosGlobals {
 mod tests {
     use super::PhobosGlobals;
     use crate::rules::ini_parser::IniFile;
+
+    #[test]
+    fn building_guard_retry_delay_reads_single_and_range() {
+        use crate::rules::ini_parser::ini_value::PartialIntPair;
+
+        let read = |value: &str| {
+            PhobosGlobals::from_ini(&IniFile::from_str(&format!(
+                "[General]\nBuildingGuardRetryDelay={value}\n"
+            )))
+            .building_guard_retry_delay
+        };
+        assert_eq!(read(""), None, "an absent key leaves the stock delay");
+        assert_eq!(
+            read("5"),
+            Some(PartialIntPair {
+                low: 5,
+                high: 0,
+                values: 1,
+            })
+        );
+        assert_eq!(
+            read("5,9"),
+            Some(PartialIntPair {
+                low: 5,
+                high: 9,
+                values: 2,
+            })
+        );
+    }
 
     #[test]
     fn audio_visual_stop_on_firer_convert_reads_independently() {

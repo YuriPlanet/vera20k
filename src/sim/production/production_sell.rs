@@ -124,7 +124,8 @@ mod unit_sale_tests;
 /// A sale credits it with `full` clear (`TechnoClass vt+0x2BC` =
 /// `0x0070ADA0`, `0x0044A215`); a refinery's unplaceable free unit with `full`
 /// set (`0x00446E82`, `0x00446ED0`). `factors` are the House's
-/// ([`Simulation::house_cost_factors`]).
+/// ([`Simulation::house_cost_factors`]). A bot seat's house (RFC 0001 6j)
+/// takes the human arm.
 pub(crate) fn type_refund(
     rules: &RuleSet,
     object: &crate::rules::object_type::ObjectType,
@@ -158,7 +159,7 @@ pub(crate) fn type_refund(
         X87::mul(X87::load_i32(rules.type_cost(object)), X87::load_f32(m2)),
         X87::load_f32(m1),
     ));
-    if house.uses_player_rules(policy) {
+    if house.uses_player_rules(policy) || house.bot_uses_player_economy(policy) {
         X87::ftol_i32_low_masked(X87::mul(X87::load_i32(value), X87::load_f32(pct)))
     } else {
         value
@@ -416,7 +417,7 @@ pub(crate) fn sell_after_owner_change(
         || sim
             .houses
             .get(&owner)
-            .is_none_or(|house| house.uses_player_rules(sim.session.rule_policy()))
+            .is_none_or(|house| house.uses_player_economy_or_combat_rules(sim.session.rule_policy()))
         || sim
             .houses
             .get(&initial_owner)
@@ -801,15 +802,26 @@ pub(super) fn undeploys(rules: &RuleSet, object: &crate::rules::object_type::Obj
 /// UpdateAnimation's archive-less sale (`0x00451186..0x004511DF`): an
 /// `UndeploysInto=` building with no ArchiveTarget completes its pack-up at
 /// stage `0x17` only while its effective mission is Selling (4511C7..4511DD).
-pub(crate) fn archive_less_sale(
+/// Phobos' `BuildingClass_AnimationAI_SellBuildup` at `0x4511D6` replaces the
+/// stock `cmp [esi+F8], 0x17` with a BuildingType's `SellBuildupLength`
+/// (default 23); its Continue `0x4511DF` sets the ready latch and its Skip
+/// `0x4511E6` takes the ordinary path. The returned length is the stage value
+/// at which the sale becomes ready; `None` marks a sale that uses the ordinary
+/// end-of-sequence test.
+pub(crate) fn archive_less_sale_length(
     rules: &RuleSet,
     type_id: &str,
     entity: &crate::sim::game_entity::GameEntity,
     mission: crate::sim::mission::MissionCom,
-) -> bool {
-    entity.building_down(mission)
+) -> Option<i32> {
+    (entity.building_down(mission)
         && undeploy_target(rules, type_id).is_some()
-        && !sale_archive(entity, mission)
+        && !sale_archive(entity, mission))
+    .then(|| {
+        rules
+            .object(type_id)
+            .map_or(23, |object| object.sell_buildup_length(rules))
+    })
 }
 
 /// The building's ArchiveTarget (`+0x218`); the player's undeploy order
@@ -966,6 +978,7 @@ pub fn sell_stage_zero(
             &sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             sim.map.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             id,

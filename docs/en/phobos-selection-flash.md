@@ -1,7 +1,17 @@
+---
+layout: default
+title: "Optional Phobos selection flash"
+lang: en
+support:
+  - extension: Phobos
+    state: not-ported
+    optional: true
+---
+
 # Optional Phobos selection flash
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-flash a unit briefly when the local player selects it.
+Phobos can flash a unit briefly when the local player selects it. VERA20K does not
+support this setting yet.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini
@@ -16,7 +26,9 @@ A selection flashes when both settings allow it: the client switch must be
 the current player (`GetOwningHouse()->IsControlledByCurrentPlayer()`).
 Computer-owned units never flash.
 
-## Where VERA20K owns it
+## Inactive implementation notes
+
+The notes below describe code outside the current game. Neither a launch option nor a map can activate it.
 
 - `rules/phobos_selection_flash.rs`: `[AudioVisual]
   SelectionFlashDuration` (`RulesExt::LoadBeforeTypeData`, constructor

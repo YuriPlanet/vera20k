@@ -132,6 +132,7 @@ impl Simulation {
             &self.map,
             &self.power_states,
             &mut self.trigger_runtime,
+            &self.ext_modules,
             rules,
             victim_id,
             attacker_id,
@@ -470,6 +471,11 @@ impl Simulation {
             trigger_runtime: &self.trigger_runtime,
             waves: &self.waves,
         }
+    }
+
+    /// Whether the Phobos limbo hooks count a Limbo or Unlimbo now.
+    pub fn phobos_limbo_hooks_on_for_test(&self) -> bool {
+        self.substrate.phobos_limbo_control.counts_limbo_for_test()
     }
 
     /// Borrow disjoint mutable views of the world's owners for external test suites

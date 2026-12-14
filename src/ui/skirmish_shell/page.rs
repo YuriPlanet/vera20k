@@ -9,7 +9,7 @@
 use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Rgba, Value};
 
 use super::layout::{
-    RectPx, SEAT_MENU, SKIRMISH_LONG_ROW_COUNT, SKIRMISH_ROW_COUNT,
+    PROFILE_MENU, RectPx, SEAT_MENU, SKIRMISH_LONG_ROW_COUNT, SKIRMISH_ROW_COUNT,
     SkirmishCheckboxId, SkirmishShellLayout, SkirmishTrackbarId, TEAM_MENU, combo_face_rect,
 };
 use super::state::{
@@ -125,12 +125,13 @@ fn combo_id(state: &SkirmishShellState, kind: u16, slot: usize) -> Option<Skirmi
     })
 }
 
-/// VERA's Quick Team Setup and Bulk Seat Actions under the options, combos
-/// of their own ids ([`TEAM_MENU`], [`SEAT_MENU`]) whose lists act on the rows
-/// (`state::team_menus`).
-const MENUS: [(u16, SkirmishComboId); 2] = [
+/// VERA's Quick Team Setup, Bulk Seat Actions, and Play Profile switcher under
+/// the options, combos of their own ids ([`TEAM_MENU`], [`SEAT_MENU`],
+/// [`PROFILE_MENU`]).
+const MENUS: [(u16, SkirmishComboId); 3] = [
     (TEAM_MENU, SkirmishComboId::TeamMenu),
     (SEAT_MENU, SkirmishComboId::SeatMenu),
+    (PROFILE_MENU, SkirmishComboId::ProfileMenu),
 ];
 
 /// The width VERA's menus open at, in 800x600 pixels: room for Fill with
@@ -182,7 +183,7 @@ use super::layout::HEADINGS;
 pub struct SkirmishLabels {
     pub items: Vec<(SkirmishComboItem, String)>,
     pub random_country: String,
-    pub menus: [String; 2],
+    pub menus: [String; 3],
     pub checkboxes: [String; 5],
     pub buttons: [String; 6],
     pub headings: [String; 8],
@@ -415,13 +416,14 @@ pub fn sync_page(
     // line, above the face.
     for ((node, combo), caption) in MENUS.into_iter().zip(&labels.menus) {
         let items = combo_items(state, maps, combo);
+        let cap = combo_dropdown_max_visible_rows(combo);
         let face = combo_rect(layout, state, combo).map(|rect| combo_face_rect(rect, layout.scale));
         let popup = face.map(|face| {
             let mut popup = vera20k_gui::shell::combobox::ComboPopup::new(
                 face,
                 layout.scale,
                 items.len(),
-                0,
+                cap.max(0) as usize,
                 0,
             );
             popup.rect.w = layout
@@ -434,12 +436,22 @@ pub fn sync_page(
             }
             popup.rect
         });
+        let selected = if combo == SkirmishComboId::ProfileMenu {
+            state
+                .profile_choices()
+                .iter()
+                .position(|choice| choice.active)
+                .map_or(-1, |idx| idx as i32)
+        } else {
+            -1
+        };
         for (prop, value) in [
             (Prop::HitRect, Value::Rect(face.unwrap_or_default())),
             // Host-counted: the painter takes the rows from [`menu_rows`],
             // a greyed one in its own colour.
             (Prop::RowCount, Value::Int(items.len() as i32)),
-            (Prop::Selected, Value::Int(-1)),
+            (Prop::VisibleRows, Value::Int(cap)),
+            (Prop::Selected, Value::Int(selected)),
             (Prop::Text, Value::Text(caption.clone())),
             (Prop::Enabled, Value::Bool(combo_open(state, combo))),
             (Prop::PopupRect, Value::Rect(popup.unwrap_or_default())),
@@ -766,9 +778,8 @@ pub fn poll(
 
 /// The wheel: a notch moves the computer rows one row, wheel up toward the
 /// first, wherever the pointer is. Not while a combo's list is open, which
-/// takes no wheel (no owner-draw combo, drop-down or scrollbar callback has
-/// a wheel handler), nor while the scrollbar holds the mouse. Returns
-/// whether the rows moved.
+/// owns the wheel (`ui::shell::page::wheel_popup`, ahead of the page), nor
+/// while the scrollbar holds the mouse. Returns whether the rows moved.
 pub fn wheel(
     controller: &mut DialogController,
     state: &mut SkirmishShellState,
@@ -828,6 +839,36 @@ pub fn over_name(controller: &DialogController, x: i32, y: i32) -> bool {
     node.is_some() && node == controller.control(DIALOG, PLAYER_NAME)
 }
 
+#[cfg(target_os = "horizon")]
+pub fn player_name_focused(controller: &DialogController) -> bool {
+    controller.top_id() == Some(DIALOG) && controller.focused_control(DIALOG) == Some(PLAYER_NAME)
+}
+
+#[cfg(target_os = "horizon")]
+pub fn replace_player_name(
+    controller: &mut DialogController,
+    state: &mut SkirmishShellState,
+    text: &str,
+    measure: impl Fn(&str) -> u32,
+) {
+    let Some(node) = controller.control(DIALOG, PLAYER_NAME) else {
+        return;
+    };
+    let Some(mut edit) = controller.gui().edit_state(node) else {
+        return;
+    };
+    edit.set_units_limited(std::iter::empty(), 0);
+    if controller.gui_mut().set_edit_state(node, &edit).is_ok() {
+        state.player_name_mut().clear();
+        key(
+            controller,
+            state,
+            Some(vera20k_gui::InputEvent::Text(text.to_owned())),
+            measure,
+        );
+    }
+}
+
 /// NewEdit keeps the name box's caret in view.
 pub fn scroll_player_name(controller: &mut DialogController, measure: impl Fn(&str) -> u32) {
     if let Some(node) = controller.control(DIALOG, PLAYER_NAME) {
@@ -847,10 +888,6 @@ pub fn hover_target(
     y: i32,
 ) -> Option<Target> {
     if state.choose_map_modal().is_some() || state.validation_modal().is_some() {
-        return None;
-    }
-    // The Superweapons page covers Game Options and keeps its own hover.
-    if state.superweapons().is_some() {
         return None;
     }
     if state.game_options().is_some() {
@@ -938,9 +975,146 @@ mod tests {
             );
             assert_eq!(is_start_or_team(id), start_or_team, "kind {kind} slot {slot}");
         }
-        for id in [TEAM_MENU, SEAT_MENU, PLAYER_NAME, ROW_NUMBER, OPPONENT_SCROLL] {
+        for id in [TEAM_MENU, SEAT_MENU, PROFILE_MENU, PLAYER_NAME, ROW_NUMBER, OPPONENT_SCROLL] {
             assert!(!is_start_or_team(i32::from(id)), "{id:#x}");
         }
+    }
+
+    #[test]
+    fn profile_menu_fits_without_overlapping_menus_or_status_bar() {
+        const LOWER_STRIP_TOP_800X600: i32 = 600 - 32;
+        for rows in [8usize, 13usize] {
+            let layout = crate::ui::skirmish_shell::layout::compute_layout_for_rows(800, 600, rows);
+            let last_row = layout.rows.side_combos[rows - 1];
+            let short_game = layout.statics.get(0x54E).unwrap();
+            let team = layout.statics.get(TEAM_MENU).unwrap();
+            let seat = layout.statics.get(SEAT_MENU).unwrap();
+            let profile = layout.statics.get(PROFILE_MENU).unwrap();
+            assert!(
+                short_game.y >= last_row.y + crate::ui::skirmish_shell::COMBO_FACE_H,
+                "rows={rows}: Short Game {} overlaps row {rows} bottom",
+                short_game.y
+            );
+            assert!(profile.y >= team.y + team.h, "rows={rows}");
+            assert!(profile.y >= seat.y + seat.h, "rows={rows}");
+            assert!(
+                profile.y + profile.h <= LOWER_STRIP_TOP_800X600,
+                "rows={rows}: profile bottom {} exceeds lower strip top {}",
+                profile.y + profile.h,
+                LOWER_STRIP_TOP_800X600
+            );
+        }
+        let small = crate::ui::skirmish_shell::layout::compute_layout(640, 480);
+        let small_profile = small.statics.get(PROFILE_MENU).unwrap();
+        assert!(small_profile.y + small_profile.h <= 480 - 32);
+
+        let wide = crate::ui::skirmish_shell::layout::compute_wide_layout(1920, 1080).unwrap();
+        let seat = wide.statics.get(SEAT_MENU).unwrap();
+        let profile = wide.statics.get(PROFILE_MENU).unwrap();
+        assert_eq!(profile.x, seat.x);
+        assert!(profile.y >= seat.y + seat.h);
+        assert!(profile.y + profile.h <= wide.status_help.y);
+
+        let panel_map =
+            crate::ui::skirmish_shell::layout::compute_wide_panel_map_layout(1920, 1080, 13)
+                .unwrap();
+        let pm_profile = panel_map.statics.get(PROFILE_MENU).unwrap();
+        let pm_strip_top = panel_map
+            .scale
+            .scale_rect(RectPx::new(0, LOWER_STRIP_TOP_800X600, 0, 0))
+            .y;
+        assert!(pm_profile.y + pm_profile.h <= pm_strip_top);
+    }
+
+    #[test]
+    fn profile_menu_scrolls_and_emits_menu_pick_for_many_profiles() {
+        let mut state = SkirmishShellState::default();
+        let choices = (0..12)
+            .map(|i| crate::ui::skirmish_shell::SkirmishProfileChoice {
+                id: format!("custom-{i}"),
+                label: format!("Custom {i}"),
+                active: i == 0,
+            })
+            .collect();
+        state.set_profile_choices(choices);
+
+        let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
+        let mut controller = DialogController::default();
+        let mut labels = SkirmishLabels::default();
+        labels.menus = ["Teams".into(), "Seats".into(), "Profile: Custom 0".into()];
+        let items = combo_items(&state, &[], SkirmishComboId::ProfileMenu);
+        assert_eq!(items.len(), 13);
+        labels.items = items
+            .iter()
+            .map(|&item| (item, format!("{item:?}")))
+            .collect();
+
+        sync_page(&mut controller, &state, &layout, &[], &labels).unwrap();
+        let face = layout.statics.get(PROFILE_MENU).unwrap();
+        // Open dropdown by clicking the face arrow.
+        let _ = pointer(
+            &mut controller,
+            &mut state,
+            &layout,
+            &[],
+            &labels,
+            Pointer::Down,
+            face.x + face.w - 5,
+            face.y + 5,
+        );
+        let _ = pointer(
+            &mut controller,
+            &mut state,
+            &layout,
+            &[],
+            &labels,
+            Pointer::Up,
+            face.x + face.w - 5,
+            face.y + 5,
+        );
+        assert!(controller.gui().popup().is_some());
+
+        // Scroll down to reveal the final CustomizeProfiles entry, then click it.
+        let now = controller.now();
+        let popup_rect = controller
+            .gui()
+            .combo_drop_down(controller.gui().popup().unwrap())
+            .unwrap()
+            .popup
+            .rect;
+        assert!(page::wheel_popup(
+            controller.gui_mut(),
+            -5.0,
+            popup_rect.x + 10,
+            popup_rect.y + 10,
+            now
+        ));
+        let pick_x = popup_rect.x + 10;
+        let pick_y = popup_rect.y + popup_rect.h - 5;
+        let _ = pointer(
+            &mut controller,
+            &mut state,
+            &layout,
+            &[],
+            &labels,
+            Pointer::Down,
+            pick_x,
+            pick_y,
+        );
+        let _ = pointer(
+            &mut controller,
+            &mut state,
+            &layout,
+            &[],
+            &labels,
+            Pointer::Up,
+            pick_x,
+            pick_y,
+        );
+        assert_eq!(
+            state.take_menu_pick(),
+            Some(crate::ui::skirmish_shell::MenuPick::CustomizeProfiles)
+        );
     }
 
     #[test]

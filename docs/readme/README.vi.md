@@ -24,8 +24,13 @@ dự án.
 ## Tải về và chơi
 
 1. Cài Red Alert 2: Yuri's Revenge từ Steam hoặc ứng dụng EA.
-2. Tải VERA20K cho hệ điều hành của bạn từ [trang phát hành](https://github.com/YuriPlanet/vera20k/releases).
-3. Mở tệp bạn vừa tải về. Nó sẽ tìm trò chơi của bạn và cài VERA20K vào một thư mục riêng.
+2. Tải VERA20K cho hệ điều hành của bạn từ [trang phát hành](https://github.com/YuriPlanet/vera20k/releases/latest).
+3. Mở tệp đã tải xuống và làm theo hướng dẫn cài đặt.
+
+**Trên máy Mac**, hãy sao chép toàn bộ thư mục trò chơi Yuri’s Revenge từ bản đã cài trên Windows.
+Chọn tệp có tên kết thúc bằng `macos-arm64.dmg` nếu máy dùng chip Apple hoặc
+`macos-x64.dmg` nếu máy dùng bộ xử lý Intel. Kéo VERA20K vào thư mục Ứng dụng rồi mở trò chơi.
+Nếu được hỏi, hãy chọn thư mục chứa cả `ra2md.mix` và `ra2.mix`.
 
 Gặp khó khăn? Xem [trang trợ giúp](https://vera20k.org/help) (tiếng Anh).
 
@@ -94,7 +99,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Sửa VERA.INI và đặt GameDir thành thư mục trò chơi của bạn trước khi chạy:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 Giờ thì trò chơi sẽ khởi động. Chúc bạn phát triển và thử nghiệm vui vẻ!
@@ -220,7 +225,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Bản xem trước WebAssembly](../en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
 - [Hướng dẫn modding](../en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
 - [Hồ sơ INI](../en/ini-roots.md): chọn các tệp rules, art và AI.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) và [VeraX](../en/verax.md): hỗ trợ phần mở rộng và các giới hạn.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) và [NPatch](../en/npatch.md): hỗ trợ phần mở rộng và các giới hạn.
 - [Tổng quan engine](../en/index.md): bố cục mã và cách các phần của engine kết hợp với nhau.
 - [Công cụ cho nhà phát triển](../../tools/README.md): build, kiểm thử và xem tài nguyên.
 - [Kiểm thử bản đồ](../../tools/map_observation.md): kịch bản dựng sẵn, ảnh chụp màn hình và quan sát trận đấu.

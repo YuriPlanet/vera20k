@@ -42,10 +42,7 @@ pub fn sync(
     let ui = &mut lobby.ui;
     ui.sync(&layout);
     ui.set_filter(filter);
-    let create_popup = ui
-        .popup
-        .as_ref()
-        .is_some_and(|popup| popup.create.is_some());
+    let create_popup = ui.popup.as_ref().is_some_and(|popup| popup.create);
     ui.sync_popup(|id| match create_popup {
         true => create_rect(&create, id),
         false => password.rect_of(id),

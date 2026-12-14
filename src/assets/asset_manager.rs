@@ -5,8 +5,9 @@
 //! Registration appends to the search list and the first matching archive
 //! wins. Other known nested archives are catalogued for direct access and
 //! on-demand registration, but do not silently enter the global search path.
-//! The requested RA2 music extension additionally registers `theme.mix` behind
-//! `thememd.mix`; native YR otherwise selects only the latter when present.
+//! VERA's Mix Edition Playlists option additionally registers `theme.mix`
+//! behind `thememd.mix`; native YR otherwise selects only the latter when
+//! present.
 //! Audio selection and lifetime: [process audio owner](../../tools/audio_catalog_owner.md).
 
 use std::borrow::Cow;
@@ -1196,12 +1197,14 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         manager.mount_reported_archive(&archive_names.multiplayer, &mut policy)?;
         manager.mount_startup_archive(&archive_names.theme, false, &mut policy)?;
         // VERA presentation extension: native YR mounts THEME.MIX only when
-        // THEMEMD.MIX is absent. Keep the expansion THEME first, then make
-        // original RA2 music available to the shared Theme catalog without
-        // displacing YR files.
-        // Preserve this user-requested parity exception during future parity
-        // work unless the user explicitly asks to change the music catalog.
-        manager.mount_startup_archive("theme.mix", false, &mut policy)?;
+        // THEMEMD.MIX is absent, and native RA2 never mounts THEMEMD.MIX. Keep
+        // the active edition's theme archive first, then make the other
+        // edition's music archive available behind it without displacing active
+        // files (`thememd.mix` defers under `-ra2` via `skip_md_for_ra2`). Its
+        // songs play only with Mix Edition Playlists
+        // (`[VERA] MixEditionPlaylists=`, off by default).
+        let other_theme = if ra2_mode { "thememd.mix" } else { "theme.mix" };
+        manager.mount_startup_archive(other_theme, false, &mut policy)?;
         manager.mount_startup_movie_media(media_mode, archive_names, &mut policy)?;
 
         // `-ra2`: mount the deferred MD members only after the whole RA2 base
@@ -2138,6 +2141,44 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             .iter()
             .map(|archive| archive.name.clone())
             .collect()
+    }
+
+    /// The active theater name last installed by [`Self::activate_theater_archives`].
+    pub fn active_theater(&self) -> Option<&str> {
+        self.active_theater.as_deref()
+    }
+
+    /// Build an isolated read-only store searching only `archives` in order,
+    /// with no loose files, mod folder, or room INI overrides.
+    pub fn from_archives_only(archives: Vec<(String, MixArchive)>) -> Self {
+        let mut manager = Self {
+            archives: archives
+                .into_iter()
+                .map(|(name, archive)| NamedArchive { name, archive })
+                .collect(),
+            deferred_md_archives: Vec::new(),
+            archive_catalog: Vec::new(),
+            lookup_index: HashMap::new(),
+            mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
+            loose_files: HashMap::new(),
+            audio_pairs: Vec::new(),
+            ini_roots: Default::default(),
+            archive_names: Default::default(),
+            active_theater: None,
+            active_theater_archives: Vec::new(),
+            active_sidebar_archives: Vec::new(),
+            ra2_dir: PathBuf::new(),
+            mod_dir: None,
+            client_install: None,
+            ares_setting: Default::default(),
+            kratos_setting: Default::default(),
+            npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
+            pinned_names: None,
+        };
+        manager.rebuild_indexes();
+        manager
     }
 
     /// The archives name lookups search, in search order, with their names.

@@ -108,6 +108,12 @@ pub struct GeneralRules {
     /// override for the default direction of a field landing. `None` follows
     /// `PoseDir * 32`, preserving stock's eight-way `PoseDir=`.
     pub pose_dir_field_override: Option<i32>,
+    /// Phobos `[AudioVisual] AircraftDockingDir.DefaultToPoseDir=`: whether an
+    /// aircraft docking at a building without its own `AircraftDockingDir*`
+    /// falls through to `LandingDir`/`PoseDir` instead of the building's
+    /// current facing. Default true. A BuildingType's ART key of the same name
+    /// overrides it.
+    pub aircraft_docking_dir_default_to_pose_dir: bool,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -806,6 +812,18 @@ pub struct GeneralRules {
     /// Health ratio threshold below which the bar turns yellow (ConditionYellow= in [AudioVisual]).
     /// Default 0.5 (50%).
     pub condition_yellow: f64,
+    /// Phobos `[AudioVisual] ConditionYellow.Terrain=`. `None` falls back to
+    /// [`Self::condition_yellow`] (`RulesExt::Global()->ConditionYellow_Terrain.Get(...)`
+    /// in `0x71C1FE`/`0x71B98B`).
+    pub condition_yellow_terrain: Option<f64>,
+    /// Phobos `[General]Tibtree.IsPassable=`/`Terrain.IsPassable=`. Both
+    /// `Valueable<bool>` constructor defaults are false; a TerrainType's
+    /// `IsPassable` picks the one its `SpawnsTiberium` names.
+    pub tibtree_is_passable: bool,
+    pub terrain_is_passable: bool,
+    /// Phobos `[General]Tibtree.CanBeBuiltOn=`/`Terrain.CanBeBuiltOn=`.
+    pub tibtree_can_be_built_on: bool,
+    pub terrain_can_be_built_on: bool,
     /// Health ratio threshold below which the bar turns red (ConditionRed= in [AudioVisual]).
     /// Constructor default0.5 at667568..66756E; retail authors0.25.
     /// Native reader evidence: tools/rules_oracle/bridge_landing_inputs.
@@ -813,6 +831,10 @@ pub struct GeneralRules {
     /// `[General] CloakingStages=` — native signed progress divisor. The
     /// constructor and stock rules both use 9.
     pub cloaking_stages: i32,
+    /// Phobos `[AudioVisual] NoAlphaImageOnBuildup=` (RulesExt, default false):
+    /// suppress the AlphaImage while a building plays its construction
+    /// animation. A BuildingType key can override this global.
+    pub no_alpha_image_on_buildup: bool,
     /// `[General] CloakDelay=` converted from minutes with native truncation
     /// toward zero (`ftol(minutes * 900)`). Stock `.02` becomes 18 frames.
     /// Rules66716C..667172 seeds0; ReadGeneral670AEB..670B0C retains it.
@@ -1772,6 +1794,13 @@ pub struct GeneralRules {
     /// heads for a nearer ore cell instead of the cell it recorded when full
     /// (`UnitClass_MissionHarvest_HarvesterScanAfterUnload`, `0x73E730`).
     pub phobos_harvester_scan_after_unload: bool,
+    /// Phobos `[General] BuildingRadioLink.SyncOwner=` (`Valueable<bool>`
+    /// default true): whether a building changing owner takes its
+    /// radio-linked units along. The BuildingType key overrides this. With
+    /// false, the hook at `0x4485DB` returns to `0x4486C8` after a linked
+    /// unit answers NEED_TO_MOVE with ROGER, before that contact is
+    /// transferred or sent away.
+    pub phobos_building_radio_link_sync_owner: bool,
 
     // -- Chrono warp delay constants --
     /// Post-warp lock duration in game frames (ChronoDelay= in [General]).
@@ -1792,6 +1821,22 @@ pub struct GeneralRules {
     /// Distance (leptons) below which delay is forced to minimum
     /// (ChronoRangeMinimum= in [General]). Default 0.
     pub chrono_range_minimum: i32,
+
+    // -- Phobos chrono presentation and Chronosphere delays --
+    /// Phobos `[General] ChronoSparkleDisplayDelay=` (`RulesExt`, `Valueable<int>`
+    /// default 24): frames between `ChronoSparkle1` instances on a warping
+    /// object and between a warping building's slot sparkles.
+    pub phobos_chrono_sparkle_display_delay: i32,
+    /// Phobos `[General] ChronoSparkleBuildingDisplayPositions=` (`Valueable<
+    /// ChronoSparkleDisplayPosition>` default `occupantslots`): bit 1 the
+    /// building itself, 2 its current occupants' ports, 4 every occupant slot.
+    pub phobos_chrono_sparkle_building_display_positions: u8,
+    /// Phobos `[General] ChronoSpherePreDelay=` (`Valueable<int>` default 60):
+    /// frames a Chronosphere-sphered unit waits before the warp starts.
+    pub phobos_chrono_sphere_pre_delay: i32,
+    /// Phobos `[General] ChronoSphereDelay=` (`Valueable<int>` default 0):
+    /// extra warp-in frames after a Chronosphere-sphered unit's state machine.
+    pub phobos_chrono_sphere_delay: i32,
 
     /// Rules+F3C: PurifierBonus ReadDouble66FC70 -> FSTP float66FC75.
     /// Caller73E42B/522DCD multiplies count, these bits, then cargo amount.
@@ -1957,6 +2002,12 @@ pub struct GeneralRules {
     /// `sim::production::repair_step_cost` still takes the hook's integer
     /// fallback, whose `RepairPercent=` multiply is binary64.
     pub fix_repair_step_cost: bool,
+    /// Phobos `[General] BunkerStateUpdateDelay` (`RulesExt`, default 15):
+    /// game frames between Mission_Repair visits while a tank bunker's install
+    /// state is past Idle and before Bunkered. A BuildingType's
+    /// `BunkerStateUpdateDelay=` overrides it. Read in every build; the tank
+    /// bunker path only uses it while Phobos plays.
+    pub bunker_state_update_delay: i32,
     /// Phobos `[General] ReadyToNextMission.MovingCheck` (`RulesExt`,
     /// default false): gamemd's `UnitClass::Is_Ready_To_Commence @
     /// 0x00744270` and `InfantryClass::Is_Ready_To_Commence @ 0x00521B60`
@@ -1967,6 +2018,12 @@ pub struct GeneralRules {
     /// Sabotage mission). Read in every build and only applied while the
     /// Phobos switch is on (`sim::mission::readiness`).
     pub ready_to_next_mission_moving_check: bool,
+    /// Phobos `[General] BuildingWaypoints=` (`RulesExt`, default false):
+    /// `BuildingTypeClass_CanUseWaypoint` (vtable `0x7E4610`) admits a
+    /// Building to planning mode. The Display hook at `0x4AE95E` only
+    /// dispatches Attack orders for a Building, so a planned Move,
+    /// AttackMove or other order is refused (`sim::world::planning`).
+    pub building_waypoints: bool,
 
     // -- Aircraft ammo reload --
     /// `[General] ReloadRate=` — `RulesClass+0x1508`, ReadDouble (call
@@ -2383,6 +2440,7 @@ impl Default for GeneralRules {
             pose_dir: 0,
             pose_dir_production_override: None,
             pose_dir_field_override: None,
+            aircraft_docking_dir_default_to_pose_dir: true,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -2589,8 +2647,14 @@ impl Default for GeneralRules {
             tree_targeting: false,
             tree_strength: 25,
             condition_yellow: 0.5,
+            condition_yellow_terrain: None,
+            tibtree_is_passable: false,
+            terrain_is_passable: false,
+            tibtree_can_be_built_on: false,
+            terrain_can_be_built_on: false,
             condition_red: 0.5,
             cloaking_stages: 9,
+            no_alpha_image_on_buildup: false,
             cloak_delay_frames: 0,
             cloak_sound: None,
             ares_decloak_sound: None,
@@ -2782,12 +2846,17 @@ impl Default for GeneralRules {
             harvester_dump_frames: 15,
             phobos_harvester_dump_amount: 0.0,
             phobos_harvester_scan_after_unload: false,
+            phobos_building_radio_link_sync_owner: true,
             chrono_delay: 60,
             chrono_reinf_delay: 180,
             chrono_distance_factor: 48,
             chrono_trigger: true,
             chrono_minimum_delay: 16,
             chrono_range_minimum: 0,
+            phobos_chrono_sparkle_display_delay: 24,
+            phobos_chrono_sparkle_building_display_positions: 0x4,
+            phobos_chrono_sphere_pre_delay: 60,
+            phobos_chrono_sphere_delay: 0,
             purifier_bonus: NativeF32Bits::from_bits(0x3E80_0000),
             ai_virtual_purifiers: [4, 2, 0],
             disabled_disguise_detection_percent: Vec::new(),
@@ -2832,7 +2901,9 @@ impl Default for GeneralRules {
             repair_step: 5,
             repair_percent: 0.25,
             fix_repair_step_cost: false,
+            bunker_state_update_delay: 15,
             ready_to_next_mission_moving_check: false,
+            building_waypoints: false,
             prone_speed_crawls: 0.67,
             prone_speed_no_crawls: 1.5,
             // RulesClass constructor 0x0066738F.
@@ -2974,6 +3045,34 @@ pub fn read_cliff_back_impassability(general: Option<&IniSection>) -> u8 {
     general.map_or(0, |general| general.read_int("CliffBackImpassability", 0)) as u8
 }
 
+/// Phobos `Valueable<ChronoSparkleDisplayPosition>` read: comma-separated
+/// `building`, `occupants`, `occupantslots` or `all`, exact-case-insensitive
+/// tokens with no surrounding-space trim (Phobos `strtok_s` over `,` only).
+/// Any unknown token rejects the whole value and keeps the previous setting,
+/// as Phobos' reader returns false.
+fn read_chrono_sparkle_positions(section: &IniSection, key: &str, current: u8) -> u8 {
+    const BUILDING: u8 = 0x1;
+    const OCCUPANTS: u8 = 0x2;
+    const OCCUPANT_SLOTS: u8 = 0x4;
+    const ALL: u8 = 0xFF;
+    section.read_string_with(key, 0x100, current, |current, raw| {
+        let mut parsed = 0u8;
+        for token in raw.split(',') {
+            if token.is_empty() {
+                continue;
+            }
+            match token.to_ascii_lowercase().as_str() {
+                "building" => parsed |= BUILDING,
+                "occupants" => parsed |= OCCUPANTS,
+                "occupantslots" => parsed |= OCCUPANT_SLOTS,
+                "all" => parsed |= ALL,
+                _ => return current,
+            }
+        }
+        parsed
+    })
+}
+
 /// Phobos `Valueable<AnimTypeClass*>` read for `DefaultLandingAnim`: an
 /// absent or empty key keeps the previous value, `<default>` keeps it too,
 /// and `none`/`<none>` clear it. The name stays unresolved here; the landing
@@ -2991,6 +3090,13 @@ fn read_anim_name(section: &IniSection, key: &str, default: &Option<String>) -> 
 }
 
 impl GeneralRules {
+    /// Phobos `[AudioVisual] ConditionYellow.Terrain=`, falling back to the
+    /// stock `ConditionYellow`.
+    pub fn condition_yellow_terrain(&self) -> f64 {
+        self.condition_yellow_terrain
+            .unwrap_or(self.condition_yellow)
+    }
+
     pub fn allow_shrouded_subterannean_moves(&self) -> bool {
         self.allow_shrouded_subterannean_moves
     }
@@ -3306,10 +3412,38 @@ impl GeneralRules {
             phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Production", None));
         let pose_dir_field_override =
             phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Field", None));
+        let aircraft_docking_dir_default_to_pose_dir = phobos_read(|| {
+            audio_visual.read_bool(
+                "AircraftDockingDir.DefaultToPoseDir",
+                defaults.aircraft_docking_dir_default_to_pose_dir,
+            )
+        });
         let deploy_dir = audio_visual
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
         let condition_yellow_native = audio_visual.read_double("ConditionYellow", 0.5);
+        // `TerrainTypeExt`'s global inputs: `ConditionYellow.Terrain` is a
+        // Phobos Nullable<double>, and the four passability/build defaults are
+        // Phobos `Valueable<bool>` reads in `RulesExt::LoadAfterTypeData`.
+        let condition_yellow_terrain_native = phobos_read(|| {
+            audio_visual.read_phobos_nullable_double("ConditionYellow.Terrain", None)
+        });
+        let tibtree_is_passable_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Tibtree.IsPassable", false)
+        });
+        let terrain_is_passable_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Terrain.IsPassable", false)
+        });
+        let tibtree_can_be_built_on_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Tibtree.CanBeBuiltOn", false)
+        });
+        let terrain_can_be_built_on_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Terrain.CanBeBuiltOn", false)
+        });
         let condition_red_native = audio_visual.read_double("ConditionRed", defaults.condition_red);
         // Fixed-catalog IDs are read by the retained native Process owner;
         // this scalar projection alone has no catalog or sound-name reader.
@@ -3463,6 +3597,7 @@ impl GeneralRules {
                 pose_dir,
                 pose_dir_production_override,
                 pose_dir_field_override,
+                aircraft_docking_dir_default_to_pose_dir,
                 deploy_dir,
                 iq_production,
                 iq_harvester,
@@ -3479,6 +3614,11 @@ impl GeneralRules {
                 ai_mass_team_phase,
                 vera_ai,
                 condition_yellow: condition_yellow_native,
+                condition_yellow_terrain: condition_yellow_terrain_native,
+                tibtree_is_passable: tibtree_is_passable_native,
+                terrain_is_passable: terrain_is_passable_native,
+                tibtree_can_be_built_on: tibtree_can_be_built_on_native,
+                terrain_can_be_built_on: terrain_can_be_built_on_native,
                 condition_red: condition_red_native,
                 path_delay,
                 attack_delay,
@@ -3551,6 +3691,7 @@ impl GeneralRules {
             pose_dir,
             pose_dir_production_override,
             pose_dir_field_override,
+            aircraft_docking_dir_default_to_pose_dir,
             deploy_dir,
             max_waypoint_path_length: general
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),
@@ -3937,8 +4078,16 @@ impl GeneralRules {
             // projects it before Terrain parsing; this is only the ctor value.
             tree_strength: defaults.tree_strength,
             condition_yellow: condition_yellow_native,
+            condition_yellow_terrain: condition_yellow_terrain_native,
+            tibtree_is_passable: tibtree_is_passable_native,
+            terrain_is_passable: terrain_is_passable_native,
+            tibtree_can_be_built_on: tibtree_can_be_built_on_native,
+            terrain_can_be_built_on: terrain_can_be_built_on_native,
             condition_red: condition_red_native,
             cloaking_stages: general.read_int("CloakingStages", 9),
+            no_alpha_image_on_buildup: phobos_read(|| {
+                audio_visual.read_bool("NoAlphaImageOnBuildup", defaults.no_alpha_image_on_buildup)
+            }),
             cloak_delay_frames: (general.read_double("CloakDelay", 0.0) * 900.0)
                 .trunc()
                 .clamp(i32::MIN as f64, i32::MAX as f64) as i32,
@@ -4286,12 +4435,25 @@ impl GeneralRules {
                     .read_phobos_nullable_bool("HarvesterScanAfterUnload", Some(false))
                     .unwrap_or(false)
             }),
+            phobos_building_radio_link_sync_owner: phobos_read(|| {
+                general.read_bool("BuildingRadioLink.SyncOwner", true)
+            }),
             chrono_delay: general.read_int("ChronoDelay", 60),
             chrono_reinf_delay: general.read_int("ChronoReinfDelay", 180),
             chrono_distance_factor: general.read_int("ChronoDistanceFactor", 48),
             chrono_trigger: general.read_bool("ChronoTrigger", true),
             chrono_minimum_delay: general.read_int("ChronoMinimumDelay", 16),
             chrono_range_minimum: general.read_int("ChronoRangeMinimum", 0),
+            phobos_chrono_sparkle_display_delay: phobos_read(|| {
+                general.read_int("ChronoSparkleDisplayDelay", 24)
+            }),
+            phobos_chrono_sparkle_building_display_positions: phobos_read(|| {
+                read_chrono_sparkle_positions(general, "ChronoSparkleBuildingDisplayPositions", 0x4)
+            }),
+            phobos_chrono_sphere_pre_delay: phobos_read(|| {
+                general.read_int("ChronoSpherePreDelay", 60)
+            }),
+            phobos_chrono_sphere_delay: phobos_read(|| general.read_int("ChronoSphereDelay", 0)),
             purifier_bonus: general.read_double_to_float("PurifierBonus", defaults.purifier_bonus),
             // An IntVector (`0x00475D70`) indexed by difficulty.
             ai_virtual_purifiers: general
@@ -4354,11 +4516,18 @@ impl GeneralRules {
             fix_repair_step_cost: phobos_read(|| {
                 general.read_bool("FixRepairStepCost", defaults.fix_repair_step_cost)
             }),
+            bunker_state_update_delay: phobos_read(|| {
+                general
+                    .read_phobos_int("BunkerStateUpdateDelay", defaults.bunker_state_update_delay)
+            }),
             ready_to_next_mission_moving_check: phobos_read(|| {
                 general.read_bool(
                     "ReadyToNextMission.MovingCheck",
                     defaults.ready_to_next_mission_moving_check,
                 )
+            }),
+            building_waypoints: phobos_read(|| {
+                general.read_bool("BuildingWaypoints", defaults.building_waypoints)
             }),
             prone_speed_crawls: phobos_read(|| {
                 general.read_phobos_double("ProneSpeed.Crawls", defaults.prone_speed_crawls)

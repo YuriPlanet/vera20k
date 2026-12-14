@@ -266,6 +266,19 @@ pub(crate) fn try_fire(
         if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
             continue;
         }
+        // VERA AI drops its paratroopers itself, where it sees fit, before
+        // any target search draws on the RNG (`ParaDrops=`,
+        // `vera_commander::paradrop`).
+        if crate::sim::commander_bridge::commander_takes_paradrop(rules, name)
+            && crate::sim::commander_bridge::commander_drops_paradrops(
+                &sim.houses,
+                &sim.ext_modules,
+                rules,
+                owner,
+            )
+        {
+            continue;
+        }
         // Reject extension-gated types before target search can consume RNG.
         if (ares || cfg!(feature = "phobos"))
             && !super::super_weapon_available(

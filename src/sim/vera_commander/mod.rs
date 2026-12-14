@@ -29,14 +29,19 @@
 
 mod army;
 mod groups;
+mod harvester_route;
 pub(crate) mod model;
+pub(crate) mod paradrop;
 mod production;
 mod route;
 mod view;
 
+use std::collections::BTreeMap;
+
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::command::CommandEnvelope;
+use crate::sim::commander_bridge::house_fire_percent;
 use crate::sim::commander_state::Approach;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -80,9 +85,21 @@ impl Dice {
 /// names no further object; a weapon's or an anim's name interned during
 /// play keeps it. Never saved or hashed. A copy of the world starts without
 /// one.
+///
+/// It also holds what each commander keeps between thinks for its
+/// harvesters' trips (`HarvesterRoute=`, [`harvester_route::Routes`]), which
+/// a loaded game rebuilds from the match.
 #[derive(Default)]
 pub struct ProfilesCache {
     kept: Option<KeptProfiles>,
+    routes: BTreeMap<InternedId, harvester_route::Routes>,
+    /// Shared raw ore scan across all VERA AI commanders, refreshed at most
+    /// once every `FIELD_FRAMES`.
+    raw_ore: Option<(u32, Vec<harvester_route::RawOre>)>,
+    /// What each commander keeps of its land reach between thinks
+    /// (`ReachRefresh=`, [`army::reach::Memo`]); a loaded game starts
+    /// without it.
+    reach: BTreeMap<InternedId, army::reach::Memo>,
     #[cfg(test)]
     builds: usize,
 }
@@ -201,6 +218,7 @@ pub fn run_vera_commanders(
     );
     let mut profiles = cache.take(sim.interner(), rules);
     let mut spawned = false;
+    let mut broken_ends: Option<Vec<army::reach::Fallen>> = None;
     for (owner, forces, production) in due {
         let (tuning, reopen_naval) = {
             let Some(house) = sim.houses().get(&owner) else {
@@ -222,13 +240,30 @@ pub fn run_vera_commanders(
             forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
         }
         profiles.table.focus_fire = tuning.focus_fire;
+        (profiles.table.own_fire, profiles.table.enemy_fire) = if tuning.house_fire {
+            house_fires(sim, owner)
+        } else {
+            (100, 100)
+        };
         let Some(saved) = sim.vera_commander_mut(owner) else {
             continue;
         };
         let mut state = std::mem::take(saved);
         // One draw of the match's RNG for the think's choices.
         let dice = Dice::new(sim.draw_commander_dice_seed());
-        let groups = think(
+        let cached_ends = if forces && tuning.repairable_reach {
+            let map_size = (sim.session().map_width(), sim.session().map_height());
+            Some(
+                broken_ends
+                    .get_or_insert_with(|| army::reach::broken_ends(sim, map_size))
+                    .as_slice(),
+            )
+        } else {
+            None
+        };
+        let memo = cache.reach.entry(owner).or_default();
+        let routes = cache.routes.entry(owner).or_default();
+        let groups = think_with_cache(
             sim,
             rules,
             &profiles.table,
@@ -237,6 +272,10 @@ pub fn run_vera_commanders(
             &mut state,
             dice,
             forces,
+            memo,
+            cached_ends,
+            routes,
+            &mut cache.raw_ore,
         );
         state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
         let wanted = state.wanted_building;
@@ -255,12 +294,54 @@ pub fn run_vera_commanders(
         }
         if !groups.is_empty() {
             spawned |= sim.apply_house_order_groups(groups, rules, effects);
+            // Invalidate the local broken-bridge scan if any order executed on
+            // this frame in case it mutated bridge or overlay state.
+            broken_ends = None;
         }
     }
     cache.keep(profiles);
     *sim.commander_profiles_mut()
         .get_or_insert_with(ProfilesCache::default) = cache;
     spawned
+}
+
+/// `owner`'s fire and its enemies' (`HouseFire=`, [`model::Profiles::own_fire`]),
+/// as their houses play. The enemies' is each enemy's by the share of the
+/// objects it remembers that are that enemy's, one at least each: the house
+/// it has seen most of counts most.
+fn house_fires(sim: &Simulation, owner: InternedId) -> (i64, i64) {
+    let houses = sim.houses();
+    let Some(house) = houses.get(&owner) else {
+        return (100, 100);
+    };
+    let own = house_fire_percent(house);
+    let memory = house.vera_commander().map(|state| &state.memory);
+    let (mut weighted, mut weights) = (0_i64, 0_i64);
+    for &id in houses.order() {
+        let Some(other) = houses.get(&id) else {
+            continue;
+        };
+        if id == owner
+            || other.multiplay_passive()
+            || other.is_defeated()
+            || sim.house_alliances().is_allied(sim.interner(), owner, id)
+        {
+            continue;
+        }
+        let seen = memory.map_or(0, |memory| {
+            memory
+                .objects
+                .values()
+                .filter(|object| object.owner == id)
+                .count() as i64
+        });
+        weighted += house_fire_percent(other) * (seen + 1);
+        weights += seen + 1;
+    }
+    if weights == 0 {
+        return (own, 100);
+    }
+    (own, (weighted + weights / 2) / weights)
 }
 
 /// `owner`'s unbuilt refineries, naval yards, radars and battle labs (plus
@@ -347,8 +428,105 @@ fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId,
     sim.bring_base_building_forward(owner, wanted);
 }
 
-/// One think of `owner`'s commander: reads, remembers, plans and orders.
+/// [`think_with`] with nothing kept from an earlier think.
+#[cfg(test)]
 fn think(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        &mut army::reach::Memo::default(),
+    )
+}
+
+/// One think of `owner`'s commander: reads, remembers, plans and orders;
+/// `memo` is what it keeps of its land reach from its last think, never
+/// saved.
+#[cfg(test)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_with(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+    memo: &mut army::reach::Memo,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with_cache(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        memo,
+        None,
+        &mut harvester_route::Routes::default(),
+        &mut None,
+    )
+}
+
+/// One think: its orders, and its plans in `state`; `routes` is what it
+/// keeps for its harvesters' trips, never saved.
+#[cfg(test)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_and_route(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+    routes: &mut harvester_route::Routes,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with_cache(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        &mut army::reach::Memo::default(),
+        None,
+        routes,
+        &mut None,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_with_cache(
     sim: &Simulation,
     rules: &RuleSet,
     profiles: &model::Profiles,
@@ -357,8 +535,12 @@ fn think(
     state: &mut CommanderState,
     mut dice: Dice,
     controls_forces: bool,
+    memo: &mut army::reach::Memo,
+    broken_ends: Option<&[army::reach::Fallen]>,
+    routes: &mut harvester_route::Routes,
+    raw_ore: &mut Option<(u32, Vec<harvester_route::RawOre>)>,
 ) -> Vec<Vec<CommandEnvelope>> {
-    let Some(view) = view::View::read_with_memory(
+    let Some(mut view) = view::View::read_with_memory(
         sim,
         rules,
         profiles,
@@ -405,24 +587,30 @@ fn think(
             view.starts, unexplored
         ));
     }
-    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-        .with_commander_control(tuning.commander_control)
-        .with_structure_avoidance(army::StructureAvoidance::new(
-            sim,
+    // A paradrop that is ready and its own to drop (`ParaDrops=`).
+    let paradrop = if controls_forces {
+        paradrop::land(&view, &state.memory, profiles, tuning, &mut state.army);
+        paradrop::ready_drop(
+            sim.interner(),
+            sim.houses(),
+            sim.ext_modules(),
+            sim.super_weapons(),
             rules,
-            &view,
-            &state.memory,
-            profiles,
-        ));
-    if tuning.next_gen
+            tuning,
+            owner,
+        )
+    } else {
+        None
+    };
+    let plans_strategy = tuning.next_gen
         && controls_forces
         && !module_claims(
             sim.houses(),
             sim.ext_modules(),
             owner,
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
-        )
-    {
+        );
+    if plans_strategy {
         army::strategy::assess(
             sim,
             rules,
@@ -432,25 +620,66 @@ fn think(
             &mut state.army,
             &mut log,
         );
-        if state.army.strategy.approach == Approach::LastStand {
-            state.wanted_building = None;
-            state.plan = army::last_stand::run(
-                sim,
+    }
+    // Units that see through disguises guard its buildings against enemy
+    // spies, apart from the army (`SpyWatch=`); the strategy above still
+    // counts them, and in a last stand every unit fights.
+    let watch = if controls_forces && state.army.strategy.approach != Approach::LastStand {
+        army::spy_watch::plan(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            tuning,
+            &state.army,
+        )
+    } else {
+        army::spy_watch::Watch::default()
+    };
+    army::spy_watch::mark(&mut view, &watch);
+    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+        .with_commander_control(tuning.commander_control)
+        .with_structure_avoidance(army::StructureAvoidance::new(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+        ));
+    if plans_strategy && state.army.strategy.approach == Approach::LastStand {
+        state.wanted_building = None;
+        state.plan = army::last_stand::run(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            tuning,
+            &mut state.army,
+            &mut orders,
+            &mut log,
+        );
+        if let Some(sw) = paradrop {
+            paradrop::drop(
+                sim.interner(),
                 rules,
                 &view,
                 &state.memory,
                 profiles,
                 tuning,
-                &mut state.army,
+                &state.army,
+                sw,
                 &mut orders,
                 &mut log,
             );
-            report(sim, owner, frame, log);
-            return orders.groups;
         }
+        report(sim, owner, frame, log);
+        return orders.groups;
     }
+    let mut outlook = army::reach::Outlook::default();
     if controls_forces {
-        army::think(
+        outlook = army::think_keeping(
             sim,
             rules,
             &view,
@@ -461,10 +690,51 @@ fn think(
             &mut orders,
             &destroyed_at,
             &mut dice,
+            memo,
+            broken_ends,
+            &mut log,
+        );
+        army::spy_watch::post(
+            sim,
+            &view,
+            profiles,
+            &mut state.army,
+            &mut orders,
+            &watch,
+            &mut log,
+        );
+        if let Some(sw) = paradrop {
+            paradrop::drop(
+                sim.interner(),
+                rules,
+                &view,
+                &state.memory,
+                profiles,
+                tuning,
+                &state.army,
+                sw,
+                &mut orders,
+                &mut log,
+            );
+        }
+    }
+    let mut orders = orders.without_structure_avoidance();
+    // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
+    // Nothing commits it yet to open a way it cannot drive.
+    if controls_forces && tuning.harvester_route {
+        harvester_route::route(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            routes,
+            raw_ore,
+            &|_, _| false,
+            &mut orders.groups,
             &mut log,
         );
     }
-    let orders = orders.without_structure_avoidance();
     if state.army.explore_again {
         state.army.explore_again = false;
         state.army.explore_frame = frame;
@@ -521,9 +791,14 @@ fn think(
                 model::distance_sq(tech.1, view.base_center) <= 45 * 45 && reachable_tech(tech)
             })
     };
+    // A bridge that joins its home to ore, or one on the way to the enemy
+    // whose hut it has yet to find, wants an engineer too (`MendRoutes=`).
+    let mends = &outlook.mends;
     let wants_engineer = wants_tech_engineer
         || (!has_engineer
             && (state.army.land_reach == Some(false) && !view.huts.is_empty()
+                || (tuning.mend_bridges && !mends.ore.is_empty())
+                || !mends.look.is_empty()
                 || tuning.mend_bridges
                     && view.huts.iter().any(|&(id, cell)| {
                         !army::blew(&state.army, cell)
@@ -534,7 +809,11 @@ fn think(
                                         <= MEND_WAY_CELLS * MEND_WAY_CELLS
                                 }))
                     })));
-    let land_reach = state.army.land_reach.unwrap_or(true);
+    // A way it mends or breaks open counts as open (`RepairableReach=`).
+    let land_reach = outlook
+        .land
+        .as_ref()
+        .map_or(state.army.land_reach.unwrap_or(true), army::reach::LandReach::open);
     let ferries = |object: &&view::Own| {
         object.kind == model::Kind::Transport
             && !object.in_team
@@ -764,6 +1043,10 @@ fn think(
         balance: tuning.balance_fronts,
         siege_pressure,
         wants_spy,
+        detector: watch
+            .short()
+            .then(|| army::spy_watch::detector(sim, rules, profiles, owner))
+            .flatten(),
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its

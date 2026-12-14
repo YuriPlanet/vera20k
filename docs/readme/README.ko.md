@@ -24,8 +24,13 @@ VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이�
 ## 다운로드 및 플레이
 
 1. Steam 또는 EA 앱에서 레드얼럿 2: 유리의 복수를 설치합니다.
-2. [릴리스 페이지](https://github.com/YuriPlanet/vera20k/releases)에서 사용하는 운영체제에 맞는 VERA20K를 다운로드합니다.
-3. 다운로드한 파일을 실행합니다. 게임을 자동으로 찾아 VERA20K를 전용 폴더에 설치합니다.
+2. [릴리스 페이지](https://github.com/YuriPlanet/vera20k/releases/latest)에서 사용하는 운영체제에 맞는 VERA20K를 다운로드합니다.
+3. 다운로드한 파일을 열고 안내에 따라 설치합니다.
+
+**Mac에서는** Windows에 설치한 유리의 복수 게임 폴더 전체를 Mac으로 복사합니다.
+Apple Silicon Mac은 파일 이름이 `macos-arm64.dmg`로 끝나는 파일을, Intel Mac은
+`macos-x64.dmg`로 끝나는 파일을 선택합니다. VERA20K를 응용 프로그램 폴더로 드래그한 후
+실행합니다. 게임 폴더를 묻는 창이 뜨면 `ra2md.mix`와 `ra2.mix`가 모두 들어 있는 폴더를 선택합니다.
 
 문제가 생겼다면 [도움말 페이지](https://vera20k.org/help)를 참고하세요.
 
@@ -88,7 +93,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # 실행 전에 VERA.INI을 편집하여 GameDir을 게임 폴더로 설정하세요:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 이제 게임이 시작됩니다. 개발과 테스트를 즐겨보세요!
@@ -189,7 +194,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [WebAssembly 미리보기](../en/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
 - [모드 제작 가이드](../en/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
 - [INI 프로필](../en/ini-roots.md): 규칙, 아트, AI 파일 선택.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md), [VeraX](../en/verax.md): 확장 기능 지원 범위와 제한 사항.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md): 확장 기능 지원 범위와 제한 사항.
 - [엔진 개요](../en/index.md): 코드 구조와 엔진의 구성 방식.
 - [개발자 도구](../../tools/README.md): 빌드, 테스트, 게임 리소스 분석.
 - [맵 테스트](../../tools/map_observation.md): 스크립트 시나리오, 스크린샷, 대전 관찰.

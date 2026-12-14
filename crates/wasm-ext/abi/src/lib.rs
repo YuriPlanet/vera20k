@@ -78,6 +78,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
         "ini_register",
         "(kind: i32, section: i32, name: ptr, len: i32, key: i32, out: ptr) -> status",
     ),
+    ("budget_left", "() -> i32"),
 ];
 
 /// `IniKind` (RFC 0001 appendix 8.3, enum 23): what `ini_register`
@@ -277,6 +278,10 @@ pub const PROPERTIES: &[&str] = &[
     "OnMap",
     // 0.5.0: 7.8 global, the house a bot module plays (RFC 0001 6j)
     "SeatHouse",
+    // 0.6.0: 7.1 objects and 7.6 cells, bridges: whether the object stands
+    // on a high bridge's deck, and the cell's standing bridge deck
+    "OnBridge",
+    "BridgeDeck",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

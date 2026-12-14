@@ -546,6 +546,7 @@ impl Simulation {
         if let Some(continuation) = continuation {
             continuation.restore(&mut self)?;
         }
+        self.rebuild_raw_infantry_counts();
 
         Ok((self, map_restore))
     }
@@ -572,8 +573,7 @@ impl Simulation {
         let mut owned: WireOwned =
             crate::util::save_codec::deserialize(&bytes).expect("deserialize simulation fixture");
         owned.sim.reseed_rngs_for_stock_load();
-        owned.manager_stores.install(&mut owned.sim);
-        ManagerStores::mirror_caches(&mut owned.sim);
+        owned.manager_stores.install_decoded(&mut owned.sim);
         owned.sim
     }
 

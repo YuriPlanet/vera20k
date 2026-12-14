@@ -1,6 +1,8 @@
 //! No-dependency SHA-256 for lower-layer retail-oracle fixtures.
 
-use std::fmt::Write as _;
+#[path = "sha256_hex.rs"]
+mod hex;
+pub use hex::digest_hex;
 
 pub struct Sha256 {
     state: [u32; 8],
@@ -201,15 +203,6 @@ pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     sha.finalize()
 }
 
-pub fn digest_hex(digest: [u8; 32]) -> String {
-    let mut output = String::with_capacity(64);
-    for byte in digest {
-        write!(&mut output, "{byte:02x}").expect("writing into String cannot fail");
-    }
-    output
-}
-
-// The client's build script includes this file, and knows no test group.
 #[cfg(test)] // shared by test groups
 mod tests {
     use super::sha256_hex;

@@ -610,6 +610,108 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: boo
     assert!(sim.map.dynamic_terrain_cells.is_empty());
 }
 
+/// A sonic wave's wall damage (`WaveClass::DamageArea`, `0x0075F46E`) has no
+/// cell-target detach sweep, so its firer keeps the destroyed wall's Cell as
+/// its target; Fix Original Gameplay Bugs sweeps it (Phobos `0x480EF6`).
+#[test]
+fn wave_destroyed_wall_keeps_its_attacker_on_the_ground_natively() {
+    wave_destroyed_wall_detaches_its_attacker_with(false);
+}
+
+#[test]
+fn fix_original_bugs_detaches_the_attacker_of_a_wave_destroyed_wall() {
+    wave_destroyed_wall_detaches_its_attacker_with(true);
+}
+
+fn wave_destroyed_wall_detaches_its_attacker_with(fix: bool) {
+    // AmbientDamage 10 is not below the wall's Strength 1, so DestroyOverlay
+    // skips its roll, and one level destroys a DamageLevels=1 wall.
+    let ini = crate::rules::ini_parser::IniFile::from_str(
+        "[CombatDamage]\nCollapseChance=0\n\
+         [InfantryTypes]\n\
+         [VehicleTypes]\n0=FIRER\n\
+         [AircraftTypes]\n[BuildingTypes]\n\
+         [OverlayTypes]\n0=WALLX\n\
+         [FIRER]\nStrength=100\nArmor=light\nPrimary=SONIC\n\
+         [SONIC]\nDamage=4\nAmbientDamage=10\nWarhead=WH\nIsSonic=yes\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [WALLX]\nWall=yes\nStrength=1\nDamageLevels=1\n",
+    );
+    let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("wall rules");
+    rules.general.fix_original_bugs = fix;
+    assert_eq!(rules.detaches_destroyed_wall_targets(), fix);
+    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
+    let mut sim = Simulation::new();
+    let firer_id = sim.substrate.allocate_stable_id();
+    insert_entity(&mut sim, firer_id, EntityCategory::Unit);
+    {
+        let firer = sim.substrate.entities.get_mut(firer_id).unwrap();
+        firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(firer_id)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Cell(4, 1)));
+    }
+    let cells = (0..4)
+        .flat_map(|ry| (0..6).map(move |rx| common_raw_terrain_cell(rx, ry, 1, false)))
+        .collect();
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(6, 4, cells));
+    let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(6, 4);
+    overlay.place_overlay(4, 1, registry.id_for_name("WALLX").unwrap(), 0);
+    sim.map.overlay_grid = Some(overlay);
+
+    let wave_id = sim.substrate.allocate_stable_id();
+    let mut wave = Wave::new_owned(
+        0,
+        firer_id,
+        TargetKind::Cell(4, 1),
+        ProjectileCoord::new(0, 0, 0),
+        ProjectileCoord::new(4 * 256, 256, 50),
+    );
+    wave.set_active_geometry_for_test(false);
+    wave.set_decaying_for_test(true);
+    wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
+    wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
+    wave.replace_recorded_cells(vec![WaveRecordedCell::real(4, 1)]);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.smudge_grid.as_ref(),
+        wave_id,
+        wave,
+    );
+
+    assert!(sim.object_ai_visit_one(
+        wave_id,
+        Some(&rules),
+        &mut ObjectAiCtx {
+            overlay_registry: Some(&registry),
+            ..ObjectAiCtx::default()
+        },
+    ));
+
+    assert_eq!(
+        sim.map.overlay_grid.as_ref().unwrap().cell(4, 1).overlay_id,
+        None,
+        "the wave destroyed the wall"
+    );
+    let target = sim
+        .substrate
+        .entities
+        .attack_target(firer_id)
+        .unwrap()
+        .target();
+    if fix {
+        assert_eq!(target, None, "the sweep drops the vanished wall");
+    } else {
+        assert_eq!(target, Some(TargetKind::Cell(4, 1)));
+    }
+}
+
 #[test]
 fn wave_fatal_death_weapon_starts_crater_with_live_smudge_authority() {
     assert_direct_fatal_death_weapon_starts_crater(false);

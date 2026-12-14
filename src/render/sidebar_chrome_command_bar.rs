@@ -7,7 +7,7 @@ pub struct CommandBarArt<T> {
     pub left_cap: [Option<T>; 3],
     pub right_cap: Option<T>,
     pub background: Option<T>,
-    pub buttons: [[Option<T>; 2]; 11],
+    pub buttons: [[Option<T>; 2]; crate::ui::sidebar::command_bar::COMMAND_NAMES.len()],
     pub slots: [Vec<Option<usize>>; 2],
 }
 
@@ -50,10 +50,16 @@ pub(super) fn load(
     // InitSideMixFiles534FA0 loads UIMD.INI before674650 installs ButtonList.
     let ini = crate::rules::retail_sources::select_uimd(route.asset_manager);
     let slots = ["AdvancedCommandBar", "MultiplayerAdvancedCommandBar"].map(|section| {
-        ini.as_ref()
+        let mut list = ini
+            .as_ref()
             .and_then(|ini| ini.section(section))
             .map(crate::ui::sidebar::command_bar::read_button_list)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // VERA's own buttons after UIMD's.
+        if crate::ui::sidebar::command_bar::vera_buttons_shown() {
+            list.extend(crate::ui::sidebar::command_bar::VERA_COMMANDS.map(Some));
+        }
+        list
     });
     CommandBarArt {
         spacer: piece("Rail", 0),
@@ -62,9 +68,26 @@ pub(super) fn load(
         background: piece("Slot", 0),
         // TabClass::LoadSHPs @ 0x006D02B0 loads Button00..Button24.SHP
         // (FreeSHPs @ 0x006D0270 frees them), indexed by command; only the
-        // 11 command names (6CFCC0) can take a slot, so 11..24 never draw.
+        // 11 command names (6CFCC0) can take a slot, so the retail files
+        // past Button10 never draw; VERA's own commands (11..13) are drawn
+        // on the side's Button00 instead.
         buttons: std::array::from_fn(|id| {
-            std::array::from_fn(|frame| render(&format!("Button{id:02}.SHP"), frame))
+            if id < crate::ui::sidebar::command_bar::STOCK_COMMANDS {
+                return std::array::from_fn(|frame| render(&format!("Button{id:02}.SHP"), frame));
+            }
+            if !crate::ui::sidebar::command_bar::vera_buttons_shown() {
+                return [None, None];
+            }
+            let side = if theme == SidebarTheme::Allied {
+                super::command_glyphs::GlyphSide::Allied
+            } else {
+                super::command_glyphs::GlyphSide::Soviet
+            };
+            let drawn = route.decode("Button00.SHP", |asset| {
+                let shp = parse_sidebar_shape(route.asset_manager, asset.bytes)?;
+                super::command_glyphs::button(&shp, side, id)
+            });
+            std::array::from_fn(|frame| render_shp(drawn.as_ref()?, palette, frame))
         }),
         slots,
     }

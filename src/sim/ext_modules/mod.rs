@@ -81,8 +81,8 @@ use vera20k_wasm_ext::{
 
 // Re-export pure state types and submodules from `vera20k-sim::sim::ext_state`.
 pub use crate::sim::ext_state::{
-    BOT_FRAME_BUDGET, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided, DynHasher,
-    ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
+    BOT_FRAME_BUDGET, BotHelp, ClientNotify, ClientOutbox, ClientSimEvent, DecideAsk, Decided,
+    DynHasher, ExtDriverVTable, ExtModules, ExtRuntimeBackend, ExtRuntimeSlot, FIRST_DECLARED_VAR,
     FRAME_BUDGET, HOUSE_REF_BIT, LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME,
     MAX_UNITS_PER_FRAME, MIN_BUDGET, MODULE_HANDLE_BIT, Modifier, ModifierOp, ModifierStore,
     ModuleEvent, ModuleOffer, ModuleSource, ONCE_BUDGET, PageDigests, PendingOrder, REF_GLOBAL,
@@ -108,6 +108,7 @@ pub mod messages;
 pub mod orders;
 pub mod projectiles;
 mod props;
+mod random;
 mod rules;
 mod supers;
 mod triggers;
@@ -292,6 +293,8 @@ pub(crate) struct ExtRuntime {
     /// (frame, notifications sent) per source, for
     /// [`MAX_NOTIFIES_PER_FRAME`].
     pub(crate) notify_count: [(u32, u32); 2],
+    /// What each bot did for its own house ([`BotHelp`]), in slot order.
+    pub(crate) bot_help: Vec<(ModuleSource, BotHelp)>,
 }
 
 impl ExtRuntimeBackend for ExtRuntime {
@@ -308,6 +311,10 @@ impl ExtRuntimeBackend for ExtRuntime {
 
     fn last_frame_ops(&self) -> Vec<u64> {
         self.slots.iter().map(|s| s.last_frame_ops).collect()
+    }
+
+    fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)> {
+        self.bot_help.clone()
     }
 
     fn snapshot_slots(&self) -> Vec<SavedSlot> {
@@ -609,6 +616,30 @@ impl Host<'_, '_> {
             ModuleSource::Bot(seat) => self.sim.ext_modules().claims().bot_house(seat),
             _ => None,
         }
+    }
+
+    /// Counts a call with which the calling bot helped its own house
+    /// ([`BotHelp`]); nothing for the mod's and the map's modules.
+    fn count_bot_help(&mut self, count: impl FnOnce(&mut BotHelp)) {
+        if !self.source.is_bot() {
+            return;
+        }
+        let source = self.source;
+        let helped = &mut ext_runtime_mut(self.sim.ext_modules_mut()).bot_help;
+        let at = match helped.binary_search_by_key(&source, |(source, _)| *source) {
+            Ok(at) => at,
+            Err(at) => {
+                helped.insert(at, (source, BotHelp::default()));
+                at
+            }
+        };
+        count(&mut helped[at].1);
+    }
+
+    /// Compare the full reference so a high house index cannot alias the
+    /// bot's seat when a 32-bit host decodes it into a `usize`.
+    fn is_seat_house(&self, reference: i64) -> bool {
+        self.seat_house().map(house_ref) == Some(reference)
     }
 
     /// Whether object `id` belongs to the calling bot's house.
@@ -941,7 +972,7 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn random(&mut self, lo: i32, hi: i32) -> i32 {
-        self.rng.next_range_i32_inclusive(lo, hi)
+        random::module_random(self.rng, lo, hi)
     }
 
     /// Appendix 1.1 `log`: a line in the in-game log. It goes to the game's
@@ -1025,11 +1056,15 @@ impl SimHost for Host<'_, '_> {
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
         let name = property_name(prop).unwrap_or_default();
-        // A bot writes its own house's `ControlDomains` and its own
-        // objects' `Mission`, and nothing else (RFC 0001 6j).
+        // A bot writes its own house's `ControlDomains`, `InstantProduction`
+        // and `IgnorePrerequisites`, its objects' `Mission` and its triggers'
+        // `Enabled` (RFC 0001 6j).
         if self.source.is_bot() {
             let own = match (decode_ref(reference)?, name) {
-                (Some(Ref::House(index)), "ControlDomains") => self.seat_house() == Some(index),
+                (
+                    Some(Ref::House(_)),
+                    "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
+                ) => self.is_seat_house(reference),
                 (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
                 (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
                 _ => false,
@@ -1045,7 +1080,14 @@ impl SimHost for Host<'_, '_> {
             match name {
                 "ControlDomains" => return self.write_control_domains(index, value),
                 "IgnorePrerequisites" | "InstantProduction" => {
-                    return self.write_house_controls(index, name, value);
+                    let written = self.write_house_controls(index, name, value);
+                    if value != 0 && matches!(written, Ok(Status::Ok)) {
+                        self.count_bot_help(|help| match name {
+                            "IgnorePrerequisites" => help.ignore_prerequisites += 1,
+                            _ => help.instant_production += 1,
+                        });
+                    }
+                    return written;
                 }
                 _ => {}
             }
@@ -1208,7 +1250,8 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
-        if self.source.is_bot() {
+        // A bot runs one action: `AddMoney` on its own house (RFC 0001 6j).
+        if self.source.is_bot() && (kind != ACTION_ADD_MONEY || !self.is_seat_house(target)) {
             return Ok((0, Status::Refused));
         }
         let context = ActionContext {
@@ -1219,7 +1262,14 @@ impl SimHost for Host<'_, '_> {
             trigger_house: None,
             source: self.source,
         };
-        run_action(self.sim, kind, target, params, context)
+        let done = run_action(self.sim, kind, target, params, context);
+        if kind == ACTION_ADD_MONEY && matches!(done, Ok((_, Status::Ok))) {
+            self.count_bot_help(|help| {
+                help.add_money += 1;
+                help.add_money_credits = help.add_money_credits.saturating_add(params.value);
+            });
+        }
+        done
     }
 
     fn trigger_create(
@@ -1383,6 +1433,9 @@ const READABLE: &[&str] = &[
     "OnMap",
     "UnderConstruction",
     "Parasite",
+    // Bridges (props.rs, cells.rs; RFC 0001 0.6.0).
+    "OnBridge",
+    "BridgeDeck",
     // Objects past the first set (props.rs).
     "Cloaked",
     "NearbyEnemyCount",
@@ -1711,7 +1764,7 @@ impl Reader<'_> {
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
             "Index" => index as i64,
-            "Money" => i64::from(house.economy().credits()),
+            "Money" => i64::from(house.economy().available_money()),
             "PowerOutput" => i64::from(output),
             "PowerDrain" => i64::from(drain),
             "LowPower" => i64::from(power.is_some_and(|p| p.low_power())),
@@ -2399,6 +2452,7 @@ impl SimExtRuntime for Simulation {
                 Err(fault) => disable_ext_module(self, index, Export::Frame, fault),
             }
         }
+        clear_stopped_bot_house_queues(self, rules, frame_effects);
         // This frame's share of every module's memory digests, a stopped
         // module's frozen memory included (RFC 15.1, item 7).
         for slot in ext_slots_mut(self.ext_modules_mut()) {
@@ -2594,12 +2648,42 @@ fn stop_reason(reason: String, last_log: Option<&str>) -> String {
     format!("{reason}; its last log line: {cut:?}")
 }
 
+/// The native AI plays a stopped bot's house (RFC 0001 6j). Each frame, a
+/// house queue there whose product its commander did not order goes,
+/// refunded as a cancel refunds it
+/// (`production::abandon_uncommanded_house_queues`): the VERA AI commander
+/// delivers only what it ordered and would wait behind it. A bot stops only
+/// in the module phase, as it decides nothing, so what it left goes the frame
+/// it stops; a build it queued behind one of the commander's goes once it
+/// leads its queue. A house whose `Production` is still claimed is left
+/// alone: a save from before 0.5.3 keeps a stopped bot's claims.
+fn clear_stopped_bot_house_queues(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    let claims = sim.ext_modules().claims();
+    let houses: Vec<_> = ext_slots(sim.ext_modules())
+        .iter()
+        .filter(|slot| slot.disabled.is_some())
+        .filter_map(|slot| match slot.source {
+            ModuleSource::Bot(seat) => claims.bot_house(seat),
+            _ => None,
+        })
+        .filter(|&index| claims.mask(index) & vera20k_wasm_ext::DOMAIN_PRODUCTION == 0)
+        .filter_map(|index| sim.houses().order().get(index).copied())
+        .collect();
+    for owner in houses {
+        crate::sim::production::abandon_uncommanded_house_queues(sim, rules, owner, frame_effects);
+    }
+}
+
 /// Stops a module for good. Its completed effects stay (RFC section 3).
 pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fault: Fault) {
     let slot = &mut ext_slots_mut(sim.ext_modules_mut())[index];
     let reason = match slot.source {
         ModuleSource::Bot(_) => format!(
-            "{} stopped in {}: {fault}; its house stands idle",
+            "{} stopped in {}: {fault}; the native AI takes over its house",
             module_label(slot.source, slot.name.as_deref()),
             export.name()
         ),
@@ -2615,8 +2699,9 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
     // not change here; a house claimed earlier in this object pass is
     // seated, with its sight, at the pass's end (`settle_module_seats`).
-    // A bot keeps its seat's claims: its house stands idle, so a match
-    // between bots never hands a stopped bot's seat to the native AI
-    // (RFC 0001 6j).
+    // A bot's too: the native AI plays on for its seat, so a match between
+    // bots ends even when one stops; the house stays the bot seat's, so no
+    // other module claims it, and the phase's end clears the house queues
+    // the bot left (`clear_stopped_bot_house_queues`, RFC 0001 6j).
     sim.retire_ext_module_source(source, reason);
 }

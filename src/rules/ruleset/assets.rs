@@ -51,6 +51,7 @@ impl RuleSet {
             }
             buildings_checked += 1;
             obj.hidden_occupancy = art.building_hidden_occupancy_profile(&obj.id, art_key);
+            obj.project_phobos_aircraft_docking_dir_default_to_pose_dir(art);
             // +EF0 and ToOverlay are supplied by the sole pass owner in
             // from_processed_rules. Repeating461225 here changes late
             // constructor-only types and loses retained state when
@@ -586,7 +587,9 @@ impl RuleSet {
         self.buildup_assets.insert_sell_rate_for_test(type_id, rate);
     }
 
-    /// Raw SHP header count used by `TerrainClass::AI` midpoint timing.
+    /// Raw SHP header count `TerrainClass::AI` reads: stock's spawner
+    /// midpoint, Phobos's animated `Stage` reset and the `Frames / 2`
+    /// collapse end.
     pub fn terrain_spawner_frame_count(&self, name: &str) -> Option<u16> {
         self.terrain_assets.frame_count(name)
     }

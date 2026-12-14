@@ -113,6 +113,31 @@ pub struct TerrainObjectType {
     /// spawner keeps its own-cell-neighbour spread and Riparius fallback.
     #[serde(default = "PhobosSpawnsTiberium::ctor")]
     pub spawns_tiberium_ext: PhobosSpawnsTiberium,
+    /// Phobos `TerrainTypeExt`'s animated-terrain and destroy-effect fields.
+    /// Read in the same pass as `spawns_tiberium_ext`; the per-game Phobos
+    /// switch decides whether the simulation consumes them.
+    #[serde(default = "PhobosTerrainExt::ctor")]
+    pub phobos_terrain_ext: PhobosTerrainExt,
+    /// Phobos `TerrainTypeExt::IsPassable` (`Nullable<bool>`). `None` takes
+    /// `[General] Tibtree.IsPassable` for a `SpawnsTiberium=yes` type and
+    /// `Terrain.IsPassable` otherwise (`Extensions/TerrainType/Hooks.Passable.cpp`,
+    /// hook `0x71C110`).
+    #[serde(default)]
+    pub is_passable: Option<bool>,
+    /// Phobos `TerrainTypeExt::CanBeBuiltOn` (`Nullable<bool>`). `None` takes
+    /// the matching `Tibtree.CanBeBuiltOn`/`Terrain.CanBeBuiltOn` default.
+    #[serde(default)]
+    pub can_be_built_on: Option<bool>,
+    /// Phobos `TerrainTypeExt::HasCrumblingFrames` (`Valueable<bool>`, default
+    /// false): a lethal hit starts the collapse frames instead of UnInit'ing
+    /// the object in the damage call (`0x71BB2C`).
+    #[serde(default)]
+    pub has_crumbling_frames: bool,
+    /// Phobos `TerrainTypeExt::CrumblingSound` (`ValueableIdx<VocClass>`),
+    /// bound from the type's own Rules section and played once when the
+    /// collapse starts. `None` is the invalid Voc index.
+    #[serde(default)]
+    pub crumbling_sound: Option<String>,
     /// TerrainType+2B8 is null after71DAF1, independently of index+298.
     /// ReadINI71DF96 and saved Load71E22D bind that index's static list.
     #[serde(default = "legacy_bound_terrain_field")]
@@ -205,6 +230,11 @@ impl TerrainObjectType {
             occupy_list_bound: read_state.has_occupy_list(),
             shape_requested: image.theater() || !image.shp_loads().is_empty(),
             spawns_tiberium_ext: PhobosSpawnsTiberium::ctor(),
+            phobos_terrain_ext: PhobosTerrainExt::ctor(),
+            is_passable: None,
+            can_be_built_on: None,
+            has_crumbling_frames: false,
+            crumbling_sound: None,
         };
         read_state.project_into(&mut terrain, image);
         terrain
@@ -300,10 +330,51 @@ impl TerrainObjectType {
         // TerrainRead71DEBB inherits ObjectRead5F93E4: own Rules section,
         // ReadString128, registered Voc lookup, current-ID retention on misses.
         self.ambient_sound = sounds.read_rules_reference(section, "AmbientSound", None);
+        // Phobos `TerrainTypeExt::LoadFromINI` reads CrumblingSound through
+        // `ValueableIdx<VocClass>`; a missing or unknown name retains the
+        // current reference, and finding the key turns the Phobos switch on.
+        self.crumbling_sound = crate::rules::phobos_switch::phobos_read(|| {
+            sounds.read_rules_reference(section, "CrumblingSound", self.crumbling_sound.clone())
+        });
     }
 
     pub fn ambient_sound(&self) -> Option<&str> {
         self.ambient_sound.as_deref()
+    }
+
+    pub fn crumbling_sound(&self) -> Option<&str> {
+        self.crumbling_sound.as_deref()
+    }
+
+    /// Phobos `Body.cpp`'s per-type `IsPassable.Get(fallback)`: the fallback is
+    /// chosen by `SpawnsTiberium`, never by the art or the theater.
+    pub fn is_passable(&self, tibtree_default: bool, terrain_default: bool) -> bool {
+        self.is_passable.unwrap_or(if self.spawns_tiberium {
+            tibtree_default
+        } else {
+            terrain_default
+        })
+    }
+
+    /// The `CanBeBuiltOn` projection with the same per-`SpawnsTiberium`
+    /// global default.
+    pub fn can_be_built_on(&self, tibtree_default: bool, terrain_default: bool) -> bool {
+        self.can_be_built_on.unwrap_or(if self.spawns_tiberium {
+            tibtree_default
+        } else {
+            terrain_default
+        })
+    }
+
+    /// Phobos `HasDamagedFrames=`: the draw threshold and the default
+    /// animation-length quarter (`0x71C1FE`, `0x71C84D`).
+    pub fn has_damaged_frames(&self) -> bool {
+        self.phobos_terrain_ext.has_damaged_frames
+    }
+
+    /// Phobos `AnimationLength=`: the animated `Stage` reset value.
+    pub fn animation_length(&self) -> Option<i32> {
+        self.phobos_terrain_ext.animation_length
     }
 }
 
@@ -375,6 +446,70 @@ impl PhobosSpawnsTiberium {
     }
 }
 
+/// Phobos `TerrainTypeExt`'s animated-terrain and destroyed-object fields
+/// (`src/Ext/TerrainType/Body.{h,cpp}`). They are read by the same
+/// `TerrainTypeClass_LoadFromINI @ 0x0071E0A6` hook as
+/// [`PhobosSpawnsTiberium`], after the five `SpawnsTiberium.*` reads.
+/// `DestroyAnim` and `DestroySound` default to none; `AnimationLength` is
+/// `Nullable<int>` and has no value until a key names one; damaged frames
+/// default off.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PhobosTerrainExt {
+    /// `DestroyAnim=`: an `AnimTypeClass*` list; Phobos chooses one entry with
+    /// `ScenarioClass::Random.RandomRanged(0, len - 1)` when the object dies.
+    pub destroy_anim: Vec<String>,
+    /// `DestroySound=`: the `VocClass` played at the object's coordinates.
+    /// `None` is Phobos' -1.
+    pub destroy_sound: Option<String>,
+    /// `AnimationLength=`: the frame value at which `TerrainClass_AI_Animated`
+    /// resets. `None` keeps the image-derived default.
+    pub animation_length: Option<i32>,
+    /// `HasDamagedFrames=`: makes the default animation length a quarter of
+    /// the image's frames instead of half. Only the length default is consumed
+    /// here; damaged-frame drawing remains a separate Phobos mechanism.
+    pub has_damaged_frames: bool,
+}
+
+impl PhobosTerrainExt {
+    /// `TerrainTypeExt`'s member initializers for these fields.
+    pub const fn ctor() -> Self {
+        Self {
+            destroy_anim: Vec::new(),
+            destroy_sound: None,
+            animation_length: None,
+            has_damaged_frames: false,
+        }
+    }
+
+    /// The reads in `TerrainTypeExt::LoadFromINI` order after the ore-spawner
+    /// block. `destroy_anim` is the already-resolved list for this pass
+    /// (`None` means the key was absent, so the retained list stays).
+    /// `find_sound` resolves a `VocClass` name without allocating; an unknown
+    /// name retains the previous reference, while an explicit blank sentinel
+    /// clears it.
+    pub fn read_pass(
+        &mut self,
+        section: &IniSection,
+        destroy_anim: Option<Vec<String>>,
+        mut find_sound: impl FnMut(&str) -> Option<String>,
+    ) {
+        crate::rules::phobos_switch::phobos_read(|| {
+            if let Some(destroy_anim) = destroy_anim {
+                self.destroy_anim = destroy_anim;
+            }
+            self.destroy_sound = section.read_phobos_index_reference(
+                "DestroySound",
+                self.destroy_sound.take(),
+                |name| find_sound(name),
+            );
+            self.has_damaged_frames =
+                section.read_bool("HasDamagedFrames", self.has_damaged_frames);
+            self.animation_length =
+                section.read_phobos_nullable_int("AnimationLength", self.animation_length);
+        });
+    }
+}
+
 /// The two relevant native inputs in one admitted TerrainTypeClass::ReadINI
 /// pass. Image is the inherited ObjectTypeClass `+0x1F8` buffer; its asset
 /// color is deferred until the existing terrain asset binding phase.
@@ -405,6 +540,14 @@ pub struct TerrainTypeReadState {
     /// per-pass retention belongs to this state, not the merged section.
     #[serde(default = "PhobosSpawnsTiberium::ctor")]
     spawns_tiberium_ext: PhobosSpawnsTiberium,
+    #[serde(default = "PhobosTerrainExt::ctor")]
+    phobos_terrain_ext: PhobosTerrainExt,
+    #[serde(default)]
+    is_passable: Option<bool>,
+    #[serde(default)]
+    can_be_built_on: Option<bool>,
+    #[serde(default)]
+    has_crumbling_frames: bool,
 }
 
 impl TerrainTypeReadState {
@@ -420,6 +563,10 @@ impl TerrainTypeReadState {
             is_veinhole: false,
             legal_target: false,
             spawns_tiberium_ext: PhobosSpawnsTiberium::ctor(),
+            phobos_terrain_ext: PhobosTerrainExt::ctor(),
+            is_passable: None,
+            can_be_built_on: None,
+            has_crumbling_frames: false,
         }
     }
 
@@ -498,15 +645,40 @@ impl TerrainTypeReadState {
         terrain
             .spawns_tiberium_ext
             .clone_from(&self.spawns_tiberium_ext);
+        terrain
+            .phobos_terrain_ext
+            .clone_from(&self.phobos_terrain_ext);
+        terrain.is_passable = self.is_passable;
+        terrain.can_be_built_on = self.can_be_built_on;
+        terrain.has_crumbling_frames = self.has_crumbling_frames;
     }
 
     /// The `TerrainTypeExt::LoadFromINI @ 0x0071E0A6` half of this ReadINI pass.
+    /// `destroy_anim` is resolved once by the caller from this pass's
+    /// `DestroyAnim=` list so the extension retains it with the same per-pass
+    /// order as the other fields.
     pub(crate) fn read_phobos_pass(
         &mut self,
         section: &crate::rules::ini_parser::IniSection,
         find_particle: impl FnMut(&str) -> Option<String>,
+        destroy_anim: Option<Vec<String>>,
+        find_sound: impl FnMut(&str) -> Option<String>,
     ) {
+        crate::rules::phobos_switch::phobos_read(|| {
+            // `TerrainTypeExt::LoadFromINI`'s own fields after the
+            // SpawnsTiberium block: IsPassable, CanBeBuiltOn, HasCrumblingFrames
+            // (CrumblingSound binds through the sound binder). `AnimationLength`
+            // and `HasDamagedFrames` belong to `PhobosTerrainExt` below, which
+            // already owns the destroy-effect and animation fields.
+            self.is_passable = section.read_phobos_nullable_bool("IsPassable", self.is_passable);
+            self.can_be_built_on =
+                section.read_phobos_nullable_bool("CanBeBuiltOn", self.can_be_built_on);
+            self.has_crumbling_frames =
+                section.read_bool("HasCrumblingFrames", self.has_crumbling_frames);
+        });
         self.spawns_tiberium_ext.read_pass(section, find_particle);
+        self.phobos_terrain_ext
+            .read_pass(section, destroy_anim, find_sound);
     }
 
     fn has_occupy_list(&self) -> bool {

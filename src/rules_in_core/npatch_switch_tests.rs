@@ -123,16 +123,62 @@ fn a_save_restores_the_launch_setting() {
     assert!(restored.npatch_fixes());
 }
 
-/// An out-of-range `OverlayWalls=` entry refuses the whole key instead of
-/// dropping one slot and shifting every later Side's wall.
 #[test]
 fn an_invalid_overlay_wall_keeps_the_stock_side_mapping() {
+    for walls in [
+        ",26,243,250",
+        "2,26,,250",
+        "2,26,   ,250",
+        "2,26,243,",
+        "2,26,abc,250",
+        "2,26,243,999,251",
+        "2,26,256,250",
+        "2,26,0x1,250",
+        "2,26,1a,250",
+        "2,26,-1,250",
+    ] {
+        let rules = rules_with(
+            &format!("[General]\nOverlayWalls={walls}\n"),
+            NpatchSetting::Auto,
+        );
+        let types = &rules.general.building_types;
+        assert!(types.overlay_walls.is_empty(), "{walls}");
+        assert_eq!(types.wall_overlay_for_side(2), 243);
+        assert_eq!(types.wall_overlay_for_side(3), 250);
+        assert!(!types.is_wall_overlay(0));
+    }
     let rules = rules_with(
-        "[General]\nOverlayWalls=2,999,243,250\n",
+        "[General]\nOverlayWalls= 2, 26, 0, 255\n",
         NpatchSetting::Auto,
     );
-    assert!(rules.general.building_types.overlay_walls.is_empty());
-    assert_eq!(rules.general.building_types.wall_overlay_for_side(1), 26);
+    assert_eq!(rules.general.building_types.overlay_walls, [2, 26, 0, 255]);
+}
+
+#[test]
+fn a_malformed_later_wall_list_keeps_the_entire_previous_mapping() {
+    use crate::rules::native_processing::RulesLayerKind;
+
+    let mut stack =
+        RulesLayerStack::new(IniFile::from_str("[General]\nOverlayWalls=2,26,41,42,43\n"));
+    stack.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[General]\nOverlayWalls=2,26,,55\n"),
+    );
+    // A generated value can exceed the normal text loader's line limit.
+    // Truncating before parsing would turn this into a valid shorter list.
+    let mut scenario = IniFile::from_str("[General]\n");
+    scenario
+        .projection_section_mut("General")
+        .set("OverlayWalls", &format!("2,26,77{},bad", " ".repeat(512)));
+    stack.push(RulesLayerKind::Scenario, scenario);
+    let rules = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
+    let types = &rules.general.building_types;
+    assert!(rules.npatch());
+    assert_eq!(types.overlay_walls, [2, 26, 41, 42, 43]);
+    assert_eq!(types.wall_overlay_for_side(2), 41);
+    assert_eq!(types.wall_overlay_for_side(4), 43);
+    assert!(types.is_wall_overlay(42));
+    assert!(!types.is_wall_overlay(55));
 }
 
 /// NPatch's generic gate, overlay-wall and random-country keys are read as

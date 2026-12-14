@@ -52,6 +52,11 @@ types when `[General] UnitPowerDrain=yes`: each live instance's positive supply
 is replaced through `BuildingTypeExt::GetUnitPower`, while its drain is kept.
 See [unit power](phobos-unit-power.md#power-plant-enhancers-on-units).
 
+`PowerPlant.DamageFactor` is read only from `[BuildingType]`; a same-named key
+on a unit or aircraft type is ignored and does not turn Phobos on. At half
+health a 300-output plant with factor 0.5 outputs 225: the 150 lost output is
+scaled by 0.5 before it is subtracted. Factor 0.0 keeps the full 300.
+
 While a building is being placed, each of the current player's active
 enhancers that names the placing type and has a range draws its range ring,
 when both switches are on and the enhancer is within 1.5 ranges of the

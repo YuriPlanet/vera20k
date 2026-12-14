@@ -448,12 +448,15 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 // Control: omitting only that fold returns the previous value, with every
 // actor observation, all three RNG streams and every other hash-owner digest
 // unchanged. Previous: 0x3A0E_D950_8413_8E77.
+// #6275 hashes navigation in fixed regions and batches hierarchy cell IDs.
+// Restoring only those two folds recovered both stock path baselines,
+// including 0x6804_F700_0F28_EB04 with the corridor enabled.
 fn original_path_baseline_hash(ares: bool) -> u64 {
     if ares {
         0x949A_7C55_B2F8_4F0B
     } else {
-        // Ground order (`DisplayLayers::submit`) plus radiation site folds.
-        0xE885_E068_703E_7775
+        // Before the navigation hash change this was 0xE885_E068_703E_7775.
+        0xCC46_4D08_EE72_B6A8
     }
 }
 
@@ -464,7 +467,7 @@ fn replay_hash_stable_through_slice6() {
     // Corridor A* changes the tank's fourth and fifth path directions.
     // The GI approaches the same cell from an eastward first step instead
     // of northeast. Both routes consume the same three RNG streams below.
-    check_retask_replay(&rules, "slice6", 0x6804_F700_0F28_EB04);
+    check_retask_replay(&rules, "slice6", 0x92C9_72D6_20E3_DC03);
     rules.general.astar_corridor = false;
     check_retask_replay(
         &rules,

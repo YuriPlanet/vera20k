@@ -369,6 +369,8 @@ pub enum Response {
         /// The lobby offers `campaign_rooms`.
         campaign_rooms: bool,
         official_rulesets: bool,
+        /// The lobby offers `auto_ready_option`.
+        auto_ready_option: bool,
     },
     LoginFailed {
         attempt: u64,
@@ -451,9 +453,9 @@ pub(super) use crate::app::lobby_http::USER_AGENT;
 // The server retains1024 events and returns at most256 at a time. Permit
 // concurrent arrivals too, but never release cleanup on a partial history.
 const MAX_CLEANUP_DRAIN_BATCHES: usize = 8;
-// After `timing_confirmed` a spawned match's only event is `relay_renewed`, in
-// the reply to its own `renew_relay`. This poll recovers a reply that was lost.
-const SPAWNED_MATCH_POLL: Duration = Duration::from_secs(60);
+// After `timing_confirmed` a spawned match polls at a short interval so host
+// spectator offers and watcher kicks arrive promptly alongside relay renewals.
+const SPAWNED_MATCH_POLL: Duration = Duration::from_secs(5);
 // About three lines of the 0xD0 box body, which also holds the download link.
 const MAX_UPGRADE_MESSAGE_CHARS: usize = 160;
 // The failed polls, 2+4+8+16+30 s apart, after which a player outside a
@@ -465,7 +467,7 @@ const LOBBY_LOST_POLLS: u8 = 6;
 /// too, since a browser cannot set the User-Agent released games name it in.
 /// The browser's gateway forwards only the headers it lists
 /// (tools/wasm/gateway/server.mjs).
-fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String); 7] {
+fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String); 8] {
     [
         (
             "Vera-Version",
@@ -475,6 +477,7 @@ fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String
         ("Vera-Quick-Match", "1".to_owned()),
         ("Vera-Host-Handover", "1".to_owned()),
         ("Vera-Watch-AI", "1".to_owned()),
+        ("Vera-All-Games", "1".to_owned()),
         ("Vera-Language", crate::i18n::selected_language()),
         ("Vera-Changes", changes.to_owned()),
     ]
@@ -652,6 +655,14 @@ impl RequestFailure {
             Some("watchers_full") if status == 409 => Self::ChannelRejected {
                 status,
                 code: crate::app::services_protocol::WATCHERS_FULL,
+            },
+            Some("watch_kicked") if status == 403 => Self::ChannelRejected {
+                status,
+                code: crate::app::services_protocol::WATCH_KICKED,
+            },
+            Some("watch_banned") if status == 403 => Self::ChannelRejected {
+                status,
+                code: crate::app::services_protocol::WATCH_BANNED,
             },
             Some("invalid_options") if status == 400 => Self::InvalidOptions,
             Some("stale_revision") if status == 409 => Self::StaleRevision,
@@ -1437,6 +1448,7 @@ macro_rules! serial_driver {
                                 motd: session.motd,
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
                                 official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
+                                auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
                                 sign_in_token: session
                                     .sign_in_token
@@ -1479,6 +1491,9 @@ macro_rules! serial_driver {
                     probes.reset();
                     client.adopt_session(token, cursor, resume, watch);
                     failed_polls = 0;
+                    if watch {
+                        next_poll = Instant::now() + SPAWNED_MATCH_POLL;
+                    }
                 }
             }
             Some(Request::PollEvents) => {
@@ -1626,6 +1641,23 @@ macro_rules! serial_driver {
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let streaming = false;
+        if client.token.is_some()
+            && client.watching
+            && !client.abandoned
+            && !client.watch_refused
+            && !streaming
+            && Instant::now() >= next_poll
+        {
+            let result = platform_await!(client
+                .request(&format!("/v1/events?after={}", client.cursor), None))
+                .and_then(|value| client.batch(value, &output));
+            if let Err(error) = result
+                && watch_renewal_refused(&error)
+            {
+                client.watch_refused = true;
+            }
+            next_poll = Instant::now() + SPAWNED_MATCH_POLL;
+        }
         if client.token.is_some()
             && !client.watching
             && !client.abandoned
@@ -1804,6 +1836,23 @@ mod tests {
         assert_eq!(
             stale.command_failure("map_status"),
             CommandFailure::StaleRevision
+        );
+        // Host spectator removal / ban on watch commands map to distinct codes.
+        let watch_kicked = RequestFailure::response(403, br#"{"error":{"code":"watch_kicked"}}"#);
+        assert_eq!(
+            watch_kicked.command_failure("watch"),
+            CommandFailure::Rejected(crate::app::services_protocol::WATCH_KICKED)
+        );
+        let watch_banned = RequestFailure::response(403, br#"{"error":{"code":"watch_banned"}}"#);
+        assert_eq!(
+            watch_banned.command_failure("watch"),
+            CommandFailure::Rejected(crate::app::services_protocol::WATCH_BANNED)
+        );
+        // Sign-in headers advertise Vera-All-Games so every room and match is listed.
+        assert!(
+            sign_in_headers("0.5.0:test", "en")
+                .iter()
+                .any(|(name, value)| *name == "Vera-All-Games" && *value == "1")
         );
     }
 

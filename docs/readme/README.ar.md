@@ -24,8 +24,13 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 ## التنزيل واللعب
 
 1. ثبّت Red Alert 2: Yuri's Revenge من Steam أو تطبيق EA.
-2. نزّل VERA20K لنظامك من [صفحة الإصدارات](https://github.com/YuriPlanet/vera20k/releases).
-3. افتح الملف الذي نزّلته. سيعثر على لعبتك ويثبّت VERA20K في مجلد خاص به.
+2. نزّل VERA20K لنظامك من [صفحة الإصدارات](https://github.com/YuriPlanet/vera20k/releases/latest).
+3. افتح الملف الذي نزّلته واتبع تعليمات التثبيت.
+
+**على جهاز Mac**، انسخ مجلد لعبة Yuri’s Revenge بالكامل من جهاز Windows المثبّتة عليه اللعبة.
+اختر الملف الذي ينتهي اسمه بـ `macos-arm64.dmg` إذا كان جهازك مزوّدًا بشريحة Apple،
+أو بـ `macos-x64.dmg` إذا كان مزوّدًا بمعالج Intel. اسحب VERA20K إلى مجلد «التطبيقات» ثم افتحه.
+إذا طُلب منك تحديد مجلد اللعبة، فاختر المجلد الذي يحتوي على الملفين `ra2md.mix` و`ra2.mix` معًا.
 
 هل واجهتك مشكلة؟ راجع [صفحة المساعدة](https://vera20k.org/ar/help).
 
@@ -91,7 +96,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # عدّل VERA.INI واضبط GameDir على مجلد اللعبة قبل التشغيل:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 </div>
@@ -216,7 +221,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [معاينة WebAssembly](../en/wasm.md): بنية اختيارية للعب الفردي تعمل في المتصفح.
 - [دليل التعديلات](../en/modding.md): ما تستطيع التعديلات فعله وما لا تستطيعه، وكيف يختلف VERA20K عن اللعبة الأصلية.
 - [ملفات تعريف INI](../en/ini-roots.md): اختيار ملفات القواعد والرسوم والذكاء الاصطناعي.
-- [Ares](../en/ares.md) و[Phobos](../en/phobos.md) و[Kratos](../en/kratos.md) و[NPatch](../en/npatch.md) و[VeraX](../en/verax.md): دعم الإضافات وحدوده.
+- [Ares](../en/ares.md) و[Phobos](../en/phobos.md) و[Kratos](../en/kratos.md) و[NPatch](../en/npatch.md): دعم الإضافات وحدوده.
 - [نظرة عامة على المحرك](../en/index.md): تنظيم الشيفرة وكيف تترابط أجزاء المحرك.
 - [أدوات المطورين](../../tools/README.md): البناء والاختبارات وفحص موارد اللعبة.
 - [اختبار الخرائط](../../tools/map_observation.md): سيناريوهات مبرمجة ولقطات شاشة وملاحظات عن المباريات.

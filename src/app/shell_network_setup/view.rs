@@ -67,6 +67,7 @@ pub fn choice(
         SkirmishComboItem::TeamTool { tool, .. } => tool.code(),
         SkirmishComboItem::TeamHeading => -1,
         SkirmishComboItem::SeatAction { action, .. } => action.code(),
+        SkirmishComboItem::ProfileChoice(_) | SkirmishComboItem::CustomizeProfiles => -1,
     };
     SetupChoice {
         value,
@@ -1210,6 +1211,16 @@ pub fn view(
         }),
         start_requested: protocol.start_requested
             && !session.network_player_ready(launch.local_player_index),
+        auto_ready: crate::ui::multiplayer_setup::AutoReadyView {
+            checked: super::room_policy(ctx.wol, ctx.protocol, dialog).ready_mode.automatic(),
+            switchable: super::ready_policy::auto_ready_switchable(ctx.wol, ctx.protocol, dialog),
+        },
+        ready_toggle: super::ready_policy::ready_toggle(ctx.wol, ctx.protocol, dialog),
+        ready_star: super::ready_policy::ready_toggle(ctx.wol, ctx.protocol, dialog)
+            .then(|| row_icons.iter().position(|icon| icon.as_ref().is_some_and(|icon| icon.local)))
+            .flatten(),
+        local_ready: !host && session.network_player_ready(launch.local_player_index),
+        ready_label: (dialog.modern && !host).then(|| crate::i18n::tr("VERA:RoomReady")),
         combos,
         trackbars,
         checks: [

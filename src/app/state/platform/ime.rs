@@ -21,10 +21,20 @@ pub enum ImeTarget {
     LanLobbyChat,
     #[cfg(not(target_os = "android"))]
     ChooseMapSearch,
+    #[cfg(target_os = "horizon")]
+    SkirmishPlayerName,
+    #[cfg(target_os = "horizon")]
+    WolLoginEdit {
+        dialog: crate::ui::shell::descriptor::DialogResourceId,
+        control: u16,
+        secret: bool,
+    },
     #[cfg(not(target_os = "android"))]
     MainMenuConversionName,
     #[cfg(not(target_os = "android"))]
     InGameConversionName,
+    #[cfg(not(target_os = "android"))]
+    PlayProfiles,
     /// Android only: the focused `Edit` of a GUI page, whichever screen owns it
     /// (`app::input::ime`); the text goes to that screen's own input path. It
     /// takes the place of the desktop's per-screen targets.
@@ -39,6 +49,12 @@ pub struct ImeState {
     /// The value last handed to `Window::set_ime_allowed`.
     allowed: bool,
     target: Option<ImeTarget>,
+    #[cfg(target_os = "horizon")]
+    pointer_edit: Option<ImeTarget>,
+    /// Horizon: the text the system keyboard was opened with, so its answer
+    /// replaces what the edit holds instead of appending to it.
+    #[cfg(target_os = "horizon")]
+    seed: String,
     /// The composition string `0x00B73318`, in UTF-16 units.
     composition: Vec<u16>,
     /// The composition cursor `0x00B73568`, in UTF-16 units.
@@ -80,6 +96,31 @@ impl ImeState {
 
     pub fn set_target(&mut self, target: Option<ImeTarget>) {
         self.target = target;
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_seed(&self) -> &str {
+        &self.seed
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn set_horizon_seed(&mut self, seed: String) {
+        self.seed = seed;
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn take_horizon_seed(&mut self) -> String {
+        std::mem::take(&mut self.seed)
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn set_horizon_pointer_edit(&mut self, edit: Option<ImeTarget>) {
+        self.pointer_edit = edit;
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn take_horizon_pointer_edit(&mut self) -> Option<ImeTarget> {
+        self.pointer_edit.take()
     }
 
     pub fn set_allowed(&mut self, allowed: bool) {

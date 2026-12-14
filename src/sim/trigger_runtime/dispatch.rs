@@ -13,6 +13,7 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::ext_modules::module_bridge_offers;
 use crate::sim::ext_modules::raise_module_global_stock_event;
 use crate::sim::ext_modules::raise_module_line_events;
 use crate::sim::houses::Houses;
@@ -508,22 +509,42 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(&tag) = self.trigger_runtime.cell_tags.get(&cell) else {
+        if let Some(&tag) = self.trigger_runtime.cell_tags.get(&cell) {
+            let mut effects = Vec::new();
+            self.dispatch_live_tag_event(
+                tag,
+                TagEventInput {
+                    kind: EVENT_BRIDGE_COLLAPSED,
+                    ..Default::default()
+                },
+                &mut effects,
+                rules,
+                overlay_registry,
+                frame_effects,
+            );
+            self.publish_trigger_effects(effects);
+        }
+        // Wasm module triggers bound to this cell (event 31, RFC 0001
+        // appendix 4.1), after the map's. The shared dummy has no cell.
+        if !self.trigger_runtime.module_listens(EVENT_BRIDGE_COLLAPSED)
+            || !matches!(cell, crate::map::cell_index::NativeCellIdentity::Real(_))
+        {
+            return;
+        }
+        let Some(coord) = self
+            .map
+            .resolved_terrain
+            .as_ref()
+            .map(|terrain| terrain.native_cell_coord(cell))
+        else {
             return;
         };
-        let mut effects = Vec::new();
-        self.dispatch_live_tag_event(
-            tag,
-            TagEventInput {
-                kind: EVENT_BRIDGE_COLLAPSED,
-                ..Default::default()
-            },
-            &mut effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        );
-        self.publish_trigger_effects(effects);
+        let (Ok(x), Ok(y)) = (u16::try_from(coord.0), u16::try_from(coord.1)) else {
+            return;
+        };
+        for (handle, holder, offer) in module_bridge_offers(&self.trigger_runtime, (x, y)) {
+            self.apply_module_offer(rules, frame_effects, handle, holder, offer);
+        }
     }
 }
 

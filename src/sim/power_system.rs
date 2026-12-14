@@ -559,12 +559,20 @@ pub(crate) fn building_power_drain(
 /// `0x004555D0`) reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationalFacts {
-    /// Building `+0x660` online latch and `+0x67C` Tesla charger count.
+    /// Building `+0x660` online latch and the retained charger charge levels
+    /// (`BuildingCharge::operational_charge_levels`): stock counts one per
+    /// charger, Phobos sums each charger's `ElectricAssaultLevel`.
     pub online: bool,
     pub tesla_chargers: i32,
-    /// The charger count that bypasses power (`0x004555D5` EDI = 2). Ares's
+    /// The charge levels that bypass power (`0x004555D5` EDI = 2). Ares's
     /// hook there (100140B0) passes 0 for a `Battery.KeepOnline` type.
+    /// Phobos `Overpower.KeepOnline` replaces 2; a negative value never
+    /// bypasses power.
     pub charger_bypass: i32,
+    /// Ares's `Battery.KeepOnline` hook passes a zero threshold and skips the
+    /// charge comparison entirely; set when `charger_bypass` came from that
+    /// path. Phobos' zero threshold does compare the summed layers.
+    pub charger_bypass_ignores_charge: bool,
     /// `+0x504` EMP time and `+0x6C` Health.
     pub emp_remaining: i32,
     pub health: i32,
@@ -590,17 +598,18 @@ pub(crate) fn is_operational_for_output(
     facts: &OperationalFacts,
     power_below_full: impl FnOnce() -> bool,
 ) -> bool {
-    if !facts.online && facts.tesla_chargers < facts.charger_bypass {
+    // Phobos' negative KeepOnline means "never keep online"; the stock and
+    // Ares thresholds are non-negative counts. Ares' Battery path skips the
+    // charge comparison entirely, even when the summed layers are negative.
+    let charge_bypasses = facts.charger_bypass_ignores_charge
+        || (facts.charger_bypass >= 0 && facts.tesla_chargers >= facts.charger_bypass);
+    if !facts.online && !charge_bypasses {
         return false;
     }
     if facts.emp_remaining > 0 || facts.health == 0 {
         return false;
     }
-    if facts.powered
-        && facts.power_drain > 0
-        && power_below_full()
-        && facts.tesla_chargers < facts.charger_bypass
-    {
+    if facts.powered && facts.power_drain > 0 && power_below_full() && !charge_bypasses {
         return false;
     }
     if facts.powered_special && facts.owner_outage {
@@ -2377,6 +2386,50 @@ Powered=no
         states[&owner].total_output
     }
 
+    /// `PowerPlant.DamageFactor`: the half-health example from the request
+    /// (300 output, factor 0.5, 50% health) gives 225, and 0.0 ignores health.
+    #[test]
+    fn phobos_power_plant_damage_factor_scales_the_health_loss() {
+        let stock = rules_from_ini("[BuildingTypes]\n0=PLANT\n[PLANT]\nPower=300\nStrength=100\n");
+        assert_eq!(
+            output_for(&stock, vec![building_at(1, "PLANT", "A", 10, 10, 50)]),
+            150
+        );
+
+        let scaled = rules_from_ini(
+            "[BuildingTypes]\n0=PLANT\n\
+             [PLANT]\nPower=300\nStrength=100\nPowerPlant.DamageFactor=0.5\n",
+        );
+        assert_eq!(
+            output_for(&scaled, vec![building_at(1, "PLANT", "A", 10, 10, 50)]),
+            225
+        );
+
+        let no_loss = rules_from_ini(
+            "[BuildingTypes]\n0=PLANT\n\
+             [PLANT]\nPower=300\nStrength=100\nPowerPlant.DamageFactor=0\n",
+        );
+        assert_eq!(
+            output_for(&no_loss, vec![building_at(1, "PLANT", "A", 10, 10, 50)]),
+            300
+        );
+    }
+
+    /// `PowerPlant.DamageFactor` belongs to `BuildingTypeExt`; a unit type's
+    /// same-named key is ignored and must not decide the Phobos switch.
+    #[test]
+    fn a_non_building_damage_factor_key_is_ignored() {
+        let rules = rules_from_ini(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nPower=300\nStrength=100\n\
+             PowerPlant.DamageFactor=0.5\n",
+        );
+        assert!(!rules.phobos());
+        assert_eq!(
+            rules.object("MTNK").unwrap().power_plant_damage_factor(),
+            1.0
+        );
+    }
+
     /// Ares 10014440 (hook 0x44E855): a plant under EMP keeps its online
     /// latch but outputs nothing.
     #[test]
@@ -2423,5 +2476,31 @@ Powered=no
         );
         let (damaged, _) = plant();
         assert_eq!(output_for(&no_loss, vec![(damaged, 50), enhancer()]), 250);
+    }
+
+    /// Ares' `Battery.KeepOnline` passes threshold 0 and skips the native
+    /// charge comparison, while Phobos' `Overpower.KeepOnline=0` still
+    /// compares the summed `ElectricAssaultLevel`s. A negative sum therefore
+    /// separates the two zero-threshold paths.
+    #[test]
+    fn ares_battery_zero_threshold_ignores_negative_charge_levels() {
+        let facts = |bypass: i32, ignores_charge: bool| OperationalFacts {
+            online: false,
+            tesla_chargers: -1,
+            charger_bypass: bypass,
+            charger_bypass_ignores_charge: ignores_charge,
+            emp_remaining: 0,
+            health: 1,
+            powered: false,
+            power_drain: 0,
+            powered_special: false,
+            owner_outage: false,
+            needs_engineer: false,
+            has_engineer: false,
+            effective_mission: 0,
+        };
+        assert!(is_operational_for_output(&facts(0, true), || false));
+        assert!(!is_operational_for_output(&facts(0, false), || false));
+        assert!(!is_operational_for_output(&facts(-1, false), || false));
     }
 }

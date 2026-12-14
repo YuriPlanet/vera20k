@@ -214,6 +214,7 @@ def _path_attr_owners(
         text = path.read_text(encoding='utf-8')
         if '#[path' not in text:
             continue
+        scope = group_tests.InlineModules(text) if is_root else None
         for match in _PATH_ATTR.finditer(text):
             target_rel = match.group(1)
             pos = match.end()
@@ -229,8 +230,8 @@ def _path_attr_owners(
             mod_match = _MOD_DECL.match(text, pos)
             if not mod_match:
                 continue
-            if is_root:
-                enclosing = group_tests._enclosing_inline_mods_with_paths(text, match.start())
+            if scope:
+                enclosing = scope.at(match.start())
                 base_dir = group_tests._inline_base_dir(path.parent, enclosing)
                 target_path = (base_dir / target_rel).resolve()
                 mod_base = '::'.join(name for name, _ in enclosing)

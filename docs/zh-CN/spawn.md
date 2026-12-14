@@ -20,7 +20,7 @@ vera20k --probe --version
 两者都打印探测结果的 `version` 和 `build_identity`（见下），不输出其他内容，也不需要游戏文件夹、原版文件或规则：
 
 ```json
-{"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":true,"npatch":true,"verax":true,"target":"macos","commit":"00f524cc8…"}}
+{"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":false,"npatch":true,"target":"macos","commit":"00f524cc8…"}}
 ```
 
 `package_version` 来自 `Cargo.toml`，发布构建在生成后会立刻提升它，因此开发构建会写出它将要导向的发布版本。`commit` 是构建器在构建时写入 `VERA20K_COMMIT` 的提交（发布工作流会这样做），否则为 `null`。`commit` 和 `target` 都不决定谁能一起游戏；`version` 才决定。
@@ -130,10 +130,10 @@ Multi3=5bcd353ba5c6d65a8f5d31705c642f820c346e943f69894705144ba68994273d
 
 - 文件名不带文件夹，只能包含字母、数字、`-`、`_`、`.` 和空格，最长 64 字节，以 `.wasm` 结尾。探测结果的 `bots` 列出 Bots 文件夹中的文件及其摘要。
 - 对局加载时，游戏从自己的 Bots 文件夹读取每个文件并核对摘要。文件缺失、摘要不符，或模块不能作为机器人，都会让启动失败，并说明是哪个座位、哪个文件。`spawn_result.json` 会把它报告为启动失败。
-- 机器人座位保留它在 `[HouseHandicaps]` 中的难度，以及国家、颜色、起点和队伍。
+- 机器人座位保留它在 `[HouseHandicaps]` 中的难度，以及国家、颜色、起点和队伍。不论什么难度，它的所属方都按玩家的经济规则玩：冷酷的机器人座位也没有额外的开局资金、采矿收益和出售退款（[RFC 0001 第 6j 节](rfcs/0001-wasm-extension-modules.md#6j-机器人座位)）。
 - 联网启动时，每名玩家的 `spawn.ini` 都写同样的机器人和摘要，每名玩家的 Bots 文件夹里都要有这些文件，游戏不会下载机器人。安排了不同机器人的游戏，或不支持机器人座位的构建，不会一起开始：开局时会比较双方的世界状态，机器人座位也包括在内。
 - 带 `[Relay] Room` 时，由房间自己的启动安排机器人，就像它安排所有座位一样：按房间的 `bot_seats` 进行。`spawn.ini` 可以不写 `[HouseBots]`；如果写了，就必须按电脑玩家的顺序写房间的那些机器人，否则启动会被拒绝，并说明哪里不同。VERA 自己的房间页面目前还不提供机器人座位。
-- 对局中停止的机器人（陷阱或用完运算预算）会让它的阵营闲置下来，所有玩家都会看到座位、文件和原因。它的单位仍会自卫，但游戏自带的 AI 不会接管。
+- 对局中停止的机器人（陷阱或用完运算预算）会把它的阵营交给游戏自带的 AI，由它打到对局结束。所有玩家都会看到座位、文件和原因，`ext_module` 日志里也有同一行。按对局结果给机器人打分的无界面运行要读这一行：停止之后，机器人的阵营由游戏 AI 在打。
 
 ## 随机地图
 

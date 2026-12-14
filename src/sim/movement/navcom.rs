@@ -263,12 +263,14 @@ pub fn building_dock_coordinate(
 ) -> Option<DriveCoord> {
     let (building, building_status) = entities.get_with_status(building_id)?;
     let object = interner.object_type(building.type_ref(), rules)?;
+    let phobos = rules.phobos();
     super::building_coordinate::dock_coordinate(
         super::ground_pose::object_location(building, building_status.on_bridge(), terrain),
         super::ground_pose::object_get_coords(building, building_status.on_bridge(), terrain),
         object,
         &building.seldom.radio_contacts,
         requester,
+        phobos,
         || {
             let id = requester.ok_or("Bunker dock coordinate needs a requester")?;
             let (entity, status) = entities
@@ -353,6 +355,7 @@ pub(crate) fn object_navigation_coordinate(
 ) -> Result<DriveCoord, String> {
     let id = entity.stable_id();
     if entity.category() == crate::map::entities::EntityCategory::Structure {
+        let phobos = rules.is_some_and(|(rules, _)| rules.phobos());
         let (rules, interner) =
             rules.ok_or_else(|| format!("Building {id} navigation requires type data"))?;
         let object = interner
@@ -364,6 +367,7 @@ pub(crate) fn object_navigation_coordinate(
             object,
             &entity.seldom.radio_contacts,
             requester,
+            phobos,
             requester_coordinate,
         );
     }

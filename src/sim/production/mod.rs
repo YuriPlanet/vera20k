@@ -112,7 +112,7 @@ pub use self::production_sell::{
     techno_refund,
 };
 pub(crate) use self::production_sell::{
-    archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,
+    archive_less_sale_length, sell_after_owner_change, sell_complete, sell_stage_one,
     sells_useless_repair_contact, type_refund, undeploy_target,
 };
 pub use self::production_sell::sell_back;
@@ -153,6 +153,7 @@ pub(in crate::sim) use self::factory_lifecycle::construct_active_factory_fixture
 pub(in crate::sim) use self::factory_lifecycle::release_delivered_mobile;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
+pub use self::factory_lifecycle::abandon_uncommanded_house_queues;
 pub use self::factory_lifecycle::step_factories;
 pub(in crate::sim) use self::factory_lifecycle::{
     abandon_house_factories, cancel_production_notes, delete_building_factory,
@@ -164,7 +165,8 @@ pub use self::production_queue::exit_produced_object;
 pub use crate::sim::ai_base_building::BuildingExit;
 pub(crate) use self::production_tech::factory_category_for_building;
 pub(crate) use self::wall_placement::{
-    autofill_walls, linked_overlay_id as linked_wall_overlay_id,
+    autofill_preview as wall_autofill_preview, autofill_walls,
+    linked_overlay_id as linked_wall_overlay_id,
 };
 #[cfg(test)]
 pub(crate) use self::wall_placement::wall_cell_is_base_node;

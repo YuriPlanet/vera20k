@@ -211,3 +211,21 @@ fn fixed_layouts_round_trip() {
     assert_eq!(result_len(EVENT_PATH_FOUND, MAX_PATH_CELLS as i64 + 1, 192), None);
     assert_eq!(result_len(EVENT_PATH_FOUND, -1, 192), None);
 }
+
+#[test]
+fn budget_left_is_available_in_on_decide() {
+    let wat = r#"(module
+      (import "vera:sim@1.0" "budget_left" (func $budget_left (result i32)))
+      (@custom "vera.delivery" "\01\00\04\00\00\a0\00\00\00")
+      (memory (export "memory") 1)
+      (func (export "on_decide") (param $ptr i32) (param $count i32)
+        (i64.store offset=136 (local.get $ptr) (i64.extend_i32_s (call $budget_left)))
+        (i32.store offset=144 (local.get $ptr) (i32.const 1))))"#;
+    let bytes = wat::parse_str(wat).expect("test module parses");
+    let mut module = SimModule::load(&bytes, Limits::MAP).expect("module loads");
+    let mut host = Host::default();
+    let (answer, used) = module
+        .decide(&record(1), &mut ResultArea::none(), DECIDE_BUDGET, &mut host)
+        .expect("budget_left is allowed in on_decide");
+    assert_eq!(answer, Some((DECIDE_BUDGET - used) as i64));
+}

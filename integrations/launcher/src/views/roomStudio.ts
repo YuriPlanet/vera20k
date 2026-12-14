@@ -365,9 +365,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   if (r.options.bans.stolenTech) activeExtraRoomTags.push(t.banNoStolenTech);
   if (r.options.superweaponLimit >= 2) activeExtraRoomTags.push(`${t.superweaponLimit} ${r.options.superweaponLimit}`);
   if (r.options.upgradeCrateLimit >= 2) activeExtraRoomTags.push(`${t.upgradeCrateLimit} ${r.options.upgradeCrateLimit}`);
-  if (r.watching !== 'live') {
-    activeExtraRoomTags.push(`${t.watchingLabel}: ${r.watching === 'delayed' ? t.watchDelayed : t.watchOff}`);
-  }
   if (r.options.terrainDeformation) activeExtraRoomTags.push(t.optTerrainDeform);
   if (r.options.buildingQueue) activeExtraRoomTags.push(t.optBuildingQueue);
   if (roomMode.observers_allowed && !r.allowSpectators) activeExtraRoomTags.push(L('No Spectators', '禁观战', 'Keine Zuschauer', 'ห้ามผู้ชม', 'Cấm khán giả'));
@@ -829,14 +826,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                     .join('')}
                 </select>
               </label>
-              <label class="sm:col-span-2 flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
-                <span class="truncate">${esc(t.watchingLabel)}</span>
-                <select id="room-watching-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                  <option value="live" ${r.watching === 'live' ? 'selected' : ''}>${esc(t.watchLive)}</option>
-                  <option value="delayed" ${r.watching === 'delayed' ? 'selected' : ''}>${esc(t.watchDelayed)}</option>
-                  <option value="off" ${r.watching === 'off' ? 'selected' : ''}>${esc(t.watchOff)}</option>
-                </select>
-              </label>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
               ${renderRoomSwitch('data-opt-toggle="terrainDeformation"', t.optTerrainDeform, r.options.terrainDeformation, !isHost)}
@@ -1056,14 +1045,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         syncAfterRoomEdit(false);
         return;
       }
-      if (sel.id === 'room-watching-sel') {
-        if (liveRoom && !isHost) return;
-        state.activeRoom.watching = sel.value;
-        state.activeRoom.revision++;
-        ctx.renderAll();
-        syncAfterRoomEdit(false);
-        return;
-      }
       if (sel.dataset.roomAiDiff) {
         if (liveRoom && !isHost) return;
         const s = state.activeRoom.seats.find((x) => x.id === sel.dataset.roomAiDiff);
@@ -1266,7 +1247,8 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       }
       const seatColorBtn = target.closest<HTMLButtonElement>('[data-seat-color]');
       if (seatColorBtn?.dataset.seatColor && !seatColorBtn.disabled) {
-        const s = state.activeRoom.seats.find((x) => x.id === seatColorBtn.dataset.seatColor);
+        const seatId = seatColorBtn.dataset.seatColor;
+        const s = state.activeRoom.seats.find((x) => x.id === seatId);
         if (s && (isHost || s.isMe)) {
           const palette = getRoomColorPalette();
           const usedByOthers = new Set(
@@ -1287,37 +1269,43 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             extendedHeading: L('More Colors', '更多颜色', 'Weitere Farben', 'สีเพิ่มเติม', 'Thêm màu'),
             inUseLabel: L('In use', '已使用', 'Belegt', 'ถูกใช้แล้ว', 'Đang dùng'),
             onSelectColor: (pickedIndex) => {
-              if (!s.colorRandom && s.colorIdx === pickedIndex) return;
-              const wasRandom = Boolean(s.colorRandom);
-              const prevColor = s.colorIdx;
-              if (isHost && state.activeRoom.seats.length <= palette.length) {
+              const liveSeat = state.activeRoom.seats.find((x) => x.id === seatId);
+              const liveHost = !(isLiveOnline() && state.online.connected && state.online.room.inRoom) || state.online.room.isHost;
+              if (!liveSeat || (!liveHost && !liveSeat.isMe)) return;
+              if (!liveSeat.colorRandom && liveSeat.colorIdx === pickedIndex) return;
+              const livePalette = getRoomColorPalette();
+              const wasRandom = Boolean(liveSeat.colorRandom);
+              const prevColor = liveSeat.colorIdx;
+              if (liveHost && state.activeRoom.seats.length <= livePalette.length) {
                 const otherAi = state.activeRoom.seats.find(
-                  (x) => x.id !== s.id && x.isAi && !x.colorRandom && x.colorIdx === pickedIndex
+                  (x) => x.id !== liveSeat.id && x.isAi && !x.colorRandom && x.colorIdx === pickedIndex
                 );
                 if (otherAi) {
                   const usedAfterPick = new Set<number>([pickedIndex]);
                   for (const seat of state.activeRoom.seats) {
-                    if (seat.id !== s.id && seat.id !== otherAi.id && !seat.colorRandom) {
+                    if (seat.id !== liveSeat.id && seat.id !== otherAi.id && !seat.colorRandom) {
                       usedAfterPick.add(seat.colorIdx);
                     }
                   }
                   if (!wasRandom && prevColor !== pickedIndex && !usedAfterPick.has(prevColor)) {
                     otherAi.colorIdx = prevColor;
                   } else {
-                    const free = palette.find((c) => !usedAfterPick.has(c.index));
+                    const free = livePalette.find((c) => !usedAfterPick.has(c.index));
                     if (free) otherAi.colorIdx = free.index;
                   }
                 }
               }
-              s.colorIdx = pickedIndex;
-              s.colorRandom = false;
+              liveSeat.colorIdx = pickedIndex;
+              liveSeat.colorRandom = false;
               state.activeRoom.revision++;
               ctx.renderAll();
               syncAfterRoomEdit(false);
             },
             onSelectRandom: () => {
-              if (s.colorRandom) return;
-              s.colorRandom = true;
+              const liveSeat = state.activeRoom.seats.find((x) => x.id === seatId);
+              const liveHost = !(isLiveOnline() && state.online.connected && state.online.room.inRoom) || state.online.room.isHost;
+              if (!liveSeat || (!liveHost && !liveSeat.isMe) || liveSeat.colorRandom) return;
+              liveSeat.colorRandom = true;
               state.activeRoom.revision++;
               ctx.renderAll();
               syncAfterRoomEdit(false);
@@ -1402,6 +1390,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (target.closest('[data-room-allow-spec]')) {
         if ((liveRoom && !isHost) || !roomMode.observers_allowed) return;
         state.activeRoom.allowSpectators = !state.activeRoom.allowSpectators;
+        state.activeRoom.watching = state.activeRoom.allowSpectators ? 'live' : 'off';
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);

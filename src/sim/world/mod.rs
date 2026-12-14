@@ -216,9 +216,11 @@ pub mod command_schedule;
 pub(in crate::sim) use command_schedule::LocalCommandAdmission;
 mod planning;
 pub(crate) use planning::PlanningState;
+pub(crate) use planning::planning_record_request;
 pub use planning::{
-    PlanningAppendMessage, PlanningBadgeKind, PlanningDrawGraph, PlanningDrawNode,
-    PlanningDrawSegment, PlanningPressRefusal, PlanningSelectionCheck,
+    HousePlanningEdit, PlanningAppendMessage, PlanningBadgeKind, PlanningDrawGraph,
+    PlanningDrawNode, PlanningDrawSegment, PlanningPressRefusal, PlanningSelectionCheck,
+    encode_house_planning_record, house_planning_source,
 };
 mod selection_voice;
 pub(crate) mod techno_ai_cloak;

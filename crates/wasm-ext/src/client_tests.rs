@@ -506,3 +506,51 @@ fn decorations_markers_and_status_templates_reach_the_host() {
     assert_eq!(kinds, [8, 9]);
     assert_eq!(host.logs, ["Name=Hp"]);
 }
+
+#[test]
+fn client_budget_left_works_in_init_and_tracks_shared_render_frame_budget() {
+    let sim_only = r#"(module (import "vera:client@1.0" "budget_left" (func (result i32))))"#;
+    assert!(load(sim_only).is_err());
+    let client_only =
+        r#"(module (import "vera:sim@1.0" "client_budget_left" (func (result i32))))"#;
+    assert!(SimModule::load(&wat::parse_str(client_only).unwrap(), Limits::MAP).is_err());
+
+    let wat = r#"(module
+      (import "vera:client@1.0" "client_budget_left" (func $budget_left (result i32)))
+      (@custom "vera.delivery" "\01\00\04\00\00\00\04\00\00")
+      (memory (export "memory") 1)
+      (func (export "client_init")
+        (i32.store (i32.const 0) (call $budget_left)))
+      (func (export "client_on_events") (param i32 i32)
+        (i32.store (i32.const 4) (call $budget_left)))
+      (func (export "client_on_render") (param f32 f32)
+        (i32.store (i32.const 8) (call $budget_left))))"#;
+    let bytes = wat::parse_str(wat).expect("test WAT parses");
+    let frame_budget = 20_000u64;
+    let mut module =
+        ClientModule::load(&bytes, Limits::MAP, frame_budget).expect("module loads");
+    let mut host = Fake::default();
+
+    module.init(&mut host).expect("client_init runs");
+    let init_left = memory_i32(&module, 0) as u64;
+    assert!(init_left < crate::client::CLIENT_ONE_TIME_BUDGET);
+    assert!(init_left > crate::client::CLIENT_ONE_TIME_BUDGET - 200);
+
+    module.begin_frame();
+    let event = ClientEvent {
+        kind: client_event::CLICK,
+        source: Source::Mod,
+        reference: 0,
+        id: -1,
+        value: -1,
+        data: Vec::new(),
+    };
+    module.events(&mut host, &[event]).expect("events run");
+    module.render(&mut host, 0.016, 1.0).expect("render runs");
+
+    let after_events = memory_i32(&module, 4) as u64;
+    let after_render = memory_i32(&module, 8) as u64;
+    assert!(after_events < frame_budget);
+    assert!(after_render < after_events);
+    assert_eq!(after_events - after_render, crate::HOST_CALL_COST + 4);
+}

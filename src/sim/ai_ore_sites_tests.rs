@@ -1,0 +1,240 @@
+//! `RefineryAtOre=`: VERA AI's new refinery goes by the ore no refinery of
+//! it serves yet, in reach of its yards; the base's own search places it
+//! otherwise, and for every other house, the historical commanders included.
+
+use crate::rules::ruleset::RuleSet;
+use crate::rules::vera_ai::AiProfile;
+use crate::sim::house_state::HouseDifficulty;
+use crate::sim::intern::InternedId;
+use crate::sim::miner::ResourceType;
+use crate::sim::tiberium::test_support::{place_tiberium_on_map, tiberium_rules_text};
+use crate::sim::world::Simulation;
+
+fn ore_rules() -> RuleSet {
+    use crate::sim::arena_fixture::clear_ground_ini;
+    let text = format!(
+        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\nAIBaseSpacing=1\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n\
+         [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n{}",
+        tiberium_rules_text()
+    );
+    RuleSet::from_ini(&clear_ground_ini(&text)).unwrap()
+}
+
+/// A 64-cell arena where the Russians, playing `profile` at Hard, hold a
+/// yard at (20, 32) and a war factory at (24, 32), with ore fields of 25
+/// full cells centred on each of `fields`.
+fn ore_arena(
+    rules: &RuleSet,
+    profile: AiProfile,
+    fields: &[(u16, u16)],
+) -> (Simulation, InternedId) {
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 3, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(profile, rules, 0, 0);
+        house.set_base_center_for_test(Some((20, 32)));
+        house.anchor_base_plan((20, 32));
+    }
+    sim.spawn_object("GACNST", "Russians", 20, 32, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAWEAP", "Russians", 24, 32, 0, rules)
+        .unwrap();
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    for &(fx, fy) in fields {
+        for y in fy - 2..=fy + 2 {
+            for x in fx - 2..=fx + 2 {
+                place_tiberium_on_map(&mut sim, (x, y), ResourceType::Ore, 11);
+            }
+        }
+    }
+    (sim, owner)
+}
+
+fn ore_site(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(i16, i16)> {
+    crate::sim::ai_base_building::refinery_ore_site(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        rules,
+        owner,
+        rules.object("GAREFN").unwrap(),
+    )
+}
+
+/// The middle cell of a 3x3 refinery whose top-left cell is `site`.
+fn middle(site: (i16, i16)) -> (i32, i32) {
+    (i32::from(site.0) + 1, i32::from(site.1) + 1)
+}
+
+fn distance_sq(a: (i32, i32), b: (u16, u16)) -> i32 {
+    let (dx, dy) = (a.0 - i32::from(b.0), a.1 - i32::from(b.1));
+    dx * dx + dy * dy
+}
+
+#[test]
+fn vera_ai_puts_its_refinery_by_the_ore_its_refineries_do_not_serve() {
+    let rules = ore_rules();
+    let (east, south) = ((31, 31), (20, 42));
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[east, south]);
+    assert!(
+        sim.houses[&owner].plays_commander(),
+        "VERA AI plays the commander"
+    );
+    let site = ore_site(&sim, &rules, owner).expect("a site by the ore");
+    let first = if distance_sq(middle(site), east) <= distance_sq(middle(site), south) {
+        east
+    } else {
+        south
+    };
+    assert!(
+        distance_sq(middle(site), first) <= 7 * 7,
+        "the refinery's middle {:?} lies within 7 cells of the field at {first:?}",
+        middle(site)
+    );
+    // That field is served once a refinery stands there: the next goes by the other.
+    sim.spawn_object(
+        "GAREFN",
+        "Russians",
+        site.0 as u16,
+        site.1 as u16,
+        0,
+        &rules,
+    )
+    .unwrap();
+    let other = if first == east { south } else { east };
+    let next = ore_site(&sim, &rules, owner).expect("a site by the other field");
+    assert!(
+        distance_sq(middle(next), other) <= 7 * 7,
+        "the next refinery {:?} goes by the field no refinery serves, {other:?}",
+        middle(next)
+    );
+}
+
+#[test]
+fn without_ore_in_reach_or_for_other_ais_the_base_places_the_refinery() {
+    let rules = ore_rules();
+    // Ore farther than 20 cells from the yard, and none near it.
+    let (sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(52, 10)]);
+    assert_eq!(
+        ore_site(&sim, &rules, owner),
+        None,
+        "no ore in reach: the base's own search"
+    );
+    // Original AI keeps the base's search.
+    let (sim, owner) = ore_arena(&rules, AiProfile::Original, &[(31, 31)]);
+    assert_eq!(
+        ore_site(&sim, &rules, owner),
+        None,
+        "Original AI places it as gamemd does"
+    );
+    // So does a historical commander (`RefineryAtOre=no` in vera_ai.ini).
+    let (sim, owner) = ore_arena(&rules, AiProfile::Vera, &[(31, 31)]);
+    assert!(sim.houses[&owner].plays_commander());
+    assert_eq!(
+        ore_site(&sim, &rules, owner),
+        None,
+        "a historical commander places it as before"
+    );
+}
+
+/// The refinery a house's yard finished goes up at the site
+/// `exit_building` gives it; its middle.
+fn built_refinery_middle(sim: &mut Simulation, rules: &RuleSet) -> (i32, i32) {
+    use crate::sim::ai_base_building::{BuildingExit, exit_building};
+    let yard = sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GACNST")
+        .map(|(id, _)| id)
+        .unwrap();
+    let product = sim
+        .construct_object_limbo_at_height(
+            "GAREFN",
+            "Russians",
+            0,
+            0,
+            0,
+            0,
+            rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let exit = exit_building(
+        sim,
+        rules,
+        yard,
+        product,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(exit, BuildingExit::Placed);
+    let refinery = sim.substrate.entities.get(product).unwrap();
+    middle((refinery.position.rx() as i16, refinery.position.ry() as i16))
+}
+
+#[test]
+fn the_refinery_vera_ai_builds_goes_up_by_the_ore() {
+    let rules = ore_rules();
+    let field = (31, 31);
+    let (mut sim, _) = ore_arena(&rules, AiProfile::Adaptive, &[field]);
+    let at = built_refinery_middle(&mut sim, &rules);
+    assert!(
+        distance_sq(at, field) <= 7 * 7,
+        "VERA AI's refinery {at:?} goes up within 7 cells of the ore at {field:?}"
+    );
+    // A historical commander's goes where its base puts it, as before.
+    let (mut sim, _) = ore_arena(&rules, AiProfile::Vera, &[field]);
+    let before = built_refinery_middle(&mut sim, &rules);
+    assert!(
+        distance_sq(before, field) > 7 * 7,
+        "the historical commander's refinery {before:?} goes where its base search puts it"
+    );
+}
+
+#[test]
+fn overlapping_yard_on_different_elevation_does_not_block_lower_yard() {
+    let rules = ore_rules();
+    let field = (36, 32);
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[field]);
+    // Raise the older yard at (20, 32) onto a plateau (level 4) while a newer
+    // expansion yard at (28, 32) stands on low ground (level 0) within 20
+    // cells of both the older yard and the ore field.
+    for y in 20..=35 {
+        for x in 19..=23 {
+            sim.map
+                .resolved_terrain
+                .as_mut()
+                .unwrap()
+                .cell_mut_for_test(x, y)
+                .unwrap()
+                .level = 4;
+        }
+    }
+    sim.spawn_object("GACNST", "Russians", 28, 32, 0, &rules)
+        .unwrap();
+    let site = ore_site(&sim, &rules, owner)
+        .expect("lower expansion yard still admits the low-ground ore site");
+    assert!(
+        distance_sq(middle(site), field) <= 7 * 7,
+        "refinery {:?} goes by the low-ground ore field {field:?}",
+        middle(site)
+    );
+}

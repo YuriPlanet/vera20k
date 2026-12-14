@@ -24,8 +24,14 @@ VERA20K делают игроки для игроков, и последнее �
 ## Скачать и играть
 
 1. Установи Red Alert 2: Yuri's Revenge через Steam или приложение EA.
-2. Скачай VERA20K для своей системы со [страницы выпусков](https://github.com/YuriPlanet/vera20k/releases).
-3. Открой скачанный файл. Он найдёт игру и установит VERA20K в отдельную папку.
+2. Скачай VERA20K для своей системы со [страницы выпусков](https://github.com/YuriPlanet/vera20k/releases/latest).
+3. Открой скачанный файл и следуй инструкциям по установке.
+
+**На Mac** скопируй всю папку игры Yuri’s Revenge из установленной версии для Windows.
+Для Mac с чипом Apple выбери файл, имя которого заканчивается на `macos-arm64.dmg`,
+а для Mac с процессором Intel — на `macos-x64.dmg`. Перетащи VERA20K в папку «Программы»
+и запусти игру. Если появится запрос, выбери папку, в которой есть оба файла,
+`ra2md.mix` и `ra2.mix`.
 
 Что-то не получается? Загляни на [страницу помощи](https://vera20k.org/ru/help).
 
@@ -93,7 +99,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Перед запуском отредактируй VERA.INI и укажи папку с игрой в GameDir:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 Теперь игра должна запуститься. Удачи в разработке и тестировании!
@@ -220,7 +226,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Предварительная версия на WebAssembly](../en/wasm.md): необязательная однопользовательская сборка, которая работает в браузере.
 - [Руководство по созданию модов](../en/modding.md): что моды могут и чего не могут и чем VERA20K отличается от оригинальной игры.
 - [Профили INI](../en/ini-roots.md): выбор файлов правил, графики и ИИ.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) и [VeraX](../en/verax.md): поддержка расширений и её ограничения.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) и [NPatch](../en/npatch.md): поддержка расширений и её ограничения.
 - [Обзор движка](../en/index.md): структура кода и то, как части движка работают вместе.
 - [Инструменты разработчика](../../tools/README.md): сборки, тесты и изучение игровых ресурсов.
 - [Тестирование карт](../../tools/map_observation.md): сценарии на скриптах, скриншоты и наблюдения за матчами.

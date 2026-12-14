@@ -38,6 +38,8 @@ pub const ROOM_NAME_TAKEN: u32 = 0xA004_0073;
 pub const WATCH_UNKNOWN_MATCH: u32 = 0xA004_0074;
 pub const WATCH_MATCH_ACTIVE: u32 = 0xA004_0075;
 pub const WATCHERS_FULL: u32 = 0xA004_0076;
+pub const WATCH_KICKED: u32 = 0xA004_0077;
+pub const WATCH_BANNED: u32 = 0xA004_0078;
 
 /// Channel and member roster received when joining or reopening a WOL room.
 #[derive(Debug, Clone, PartialEq, Eq)]

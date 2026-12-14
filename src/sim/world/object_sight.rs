@@ -768,7 +768,7 @@ fn walk_source_sight_at(
 ) {
     // Non-retail negative radii retain their raw cache but walk no cells.
     // Native567A63 instead indexes before its count table; that out-of-table
-    // traversal is not reproduced. Ordinary positive radii clamp at10.
+    // traversal is not reproduced. The selected game limits the walk.
     let _ = reveal_area(
         object_placement_scope_depth,
         occupancy,
@@ -785,7 +785,7 @@ fn walk_source_sight_at(
         &[viewer],
         (origin.0, origin.1),
         origin.2,
-        radius.clamp(0, i32::from(vision::MAX_SIGHT_RANGE)) as u16,
+        config.walk_radius(radius),
         heights,
         final_pass,
         config,
@@ -937,7 +937,7 @@ pub(super) fn refresh_object_sight_border_on(
             resolved_terrain,
             viewer,
             origin,
-            radius.wrapping_add(3),
+            vision::moving_sight_border(radius, context.rules().ares()).0,
             context.reborrow(),
         );
     }
@@ -979,19 +979,25 @@ impl Simulation {
             .terrain()
             .or(resolved_terrain.as_ref())
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        fog.refresh_sight_border(viewer, origin, radius, inner, cells.as_ref());
+        fog.refresh_sight_border(
+            viewer,
+            origin,
+            radius,
+            inner,
+            context.rules().ares(),
+            cells.as_ref(),
+        );
         // Each refresh writes only its own cell's frame, so every frame
         // read after the whole border is the one its refresh stored.
         #[cfg(any(test, feature = "test-support"))]
         REVEAL_CALLS.with_borrow_mut(|trace| {
             if let Some(trace) = trace {
-                let border = vision::sight_border_cells(origin, radius, inner);
-                for &cell in &border {
+                for &cell in fog.last_border_cells() {
                     trace.border_receivers.push(cell);
                     if cell.0 < fog.width() && cell.1 < fog.height() {
                         trace.border_ground_after.push(
-                            fog.by_owner_mut_for_test()
-                                .get_mut(&viewer)
+                            fog.by_owner()
+                                .get(&viewer)
                                 .expect("the refresh made a plane")
                                 .map_cell_edge_cache_for_test(cell)
                                 .0[0],
@@ -1026,7 +1032,7 @@ pub fn reveal_uncached_object_sight(
     power_states: &mut PowerStates,
     triggers: &TriggerRuntime,
     id: u64,
-    _incremental: bool,
+    incremental: bool,
     skip_reveal: bool,
     only_viewer: Option<crate::sim::intern::InternedId>,
     mut context: UninitContext<'_>,
@@ -1053,6 +1059,8 @@ pub fn reveal_uncached_object_sight(
             //enabled-fog unreveal/fogged-object handling is not ported.
             return;
         }
+        // Ares aircraft always run their paired passes for positive sight.
+        let protect_only = skip_reveal && !context.rules().ares();
         for final_pass in [false, true] {
             //41AE63..41AE95 recopies live Location/Owner after final0;
             //a synchronous Cell notification may have changed either.
@@ -1072,7 +1080,8 @@ pub fn reveal_uncached_object_sight(
                 playfield_size_height,
                 &*houses,
                 context.rules(),
-            );
+            )
+            .with_outline(incremental);
             let clients = fog_viewers(session, &*houses, &*reveal_viewers);
             let viewers =
                 reveal_viewers.direct(alliances.as_map(), owner, &config, interner, &clients);
@@ -1099,12 +1108,12 @@ pub fn reveal_uncached_object_sight(
                 &viewers,
                 cell,
                 location.z,
-                radius.clamp(0, i32::from(vision::MAX_SIGHT_RANGE)) as u16,
+                config.walk_radius(radius),
                 Some(&heights),
                 final_pass,
                 &config,
                 context.reborrow(),
-                if skip_reveal {
+                if protect_only {
                     vision::MapRevealProjection::FogProtect
                 } else {
                     vision::MapRevealProjection::Transient
@@ -1120,7 +1129,8 @@ pub fn reveal_uncached_object_sight(
         playfield_size_height,
         &*houses,
         context.rules(),
-    );
+    )
+    .with_outline(incremental);
     if (config.require_playfield_membership() && !status.in_playfield())
         // TechnoClass::See 0x0070ADDE..0x0070ADEF gates this direct
         // sight admission for a MultiplayPassive House.
@@ -1160,7 +1170,7 @@ pub fn reveal_uncached_object_sight(
         // `0x005678E0`'s house gate (`0x00567AB0..0x00567B12`) still
         // receives the call and returns at `0x00567D88`; every client
         // map runs its own instance, so each is called once.
-        let radius = geometry.radius.clamp(0, i32::from(vision::MAX_SIGHT_RANGE)) as u16;
+        let radius = config.walk_radius(geometry.radius);
         for _client in clients.iter() {
             let _ = reveal_area(
                 object_placement_scope_depth,
@@ -1212,7 +1222,7 @@ pub fn reveal_uncached_object_sight(
             &[viewer],
             (geometry.origin.0, geometry.origin.1),
             geometry.origin.2,
-            geometry.radius.clamp(0, i32::from(vision::MAX_SIGHT_RANGE)) as u16,
+            config.walk_radius(geometry.radius),
             Some(&heights),
             false,
             &config,
@@ -1228,7 +1238,7 @@ pub fn reveal_uncached_object_sight(
             only_viewer.and_then(|_| {
                 config.area_origin(
                     (geometry.origin.0, geometry.origin.1),
-                    geometry.radius.clamp(0, i32::from(vision::MAX_SIGHT_RANGE)) as u16,
+                    config.walk_radius(geometry.radius),
                     geometry.origin.2,
                 )
             })
@@ -1244,7 +1254,7 @@ pub fn reveal_uncached_object_sight(
             resolved_terrain,
             viewer,
             border_origin,
-            geometry.radius.wrapping_add(3),
+            config.area_border_radius(geometry.radius),
             context.reborrow(),
         );
     }

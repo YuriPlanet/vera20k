@@ -243,6 +243,12 @@ pub fn art_native_crc(art: &IniFile) -> u32 {
     art.native_crc_without(VERA_ART_KEYS)
 }
 
+/// Phobos `OccupierMuzzleFlashes` grows with a building's
+/// `MaxNumberOccupants`. The stock art type holds ten; VERA reads this many so
+/// a Phobos building can address its higher slots. An authored count above
+/// this keeps the last readable slot set.
+pub const MUZZLE_FLASH_SLOTS: usize = 64;
+
 /// Per-object art configuration parsed from an art.ini section.
 #[derive(Debug, Clone)]
 pub struct ArtEntry {
@@ -345,6 +351,12 @@ pub struct ArtEntry {
     pub primary_fire_dual_offset: bool,
     /// Building fire is held behind the SpecialAnim before weapon emission.
     pub is_anim_delayed_fire: bool,
+    /// Phobos `IsAnimDelayedBurst=` (BuildingType ART, default true): a
+    /// building's later burst shots skip the `IsAnimDelayedFire=` charge and
+    /// fire immediately. Native `BuildingClass::Mission_Attack_AnimDelayedFire`
+    /// hook `0x0044B630` reads the current burst index and jumps to `FireAt`
+    /// (`0x0044B6C4`) for every shot after the first when this is false.
+    pub is_anim_delayed_burst: bool,
     /// BuildingType+16A8, ART ReadBool461169, constructor45E0BA false.
     pub silo_damage: bool,
     /// Phobos `Refinery.UseNormalActiveAnim=` (BuildingType ART, default
@@ -354,6 +366,11 @@ pub struct ArtEntry {
     /// `BuildingTypeExt::LoadFromINIFile`; consumed by the hooks at
     /// `0x445FE4` and `0x450DAA` (`src/Ext/Building/Hooks.Refinery.cpp`).
     pub refinery_use_normal_active_anim: bool,
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART): an
+    /// optional per-building override of the global `[AudioVisual]` switch.
+    /// `None` inherits the rules INI value; `Some(false)` makes an aircraft
+    /// with no explicit docking direction use the building's current facing.
+    pub phobos_aircraft_docking_dir_default_to_pose_dir: Option<bool>,
     /// Phobos `ZShapePointMove.OnBuildup=` (BuildingType ART, default false):
     /// keep the `ZShapePointMove` origin during the Construction and Selling
     /// buildups, which the original skips at `0x0043D712` after the mission
@@ -406,8 +423,8 @@ pub struct ArtEntry {
     /// search (`0x0073ED25..0x0073ED3B`). GAREFN/NAREFN: `4,1`.
     pub queueing_cell: [i32; 2],
     /// `DockingOffset%d` pads by slot index, up to the last one present in
-    /// this art.ini section (at most 8; retail uses up to 4); an absent slot
-    /// before it is a zero pad. The art→rules merge in
+    /// the ART section, within the contact limit. An absent slot before
+    /// it is a zero pad. The art→rules merge in
     /// [`crate::rules::ruleset`] is what applies `NumberOfDocks`-aware sizing —
     /// see `ObjectType::pads` for the merged shape.
     pub pads: Vec<crate::rules::object_type::DockPad>,
@@ -1182,8 +1199,7 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
                 });
             (
                 create_unit,
-                create_unit.is_some()
-                    && section.read_ares_bool("CreateUnit.InheritFacings", false),
+                create_unit.is_some() && section.read_ares_bool("CreateUnit.InheritFacings", false),
                 create_unit.is_some()
                     && section.read_ares_bool("CreateUnit.InheritTurretFacings", false),
             )
@@ -1397,6 +1413,38 @@ pub struct ResolvedObjectArt<'a> {
     pub metadata_section_id: String,
     /// Parsed art entry for the metadata section, if present.
     pub entry: Option<&'a ArtEntry>,
+}
+
+fn docking_offsets(section: &IniSection) -> Vec<crate::rules::object_type::DockPad> {
+    use crate::rules::object_type::{DOCK_CONTACT_LIMIT, DockPad};
+
+    let mut pads = Vec::new();
+    for key in section.keys() {
+        let Some(suffix) = key.strip_prefix("DockingOffset") else {
+            continue;
+        };
+        // Only canonical decimal keys match, so 03 and +3 cannot replace slot 3.
+        if suffix.starts_with('+') || (suffix.len() > 1 && suffix.starts_with('0')) {
+            continue;
+        }
+        let Ok(index) = suffix.parse::<usize>() else {
+            continue;
+        };
+        if index < DOCK_CONTACT_LIMIT as usize
+            && let Some([x, y, z]) = section.read_coord3_value(key)
+        {
+            if index >= pads.len() {
+                pads.resize(
+                    index + 1,
+                    DockPad {
+                        lepton_offset: (0, 0, 0),
+                    },
+                );
+            }
+            pads[index].lepton_offset = (x, y, z);
+        }
+    }
+    pads
 }
 
 /// Lookup table for art.ini rendering data.
@@ -1772,6 +1820,11 @@ impl ArtRegistry {
             // preserves the signed delay verbatim. The runtime consumer is
             // BuildingClass::Mission_Attack @ 0x0044ACF0.
             let is_anim_delayed_fire = section.read_bool("IsAnimDelayedFire", false);
+            // Phobos `IsAnimDelayedBurst=`; absent means the original always
+            // charges, including every shot of a burst.
+            let is_anim_delayed_burst = crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("IsAnimDelayedBurst", true)
+            });
             let delayed_fire_delay = section.read_int("DelayedFireDelay", 0);
 
             // SHP vehicle frame tags (only meaningful when Voxel=no for vehicles).
@@ -1801,29 +1854,9 @@ impl ArtRegistry {
             let (anim_theater, anim_new_theater) = (anim_image.theater(), anim_image.new_theater());
             let extra_light: i32 = section.read_int("ExtraLight", 0);
             let queueing_cell = section.read_minmax("QueueingCell", [0, 0]);
-            // Native sizes the pad array by NumberOfDocks, zero-fills new slots
-            // (0x0046496F..0x0046499B), then reads each `DockingOffset%d=` by
-            // its slot index with the slot as default (Read3Int at 0x00464A02,
-            // loop 0x004649AF..0x00464A41), so an absent key keeps a zero pad
-            // at its index. NumberOfDocks is a rules key, so this reads slots
-            // 0..7 up to the last present one and the art→rules merge in
-            // ruleset.rs truncates or zero-pads to NumberOfDocks. RESIDUAL: a
-            // mod with NumberOfDocks > 8 loses DockingOffset8+ (retail uses 4).
-            let offsets: [Option<[i32; 3]>; 8] =
-                std::array::from_fn(|i| section.read_coord3_value(&format!("DockingOffset{i}")));
-            let present = offsets
-                .iter()
-                .rposition(Option::is_some)
-                .map_or(0, |last| last + 1);
-            let pads: Vec<crate::rules::object_type::DockPad> = offsets[..present]
-                .iter()
-                .map(|offset| {
-                    let [x, y, z] = offset.unwrap_or([0, 0, 0]);
-                    crate::rules::object_type::DockPad {
-                        lepton_offset: (x, y, z),
-                    }
-                })
-                .collect();
+            // The pad number is the aircraft's contact slot. Only inspect
+            // authored keys here, then apply NumberOfDocks at rules binding.
+            let pads = docking_offsets(section);
             // `DamageFireOffset%d=` (`0x0046039D..0x0046046B`): ReadMinMax over
             // a `0xFFFF,0xFFFF` sentinel, stopping at the first slot that
             // keeps it.
@@ -1868,9 +1901,11 @@ impl ArtRegistry {
             // `MuzzleFlash%d=` is ReadMinMax (`0x0046033F`) for every index
             // below MaxNumberOccupants (`0x00460285..0x00460382`): it reads
             // past a missing index, and (0xFFFF, 0xFFFF), the default, becomes
-            // (0, 0). The type holds ten. Residual: a MaxNumberOccupants above
-            // ten overruns that array natively; no retail type sets one.
-            let muzzle_flash_positions: Vec<(i32, i32)> = (0..10)
+            // (0, 0). The stock type holds ten; Phobos' OccupierMuzzleFlashes
+            // grows with MaxNumberOccupants. Read 64 slots for that extension;
+            // an authored count above 64 keeps stock's ten-slot tail. No
+            // retail type sets one above ten.
+            let muzzle_flash_positions: Vec<(i32, i32)> = (0..MUZZLE_FLASH_SLOTS)
                 .map(
                     |i| match section.read_minmax(&format!("MuzzleFlash{i}"), [0xFFFF, 0xFFFF]) {
                         [0xFFFF, 0xFFFF] => (0, 0),
@@ -1944,9 +1979,12 @@ impl ArtRegistry {
                     secondary_fire_pixel_offset,
                     primary_fire_dual_offset,
                     is_anim_delayed_fire,
+                    is_anim_delayed_burst,
                     silo_damage: section.read_bool("SiloDamage", false),
                     refinery_use_normal_active_anim: section
                         .read_bool("Refinery.UseNormalActiveAnim", false),
+                    phobos_aircraft_docking_dir_default_to_pose_dir: section
+                        .read_phobos_nullable_bool("AircraftDockingDir.DefaultToPoseDir", None),
                     z_shape_point_move_on_buildup: section
                         .read_bool("ZShapePointMove.OnBuildup", false),
                     delayed_fire_delay,
@@ -4350,5 +4388,23 @@ mod anim_runtime_metadata_tests {
         assert_eq!(resolve_loaded_bounds(64, true, None, None), (32, 32),);
         assert_eq!(resolve_loaded_bounds(64, true, Some(7), None), (7, 32),);
         assert_eq!(resolve_loaded_bounds(64, true, Some(0), Some(-1)), (0, -1),);
+    }
+}
+
+#[cfg(all(test, tests_rules_a_n))]
+mod tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+
+    #[test]
+    fn muzzle_flash_positions_read_past_the_stock_ten_slots() {
+        let ini = IniFile::from_str(
+            "[TEST]\nMuzzleFlash9=9,9\nMuzzleFlash10=11,12\nMuzzleFlash63=63,64\n",
+        );
+        let art = ArtRegistry::from_ini(&ini);
+        let positions = &art.get("TEST").expect("TEST art").muzzle_flash_positions;
+        assert_eq!(positions[9], (9, 9));
+        assert_eq!(positions[10], (11, 12));
+        assert_eq!(positions[63], (63, 64));
     }
 }

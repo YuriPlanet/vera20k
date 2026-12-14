@@ -470,6 +470,10 @@ pub struct BuildingPart {
     /// [`BuildingDelayedFire`]: crate::sim::world::BuildingDelayedFire
     #[serde(default)]
     pub pending_building_fire: crate::sim::world::BuildingDelayedFire,
+    /// Phobos `Grinding.Weapon`'s ROF stamp and accumulated refunds, owned by
+    /// [`crate::sim::building_entry`].
+    #[serde(default)]
+    pub(crate) grinding_weapon: crate::sim::building_entry::GrindingWeaponState,
     /// The Prism master's recruited supporters (`BuildingClass+0x664`), a
     /// [`PrismSupport`] that `techno_ai::building_missions` owns.
     ///
@@ -809,6 +813,14 @@ pub struct Seldom {
     /// [`ChronoWarpDelay`]: crate::sim::movement::teleport_movement::ChronoWarpDelay
     #[serde(default)]
     pub(crate) chrono_warp_delay: crate::sim::movement::teleport_movement::ChronoWarpDelay,
+    /// Phobos `FootExt::LastWarpInDelay`: the extra frames a Chronosphere
+    /// warp-in keeps the object frozen after its state machine ends
+    /// (`0x719BD9`), a [`WarpInExtraDelay`] that `movement::teleport_chrono`
+    /// owns.
+    ///
+    /// [`WarpInExtraDelay`]: crate::sim::movement::teleport_movement::WarpInExtraDelay
+    #[serde(default)]
+    pub(crate) warp_in_extra_delay: crate::sim::movement::teleport_movement::WarpInExtraDelay,
     /// The current weapon and turret (`TechnoClass+0x138`, `+0x124`) and the
     /// charge turret's saved rearm (`+0x2F8`), a [`TurretSelection`] that
     /// `game_entity::gunner` owns.
@@ -2635,6 +2647,7 @@ impl GameEntity {
                 drop_credit: Default::default(),
                 setter_force_reassign: Default::default(),
                 chrono_warp_delay: Default::default(),
+                warp_in_extra_delay: Default::default(),
                 turret_selection: gunner::TurretSelection::constructed(),
                 radio_contacts: Sparse::default(),
                 tether: crate::sim::radio::Tether::default(),
@@ -3650,6 +3663,13 @@ impl GameEntity {
 impl GameEntity {
     pub fn weapon_burst_for_test(&self) -> crate::sim::combat::burst::WeaponBurst {
         self.seldom.weapon_burst
+    }
+
+    pub fn set_weapon_burst_for_test(
+        &mut self,
+        burst: crate::sim::combat::burst::WeaponBurst,
+    ) {
+        self.seldom.weapon_burst = burst;
     }
 
     pub fn tesla_charger_for_test(&self) -> crate::sim::tesla_charging::TeslaCharger {

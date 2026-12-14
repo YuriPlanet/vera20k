@@ -201,6 +201,48 @@ fn armory_without_ammo_key_promotes_exactly_one_trainee() {
     );
 }
 
+/// `Units.RepairRate` replaces the Armory's stock `IRepairRate` threshold:
+/// with 0.1 game minutes the trainee stays well past the first frames and
+/// leaves only when the custom 90-frame threshold is reached.
+#[test]
+fn armory_units_repair_rate_controls_the_release_threshold() {
+    let rules = armory_rules("Ammo=6\nUnits.RepairRate=0.1\n[General]\nPhobos=yes\n");
+    let (mut sim, armory) = armory_arena(&rules);
+    let trainee = sim
+        .spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+
+    board_trainee(&mut sim, &rules, armory, trainee);
+    assert!(sim.substrate.mission_commence_exact(armory, 0).unwrap());
+    let mut released = None;
+    for frame in 1..=120 {
+        sim.session.set_binary_frame_for_test(frame);
+        let _ = crate::sim::docking::building_dock::mission_repair(
+            &mut sim,
+            &rules,
+            armory,
+            None,
+            &mut FrameEffects::empty(),
+        );
+        if sim
+            .substrate
+            .entities
+            .get(armory)
+            .unwrap()
+            .passenger_role()
+            .passenger_count()
+            == 0
+        {
+            released = Some(frame);
+            break;
+        }
+    }
+    assert!(
+        released.is_some_and(|frame| (80..=100).contains(&frame)),
+        "custom Units.RepairRate should release near the 90-frame threshold, got {released:?}"
+    );
+}
+
 /// `Ammo=0` is an Armory with no promotions left.
 #[test]
 fn armory_with_zero_ammo_refuses_trainees() {

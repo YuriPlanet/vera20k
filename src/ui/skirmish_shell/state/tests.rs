@@ -358,6 +358,35 @@ fn ares_country_catalog_sorts_hides_and_exposes_flag_and_status() {
 }
 
 #[test]
+fn quick_teams_and_seat_choices_share_the_map_limit() {
+    use crate::ui::team_tools::TeamPreset;
+
+    for (starts, has_team_e) in [(8, false), (9, true)] {
+        let maps = [test_map_entry_with_starts("teams.map", starts)];
+        let mut shell = controlled_country_shell();
+        initialize_rows_for_selected_map(&mut shell, &maps);
+        for row in 0..5 {
+            apply_combo_selection_for_test(
+                &mut shell,
+                SkirmishComboId::AiType(row),
+                SkirmishComboItem::AiType(SkirmishAiRowType::Easy),
+            );
+        }
+        assert_eq!(
+            team_items(&shell, &maps).contains(&SkirmishComboItem::Team(4)),
+            has_team_e
+        );
+        assert_eq!(
+            apply_team_preset(&mut shell, &maps, TeamPreset::AiTeams(5)),
+            has_team_e
+        );
+        if has_team_e {
+            assert_eq!(shell.opponents()[4].team, 4);
+        }
+    }
+}
+
+#[test]
 fn vera_seat_can_share_a_team_with_brutal_and_load_back_into_skirmish() {
     use crate::skirmish_launch::AiDifficulty;
     let maps = [test_map_entry_with_starts("four.map", 4)];
@@ -648,5 +677,66 @@ fn saved_setup_brings_observer_back_with_the_players_own_picks() {
     assert_eq!(
         selected_combo_item(&loaded, Id::Color(0)),
         Some(Item::Color(2))
+    );
+}
+
+/// The user's colour list, through the page's own widgets: the face's
+/// press opens it, and the shell wheel (`ui::shell::page::wheel_popup`,
+/// which the app gives every page's open list first) moves its rows three
+/// a notch within them. The computer rows under it stay, the pick stays,
+/// and a closed list takes no wheel.
+#[test]
+fn the_wheel_scrolls_the_open_colour_list_and_leaves_a_closed_one_alone() {
+    use crate::ui::shell::page::wheel_popup;
+    use crate::ui::skirmish_shell::page::{self, Pointer, SkirmishLabels};
+    let mut shell = SkirmishShellState::default();
+    shell.lobby_colors = crate::rules::skirmish_colors::SkirmishColorMode::with_extra_entries(
+        &(16..38).collect::<Vec<u8>>(),
+    );
+    let layout = super::super::layout::compute_layout(800, 600);
+    let labels = SkirmishLabels::default();
+    let mut controller = crate::ui::shell::controller::DialogController::default();
+    let face = layout.color_combos[0];
+    let (x, y) = (face.x + 5, face.y + 5);
+    let picked = selected_combo_item(&shell, SkirmishComboId::Color(0));
+    let first_opponent = shell.first_opponent();
+    page::pointer(
+        &mut controller,
+        &mut shell,
+        &layout,
+        &[],
+        &labels,
+        Pointer::Move,
+        x,
+        y,
+    );
+    assert!(!wheel_popup(controller.gui_mut(), -1.0, x, y, 0), "closed");
+    for at in [Pointer::Down, Pointer::Up] {
+        page::pointer(&mut controller, &mut shell, &layout, &[], &labels, at, x, y);
+    }
+    let node = controller.gui().popup().expect("the colour list is open");
+    let first = |controller: &crate::ui::shell::controller::DialogController| {
+        controller.gui().combo_drop_down(node).expect("open").popup
+    };
+    let list = first(&controller);
+    assert!(list.total > list.visible_rows, "the list scrolls");
+    let (lx, ly) = (list.rect.x + 5, list.rect.y + 5);
+    assert!(wheel_popup(controller.gui_mut(), -1.0, lx, ly, 0));
+    assert_eq!(first(&controller).first, 3);
+    assert!(wheel_popup(controller.gui_mut(), -100.0, lx, ly, 0));
+    assert_eq!(first(&controller).first, list.total - list.visible_rows);
+    assert!(!page::wheel(
+        &mut controller,
+        &mut shell,
+        &layout,
+        &[],
+        &labels,
+        -1.0
+    ));
+    assert_eq!(shell.first_opponent(), first_opponent);
+    assert_eq!(controller.gui().popup(), Some(node), "still open");
+    assert_eq!(
+        selected_combo_item(&shell, SkirmishComboId::Color(0)),
+        picked
     );
 }

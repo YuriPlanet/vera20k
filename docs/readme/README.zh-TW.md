@@ -22,8 +22,12 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 ## 下載與遊玩
 
 1. 從 Steam 或 EA app 安裝《紅色警戒2：尤里的復仇》。
-2. 從[釋出頁面](https://github.com/YuriPlanet/vera20k/releases)下載適合你系統的 VERA20K。
-3. 開啟下載的檔案。它會找到你的遊戲，並把 VERA20K 安裝到單獨的資料夾。
+2. 從[釋出頁面](https://github.com/YuriPlanet/vera20k/releases/latest)下載適合你系統的 VERA20K。
+3. 開啟下載的檔案，依照指示安裝。
+
+**在 Mac 上**，先將 Windows 上安裝的《尤里的復仇》整個遊戲資料夾複製到 Mac。
+Apple 晶片（M 系列）請選擇檔名以 `macos-arm64.dmg` 結尾的安裝檔，Intel 處理器則選擇 `macos-x64.dmg`。
+開啟安裝檔，將 VERA20K 拖到「應用程式」並啟動。若系統提示選擇遊戲目錄，請選取同時含有 `ra2md.mix` 和 `ra2.mix` 的資料夾。
 
 遇到問題？請看[幫助頁面](https://vera20k.org/zh/help)。
 
@@ -88,7 +92,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # 執行前，編輯 VERA.INI，將 GameDir 設為你的遊戲資料夾：
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 現在遊戲應該會啟動。祝你開發和測試愉快！
@@ -201,7 +205,7 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 - [WebAssembly 預覽版](../zh-CN/wasm.md)：在瀏覽器中執行的可選單人版本。
 - [模組製作指南](../en/modding.md)：模組能做什麼、不能做什麼，以及 VERA20K 與原版遊戲的區別。
 - [INI 配置方案](../en/ini-roots.md)：選擇規則、美術和 AI 檔案。
-- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md)、[NPatch](../en/npatch.md) 和 [VeraX](../zh-CN/verax.md)：擴充套件的支援情況與限制。
+- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md) 和 [NPatch](../en/npatch.md)：擴充套件的支援情況與限制。
 - [引擎概覽](../en/index.md)：程式碼結構以及引擎各部分如何協同工作。
 - [開發者工具](../../tools/README.md)：構建、測試和資源檢查。
 - [地圖測試](../../tools/map_observation.md)：指令碼化場景、截圖和對局觀察。

@@ -18,7 +18,7 @@ Die beiden Countdown-Zeilen sind auf eigene und verbündete Objekte des Spielers
 ## Umschalten und Persistenz
 
 - Unter Optionen → Oberfläche → **Komforthilfe**.
-- Tastenkombination **Strg+Alt+H** (VeraX-registrierter Schlüssel `ConvenienceHelp`, neu belegbar).
+- Tastenkombination **Strg+Alt+H** (VERA-registrierter Schlüssel `ConvenienceHelp`, neu belegbar).
 - Gespeichert als `[VERA] ConvenienceHelp=` in `VERA.INI`; der Spiegel im Match wird zu Beginn des Matches aus dem Profil geladen.
 
 ## Zukünftiger Geltungsbereich

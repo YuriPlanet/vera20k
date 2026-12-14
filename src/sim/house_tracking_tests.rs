@@ -378,6 +378,37 @@ fn uninit_restores_the_phobos_limbo_tracking_depth() {
     );
 }
 
+/// Settled between frames (after a load or a map without objects), the
+/// Phobos limbo hooks are on, and so count a Limbo, only with Phobos, whatever
+/// state they were in before.
+#[test]
+fn settled_phobos_limbo_hooks_count_only_with_phobos() {
+    for phobos in [false, true] {
+        let (mut sim, rules, house) = one_house();
+        let tank = sim
+            .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
+            .unwrap();
+        let tank_type = sim.substrate.entities.get(tank).unwrap().type_ref();
+        // The other way round from what the rules want.
+        crate::sim::house_tracking::settle_phobos_limbo_control(
+            &mut sim.substrate.phobos_limbo_control,
+            !phobos,
+        );
+        crate::sim::house_tracking::settle_phobos_limbo_control(
+            &mut sim.substrate.phobos_limbo_control,
+            phobos,
+        );
+        sim.techno_limbo_with_rules(tank, &rules);
+        assert_eq!(
+            sim.houses[&house]
+                .tracking()
+                .count_owned_present_and_limboed(EntityCategory::Unit, tank_type),
+            i32::from(phobos),
+            "phobos {phobos}"
+        );
+    }
+}
+
 /// A Helipad's `NumberOfDocks=` join its house's AirportDocks (`+0x2D4`) at
 /// its first Grand_Opening (`0x004463C0`), not at a capture's; a capture
 /// moves them, the old house unclamped (`0x00448B4C`, `0x00449229`); its

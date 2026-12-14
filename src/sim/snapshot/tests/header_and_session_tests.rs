@@ -216,14 +216,10 @@ fn snapshot_capability_rejects_foreign_mode_before_body_decode() {
     let bytes = GameSnapshot::save_validated(&Simulation::new(), 0, 0, "synthetic", 0);
     let mut header = GameSnapshot::read_header(&bytes).unwrap();
     // Flip every capability bit: the result is a foreign mode for any build.
-    // No build records the Ares or NPatch bit any more (both are per-game
-    // switches), so those flip to set.
-    header.compatibility = RulesCompatibility::from_capabilities(
-        true,
-        !crate::rules::PHOBOS_ENABLED,
-        true,
-        !crate::rules::VERAX_ENABLED,
-    );
+    // No build records the Ares, NPatch or retired VeraX bits any more, so
+    // those flip to set.
+    header.compatibility =
+        RulesCompatibility::from_capabilities(true, !crate::rules::PHOBOS_ENABLED, true, true);
     // A complete header with no body proves capability admission runs before
     // Simulation deserialization, even without bound scenario resources.
     let bytes = save_codec::serialize(&header).unwrap();
