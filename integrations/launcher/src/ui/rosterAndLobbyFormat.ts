@@ -220,6 +220,7 @@ export const DEMO_RULE_TAG_LOCALIZATIONS: Record<string, { th: string; vi: strin
   '90 FPS Fast': { th: 'ความเร็วสูง 90 FPS', vi: 'Tốc độ cao 90 FPS' },
   'MCV Repacks': { th: 'พับรถฐาน MCV ได้', vi: 'Thu gọn được MCV' },
   'Password Required': { th: 'ต้องใช้รหัสผ่าน', vi: 'Yêu cầu mật khẩu' },
+  'In Progress': { th: 'กำลังแข่งขัน', vi: 'Đang diễn ra' },
   'Watching Off': { th: 'ปิดการเข้าชม', vi: 'Tắt khán giả' },
   'Mod: Mental Omega 3.3.6': { th: 'ม็อด: Mental Omega 3.3.6', vi: 'Mod: Mental Omega 3.3.6' },
   'Ares On': { th: 'เปิดส่วนเสริม Ares', vi: 'Bật Ares' },
@@ -568,7 +569,8 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
             : 'Other Version'
           : m.keyed
             ? 'Password Required'
-            : 'Watching Off',
+            : 'In Progress',
+      ...(status === 'watch' && m.keyed ? ['Password Required'] : []),
     ],
     rulesZh: [
       rawMap ? `地图：${rawMap}` : status === 'watch' ? '直播中继对局' : '进行中的对局',
@@ -583,7 +585,8 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
             : '不同版本'
           : m.keyed
             ? '需要密码'
-            : '关闭观战',
+            : '对战进行中',
+      ...(status === 'watch' && m.keyed ? ['需要密码'] : []),
     ],
     rulesDe: [
       rawMap ? `Karte: ${rawMap}` : status === 'watch' ? 'Live-Relay-Match' : 'Laufendes Match',
@@ -598,7 +601,8 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
             : 'Andere Version'
           : m.keyed
             ? 'Passwort erforderlich'
-            : 'Zuschauen aus',
+            : 'Läuft',
+      ...(status === 'watch' && m.keyed ? ['Passwort erforderlich'] : []),
     ],
     previewTeams: [
       { title: 'Team A', titleZh: '队伍 A', titleDe: 'Team A', slots: teamA },
@@ -869,6 +873,7 @@ export function setActiveRoomGameMode(modeId: number): void {
   r.mode = mode.name;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
+  r.allowSpectators = mode.observers_allowed;
   if (mode.requires_bases) r.options.bases = true;
   if (!onlineMode.allowsAi) {
     r.seats = r.seats.filter((s) => !s.isAi);

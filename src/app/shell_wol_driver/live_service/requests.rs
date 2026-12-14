@@ -122,9 +122,14 @@ pub(super) fn request_service(
                 refused_options: None,
             });
         }
-        WolServiceRequest::Watch { match_id } => {
+        WolServiceRequest::Watch { match_id, key } => {
             if lobby::bind_online_request(state.frontend.wol.as_mut(), service.next_request_id()) {
-                service.command("watch", json!({"match_id":match_id}));
+                let payload = if key.is_empty() {
+                    json!({"match_id":match_id})
+                } else {
+                    json!({"match_id":match_id,"key":key})
+                };
+                service.command("watch", payload);
             }
         }
         WolServiceRequest::JoinChannel { channel, key } => {

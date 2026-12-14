@@ -1412,6 +1412,7 @@ export const AR_LOCALE: ExtraLocaleBundle = {
     '90 FPS Fast': '90 إطارًا/ث سريع',
     'MCV Repacks': 'إعادة طي مركبة الإنشاء',
     'Password Required': 'كلمة المرور مطلوبة',
+    'In Progress': 'قيد اللعب',
     'Watching Off': 'المشاهدة متوقفة',
     'Mod: Mental Omega 3.3.6': 'المود: Mental Omega 3.3.6',
     'Ares On': 'Ares مفعّل',

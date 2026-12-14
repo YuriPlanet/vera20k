@@ -1412,6 +1412,7 @@ export const SV_LOCALE: ExtraLocaleBundle = {
     '90 FPS Fast': '90 FPS Snabb',
     'MCV Repacks': 'MCV kan packas ihop',
     'Password Required': 'Lösenord krävs',
+    'In Progress': 'Pågår',
     'Watching Off': 'Titta av',
     'Mod: Mental Omega 3.3.6': 'Modd: Mental Omega 3.3.6',
     'Ares On': 'Ares på',

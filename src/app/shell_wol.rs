@@ -620,6 +620,12 @@ impl WolVisit {
         self.live_service.as_ref()
     }
 
+    pub fn send_watch_chat(&mut self, text: &str) -> bool {
+        self.live_service
+            .as_mut()
+            .is_some_and(|service| service.send_watch_chat(text))
+    }
+
     pub fn take_live_service(&mut self) -> Option<live_service::LiveService> {
         self.live_service.take()
     }

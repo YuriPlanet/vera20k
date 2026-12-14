@@ -367,7 +367,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   if (r.options.upgradeCrateLimit >= 2) activeExtraRoomTags.push(`${t.upgradeCrateLimit} ${r.options.upgradeCrateLimit}`);
   if (r.options.terrainDeformation) activeExtraRoomTags.push(t.optTerrainDeform);
   if (r.options.buildingQueue) activeExtraRoomTags.push(t.optBuildingQueue);
-  if (roomMode.observers_allowed && !r.allowSpectators) activeExtraRoomTags.push(L('No Spectators', '禁观战', 'Keine Zuschauer', 'ห้ามผู้ชม', 'Cấm khán giả'));
   if (r.options.techLevel !== 10) activeExtraRoomTags.push(`TL ${r.options.techLevel}`);
   if (!roomMode.requires_bases && !r.options.bases) activeExtraRoomTags.push(L('No Bases', '无基地', 'Keine Basen', 'ไม่มีฐาน', 'Không căn cứ'));
   if (!r.options.bridgesDestroyable) activeExtraRoomTags.push(L('Solid Bridges', '桥梁不可毁', 'Feste Brücken', 'สะพานไม่พัง', 'Cầu bất tử'));
@@ -830,7 +829,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
               ${renderRoomSwitch('data-opt-toggle="terrainDeformation"', t.optTerrainDeform, r.options.terrainDeformation, !isHost)}
               ${renderRoomSwitch('data-opt-toggle="buildingQueue"', t.optBuildingQueue, r.options.buildingQueue, !isHost)}
-              ${renderRoomSwitch('data-room-allow-spec="1"', t.allowSpectators, canSpectate, !isHost || !roomMode.observers_allowed)}
             </div>
           </div>
 
@@ -1386,14 +1384,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           syncAfterRoomEdit(false);
         }
         return;
-      }
-      if (target.closest('[data-room-allow-spec]')) {
-        if ((liveRoom && !isHost) || !roomMode.observers_allowed) return;
-        state.activeRoom.allowSpectators = !state.activeRoom.allowSpectators;
-        state.activeRoom.watching = state.activeRoom.allowSpectators ? 'live' : 'off';
-        state.activeRoom.revision++;
-        ctx.renderAll();
-        syncAfterRoomEdit(false);
       }
     },
   });

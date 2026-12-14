@@ -1412,6 +1412,7 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
     '90 FPS Fast': '90 FPS rápido',
     'MCV Repacks': 'MCV reempacotável',
     'Password Required': 'Senha obrigatória',
+    'In Progress': 'Em andamento',
     'Watching Off': 'Assistir desligado',
     'Mod: Mental Omega 3.3.6': 'Mod: Mental Omega 3.3.6',
     'Ares On': 'Ares ligado',

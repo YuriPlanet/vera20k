@@ -329,6 +329,8 @@ pub struct Match {
     #[serde(default)]
     pub room_id: Option<String>,
     #[serde(default)]
+    pub keyed: bool,
+    #[serde(default)]
     pub other_version: bool,
     #[serde(default)]
     pub version: Option<String>,
@@ -361,7 +363,7 @@ impl From<Match> for WolMatch {
             names: value.names,
             summary,
             watchable: true,
-            keyed: false,
+            keyed: value.keyed,
             room_id: value.room_id.unwrap_or_default(),
             other_version: false,
             version: None,
@@ -616,10 +618,18 @@ mod tests {
         let old: MatchList = serde_json::from_value(json!({"matches": []})).unwrap();
         assert!(old.running.is_empty());
         let list: MatchList = serde_json::from_value(json!({
-            "matches": [],
+            "matches": [{"match_id":"pw-live","name":"Secret Match","map":"Snow Valley","watchers":1,"max_watchers":10,"keyed":true}],
             "running": [{"match_id":"locked","name":"Locked Room","map":"Snow Valley","keyed":true}]
         }))
         .unwrap();
+        let watchable: Vec<WolMatch> = list.matches.into_iter().map(Into::into).collect();
+        assert_eq!(
+            watchable
+                .iter()
+                .map(|watch| (watch.match_id.as_str(), watch.watchable, watch.keyed))
+                .collect::<Vec<_>>(),
+            [("pw-live", true, true)]
+        );
         let running: Vec<WolMatch> = list.running.into_iter().map(Into::into).collect();
         assert_eq!(
             running
