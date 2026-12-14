@@ -2272,11 +2272,13 @@ impl ObjectType {
     /// Phobos `AircraftTypeClass_CanUseWaypoint` (`0x0041CB50` vtable
     /// `0x7E2908`): an Aircraft accepts planning waypoints only with
     /// extended missions; Infantry and Vehicle types keep the stock true.
-    pub fn can_use_waypoint(&self, extended: bool) -> bool {
+    /// A Building follows Phobos `[General] BuildingWaypoints=` (the
+    /// `BuildingTypeClass_CanUseWaypoint` vtable `0x7E4610`), default false.
+    pub fn can_use_waypoint(&self, extended: bool, buildings: bool) -> bool {
         match self.category {
             ObjectCategory::Aircraft => extended,
             ObjectCategory::Infantry | ObjectCategory::Vehicle => true,
-            _ => false,
+            ObjectCategory::Building => buildings,
         }
     }
 

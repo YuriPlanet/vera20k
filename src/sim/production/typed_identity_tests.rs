@@ -10,6 +10,7 @@ use crate::sim::command::{
     Command, CommandEnvelope, PlaceRecord, ProductionEvent, ProductionRecord,
 };
 use crate::sim::intern::InternedId;
+use crate::sim::power_system::PowerState;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::world::cost_of;
 use crate::sim::world::encode_place_mobile_record;
@@ -21,14 +22,28 @@ use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 
 fn rules(collision: bool) -> RuleSet {
+    rules_with(collision, false, true)
+}
+
+fn rules_with(collision: bool, ares: bool, cloning_powered: bool) -> RuleSet {
     let vehicles = if collision {
         "0=E1\n1=HOST\n2=SLAV\n3=HORN"
     } else {
         "0=HOST"
     };
     let building_collision = if collision { "3=HORN" } else { "" };
+    let switch_lines = if ares {
+        "Ares=yes\nPhobos=yes\n"
+    } else {
+        ""
+    };
+    let cloning_power_line = if cloning_powered {
+        ""
+    } else {
+        "Cloning.Powered=no\n"
+    };
     let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
-        "[General]\nBuildSpeed=.1\nAnimToInfantry=E1\n\
+        "[General]\nBuildSpeed=.1\n{switch_lines}AnimToInfantry=E1\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [InfantryTypes]\n0=E1\n1=SLAV\n[VehicleTypes]\n{vehicles}\n\
          [AircraftTypes]\n0=HORN\n[BuildingTypes]\n0=GAPILE\n1=GAWEAP\n2=VAT\n{building_collision}\n\
@@ -41,7 +56,7 @@ fn rules(collision: bool) -> RuleSet {
          SpawnRegenRate=600\nSlaveRegenRate=500\n\
          [GAPILE]\nStrength=1000\nFactory=InfantryType\nOwner=Americans,Russians\n\
          [GAWEAP]\nStrength=1000\nFactory=UnitType\nOwner=Americans\n\
-         [VAT]\nStrength=1000\nCloning=yes\nOwner=Americans\n"
+         [VAT]\nStrength=1000\nCloning=yes\nPowered=yes\nPower=-100\n{cloning_power_line}Owner=Americans\n"
     ));
     let art = IniFile::from_str(
         "[E1]\nSequence=GI\n[SLAV]\nSequence=GI\n\
@@ -49,7 +64,15 @@ fn rules(collision: bool) -> RuleSet {
          [GAPILE]\nFoundation=1x1\n[GAWEAP]\nFoundation=1x1\n[VAT]\nFoundation=1x1\n\
          [CHANGE]\nStart=0\nEnd=1\nLoopEnd=1\nRate=900\nMakeInfantry=0\n",
     );
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut rules = if ares {
+        let processed = crate::rules::native_processing::RulesLayerStack::new(ini.clone())
+            .with_ares_mix(true)
+            .process_with_fixed_art(&art)
+            .unwrap();
+        RuleSet::from_processed_rules(&processed).unwrap()
+    } else {
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap()
+    };
     let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
     registry.bind_anim_frame_count_for_test("CHANGE", 2);
     rules.replace_art_registry_for_test(registry);
@@ -67,7 +90,10 @@ fn rules(collision: bool) -> RuleSet {
 }
 
 fn world(collision: bool, vat: bool) -> (SimRuntime, InternedId) {
-    let rules = rules(collision);
+    world_with_rules(rules(collision), vat)
+}
+
+fn world_with_rules(rules: RuleSet, vat: bool) -> (SimRuntime, InternedId) {
     let mut sim = Simulation::with_seed(0x4c9c_7000);
     intern_rule_type_ids(&mut sim.interner, &rules);
     tests::install_infantry_delivery_fixture_map(&mut sim);
@@ -855,5 +881,65 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
             .seldom
             .type_facts
             .spawned_non_missile_aircraft()
+    );
+}
+
+#[test]
+fn cloning_powered_controls_the_ares_vat_copy_under_low_power() {
+    let mut counts = Vec::new();
+    for powered in [true, false] {
+        let (mut runtime, owner) = world_with_rules(rules_with(false, true, powered), true);
+        assert!(runtime.resources.rules.phobos());
+        let vat_type = runtime
+            .resources
+            .rules
+            .object("VAT")
+            .expect("the VAT type");
+        assert!(vat_type.powered, "the VAT type is powered");
+        assert_eq!(vat_type.power_drain(), 100, "the VAT type drains power");
+        let mut power = PowerState::default();
+        power.set_total_drain_for_test(100);
+        power.set_is_low_power_for_test(true);
+        runtime
+            .simulation
+            .power_states
+            .map_mut_for_test()
+            .insert(owner, power);
+        assert_eq!(
+            crate::sim::world::building_operational_state(
+                &runtime.simulation.substrate.entities,
+                &runtime.simulation.interner,
+                &runtime.simulation.power_states,
+                runtime.simulation.session.binary_frame(),
+                4,
+                &runtime.resources.rules,
+            ),
+            Some(false),
+            "the low-power VAT is not operational"
+        );
+        let commands = [produce(
+            &runtime,
+            owner,
+            ObjectCategory::Infantry,
+            "E1",
+            None,
+        )];
+        frame(&mut runtime, owner, &commands);
+        for _ in 0..2048 {
+            frame(&mut runtime, owner, &[]);
+        }
+        counts.push(
+            runtime
+                .simulation
+                .substrate
+                .entities
+                .owned_ids(owner, EntityCategory::Infantry)
+                .len(),
+        );
+    }
+    assert_eq!(
+        counts,
+        [1, 2],
+        "Cloning.Powered=true blocks the low-power copy; false keeps it"
     );
 }

@@ -791,9 +791,10 @@ impl RulesLayerStack {
             &processor.ares_reads,
             self.npatch_setting,
         );
-        let phobos_inputs = crate::rules::phobos_switch::PhobosInputs::from_passes(
+        let phobos_inputs = crate::rules::phobos_switch::PhobosInputs::from_passes_with_art(
             &processor.ares_reads,
             self.phobos_setting,
+            fixed_art,
         );
         let (ini, native_type_construction_trace) = processor.finish();
         npatch_inputs.record_superweapon_actions(

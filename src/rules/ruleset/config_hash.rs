@@ -910,6 +910,26 @@ impl RuleSet {
             b"phobos-fix-repair-step-cost-v1".hash(&mut hasher);
             true.hash(&mut hasher);
         }
+        // A BuildingType's ART `IsAnimDelayedBurst=false` changes when its
+        // burst fires while Phobos is on. ART is parsed after the projection,
+        // so `from_passes_with_art` carries its key into the switch; with the
+        // switch off the retained ART answer changes no simulation behaviour.
+        let instant_bursts: BTreeSet<&str> = self
+            .object_list
+            .iter()
+            .filter(|object| {
+                object.category == ObjectCategory::Building
+                    && self
+                        .art()
+                        .resolve_metadata_entry(&object.id, &object.image)
+                        .is_some_and(|art| art.is_anim_delayed_fire && !art.is_anim_delayed_burst)
+            })
+            .map(|object| object.id.as_str())
+            .collect();
+        if self.phobos && !instant_bursts.is_empty() {
+            b"phobos-anim-delayed-burst-off-v1".hash(&mut hasher);
+            instant_bursts.hash(&mut hasher);
+        }
         // With Phobos playing the moving check defaults off, so both values
         // change who takes a mission in motion; tag the domain either way.
         if self.phobos {
@@ -975,6 +995,29 @@ impl RuleSet {
                     .approach_target_stop_when_in_range
                     .hash(&mut hasher);
                 approach_targets.hash(&mut hasher);
+            }
+            // BuildingWaypoints admits Structures to planning; Cloning.Powered
+            // changes when a Cloning=yes building produces copies. Each
+            // changes a match only when it differs from its stock answer
+            // (respectively false and true), so hash just those types plus
+            // the global switch that names the first.
+            if self.general.building_waypoints {
+                b"phobos-building-waypoints-v1".hash(&mut hasher);
+                self.general.building_waypoints.hash(&mut hasher);
+            }
+            let unpowered_clones: BTreeSet<&str> = self
+                .object_list
+                .iter()
+                .filter(|object| {
+                    object.category == ObjectCategory::Building
+                        && object.cloning
+                        && !object.cloning_powered
+                })
+                .map(|object| object.id.as_str())
+                .collect();
+            if !unpowered_clones.is_empty() {
+                b"phobos-cloning-powered-off-v1".hash(&mut hasher);
+                unpowered_clones.hash(&mut hasher);
             }
             // KeepTargetOnMove changes whether a mover keeps firing at what it
             // already had; hash only types that author it.
