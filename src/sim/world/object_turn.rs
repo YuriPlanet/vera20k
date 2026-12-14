@@ -45,7 +45,7 @@ use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::process_mech_head;
 use crate::sim::movement::run_walk_boundary;
 use crate::sim::movement::teleport_movement::process_teleport;
-use crate::sim::movement::teleport_movement::teleport_warp_out;
+use crate::sim::movement::teleport_movement::teleport_warp_anim;
 use crate::sim::movement::track_process_prefix;
 use crate::sim::movement::track_turn::track_process_rest_tail;
 use crate::sim::movement::{self, teleport_movement};
@@ -744,7 +744,7 @@ impl Simulation {
                 rules,
             );
             // `0x00719442`: the departure WarpOut at its Location.
-            teleport_warp_out(
+            teleport_warp_anim(
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
                 &mut sim.interner,
@@ -765,6 +765,8 @@ impl Simulation {
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 stable_id,
+                false,
+                false,
                 rules,
             );
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
@@ -946,7 +948,7 @@ impl Simulation {
             );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // 0x00719742..0x00719791: the arrival WarpOut at the Location.
-            teleport_warp_out(
+            teleport_warp_anim(
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
                 &mut sim.interner,
@@ -967,6 +969,8 @@ impl Simulation {
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 stable_id,
+                true,
+                false,
                 rules,
             );
         }

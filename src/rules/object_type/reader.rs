@@ -796,8 +796,44 @@ impl ObjectType {
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
-            phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
+phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
+            }),
+            phobos_warp_out: crate::rules::phobos_switch::phobos_read(|| {
+                read_phobos_anim_vector(section, "WarpOut")
+            }),
+            phobos_warp_in: crate::rules::phobos_switch::phobos_read(|| {
+                read_phobos_anim_vector(section, "WarpIn")
+            }),
+            phobos_chronoshift_warp_out: crate::rules::phobos_switch::phobos_read(|| {
+                read_phobos_anim_vector(section, "Chronoshift.WarpOut")
+            }),
+            phobos_chronoshift_warp_in: crate::rules::phobos_switch::phobos_read(|| {
+                read_phobos_anim_vector(section, "Chronoshift.WarpIn")
+            }),
+            phobos_warp_away: crate::rules::phobos_switch::phobos_read(|| {
+                read_phobos_anim_vector(section, "WarpAway")
+            }),
+            phobos_chrono_trigger: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ChronoTrigger", None)
+            }),
+            phobos_chrono_distance_factor: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("ChronoDistanceFactor", None)
+            }),
+            phobos_chrono_minimum_delay: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("ChronoMinimumDelay", None)
+            }),
+            phobos_chrono_range_minimum: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("ChronoRangeMinimum", None)
+            }),
+            phobos_chrono_delay: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("ChronoDelay", None)
+            }),
+            phobos_chrono_sphere_pre_delay: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("ChronoSpherePreDelay", None)
+            }),
+            phobos_chrono_sphere_delay: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("ChronoSphereDelay", None)
             }),
             // Replaced by the ordered retained Type reader in RuleSet.
             lepton_mind_control_offset: DEFAULT_LEPTON_MIND_CONTROL_OFFSET,
@@ -2117,4 +2153,20 @@ fn building_int(section: &IniSection, category: ObjectCategory, key: &str) -> i3
 /// A flag only `BuildingTypeClass::ReadINI` reads (constructor false).
 fn building_bool(section: &IniSection, category: ObjectCategory, key: &str) -> bool {
     category == ObjectCategory::Building && section.read_bool(key, false)
+}
+
+/// Phobos `ValueableVector<AnimTypeClass*>` over the extension's comma-only
+/// `strtok_s`: an absent or empty value keeps the previous vector (empty here),
+/// while every token that is not a none marker is kept for the anim lookup.
+fn read_phobos_anim_vector(section: &IniSection, key: &str) -> Vec<String> {
+    section
+        .read_list(key, 0x800)
+        .map(|tokens| {
+            tokens
+                .into_iter()
+                .filter(|token| !crate::rules::ini_parser::is_native_none_type_name(token))
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }

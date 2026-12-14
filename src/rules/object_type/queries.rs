@@ -40,6 +40,128 @@ impl ObjectType {
         self.threat_coefficients
     }
 
+    /// Phobos `TechnoTypeExt::ChronoTrigger`: whether the Teleport delay
+    /// scales with distance. With Phobos off, or when the type leaves the key
+    /// unset, this is `[General] ChronoTrigger=`.
+    pub fn chrono_trigger(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return rules.general.chrono_trigger;
+        }
+        self.phobos_chrono_trigger
+            .unwrap_or(rules.general.chrono_trigger)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoDistanceFactor`, defaulting to
+    /// `[General] ChronoDistanceFactor=`.
+    pub fn chrono_distance_factor(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return rules.general.chrono_distance_factor;
+        }
+        self.phobos_chrono_distance_factor
+            .unwrap_or(rules.general.chrono_distance_factor)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoMinimumDelay`, defaulting to
+    /// `[General] ChronoMinimumDelay=`.
+    pub fn chrono_minimum_delay(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return rules.general.chrono_minimum_delay;
+        }
+        self.phobos_chrono_minimum_delay
+            .unwrap_or(rules.general.chrono_minimum_delay)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoRangeMinimum`, defaulting to
+    /// `[General] ChronoRangeMinimum=`.
+    pub fn chrono_range_minimum(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return rules.general.chrono_range_minimum;
+        }
+        self.phobos_chrono_range_minimum
+            .unwrap_or(rules.general.chrono_range_minimum)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoDelay` (native `0x719973`): the post-warp
+    /// lock stored at `+0x284`; unset follows `[General] ChronoDelay=`.
+    pub fn chrono_delay(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return rules.general.chrono_delay;
+        }
+        self.phobos_chrono_delay
+            .unwrap_or(rules.general.chrono_delay)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoSpherePreDelay` (native `0x7197E4`):
+    /// frames before a Chronosphere warp starts. Phobos off keeps the stock
+    /// 60-frame state-0 timer.
+    pub fn chrono_sphere_pre_delay(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return 60;
+        }
+        self.phobos_chrono_sphere_pre_delay
+            .unwrap_or(rules.general.phobos_chrono_sphere_pre_delay)
+    }
+
+    /// Phobos `TechnoTypeExt::ChronoSphereDelay` (native `0x719BD9`): extra
+    /// warp-in frames after the Chronosphere state machine. Phobos off has
+    /// none.
+    pub fn chrono_sphere_delay(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if !rules.phobos() {
+            return 0;
+        }
+        self.phobos_chrono_sphere_delay
+            .unwrap_or(rules.general.phobos_chrono_sphere_delay)
+    }
+
+    /// Phobos departure animations: `Chronoshift.WarpOut` first for a
+    /// Chronosphere warp, then `WarpOut`. `None` means the stock
+    /// `[General] WarpOut=`. Multiple names pick one draw in the caller.
+    pub fn warp_out_anims(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        chronoshift: bool,
+    ) -> Option<&[String]> {
+        if !rules.phobos() {
+            return None;
+        }
+        let chronoshift_list = if chronoshift {
+            (!self.phobos_chronoshift_warp_out.is_empty())
+                .then_some(self.phobos_chronoshift_warp_out.as_slice())
+        } else {
+            None
+        };
+        chronoshift_list
+            .or((!self.phobos_warp_out.is_empty()).then_some(self.phobos_warp_out.as_slice()))
+    }
+
+    /// Phobos arrival animations: `Chronoshift.WarpIn` first for a
+    /// Chronosphere warp, then `WarpIn`. `None` means the stock global:
+    /// `[General] WarpOut=` with Phobos off, `[General] WarpIn=` with it on.
+    pub fn warp_in_anims(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        chronoshift: bool,
+    ) -> Option<&[String]> {
+        if !rules.phobos() {
+            return None;
+        }
+        let chronoshift_list = if chronoshift {
+            (!self.phobos_chronoshift_warp_in.is_empty())
+                .then_some(self.phobos_chronoshift_warp_in.as_slice())
+        } else {
+            None
+        };
+        chronoshift_list
+            .or((!self.phobos_warp_in.is_empty()).then_some(self.phobos_warp_in.as_slice()))
+    }
+
+    /// Phobos `TechnoTypeExt::WarpAway`: the Temporal erasure list. `None`
+    /// leaves Ares' warhead key and the stock `[General] WarpAway=` in charge.
+    pub fn warp_away_anims(&self, rules: &crate::rules::ruleset::RuleSet) -> Option<&[String]> {
+        (rules.phobos() && !self.phobos_warp_away.is_empty())
+            .then_some(self.phobos_warp_away.as_slice())
+    }
+
     /// Phobos `TechnoTypeExt::MakesWake`: whether the active locomotor leaves a
     /// wake on water. The type key overrides the `[AudioVisual]` switch for its
     /// current locomotor; with Phobos off the stock three locomotors answer

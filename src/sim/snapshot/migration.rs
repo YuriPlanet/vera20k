@@ -403,6 +403,13 @@ const PHOBOS_GRINDING_EXTRAS: u32 = 0xDB84_1A32;
 // (no custom destroy animation/sound, no explicit length, no damaged frames),
 // and a converted animation keeps the image-derived defaults.
 const PHOBOS_TERRAIN_ANIMATION: u32 = 0xC3DE_F3C1;
+/// The chrono-teleport writer stores each object's Phobos `LastWarpInDelay`
+/// warp-in freeze countdown (`FootExt::LastWarpInDelay`, `Seldom`). Every
+/// earlier writer lacked the field, so a converted object resumes unfrozen, the
+/// state those matches played for a warp that had already landed.
+const PHOBOS_CHRONO_TELEPORT: u32 = 0xCC17_05D7;
+pub(super) const WARP_IN_EXTRA_DELAY_FIELD: (&str, &[&str]) =
+    ("Seldom", &["warp_in_extra_delay"]);
 const TERRAIN_EXTENSION_FIELDS: (&str, &[&str]) = ("TerrainTypeReadState", &["phobos_terrain_ext"]);
 const TERRAIN_ANIMATION_STATE_FIELDS: (&str, &[&str]) = (
     "TerrainAnimationState",
@@ -524,7 +531,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_TERRAIN_ANIMATION
+        && snapshot_layout() == PHOBOS_CHRONO_TELEPORT
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2549,7 +2556,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | ADAPTIVE_COMMANDER
         | AI_BUILDING_QUEUE
         | CLASSIFIED_CAMEOS
-        | PHOBOS_GRINDING_EXTRAS => &[],
+        | PHOBOS_GRINDING_EXTRAS
+        | PHOBOS_TERRAIN_ANIMATION => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2737,7 +2745,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     } else if matches!(
         source,
-        ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS
+        ADAPTIVE_COMMANDER
+            | AI_BUILDING_QUEUE
+            | CLASSIFIED_CAMEOS
+            | PHOBOS_GRINDING_EXTRAS
+            | PHOBOS_TERRAIN_ANIMATION
     ) {
         &[]
     } else {
@@ -2754,16 +2766,24 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_GRINDING_EXTRAS {
-            &[TERRAIN_EXTENSION_FIELDS, TERRAIN_ANIMATION_STATE_FIELDS]
+        if source == PHOBOS_TERRAIN_ANIMATION {
+            &[WARP_IN_EXTRA_DELAY_FIELD]
+        } else if source == PHOBOS_GRINDING_EXTRAS {
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
+                WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
                 TERRAIN_ANIMATION_STATE_FIELDS,
             ]
         } else {
             &[
+                WARP_IN_EXTRA_DELAY_FIELD,
                 AI_BUILDING_QUEUE_FIELDS,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -2867,7 +2887,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | ADAPTIVE_COMMANDER
             | AI_BUILDING_QUEUE
             | CLASSIFIED_CAMEOS
-            | PHOBOS_GRINDING_EXTRAS => &[],
+            | PHOBOS_GRINDING_EXTRAS
+            | PHOBOS_TERRAIN_ANIMATION => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2933,7 +2954,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | ASTAR_CORRIDOR
             | MOVE_TOGETHER => BEFORE_ADAPTIVE,
             ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE => BEFORE_CLASSIFIED_CAMEOS,
-            CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS => &[],
+            CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS | PHOBOS_TERRAIN_ANIMATION => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -2963,7 +2984,8 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_TERRAIN_ANIMATION
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != PHOBOS_CHRONO_TELEPORT
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -3101,7 +3123,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TERRAIN_ANIMATION
+            || snapshot_layout() != PHOBOS_CHRONO_TELEPORT
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3206,12 +3228,22 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_TERRAIN_ANIMATION);
+        assert_eq!(snapshot_layout(), PHOBOS_CHRONO_TELEPORT);
         let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
         assert_eq!(
             previous.always_absent_fields,
-            &[TERRAIN_EXTENSION_FIELDS, TERRAIN_ANIMATION_STATE_FIELDS]
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         );
+        let landed = previous_layout(PHOBOS_TERRAIN_ANIMATION).expect("the terrain-animation writer");
+        assert!(landed.absent_fields.is_empty());
+        assert!(landed.common_absent_fields.is_empty());
+        assert_eq!(landed.always_absent_fields, &[WARP_IN_EXTRA_DELAY_FIELD]);
+        assert!(landed.removed_fields.is_empty());
+        assert!(landed.absent_variants.is_empty());
     }
 
     #[test]
@@ -3222,6 +3254,7 @@ mod tests {
         assert_eq!(
             previous.always_absent_fields,
             &[
+                WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
                 TERRAIN_ANIMATION_STATE_FIELDS,
@@ -3236,7 +3269,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_TERRAIN_ANIMATION
+            PHOBOS_CHRONO_TELEPORT
         );
     }
 
@@ -3247,6 +3280,7 @@ mod tests {
         assert_eq!(
             previous.always_absent_fields,
             &[
+                WARP_IN_EXTRA_DELAY_FIELD,
                 AI_BUILDING_QUEUE_FIELDS,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -3270,6 +3304,7 @@ mod tests {
         assert_eq!(
             previous.always_absent_fields,
             &[
+                WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
                 TERRAIN_ANIMATION_STATE_FIELDS,
@@ -3311,7 +3346,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_TERRAIN_ANIMATION);
+            assert_eq!(header.layout, PHOBOS_CHRONO_TELEPORT);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -3334,6 +3369,7 @@ mod tests {
         assert_eq!(
             previous.always_absent_fields,
             &[
+                WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
                 TERRAIN_ANIMATION_STATE_FIELDS,
@@ -3413,7 +3449,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_TERRAIN_ANIMATION
+                PHOBOS_CHRONO_TELEPORT
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -4784,7 +4820,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_TERRAIN_ANIMATION);
+            assert_eq!(migrated.layout, PHOBOS_CHRONO_TELEPORT);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4876,7 +4912,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TERRAIN_ANIMATION
+            || snapshot_layout() != PHOBOS_CHRONO_TELEPORT
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

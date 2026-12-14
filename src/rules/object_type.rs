@@ -1196,6 +1196,43 @@ pub struct ObjectType {
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
     /// not ported.
     pub phobos_passengers_by_size: bool,
+
+    // -- Phobos custom Chrono/Teleport settings --
+    /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):
+    /// the teleport departure animations for this type; empty falls back to
+    /// `[General] WarpOut=`. Multiple entries pick one with one RNG draw.
+    pub phobos_warp_out: Vec<String>,
+    /// Phobos `TechnoTypeExt::WarpIn`: the teleport arrival animations;
+    /// empty falls back to `[General] WarpIn=` (stock `WarpOut=` with Phobos
+    /// off).
+    pub phobos_warp_in: Vec<String>,
+    /// Phobos `TechnoTypeExt::Chronoshift_WarpOut`: the Chronosphere
+    /// departure animations; empty falls back to this type's `WarpOut`.
+    pub phobos_chronoshift_warp_out: Vec<String>,
+    /// Phobos `TechnoTypeExt::Chronoshift_WarpIn`: the Chronosphere arrival
+    /// animations; empty falls back to this type's `WarpIn`.
+    pub phobos_chronoshift_warp_in: Vec<String>,
+    /// Phobos `TechnoTypeExt::WarpAway`: the Temporal-erasure animations;
+    /// empty falls back to Ares' warhead `Temporal.WarpAway=` and then
+    /// `[General] WarpAway=`.
+    pub phobos_warp_away: Vec<String>,
+    /// Phobos `TechnoTypeExt::ChronoTrigger` (`Nullable<bool>`): whether the
+    /// teleport delay scales with distance; `None` inherits `[General]`.
+    pub phobos_chrono_trigger: Option<bool>,
+    /// Phobos `TechnoTypeExt::ChronoDistanceFactor` (`Nullable<int>`).
+    pub phobos_chrono_distance_factor: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoMinimumDelay` (`Nullable<int>`).
+    pub phobos_chrono_minimum_delay: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoRangeMinimum` (`Nullable<int>`).
+    pub phobos_chrono_range_minimum: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoDelay` (`Nullable<int>`): the post-warp
+    /// lock `+0x284`, defaulting to `[General] ChronoDelay=`.
+    pub phobos_chrono_delay: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoSpherePreDelay` (`Nullable<int>`).
+    pub phobos_chrono_sphere_pre_delay: Option<i32>,
+    /// Phobos `TechnoTypeExt::ChronoSphereDelay` (`Nullable<int>`): extra
+    /// warp-in frames after a Chronosphere warp.
+    pub phobos_chrono_sphere_delay: Option<i32>,
     /// Phobos `TechnoTypeExt` Iron Curtain / Force Shield overrides
     /// (`IronCurtain.*`, `ForceShield.*`).
     pub phobos_invulnerability: crate::rules::invulnerability_rules::PhobosInvulnerability,

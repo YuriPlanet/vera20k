@@ -26,7 +26,10 @@
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
 //! aircraft attack scatter switch (`[General] AircraftFiringForceScatter` and
 //! an AircraftType's `FiringForceScatter`), an AircraftType's
-//! `CurleyShuffle` or `IsALoaner`, the
+//! `CurleyShuffle` or `IsALoaner`, the chrono teleport keys (`[General]
+//! ChronoSparkleDisplayDelay`, `ChronoSparkleBuildingDisplayPositions` and
+//! `ChronoSpherePreDelay`/`ChronoSphereDelay`, and a TechnoType's warp
+//! animation lists with its `Chrono*` delay overrides), the
 //! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
 //! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
 //! airstrike flare colours
