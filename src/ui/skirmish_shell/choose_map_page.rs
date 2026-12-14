@@ -157,10 +157,10 @@ pub fn sync_page(
     });
     // Sync external search changes (e.g., mode switch clearing the query).
     let search = Value::Text(modal.search.clone());
+    let end = Value::Int(modal.search.chars().count() as i32);
     if page::get(gui, root, MAP_SEARCH, Prop::Text) != Some(&search) {
-        let end = Value::Int(modal.search.chars().count() as i32);
         page::set(gui, root, MAP_SEARCH, Prop::Text, search);
-        page::set(gui, root, MAP_SEARCH, Prop::Caret, end);
+        page::set(gui, root, MAP_SEARCH, Prop::Caret, end.clone());
         page::set(gui, root, MAP_SEARCH, Prop::Top, Value::Int(0));
         page::set(gui, root, MAP_SEARCH, Prop::AllSelected, Value::Bool(false));
     }
@@ -234,6 +234,13 @@ pub fn sync_page(
         page::set(gui, root, id, Prop::Text, Value::Text(items[index].clone()));
         page::set(gui, root, id, Prop::Items, Value::Items(items));
         page::set(gui, root, id, Prop::Selected, Value::Int(index as i32));
+    }
+    // Keep blurred state canonical: caret at the end and no stale selection, so
+    // unfocused IME preedit and direct typing/Delete always operate at the end.
+    if controller.focused_control(DIALOG) != Some(MAP_SEARCH) {
+        let gui = controller.gui_mut();
+        page::set(gui, root, MAP_SEARCH, Prop::Caret, end);
+        page::set(gui, root, MAP_SEARCH, Prop::AllSelected, Value::Bool(false));
     }
     Some(root)
 }
@@ -353,22 +360,39 @@ pub fn search_input(
         return;
     };
     let was_focused = controller.gui().focus() == Some(search);
-    // Leaving the box drops any earlier selection; typing or backspacing while
-    // unfocused edits from the end regardless of where a click left the caret.
+    // Leaving the box drops any earlier selection and returns the caret to the
+    // end so direct typing or edit keys never act on a stale hidden position.
     if !was_focused {
-        let _ = controller
-            .gui_mut()
-            .set(search, Prop::AllSelected, Value::Bool(false));
-        if matches!(
-            event,
-            vera20k_gui::InputEvent::Text(_)
-                | vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace)
-        ) {
-            let end = Value::Int(modal.search.chars().count() as i32);
-            let _ = controller.gui_mut().set(search, Prop::Caret, end);
-        }
+        let end = Value::Int(modal.search.chars().count() as i32);
+        let gui = controller.gui_mut();
+        let _ = gui.set(search, Prop::AllSelected, Value::Bool(false));
+        let _ = gui.set(search, Prop::Caret, end);
     }
     focus_search_fresh(controller, search);
+    // Clip inserted text to the remaining character budget before editing so
+    // mid-string typing or pasting never pushes tail characters past the cap.
+    let event = match event {
+        vera20k_gui::InputEvent::Text(text) => {
+            let all_selected = controller.flag(DIALOG, MAP_SEARCH, Prop::AllSelected, false);
+            let existing_chars = if all_selected {
+                0
+            } else {
+                modal.search.chars().count()
+            };
+            let budget = super::SEARCH_MAX_CHARS.saturating_sub(existing_chars);
+            let clipped: String = text
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(budget)
+                .collect();
+            if clipped.is_empty() {
+                let _ = controller.gui_mut().keep_caret_in_view(search, measure);
+                return;
+            }
+            vera20k_gui::InputEvent::Text(clipped)
+        }
+        other => other,
+    };
     controller.on_input(event);
     controller.drain_events();
     let text = controller.text(DIALOG, MAP_SEARCH);
@@ -564,11 +588,21 @@ pub fn pointer(
     }
     let popup_open = controller.gui().popup().is_some();
     let events = super::page::route(controller, at, x, y);
-    if matches!(at, Pointer::Down) && !popup_open && layout.map_search.contains(x, y) {
-        if let Some(search) = controller.control(DIALOG, MAP_SEARCH) {
-            focus_search_fresh(controller, search);
+    if matches!(at, Pointer::Down) && !popup_open {
+        if layout.map_search.contains(x, y) {
+            if let Some(search) = controller.control(DIALOG, MAP_SEARCH) {
+                focus_search_fresh(controller, search);
+            }
+            place_search_caret(controller, layout, x, measure);
+        } else if let Some(search) = controller.control(DIALOG, MAP_SEARCH)
+            && controller.focused_control(DIALOG) != Some(MAP_SEARCH)
+        {
+            let end = Value::Int(modal.search.chars().count() as i32);
+            let gui = controller.gui_mut();
+            let _ = gui.set(search, Prop::Caret, end);
+            let _ = gui.set(search, Prop::AllSelected, Value::Bool(false));
+            let _ = gui.keep_caret_in_view(search, measure);
         }
-        place_search_caret(controller, layout, x, measure);
     }
     take_events(controller, events, modal, layout, lists, last_mode_row)
 }

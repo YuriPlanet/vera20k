@@ -2011,4 +2011,230 @@ mod tests {
         assert_eq!(modal.search, "arctic");
         assert_eq!(modal.filtered_record_indices, [1]);
     }
+
+    #[test]
+    fn search_box_resets_caret_on_blur_preserves_tail_at_max_chars_and_scales_clicks() {
+        use crate::ui::skirmish_shell::{
+            choose_map_page, compute_wide_choose_map_layout, page::Pointer,
+        };
+        use vera20k_gui::{InputEvent, Key, Prop, Value};
+
+        // 1. Mid-string click followed by blur resets caret to end so unfocused
+        // Delete or IME preedit never acts on a stale hidden position.
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let modes = stock_skirmish_modes();
+        let records = [record_for("Bay of Pigs", &["standard"])];
+        let mut controller = crate::ui::shell::controller::DialogController::default();
+        let mut modal = ChooseMapModalState::open(
+            ChooseMapContext::Skirmish,
+            1,
+            None,
+            &modes,
+            &records,
+            &layout,
+        );
+        let measure = |text: &str| text.chars().count() as u32 * 8;
+        let search_y = layout.map_search.y + layout.map_search.h / 2;
+        choose_map_page::search_input(
+            &mut controller,
+            &mut modal,
+            &layout,
+            (&modes, &records),
+            InputEvent::Text("bay".into()),
+            &measure,
+        );
+        let click_after_b = layout.map_search.x + choose_map_page::MAP_SEARCH_INSET.x + 8;
+        for at in [Pointer::Down, Pointer::Up] {
+            choose_map_page::pointer(
+                &mut controller,
+                &mut modal,
+                &layout,
+                (&modes, &records),
+                &mut None,
+                at,
+                click_after_b,
+                search_y,
+                &measure,
+            );
+        }
+        assert_eq!(
+            controller.prop(
+                choose_map_page::DIALOG,
+                choose_map_page::MAP_SEARCH,
+                Prop::Caret
+            ),
+            Some(&Value::Int(1))
+        );
+        let row0 = modal.map_geometry(&layout).row(0);
+        for at in [Pointer::Down, Pointer::Up] {
+            choose_map_page::pointer(
+                &mut controller,
+                &mut modal,
+                &layout,
+                (&modes, &records),
+                &mut None,
+                at,
+                row0.x + 8,
+                row0.y + 8,
+                &measure,
+            );
+        }
+        assert!(!choose_map_page::search_focused(&controller));
+        assert_eq!(
+            controller.prop(
+                choose_map_page::DIALOG,
+                choose_map_page::MAP_SEARCH,
+                Prop::Caret
+            ),
+            Some(&Value::Int(3)),
+            "blurring returns the caret to the end"
+        );
+        choose_map_page::search_input(
+            &mut controller,
+            &mut modal,
+            &layout,
+            (&modes, &records),
+            InputEvent::Key(Key::Delete),
+            &measure,
+        );
+        assert_eq!(modal.search, "bay", "unfocused Delete must not eat mid-string");
+
+        // 2. Typing or pasting mid-string near SEARCH_MAX_CHARS clips the
+        // inserted text to the remaining budget rather than dropping tail chars.
+        let thirty_chars: String = (0..30).map(|i| (b'a' + (i % 26) as u8) as char).collect();
+        choose_map_page::select_all_search(&mut controller, &modal, &layout, &measure);
+        choose_map_page::search_input(
+            &mut controller,
+            &mut modal,
+            &layout,
+            (&modes, &records),
+            InputEvent::Text(thirty_chars.clone()),
+            &measure,
+        );
+        assert_eq!(modal.search.chars().count(), 30);
+        choose_map_page::search_input(
+            &mut controller,
+            &mut modal,
+            &layout,
+            (&modes, &records),
+            InputEvent::Key(Key::Home),
+            &measure,
+        );
+        choose_map_page::search_input(
+            &mut controller,
+            &mut modal,
+            &layout,
+            (&modes, &records),
+            InputEvent::Text("WXYZ".into()),
+            &measure,
+        );
+        assert_eq!(modal.search, format!("WX{thirty_chars}"));
+        assert_eq!(modal.search.chars().count(), SEARCH_MAX_CHARS);
+        // At full capacity, typing mid-string leaves all 32 chars intact.
+        choose_map_page::search_input(
+            &mut controller,
+            &mut modal,
+            &layout,
+            (&modes, &records),
+            InputEvent::Text("Q".into()),
+            &measure,
+        );
+        assert_eq!(modal.search, format!("WX{thirty_chars}"));
+
+        // 3. Scaled wide layout (factor != 1.0), scrolled text, and surrogate
+        // pairs place the caret accurately and step whole characters.
+        let wide = compute_wide_choose_map_layout(1920, 1080).unwrap();
+        assert!(wide.scale.factor() > 1.0);
+        let wide_measure = |text: &str| text.chars().count() as u32 * 20;
+        let mut wide_controller = crate::ui::shell::controller::DialogController::default();
+        let mut wide_modal = ChooseMapModalState::open(
+            ChooseMapContext::Skirmish,
+            1,
+            None,
+            &modes,
+            &records,
+            &wide,
+        );
+        // 20 chars * 20 px = 400 px > 254 px field width -> horizontal scroll (Top > 0).
+        let long = "abcdefghijklmnopqrst";
+        choose_map_page::search_input(
+            &mut wide_controller,
+            &mut wide_modal,
+            &wide,
+            (&modes, &records),
+            InputEvent::Text(long.into()),
+            &wide_measure,
+        );
+        let search_node = wide_controller
+            .control(choose_map_page::DIALOG, choose_map_page::MAP_SEARCH)
+            .unwrap();
+        let scrolled_top = wide_controller
+            .gui()
+            .edit_state(search_node)
+            .unwrap()
+            .first_visible_unit;
+        assert!(scrolled_top > 0, "long search must scroll horizontally");
+        // Clicking 2 characters (40 base px) into the scrolled visible range.
+        let click_scrolled_x = wide.map_search.x
+            + ((choose_map_page::MAP_SEARCH_INSET.x + 40) as f32 * wide.scale.factor()).round()
+                as i32;
+        let wide_y = wide.map_search.y + wide.map_search.h / 2;
+        for at in [Pointer::Down, Pointer::Up] {
+            choose_map_page::pointer(
+                &mut wide_controller,
+                &mut wide_modal,
+                &wide,
+                (&modes, &records),
+                &mut None,
+                at,
+                click_scrolled_x,
+                wide_y,
+                &wide_measure,
+            );
+        }
+        assert_eq!(
+            wide_controller.prop(
+                choose_map_page::DIALOG,
+                choose_map_page::MAP_SEARCH,
+                Prop::Caret
+            ),
+            Some(&Value::Int((scrolled_top + 2) as i32))
+        );
+
+        // Non-BMP UTF-16 surrogate pair: click, ArrowLeft, and Delete work whole.
+        choose_map_page::select_all_search(&mut wide_controller, &wide_modal, &wide, &wide_measure);
+        choose_map_page::search_input(
+            &mut wide_controller,
+            &mut wide_modal,
+            &wide,
+            (&modes, &records),
+            InputEvent::Text("a\u{1F600}b".into()),
+            &wide_measure,
+        );
+        choose_map_page::search_input(
+            &mut wide_controller,
+            &mut wide_modal,
+            &wide,
+            (&modes, &records),
+            InputEvent::Key(Key::Left),
+            &wide_measure,
+        );
+        choose_map_page::search_input(
+            &mut wide_controller,
+            &mut wide_modal,
+            &wide,
+            (&modes, &records),
+            InputEvent::Key(Key::Left),
+            &wide_measure,
+        );
+        choose_map_page::search_input(
+            &mut wide_controller,
+            &mut wide_modal,
+            &wide,
+            (&modes, &records),
+            InputEvent::Key(Key::Delete),
+            &wide_measure,
+        );
+        assert_eq!(wide_modal.search, "ab");
+    }
 }

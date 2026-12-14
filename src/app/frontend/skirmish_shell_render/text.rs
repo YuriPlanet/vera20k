@@ -674,7 +674,8 @@ pub fn choose_map_paint(
     let shell = &*shell;
     let modal = shell.choose_map_modal()?;
     let rows_of = |id| Some(choose_map_rows(maps, strings, modal, layout, id == 0x6EB));
-    let search_active = !sliding && modal.message_box.is_none();
+    let search_active =
+        !sliding && modal.message_box.is_none() && dialogs.overlay_id().is_none();
     let search_node = dialogs.control(choose_map_page::DIALOG, choose_map_page::MAP_SEARCH);
     let search_focused = search_node.is_some() && dialogs.gui().focus() == search_node;
     let search_hovered = search_node.is_some()
@@ -694,7 +695,7 @@ pub fn choose_map_paint(
         })
     };
     let focus_of = |node| search_active && search_focused && Some(node) == search_node;
-    let caret_of = |node| search_active && dialogs.caret_visible(node);
+    let caret_of = |node| focus_of(node) && dialogs.caret_visible(node);
     let empty_of = |id: i32| {
         (id == i32::from(choose_map_page::MAP_LIST))
             .then(|| choose_map_empty_text(maps, modal))

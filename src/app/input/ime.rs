@@ -694,8 +694,7 @@ struct GuiEdit {
     text: String,
     /// The caret, in characters, as `Prop::Caret` holds it.
     caret: usize,
-    /// The edit's rectangle in window pixels; zero for the Choose Map search
-    /// line, which the host paints itself.
+    /// The edit's rectangle in window pixels.
     rect: RectPx,
     /// The edit hides its text (a password box).
     secret: bool,

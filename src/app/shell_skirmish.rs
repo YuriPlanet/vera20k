@@ -332,7 +332,7 @@ pub fn choose_map_search_text(
     )
 }
 
-/// Typed text or Backspace for the search line of a Choose Map that takes keys;
+/// Typed text or edit keys for the search line of a Choose Map that takes keys;
 /// false when none does.
 pub fn choose_map_search_input(
     platform: &PlatformState,
@@ -1749,8 +1749,18 @@ pub fn choose_map_search_key(
     let shortcut = modifiers.control_key() || modifiers.super_key();
     let alt = modifiers.alt_key();
     if shortcut && !alt {
-        return match event.physical_key {
-            PhysicalKey::Code(KeyCode::KeyA) => choose_map_search_select_all(
+        let shortcut_action = match &event.logical_key {
+            winit::keyboard::Key::Character(ch) if ch.eq_ignore_ascii_case("a") => Some('a'),
+            winit::keyboard::Key::Character(ch) if ch.eq_ignore_ascii_case("v") => Some('v'),
+            winit::keyboard::Key::Character(ch) if ch.is_ascii() => None,
+            _ => match event.physical_key {
+                PhysicalKey::Code(KeyCode::KeyA) => Some('a'),
+                PhysicalKey::Code(KeyCode::KeyV) => Some('v'),
+                _ => None,
+            },
+        };
+        return match shortcut_action {
+            Some('a') => choose_map_search_select_all(
                 platform,
                 renderer,
                 chrome,
@@ -1758,7 +1768,7 @@ pub fn choose_map_search_key(
                 dialogs,
                 on_choose_map_screen,
             ),
-            PhysicalKey::Code(KeyCode::KeyV) => {
+            Some('v') => {
                 if let Some(clip) = platform.clipboard.text() {
                     let pasted: String = clip.chars().filter(|ch| !ch.is_control()).collect();
                     if !pasted.is_empty() {
