@@ -31,6 +31,7 @@ mod army;
 mod groups;
 pub(crate) mod model;
 pub(crate) mod paradrop;
+mod power_margin;
 mod production;
 mod route;
 mod view;
@@ -221,7 +222,14 @@ pub fn run_vera_commanders(
         };
         if reopen_naval {
             sim.allow_naval_production(owner);
-            forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
+            forgive_failed_sites(
+                sim,
+                rules,
+                owner,
+                tuning.smart_macro,
+                tuning.multi_tactics,
+                tuning.power_margin,
+            );
         }
         profiles.table.focus_fire = tuning.focus_fire;
         (profiles.table.own_fire, profiles.table.enemy_fire) = if tuning.house_fire {
@@ -255,7 +263,14 @@ pub fn run_vera_commanders(
             *saved = state;
         }
         if production && forgive {
-            forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
+            forgive_failed_sites(
+                sim,
+                rules,
+                owner,
+                tuning.smart_macro,
+                tuning.multi_tactics,
+                tuning.power_margin,
+            );
         }
         if production && let Some(wanted) = wanted {
             move_building_ahead(sim, rules, owner, wanted);
@@ -310,15 +325,17 @@ fn house_fires(sim: &Simulation, owner: InternedId) -> (i64, i64) {
 }
 
 /// `owner`'s unbuilt refineries, naval yards, radars and battle labs (plus
-/// war factories and economy multipliers under `SmartMacro=`, and tactical
-/// superweapons/airfields under `MultiTactics=`) that failed to find a site
-/// `FAILED_SITES` times start counting again.
+/// war factories and economy multipliers under `SmartMacro=`, tactical
+/// superweapons/airfields under `MultiTactics=`, and its power plants under
+/// `PowerMargin=`) that failed to find a site `FAILED_SITES` times start
+/// counting again.
 fn forgive_failed_sites(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
     smart_macro: bool,
     multi_tactics: bool,
+    power_margin: bool,
 ) {
     let mut wanted: Vec<i32> = [
         &rules.build_refinery_types,
@@ -342,6 +359,14 @@ fn forgive_failed_sites(
                 rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, id)
                 && (ty.ore_purifier || ty.factory_plant)
             {
+                wanted.push(ty.base_plan_type_index);
+            }
+        }
+    }
+    // Its power plants, which `PowerMargin=` moves ahead.
+    if power_margin {
+        for name in &rules.build_power_types {
+            if let Some(ty) = rules.object(name) {
                 wanted.push(ty.base_plan_type_index);
             }
         }
@@ -1030,13 +1055,43 @@ fn think(
     } else {
         REFINERIES_FIRST
     };
-    state.wanted_building = first_war_factory().or_else(|| {
+    let wanted_before = state.wanted_building;
+    // Spare power (`PowerMargin=`): a power plant first while on low power,
+    // else ahead of the rest once the base has its war factory and
+    // refineries.
+    let power = power_margin::need(
+        sim,
+        rules,
+        &view,
+        tuning,
+        factories.war_factories,
+        refineries,
+        slave_miner_economy,
+    );
+    let power_plant = |low: bool| {
+        power
+            .filter(|need| need.low == low)
+            .and_then(|_| wanted_from(sim, rules, &view, &rules.build_power_types))
+    };
+    state.wanted_building = power_plant(true).or_else(first_war_factory).or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
-            tech().or_else(refinery)
+            power_plant(false).or_else(tech).or_else(refinery)
         } else {
             refinery().or_else(tech)
         }
     });
+    if let Some(need) = power
+        && wanted_before != state.wanted_building
+        && state.wanted_building == wanted_from(sim, rules, &view, &rules.build_power_types)
+    {
+        log.push(format!(
+            "power: output {} drain {} wants {} spare{}: a power plant first",
+            need.output,
+            need.drain,
+            need.reserve,
+            if need.low { ", low power" } else { "" },
+        ));
+    }
     let (mut plan, notes) =
         production::plan(sim, rules, &view, profiles, &factories, &situation, tuning);
     // The factories leave the credits the base's next building needs, unless

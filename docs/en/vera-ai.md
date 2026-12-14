@@ -540,6 +540,21 @@ army. Otherwise it drops them at home, by the building nearest an enemy
 raiding its base, else where its army gathers. A paid or draining paradrop,
 or one Ares aims with its own AI targeting, stays with the House AI.
 
+### VERA AI keeps spare power
+
+VERA AI (`PowerMargin=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) puts a power plant ahead of the next building in
+its base plan while it is on low power. Once it has a war factory and its
+second refinery (its first with Yuri's Slave Miners), and `SmartMacro=` or
+10,000 credits, it also keeps spare power. The spare must cover its biggest
+`[AI] BuildPower=` plant's output, or two plants' with a battle lab or with
+defenses drawing over 30% of its power, but no more than a quarter of its
+drain, so the spare grows with the base; and at least a quarter of its
+defenses' drain. A plant already being built or chosen counts. It adds no
+plant during a blackout or while a Floating Disc drains one of its plants.
+It only holds back power-hungry defenses still waiting in its plan; a
+defense already in its factory is not paused.
+
 ### VERA AI’s last stand
 
 After losing buildings, VERA AI weighs the forces it can still field
@@ -764,3 +779,5 @@ All eight undecided games against the previous VERA AI were played as Yuri.
 - `src/sim/vera_commander/paradrop.rs`: where VERA AI drops its paratroopers
   (`ParaDrops=`); `commander_bridge::commander_drops_paradrops` keeps the
   House AI from dropping them too.
+- `src/sim/vera_commander/power_margin.rs`: the spare power VERA AI keeps
+  (`PowerMargin=`); `need` says when a power plant goes first.
