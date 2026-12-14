@@ -27,8 +27,8 @@ use crate::rules::art_data::{self, ArtRegistry};
 use crate::rules::crate_rules::CrateRules;
 use crate::rules::effect_asset_catalog::load_overlay_shape;
 use crate::rules::overlay_types::{
-    OverlayTypeFlags, OverlayTypeRegistry, is_bridge_overlay_index, is_high_bridge_index,
-    native_mark_overlay_data,
+    NO_OVERLAY_ID, OverlayId, OverlayTypeFlags, OverlayTypeRegistry, is_bridge_overlay_index,
+    is_high_bridge_index, native_mark_overlay_data,
 };
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_object_type::TerrainObjectType;
@@ -197,7 +197,8 @@ fn runtime_low_bridge_sprite_keys(
     frames.insert(0);
 
     let mut keys = HashSet::new();
-    for overlay_id in 0u8..=u8::MAX {
+    // Every hardcoded bridge index lies in the retail byte range.
+    for overlay_id in 0..=OverlayId::from(u8::MAX) {
         if !is_bridge_overlay_index(overlay_id) || is_high_bridge_index(overlay_id) {
             continue;
         }
@@ -233,12 +234,15 @@ fn runtime_tiberium_sprite_keys(
     for ty in tiberium_types.types() {
         let variant_ids = overlay_registry.tiberium_display_variant_ids(ty);
         for (variant, overlay_id) in variant_ids.enumerate() {
-            let Some(name) = overlay_registry.name(overlay_id as u8).map(str::to_owned) else {
+            let Ok(overlay_id) = OverlayId::try_from(overlay_id) else {
+                continue;
+            };
+            let Some(name) = overlay_registry.name(overlay_id).map(str::to_owned) else {
                 continue;
             };
             let ordinary_placement = variant < 12
                 && overlay_registry
-                    .flags(overlay_id as u8)
+                    .flags(overlay_id)
                     .is_some_and(|flags| !flags.tiberium);
             for frame in 0..ty.image().density_levels() {
                 keys.insert(tiberium_image_key(&name, frame));
@@ -262,7 +266,7 @@ fn runtime_crate_sprite_keys(
     overlay_registry: &OverlayTypeRegistry,
     crate_rules: &CrateRules,
 ) -> HashSet<OverlaySpriteKey> {
-    let selected_ids: HashSet<u8> = [
+    let selected_ids: HashSet<OverlayId> = [
         crate_rules.wood_crate_img.as_deref(),
         crate_rules.crate_img.as_deref(),
         crate_rules.water_crate_img.as_deref(),
@@ -272,7 +276,8 @@ fn runtime_crate_sprite_keys(
     .filter_map(|name| overlay_registry.id_for_name(name))
     .collect();
     let mut keys = HashSet::new();
-    for overlay_id in 0u8..=u8::MAX {
+    for overlay_id in 0..overlay_registry.len().min(usize::from(NO_OVERLAY_ID)) {
+        let overlay_id = overlay_id as OverlayId;
         let Some(flags) = overlay_registry.flags(overlay_id) else {
             continue;
         };
@@ -298,7 +303,7 @@ fn runtime_crate_sprite_keys(
         if crate::map::bridge_facts::high_bridge_stamp_for_overlay(selected_id).is_some() {
             continue;
         }
-        let mut reachable: Vec<(u8, std::ops::RangeInclusive<u8>)> = Vec::new();
+        let mut reachable: Vec<(OverlayId, std::ops::RangeInclusive<u8>)> = Vec::new();
         match selected_id {
             // Active-YR low endpoint Mark replaces the trigger with one fixed
             // identity and may fill four body variants, all with states 0/1/2.
@@ -675,7 +680,8 @@ pub fn build_overlay_atlas_on_device(
     //   pack. The native crate branch always draws frame 0.
     let mut wall_names_loaded: HashSet<String> = HashSet::new();
     let mut wall_frames_loaded: u32 = 0;
-    for overlay_id in 0u8..=u8::MAX {
+    for overlay_id in 0..overlay_registry.len().min(usize::from(NO_OVERLAY_ID)) {
+        let overlay_id = overlay_id as OverlayId;
         let Some(flags) = overlay_registry.flags(overlay_id) else {
             continue;
         };
@@ -1042,7 +1048,8 @@ pub fn build_overlay_atlas_on_device(
     // the theater, not only the map's, for the offline upscaler.
     if std::env::var_os("VERA20K_HD_DUMP_TERRAIN").is_some() {
         let mut every: Vec<RenderedOverlay> = Vec::new();
-        for overlay_id in 0u8..=u8::MAX {
+        for overlay_id in 0..overlay_registry.len().min(usize::from(NO_OVERLAY_ID)) {
+            let overlay_id = overlay_id as OverlayId;
             let Some(flags) = overlay_registry.flags(overlay_id).cloned() else {
                 continue;
             };
@@ -1516,14 +1523,14 @@ pub fn compute_overlay_radar_colors(
     asset_manager: &AssetManager,
     overlay_registry: &OverlayTypeRegistry,
     source: OverlayRadarColorSource,
-    overlay_names: &BTreeMap<u8, String>,
+    overlay_names: &BTreeMap<OverlayId, String>,
     theater_ext: &str,
     theater_name: &str,
     art_registry: &ArtRegistry,
-) -> HashMap<(u8, u8), [u8; 3]> {
+) -> HashMap<(OverlayId, u8), [u8; 3]> {
     // Cache: overlay_id -> loaded ShpFile
-    let mut shp_cache: HashMap<u8, ShpFile> = HashMap::new();
-    let mut result: HashMap<(u8, u8), [u8; 3]> = HashMap::new();
+    let mut shp_cache: HashMap<OverlayId, ShpFile> = HashMap::new();
+    let mut result: HashMap<(OverlayId, u8), [u8; 3]> = HashMap::new();
     // VERA-only (docs/en/picture-model-art.md): a declared picture, the type's
     // own or its CellAnim's where that is the source, gives each frame the
     // mean colour of its drawn pixels in place of the SHP header's.

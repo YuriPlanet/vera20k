@@ -13,7 +13,7 @@ use crate::map::bridge_facts::{BRIDGE_FLAG_DESTROYED_OR_RAMP, BRIDGE_FLAG_STRUCT
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
-use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::{TiberiumTypeId, TiberiumTypeRegistry};
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -66,7 +66,7 @@ pub struct ReduceTiberiumContext<'a> {
 /// full-removal return value is the raw pre-removal byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TiberiumCellView {
-    pub overlay_id: u8,
+    pub overlay_id: OverlayId,
     pub overlay_data: u8,
     pub tiberium_type: TiberiumTypeId,
     pub resource_type: ResourceType,

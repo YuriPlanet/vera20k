@@ -432,11 +432,12 @@ impl MapFile {
         let iso_map_pack = parse_iso_map_pack(&ini, header.cell_grid())?;
         let entities: Vec<MapEntity> =
             entities::parse_map_entities(&ini, basic.new_ini_format.unwrap_or(0));
+        let wide_overlay_pack = basic.new_ini_format.unwrap_or(0) >= 5;
         let overlay::ParsedOverlayPacks {
             identity: overlay_identity,
             entries: overlays,
             data: overlay_data,
-        } = overlay::parse_overlay_packs(&ini, header.cell_grid());
+        } = overlay::parse_overlay_packs(&ini, header.cell_grid(), wide_overlay_pack);
         let terrain_objects: Vec<TerrainObject> =
             overlay::parse_terrain_objects(&ini, basic.new_ini_format.unwrap_or(0));
         let smudges: Vec<MapSmudgeEntry> = parse_map_smudges(&ini);

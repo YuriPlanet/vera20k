@@ -123,7 +123,8 @@ pub fn populate(
             map_file.overlays.push(OverlayEntry {
                 rx,
                 ry,
-                overlay_id: cell.overlay as u8,
+                overlay_id: crate::rules::overlay_types::OverlayId::try_from(cell.overlay)
+                    .expect("RMG overlay identity is a registered type index"),
                 frame: cell.density,
             });
             overlay_cells.push((rx, ry, cell.density));

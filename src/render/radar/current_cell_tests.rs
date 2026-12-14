@@ -120,7 +120,7 @@ fn collapse_flags(resolved: &mut ResolvedTerrainGrid, cell: (u16, u16)) {
     facts.raw_flags = (facts.raw_flags & !BRIDGE_FLAG_STRUCTURAL) | BRIDGE_FLAG_DESTROYED_OR_RAMP;
 }
 
-fn colors() -> HashMap<(u8, u8), [u8; 3]> {
+fn colors() -> HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> {
     let mut colors = HashMap::from([
         ((24, 0), BRIDGE_COLOR),
         ((0x4A, 1), LOW_BRIDGE_COLOR),
@@ -140,7 +140,7 @@ fn projection(
     runtime: &SimRuntime,
     presentation: &[MinimapOverlayDatum],
     bounds: PlayfieldBounds,
-    colors: &HashMap<(u8, u8), [u8; 3]>,
+    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
 ) -> MinimapPlayfieldProjection {
     MinimapPlayfieldProjection::derive(
         grid,
@@ -173,7 +173,7 @@ fn apply_incremental(
     projection: &mut MinimapPlayfieldProjection,
     runtime: &SimRuntime,
     cells: &[(u16, u16)],
-    colors: &HashMap<(u8, u8), [u8; 3]>,
+    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
 ) {
     apply_radar_terrain_dirty_cells(
         RadarTerrainUpdateLayers {

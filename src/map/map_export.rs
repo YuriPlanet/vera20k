@@ -7,8 +7,9 @@
 //! RESIDUAL: gamemd's own writer, `Save_Scenario_Map_File` 0x00687CE0 (its
 //! one caller is `RandomMapSetupDialog__Proc` at 0x00596A8B), is not ported.
 //! This writer emits the formats gamemd's readers take (`ReadIsoMapPack5`
-//! 0x0056BB93, the overlay packs, `[Terrain]` and `[Waypoints]` at radix 1000
-//! under `NewINIFormat=4`).
+//! 0x0056BB93, the overlay packs, `[Terrain]` and `[Waypoints]` at radix 1000).
+//! A map holding an overlay id above 254 is written with `NewINIFormat=5` and
+//! the word-width `OverlayPack` that Phobos' reader expects.
 
 use std::fmt::Write as _;
 
@@ -72,9 +73,14 @@ fn write_map_text(
         .filter(|c| !c.is_control() && *c != ';')
         .collect();
     let header = &map.header;
+    let wide_overlay_pack = map
+        .overlays
+        .iter()
+        .any(|overlay| overlay.overlay_id > crate::rules::overlay_types::OverlayId::from(0xFEu8));
+    let new_ini_format = if wide_overlay_pack { 5 } else { 4 };
     write!(
         out,
-        "[Basic]\nName={name}\nNewINIFormat=4\nMultiplayerOnly=1\nOfficial=no\n\
+        "[Basic]\nName={name}\nNewINIFormat={new_ini_format}\nMultiplayerOnly=1\nOfficial=no\n\
          GameMode=standard\nMinPlayer={min_players}\nMaxPlayer={max_players}\n\
          MinPlayers={min_players}\nMaxPlayers={max_players}\n\n\
          [Map]\nTheater={}\nSize=0,0,{},{}\nLocalSize={},{},{},{}\n\n",
@@ -198,7 +204,12 @@ fn write_map_text(
     // (`MapHeader::cell_grid`): 512 bytes a row, 1024 on VERA's extended
     // sizes even when no overlay sits at 512 or beyond.
     let side = usize::from(header.cell_grid().side());
-    let mut ids = vec![NO_OVERLAY; side * side];
+    let no_overlay = if wide_overlay_pack {
+        usize::from(u16::MAX)
+    } else {
+        usize::from(NO_OVERLAY)
+    };
+    let mut ids = vec![no_overlay as u16; side * side];
     let mut frames = vec![0u8; side * side];
     for overlay in &map.overlays {
         let (rx, ry) = (usize::from(overlay.rx), usize::from(overlay.ry));
@@ -207,11 +218,24 @@ fn write_map_text(
             frames[ry * side + rx] = overlay.frame;
         }
     }
-    push_pack(
-        out,
-        "OverlayPack",
-        &crate::util::lcw::compress_chunks(&ids, PACK_BLOCK),
-    )?;
+    if wide_overlay_pack {
+        let mut identity_bytes = Vec::with_capacity(ids.len() * 2);
+        for id in ids {
+            identity_bytes.extend_from_slice(&id.to_le_bytes());
+        }
+        push_pack(
+            out,
+            "OverlayPack",
+            &crate::util::lcw::compress_chunks(&identity_bytes, PACK_BLOCK),
+        )?;
+    } else {
+        let narrow: Vec<u8> = ids.into_iter().map(|id| id as u8).collect();
+        push_pack(
+            out,
+            "OverlayPack",
+            &crate::util::lcw::compress_chunks(&narrow, PACK_BLOCK),
+        )?;
+    }
     push_pack(
         out,
         "OverlayDataPack",

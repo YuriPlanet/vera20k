@@ -179,10 +179,7 @@ impl DetachedRun {
     #[inline]
     pub fn scope_touches<R>(&mut self, work: impl FnOnce() -> R) -> (R, bool, bool) {
         debug_assert!(DETACHED_CELL.get().is_some_and(|w| {
-            w.address == self.address
-                && w.word == self.initial_word
-                && !w.changed
-                && !w.touched
+            w.address == self.address && w.word == self.initial_word && !w.changed && !w.touched
         }));
         let guard = ScopeResetGuard {
             address: self.address,
@@ -543,7 +540,9 @@ impl<'a> NativeCellQuery<'a> {
     #[inline]
     pub fn land_type(&self, cell: NativeCellIdentity) -> i32 {
         match cell {
-            NativeCellIdentity::Real(index) => i32::from(self.terrain.cells.hot_cell(index).land_type),
+            NativeCellIdentity::Real(index) => {
+                i32::from(self.terrain.cells.hot_cell(index).land_type)
+            }
             NativeCellIdentity::Dummy => self.dummy.land_type(),
         }
     }
@@ -974,14 +973,21 @@ impl SharedCellDummy {
     /// Read the fallback CellClass overlay identity/data pair as the runtime
     /// crate/Mark writers see it. `None` is the native signed `-1` sentinel,
     /// so runtime overlay index zero stays distinct from an empty dummy.
-    pub fn overlay_fields(&self) -> (Option<u8>, u8) {
+    pub fn overlay_fields(&self) -> (Option<crate::rules::overlay_types::OverlayId>, u8) {
         let (identity, state) = self.overlay_identity_state();
-        (u8::try_from(identity).ok(), state)
+        (
+            crate::rules::overlay_types::OverlayId::try_from(identity).ok(),
+            state,
+        )
     }
 
     /// Write only fallback `CellClass+0x44/+0x11E`, preserving every other
     /// process-global dummy field.
-    pub fn set_overlay_fields(&self, overlay_id: Option<u8>, overlay_data: u8) {
+    pub fn set_overlay_fields(
+        &self,
+        overlay_id: Option<crate::rules::overlay_types::OverlayId>,
+        overlay_data: u8,
+    ) {
         self.write_overlay_identity_state(overlay_id.map_or(-1, i32::from), overlay_data);
     }
 

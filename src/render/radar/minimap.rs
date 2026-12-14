@@ -67,7 +67,7 @@ use crate::sim::dirty_cells::RadarVisibilityMarks;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MinimapCellRadarSource {
     Overlay {
-        overlay_id: u8,
+        overlay_id: crate::rules::overlay_types::OverlayId,
         frame: u8,
         is_tiberium: bool,
         has_cell_anim: bool,
@@ -323,7 +323,7 @@ impl MinimapRenderer {
         grid: &TerrainGrid,
         runtime: Option<&crate::sim::runtime::SimRuntime>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
@@ -442,7 +442,7 @@ impl MinimapRenderer {
         grid: &TerrainGrid,
         runtime: Option<&crate::sim::runtime::SimRuntime>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
@@ -596,7 +596,7 @@ impl MinimapRenderer {
         rules: Option<&RuleSet>,
         interner: Option<&crate::sim::intern::StringInterner>,
         overlay_grid: Option<&crate::sim::overlay_grid::OverlayGrid>,
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         beacons: Option<(
             &crate::render::beacon_art::BeaconArt,

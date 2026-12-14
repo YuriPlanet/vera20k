@@ -635,8 +635,8 @@ impl ResolvedTerrainGrid {
         }
         match overlay.identity() {
             NO_OVERLAY_IDENTITY => {}
-            identity @ 0..=254 => {
-                let overlay_id = identity as u8;
+            identity @ 0..=65534 => {
+                let overlay_id = identity as crate::rules::overlay_types::OverlayId;
                 if overlay_types.flags(overlay_id).is_none() {
                     return Err(LoadCellRecalcError::MissingOverlayType { overlay_id });
                 }

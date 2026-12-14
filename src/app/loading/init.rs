@@ -1038,15 +1038,14 @@ pub struct PresentationLoadAssets {
     pub sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
     /// This match's Ares `GraphicalText.Image/Palette` overlay art. `None`
     /// keeps the process InitGame art.
-    pub(crate) outcome_banner_side_art:
-        Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
+    pub(crate) outcome_banner_side_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
     /// The local country's `[EndGameScreens]` card for the in-game banner.
     pub(crate) end_game_banner: Option<crate::app::presentation::outcome_banner::EndGameBanner>,
     pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     /// Overlay ID → type name mapping (from rules.ini [OverlayTypes]).
-    pub overlay_names: BTreeMap<u8, String>,
+    pub overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
     /// Exact SHP frame-header radar RGB for each native-selected overlay frame.
-    pub overlay_radar_colors: HashMap<(u8, u8), [u8; 3]>,
+    pub overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
     /// Owner name → house color index mapping (from map [Houses] sections).
     pub house_color_map: HouseColorMap,
     /// Per-cell RGB tint from map [Lighting] section.

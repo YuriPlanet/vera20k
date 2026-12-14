@@ -15,7 +15,7 @@ use std::hash::{Hash, Hasher};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::shp_file::ShpFile;
 use crate::rules::art_data;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::ruleset::RuleSet;
 
 /// Raw and consumer-visible frame counts for one authoritative effect asset.
@@ -37,14 +37,14 @@ pub struct EffectAssetCatalog {
     /// with this catalog so failed requests never borrow another group.
     extra_building_palette_names: BTreeSet<String>,
     /// Header admission for each declared overlay picture, by overlay ID.
-    overlay_pictures: BTreeMap<u8, OverlayPicture>,
+    overlay_pictures: BTreeMap<OverlayId, OverlayPicture>,
     /// VERA: the overlay types without a CellAnim that have an image at
     /// bind, from a picture or an SHP ([`overlay_admitted`]). A CellAnim
     /// admits the overlay on its own (ReadMapOverlayPacks 0x005FD36D), so
     /// these are the admissions authored placement reads from files: what
     /// `RuleSet::file_inputs_hash` folds ([`Self::fold_overlay_admission`]),
     /// whatever file gave them. Not in [`Hash`].
-    overlay_admission: BTreeSet<u8>,
+    overlay_admission: BTreeSet<OverlayId>,
 }
 
 /// VERA-only, experimental (docs/en/picture-model-art.md): a declared overlay
@@ -168,8 +168,8 @@ impl EffectAssetCatalog {
         let overlays = rules.overlay_registry();
         if rules.art().declares_any_picture() {
             let folder = crate::rules::retail_sources::FolderFiles::new(asset_manager);
-            for id in 0..overlays.len().min(256) {
-                let id = id as u8;
+            for id in 0..overlays.len().min(usize::from(u16::MAX)) {
+                let id = id as OverlayId;
                 let Some(name) = overlays.name(id) else {
                     continue;
                 };
@@ -208,8 +208,8 @@ impl EffectAssetCatalog {
         }
         // VERA: every placing overlay's admission, from its picture or its
         // SHP, as authored placement takes it (`resolved_overlay_shp_ids`).
-        let admission = (0..overlays.len().min(256))
-            .map(|id| id as u8)
+        let admission = (0..overlays.len().min(usize::from(u16::MAX)))
+            .map(|id| id as OverlayId)
             .filter(|&id| {
                 overlays
                     .flags(id)
@@ -754,9 +754,9 @@ pub(super) fn resolved_overlay_shp_ids(
     asset_manager: &AssetManager,
     theater_ext: &str,
     theater_name: &str,
-) -> BTreeSet<u8> {
-    (0..registry.len().min(usize::from(u8::MAX) + 1))
-        .map(|raw_id| raw_id as u8)
+) -> BTreeSet<OverlayId> {
+    (0..registry.len().min(usize::from(u16::MAX)))
+        .map(|raw_id| raw_id as OverlayId)
         .filter(|&overlay_id| {
             overlay_admitted(
                 registry,
@@ -778,7 +778,7 @@ fn overlay_admitted(
     registry: &OverlayTypeRegistry,
     catalog: &EffectAssetCatalog,
     asset_manager: &AssetManager,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     theater_ext: &str,
     theater_name: &str,
 ) -> bool {

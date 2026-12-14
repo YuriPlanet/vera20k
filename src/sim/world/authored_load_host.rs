@@ -125,7 +125,7 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
 
     fn try_construct_overlay(
         &mut self,
-        _overlay_id: u8,
+        _overlay_id: crate::rules::overlay_types::OverlayId,
         cell: (u16, u16),
     ) -> Result<Option<Self::Handle>, Self::Error> {
         if self.sim.native_unique_ids.is_none() {

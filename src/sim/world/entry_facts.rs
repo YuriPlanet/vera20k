@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::SpeedType;
+use crate::rules::overlay_types::OverlayId;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::SpeedCostProfile;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -243,7 +244,7 @@ pub struct EntryFacts {
     cells_tube_count: usize,
     cells_terrain_obj_epoch: u64,
     cells_overlay_writes: Option<u64>,
-    cells_overlay_mask: [u64; 4],
+    cells_overlay_mask: [u64; 1024],
     cells_bounds: Option<PlayfieldBounds>,
     cells_entity_layout: u64,
     /// Current even generation (>= 2) for `chains` (reset once per batch).
@@ -278,7 +279,7 @@ impl Default for EntryFacts {
             cells_tube_count: 0,
             cells_terrain_obj_epoch: 0,
             cells_overlay_writes: None,
-            cells_overlay_mask: [0; 4],
+            cells_overlay_mask: [0; 1024],
             cells_bounds: None,
             cells_entity_layout: 0,
             chains_generation: 2,
@@ -746,7 +747,7 @@ pub(super) struct CellFacts {
     deck_bits: u8,
     pub(super) level: i8,
     pub(super) slope: u8,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     overlay_data: u8,
 }
 
@@ -1065,11 +1066,9 @@ impl PlainCell {
                 .iter()
                 .enumerate()
                 .map(|(n, &speed)| {
-                    c.speed_costs
-                        .cost_for_speed_type(speed)
-                        .map_or(0, |cost| {
-                            (1 << (8 + n)) | (u32::from(!cost.is_zero()) << (16 + n))
-                        })
+                    c.speed_costs.cost_for_speed_type(speed).map_or(0, |cost| {
+                        (1 << (8 + n)) | (u32::from(!cost.is_zero()) << (16 + n))
+                    })
                 })
                 .fold(0, |rows, row| rows | row)
         } else {
@@ -1571,7 +1570,9 @@ mod tests {
         let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let rx = 15u16;
         let ry = 15u16;
-        let idx = terrain.native_fixed_cell_index(rx as i16, ry as i16).unwrap();
+        let idx = terrain
+            .native_fixed_cell_index(rx as i16, ry as i16)
+            .unwrap();
         let zero_id = InternedId::from_index(0);
         sim.substrate.raw_cell_occupation.write_occupant(
             crate::sim::occupancy::RawCellKey::Real(rx, ry),
@@ -1911,7 +1912,9 @@ mod tests {
         assert_eq!(facts.cell_ref(0, || cell_facts(5)).get().level, 5);
         assert_eq!(facts.blocker(0, || blocker(1, 7)), blocker(1, 7));
         assert_eq!(
-            facts.blocker_ref(0, || Some(blocker(1, 8))).map(|r| *r.get()),
+            facts
+                .blocker_ref(0, || Some(blocker(1, 8)))
+                .map(|r| *r.get()),
             Some(blocker(1, 8))
         );
         assert!(facts.cells[0].get(facts.cells_generation).is_none());
@@ -1922,7 +1925,9 @@ mod tests {
         assert!(facts.blocker_ref(1, || None).is_none());
         assert!(facts.blockers[1].get(facts.blockers_generation).is_none());
         assert_eq!(
-            facts.blocker_ref(1, || Some(blocker(2, 11))).map(|r| *r.get()),
+            facts
+                .blocker_ref(1, || Some(blocker(2, 11)))
+                .map(|r| *r.get()),
             Some(blocker(2, 11))
         );
         assert_eq!(
@@ -2053,7 +2058,8 @@ mod tests {
     }
 
     #[test]
-    fn sync_for_pass_keeps_untouched_facts_and_invalidates_dirty_cells_touched_and_frame_sensitive() {
+    fn sync_for_pass_keeps_untouched_facts_and_invalidates_dirty_cells_touched_and_frame_sensitive()
+    {
         use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
         use crate::sim::timer::CdTimer;
 

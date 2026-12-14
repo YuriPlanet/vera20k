@@ -24,7 +24,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectType;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_upgrades::can_install_building_upgrade;
 use crate::sim::cell_kernel::nearest_cell_object;
@@ -63,11 +63,11 @@ const FLAG_BRIDGE_BODY: u32 = 0x400;
 const OCCUPATION_INFANTRY_OR_VEHICLE: u8 = 0x3F;
 /// Overlay indices the wall arms compare (`0x0047C8B1`, `0x0047C903`):
 /// GASAND 0, GAWALL 2 and NAWALL 0x1A in the stock `[OverlayTypes]` list.
-pub(crate) const OVERLAY_GASAND: u8 = 0;
-pub(crate) const OVERLAY_GAWALL: u8 = 2;
-pub(crate) const OVERLAY_NAWALL: u8 = 0x1A;
+pub(crate) const OVERLAY_GASAND: OverlayId = 0;
+pub(crate) const OVERLAY_GAWALL: OverlayId = 2;
+pub(crate) const OVERLAY_NAWALL: OverlayId = 0x1A;
 /// The laser fence overlay a `LaserFence=` type may stand on (`0x0047C961`).
-const OVERLAY_LASER_FENCE: u8 = 0x7E;
+const OVERLAY_LASER_FENCE: OverlayId = 0x7E;
 /// The overlay data a wall reaches once damaged (`0x0047C8D4`, `0x0047C926`):
 /// the high nibble is the damage stage.
 const WALL_DAMAGED_DATA: u8 = 0x10;
@@ -693,7 +693,7 @@ fn objects_admit(
 fn overlay_admits(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     overlay_data: u8,
     wall_owner: Option<InternedId>,
     ty: Option<&ObjectType>,
@@ -773,7 +773,7 @@ fn overlay_admits(
 fn own_damaged_wall(
     registry: Option<&OverlayTypeRegistry>,
     ty: &ObjectType,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     overlay_data: u8,
 ) -> bool {
     overlay_data >= WALL_DAMAGED_DATA
@@ -791,7 +791,7 @@ fn own_damaged_wall(
 fn npatch_gate_on_wall(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     overlay_data: u8,
     wall_owner: Option<InternedId>,
     ty: Option<&ObjectType>,
@@ -830,7 +830,7 @@ fn npatch_gate_on_wall(
 fn ares_gate_on_wall(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     overlay_data: u8,
     wall_owner: Option<InternedId>,
     ty: Option<&ObjectType>,

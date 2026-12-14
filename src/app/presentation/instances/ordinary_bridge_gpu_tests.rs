@@ -884,11 +884,13 @@ impl Probe {
 #[ignore = "requires physical Anytown, retail assets and an offscreen GPU"]
 fn retail_concrete_bridge_publication_reaches_gpu_pixels() {
     let mut probe = None;
-    crate::headless_scenario::bridge_test_evidence::visit_anytown_concrete_stages(|phase, scene| {
-        probe
-            .get_or_insert_with(|| Probe::new(scene, Fixture::AnytownConcrete))
-            .observe(phase, scene);
-    });
+    crate::headless_scenario::bridge_test_evidence::visit_anytown_concrete_stages(
+        |phase, scene| {
+            probe
+                .get_or_insert_with(|| Probe::new(scene, Fixture::AnytownConcrete))
+                .observe(phase, scene);
+        },
+    );
     probe.expect("all four physical stages executed").finish();
 }
 
