@@ -59,7 +59,7 @@ pub enum SkirmishLeave {
     SwitchLayout,
     /// Switch the active Play Profile live from the Skirmish Profile dropdown.
     SwitchProfile(String),
-    /// Slide Skirmish out and open the Play Profiles page (returning to Skirmish on Back).
+    /// Open the Play Profiles page directly (returning to Skirmish on Back).
     OpenPlayProfiles,
 }
 
@@ -655,9 +655,14 @@ pub fn close_skirmish_game_options(
                 &rules.session,
             )
         });
-    if (changed || forked_name.is_some())
+    let session_changed = rules.session != before_session;
+    if (changed || session_changed || forked_name.is_some())
         && let Some(cfg) = config.game_config()
-        && let Err(error) = settings.commit_settings(cfg.paths.settings_dir())
+        && let Err(error) = crate::app::persistence::play_profiles::commit_options_and_skirmish(
+            cfg.paths.settings_dir(),
+            settings,
+            &rules.session,
+        )
     {
         log::warn!("Failed to persist Skirmish Game Options to VERA.INI: {error}");
     }

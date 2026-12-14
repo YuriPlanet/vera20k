@@ -667,7 +667,7 @@ pub fn handle_play_profiles_wheel(
         vera20k_gui::Prop::WheelStep,
         vera20k_gui::Value::Int(1),
     );
-    gui.wheel_list(node, (lines * 3.0) as i32, now);
+    gui.wheel_list(node, crate::ui::shell::page::wheel_rows(lines), now);
     gui.drain_events();
 }
 
@@ -716,6 +716,9 @@ fn apply_live_side_effects(
     session: crate::skirmish_launch::SessionOptions,
 ) {
     skirmish_shell.set_session(session);
+    if !session.bases {
+        skirmish_shell.set_short_game(false);
+    }
     multiplayer_shell_runtime.sync_skirmish_session_options(session);
     persist::sync_process_assets_from_options(settings, process_assets);
 
@@ -880,9 +883,7 @@ pub fn handle_play_profiles_mouse(
         {
             play_profiles.cancel_rename();
             blur_edit_box(dialogs);
-            if play_profiles.is_open() {
-        let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
-    }
+            let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
         }
         dispatch_button(
             platform,
@@ -997,9 +998,7 @@ pub fn handle_play_profiles_key(
             if play_profiles.renaming_id().is_some() {
                 play_profiles.cancel_rename();
                 blur_edit_box(dialogs);
-                if play_profiles.is_open() {
-        let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
-    }
+                let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
                 platform.window.request_redraw();
                 return None;
             }
@@ -1316,9 +1315,7 @@ fn dispatch_button(
         if play_profiles.renaming_id().is_some() {
             play_profiles.cancel_rename();
             blur_edit_box(dialogs);
-            if play_profiles.is_open() {
-        let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
-    }
+            let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
             return None;
         }
         if play_profiles.mode() == PlayProfilesMode::Customize {

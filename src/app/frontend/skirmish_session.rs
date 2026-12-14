@@ -1660,8 +1660,14 @@ impl MultiplayerShellRuntime {
         session: crate::skirmish_launch::SessionOptions,
     ) {
         self.snapshot.session = Some(session);
+        if !session.bases {
+            self.snapshot.short_game = false;
+        }
         if let Some(last) = self.last_setup.as_mut() {
             last.setup.session = session;
+            if !session.bases {
+                last.setup.short_game = false;
+            }
             let updated = last.clone();
             self.update_setups_file(|file| saved_setups::write_last_setup(file, &updated));
         }

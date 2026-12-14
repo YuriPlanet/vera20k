@@ -367,8 +367,10 @@ pub fn save_edited_profile(
 ) -> io::Result<EditSaveOutcome> {
     match change {
         EditChange::VisibilityOnly => {
-            let cloned = clone_preset_if_needed(settings_dir, profile);
-            save_profile(settings_dir, profile)?;
+            let mut candidate = profile.clone();
+            let cloned = clone_preset_if_needed(settings_dir, &mut candidate);
+            save_profile(settings_dir, &candidate)?;
+            *profile = candidate;
             if was_active && cloned {
                 options.set_active_profile_id(&profile.id);
                 commit_options_and_skirmish(settings_dir, options, skirmish)?;
@@ -380,9 +382,11 @@ pub fn save_edited_profile(
         }
         EditChange::SetSetting { key, value } => {
             let had_key = profile.settings.contains_key(key);
-            profile.set_setting(key, value.clone());
-            let cloned = clone_preset_if_needed(settings_dir, profile);
-            save_profile(settings_dir, profile)?;
+            let mut candidate = profile.clone();
+            candidate.set_setting(key, value.clone());
+            let cloned = clone_preset_if_needed(settings_dir, &mut candidate);
+            save_profile(settings_dir, &candidate)?;
+            *profile = candidate;
             if was_active {
                 if !had_key
                     && let Some(live) = read_live_setting(key, options, skirmish)
@@ -406,7 +410,8 @@ pub fn save_edited_profile(
             }
         }
         EditChange::UnsetSetting { key } => {
-            let removed = profile.settings.remove(key).is_some();
+            let mut candidate = profile.clone();
+            let removed = candidate.settings.remove(key).is_some();
             if !removed {
                 if was_active
                     && let Some(spec) = setting_spec(key)
@@ -425,8 +430,9 @@ pub fn save_edited_profile(
                     applied_live: false,
                 });
             }
-            let cloned = clone_preset_if_needed(settings_dir, profile);
-            save_profile(settings_dir, profile)?;
+            let cloned = clone_preset_if_needed(settings_dir, &mut candidate);
+            save_profile(settings_dir, &candidate)?;
+            *profile = candidate;
             if was_active {
                 let mut baseline = load_baseline(settings_dir);
                 let restored = match baseline.settings.remove(key) {
@@ -785,27 +791,29 @@ fn is_skirmish_session_key(key: &str) -> bool {
 }
 
 /// Update `[Skirmish]`'s 8 session-option keys inside `VERA.INI` bytes.
+/// When `Bases` is disabled, also clears `ShortGame=no` so launching without
+/// bases cannot trigger immediate Short Game defeat.
 pub fn apply_skirmish_session_to_ini(content: &[u8], skirmish: &SessionOptions) -> Vec<u8> {
     let yes_no = |v: bool| if v { "yes" } else { "no" };
     let tech_level = skirmish.tech_level.to_string();
     let crate_limit = skirmish.upgrade_crate_limit.to_string();
-    set_ini_values(
-        content,
-        SKIRMISH_SECTION,
-        &[
-            ("TechLevel", tech_level.as_str()),
-            ("Bases", yes_no(skirmish.bases)),
-            ("FogOfWar", yes_no(skirmish.fog_of_war)),
-            ("MultiEngineer", yes_no(skirmish.multi_engineer)),
-            ("HarvesterTruce", yes_no(skirmish.harvester_truce)),
-            (
-                "NoHarvesterAutoAttack",
-                yes_no(skirmish.no_harvester_auto_attack),
-            ),
-            ("UpgradeCrateLimit", crate_limit.as_str()),
-            ("ExtraUpgradeCrates", yes_no(skirmish.extra_upgrade_crates)),
-        ],
-    )
+    let mut pairs = vec![
+        ("TechLevel", tech_level.as_str()),
+        ("Bases", yes_no(skirmish.bases)),
+        ("FogOfWar", yes_no(skirmish.fog_of_war)),
+        ("MultiEngineer", yes_no(skirmish.multi_engineer)),
+        ("HarvesterTruce", yes_no(skirmish.harvester_truce)),
+        (
+            "NoHarvesterAutoAttack",
+            yes_no(skirmish.no_harvester_auto_attack),
+        ),
+        ("UpgradeCrateLimit", crate_limit.as_str()),
+        ("ExtraUpgradeCrates", yes_no(skirmish.extra_upgrade_crates)),
+    ];
+    if !skirmish.bases {
+        pairs.push(("ShortGame", "no"));
+    }
+    set_ini_values(content, SKIRMISH_SECTION, &pairs)
 }
 
 /// Read one allowlisted setting from `options` / `skirmish`.
@@ -1443,6 +1451,19 @@ mod tests {
         assert!(outcome.applied_live);
         assert!(!editing_b.settings.contains_key("ColorVisionMode"));
         assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
+
+        // Activating a profile with Bases=false clears ShortGame=no in VERA.INI.
+        std::fs::write(profile_file::path(&dir), b"[Skirmish]\nShortGame=yes\nBases=yes\n")
+            .unwrap();
+        let mut no_bases =
+            PlayProfile::default_profile().duplicate_as("No Bases", "no-bases".to_owned());
+        no_bases.set_setting("Bases", SettingValue::Bool(false));
+        save_profile(&dir, &no_bases).unwrap();
+        switch_active_profile(&dir, &no_bases, &mut options, &mut skirmish).unwrap();
+        assert!(!skirmish.bases);
+        let ini_text = std::fs::read_to_string(profile_file::path(&dir)).unwrap();
+        assert!(ini_text.contains("Bases=no"));
+        assert!(ini_text.contains("ShortGame=no"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

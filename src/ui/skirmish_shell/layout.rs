@@ -987,7 +987,16 @@ impl SkirmishShellLayout {
     fn with_rows(mut self, rows: usize) -> Self {
         let shown = shown_player_rows(rows);
         let pitch = self.rows.side_combos[1].y - self.rows.side_combos[0].y;
-        let dy = (shown - SKIRMISH_ROW_COUNT) as i32 * pitch;
+        // Keep the options band (including `PROFILE_MENU`) clear of the 32 px
+        // lower status strip (`SHELL_BASE_H - 32 = 568`) even on 13-row maps.
+        const LOWER_STRIP_TOP: i32 = SHELL_BASE_H - 32;
+        const LOWER_STRIP_GAP: i32 = 3;
+        let profile_bottom = self
+            .statics
+            .get(PROFILE_MENU)
+            .map_or(0, |rect| rect.y + rect.h);
+        let max_dy = (LOWER_STRIP_TOP - LOWER_STRIP_GAP - profile_bottom).max(0);
+        let dy = ((shown - SKIRMISH_ROW_COUNT) as i32 * pitch).min(max_dy);
         for id in OPTIONS {
             if let Some(rect) = self.statics.get(id) {
                 self.statics.insert(id, rect.translate(0, dy));

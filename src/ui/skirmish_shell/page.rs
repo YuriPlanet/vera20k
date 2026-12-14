@@ -982,26 +982,139 @@ mod tests {
 
     #[test]
     fn profile_menu_fits_without_overlapping_menus_or_status_bar() {
+        const LOWER_STRIP_TOP_800X600: i32 = 600 - 32;
         for rows in [8usize, 13usize] {
             let layout = crate::ui::skirmish_shell::layout::compute_layout_for_rows(800, 600, rows);
+            let last_row = layout.rows.side_combos[rows - 1];
+            let short_game = layout.statics.get(0x54E).unwrap();
             let team = layout.statics.get(TEAM_MENU).unwrap();
             let seat = layout.statics.get(SEAT_MENU).unwrap();
             let profile = layout.statics.get(PROFILE_MENU).unwrap();
+            assert!(
+                short_game.y >= last_row.y + crate::ui::skirmish_shell::COMBO_FACE_H,
+                "rows={rows}: Short Game {} overlaps row {rows} bottom",
+                short_game.y
+            );
             assert!(profile.y >= team.y + team.h, "rows={rows}");
             assert!(profile.y >= seat.y + seat.h, "rows={rows}");
             assert!(
-                profile.y + profile.h <= layout.status_help.y,
-                "rows={rows}: profile bottom {} exceeds status {}",
+                profile.y + profile.h <= LOWER_STRIP_TOP_800X600,
+                "rows={rows}: profile bottom {} exceeds lower strip top {}",
                 profile.y + profile.h,
-                layout.status_help.y
+                LOWER_STRIP_TOP_800X600
             );
         }
+        let small = crate::ui::skirmish_shell::layout::compute_layout(640, 480);
+        let small_profile = small.statics.get(PROFILE_MENU).unwrap();
+        assert!(small_profile.y + small_profile.h <= 480 - 32);
+
         let wide = crate::ui::skirmish_shell::layout::compute_wide_layout(1920, 1080).unwrap();
         let seat = wide.statics.get(SEAT_MENU).unwrap();
         let profile = wide.statics.get(PROFILE_MENU).unwrap();
         assert_eq!(profile.x, seat.x);
         assert!(profile.y >= seat.y + seat.h);
         assert!(profile.y + profile.h <= wide.status_help.y);
+
+        let panel_map =
+            crate::ui::skirmish_shell::layout::compute_wide_panel_map_layout(1920, 1080, 13)
+                .unwrap();
+        let pm_profile = panel_map.statics.get(PROFILE_MENU).unwrap();
+        let pm_strip_top = panel_map
+            .scale
+            .scale_rect(RectPx::new(0, LOWER_STRIP_TOP_800X600, 0, 0))
+            .y;
+        assert!(pm_profile.y + pm_profile.h <= pm_strip_top);
+    }
+
+    #[test]
+    fn profile_menu_scrolls_and_emits_menu_pick_for_many_profiles() {
+        let mut state = SkirmishShellState::default();
+        let choices = (0..12)
+            .map(|i| crate::ui::skirmish_shell::SkirmishProfileChoice {
+                id: format!("custom-{i}"),
+                label: format!("Custom {i}"),
+                active: i == 0,
+            })
+            .collect();
+        state.set_profile_choices(choices);
+
+        let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
+        let mut controller = DialogController::default();
+        let mut labels = SkirmishLabels::default();
+        labels.menus = ["Teams".into(), "Seats".into(), "Profile: Custom 0".into()];
+        let items = combo_items(&state, &[], SkirmishComboId::ProfileMenu);
+        assert_eq!(items.len(), 13);
+        labels.items = items
+            .iter()
+            .map(|&item| (item, format!("{item:?}")))
+            .collect();
+
+        sync_page(&mut controller, &state, &layout, &[], &labels).unwrap();
+        let face = layout.statics.get(PROFILE_MENU).unwrap();
+        // Open dropdown by clicking the face arrow.
+        let _ = pointer(
+            &mut controller,
+            &mut state,
+            &layout,
+            &[],
+            &labels,
+            Pointer::Down,
+            face.x + face.w - 5,
+            face.y + 5,
+        );
+        let _ = pointer(
+            &mut controller,
+            &mut state,
+            &layout,
+            &[],
+            &labels,
+            Pointer::Up,
+            face.x + face.w - 5,
+            face.y + 5,
+        );
+        assert!(controller.gui().popup().is_some());
+
+        // Scroll down to reveal the final CustomizeProfiles entry, then click it.
+        let now = controller.now();
+        let popup_rect = controller
+            .gui()
+            .combo_drop_down(controller.gui().popup().unwrap())
+            .unwrap()
+            .popup
+            .rect;
+        assert!(page::wheel_popup(
+            controller.gui_mut(),
+            -5.0,
+            popup_rect.x + 10,
+            popup_rect.y + 10,
+            now
+        ));
+        let pick_x = popup_rect.x + 10;
+        let pick_y = popup_rect.y + popup_rect.h - 5;
+        let _ = pointer(
+            &mut controller,
+            &mut state,
+            &layout,
+            &[],
+            &labels,
+            Pointer::Down,
+            pick_x,
+            pick_y,
+        );
+        let _ = pointer(
+            &mut controller,
+            &mut state,
+            &layout,
+            &[],
+            &labels,
+            Pointer::Up,
+            pick_x,
+            pick_y,
+        );
+        assert_eq!(
+            state.take_menu_pick(),
+            Some(crate::ui::skirmish_shell::MenuPick::CustomizeProfiles)
+        );
     }
 
     #[test]
