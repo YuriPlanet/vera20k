@@ -1461,7 +1461,7 @@ pub(super) fn accept(
     // VERA's room greys its Accept where the game accepts by itself, so the
     // eligibility is the view's, not the button's.
     anyhow::ensure!(
-        !current.dialog.host && current.accept_enabled,
+        !current.locked && !current.dialog.host && current.accept_enabled,
         "Accept is not eligible"
     );
     let index = session

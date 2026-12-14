@@ -1222,6 +1222,17 @@ fn room_frame(
     })
 }
 
+/// VERA's guest Accept once the guest accepted: its face reads Ready, in
+/// place of the page's CSF caption
+/// ([`crate::ui::multiplayer_setup::accept_button`]).
+fn accept_face(view: &SetupView, id: u16) -> Option<String> {
+    if id != ACCEPT {
+        return None;
+    }
+    crate::ui::multiplayer_setup::accept_button(view)
+        .and_then(|(label, pressed)| pressed.then_some(label))
+}
+
 /// The room's pictures by node: the emote button's, a player's badge, its
 /// side picture ([`SetupRowIcon::country`]), the busy hourglass and ping of
 /// VERA's roster, and a row's host or accepted icon.
@@ -1329,6 +1340,9 @@ fn widget_text(
     if let Some(spec) = view.page().button(id) {
         let key = spec.csf_key;
         let label = view.dialog.button_label(id);
+        if let Some(ready) = accept_face(view, id) {
+            return Some(ready);
+        }
         return Some(label.map_or_else(|| strings.label(key, key), crate::i18n::tr));
     }
     let bar = view.trackbars.iter().find(|bar| bar.id == id)?;
@@ -1531,6 +1545,16 @@ mod tests {
             cooperative_description: None,
         };
         let known = view(Some(2));
+        // VERA's guest Accept reads Ready once accepted; until then, and
+        // for the host, the page's own caption stands.
+        let mut guest = known.clone();
+        guest.dialog.host = false;
+        guest.ready_label = Some("Ready".into());
+        assert_eq!(accept_face(&guest, ACCEPT), None);
+        guest.local_ready = true;
+        assert_eq!(accept_face(&guest, ACCEPT).as_deref(), Some("Ready"));
+        assert_eq!(accept_face(&guest, START), None);
+        assert_eq!(accept_face(&known, ACCEPT), None);
         assert!(matches!(
             room_picture(&known, i32::from(ROW_STATUS)),
             Some(Picture::Hourglass(_))
