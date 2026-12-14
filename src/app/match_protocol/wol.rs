@@ -141,6 +141,10 @@ pub struct WolMatch {
     /// list names that room once it is open again; empty from a lobby that
     /// does not say.
     pub room_id: String,
+    /// VERA: the running match is on another version or build of VERA20k.
+    pub other_version: bool,
+    /// VERA: the running match's VERA20k version string when `other_version` is true.
+    pub version: Option<String>,
 }
 
 impl WolMatch {

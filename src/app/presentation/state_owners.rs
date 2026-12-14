@@ -778,6 +778,7 @@ pub struct SidebarPresentation {
     sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState,
     per_factory_bar: crate::app::presentation::per_factory_bar::PerFactoryBarState,
     left_sw_bar: crate::app::presentation::left_sw_bar::LeftSwBarState,
+    watcher_offer: crate::app::presentation::watcher_offer::WatcherOfferHud,
     touch_hud_rects: TouchHudRects,
 }
 
@@ -808,6 +809,7 @@ impl SidebarPresentation {
             },
             per_factory_bar: Default::default(),
             left_sw_bar: Default::default(),
+            watcher_offer: Default::default(),
             touch_hud_rects: Default::default(),
         }
     }
@@ -855,11 +857,13 @@ impl SidebarPresentation {
         self.sw_sidebar.configure(sw_sidebar_ui, significance);
         self.sidebar_projection.model.reset_sw_sidebar();
         self.left_sw_bar.reset();
+        self.watcher_offer.reset();
     }
 
     pub fn reset_tab_and_bars(&mut self) {
         self.active_sidebar_tab = SidebarTab::default_active_tab();
         self.per_factory_bar.reset();
+        self.watcher_offer.reset();
     }
 
     pub(crate) fn replace_added_parts(&mut self, added: Option<Arc<[AddedPart]>>) {
@@ -1020,6 +1024,18 @@ impl SidebarPresentation {
         &mut self,
     ) -> &mut crate::app::presentation::left_sw_bar::LeftSwBarState {
         &mut self.left_sw_bar
+    }
+
+    pub fn watcher_offer(
+        &self,
+    ) -> &crate::app::presentation::watcher_offer::WatcherOfferHud {
+        &self.watcher_offer
+    }
+
+    pub fn watcher_offer_mut(
+        &mut self,
+    ) -> &mut crate::app::presentation::watcher_offer::WatcherOfferHud {
+        &mut self.watcher_offer
     }
 
     pub(crate) fn left_sw_bar_and_labels_mut(

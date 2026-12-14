@@ -139,6 +139,7 @@ impl LiveService {
             signing_in_launcher: false,
             watching: None,
             spawned_watch: None,
+            watch_kicked_notice: None,
         }
     }
 
@@ -1017,6 +1018,32 @@ impl LiveService {
         self.relay_lapses_at = None;
         self.command("unwatch", json!({"match_id":watching.match_id}));
         true
+    }
+
+    /// Clear local watch state after the host removed this watcher (the lobby
+    /// has already released the watch slot, so no `unwatch` is sent).
+    pub fn clear_watching(&mut self) {
+        self.watching = None;
+        self.spawned_watch = None;
+        self.next_renewal_attempt = None;
+        self.relay_renewal_due = None;
+        self.relay_lapses_at = None;
+    }
+
+    /// Host command to kick (and optionally ban) a live spectator from `match_id`.
+    pub fn kick_watcher(&mut self, match_id: &str, name: &str, ban: bool) {
+        self.command(
+            "kick_watcher",
+            json!({ "match_id": match_id, "name": name, "ban": ban }),
+        );
+    }
+
+    pub fn set_watch_kicked_notice(&mut self, key: &'static str, line: String) {
+        self.watch_kicked_notice = Some((key, line));
+    }
+
+    pub fn take_watch_kicked_notice(&mut self) -> Option<(&'static str, String)> {
+        self.watch_kicked_notice.take()
     }
 
     pub fn poll_renewal(&mut self, now_ms: u32) {

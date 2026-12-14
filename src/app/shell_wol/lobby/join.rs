@@ -371,7 +371,8 @@ pub(super) enum JoinErrorReply {
 /// five minutes: 0x80040072 with the HRESULT customer bit, so it shows the
 /// join ban's text without the channel ban's exit from the lobby.
 pub use crate::app::services_protocol::{
-    KEPT_OUT_JOIN_ERROR, ROOM_NAME_TAKEN, WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
+    KEPT_OUT_JOIN_ERROR, ROOM_NAME_TAKEN, WATCH_BANNED, WATCH_KICKED, WATCH_MATCH_ACTIVE,
+    WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
 };
 const ROOM_NAME_TAKEN_TEXT: &str = "VERA:RoomNameTaken";
 /// The modern list's tag of a match to watch.

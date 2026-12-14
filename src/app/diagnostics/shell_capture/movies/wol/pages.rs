@@ -386,6 +386,7 @@ impl WolCapture {
                     watchable: true,
                     keyed: false,
                     room_id: String::new(),
+                    ..Default::default()
                 },
                 WolMatch {
                     match_id: RUNNING_ID.into(),
@@ -398,6 +399,7 @@ impl WolCapture {
                     watchable: false,
                     keyed: true,
                     room_id: "00000000-0000-4000-8000-000000000044".into(),
+                    ..Default::default()
                 },
             ]),
         );

@@ -58,7 +58,7 @@ impl App {
         }
     }
 
-    pub(super) fn return_to_main_menu(state: &mut AppState) {
+    pub(crate) fn return_to_main_menu(state: &mut AppState) {
         if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
             // Main55D283 calls BattleControlTerminated686570 on shell return;
             // its retained Scenario mission counter resets to the ctor's 1.
