@@ -3173,9 +3173,12 @@ impl ArtRegistry {
     /// 0x20, on `0x00887180` under `ESI = this+0x1F8` (`0x007157B5`,
     /// `0x0071582B..0x0071584B`); the constructor clears it (`0x007116A7`).
     pub fn techno_palette(&self, image: &str) -> Option<&str> {
-        self.entries
-            .get(image)
-            .and_then(|entry| entry.palette.as_deref())
+        // Phobos `TerrainTypeExt` reads this same ART key from the TerrainType's
+        // image section (`Ext/TerrainType/Body.cpp`,
+        // `PaletteFile.Read(..., "Palette")`). ART sections resolve
+        // case-insensitively (`CCINIClass::GetString` folds the section), and a
+        // rules `Image=` need not repeat the ART section's spelling.
+        self.get(image).and_then(|entry| entry.palette.as_deref())
     }
 
     /// Hidden-occupancy height from art.ini `OccupyHeight=`.

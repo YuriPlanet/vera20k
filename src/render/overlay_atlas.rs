@@ -539,7 +539,26 @@ struct RenderedOverlay {
 #[derive(Clone, Copy)]
 struct NamedPalette<'a> {
     colors: &'a Palette,
-    name: &'static str,
+    name: &'a str,
+}
+
+/// Phobos TerrainType ART `Palette=`: a base name without `.pal` or the
+/// three-letter theater suffix, which `ColorScheme::GeneratePalette` appends
+/// (`Ext/TerrainType/Body.cpp`, `PaletteFile.Read(..., "Palette")`). A terrain
+/// section that declares the key is its own switch, as with the other Phobos
+/// ART keys; stock ART has none, so retail data keeps the theater palette. A
+/// missing or unreadable file keeps the stock palette too.
+fn terrain_custom_palette(
+    terrain_type: &TerrainObjectType,
+    art: &ArtRegistry,
+    asset_manager: &AssetManager,
+    theater_ext: &str,
+) -> Option<(String, Palette)> {
+    let name = art.techno_palette(terrain_type.image_file())?;
+    let filename = format!("{name}{theater_ext}.pal");
+    let bytes = asset_manager.get_ref(&filename)?;
+    let palette = Palette::from_bytes(bytes).ok()?;
+    Some((filename, palette))
 }
 
 /// Build an overlay sprite atlas from map overlay/terrain data.
@@ -866,7 +885,10 @@ pub fn build_overlay_atlas_on_device(
         let Some(shape_filename) = rules.terrain_shape_filename(name) else {
             continue;
         };
-        let palette = if terrain_type.spawns_tiberium {
+        let custom_palette = terrain_custom_palette(terrain_type, art, asset_manager, theater_ext);
+        let palette = if let Some((name, colors)) = &custom_palette {
+            NamedPalette { colors, name }
+        } else if terrain_type.spawns_tiberium {
             unit_palette
         } else {
             theater_palette
@@ -1085,7 +1107,11 @@ pub fn build_overlay_atlas_on_device(
             ) else {
                 continue;
             };
-            let palette = if terrain_type.spawns_tiberium {
+            let custom_palette =
+                terrain_custom_palette(terrain_type, art, asset_manager, theater_ext);
+            let palette = if let Some((name, colors)) = &custom_palette {
+                NamedPalette { colors, name }
+            } else if terrain_type.spawns_tiberium {
                 unit_palette
             } else {
                 theater_palette
@@ -1338,7 +1364,7 @@ fn render_decoded_overlay_frame(
         source: Some(SpriteSource {
             file: file.to_owned(),
             frame: frame_idx,
-            palette: palette.name,
+            palette: palette.name.to_owned(),
         }),
     })
 }
@@ -1769,7 +1795,7 @@ fn render_smudge_sprite(
         source: Some(SpriteSource {
             file: found_name,
             frame: 0,
-            palette: palette.name,
+            palette: palette.name.to_owned(),
         }),
     })
 }

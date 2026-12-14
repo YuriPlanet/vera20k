@@ -326,6 +326,10 @@ pub struct ResolvedTerrainCell {
     /// Full current-theater occupation dword for a present terrain object.
     /// Low bits1/2/4 decide blockage; only raw7 selects the WALL zone.
     pub terrain_object_occupation: Option<i32>,
+    /// Phobos terrain `MinimapColor=`: replaces the stock 200,200,160
+    /// terrain-object color in `CellClass::GetRadarColor` (`0x0047C060`).
+    #[serde(default)]
+    pub terrain_object_minimap_color: Option<[u8; 3]>,
     pub overlay_blocks: bool,
     /// Explicit terminal overlay result used by RecalcZoneType. In particular,
     /// `Some(GROUND)` preserves IsRubble priority across later mutations.
@@ -1207,6 +1211,7 @@ pub fn test_flat_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
         ground_walk_blocked: false,
         terrain_object_blocks: false,
         terrain_object_occupation: None,
+        terrain_object_minimap_color: None,
         overlay_blocks: false,
         overlay_zone_type: None,
         outside_playfield: false,
@@ -1990,6 +1995,7 @@ mod mutation_epoch_tests {
             ResolvedTerrainGrid::from_cells(1, 1, vec![ResolvedTerrainCell::clear_for_test(0, 0)]);
         let before = grid.mutation_epoch();
         grid.set_terrain_object_occupation((0, 0), Some(1));
+        grid.set_terrain_object_minimap_color((0, 0), Some([12, 34, 56]));
         assert!(
             grid.mutation_epoch() > before,
             "occupation write must bump the epoch"
@@ -1997,6 +2003,11 @@ mod mutation_epoch_tests {
         assert!(grid.cell(0, 0).unwrap().terrain_object_blocks);
         let marked = grid.mutation_epoch();
         grid.set_terrain_object_occupation((0, 0), None);
+        assert_eq!(
+            grid.cell(0, 0).unwrap().terrain_object_minimap_color,
+            None,
+            "clearing the occupant clears its radar color"
+        );
         assert!(
             grid.mutation_epoch() > marked,
             "occupation clear must bump the epoch"

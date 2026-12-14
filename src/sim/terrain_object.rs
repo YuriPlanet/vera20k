@@ -122,6 +122,12 @@ pub struct TerrainObjectState {
     /// movement admission (`0x71C110`, `0x73FB71`).
     #[serde(default)]
     passable: bool,
+    /// Phobos `TerrainTypeExt::MinimapColor`: this instance's radar color in
+    /// place of the stock 200,200,160 terrain-object color. The instance keeps
+    /// the type's projection so a saved load needs no rules lookup. Radar is
+    /// presentation, so [`std::hash::Hash`] leaves it out of the state hash.
+    #[serde(default)]
+    minimap_color: Option<[u8; 3]>,
 }
 
 impl std::hash::Hash for TerrainObjectState {
@@ -208,6 +214,7 @@ impl TerrainObjectState {
             veinhole: None,
             crumbling: None,
             passable: false,
+            minimap_color: terrain_type.minimap_color,
         }
     }
 
@@ -311,6 +318,7 @@ impl TerrainObjectState {
             veinhole: None,
             crumbling: None,
             passable: false,
+            minimap_color: None,
         }
     }
 
@@ -529,6 +537,10 @@ impl TerrainObjectState {
 
     pub const fn is_passable(&self) -> bool {
         self.passable
+    }
+
+    pub const fn minimap_color(&self) -> Option<[u8; 3]> {
+        self.minimap_color
     }
 
     pub const fn lifecycle(&self) -> TerrainObjectLifecycle {
@@ -1156,8 +1168,11 @@ impl TerrainObjectStore {
     /// RecalcZone483C80 reads the actual recipient's first Terrain, which
     /// can be anchored elsewhere after shared-Next writes or a saved load.
     pub(crate) fn project_cell_occupation(&self, grid: &mut ResolvedTerrainGrid, cell: (u16, u16)) {
-        let occupation = self.id_at(cell).map(|id| self.objects[&id].occupation_bits);
+        let first = self.id_at(cell).map(|id| &self.objects[&id]);
+        let occupation = first.map(|terrain| terrain.occupation_bits);
+        let minimap_color = first.and_then(|terrain| terrain.minimap_color);
         grid.set_terrain_object_occupation(cell, occupation);
+        grid.set_terrain_object_minimap_color(cell, minimap_color);
     }
 
     /// The animation index is reseeded from the live objects once the
@@ -1757,6 +1772,7 @@ pub fn mark_terrain_occupation(
 ) {
     if let Some(grid) = resolved_terrain {
         grid.set_terrain_object_occupation(terrain.cell(), Some(terrain.occupation_bits));
+        grid.set_terrain_object_minimap_color(terrain.cell(), terrain.minimap_color);
     }
 }
 
@@ -1767,6 +1783,7 @@ pub fn unmark_terrain_occupation(
 ) {
     if let Some(grid) = resolved_terrain {
         grid.set_terrain_object_occupation(terrain.cell(), None);
+        grid.set_terrain_object_minimap_color(terrain.cell(), None);
     }
 }
 
@@ -2059,6 +2076,29 @@ mod tests {
             }],
             rules,
             false,
+        );
+    }
+
+    #[test]
+    fn phobos_minimap_color_projects_to_the_cell_and_clears_with_the_object() {
+        let rules = terrain_rules("TREE01", true, "MinimapColor=12,34,56\n");
+        let mut sim = Simulation::new();
+        seed_one_at(&mut sim, &rules, "TREE01", (1, 1));
+        let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
+        let terrain = sim.terrain_objects.objects()[&stable_id].clone();
+        assert_eq!(terrain.minimap_color(), Some([12, 34, 56]));
+
+        let mut grid = resolved_clear_grid();
+        mark_terrain_occupation(&terrain, Some(&mut grid));
+        assert_eq!(
+            grid.cell(1, 1).unwrap().terrain_object_minimap_color,
+            Some([12, 34, 56])
+        );
+        unmark_terrain_occupation(&terrain, Some(&mut grid));
+        assert_eq!(
+            grid.cell(1, 1).unwrap().terrain_object_minimap_color,
+            None,
+            "a cleared cell drops the custom radar color with the object"
         );
     }
 

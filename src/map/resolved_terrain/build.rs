@@ -410,7 +410,10 @@ impl ResolvedTerrainGrid {
                     if native_allocated.as_ref().is_some_and(|mask| !mask[index]) {
                         continue;
                     }
-                    terrain_objects.insert(cell, kind.raw_occupation_bits(snow_theater));
+                    terrain_objects.insert(
+                        cell,
+                        (kind.raw_occupation_bits(snow_theater), kind.minimap_color),
+                    );
                 }
             }
         }
@@ -542,7 +545,9 @@ impl ResolvedTerrainGrid {
                     pristine_key,
                     &metadata,
                 );
-                let terrain_object_occupation = terrain_objects.get(&(rx, ry)).copied();
+                let terrain_object = terrain_objects.get(&(rx, ry)).copied();
+                let terrain_object_occupation = terrain_object.map(|(occupation, _)| occupation);
+                let terrain_object_minimap_color = terrain_object.and_then(|(_, color)| color);
                 let terrain_object_blocks =
                     terrain_object_occupation.is_some_and(|occupation| occupation & 0x07 != 0);
                 let overlay_effects = classify_overlay_effects(
@@ -717,6 +722,7 @@ impl ResolvedTerrainGrid {
                     ground_walk_blocked,
                     terrain_object_blocks,
                     terrain_object_occupation,
+                    terrain_object_minimap_color,
                     overlay_blocks: overlay_effects.overlay_blocks,
                     overlay_zone_type: overlay_effects.overlay_zone_type,
                     outside_playfield: outside,

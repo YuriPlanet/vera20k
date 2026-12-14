@@ -305,13 +305,14 @@ pub(super) fn overlay_radar_color(
 
 pub(super) fn current_cell_radar_source(
     terrain_object_present: bool,
+    terrain_object_color: [u8; 3],
     structural_bridge_present: bool,
     overlay: Option<MinimapOverlayDatum>,
     structural_bridge_color: [u8; 3],
     colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
 ) -> Option<([u8; 3], OverlayClassification)> {
     if terrain_object_present {
-        Some(([200, 200, 160], OverlayClassification::TerrainObject))
+        Some((terrain_object_color, OverlayClassification::TerrainObject))
     } else if structural_bridge_present {
         Some((structural_bridge_color, OverlayClassification::Bridge))
     } else {
@@ -645,20 +646,46 @@ mod radar_color_tests {
 
         let live_overlay = overlay(127, 4, false, false, false);
         assert_eq!(
-            current_cell_radar_source(true, true, Some(live_overlay), [4, 5, 6], &colors),
+            current_cell_radar_source(
+                true,
+                [200, 200, 160],
+                true,
+                Some(live_overlay),
+                [4, 5, 6],
+                &colors
+            ),
             Some(([200, 200, 160], OverlayClassification::TerrainObject)),
         );
         assert_eq!(
-            current_cell_radar_source(false, true, Some(live_overlay), [4, 5, 6], &colors),
+            current_cell_radar_source(true, [12, 34, 56], false, None, [4, 5, 6], &colors),
+            Some(([12, 34, 56], OverlayClassification::TerrainObject)),
+            "Phobos MinimapColor replaces the stock terrain-object color",
+        );
+        assert_eq!(
+            current_cell_radar_source(
+                false,
+                [200, 200, 160],
+                true,
+                Some(live_overlay),
+                [4, 5, 6],
+                &colors
+            ),
             Some(([4, 5, 6], OverlayClassification::Bridge)),
         );
         assert_eq!(
-            current_cell_radar_source(false, false, Some(live_overlay), [4, 5, 6], &colors),
+            current_cell_radar_source(
+                false,
+                [200, 200, 160],
+                false,
+                Some(live_overlay),
+                [4, 5, 6],
+                &colors
+            ),
             Some(([10, 30, 20], OverlayClassification::Other)),
             "a dirty visit must use the current OverlayData/header source",
         );
         assert_eq!(
-            current_cell_radar_source(false, false, None, [4, 5, 6], &colors),
+            current_cell_radar_source(false, [200, 200, 160], false, None, [4, 5, 6], &colors),
             None,
             "clearing an overlay restores the selected TMP source",
         );

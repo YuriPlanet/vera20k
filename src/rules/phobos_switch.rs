@@ -85,7 +85,7 @@
 //! spawn Tiberium and their `AnimationLength`/`HasDamagedFrames`, a
 //! TerrainType's `DestroyAnim`/`DestroySound`, the terrain passability,
 //! buildability and crumbling keys (a TerrainType's `IsPassable`,
-//! `CanBeBuiltOn`, `HasCrumblingFrames` and `CrumblingSound`, `[General]`
+//! `CanBeBuiltOn`, `HasCrumblingFrames`, `CrumblingSound` and `MinimapColor`, `[General]`
 //! `Tibtree.*`/`Terrain.*` and `[AudioVisual] ConditionYellow.Terrain`), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`

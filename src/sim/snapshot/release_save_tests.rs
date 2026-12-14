@@ -122,9 +122,10 @@ released_saves! {
     phobos_chrono_teleport: "phobos-chrono-teleport", 0xCC17_05D7, Skirmish;
     module_plan_orders: "module-plan-orders", 0xDFF4_DA15, Skirmish;
     phobos_terrain_objects: "phobos-terrain-objects", 0xA82C_EA1A, Skirmish;
-    phobos_factory_restrictions: "phobos-factory-restrictions", 0x954F_3458, Skirmish;
+phobos_factory_restrictions: "phobos-factory-restrictions", 0x954F_3458, Skirmish;
     wide_overlay_ids: "wide-overlay-ids", 0x8552_7908, Skirmish;
-    module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
+module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
+    phobos_terrain_radar_color: "phobos-terrain-radar-color", 0x83E4_6828, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
