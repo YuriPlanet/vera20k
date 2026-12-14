@@ -29,11 +29,14 @@
 
 mod army;
 mod groups;
+mod harvester_route;
 pub(crate) mod model;
 pub(crate) mod paradrop;
 mod production;
 mod route;
 mod view;
+
+use std::collections::BTreeMap;
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
@@ -82,9 +85,14 @@ impl Dice {
 /// names no further object; a weapon's or an anim's name interned during
 /// play keeps it. Never saved or hashed. A copy of the world starts without
 /// one.
+///
+/// It also holds what each commander keeps between thinks for its
+/// harvesters' trips (`HarvesterRoute=`, [`harvester_route::Routes`]), which
+/// a loaded game rebuilds from the match.
 #[derive(Default)]
 pub struct ProfilesCache {
     kept: Option<KeptProfiles>,
+    routes: BTreeMap<InternedId, harvester_route::Routes>,
     #[cfg(test)]
     builds: usize,
 }
@@ -235,7 +243,8 @@ pub fn run_vera_commanders(
         let mut state = std::mem::take(saved);
         // One draw of the match's RNG for the think's choices.
         let dice = Dice::new(sim.draw_commander_dice_seed());
-        let groups = think(
+        let routes = cache.routes.entry(owner).or_default();
+        let groups = think_and_route(
             sim,
             rules,
             &profiles.table,
@@ -244,6 +253,7 @@ pub fn run_vera_commanders(
             &mut state,
             dice,
             forces,
+            routes,
         );
         state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
         let wanted = state.wanted_building;
@@ -394,7 +404,36 @@ fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId,
 }
 
 /// One think of `owner`'s commander: reads, remembers, plans and orders.
+/// [`think_and_route`] with nothing kept from earlier thinks for its
+/// harvesters' trips.
+#[cfg(test)]
 fn think(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_and_route(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        &mut harvester_route::Routes::default(),
+    )
+}
+
+/// One think: its orders, and its plans in `state`; `routes` is what it
+/// keeps for its harvesters' trips, never saved.
+#[allow(clippy::too_many_arguments)]
+fn think_and_route(
     sim: &Simulation,
     rules: &RuleSet,
     profiles: &model::Profiles,
@@ -403,6 +442,7 @@ fn think(
     state: &mut CommanderState,
     mut dice: Dice,
     controls_forces: bool,
+    routes: &mut harvester_route::Routes,
 ) -> Vec<Vec<CommandEnvelope>> {
     let Some(mut view) = view::View::read_with_memory(
         sim,
@@ -579,7 +619,22 @@ fn think(
             );
         }
     }
-    let orders = orders.without_structure_avoidance();
+    let mut orders = orders.without_structure_avoidance();
+    // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
+    // Nothing commits it yet to open a way it cannot drive.
+    if controls_forces && tuning.harvester_route {
+        harvester_route::route(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            routes,
+            &|_, _| false,
+            &mut orders.groups,
+            &mut log,
+        );
+    }
     if state.army.explore_again {
         state.army.explore_again = false;
         state.army.explore_frame = frame;

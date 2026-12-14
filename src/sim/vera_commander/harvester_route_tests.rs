@@ -1,0 +1,960 @@
+//! `HarvesterRoute=`: each time one of VERA AI's harvesters sets out, has
+//! stood idle or works a spent field, it goes to the field that brings the
+//! most for the trip, not to the nearest ore; it keeps off the enemy's
+//! doorstep and fields where its harvesters were just lost, and reaches a
+//! field beyond water only on a way the commander has committed to open.
+
+use super::{
+    Choice, Danger, FIELD_GAP, Field, Hauler, IDLE_FRAMES, KEEP_PERCENT, LOSS_AVOID_FRAMES,
+    LOSS_FRAMES, OreCell, Routes, Threats, Why, frames_per_cell, keeps, read_fields, weigh,
+};
+use crate::rules::ruleset::RuleSet;
+use crate::rules::vera_ai::{AiProfile, BrainTuning};
+use crate::sim::combat::TargetKind;
+use crate::sim::command::Command;
+use crate::sim::commander_state::{CommanderState, Remembered};
+use crate::sim::house_state::HouseDifficulty;
+use crate::sim::intern::InternedId;
+use crate::sim::miner::{CargoBale, MinerState, ResourceType};
+use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::tiberium::test_support::{place_tiberium_on_map, tiberium_rules_text};
+use crate::sim::vera_commander::{Dice, model, think_and_route, view};
+use crate::sim::world::Simulation;
+
+const SIZE: u16 = 64;
+/// The refinery's top-left cell (3x3, its middle one cell in).
+const REFINERY: (u16, u16) = (14, 30);
+/// Where its harvester stands as it leaves the refinery.
+const PAD: (u16, u16) = (16, 33);
+/// A rich ore field next to the refinery and a gem field 12 cells on.
+const ORE: (u16, u16) = (20, 31);
+const GEMS: (u16, u16) = (30, 31);
+/// The gem field's far edge, more than `LOSS_CELLS` from the ore field.
+const FAR_GEMS: (u16, u16) = (GEMS.0 + 2, GEMS.1 + 1);
+
+fn rules() -> RuleSet {
+    use crate::sim::arena_fixture::clear_ground_ini;
+    let text = format!(
+        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n\
+         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n\
+         [Warheads]\n0=AP\n\
+         [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nTechLevel=1\nFoundation=3x3\n\
+         [GAPILL]\nStrength=400\nCost=500\nOwner=Americans,Russians\nIsBaseDefense=yes\nPrimary=Cannon\nTechLevel=1\n\
+         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [CMIN]\nStrength=1000\nCost=1400\nSpeed=6\nSight=4\nHarvester=yes\nTeleporter=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
+         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
+        tiberium_rules_text()
+    );
+    RuleSet::from_ini(&clear_ground_ini(&text)).unwrap()
+}
+
+/// A 64-cell arena where the Russians play the selectable VERA AI (Brutal)
+/// with a yard at (8, 30) and a refinery at `REFINERY`; ore fields of 25
+/// full cells centred on each of `ore` and gem fields on each of `gems`;
+/// the cells `water` flooded first.
+fn arena(
+    rules: &RuleSet,
+    ore: &[(u16, u16)],
+    gems: &[(u16, u16)],
+    water: &[(u16, u16)],
+) -> (Simulation, InternedId) {
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 5, SIZE);
+    if !water.is_empty() {
+        crate::sim::arena_fixture::flood(&mut sim, rules, SIZE, water.iter().copied());
+    }
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+        house.set_base_center_for_test(Some((9, 31)));
+    }
+    sim.spawn_object("GACNST", "Russians", 8, 30, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAREFN", "Russians", REFINERY.0, REFINERY.1, 0, rules)
+        .unwrap();
+    // The human keeps a building far off, so the match goes on.
+    sim.spawn_object("GACNST", "Americans", 58, 58, 0, rules)
+        .unwrap();
+    for (centres, resource) in [(ore, ResourceType::Ore), (gems, ResourceType::Gem)] {
+        for &(fx, fy) in centres {
+            for y in fy - 2..=fy + 2 {
+                for x in fx - 2..=fx + 2 {
+                    place_tiberium_on_map(&mut sim, (x, y), resource, 11);
+                }
+            }
+        }
+    }
+    (sim, owner)
+}
+
+/// A War Miner of the Russians at `cell` on `mission`, in harvest state
+/// `state`, holding `bales` bales of ore.
+fn harvester(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    cell: (u16, u16),
+    mission: MissionType,
+    state: MinerState,
+    bales: usize,
+) -> u64 {
+    let id = sim
+        .spawn_object("HARV", "Russians", cell.0, cell.1, 0, rules)
+        .unwrap();
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(id)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(mission), state.cursor());
+    let ore = rules.tiberium_types.id_by_name("Riparius").unwrap();
+    let bale = CargoBale::of_type(ore, ResourceType::Ore, rules).unwrap();
+    sim.miner_record_mut_for_test(id)
+        .unwrap()
+        .set_cargo_for_test(vec![bale; bales]);
+    id
+}
+
+/// Sets what harvester `id` holds to `bales` bales of ore.
+fn hold(sim: &mut Simulation, rules: &RuleSet, id: u64, bales: usize) {
+    let ore = rules.tiberium_types.id_by_name("Riparius").unwrap();
+    let bale = CargoBale::of_type(ore, ResourceType::Ore, rules).unwrap();
+    sim.miner_record_mut_for_test(id)
+        .unwrap()
+        .set_cargo_for_test(vec![bale; bales]);
+}
+
+fn tuning(on: bool) -> BrainTuning {
+    BrainTuning {
+        harvester_route: on,
+        ..BrainTuning::default()
+    }
+}
+
+/// One think of the Russians' commander with `routes` kept from earlier
+/// thinks: the cells each harvester is sent to harvest.
+fn sent(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    tuning: &BrainTuning,
+    state: &mut CommanderState,
+    routes: &mut Routes,
+) -> Vec<(u64, (u16, u16))> {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    think_and_route(
+        sim,
+        rules,
+        &profiles,
+        tuning,
+        owner,
+        state,
+        Dice::new(1),
+        true,
+        routes,
+    )
+    .into_iter()
+    .flatten()
+    .filter_map(|envelope| match envelope.payload {
+        Command::MegaMission {
+            entity_id,
+            mission: MissionType::Harvest,
+            destination: Some(TargetKind::Cell(x, y)),
+            ..
+        } => Some((entity_id, (x, y))),
+        _ => None,
+    })
+    .collect()
+}
+
+fn near(cell: (u16, u16), centre: (u16, u16)) -> bool {
+    cell.0.abs_diff(centre.0) <= 2 && cell.1.abs_diff(centre.1) <= 2
+}
+
+fn set_frame(sim: &mut Simulation, frame: u32) {
+    sim.session_mut_for_test().set_binary_frame_for_test(frame);
+}
+
+// -- Scenario: whole thinks -----------------------------------------------
+
+/// A harvester setting out from the refinery goes to the gems 12 cells off,
+/// not the ore next door: a load of gems is worth twice one of ore, which
+/// pays the longer drive. Off, it is left to its own search.
+#[test]
+fn a_harvester_setting_out_goes_to_the_gems_worth_the_drive() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    let harv = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+
+    let mut routes = Routes::default();
+    let on = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(on.len(), 1, "{on:?}");
+    assert_eq!(on[0].0, harv);
+    assert!(near(on[0].1, GEMS), "to the gems: {on:?}");
+    assert!(routes.trips_for_test().contains_key(&harv));
+
+    // The next think the trip is weighed: no second order.
+    let again = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert!(again.is_empty(), "{again:?}");
+
+    // Loaded and back empty, it sets out again: its next trip is weighed anew.
+    hold(&mut sim, &rules, harv, 20);
+    let loading = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert!(loading.is_empty(), "{loading:?}");
+    assert!(!routes.trips_for_test().contains_key(&harv));
+    hold(&mut sim, &rules, harv, 0);
+    let next_trip = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(next_trip.len(), 1, "{next_trip:?}");
+    assert!(near(next_trip[0].1, GEMS), "{next_trip:?}");
+
+    let off = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(false),
+        &mut CommanderState::default(),
+        &mut Routes::default(),
+    );
+    assert!(
+        off.is_empty(),
+        "HarvesterRoute=no sends no harvester: {off:?}"
+    );
+}
+
+/// Where two of its harvesters were just lost, it sends none: the one
+/// setting out goes to the ore instead of the gems. Once the losses are
+/// old, the gems are its again.
+#[test]
+fn a_harvester_keeps_off_the_field_where_harvesters_were_just_lost() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    set_frame(&mut sim, 20_000);
+    let mut routes = Routes::default();
+    routes.lose_for_test(FAR_GEMS, 19_000);
+    routes.lose_for_test((FAR_GEMS.0 + 1, FAR_GEMS.1), 19_500);
+    let lost = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!(near(lost[0].1, ORE), "to the ore: {lost:?}");
+
+    set_frame(&mut sim, 19_500 + LOSS_AVOID_FRAMES);
+    let mut later = Routes::default();
+    later.lose_for_test(FAR_GEMS, 19_000);
+    later.lose_for_test((FAR_GEMS.0 + 1, FAR_GEMS.1), 19_500);
+    let gems = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut later,
+    );
+    assert!(near(gems[0].1, GEMS), "the losses are old: {gems:?}");
+}
+
+/// A harvester losing its life is noted where it was: two lost by the gems
+/// keep the next one setting out off them, and turn back the one on its way
+/// there.
+#[test]
+fn harvesters_destroyed_by_a_field_are_noted_as_lost_there() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    let on_way = harvester(
+        &mut sim,
+        &rules,
+        (PAD.0, PAD.1 + 1),
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let first = harvester(
+        &mut sim,
+        &rules,
+        FAR_GEMS,
+        MissionType::Harvest,
+        MinerState::Harvest,
+        5,
+    );
+    let second = harvester(
+        &mut sim,
+        &rules,
+        (FAR_GEMS.0 + 1, FAR_GEMS.1),
+        MissionType::Harvest,
+        MinerState::Harvest,
+        5,
+    );
+    set_frame(&mut sim, 9_000);
+    let mut routes = Routes::default();
+    let before = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0].0, on_way);
+    assert!(near(before[0].1, GEMS), "{before:?}");
+    sim.despawn_entity_for_test(first);
+    sim.despawn_entity_for_test(second);
+    set_frame(&mut sim, 9_030);
+    let setting_out = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let frame = sim.session().binary_frame();
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(
+        routes
+            .losses_for_test()
+            .iter()
+            .map(|&(cell, _)| cell)
+            .collect::<Vec<_>>(),
+        [FAR_GEMS, (FAR_GEMS.0 + 1, FAR_GEMS.1)]
+    );
+    assert!(routes.losses_for_test().iter().all(|&(_, at)| at == frame));
+    assert_eq!(
+        orders.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        [on_way, setting_out],
+        "{orders:?}"
+    );
+    assert!(
+        orders.iter().all(|&(_, to)| near(to, ORE)),
+        "to the ore: {orders:?}"
+    );
+}
+
+/// The enemy's doorstep: gems by an enemy building it knows are left be.
+#[test]
+fn a_harvester_keeps_off_ore_by_the_enemys_base() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let factory = sim
+        .spawn_object("GAWEAP", "Americans", GEMS.0 + 14, GEMS.1, 0, &rules)
+        .unwrap();
+    // Its scouts saw the factory there.
+    let mut state = CommanderState::default();
+    state.memory.objects.insert(
+        factory,
+        Remembered {
+            owner: sim.interner().get("Americans").unwrap(),
+            type_id: sim.interner().get("GAWEAP").unwrap(),
+            cell: (GEMS.0 + 14, GEMS.1),
+            hp: 1000,
+            seen: 1,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut state,
+        &mut Routes::default(),
+    );
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert!(near(orders[0].1, ORE), "to the ore: {orders:?}");
+}
+
+/// A harvester that has stood idle `IDLE_FRAMES` (parked off its harvest,
+/// as after a search that found nothing) is sent to a field; before that
+/// it is left be.
+#[test]
+fn a_harvester_idle_for_a_while_is_sent_to_a_field() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    let parked = harvester(
+        &mut sim,
+        &rules,
+        (16, 40),
+        MissionType::Guard,
+        MinerState::SearchOre,
+        0,
+    );
+    set_frame(&mut sim, 6_000);
+    let mut routes = Routes::default();
+    let tuning = tuning(true);
+    assert!(
+        sent(
+            &sim,
+            &rules,
+            owner,
+            &tuning,
+            &mut CommanderState::default(),
+            &mut routes
+        )
+        .is_empty()
+    );
+    set_frame(&mut sim, 6_000 + IDLE_FRAMES - 30);
+    assert!(
+        sent(
+            &sim,
+            &rules,
+            owner,
+            &tuning,
+            &mut CommanderState::default(),
+            &mut routes
+        )
+        .is_empty()
+    );
+    set_frame(&mut sim, 6_000 + IDLE_FRAMES);
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning,
+        &mut CommanderState::default(),
+        &mut routes,
+    );
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert_eq!(orders[0].0, parked);
+    assert!(near(orders[0].1, ORE), "{orders:?}");
+}
+
+/// A harvester searching on a field left with less than it has room for
+/// goes to a full one, its load on board.
+#[test]
+fn a_harvester_on_a_spent_field_moves_on() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    // Two cells of a bale each left at the spent field.
+    let spent = (40, 12);
+    place_tiberium_on_map(&mut sim, spent, ResourceType::Ore, 1);
+    place_tiberium_on_map(&mut sim, (41, 12), ResourceType::Ore, 1);
+    let harv = harvester(
+        &mut sim,
+        &rules,
+        (40, 13),
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        10,
+    );
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut Routes::default(),
+    );
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert_eq!(orders[0].0, harv);
+    assert!(near(orders[0].1, ORE), "{orders:?}");
+
+    // On a full field it keeps searching where it is, gems or not.
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    harvester(
+        &mut sim,
+        &rules,
+        (ORE.0, ORE.1 + 3),
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        10,
+    );
+    let orders = sent(
+        &sim,
+        &rules,
+        owner,
+        &tuning(true),
+        &mut CommanderState::default(),
+        &mut Routes::default(),
+    );
+    assert!(orders.is_empty(), "{orders:?}");
+}
+
+// -- The exact branches -----------------------------------------------------
+
+fn field(cells: &[((u16, u16), i64, i64)]) -> Field {
+    let gems = cells
+        .iter()
+        .filter(|&&(_, _, value)| value == 50)
+        .map(|&(_, bales, _)| bales)
+        .sum();
+    Field::new(
+        cells
+            .iter()
+            .map(|&(cell, bales, bale_value)| OreCell {
+                cell,
+                bales,
+                bale_value,
+            })
+            .collect(),
+        gems,
+    )
+}
+
+fn square(centre: (u16, u16), bales: i64, bale_value: i64) -> Field {
+    let mut cells = Vec::new();
+    for y in centre.1 - 2..=centre.1 + 2 {
+        for x in centre.0 - 2..=centre.0 + 2 {
+            cells.push(((x, y), bales, bale_value));
+        }
+    }
+    field(&cells)
+}
+
+fn war_miner(cell: (u16, u16)) -> Hauler {
+    Hauler {
+        cell,
+        room: 40,
+        jumps_back: false,
+        frames_per_cell: frames_per_cell(4),
+        reach: None,
+    }
+}
+
+/// The trip's worth: a load of gems over a 12-cell drive beats one of ore
+/// next door, ore 60 cells off does not beat ore next door, and a Chrono
+/// Miner, which jumps back, weighs only the drive there.
+#[test]
+fn a_trip_is_weighed_by_its_load_over_its_frames() {
+    let sim = Simulation::with_seed(1);
+    let refinery = [(15, 31)];
+    let ore = square(ORE, 11, 25);
+    let gems = square(GEMS, 11, 50);
+    let far_ore = square((ORE.0 + 60, ORE.1), 11, 25);
+    let never = |_, _| false;
+    let rate = |hauler: &Hauler, field: &Field| {
+        weigh(&sim, hauler, 0, field, &refinery, 0, 0, &never)
+            .unwrap()
+            .rate
+    };
+    let harv = war_miner(PAD);
+    assert!(rate(&harv, &gems) > rate(&harv, &ore));
+    assert!(rate(&harv, &far_ore) < rate(&harv, &ore));
+    let chrono = Hauler {
+        jumps_back: true,
+        ..harv
+    };
+    assert!(rate(&chrono, &far_ore) > rate(&harv, &far_ore));
+}
+
+/// What the harvesters already there take comes first: a field their loads
+/// empty is nothing to this one, and more harvesters than the field has
+/// room for bring less each.
+#[test]
+fn a_field_counts_what_its_other_harvesters_take_first() {
+    let sim = Simulation::with_seed(1);
+    let refinery = [(15, 31)];
+    let never = |_, _| false;
+    let small = field(&[((20, 31), 11, 25), ((21, 31), 11, 25), ((22, 31), 11, 25)]);
+    let harv = war_miner(PAD);
+    assert!(weigh(&sim, &harv, 0, &small, &refinery, 0, 0, &never).is_some());
+    assert_eq!(
+        weigh(&sim, &harv, 0, &small, &refinery, 1, 40, &never),
+        None,
+        "33 bales, 40 claimed"
+    );
+    // What is left must fill half its hold.
+    assert!(
+        weigh(&sim, &harv, 0, &small, &refinery, 1, 13, &never).is_some(),
+        "20 of 40"
+    );
+    assert_eq!(
+        weigh(&sim, &harv, 0, &small, &refinery, 1, 14, &never),
+        None,
+        "19 of 40"
+    );
+    let ore = square(ORE, 11, 25);
+    let alone = weigh(&sim, &harv, 0, &ore, &refinery, 0, 0, &never).unwrap();
+    let crowded = weigh(&sim, &harv, 0, &ore, &refinery, 9, 0, &never).unwrap();
+    assert_eq!(
+        crowded.rate,
+        alone.rate * 25 / 40,
+        "25 cells for 10 harvesters"
+    );
+}
+
+/// A harvester setting out, or whose way saw a loss, keeps its field unless
+/// another brings `KEEP_PERCENT` more; one that stood idle or works a spent
+/// field takes the best.
+#[test]
+fn a_harvester_keeps_its_field_unless_another_is_clearly_better() {
+    let choice = |field, rate| Choice {
+        field,
+        cell: (0, 0),
+        rate,
+        others: 0,
+    };
+    let current = choice(0, 100);
+    assert!(keeps(Why::SetsOut, current, choice(1, 100 + KEEP_PERCENT)));
+    assert!(!keeps(Why::SetsOut, current, choice(1, 101 + KEEP_PERCENT)));
+    assert!(keeps(Why::Lost, current, choice(1, 100 + KEEP_PERCENT)));
+    assert!(
+        keeps(Why::SetsOut, current, choice(0, 500)),
+        "its own field"
+    );
+    assert!(!keeps(Why::Idle, current, choice(1, 101)));
+    assert!(!keeps(Why::Spent, current, choice(1, 101)));
+}
+
+/// Ore across water is out of reach, unless the commander has committed
+/// to open a way there.
+#[test]
+fn ore_out_of_reach_counts_only_on_a_way_committed_to_open() {
+    let rules = rules();
+    let river: Vec<(u16, u16)> = (0..SIZE).map(|y| (25, y)).collect();
+    let (sim, _) = arena(&rules, &[ORE], &[GEMS], &river);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let harv_type = sim.interner().get("HARV").unwrap();
+    let reach = super::super::army::reach_at(&sim, profiles.get(harv_type).unwrap().zone, PAD);
+    assert!(reach.is_some());
+    let harv = Hauler {
+        reach,
+        ..war_miner(PAD)
+    };
+    let refinery = [(15, 31)];
+    let gems = square(GEMS, 11, 50);
+    assert_eq!(
+        weigh(&sim, &harv, 0, &gems, &refinery, 0, 0, &|_, _| false),
+        None
+    );
+    let opened = weigh(&sim, &harv, 0, &gems, &refinery, 0, 0, &|_, cell| {
+        near(cell, GEMS)
+    });
+    assert!(opened.is_some_and(|choice| near(choice.cell, GEMS)));
+    let ore = square(ORE, 11, 25);
+    assert!(weigh(&sim, &harv, 0, &ore, &refinery, 0, 0, &|_, _| false).is_some());
+}
+
+/// Ore cells no more than `FIELD_GAP` apart are one field; a wider gap
+/// makes two.
+#[test]
+fn ore_cells_close_together_make_one_field() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules, &[], &[], &[]);
+    let gap = FIELD_GAP as u16;
+    for cell in [(10, 10), (10 + gap, 10), (10 + 2 * gap + 1, 10)] {
+        place_tiberium_on_map(&mut sim, cell, ResourceType::Ore, 4);
+    }
+    place_tiberium_on_map(&mut sim, (10 + 2 * gap + 1, 11), ResourceType::Gem, 3);
+    let fields = read_fields(&sim, &rules);
+    assert_eq!(fields.len(), 2, "{fields:?}");
+    assert_eq!(fields[0].cells.len(), 2);
+    assert_eq!((fields[0].bales, fields[0].value), (8, 200));
+    assert_eq!(
+        (fields[1].bales, fields[1].value, fields[1].gem_bales),
+        (7, 250, 3)
+    );
+}
+
+/// The dangers, each by its own rule: losses count from two within
+/// `LOSS_FRAMES` while the last is under `LOSS_AVOID_FRAMES` old; an enemy
+/// building within the doorstep, a defense within its reach, enemy
+/// fighters seen lately worth enough, away from its base.
+#[test]
+fn a_field_is_unsafe_for_each_danger_by_its_own_rule() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[], &[], &[]);
+    set_frame(&mut sim, 30_000);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let gems = square(GEMS, 11, 50);
+    let memory = view::Memory::default();
+    let threats = |losses: &[((u16, u16), u32)], memory: &view::Memory| {
+        Threats::read(&view, memory, &profiles, losses).danger(&gems)
+    };
+    assert_eq!(threats(&[], &memory), None);
+    assert_eq!(threats(&[(GEMS, 29_000)], &memory), None, "one loss");
+    assert_eq!(
+        threats(&[(GEMS, 29_000), ((GEMS.0 + 9, GEMS.1), 29_500)], &memory),
+        Some(Danger::Losses)
+    );
+    assert_eq!(
+        threats(&[(GEMS, 29_000), ((GEMS.0 + 13, GEMS.1), 29_500)], &memory),
+        None,
+        "the second 11 cells from the field"
+    );
+    assert_eq!(
+        threats(&[(GEMS, 30_000 - LOSS_FRAMES - 1), (GEMS, 29_500)], &memory),
+        None,
+        "the first past LOSS_FRAMES"
+    );
+    assert_eq!(
+        threats(
+            &[
+                (GEMS, 30_000 - LOSS_AVOID_FRAMES - 10),
+                (GEMS, 30_000 - LOSS_AVOID_FRAMES)
+            ],
+            &memory
+        ),
+        None,
+        "the last LOSS_AVOID_FRAMES old"
+    );
+
+    let enemy = sim.interner().get("Americans").unwrap();
+    let remember = |name: &str, cell: (u16, u16), seen: u32, building: bool| {
+        let mut memory = view::Memory::default();
+        memory.objects.insert(
+            1,
+            Remembered {
+                owner: enemy,
+                type_id: sim.interner().get(name).unwrap(),
+                cell,
+                hp: 100,
+                seen,
+                building,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+        memory
+    };
+    let edge = GEMS.0 + 2;
+    assert_eq!(
+        threats(&[], &remember("GAWEAP", (edge + 16, GEMS.1), 1, true)),
+        Some(Danger::Doorstep)
+    );
+    assert_eq!(
+        threats(&[], &remember("GAWEAP", (edge + 17, GEMS.1), 1, true)),
+        None
+    );
+    // Cannon Range=5: within 5 + 3 cells.
+    assert_eq!(
+        threats(&[], &remember("GAPILL", (edge + 8, GEMS.1), 1, true)),
+        Some(Danger::Defense)
+    );
+    assert_eq!(
+        threats(
+            &[],
+            &remember("HTNK", (edge + 10, GEMS.1), 30_000 - 1800, false)
+        ),
+        None,
+        "one tank, 900, is not enough"
+    );
+    let mut army = remember("HTNK", (edge + 10, GEMS.1), 30_000 - 1800, false);
+    let second = army.objects[&1].clone();
+    army.objects.insert(2, second);
+    assert_eq!(threats(&[], &army), Some(Danger::Army));
+    // By its base, its army and defenses answer them: the ore next to its
+    // refinery is not left for them.
+    let ore = square(ORE, 11, 25);
+    let mut by_base = army.clone();
+    for object in by_base.objects.values_mut() {
+        object.cell = (ORE.0 + 4, ORE.1);
+    }
+    assert_eq!(
+        Threats::read(&view, &by_base, &profiles, &[]).danger(&ore),
+        None
+    );
+    let mut old = army.clone();
+    old.objects.get_mut(&2).unwrap().seen = 30_000 - 1801;
+    assert_eq!(threats(&[], &old), None, "seen too long ago");
+}
+
+/// An enemy start place it has not seen is the enemy's doorstep too; once
+/// seen with no enemy building known by it, it is not. Nor is it once a
+/// building of every enemy is known elsewhere: the start place is empty.
+#[test]
+fn an_unseen_enemy_start_is_the_enemys_doorstep() {
+    let rules = rules();
+    let (sim, owner) = arena(&rules, &[], &[], &[]);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    view.starts = vec![(9, 31), (GEMS.0 + 14, GEMS.1)];
+    let gems = square(GEMS, 11, 50);
+    let mut memory = view::Memory::default();
+    assert_eq!(
+        Threats::read(&view, &memory, &profiles, &[]).danger(&gems),
+        Some(Danger::Doorstep)
+    );
+    memory.seen_starts.push((GEMS.0 + 14, GEMS.1));
+    assert_eq!(
+        Threats::read(&view, &memory, &profiles, &[]).danger(&gems),
+        None
+    );
+
+    let enemy = sim.interner().get("Americans").unwrap();
+    assert_eq!(view.enemies, [enemy]);
+    memory.seen_starts.clear();
+    memory.objects.insert(
+        1,
+        Remembered {
+            owner: enemy,
+            type_id: sim.interner().get("GACNST").unwrap(),
+            cell: (58, 58),
+            hp: 1000,
+            seen: 1,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    assert_eq!(
+        Threats::read(&view, &memory, &profiles, &[]).danger(&gems),
+        None,
+        "its one enemy's base is known"
+    );
+}
+
+// -- After a load ------------------------------------------------------------
+
+/// What it keeps for the trips is not saved: a loaded game starts it empty
+/// and rebuilds it from the match. The harvester sent to a small gem field
+/// before the save keeps its way after the load (no second order), and the
+/// next one setting out sees the gems already taken by it and goes to the
+/// ore, as in the same game played on; the losses before the save are
+/// forgotten.
+#[test]
+fn a_loaded_game_rebuilds_the_trips_from_the_match() {
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::world::FrameEffects;
+
+    crate::test_fixture::on_game_stack(|| {
+        let rules = rules();
+        let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+        // Four cells of gems: one load.
+        for x in GEMS.0..GEMS.0 + 4 {
+            place_tiberium_on_map(&mut sim, (x, GEMS.1), ResourceType::Gem, 11);
+        }
+        let first = harvester(
+            &mut sim,
+            &rules,
+            PAD,
+            MissionType::Harvest,
+            MinerState::SearchOre,
+            0,
+        );
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let mut state = CommanderState::default();
+        let mut routes = Routes::default();
+        routes.lose_for_test(ORE, 1);
+        let groups = think_and_route(
+            &sim,
+            &rules,
+            &profiles,
+            &tuning(true),
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+            &mut routes,
+        );
+        let to = *routes.trips_for_test().get(&first).unwrap();
+        assert!(to.0 >= GEMS.0 && to.1 == GEMS.1, "{to:?}");
+        let mut effects = FrameEffects::default();
+        sim.apply_house_order_groups(groups, &rules, &mut effects);
+        // The next one comes out of the refinery as the game is saved.
+        let next = harvester(
+            &mut sim,
+            &rules,
+            (PAD.0, PAD.1 + 1),
+            MissionType::Harvest,
+            MinerState::SearchOre,
+            0,
+        );
+
+        let terrain = sim.resolved_terrain().unwrap().clone();
+        let speed = sim.terrain_speed_config().clone();
+        let bytes = GameSnapshot::save_validated(&sim, 1, 2, "harvester-route", 0);
+        let loaded = GameSnapshot::load(&bytes)
+            .unwrap()
+            .restore_checkpoint_map_for_test(&rules, rules.overlay_registry(), terrain, speed)
+            .unwrap();
+        // The game played on, with what it kept, gives the same orders.
+        let played_on = sent(
+            &sim,
+            &rules,
+            owner,
+            &tuning(true),
+            &mut state.clone(),
+            &mut routes,
+        );
+        let mut rebuilt = Routes::default();
+        let orders = sent(
+            &loaded,
+            &rules,
+            owner,
+            &tuning(true),
+            &mut state,
+            &mut rebuilt,
+        );
+        assert_eq!(orders.len(), 1, "only the next one: {orders:?}");
+        assert_eq!(orders[0].0, next);
+        assert!(near(orders[0].1, ORE), "the gems are taken: {orders:?}");
+        assert_eq!(orders, played_on, "loaded and played on alike");
+        assert_eq!(rebuilt.trips_for_test(), routes.trips_for_test());
+        assert!(rebuilt.losses_for_test().is_empty());
+    });
+}

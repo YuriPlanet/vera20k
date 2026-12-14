@@ -276,7 +276,26 @@ fall between two of those think together on the next one.
   refinery of it already serves (ore within 6 cells of a refinery's middle);
   the ore's worth as it lies now and each ore mine or gem drill there counted
   as 2000. With no site worth 1500, the original search places it. Yuri's
-  slave miners deploy where they dig, as before. An engineer goes for a tech
+  slave miners deploy where they dig, as before. VERA AI (`HarvesterRoute=yes`
+  in `vera_ai_adaptive.ini`; the historical commanders keep it off) chooses
+  the ore field for each trip of its War and Chrono Miners: each time one
+  sets out empty, has stood idle 450 frames, or searches on a field left with
+  less than it has room for, it goes to the field that brings the most per
+  frame for that trip, not to the nearest ore. A trip is the bales it would
+  load there times their worth (gems twice ore, by `Value=`) over the drive
+  there, the loading and the drive back to its nearest refinery (a Chrono
+  Miner jumps back), less what its other harvesters there take first and less
+  when more of them work the field than it has room for. A field that would
+  not fill half its hold is no goal, and a harvester setting out keeps its
+  field unless another brings a fifth more. It leaves out ore within an enemy
+  defense's reach and 3 cells more, within 16 cells of an enemy building it
+  knows or, while some enemy has no building it knows, of a start place it
+  has not seen, away from its base near enemy fighters it saw lately, where
+  two of its harvesters were lost in the last 8100 frames (until 5400 frames
+  after the last), and ore its harvesters cannot drive to. With no such
+  field it leaves them to their own search. What it notes for this (trips,
+  idle time, recent losses) is not saved; a loaded game rebuilds the trips
+  from where its harvesters are headed. An engineer goes for a tech
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
