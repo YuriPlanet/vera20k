@@ -1089,9 +1089,9 @@ impl RuleSet {
     /// hands `0x00505360` the house's BuildingClass objects
     /// (`0x004FE7A7..0x004FE83F`, `House+0x6C`; RA2 `0x004E99E4..0x004E9A79`
     /// into `0x004EF740`) where the helper compares BuildingTypes, so a
-    /// prerequisite never matches and every house that does not play Ares
-    /// splices `NodRegularPower=` while the advanced plant has one: a Soviet
-    /// computer never plans a Nuclear Reactor.
+    /// prerequisite never matches and every house in a game whose Rules are
+    /// not read the Ares way splices `NodRegularPower=` while the advanced
+    /// plant has one: a Soviet computer never plans a Nuclear Reactor.
     #[inline]
     pub fn fixes_original_ai_advanced_power(&self) -> bool {
         self.fixes_original_bugs()

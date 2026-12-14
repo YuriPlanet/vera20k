@@ -10,23 +10,29 @@ use crate::rules::vera_ai::AiProfile;
 use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell};
 use crate::sim::house_state::{HouseDifficulty, HouseState};
 
-/// A Soviet tech tree in retail form: NANRCT needs NATECH and NACNST, and
-/// RADAR drains power.
+/// A Soviet tech tree in retail form: NANRCT (TechLevel 9) needs NATECH
+/// (TechLevel 7) and NACNST, and RADAR drains power.
 fn reactor_rules(fix: bool, ra2: bool) -> RuleSet {
+    reactor_rules_with_nanrct(fix, ra2, "Owner=Russians\nPower=2000\n")
+}
+
+fn reactor_rules_with_nanrct(fix: bool, ra2: bool, nanrct_extra: &str) -> RuleSet {
+    let ini = format!(
+        "[General]\nNodRegularPower=NAPOWR\nNodAdvancedPower=NANRCT\nGDIPowerPlant=GAPOWR\n\
+         [AI]\nBuildConst=NACNST\nBuildPower=NAPOWR,NANRCT\nBuildTech=NATECH\n\
+         [Countries]\n0=Russians\n1=Americans\n\
+         [Russians]\nSide=Nod\n[Americans]\nSide=GDI\n\
+         [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
+         [BuildingTypes]\n0=NACNST\n1=NAPOWR\n2=NANRCT\n3=NATECH\n4=RADAR\n5=GAPOWR\n\
+         [NACNST]\nStrength=1000\nConstructionYard=yes\nFactory=BuildingType\nOwner=Russians\nTechLevel=1\n\
+         [NAPOWR]\nStrength=750\nPower=100\nOwner=Russians\nPrerequisite=NACNST\nTechLevel=1\n\
+         [NANRCT]\nStrength=1000\nPrerequisite=NATECH,NACNST\nTechLevel=9\n{nanrct_extra}\
+         [NATECH]\nStrength=500\nPower=-100\nOwner=Russians\nTechLevel=7\n\
+         [RADAR]\nStrength=1000\nPower=-50\nOwner=Russians\nTechLevel=3\n\
+         [GAPOWR]\nStrength=750\nPower=200\nOwner=Russians,Americans\nTechLevel=1\n"
+    );
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-        &crate::sim::arena_fixture::clear_ground_ini(
-            "[General]\nNodRegularPower=NAPOWR\nNodAdvancedPower=NANRCT\nGDIPowerPlant=GAPOWR\n\
-             [AI]\nBuildConst=NACNST\nBuildPower=NAPOWR,NANRCT\nBuildTech=NATECH\n\
-             [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
-             [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
-             [BuildingTypes]\n0=NACNST\n1=NAPOWR\n2=NANRCT\n3=NATECH\n4=RADAR\n5=GAPOWR\n\
-             [NACNST]\nStrength=1000\nConstructionYard=yes\nOwner=Russians\n\
-             [NAPOWR]\nStrength=750\nPower=100\nOwner=Russians\nPrerequisite=NACNST\n\
-             [NANRCT]\nStrength=1000\nPower=2000\nOwner=Russians\nPrerequisite=NATECH,NACNST\n\
-             [NATECH]\nStrength=500\nPower=-100\nOwner=Russians\n\
-             [RADAR]\nStrength=1000\nPower=-50\nOwner=Russians\n\
-             [GAPOWR]\nStrength=750\nPower=200\nOwner=Russians\n",
-        ),
+        &crate::sim::arena_fixture::clear_ground_ini(&ini),
         &IniFile::from_str(
             "[NACNST]\nFoundation=2x2\n[NAPOWR]\nFoundation=2x2\n[NANRCT]\nFoundation=2x2\n\
              [NATECH]\nFoundation=2x2\n[RADAR]\nFoundation=2x2\n[GAPOWR]\nFoundation=2x2\n",
@@ -207,4 +213,107 @@ fn a_soviet_computer_short_of_power_plans_a_nuclear_reactor_under_fix_original_b
             assert_eq!(plan, expected, "{profile:?}, fix {fix}, lab {lab}");
         }
     }
+}
+
+/// Retail TechLevel=7/8 unlocks the Battle Lab (`NATECH`, TL 7) before the
+/// Nuclear Reactor (`NANRCT`, TL 9). Under `FixOriginalBugs=yes`, both legacy
+/// AI and a Brutal VERA Commander (with `player_rules == true`) fall back to
+/// `NAPOWR` instead of splicing a tech-locked `NANRCT` or stalling power.
+#[test]
+fn tech_locked_advanced_power_falls_back_to_regular_plant_without_deadlock() {
+    use crate::rules::rule_policy::RulePolicy;
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let rules = reactor_rules(true, false);
+    for (profile, policy) in [
+        (AiProfile::Original, RulePolicy::default()),
+        (AiProfile::Vera, RulePolicy::stock_multiplayer()),
+    ] {
+        for tech_level in [7, 8, 9] {
+            let (mut sim, owner) = soviet_house(&rules, 1, profile, &["NACNST", "NATECH"]);
+            sim.session
+                .install_admission(ScenarioGameMode::Skirmish, None, policy);
+            assert_eq!(
+                sim.houses[&owner].commander_uses_player_rules(sim.session.rule_policy()),
+                profile == AiProfile::Vera,
+                "profile={profile:?}"
+            );
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .set_tech_level_for_test(tech_level);
+            let index = |name| rules.building_type_index(name).unwrap();
+            let node = |name, cell: Option<(i32, i32)>| BasePlanNode {
+                type_or_control: index(name),
+                packed_cell: cell.map_or(0, |(x, y)| pack_base_plan_cell(x, y)),
+                filled: cell.is_some(),
+                retry_count: 0,
+            };
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .base_plan_mut()
+                .set_nodes_for_test(vec![
+                    node("NACNST", Some((10, 10))),
+                    node("NATECH", Some((13, 10))),
+                    node("RADAR", None),
+                ]);
+            // Tick 1 splices the chosen power plant; tick 2 picks it as
+            // `building_choice` without rejecting and stalling the plan.
+            for _ in 0..2 {
+                choose_building(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.houses,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    &rules,
+                    owner,
+                    None,
+                );
+            }
+            let expected_plant = index(if tech_level >= 9 { "NANRCT" } else { "NAPOWR" });
+            assert_eq!(
+                sim.houses[&owner].ai_production().building_choice,
+                expected_plant,
+                "profile={profile:?} tech_level={tech_level}"
+            );
+        }
+    }
+}
+
+/// If `NodAdvancedPower=` is disallowed by `Owner=` or capped by `BuildLimit=`,
+/// the fixed splice falls back to `NodRegularPower=` instead of selecting an
+/// unbuildable plant.
+#[test]
+fn owner_and_build_limit_gates_fall_back_to_regular_plant() {
+    let owner_blocked = reactor_rules_with_nanrct(true, false, "Owner=Americans\nPower=2000\n");
+    assert_eq!(
+        spliced(&owner_blocked, 1, &["NACNST", "NATECH"]),
+        Some("NAPOWR"),
+        "Owner= mismatch falls back to NAPOWR"
+    );
+
+    // Already owns one NANRCT (Power=10 so power stays short with NATECH + RADAR).
+    let limit_reached =
+        reactor_rules_with_nanrct(true, false, "Owner=Russians\nPower=10\nBuildLimit=1\n");
+    assert_eq!(
+        spliced(&limit_reached, 1, &["NACNST", "NATECH", "NANRCT"]),
+        Some("NAPOWR"),
+        "BuildLimit=1 already met falls back to NAPOWR"
+    );
 }

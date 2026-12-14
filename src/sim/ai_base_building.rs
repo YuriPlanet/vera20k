@@ -1605,8 +1605,19 @@ fn power_plant_to_splice(
                 .filter(|&advanced| {
                     rules.building_type_at(advanced).is_some_and(|advanced| {
                         if rules.fixes_original_ai_advanced_power() {
-                            owns_advanced_power_prerequisites(
-                                entities, interner, houses, rules, owner, advanced,
+                            can_splice_advanced_power(
+                                entities,
+                                interner,
+                                type_tech_levels,
+                                production,
+                                session,
+                                debug_tools,
+                                houses,
+                                triggers,
+                                ext_modules,
+                                rules,
+                                owner,
+                                advanced,
                             )
                         } else {
                             advanced.prerequisite.is_empty()
@@ -1618,21 +1629,31 @@ fn power_plant_to_splice(
     }
 }
 
-/// Under [`RuleSet::fixes_original_ai_advanced_power`]: whether the types of
-/// the buildings of house `owner` (`House+0x6C`, the list `0x004FE7A7..
-/// 0x004FE828` copies) meet every `Prerequisite=` of `advanced`, as
-/// `0x00505360` asks of the types the base plan holds
-/// ([`prerequisites_satisfied`]).
+/// Under [`RuleSet::fixes_original_ai_advanced_power`]: whether house `owner`
+/// owns every `Prerequisite=` of `advanced` ([`prerequisites_satisfied`]) and
+/// can legally construct `advanced` (tech level, country/owner gates, build
+/// limits, and NPatch limits), falling back to `NodRegularPower=` otherwise so
+/// tech-locked or capped plants never stall base construction.
 ///
 /// [`prerequisites_satisfied`]: crate::sim::base_plan_generation::prerequisites_satisfied
-fn owns_advanced_power_prerequisites(
+fn can_splice_advanced_power(
     entities: &EntityStore,
     interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
     houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     advanced: &ObjectType,
 ) -> bool {
+    use crate::sim::ai_buildable::{house_country_bit, owner_allows};
+    use crate::sim::production::{
+        CanBuild, can_build, npatch_ai_limit_reached, player_factory_for_new_order,
+    };
     let Some(house) = houses.get(&owner) else {
         return false;
     };
@@ -1640,9 +1661,57 @@ fn owns_advanced_power_prerequisites(
         .base_projection()
         .buildings()
         .iter()
-        .filter_map(|&id| interner.object_type(entities.get(id)?.type_ref(), rules))
+        .filter_map(|&id| {
+            interner.object_type_in_category(
+                entities.get(id)?.type_ref(),
+                ObjectCategory::Building,
+                rules,
+            )
+        })
         .collect();
-    crate::sim::base_plan_generation::prerequisites_satisfied(advanced, &owned, rules)
+    if !crate::sim::base_plan_generation::prerequisites_satisfied(advanced, &owned, rules) {
+        return false;
+    }
+    if house.commander_uses_player_rules(session.rule_policy()) {
+        return player_factory_for_new_order(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            advanced,
+        )
+        .is_some();
+    }
+    let country_bit = house_country_bit(rules, interner.resolve(house.house_type_id()));
+    let may_build = |skip_tech| {
+        can_build(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            advanced,
+            skip_tech,
+            true,
+        ) == CanBuild::Yes
+    };
+    owner_allows(advanced, country_bit, rules)
+        && may_build(false)
+        && may_build(true)
+        && !npatch_ai_limit_reached(interner, houses, rules, owner, advanced)
 }
 
 /// Ares 3.0 replaces the stock choice (`0x004FE782`, six bytes, resuming at
