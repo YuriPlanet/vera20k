@@ -239,6 +239,7 @@ fn a_ready_aircraft_needs_a_current_contact_to_attack() {
             &mut orders,
             &[&aircraft],
             &[],
+            None,
             &mut Vec::new(),
         );
         orders.groups
@@ -338,6 +339,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &reloading_jet],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert!(orders.groups.is_empty());
@@ -355,6 +357,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &second_ready],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert_eq!(orders.groups.len(), 1);
@@ -377,6 +380,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &reloading_jet],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert_eq!(orders.groups.len(), 1);

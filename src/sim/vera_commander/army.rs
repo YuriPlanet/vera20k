@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod transports;
 use transports::{air_drops, ferry};
+mod sorties;
 mod strikes;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
 mod bridges;
@@ -2761,7 +2762,8 @@ pub(crate) fn think(
 
     if !tuning.turtle {
         strike_air(
-            sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders, log,
+            sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders,
+            dangers, log,
         );
         lead_navy(
             sim,

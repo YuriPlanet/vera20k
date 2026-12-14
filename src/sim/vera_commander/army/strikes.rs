@@ -15,9 +15,19 @@ pub(super) fn strike_air(
     orders: &mut Orders<'_>,
     strike: &[&Own],
     intruders: &[&Seen],
+    dangers: Option<&Dangers>,
     log: &mut Vec<String>,
 ) {
     if strike.is_empty() {
+        return;
+    }
+    if tuning.air_routes
+        && let Some(dangers) = dangers
+    {
+        strike_by_ways(
+            sim, rules, view, memory, profiles, tuning, state, orders, strike, intruders, dangers,
+            log,
+        );
         return;
     }
     // Ready: armed and on the ground.
@@ -126,6 +136,61 @@ pub(super) fn strike_air(
         state.strike_target = Some(id);
         orders.attack(state, &ready, target);
     }
+}
+
+/// [`strike_air`] with `AirRoutes=`: the aircraft in the air go on by their
+/// ways ([`sorties::fly`]); those ready strike where the gain pays for the
+/// loss ([`sorties::plan`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn strike_by_ways(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    strike: &[&Own],
+    intruders: &[&Seen],
+    dangers: &Dangers,
+    log: &mut Vec<String>,
+) {
+    sorties::fly(sim, dangers, profiles, view, memory, state, orders, strike);
+    // Ready: armed and on the ground.
+    let ready: Vec<&Own> = strike
+        .iter()
+        .copied()
+        .filter(|unit| unit.ammo_full && !unit.airborne)
+        .collect();
+    let min_ready = if tuning.group_forces {
+        ready.len() * 3 < strike.len() * 2
+    } else {
+        ready.len() * 2 < strike.len()
+    };
+    if min_ready || ready.is_empty() {
+        return;
+    }
+    let Some(plan) = sorties::plan(
+        sim, rules, view, memory, profiles, tuning, state, dangers, &ready, intruders,
+    ) else {
+        return;
+    };
+    if state.strike_target != Some(plan.target.id) {
+        log.push(format!(
+            "air strike: {} aircraft on {} at {:?} by {} turns (gain {}, loss {})",
+            ready.len(),
+            sim.interner().resolve(plan.target.type_id),
+            plan.target.cell,
+            plan.way.turns.len(),
+            plan.gain,
+            plan.loss
+        ));
+    }
+    sorties::launch(state, orders, &ready, &plan);
 }
 
 /// Cells behind the middle of the army that terror drones keep, and how far

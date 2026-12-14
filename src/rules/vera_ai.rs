@@ -145,6 +145,15 @@ pub struct BrainTuning {
     /// would set: terror drones, engineers, scouts, and the army by the way
     /// its defenses least hurt it.
     pub routes: bool,
+    /// With `routes`: its airfield aircraft (Harriers, Black Eagles) strike
+    /// where what their bombs are counted to break outweighs the aircraft
+    /// the anti-aircraft fire it knows of is counted to take on the way,
+    /// over the target and home, and fly out and home around that fire by
+    /// turns a player would set. Off: they strike where the anti-aircraft
+    /// around the target is weak (`air_percent`) and fly straight. Off in
+    /// the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub air_routes: bool,
     /// Once it found the enemy, a cheap unit keeps scouting all match.
     pub keep_scouting: bool,
     /// It finds the land ways into its base from the enemy, posts a cheap
@@ -324,6 +333,7 @@ impl Default for BrainTuning {
             ferry_transports: 6,
             garrison: false,
             routes: true,
+            air_routes: false,
             keep_scouting: true,
             guard: true,
             guard_percent: 100,
@@ -403,6 +413,7 @@ impl BrainTuning {
             ferry_transports: int("FerryTransports", default.ferry_transports).max(1),
             garrison: section.read_bool("Garrison", default.garrison),
             routes: section.read_bool("Routes", default.routes),
+            air_routes: section.read_bool("AirRoutes", default.air_routes),
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
             guard: section.read_bool("Guard", default.guard),
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
@@ -807,6 +818,19 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .refinery_at_ore
+        );
+    }
+
+    /// Air routes are VERA AI's: the historical commanders keep striking
+    /// as before, so their replays and saves stay as they were.
+    #[test]
+    fn air_routes_are_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().air_routes);
+        assert!(!VeraAiRules::built_in().brain_tuning().air_routes);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .air_routes
         );
     }
 
