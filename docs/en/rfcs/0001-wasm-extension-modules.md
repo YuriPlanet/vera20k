@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.5.3 |
+| RFC version | 0.5.4 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -1194,6 +1194,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.5.4** (2026-12-14): `random` reaches every value of `[lo, hi]` whatever the span ([appendix 1.1](0001-wasm-extension-modules-api.md#11-imports)). It was the native ranged draw, which returns `lo + 0x80000000` without drawing for a span of `0x7FFFFFFF` or more (natively the span `0x7FFFFFFF` returns that value too, and a wider span never ends): `random(0, 2147483647)` always wrote −2147483648, outside the interval, and `random(−2147483648, 2147483647)` always 0. Those spans now rejection-sample the module stream themselves. Narrower spans draw the same values from the same draws as before. A replay whose module drew such a span plays differently.
 - **0.5.3** (2026-12-13): Native AI takes over the house of a bot that stops (sections 3 and 6j). The stopped bot's claims are released as any stopped module's are, and the house stays its seat, so no other module claims it. What the bot left in the house's production queues is cancelled and refunded, so a VERA AI commander, which delivers only what it ordered, is not held behind it. In a match between bots, a seat whose bot traps or runs past its budget is played to the end by native AI instead of standing idle. Sections 3 and 6i now say native AI resumes at once after a module stops, not from the next frame: the module phase runs before the house and object AI.
 - **0.5.2** (2026-12-13): A bot may help its own house (section 6j): `action` `AddMoney` on its own house, and `set` of `IgnorePrerequisites` and `InstantProduction` on it. Every other action and every write to another house still refuse.
 - **0.5.1** (2026-12-11): Trigger and modifier handles leave the objects' creation counter: each is bit 45 over (frame << 16) \| n ([appendix, References](0001-wasm-extension-modules-api.md#references)). A handle drawn from the counter renumbered every object made after it, and serials steer play (an object's random draws in its turn come from a stream its serial keys), so a module that only watched played a different match: a bot whose `Killed` trigger did nothing on its records ended its matches otherwise than without the trigger. Making a trigger or modifier no longer renumbers later objects, and a trigger whose actions are all `Module` deliveries no longer counts toward, or waits at, the chain caps (section 5, "Chains"), so a trigger that only delivers records leaves the match as it plays without it. Saves keep the handles they hold. The count of a frame's handles is not saved: after a load, a handle drawn in the save's frame and already gone can be drawn again.
