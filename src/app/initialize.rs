@@ -297,6 +297,9 @@ impl App {
         // A `-SPAWN` launch file's `[Settings] Ares=`, which this launch plays
         // instead of VERA.INI's.
         spawn_ares: Option<crate::util::ares_launch::AresSetting>,
+        // A `-SPAWN` launch file's `[Settings] Phobos=`, which this launch
+        // plays instead of VERA.INI's.
+        spawn_phobos: Option<crate::util::phobos_launch::PhobosSetting>,
         // An online room's pinned edition (`[Relay] Room`), which this launch
         // plays instead of `-ra2` or VERA.INI's `[VERA] RA2Mode=`.
         spawn_ra2: Option<bool>,
@@ -460,7 +463,7 @@ impl App {
         }
         // The Phobos setting holds for the whole launch too; the rules the
         // manager selects carry it into every game (`RuleSet::phobos`).
-        let phobos_setting = options_profile.phobos();
+        let phobos_setting = spawn_phobos.unwrap_or(options_profile.phobos());
         if phobos_setting != crate::util::phobos_launch::PhobosSetting::Auto {
             log::info!(
                 "Phobos setting for this start: {}",
@@ -489,11 +492,12 @@ impl App {
             .as_ref()
             .map(|config| config.ini.clone())
             .unwrap_or_default();
-        let (resources, ares_setting, kratos_setting) = mods.select_resources(
+        let (resources, ares_setting, kratos_setting, phobos_setting) = mods.select_resources(
             &base_ini,
             startup_options.media_archive_mode,
             ares_setting,
             kratos_setting,
+            phobos_setting,
         );
         // VERARULES.INI is no longer read: a file that still holds settings
         // is named once the main menu is up, in the language just chosen.

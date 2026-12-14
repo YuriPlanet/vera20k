@@ -7,9 +7,16 @@ supports and any limitations.
 ## The Phobos switch
 
 Choose **Options → Game Options → Extensions → Phobos** (`[VERA] Phobos=` in VERA.INI).
-**On** enables the features controlled by this switch, including their defaults.
+**On** enables the features controlled by this switch, including their defaults and the Phobos
+engine bugfixes listed in [Fix Original Gameplay Bugs](original-bug-fixes.md).
 **Off** disables those features. Other settings work independently, including
 `CenterPauseMenuBackground` and `BuildingProductionQueue`.
+
+A mod can also declare `[Extensions] Phobos=yes` in its `mod.ini`. That makes the launch play
+Phobos when the player's setting is **Auto**; with the player's setting **Off**, VERA20K refuses
+the mod and explains how to turn Phobos back on without changing saved options. A `-SPAWN`
+launch file's `[Settings] Phobos=Auto|On|Off` replaces the launch setting for that launch, and
+`vera20k --probe --phobos <setting>` reports the digest such a launch checks against.
 
 **Auto** is the default. It checks the game data in this order.
 

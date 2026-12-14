@@ -3109,6 +3109,14 @@ impl ApplicationHandler for App {
                 }),
             self.spawn_request
                 .as_ref()
+                .and_then(|request| request.phobos_setting)
+                .or_else(|| {
+                    self.hidden_run
+                        .as_ref()
+                        .and_then(super::hidden_run::HiddenRun::phobos_setting)
+                }),
+            self.spawn_request
+                .as_ref()
                 .and_then(crate::app::frontend::spawn_ini::SpawnRequest::room_ra2_mode),
             game_folder_setup
                 .then(super::app_bundle::own_game_folder)

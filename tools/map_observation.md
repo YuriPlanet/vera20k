@@ -954,9 +954,9 @@ env -u RA2_DIR python -m tools.map_observation \
 ```
 
 A capture reads startup settings from VERA.INI and ignores the saved mod and interactive options. To observe a mod, or a
-chosen [Ares setting](../docs/en/ares.md#the-ares-setting), run the binary itself with
-`--mod FOLDER` before `--tactical-capture` and `--ares Auto|On|Off` among its options
-(as a `-SPAWN` launch's `[Settings] Ares=`); the wrapper passes neither.
+chosen [Ares setting](../docs/en/ares.md#the-ares-setting) or [Phobos setting](../docs/en/phobos.md#the-phobos-switch), run the binary itself with
+`--mod FOLDER` before `--tactical-capture` and `--ares Auto|On|Off` or `--phobos Auto|On|Off` among its options
+(as a `-SPAWN` launch's `[Settings] Ares=` / `Phobos=`); the wrapper passes none of them.
 
 Captures use the `fast` profile: it runs the same simulation as `--release` and
 rebuilds faster after an edit. Keep timing on `--release`. The default executable is

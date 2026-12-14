@@ -13,7 +13,9 @@ lang: zh-CN
 <a id="the-phobos-switch"></a>
 ## Phobos开关
 
-在**选项 → 游戏选项 → 扩展 → Phobos** 中设置开关，对应 VERA.INI 中的 `[VERA] Phobos=`。选择**开启**会启用受此开关控制的功能及其默认值，选择**关闭**会停用这些功能。`CenterPauseMenuBackground` 和 `BuildingProductionQueue` 等设置独立生效。
+在**选项 → 游戏选项 → 扩展 → Phobos** 中设置开关，对应 VERA.INI 中的 `[VERA] Phobos=`。选择**开启**会启用受此开关控制的功能、其默认值以及 [Fix Original Gameplay Bugs](../en/original-bug-fixes.md) 中列出的 Phobos 引擎修复，选择**关闭**会停用这些功能。`CenterPauseMenuBackground` 和 `BuildingProductionQueue` 等设置独立生效。
+
+模组也可以在 `mod.ini` 中声明 `[Extensions] Phobos=yes`。玩家设置为**自动**时，本次启动会启用 Phobos；若设置为**关闭**，VERA20K 会拒绝该模组并说明如何重新开启，不会修改已保存的选项。`-SPAWN` 启动文件中的 `[Settings] Phobos=Auto|On|Off` 会替换本次启动的设置，`vera20k --probe --phobos <setting>` 会报告对应的规则摘要。
 
 默认的**自动**模式按以下顺序判断。
 
