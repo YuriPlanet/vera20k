@@ -306,21 +306,15 @@ pub fn wheel_popup(gui: &mut Gui, lines: f32, x: i32, y: i32, now: u64) -> bool 
 
 /// The wheel for the top dialog's list under the pointer, for a page with
 /// no wheel route of its own whose lists keep their first row in the
-/// widget: a notch moves the list's `WheelStep` rows (three unless set),
-/// any movement at least one notch, kept to its rows. Whether it scrolled.
+/// widget: [`wheel_rows`] rows, kept to its rows. Whether it scrolled.
 pub fn wheel_hovered_list(gui: &mut Gui, lines: f32, now: u64) -> bool {
-    if !lines.is_finite() || lines == 0.0 {
-        return false;
-    }
-    // Only a list takes it (`Gui::wheel_list`).
-    let Some(node) = gui.hovered() else {
+    let rows = wheel_rows(lines);
+    let Some(node) = gui.hovered().filter(|_| rows != 0) else {
         return false;
     };
-    let notches = match lines.round() as i32 {
-        0 => lines.signum() as i32,
-        notches => notches,
-    };
-    gui.wheel_list(node, notches, now)
+    // Only a list takes it (`Gui::wheel_list`), one row a step.
+    let _ = gui.set(node, Prop::WheelStep, Value::Int(1));
+    gui.wheel_list(node, rows, now)
 }
 
 #[cfg(all(test, tests_ui))]
@@ -396,7 +390,8 @@ mod tests {
     }
 
     /// The LAN lobby's lists: the wheel scrolls the list under the pointer
-    /// three rows a notch within its rows; elsewhere nothing moves.
+    /// three rows a notch, a fraction one row, within its rows; elsewhere
+    /// nothing moves.
     #[test]
     fn the_wheel_scrolls_the_hovered_list_only() {
         let mut gui = Gui::new(16);
@@ -421,17 +416,20 @@ mod tests {
         assert!(wheel_hovered_list(&mut gui, -1.0, 0));
         assert_eq!(top(&gui), 3);
         assert!(
-            wheel_hovered_list(&mut gui, -0.2, 0),
-            "a fraction is a notch"
+            wheel_hovered_list(&mut gui, -0.1, 0),
+            "a trackpad fraction moves a row"
         );
-        assert_eq!(top(&gui), 6);
-        assert!(wheel_hovered_list(&mut gui, 0.6, 0));
+        assert_eq!(top(&gui), 4);
+        assert!(wheel_hovered_list(&mut gui, 0.4, 0));
         assert_eq!(top(&gui), 3);
         assert!(!wheel_hovered_list(&mut gui, 0.0, 0));
         assert_eq!(top(&gui), 3);
         assert!(wheel_hovered_list(&mut gui, -100.0, 0));
+        let far = top(&gui);
+        while wheel_hovered_list(&mut gui, -100.0, 0) {}
         let max = top(&gui);
-        assert!(max > 3 && max < 40, "kept to the rows");
+        assert!(max > 4 && max < 40, "kept to the rows");
+        assert_eq!(far, max.min(33), "at most 30 rows at once");
         assert!(!wheel_hovered_list(&mut gui, -1.0, 0), "already at the end");
         assert!(!wheel_hovered_list(&mut gui, f32::NAN, 0));
     }

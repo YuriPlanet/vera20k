@@ -27,7 +27,7 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 use crate::ui::movies_credits_shell::{
     MOVIE_LIST_DIALOG, MOVIES_CREDITS_PAGE, MovieCatalog, MoviesCreditsAction, family_list_node,
-    family_list_selected, find_family_list,
+    family_list_selected, find_family_list, wheel_family_list,
 };
 use crate::ui::replays_shell::{self, DIALOG as REPLAYS_DIALOG, WATCH};
 use crate::ui::shell::controller::DialogController;
@@ -511,7 +511,8 @@ pub fn handle_replays_mouse(
     }
 }
 
-/// The wheel on the movie list, wherever the pointer is, as on Replays.
+/// The wheel on the movie list, wherever the pointer is, as on Replays
+/// ([`wheel_family_list`]).
 pub fn handle_movie_list_wheel(
     gpu: &GpuContext,
     movies: &MoviesPage,
@@ -522,9 +523,7 @@ pub fn handle_movie_list_wheel(
     movie_list_sync(gpu, movies, dialogs, wide_main_menu);
     if let Some(node) = find_family_list(dialogs, MOVIE_LIST_DIALOG) {
         let now = dialogs.now();
-        let gui = dialogs.gui_mut();
-        gui.wheel_list(node, (lines * 3.0) as i32, now);
-        gui.drain_events();
+        wheel_family_list(dialogs.gui_mut(), node, lines, now);
     }
 }
 
@@ -538,9 +537,7 @@ pub fn handle_replays_wheel(
     sync_replays_list(renderer, shell_layout, replays, dialogs);
     if let Some(node) = find_family_list(dialogs, REPLAYS_DIALOG) {
         let now = dialogs.now();
-        let gui = dialogs.gui_mut();
-        gui.wheel_list(node, (lines * 3.0) as i32, now);
-        gui.drain_events();
+        wheel_family_list(dialogs.gui_mut(), node, lines, now);
     }
 }
 
