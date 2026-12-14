@@ -101,6 +101,7 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/parity-digest.rs",
     "bin/sim-bench.rs",
     "bin/sim_bench_audit.rs",
+    "bin/sim_bench_bots.rs",
     "bin/sim_bench_isolation.rs",
     "bin/sim_bench_match.rs",
     "bin/snapshot-layout.rs",

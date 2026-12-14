@@ -876,7 +876,8 @@ each other while people watch.
   settings folder's `Bots` (the browser's `/bots`, which `import_bot_file` fills) and checks the
   digest. `spawn.ini` `[HouseBots]` with `[HouseBotDigests]` (with `[Relay] Room`, the room's
   `bot_seats` play, `SpawnRoom::apply`); `--probe` `house_bots` and `bots`;
-  Skirmish's computer rows list `BotChoices`; `vera20k-play --bot`; `tools/spawn` `BOTS=`.
+  Skirmish's computer rows list `BotChoices`; `vera20k-play --bot`; `sim-bench --bot` (with a
+  report per seat: stop, operations, domains and help to its own house); `tools/spawn` `BOTS=`.
 - Tests: `ext_modules_bot_tests.rs` (two bots seated on the retail Battle, refusals,
   save/load, a trapped bot; the native AI taking over stopped bots on Normal, Brutal and
   VERA AI seats), `house_bots_seat_a_bot_with_its_digest`
