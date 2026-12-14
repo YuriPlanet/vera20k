@@ -81,6 +81,7 @@ lang: zh-CN
 - [建筑部署开火](phobos-building-deploy-fire.md)（`DeployFire`、`DeployFireWeapon` 与 `DeployFireDelay` 让建筑在 `Unload` 对自身格开火）
 - [建造期间禁用 AlphaImage](phobos-building-no-alpha-image-on-buildup.md)（全局与建筑类型 `NoAlphaImageOnBuildup` 在建造动画期间隐藏 AlphaImage）
 - [自定义出售建造动画长度](phobos-sell-buildup-length.md)（`SellBuildupLength` 改变被出售的 `UndeploysInto=` 建筑播放多少帧建造动画）
+- [工厂限制与 MultipleFactory](phobos-factory-plant-restrictions.md)（`ExcludeFromMultipleFactoryBonus` 与 `FactoryPlant.AllowTypes`/`DisallowTypes`/`MaxCount`）
 - [泰伯利亚藤蔓与藤蔓洞](phobos-veins-weeds.md)（`Weeder=` 采集与储存、侧边栏藤蔓总量、`UseWeeds` 超武，以及 TS 藤蔓洞的生长、收缩、嘴部状态、喷气与攻击动画）
 - [RevealToAll 半径](phobos-reveal-to-all-radius.md)（`RevealToAll.Radius` 指定揭示的半径）
 - [吊运拾起语音](phobos-voice-pickup.md)（`VoicePickup` 替换吊运载具时的 VoiceMove）
@@ -98,6 +99,7 @@ lang: zh-CN
 - [载具摧毁动画选择](phobos-destroy-anim-random.md)（`DestroyAnim.Random` 决定被毁载具的死亡动画按朝向选择，还是抽一次 Scenario 随机数）
 - [维修费用精度](phobos-fix-repair-step-cost.md)（`FixRepairStepCost` 把一步维修费用摊在 `Strength / RepairStep` 的小数步数上）
 - [任务结束移动判定](phobos-ready-to-next-mission-moving-check.md)（`ReadyToNextMission.MovingCheck` 允许移动中的单位接下一个任务）
+- [建筑连发、路径点与克隆电力](phobos-building-firing-waypoints.md)（`IsAnimDelayedBurst`、`BuildingWaypoints` 与 `Cloning.Powered`）
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md)（排队建筑物并在放置后开始下一个）
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)（最后一站销售/狩猎切换和 MCV 部署重组）

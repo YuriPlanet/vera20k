@@ -2261,14 +2261,22 @@ pub fn planning_selection_refusal(
                         interner
                             .object_type(entity.type_ref(), rules)
                             .is_some_and(|object| {
-                                object.can_use_waypoint(rules.general.extended_aircraft_missions)
+                                object.can_use_waypoint(
+                                    rules.general.extended_aircraft_missions,
+                                    rules.phobos() && rules.general.building_waypoints,
+                                )
                             })
                     }
                     None => false,
                 };
                 (!extended).then_some(PlanningPressRefusal::NoAircraft)
             }
-            EntityCategory::Structure => Some(PlanningPressRefusal::NoBuildings),
+            EntityCategory::Structure => {
+                let allowed = rules.is_some_and(|rules| {
+                    rules.phobos() && rules.general.building_waypoints
+                });
+                (!allowed).then_some(PlanningPressRefusal::NoBuildings)
+            }
             EntityCategory::Unit | EntityCategory::Infantry => None,
         }
     })
@@ -3198,6 +3206,7 @@ pub(super) fn apply_planning_record(
                 &*entities,
                 voxel_anims,
                 interner,
+                rules,
                 terrain_objects,
                 session,
                 lifecycle_outputs,
@@ -3224,6 +3233,7 @@ fn planning_append(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
@@ -3243,6 +3253,17 @@ fn planning_append(
     let Some(entity) = entities.get(actor) else {
         return PlanningAppend::Refused;
     };
+    // Phobos' Display click hook `0x4AE95E`: with planning mode active, a
+    // Building only dispatches an Attack action; any other click is skipped
+    // before `CellClickedAction`. Reject the corresponding planned orders so
+    // a building path cannot queue a Move, Area Guard or mission it cannot run.
+    if rules.phobos()
+        && rules.general.building_waypoints
+        && entity.category() == EntityCategory::Structure
+        && !matches!(order.order, MegaMissionOrder::Attack { .. })
+    {
+        return PlanningAppend::Refused;
+    }
     if !authority.permits(entities, interner, session, houses, actor) {
         return PlanningAppend::Refused;
     }
@@ -3800,7 +3821,12 @@ pub(crate) fn planning_enter_idle(
         && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
         && interner
             .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.can_use_waypoint(rules.general.extended_aircraft_missions))
+            .is_some_and(|object| {
+                object.can_use_waypoint(
+                    rules.general.extended_aircraft_missions,
+                    rules.phobos() && rules.general.building_waypoints,
+                )
+            })
     {
         return false;
     }

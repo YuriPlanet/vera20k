@@ -166,7 +166,8 @@ impl<R: Runtime> ClientModuleOn<R> {
 
     /// `client_init`, once before any other call, with
     /// [`CLIENT_ONE_TIME_BUDGET`]. Only `client_lookup`, `client_name_of`,
-    /// `client_has_kind` and `client_log` work there (appendix 2.1).
+    /// `client_has_kind`, `client_log` and `client_budget_left` work there
+    /// (appendix 2.1).
     pub fn init(&mut self, host: &mut dyn ClientHost) -> Result<(), Fault> {
         self.one_time(ClientExport::Init, host)
     }

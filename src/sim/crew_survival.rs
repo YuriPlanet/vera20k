@@ -400,7 +400,10 @@ pub fn building_survivor_count(
     } else {
         divisor
     };
-    let Some(factors) = Simulation::house_cost_factors(houses, entity.owner()) else {
+    let Some(factors) = houses
+        .get(&entity.owner())
+        .map(|house| house.cost_factors_for(object))
+    else {
         return 0;
     };
     let refund = crate::sim::production::type_refund(
@@ -761,7 +764,8 @@ impl Simulation {
                     },
                 );
             }
-            let Some((building, building_status)) = self.substrate.entities.get_with_status(building_id)
+            let Some((building, building_status)) =
+                self.substrate.entities.get_with_status(building_id)
             else {
                 break 'placement;
             };
@@ -1137,7 +1141,8 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
+                    &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,

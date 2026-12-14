@@ -23,9 +23,10 @@ pub struct PersistenceState {
 impl PersistenceState {
     /// `save_compression` is the player's `[VERA] SaveCompression=`
     /// (`RetailOptionsProfile::save_compression`): retail saves stay
-    /// byte-for-byte unless the player opts in.
+    /// byte-for-byte unless the player opts in. Horizon always compresses
+    /// snapshots to keep SD-card writes small.
     pub fn new(save_compression: bool) -> Self {
-        let storage = if save_compression {
+        let storage = if save_compression || cfg!(target_os = "horizon") {
             save_storage::StorageMode::Zlib
         } else {
             save_storage::StorageMode::Plain

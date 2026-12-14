@@ -230,6 +230,7 @@ fn make_art_entry(walk: Option<u16>, firing: Option<u16>) -> ArtEntry {
         secondary_fire_pixel_offset: None,
         primary_fire_dual_offset: false,
         is_anim_delayed_fire: false,
+        is_anim_delayed_burst: true,
         silo_damage: false,
         phobos_aircraft_docking_dir_default_to_pose_dir: None,
         refinery_use_normal_active_anim: false,

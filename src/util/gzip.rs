@@ -50,7 +50,7 @@ pub fn gzip_copy(source: &Path, archive: &Path) -> io::Result<()> {
             encoder.finish()?;
         }
         output.flush()?;
-        output.sync_all()
+        crate::util::file_system::sync_file(&output)
     })();
     drop(output);
     if result.is_err() {

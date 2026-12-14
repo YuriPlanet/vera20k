@@ -26,6 +26,10 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
             absent_fields: &[],
             common_absent_fields: &[],
             always_absent_fields: &[
+                super::migration::EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                super::migration::NON_MFB_FACTORIES_FIELD,
+                super::migration::PLANT_RESTRICTIONS_FIELD,
+                super::migration::RESTRICTED_PLANTS_FIELD,
                 super::migration::WARP_IN_EXTRA_DELAY_FIELD,
                 super::migration::AI_BUILDING_QUEUE_FIELDS,
                 super::migration::GRINDING_WEAPON_FIELD,
@@ -38,6 +42,10 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
             absent_fields: &[("PathBatch", &["paced"])],
             common_absent_fields: &[],
             always_absent_fields: &[
+                super::migration::EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                super::migration::NON_MFB_FACTORIES_FIELD,
+                super::migration::PLANT_RESTRICTIONS_FIELD,
+                super::migration::RESTRICTED_PLANTS_FIELD,
                 super::migration::WARP_IN_EXTRA_DELAY_FIELD,
                 super::migration::AI_BUILDING_QUEUE_FIELDS,
                 super::migration::GRINDING_WEAPON_FIELD,
@@ -112,6 +120,10 @@ fn initial_layout() -> save_codec::PreviousLayout {
         ],
         common_absent_fields: &[],
         always_absent_fields: &[
+            super::migration::EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+            super::migration::NON_MFB_FACTORIES_FIELD,
+            super::migration::PLANT_RESTRICTIONS_FIELD,
+            super::migration::RESTRICTED_PLANTS_FIELD,
             super::migration::WARP_IN_EXTRA_DELAY_FIELD,
             super::migration::AI_BUILDING_QUEUE_FIELDS,
             super::migration::GRINDING_WEAPON_FIELD,

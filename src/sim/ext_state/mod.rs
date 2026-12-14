@@ -17,7 +17,7 @@ use vera20k_wasm_ext_abi::{Limits, ModuleState, PAGE_BYTES};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::command::{CommandEnvelope, CommandRefusal};
+use crate::sim::command::{CommandEnvelope, CommandRefusal, CommandSender};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -549,6 +549,7 @@ pub struct ExtDriverVTable {
         &mut Simulation,
         &RuleSet,
         &mut FrameEffects<'_>,
+        CommandSender,
         &CommandEnvelope,
         Result<(), CommandRefusal>,
     ),
@@ -1247,6 +1248,7 @@ impl Simulation {
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
+        sender: CommandSender,
         command: &CommandEnvelope,
         outcome: Result<(), CommandRefusal>,
     ) {
@@ -1258,7 +1260,7 @@ impl Simulation {
             return;
         }
         if let Some(vtable) = self.ext_driver.vtable() {
-            (vtable.raise_command_outcome)(self, rules, frame_effects, command, outcome);
+            (vtable.raise_command_outcome)(self, rules, frame_effects, sender, command, outcome);
         }
     }
 

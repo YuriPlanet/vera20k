@@ -86,7 +86,7 @@ fn settings_dir_of(game_config: Option<&GameConfig>) -> Option<&std::path::Path>
 /// Open the Play Profiles page, selecting the active profile.
 #[allow(clippy::too_many_arguments)]
 pub fn open_play_profiles_page(
-    game_config: Option<&GameConfig>,
+    config: &crate::app::config::Config,
     gpu: &GpuContext,
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
@@ -109,7 +109,8 @@ pub fn open_play_profiles_page(
         skirmish_shell.set_session(saved_session);
     }
     play_profiles.open(
-        settings_dir_of(game_config),
+        settings_dir_of(config.game_config()),
+        config.active_mod_profile(),
         settings,
         skirmish_shell.session(),
         return_to,
@@ -179,6 +180,7 @@ pub fn finish_play_profiles_action(
         PlayProfilesAction::BackToSkirmish => {
             persist::refresh_skirmish_profile_choices(
                 settings_dir_of(config.game_config()),
+                config.active_mod_profile(),
                 skirmish_shell,
                 settings,
             );
@@ -209,21 +211,24 @@ pub fn switch_profile_by_id_from_skirmish(
     target_id: &str,
 ) {
     let settings_dir = settings_dir_of(config.game_config());
+    let mod_ctx = config.active_mod_profile();
     let profiles =
-        persist::list_profiles_with_live(settings_dir, settings, skirmish_shell.session());
+        persist::list_profiles_with_live(settings_dir, mod_ctx, settings, skirmish_shell.session());
     let Some(target) = profiles
         .into_iter()
         .find(|p| p.id.eq_ignore_ascii_case(target_id))
     else {
         return;
     };
-    let active_id = persist::resolved_active_profile_id(settings_dir, settings);
+    let active_id = persist::resolved_active_profile_id(settings_dir, mod_ctx, settings);
     if target.id.eq_ignore_ascii_case(&active_id) {
         return;
     }
     let mut session = *skirmish_shell.session();
     let result = match settings_dir {
-        Some(dir) => persist::switch_active_profile(dir, &target, settings, &mut session),
+        Some(dir) => {
+            persist::switch_active_profile(dir, mod_ctx, &target, settings, &mut session)
+        }
         None => {
             persist::apply_portable_settings(&target, settings, &mut session);
             settings.set_active_profile_id(&target.id);
@@ -246,7 +251,12 @@ pub fn switch_profile_by_id_from_skirmish(
                 settings,
                 session,
             );
-            persist::refresh_skirmish_profile_choices(settings_dir, skirmish_shell, settings);
+            persist::refresh_skirmish_profile_choices(
+                settings_dir,
+                mod_ctx,
+                skirmish_shell,
+                settings,
+            );
             let display_name = persist::localized_profile_name(&target);
             let notice = tr_fill("VERA:ProfileNoticeActivated", &[("name", &display_name)]);
             skirmish_shell
@@ -265,7 +275,7 @@ pub fn switch_profile_by_id_from_skirmish(
 
 /// Refresh profile files from disk when the window regains focus in List mode.
 pub fn refresh_play_profiles_page(
-    game_config: Option<&GameConfig>,
+    config: &crate::app::config::Config,
     on_page: bool,
     skirmish_shell: &SkirmishShellState,
     play_profiles: &mut PlayProfiles,
@@ -281,7 +291,12 @@ pub fn refresh_play_profiles_page(
     let selected_id = selected_row(dialogs)
         .and_then(|idx| play_profiles.profiles().get(idx))
         .map(|p| p.id.clone());
-    play_profiles.reload(settings_dir_of(game_config), settings, skirmish_shell.session());
+    play_profiles.reload(
+        settings_dir_of(config.game_config()),
+        config.active_mod_profile(),
+        settings,
+        skirmish_shell.session(),
+    );
     let next_selected = selected_id.and_then(|id| {
         play_profiles
             .profiles()
@@ -1488,6 +1503,7 @@ fn leave_customize_view(
     blur_edit_box(dialogs);
     play_profiles.reload(
         settings_dir_of(config.game_config()),
+        config.active_mod_profile(),
         settings,
         skirmish_shell.session(),
     );
@@ -1530,7 +1546,13 @@ fn activate_selected(
     }
     let mut session = *skirmish_shell.session();
     let result = match settings_dir_of(config.game_config()) {
-        Some(dir) => persist::switch_active_profile(dir, &target, settings, &mut session),
+        Some(dir) => persist::switch_active_profile(
+            dir,
+            config.active_mod_profile(),
+            &target,
+            settings,
+            &mut session,
+        ),
         None => {
             persist::apply_portable_settings(&target, settings, &mut session);
             settings.set_active_profile_id(&target.id);
@@ -1555,6 +1577,7 @@ fn activate_selected(
             );
             play_profiles.reload(
                 settings_dir_of(config.game_config()),
+                config.active_mod_profile(),
                 settings,
                 skirmish_shell.session(),
             );
@@ -1604,7 +1627,12 @@ fn copy_selected(
     }
     match save_profile(dir, &copy) {
         Ok(_) => {
-            play_profiles.reload(Some(dir), settings, skirmish_shell.session());
+            play_profiles.reload(
+                Some(dir),
+                config.active_mod_profile(),
+                settings,
+                skirmish_shell.session(),
+            );
             let pos = play_profiles
                 .profiles()
                 .iter()
@@ -1665,7 +1693,12 @@ fn commit_rename(
     profile.name = new_name.clone();
     match save_profile(dir, &profile) {
         Ok(_) => {
-            play_profiles.reload(Some(dir), settings, skirmish_shell.session());
+            play_profiles.reload(
+                Some(dir),
+                config.active_mod_profile(),
+                settings,
+                skirmish_shell.session(),
+            );
             let pos = play_profiles
                 .profiles()
                 .iter()
@@ -1771,7 +1804,12 @@ fn delete_or_reset_selected(
 
     if picked.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
         let mut session = *skirmish_shell.session();
-        match persist::reset_default_profile(dir, settings, &mut session) {
+        match persist::reset_default_profile(
+            dir,
+            config.active_mod_profile(),
+            settings,
+            &mut session,
+        ) {
             Ok(was_active) => {
                 if was_active {
                     apply_live_side_effects(
@@ -1789,9 +1827,24 @@ fn delete_or_reset_selected(
                         session,
                     );
                 }
-                play_profiles.reload(Some(dir), settings, skirmish_shell.session());
-                update_list_rows(dialogs, play_profiles.profiles().len(), Some(0), true);
-                play_profiles.note_selected_row(Some(0));
+                play_profiles.reload(
+                    Some(dir),
+                    config.active_mod_profile(),
+                    settings,
+                    skirmish_shell.session(),
+                );
+                let default_row = play_profiles
+                    .profiles()
+                    .iter()
+                    .position(|p| p.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID))
+                    .unwrap_or(0);
+                update_list_rows(
+                    dialogs,
+                    play_profiles.profiles().len(),
+                    Some(default_row),
+                    true,
+                );
+                play_profiles.note_selected_row(Some(default_row));
                 play_profiles.set_status_notice(Some(tr("VERA:ProfileNoticeReset")));
             }
             Err(error) => {
@@ -1805,7 +1858,13 @@ fn delete_or_reset_selected(
     }
 
     let mut session = *skirmish_shell.session();
-    match persist::delete_profile_and_switch_if_active(dir, &picked, settings, &mut session) {
+    match persist::delete_profile_and_switch_if_active(
+        dir,
+        config.active_mod_profile(),
+        &picked,
+        settings,
+        &mut session,
+    ) {
         Ok((true, switched_live)) => {
             if switched_live {
                 apply_live_side_effects(
@@ -1823,7 +1882,12 @@ fn delete_or_reset_selected(
                     session,
                 );
             }
-            play_profiles.reload(Some(dir), settings, skirmish_shell.session());
+            play_profiles.reload(
+                Some(dir),
+                config.active_mod_profile(),
+                settings,
+                skirmish_shell.session(),
+            );
             let next = row.min(play_profiles.profiles().len().saturating_sub(1));
             update_list_rows(dialogs, play_profiles.profiles().len(), Some(next), true);
             play_profiles.note_selected_row(Some(next));
@@ -1925,7 +1989,12 @@ fn import_from_clipboard(
         Ok(_) => {
             let new_id = imported.id.clone();
             let new_name = imported.name.clone();
-            play_profiles.reload(Some(dir), settings, skirmish_shell.session());
+            play_profiles.reload(
+                Some(dir),
+                config.active_mod_profile(),
+                settings,
+                skirmish_shell.session(),
+            );
             let pos = play_profiles
                 .profiles()
                 .iter()
@@ -1971,13 +2040,21 @@ fn commit_editing_change(
         return;
     };
     let mut session = *skirmish_shell.session();
-    match persist::save_edited_profile(dir, editing, was_active, change, settings, &mut session) {
+    match persist::save_edited_profile(
+        dir,
+        config.active_mod_profile(),
+        editing,
+        was_active,
+        change,
+        settings,
+        &mut session,
+    ) {
         Ok(outcome) => {
             let cloned_name = outcome.cloned.then(|| editing.name.clone());
             // Keep the loaded profile list synchronized right away when a clone is created
             // so active-id lookups and subsequent edits never go stale.
             if outcome.cloned {
-                play_profiles.reload(Some(dir), settings, &session);
+                play_profiles.reload(Some(dir), config.active_mod_profile(), settings, &session);
             }
             if outcome.applied_live {
                 apply_live_side_effects(

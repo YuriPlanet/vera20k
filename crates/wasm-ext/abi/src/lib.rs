@@ -78,6 +78,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
         "ini_register",
         "(kind: i32, section: i32, name: ptr, len: i32, key: i32, out: ptr) -> status",
     ),
+    ("budget_left", "() -> i32"),
 ];
 
 /// `IniKind` (RFC 0001 appendix 8.3, enum 23): what `ini_register`
@@ -303,6 +304,18 @@ pub mod refuse_reason {
     pub const NOT_READY: i64 = 8;
     pub const VETOED: i64 = 9;
     pub const RATE_LIMITED: i64 = 10;
+}
+
+/// `CommandIssuer` (appendix 8.3, enum 28): `Commanded`'s `id`.
+pub mod command_issuer {
+    /// Player input (or, in the simulation, a local client module's order
+    /// arriving on the player's command stream).
+    pub const PLAYER: i32 = 0;
+    /// A local client module's `client_send_order`, tagged locally on
+    /// `SimEvent` delivery (never enters simulation state or wire format).
+    pub const CLIENT_MODULE: i32 = 1;
+    /// A simulation or bot module's `order` (or house-order commander).
+    pub const SIM_MODULE: i32 = 2;
 }
 
 /// `EngageResult` (appendix 8.3, enum 27): the `Engage` property.

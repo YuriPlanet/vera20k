@@ -8,7 +8,7 @@
 //! their buildings.
 
 use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED};
-use vera20k_wasm_ext::{NAME_TECHNO_TYPE, refuse_reason};
+use vera20k_wasm_ext::{NAME_TECHNO_TYPE, command_issuer, refuse_reason};
 
 use super::event_tests::{Ev, def};
 use super::tests::{scenario_with_computer, spawn_for_computer};
@@ -215,6 +215,7 @@ fn module_orders_raise_commanded_and_order_refused() {
     };
     let moved = find(EVENT_COMMANDED, tank, 0);
     assert!(moved.cell != 0 && moved.value2 > 0, "{moved:?}");
+    assert_eq!(moved.id, command_issuer::SIM_MODULE);
     let attack = find(EVENT_ORDER_REFUSED, tank, 3);
     assert_eq!(
         (attack.other, attack.house, attack.value2, attack.id),
@@ -227,8 +228,10 @@ fn module_orders_raise_commanded_and_order_refused() {
     );
     let harvest = find(EVENT_COMMANDED, miner, 26);
     assert_ne!(harvest.cell, 0, "{harvest:?}");
+    assert_eq!(harvest.id, command_issuer::SIM_MODULE);
     let enter = find(EVENT_COMMANDED, conscript, 25);
     assert_eq!(enter.other, transport as i64);
+    assert_eq!(enter.id, command_issuer::SIM_MODULE);
     assert_ne!(moved.value2, harvest.value2, "each order its own serial");
     let take = find(EVENT_ORDER_REFUSED, 0, 27);
     assert_eq!(take.value2, refuse_reason::NOT_READY);

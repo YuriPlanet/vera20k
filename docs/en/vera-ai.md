@@ -286,8 +286,34 @@ fall between two of those think together on the next one.
   refinery of it already serves (ore within 6 cells of a refinery's middle);
   the ore's worth as it lies now and each ore mine or gem drill there counted
   as 2000. With no site worth 1500, the original search places it. Yuri's
-  slave miners deploy where they dig, as before. VERA AI (`HarvesterRoute=yes`
-  in `vera_ai_adaptive.ini`; the historical commanders keep it off) chooses
+  slave miners deploy where they dig, as before. VERA AI (`TechSiting=yes`
+  in `vera_ai_adaptive.ini`; the historical commanders keep it off) puts a
+  tech building, one that neither makes units nor defends, nor gathers, nor
+  serves units (radar, battle lab, ore purifier, industrial plant, spy
+  satellite, cloning vats, superweapons, and a power plant that explodes when
+  it dies, as the Nuclear Reactor does), where it is safest from what it
+  knows: among the sites within 20 cells of its base's middle where its
+  player could build it with a cell free round it, the one farthest past its
+  base's middle from the enemy bases it has seen and the start places it has
+  not, out of reach of enemy ships from the water where enemy ships can come
+  (8 cells, or the longest that the enemy ships it has seen fire on land, up
+  to 14), three cells clear of its construction yards, factories and
+  refineries (half its death weapon's spread, and clear of its other tech
+  buildings, for one that explodes), away from enemy units it saw near its
+  base lately, near its defenses and not far from its middle. With
+  `TechWalls=yes` it then walls such a building in with its side's wall (not a
+  Cloning Vats, whose clones walk out of it), the walls right after the
+  building in its plan, where it can legally build the wall, every cell round
+  it takes a wall, the next ring is passable and open, no door or dock building
+  lies within three cells, no wall of its own lies in line close enough to join
+  the ring, and it has its posts' cost and 2000 to spare. It builds the posts
+  first, the corners and a cell every `GuardRange=` along each side, and their
+  free fill puts up the rest; a cell the fill missed is built after. A wall
+  whose ring is closed or whose protected building is gone is not put up
+  elsewhere, nor one that would stand, or fill, beside a door or dock, and a
+  building it sites later keeps a cell free of those walls. VERA AI
+  (`HarvesterRoute=yes` in `vera_ai_adaptive.ini`; the historical commanders
+  keep it off) chooses
   the ore field for each trip of its War and Chrono Miners: each time one
   sets out empty, has stood idle 450 frames, or works/searches on a field left
   with less than it has room for while under half full, it goes to the known

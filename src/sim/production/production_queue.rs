@@ -1015,10 +1015,12 @@ fn exit_at_dock(
 ///   House's Cloning Vats (House+68 filtered by `Cloning=`); otherwise each
 ///   building of the House (House+68 order) whose type `ClonedAt` lists or,
 ///   with none listed, a `CloningFacility` of the vehicle producer's `Naval=`;
-/// - the lambda (`100112D0`) skips a source in limbo, dead, not operational
-///   (`0x004555D0`) or warped out; the clone belongs to the PRODUCER's House
-///   (not the source's, as the stock loop) and is deleted when the source
-///   does not place it (`KickOutUnit` other than Succeeded).
+/// - the lambda (`100112D0`) skips a source in limbo, dead, with zero health,
+///   not operational (`0x004555D0`) or warped out; the clone belongs to the
+///   PRODUCER's House (not the source's, as the stock loop) and is deleted
+///   when the source does not place it (`KickOutUnit` other than Succeeded).
+///   Phobos `Cloning.Powered=false` removes the operational/power requirement
+///   and keeps the limbo, alive, positive-health and warped-out checks.
 fn kick_out_ares_clones(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -1093,16 +1095,31 @@ fn kick_out_ares_clones(
         })
         .collect();
     for source in sources {
-        let admitted = sim.substrate.entities.status(source).is_some_and(|status| {
-            !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
-        }) && building_operational_state(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.power_states,
-            sim.session.binary_frame(),
-            source,
-            rules,
-        ) == Some(true);
+        let requires_power = !rules.phobos()
+            || sim
+                .substrate
+                .entities
+                .get(source)
+                .and_then(|building| entity_object_type(&sim.interner, building, rules))
+                .map_or(true, |building| building.cloning_powered);
+        let has_positive_health = sim
+            .substrate
+            .entities
+            .get_with_hot(source)
+            .is_some_and(|(_, hot)| hot.health().current() > 0);
+        let admitted = has_positive_health
+            && sim.substrate.entities.status(source).is_some_and(|status| {
+                !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
+            })
+            && (!requires_power
+                || building_operational_state(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.power_states,
+                    sim.session.binary_frame(),
+                    source,
+                    rules,
+                ) == Some(true));
         if !admitted {
             continue;
         }

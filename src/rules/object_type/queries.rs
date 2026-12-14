@@ -1555,6 +1555,27 @@ impl ObjectType {
         self.power_plant_damage_factor
     }
 
+    /// Phobos `ExcludeFromMultipleFactoryBonus=`.
+    pub const fn exclude_from_multiple_factory_bonus(&self) -> bool {
+        self.exclude_from_multiple_factory_bonus
+    }
+
+    /// Phobos `FactoryPlant.AllowTypes=`, in authored order.
+    pub fn factory_plant_allow_types(&self) -> &[String] {
+        &self.factory_plant_allow_types
+    }
+
+    /// Phobos `FactoryPlant.DisallowTypes=`, in authored order.
+    pub fn factory_plant_disallow_types(&self) -> &[String] {
+        &self.factory_plant_disallow_types
+    }
+
+    /// Phobos `FactoryPlant.MaxCount=`; a negative value means no per-type
+    /// limit.
+    pub const fn factory_plant_max_count(&self) -> i32 {
+        self.factory_plant_max_count
+    }
+
     /// Building GetSensorRange4566B0. The caller supplies retained+268 and
     /// GetCurrentWeapon70E1A0's resolved range; Option already represents the
     /// null WeaponStruct/WeaponType test70E240. No General.GapRadius fallback.
@@ -2272,11 +2293,13 @@ impl ObjectType {
     /// Phobos `AircraftTypeClass_CanUseWaypoint` (`0x0041CB50` vtable
     /// `0x7E2908`): an Aircraft accepts planning waypoints only with
     /// extended missions; Infantry and Vehicle types keep the stock true.
-    pub fn can_use_waypoint(&self, extended: bool) -> bool {
+    /// A Building follows Phobos `[General] BuildingWaypoints=` (the
+    /// `BuildingTypeClass_CanUseWaypoint` vtable `0x7E4610`), default false.
+    pub fn can_use_waypoint(&self, extended: bool, buildings: bool) -> bool {
         match self.category {
             ObjectCategory::Aircraft => extended,
             ObjectCategory::Infantry | ObjectCategory::Vehicle => true,
-            _ => false,
+            ObjectCategory::Building => buildings,
         }
     }
 

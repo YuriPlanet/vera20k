@@ -393,3 +393,49 @@ fn a_restored_module_continues_exactly_where_the_save_left_it() {
     assert_eq!(restored.memory(), live.memory());
     assert_eq!(live.globals(), &[12]);
 }
+
+#[test]
+fn budget_left_reports_remaining_operations_and_stops_when_exhausted() {
+    let wat = r#"(module
+      (import "vera:sim@1.0" "budget_left" (func $budget_left (result i32)))
+      (memory (export "memory") 1)
+      (func (export "vera_init")
+        (i32.store (i32.const 0) (call $budget_left)))
+      (func (export "on_frame")
+        (i32.store (i32.const 4) (call $budget_left))
+        (i32.store (i32.const 8) (call $budget_left))))"#;
+    let mut module = load(wat).expect("module loads");
+    let mut host = Recorder::default();
+
+    let init_budget = 5_000_000u64;
+    let init_used = module
+        .call(Export::Init, init_budget, &mut host)
+        .expect("vera_init runs");
+    assert_eq!(
+        i32_at(&module.memory(), 0) as u64,
+        init_budget - init_used,
+        "vera_init observes its remaining one-time budget"
+    );
+
+    let frame_budget = 10_000u64;
+    let frame_used = module
+        .call(Export::Frame, frame_budget, &mut host)
+        .expect("on_frame runs");
+    let first = i32_at(&module.memory(), 4) as u64;
+    let second = i32_at(&module.memory(), 8) as u64;
+    assert_eq!(first - second, crate::HOST_CALL_COST);
+    assert_eq!(second, frame_budget - frame_used);
+
+    // Budgets above i32::MAX clamp cleanly instead of wrapping negative.
+    let huge = u64::from(i32::MAX as u32) + 10_000;
+    module
+        .call(Export::Frame, huge, &mut host)
+        .expect("huge budget runs");
+    assert_eq!(i32_at(&module.memory(), 4), i32::MAX);
+
+    // Exhausting the budget inside budget_left itself faults deterministically.
+    assert_eq!(
+        module.call(Export::Frame, frame_used - 1, &mut host),
+        Err(Fault::Budget)
+    );
+}

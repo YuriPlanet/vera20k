@@ -44,11 +44,13 @@ const FILES_DEPTH: usize = 6;
 /// Files in a mod's folder itself that players need not share, by
 /// [`name_key`]: `mod.ini`, the mod's account of itself; `veraui.ini`, which
 /// lays out the sidebar and only changes what a player sees
-/// (docs/en/interface-layout.md); and the list, which only says what the others
-/// are.
-const UNCOMPARED: [&str; 3] = [
+/// (docs/en/interface-layout.md); `veraprofile.json`, which ships optional
+/// Play Profile defaults (docs/en/play-profiles.md); and the list, which only
+/// says what the others are.
+const UNCOMPARED: [&str; 4] = [
     "MOD.INI",
     crate::ui::match_layout::FILE_NAME,
+    "VERAPROFILE.JSON",
     "MOD-FILES.TXT",
 ];
 /// The folder in a mod's folder itself that holds an HD art pack, by
@@ -628,6 +630,7 @@ mod tests {
         write("Two/mod.ini", b"[Mod]\nName=Two\nAbout=A copy.\n");
         write("Two/.DS_Store", b"x");
         write("Two/veraui.ini", b"[Layouts]\n");
+        write("Two/veraprofile.json", b"{\"version\":1}\n");
         write("Two/Mod-Files.txt", b"anything");
         // And the mod's text for every language, or for one.
         write(

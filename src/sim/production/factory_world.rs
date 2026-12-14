@@ -110,9 +110,9 @@ pub(super) fn time_to_build_inputs(
         .get(&owner)
         .map_or((0, 0), |power| power.effective_totals());
     let slot = FactorySlot::of(FactoryType::for_category(obj.category), obj.naval);
-    let factory_count = houses
-        .get(&owner)
-        .map_or(0, |house| house.tracking().factory_count(slot));
+    let factory_count = houses.get(&owner).map_or(0, |house| {
+        house.tracking().factory_count_for_multiple_factory(slot)
+    });
     TimeToBuildInputs {
         cost: obj.cost,
         build_speed: live.build_speed(rules),

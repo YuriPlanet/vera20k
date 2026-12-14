@@ -38,10 +38,9 @@ const HEADINGS: [(u16, &str, &str); 3] = [
     (0x7131, "GUI:GameType", "Game Type"),
     (0x7132, "GUI:GameMap", "Game Map"),
 ];
-/// VERA: the search line below the lists, an edit that keeps the focus.
-/// Typing anywhere on the chooser fills it and no press reaches it: it
-/// shows on its rect but hits nothing (an empty `HitRect`), and holds
-/// [`ChooseMapModalState::search`].
+/// VERA: the search line below the lists. Clicking it focuses the edit and
+/// places the caret, clicking outside blurs it, and typing anywhere on the
+/// chooser focuses and fills it. Holds [`ChooseMapModalState::search`].
 pub const MAP_SEARCH: u16 = 0x7121;
 /// The search line's text inset, in 800x600 pixels: clears the 2 px bevel
 /// with comfortable left/right breathing room.
@@ -96,8 +95,8 @@ fn spec() -> NodeSpec {
     };
     let search = NodeSpec::new(NodeKind::Edit)
         .id(MAP_SEARCH.into())
-        .with(Prop::HitRect, Value::Rect(RectPx::default()))
-        .with(Prop::TextInset, Value::Rect(MAP_SEARCH_INSET));
+        .with(Prop::TextInset, Value::Rect(MAP_SEARCH_INSET))
+        .with(Prop::BlurOnPress, Value::Bool(true));
     NodeSpec::new(NodeKind::Dialog)
         .child(search)
         .child(list(MODE_LIST))
@@ -153,17 +152,17 @@ pub fn sync_page(
         PLAYER_FILTER => Some(layout.map_filters[1]),
         MODE_LIST => Some(surface(layout.mode_list)),
         MAP_LIST => Some(surface(layout.map_list)),
-        // Shown (so it takes typing); its empty `HitRect` keeps presses
-        // off it.
         MAP_SEARCH => Some(layout.map_search),
         _ => layout.rects.get(id),
     });
-    // The search as the chooser keeps it, the caret after it.
+    // Sync external search changes (e.g., mode switch clearing the query).
     let search = Value::Text(modal.search.clone());
+    let end = Value::Int(modal.search.chars().count() as i32);
     if page::get(gui, root, MAP_SEARCH, Prop::Text) != Some(&search) {
-        let end = Value::Int(modal.search.chars().count() as i32);
         page::set(gui, root, MAP_SEARCH, Prop::Text, search);
-        page::set(gui, root, MAP_SEARCH, Prop::Caret, end);
+        page::set(gui, root, MAP_SEARCH, Prop::Caret, end.clone());
+        page::set(gui, root, MAP_SEARCH, Prop::Top, Value::Int(0));
+        page::set(gui, root, MAP_SEARCH, Prop::AllSelected, Value::Bool(false));
     }
     let selected = |row: Option<usize>| Value::Int(row.map_or(-1, |row| row as i32));
     for (id, window, rows, top, chosen) in [
@@ -236,14 +235,111 @@ pub fn sync_page(
         page::set(gui, root, id, Prop::Items, Value::Items(items));
         page::set(gui, root, id, Prop::Selected, Value::Int(index as i32));
     }
-    let search = gui.find_id(root, MAP_SEARCH.into());
-    if search.is_some() && gui.popup().is_none() && gui.focus() != search {
-        controller.focus_edit(search);
+    // Keep blurred state canonical: caret at the end and no stale selection, so
+    // unfocused IME preedit and direct typing/Delete always operate at the end.
+    if controller.focused_control(DIALOG) != Some(MAP_SEARCH) {
+        let gui = controller.gui_mut();
+        page::set(gui, root, MAP_SEARCH, Prop::Caret, end);
+        page::set(gui, root, MAP_SEARCH, Prop::AllSelected, Value::Bool(false));
     }
     Some(root)
 }
 
-/// VERA: typed text or Backspace for the search line; every list then shows
+/// Whether the chooser's search box currently holds keyboard focus.
+pub fn search_focused(controller: &DialogController) -> bool {
+    controller.top_id() == Some(DIALOG) && controller.focused_control(DIALOG) == Some(MAP_SEARCH)
+}
+
+/// Keeps the search box's caret scrolled inside its visible field.
+pub fn keep_search_caret_in_view(
+    controller: &mut DialogController,
+    measure: impl Fn(&str) -> u32,
+) {
+    if let Some(node) = controller.control(DIALOG, MAP_SEARCH) {
+        let _ = controller.gui_mut().keep_caret_in_view(node, &measure);
+    }
+}
+
+/// Focuses `node` and restarts its caret blink phase so the caret appears
+/// immediately on clicks and keystrokes.
+fn focus_search_fresh(controller: &mut DialogController, node: NodeId) {
+    if controller.gui().focus() == Some(node) {
+        controller.focus_edit(None);
+    }
+    controller.focus_edit(Some(node));
+}
+
+/// Places the search caret at the character boundary closest to window
+/// coordinate `x`, clears any whole-text selection, and scrolls the caret into
+/// view.
+fn place_search_caret(
+    controller: &mut DialogController,
+    layout: &ChooseMapModalLayout,
+    x: i32,
+    measure: &dyn Fn(&str) -> u32,
+) {
+    let factor = layout.scale.factor();
+    if factor <= 0.0 {
+        return;
+    }
+    let Some(node) = controller.control(DIALOG, MAP_SEARCH) else {
+        return;
+    };
+    let Some(mut edit) = controller.gui().edit_state(node) else {
+        return;
+    };
+    let offset =
+        ((x - layout.map_search.x) as f32 / factor).round() as i32 - MAP_SEARCH_INSET.x;
+    let target_x = offset.max(0) as u32;
+    let first = edit.first_visible_unit.min(edit.units.len());
+    let visible = edit.painted_range(first, edit.units.len());
+    let mut best_units = first;
+    let mut prev_w = 0u32;
+    let mut prefix = String::new();
+    let mut units_so_far = first;
+    for ch in visible.chars() {
+        prefix.push(ch);
+        let w = measure(&prefix);
+        if target_x < prev_w + w.saturating_sub(prev_w) / 2 {
+            break;
+        }
+        units_so_far += ch.len_utf16();
+        best_units = units_so_far;
+        prev_w = w;
+    }
+    edit.caret = best_units.min(edit.units.len());
+    let _ = controller.gui_mut().set_edit_state(node, &edit);
+    let _ = controller
+        .gui_mut()
+        .set(node, Prop::AllSelected, Value::Bool(false));
+    let _ = controller.gui_mut().keep_caret_in_view(node, measure);
+}
+
+/// Focuses the search line and selects all of its current text, if any.
+pub fn select_all_search(
+    controller: &mut DialogController,
+    modal: &ChooseMapModalState,
+    layout: &ChooseMapModalLayout,
+    measure: &dyn Fn(&str) -> u32,
+) {
+    let Some(root) = sync_page(controller, modal, layout) else {
+        return;
+    };
+    if controller.gui().popup().is_some() {
+        controller.gui_mut().close_popup();
+    }
+    let Some(search) = controller.gui().find_id(root, MAP_SEARCH.into()) else {
+        return;
+    };
+    focus_search_fresh(controller, search);
+    let len = modal.search.chars().count();
+    let gui = controller.gui_mut();
+    let _ = gui.set(search, Prop::Caret, Value::Int(len as i32));
+    let _ = gui.set(search, Prop::AllSelected, Value::Bool(len > 0));
+    let _ = gui.keep_caret_in_view(search, measure);
+}
+
+/// VERA: typed text or edit keys for the search line; every list then shows
 /// only maps whose name holds the search ([`ChooseMapModalState::set_search`],
 /// which keeps its first [`super::SEARCH_MAX_CHARS`] characters).
 pub fn search_input(
@@ -252,15 +348,70 @@ pub fn search_input(
     layout: &ChooseMapModalLayout,
     (modes, records): (&[SkirmishGameMode], &[SkirmishScenarioRecord]),
     event: vera20k_gui::InputEvent,
+    measure: &dyn Fn(&str) -> u32,
 ) {
-    if sync_page(controller, modal, layout).is_none() {
+    let Some(root) = sync_page(controller, modal, layout) else {
         return;
+    };
+    if controller.gui().popup().is_some() {
+        controller.gui_mut().close_popup();
     }
+    let Some(search) = controller.gui().find_id(root, MAP_SEARCH.into()) else {
+        return;
+    };
+    let was_focused = controller.gui().focus() == Some(search);
+    // Leaving the box drops any earlier selection and returns the caret to the
+    // end so direct typing or edit keys never act on a stale hidden position.
+    if !was_focused {
+        let end = Value::Int(modal.search.chars().count() as i32);
+        let gui = controller.gui_mut();
+        let _ = gui.set(search, Prop::AllSelected, Value::Bool(false));
+        let _ = gui.set(search, Prop::Caret, end);
+    }
+    focus_search_fresh(controller, search);
+    // Clip inserted text to the remaining character budget before editing so
+    // mid-string typing or pasting never pushes tail characters past the cap.
+    let event = match event {
+        vera20k_gui::InputEvent::Text(text) => {
+            let all_selected = controller.flag(DIALOG, MAP_SEARCH, Prop::AllSelected, false);
+            let existing_chars = if all_selected {
+                0
+            } else {
+                modal.search.chars().count()
+            };
+            let budget = super::SEARCH_MAX_CHARS.saturating_sub(existing_chars);
+            let clipped: String = text
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(budget)
+                .collect();
+            if clipped.is_empty() {
+                let _ = controller.gui_mut().keep_caret_in_view(search, measure);
+                return;
+            }
+            vera20k_gui::InputEvent::Text(clipped)
+        }
+        other => other,
+    };
     controller.on_input(event);
     controller.drain_events();
     let text = controller.text(DIALOG, MAP_SEARCH);
-    modal.set_search(text, modes, records, layout);
-    controller.set_text(DIALOG, MAP_SEARCH, &modal.search);
+    modal.set_search(text.clone(), modes, records, layout);
+    if modal.search != text {
+        let max_chars = modal.search.chars().count() as i32;
+        let caret = match controller.prop(DIALOG, MAP_SEARCH, Prop::Caret) {
+            Some(Value::Int(pos)) => (*pos).clamp(0, max_chars),
+            _ => max_chars,
+        };
+        controller.set_prop(
+            DIALOG,
+            MAP_SEARCH,
+            Prop::Text,
+            Value::Text(modal.search.clone()),
+        );
+        controller.set_prop(DIALOG, MAP_SEARCH, Prop::Caret, Value::Int(caret));
+    }
+    let _ = controller.gui_mut().keep_caret_in_view(search, measure);
 }
 
 /// Puts the chooser's words on its widgets, each string key and fallback
@@ -430,19 +581,29 @@ pub fn pointer(
     at: Pointer,
     x: i32,
     y: i32,
+    measure: &dyn Fn(&str) -> u32,
 ) -> ChooserInput {
-    // Android: the search `Edit` carries an empty rect on purpose (the host
-    // paints the line), so a press never reaches it and never arms the
-    // keyboard; a tap inside the painted box arms this dialog here.
-    #[cfg(target_os = "android")]
-    if matches!(at, Pointer::Down) && layout.map_search.contains(x, y) {
-        crate::util::android_ime::arm(DIALOG.0);
-        crate::util::android_ime::request_show();
-    }
     if sync_page(controller, modal, layout).is_none() {
         return ChooserInput::default();
     }
+    let popup_open = controller.gui().popup().is_some();
     let events = super::page::route(controller, at, x, y);
+    if matches!(at, Pointer::Down) && !popup_open {
+        if layout.map_search.contains(x, y) {
+            if let Some(search) = controller.control(DIALOG, MAP_SEARCH) {
+                focus_search_fresh(controller, search);
+            }
+            place_search_caret(controller, layout, x, measure);
+        } else if let Some(search) = controller.control(DIALOG, MAP_SEARCH)
+            && controller.focused_control(DIALOG) != Some(MAP_SEARCH)
+        {
+            let end = Value::Int(modal.search.chars().count() as i32);
+            let gui = controller.gui_mut();
+            let _ = gui.set(search, Prop::Caret, end);
+            let _ = gui.set(search, Prop::AllSelected, Value::Bool(false));
+            let _ = gui.keep_caret_in_view(search, measure);
+        }
+    }
     take_events(controller, events, modal, layout, lists, last_mode_row)
 }
 

@@ -618,7 +618,7 @@ pub fn close_single_player_shell(
 /// match.
 pub fn enter_native_skirmish_from_single_player(
     window: &crate::app::state::PlatformWindow,
-    game_config: Option<&crate::util::config::GameConfig>,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
@@ -679,7 +679,8 @@ pub fn enter_native_skirmish_from_single_player(
     skirmish_shell.statics_mut().reset();
     multiplayer_shell_runtime.open_skirmish_page(skirmish_shell, maps.catalog(), maps.modes());
     crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
-        game_config.map(|cfg| cfg.paths.settings_dir()),
+        config.game_config().map(|cfg| cfg.paths.settings_dir()),
+        config.active_mod_profile(),
         skirmish_shell,
         options_profile,
     );

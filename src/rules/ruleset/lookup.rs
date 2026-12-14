@@ -10,6 +10,7 @@ use crate::rules::particle_system_type::{ParticleSystemType, ParticleSystemTypeI
 use crate::rules::particle_type::{ParticleType, ParticleTypeId};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::projectile_type::ProjectileType;
+use crate::rules::ruleset::HouseCostFactorSource;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::rules::terrain_object_type::TerrainObjectType;
 use crate::rules::voxel_anim_type::{VoxelAnimType, VoxelAnimTypeId};
@@ -446,6 +447,21 @@ impl RuleSet {
     /// cost, clamping only that arm at zero (`0x0045EE47..0x0045EE50`).
     /// Native comparison: `tools/spatial_oracle/cost_of`.
     pub fn cost_of(&self, object: &ObjectType, house: Option<&HouseCostFactors>) -> i32 {
+        self.cost_of_with(
+            object,
+            house.map(|factors| factors as &dyn HouseCostFactorSource),
+        )
+    }
+
+    /// [`Self::cost_of`] with an object-aware factor source: a BuildingType
+    /// override prices its bundled PadAircraft and FreeUnit through the
+    /// source again, so each nested type gets its own restricted-plant
+    /// factor (`0x0045EDD0` calls the nested type's `Cost_Of`).
+    pub fn cost_of_with(
+        &self,
+        object: &ObjectType,
+        house: Option<&dyn HouseCostFactorSource>,
+    ) -> i32 {
         let cost = self.adjusted_cost(object, house);
         if object.category != ObjectCategory::Building {
             return cost;
@@ -468,27 +484,26 @@ impl RuleSet {
     }
 
     /// `0x00711F00` over the type's virtual `+0xAC` cost ([`Self::type_cost`]).
-    fn adjusted_cost(&self, object: &ObjectType, house: Option<&HouseCostFactors>) -> i32 {
+    fn adjusted_cost(&self, object: &ObjectType, house: Option<&dyn HouseCostFactorSource>) -> i32 {
         let cost = self.type_cost(object);
+        let Some(factors) = house.map(|house| house.factors_for(object)) else {
+            return cost;
+        };
         // NPATCH (#2960): dolphins and squids are Organic VehicleTypes, and
         // an industrial plant no longer discounts them. Keep the country's
         // own Cost*Mult.
         let organic_vehicle =
             self.npatch_fixes() && object.category == ObjectCategory::Vehicle && object.organic;
         if organic_vehicle {
-            house.map_or(cost, |house| {
-                house.country_adjust(cost, object.factor_slot())
-            })
+            factors.country_adjust(cost, object.factor_slot())
         } else if self.ares {
-            house.map_or(cost, |house| {
-                house.ares_adjust(
-                    cost,
-                    object.factor_slot(),
-                    object.ares_production().factory_plant_multiplier(),
-                )
-            })
+            factors.ares_adjust(
+                cost,
+                object.factor_slot(),
+                object.ares_production().factory_plant_multiplier(),
+            )
         } else {
-            house.map_or(cost, |house| house.adjust(cost, object.factor_slot()))
+            factors.adjust(cost, object.factor_slot())
         }
     }
 

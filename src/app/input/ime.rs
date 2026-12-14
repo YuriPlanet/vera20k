@@ -694,8 +694,7 @@ struct GuiEdit {
     text: String,
     /// The caret, in characters, as `Prop::Caret` holds it.
     caret: usize,
-    /// The edit's rectangle in window pixels; zero for the Choose Map search
-    /// line, which the host paints itself.
+    /// The edit's rectangle in window pixels.
     rect: RectPx,
     /// The edit hides its text (a password box).
     secret: bool,
@@ -1325,21 +1324,6 @@ fn commit(state: &mut AppState, text: &str) {
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {
-            #[cfg(target_os = "horizon")]
-            {
-                let seed = state.platform.ime.take_horizon_seed();
-                if text == seed {
-                    return;
-                }
-                let clear_len = state
-                    .frontend
-                    .skirmish_shell_state
-                    .choose_map_modal()
-                    .map_or(0, |modal| modal.search.chars().count());
-                for _ in 0..clear_len {
-                    crate::app::App::choose_map_search_backspace(state);
-                }
-            }
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
@@ -1367,6 +1351,31 @@ fn commit(state: &mut AppState, text: &str) {
                         | crate::app::input::precedence::ScreenPage::Skirmish
                 )
             );
+            #[cfg(target_os = "horizon")]
+            {
+                let seed = state.platform.ime.take_horizon_seed();
+                if text == seed {
+                    return;
+                }
+                crate::app::shell_skirmish::choose_map_search_input(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.dialogs,
+                    &state.maps,
+                    on_choose_map_screen,
+                    vera20k_gui::InputEvent::Key(vera20k_gui::Key::End),
+                );
+                let clear_len = state
+                    .frontend
+                    .skirmish_shell_state
+                    .choose_map_modal()
+                    .map_or(0, |modal| modal.search.chars().count());
+                for _ in 0..clear_len {
+                    crate::app::App::choose_map_search_backspace(state);
+                }
+            }
             crate::app::shell_skirmish::choose_map_search_text(
                 &state.platform,
                 &state.renderer,

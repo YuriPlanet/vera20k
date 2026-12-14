@@ -3665,6 +3665,13 @@ impl GameEntity {
         self.seldom.weapon_burst
     }
 
+    pub fn set_weapon_burst_for_test(
+        &mut self,
+        burst: crate::sim::combat::burst::WeaponBurst,
+    ) {
+        self.seldom.weapon_burst = burst;
+    }
+
     pub fn tesla_charger_for_test(&self) -> crate::sim::tesla_charging::TeslaCharger {
         self.seldom.tesla_charger
     }

@@ -9,7 +9,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::play_profiles::list_profiles_with_live;
 use crate::skirmish_launch::SessionOptions;
 use crate::util::play_profiles::{
-    PlayProfile, SETTING_SPECS, SettingCategory, SettingSpec,
+    ActiveModProfile, PlayProfile, SETTING_SPECS, SettingCategory, SettingSpec,
 };
 
 /// Where closing the Play Profiles page returns the player.
@@ -100,10 +100,11 @@ pub struct PlayProfiles {
 }
 
 impl PlayProfiles {
-    /// Open the Play Profiles page, loading all built-in and saved profiles.
+    /// Open the Play Profiles page, loading all built-in, mod-shipped, and saved profiles.
     pub fn open(
         &mut self,
         settings_dir: Option<&Path>,
+        mod_ctx: Option<&ActiveModProfile>,
         options: &RetailOptionsProfile,
         skirmish: &SessionOptions,
         return_to: PlayProfilesReturn,
@@ -123,7 +124,7 @@ impl PlayProfiles {
         self.last_selected_row = None;
         self.last_click_row = None;
         self.last_click_ms = 0;
-        self.reload(settings_dir, options, skirmish);
+        self.reload(settings_dir, mod_ctx, options, skirmish);
     }
 
     /// Close the Play Profiles page and drop its loaded list.
@@ -161,10 +162,11 @@ impl PlayProfiles {
     pub fn reload(
         &mut self,
         settings_dir: Option<&Path>,
+        mod_ctx: Option<&ActiveModProfile>,
         options: &RetailOptionsProfile,
         skirmish: &SessionOptions,
     ) {
-        self.profiles = list_profiles_with_live(settings_dir, options, skirmish);
+        self.profiles = list_profiles_with_live(settings_dir, mod_ctx, options, skirmish);
     }
 
     pub fn editing(&self) -> Option<&PlayProfile> {
@@ -370,7 +372,7 @@ mod tests {
         let mut state = PlayProfiles::default();
         let options = RetailOptionsProfile::default();
         let skirmish = SessionOptions::default();
-        state.open(None, &options, &skirmish, PlayProfilesReturn::Options);
+        state.open(None, None, &options, &skirmish, PlayProfilesReturn::Options);
         assert!(state.is_open());
         assert_eq!(state.profiles().len(), 3);
         assert!(state.enter_customize(0, true));
@@ -418,7 +420,7 @@ mod tests {
         let mut state = PlayProfiles::default();
         let options = RetailOptionsProfile::default();
         let skirmish = SessionOptions::default();
-        state.open(None, &options, &skirmish, PlayProfilesReturn::Options);
+        state.open(None, None, &options, &skirmish, PlayProfilesReturn::Options);
         assert!(!state.begin_rename(0));
         assert!(!state.begin_rename(1));
         assert!(!state.begin_rename(2));
@@ -433,5 +435,26 @@ mod tests {
         state.note_selected_row(Some(1));
         assert!(!state.is_confirming_delete("default"));
         assert!(state.status_notice().is_none());
+
+        // Mod-shipped preset appears first and also refuses inline rename.
+        let shipped = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"name":"Mental Omega"}"#,
+            "Mental Omega",
+        )
+        .unwrap();
+        let mod_ctx = ActiveModProfile::new("MentalOmega", Some(shipped));
+        state.open(
+            None,
+            Some(&mod_ctx),
+            &options,
+            &skirmish,
+            PlayProfilesReturn::Skirmish,
+        );
+        assert_eq!(state.profiles().len(), 4);
+        assert_eq!(
+            state.profiles().first().map(|p| p.id.as_str()),
+            Some(crate::util::play_profiles::MOD_PROFILE_ID)
+        );
+        assert!(!state.begin_rename(0));
     }
 }

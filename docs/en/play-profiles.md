@@ -101,6 +101,28 @@ a Play Profile. Machine-local and account settings always stay global in `VERA.I
 - Interface language, keyboard bindings (`[Hotkey]`), `InputDelayTicks`, and
   `SkipUpdate`.
 
+## Mod-shipped Play Profiles
+
+A mod can include a recommended Play Profile at `Mods/<YourMod>/veraprofile.json`
+using the same JSON v1 format (export or copy any `<slug>.veraprofile.json` from
+`PlayProfiles/` and rename it to `veraprofile.json`).
+
+- **Automatic activation on first launch:** the first time you launch a mod that ships
+  `veraprofile.json`, VERA20k automatically activates its preset (`mod-default`) and
+  places it at the top of the Skirmish **Profile** dropdown and **Options → Profiles**.
+- **Per-mod memory & clean return to vanilla:** VERA20k remembers your chosen Play
+  Profile separately for vanilla and for each mod. Switching back to **No mod** (or to
+  another mod) automatically reverts the outgoing mod's overrides back to your personal
+  baseline (`_baseline.json`) and restores your previous profile.
+- **Read-only preset with automatic fork:** a mod's `veraprofile.json` is never
+  overwritten. Editing one of its settings or Skirmish Game Options automatically forks
+  it into a writable copy in your `PlayProfiles/` folder and remembers that copy for
+  future launches of that mod.
+- **Same safety guarantees:** `veraprofile.json` uses the exact same portable allowlist
+  and 128 KiB limit as imported profiles — a mod can never change your game folder,
+  account, display/audio devices, language, hotkeys, or `veraui.ini` through it. It is
+  also client-only and excluded from multiplayer mod file digests.
+
 ## Online and multiplayer matches
 
 Local HUD, widget, visual, and control preferences from your active Play Profile apply

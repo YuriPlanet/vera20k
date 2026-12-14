@@ -44,8 +44,8 @@ use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page;
 use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::play_profiles::{
-    CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, PlayProfile, SKIRMISH_SANDBOX_PROFILE_ID,
-    SettingKind, SettingScope, SettingSpec, SettingValue,
+    CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, MOD_PROFILE_ID, PlayProfile,
+    SKIRMISH_SANDBOX_PROFILE_ID, SettingKind, SettingScope, SettingSpec, SettingValue,
 };
 use vera20k_gui::{Prop, Value};
 
@@ -101,6 +101,8 @@ fn localized_profile_description(profile: &PlayProfile) -> String {
         tr("VERA:ProfileDescClassicYr")
     } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
         tr("VERA:ProfileDescSandbox")
+    } else if profile.id.eq_ignore_ascii_case(MOD_PROFILE_ID) && profile.description.is_empty() {
+        tr("VERA:ProfileDescMod")
     } else {
         profile.description.clone()
     }
@@ -123,6 +125,8 @@ fn list_detail_lines(
 ) -> [String; 3] {
     let status = if active {
         tr("VERA:ProfileStatusActive")
+    } else if profile.id.eq_ignore_ascii_case(MOD_PROFILE_ID) {
+        tr("VERA:ProfileStatusMod")
     } else if profile.built_in_preset {
         tr("VERA:ProfileStatusPreset")
     } else if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
