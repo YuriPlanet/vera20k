@@ -1075,7 +1075,8 @@ pub(super) fn try_commit_pure_steady_foot(
             ) {
                 return None;
             }
-            Some(world.take(entities, bombs, rules, stable_id)?)
+            let outcome = world.take(entities, bombs, rules, stable_id)?;
+            Some((outcome, world.interner, world.session, world.houses))
         }
         _ => None,
     };
@@ -1100,14 +1101,7 @@ pub(super) fn try_commit_pure_steady_foot(
         stable_id,
         advance_stage.then_some(binary_frame as i32),
     );
-    let Some(SteadyTurnCommit {
-        scenario_rng,
-        turn_streams,
-        rules,
-        due_handler,
-        ..
-    }) = turn
-    else {
+    let Some(turn) = turn else {
         idle_sleep.steady += 1;
         return Some(MoveCandidate {
             id: stable_id,
@@ -1116,6 +1110,13 @@ pub(super) fn try_commit_pure_steady_foot(
             body_frame_before_process,
         });
     };
+    let SteadyTurnCommit {
+        scenario_rng,
+        turn_streams,
+        rules,
+        due_handler,
+        ..
+    } = turn;
     let draws_rng = scan.is_some() || matches!(due_handler, SteadyHandler::Cadence { .. });
     if draws_rng {
         enter_turn_stream(scenario_rng, turn_streams, stable_id);
@@ -1148,9 +1149,12 @@ pub(super) fn try_commit_pure_steady_foot(
             idle_sleep.steady_move_handlers += 1;
         }
     }
-    if let Some(outcome) = scan {
+    if let Some((outcome, interner, session, houses)) = scan {
         commit_empty_passive_scan(
             entities,
+            interner,
+            session,
+            houses,
             scenario_rng,
             outcome,
             binary_frame,

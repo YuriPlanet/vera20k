@@ -942,6 +942,30 @@ impl RuleSet {
             b"phobos-fix-repair-step-cost-v1".hash(&mut hasher);
             true.hash(&mut hasher);
         }
+        // Phobos' per-side and per-type targeting delays and its first-scan
+        // distribution change when an object scans. Only authored values add
+        // the tag, so a Phobos game that sets none of the keys keeps its
+        // earlier digest and its saves.
+        let targeting_delays = &self.general.targeting_delays;
+        let typed_targeting_delays: BTreeMap<&str, _> = if self.phobos {
+            self.object_list
+                .iter()
+                .filter(|object| object.targeting_delays.any_set())
+                .map(|object| (object.id.as_str(), object.targeting_delays))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        if self.phobos
+            && (targeting_delays.delays.any_set()
+                || targeting_delays.distribute_targeting_frame
+                || !targeting_delays.distribute_targeting_frame_ai_only
+                || !typed_targeting_delays.is_empty())
+        {
+            b"phobos-targeting-delay-v1".hash(&mut hasher);
+            targeting_delays.hash(&mut hasher);
+            typed_targeting_delays.hash(&mut hasher);
+        }
         // A BuildingType's ART `IsAnimDelayedBurst=false` changes when its
         // burst fires while Phobos is on. ART is parsed after the projection,
         // so `from_passes_with_art` carries its key into the switch; with the

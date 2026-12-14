@@ -17,6 +17,24 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// Phobos per-type targeting cadence for `kind` and the owner's side, or
+    /// `None` when the type leaves the key unset and inherits `[General]`.
+    #[inline]
+    pub fn targeting_delay(
+        &self,
+        kind: crate::rules::targeting_delay::TargetingDelayKind,
+        human: bool,
+    ) -> Option<i32> {
+        self.targeting_delays.delays.delay(kind, human)
+    }
+
+    /// Phobos `TechnoTypeExt::DistributeTargetingFrame`; `None` inherits
+    /// `[General] DistributeTargetingFrame=`.
+    #[inline]
+    pub fn distribute_targeting_frame(&self) -> Option<bool> {
+        self.targeting_delays.distribute_targeting_frame
+    }
+
     /// Phobos `TechnoTypeExt::SelfHealGainType`, resolved to the stock arm it
     /// replaces. An absent key keeps the original class default: Infantry and
     /// organic Units use the infantry arm; other Units use the unit arm;
