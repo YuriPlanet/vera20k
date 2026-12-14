@@ -6,6 +6,7 @@ pub(crate) mod airstrike_lines;
 pub mod ares_tactical_text;
 pub mod beacon_labels;
 pub mod building_anim;
+pub(crate) mod chat_box_render;
 pub mod combat_lights;
 pub(crate) mod control_links;
 pub mod detail;

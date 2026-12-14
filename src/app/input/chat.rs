@@ -41,6 +41,9 @@ use crate::app::types::{ImeState, ImeTarget, InGameKeyEdge};
 use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::sim::intern::InternedId;
 use crate::sim::skirmish_cheats::SkirmishCheat;
+use crate::ui::chat_box::{
+    ChatBoxError, ChatBoxHit, ChatDestination, ChatLineKind, ChatSend, ChatTab,
+};
 use crate::ui::messages::{EditInput, EditKey};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -264,6 +267,9 @@ pub enum ChatTarget {
     Allies,
     /// 3, `\` or End: everyone.
     All,
+    /// VERA: the experimental chat box's line, which goes where its tab or
+    /// command says ([`crate::ui::chat_box`]).
+    Box,
 }
 
 /// The chat target and the chat mask. Init_Game (`0x0052CAC8`) and
@@ -465,9 +471,25 @@ pub fn key_edge(
         if beacons::own_selected(beacons, ctx.sim_runtime) {
             return open_beacon_edit(ctx, session, beacons, strings, session_mode, effects);
         }
+        if ctx.messages.chat_box_on() {
+            return open_box(ctx, session, strings, box_tab(target), effects);
+        }
         return open_edit(ctx, session, strings, target, effects);
     }
     if !edge.state.is_pressed() {
+        return true;
+    }
+    // VERA's chat box: Tab moves the line to the next tab that takes text.
+    if ctx.messages.chat_box_on()
+        && ctx.messages.chat().target == ChatTarget::Box
+        && edge.logical == &Key::Named(NamedKey::Tab)
+    {
+        let next = match ctx.messages.chat_box().tab() {
+            ChatTab::All => ChatTab::Allied,
+            ChatTab::Allied => ChatTab::Pm,
+            ChatTab::System | ChatTab::Pm => ChatTab::All,
+        };
+        ctx.messages.chat_box_mut().select_tab(next);
         return true;
     }
     for key in edit_keys(edge) {
@@ -898,6 +920,10 @@ fn apply_input(
     let font = ctx.bit_font;
     let (list, chat) = ctx.messages.list_and_chat_mut();
     let result = list.input(key, &|text| font.text_width(text) as i32);
+    if chat.target == ChatTarget::Box {
+        box_input(ctx, session, session_mode, strings, result, effects);
+        return;
+    }
     if chat.target == ChatTarget::Skirmish {
         match chat.skirmish_post(result) {
             Some(SkirmishPost::Message(text)) => {
@@ -1103,7 +1129,11 @@ fn send(
         crate::app::input::messages::post_observer_refusal(ctx, strings, sounds);
         ctx.messages.chat_mut().target = ChatTarget::None;
     } else if !recipients.is_empty() {
-        session.request_chat(recipients, text.to_owned());
+        let scope = match target {
+            ChatTarget::Allies => crate::net::lan_messages::ingame::ChatScope::Allied,
+            _ => crate::net::lan_messages::ingame::ChatScope::All,
+        };
+        session.request_chat(recipients, text.to_owned(), scope);
     }
     // 0x0055F0A8..0x0055F104: the local echo under the node name, sent or not.
     let name = crate::app::match_runtime::network_match::local_source(session)
@@ -1115,7 +1145,11 @@ fn send(
         ctx.rules,
         local,
     );
-    crate::app::input::messages::post_chat_line(ctx, sounds, &name, text, rgb);
+    let kind = match target {
+        ChatTarget::Allies => ChatLineKind::Allied,
+        _ => ChatLineKind::Public,
+    };
+    crate::app::input::messages::post_chat_line_kind(ctx, sounds, &name, text, rgb, kind);
 }
 
 /// The observer gate `0x0055EE60..0x0055EF32` and the recipients
@@ -1207,7 +1241,7 @@ fn route_houses(
     houses: &[ChatHouse],
 ) -> (Vec<usize>, bool) {
     let inside = |house: &ChatHouse| match target {
-        ChatTarget::None | ChatTarget::Skirmish => false,
+        ChatTarget::None | ChatTarget::Skirmish | ChatTarget::Box => false,
         ChatTarget::Listeners => chat.listens(house.index),
         ChatTarget::Allies => house.allied,
         ChatTarget::All => true,
@@ -1240,11 +1274,297 @@ pub fn receive_packet(
     name: &str,
     color: i32,
     text: &str,
+    scope: crate::net::lan_messages::ingame::ChatScope,
 ) -> Vec<u16> {
     let rgb = crate::app::input::messages::packet_player_line_rgb(ctx.rules, color);
-    crate::app::input::messages::post_chat_line(ctx, sounds, name, text, rgb);
+    let kind = match scope {
+        crate::net::lan_messages::ingame::ChatScope::Unknown
+        | crate::net::lan_messages::ingame::ChatScope::All => ChatLineKind::Public,
+        crate::net::lan_messages::ingame::ChatScope::Allied => ChatLineKind::Allied,
+        crate::net::lan_messages::ingame::ChatScope::Private => ChatLineKind::PmFrom,
+    };
+    crate::app::input::messages::post_chat_line_kind(ctx, sounds, name, text, rgb, kind);
     sounds.push(UiSound::IncomingMessage);
     text.encode_utf16().collect()
+}
+
+/// VERA's chat box: the tab a chat key opens, by the native key's target.
+/// Enter opens the last tab used.
+fn box_tab(target: ChatTarget) -> Option<ChatTab> {
+    match target {
+        ChatTarget::Allies => Some(ChatTab::Allied),
+        ChatTarget::All => Some(ChatTab::All),
+        _ => None,
+    }
+}
+
+/// VERA's chat box: opens the full box, focused, with the list's edit as its
+/// input. The edit is not drawn in the top-left area and does not split long
+/// lines, so each line goes whole to where the box says.
+pub fn open_box(
+    ctx: &mut MessageCtx<'_>,
+    session: &MatchSession,
+    strings: &Strings,
+    tab: Option<ChatTab>,
+    effects: &mut ChatEffects,
+) -> bool {
+    let _ = (strings, effects);
+    let Some(local) = local_house(ctx.sim_runtime) else {
+        return false;
+    };
+    let rgb = crate::app::input::messages::player_line_rgb(
+        ctx.sim_runtime,
+        ctx.house_colors,
+        ctx.rules,
+        local,
+    );
+    let chat_box = ctx.messages.chat_box_mut();
+    chat_box.open(tab);
+    chat_box.set_players(box_player_names(session));
+    let font = ctx.bit_font;
+    let (list, chat) = ctx.messages.list_and_chat_mut();
+    if list.editing() {
+        if chat.target != ChatTarget::Box {
+            return true;
+        }
+        // Already typing: the box's draft replaces the line, as a click on
+        // a name or a tab may have changed it.
+        let typed = list.edit_typed().map_or(0, <[u16]>::len);
+        for _ in 0..typed {
+            list.input(EditKey::Delete, &|text| font.text_width(text) as i32);
+        }
+    } else if list.add_edit("", rgb, false) {
+        chat.target = ChatTarget::Box;
+        chat.overflow = None;
+    } else {
+        return true;
+    }
+    let draft = ctx.messages.chat_box().draft().to_owned();
+    if !draft.is_empty() {
+        retype(ctx, &draft);
+    }
+    true
+}
+
+/// A left click on the chat box (`hit`, at x, y): a tab shows it, the
+/// expand button makes the log taller, the grip starts a resize, the input
+/// bar or a name opens the input, a name with a PM to that player.
+#[allow(clippy::too_many_arguments)]
+pub fn box_pointer(
+    ctx: &mut MessageCtx<'_>,
+    session: &MatchSession,
+    strings: &Strings,
+    hit: ChatBoxHit,
+    x: i32,
+    y: i32,
+    effects: &mut ChatEffects,
+) {
+    match hit {
+        ChatBoxHit::Tab(tab) => {
+            open_box(ctx, session, strings, Some(tab), effects);
+        }
+        ChatBoxHit::Expand => {
+            ctx.messages.chat_box_mut().toggle_tall();
+            open_box(ctx, session, strings, None, effects);
+        }
+        ChatBoxHit::Grip => ctx.messages.chat_box_mut().begin_resize(x, y),
+        ChatBoxHit::Input => {
+            open_box(ctx, session, strings, None, effects);
+        }
+        ChatBoxHit::Name(name) => {
+            ctx.messages.chat_box_mut().click_name(&name);
+            open_box(ctx, session, strings, None, effects);
+        }
+        ChatBoxHit::Frame => {}
+    }
+}
+
+/// Types `text` into the open edit, as if keyed.
+fn retype(ctx: &mut MessageCtx<'_>, text: &str) {
+    let font = ctx.bit_font;
+    let list = ctx.messages.list_mut();
+    for unit in text.encode_utf16() {
+        list.input(EditKey::Unit(unit), &|text| font.text_width(text) as i32);
+    }
+}
+
+/// The other connected players, by participant and name.
+fn box_players(session: &MatchSession) -> Vec<(usize, String)> {
+    let local = crate::app::match_runtime::network_match::local_source(session);
+    session
+        .network_connected_source_indices()
+        .iter()
+        .copied()
+        .filter(|source| Some(*source) != local)
+        .map(|source| {
+            (
+                source,
+                crate::app::match_runtime::network_match::participant_name(session, source),
+            )
+        })
+        .collect()
+}
+
+/// The names `/w` can take, for the label in front of the box's input.
+pub fn box_player_names(session: &MatchSession) -> Vec<String> {
+    box_players(session)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect()
+}
+
+fn box_input(
+    ctx: &mut MessageCtx<'_>,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    strings: &Strings,
+    result: EditInput,
+    effects: &mut ChatEffects,
+) {
+    let now_ms = ctx.now_ms;
+    match result {
+        EditInput::Ended => {
+            ctx.messages.chat_box_mut().cancel(now_ms);
+            ctx.messages.chat_mut().target = ChatTarget::None;
+        }
+        EditInput::Sent(text) | EditInput::Overflowed(text) => {
+            ctx.messages.chat_mut().target = ChatTarget::None;
+            let players = box_players(session);
+            let names: Vec<&str> = players.iter().map(|(_, name)| name.as_str()).collect();
+            let chat_box = ctx.messages.chat_box_mut();
+            chat_box.set_draft(text.as_str());
+            match chat_box.submit(&names, now_ms) {
+                Ok(line) => {
+                    let public = line.to == ChatDestination::All;
+                    send_box(
+                        ctx,
+                        session,
+                        session_mode,
+                        strings,
+                        &mut effects.sounds,
+                        &players,
+                        &line,
+                    );
+                    if public && let Some(want) = pause_command(&line.text) {
+                        effects.pause_commands.push(want);
+                    }
+                }
+                Err(error) => {
+                    box_error(ctx, &error);
+                    // The typed line stays: the edit opens again with it.
+                    let tab = Some(ctx.messages.chat_box().tab());
+                    open_box(ctx, session, strings, tab, effects);
+                }
+            }
+        }
+        _ => {
+            let typed = ctx
+                .messages
+                .list()
+                .edit_typed()
+                .map(String::from_utf16_lossy)
+                .unwrap_or_default();
+            ctx.messages.chat_box_mut().set_draft(typed);
+        }
+    }
+}
+
+/// A chat box line to its recipients, and its echo.
+fn send_box(
+    ctx: &mut MessageCtx<'_>,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    players: &[(usize, String)],
+    line: &ChatSend,
+) {
+    match &line.to {
+        ChatDestination::All => send(
+            ctx,
+            session,
+            session_mode,
+            strings,
+            sounds,
+            ChatTarget::All,
+            &line.text,
+        ),
+        ChatDestination::Allied => {
+            send(
+                ctx,
+                session,
+                session_mode,
+                strings,
+                sounds,
+                ChatTarget::Allies,
+                &line.text,
+            );
+        }
+        ChatDestination::Player(to) => {
+            if !session_mode.is_network() {
+                return;
+            }
+            let recipients: Vec<usize> = players
+                .iter()
+                .filter(|(_, name)| name == to)
+                .map(|(source, _)| *source)
+                .collect();
+            if !recipients.is_empty() {
+                session.request_chat(
+                    recipients,
+                    line.text.clone(),
+                    crate::net::lan_messages::ingame::ChatScope::Private,
+                );
+            }
+            let Some(local) = local_house(ctx.sim_runtime) else {
+                return;
+            };
+            let name = crate::app::match_runtime::network_match::local_source(session)
+                .map(|source| {
+                    crate::app::match_runtime::network_match::participant_name(session, source)
+                })
+                .unwrap_or_default();
+            let rgb = crate::app::input::messages::player_line_rgb(
+                ctx.sim_runtime,
+                ctx.house_colors,
+                ctx.rules,
+                local,
+            );
+            crate::app::input::messages::post_chat_line_kind(
+                ctx,
+                sounds,
+                &name,
+                &line.text,
+                rgb,
+                ChatLineKind::PmTo { to: to.clone() },
+            );
+        }
+        ChatDestination::NoPartner | ChatDestination::ReadOnly => {}
+    }
+}
+
+/// A chat box command's error, as a line on its System tab only.
+fn box_error(ctx: &mut MessageCtx<'_>, error: &ChatBoxError) {
+    let text = match error {
+        ChatBoxError::UnknownPlayer(name) => {
+            crate::i18n::tr("VERA:ChatBoxUnknownPlayer").replace("{name}", name)
+        }
+        ChatBoxError::MissingPlayer => crate::i18n::tr("VERA:ChatBoxMissingPlayer"),
+        ChatBoxError::NoReplyTarget => crate::i18n::tr("VERA:ChatBoxNoReply"),
+        ChatBoxError::NoPmPartner => crate::i18n::tr("VERA:ChatBoxNoPmPartner"),
+        ChatBoxError::ReadOnly => crate::i18n::tr("VERA:ChatBoxReadOnly"),
+        ChatBoxError::Empty => return,
+    };
+    let clock_min = crate::app::input::messages::local_clock_min();
+    ctx.messages
+        .chat_box_mut()
+        .push(crate::ui::chat_box::ChatLine {
+            kind: ChatLineKind::System,
+            sender: None,
+            text,
+            rgb: crate::ui::chat_box::ChatTab::System.accent(),
+            clock_min,
+        });
 }
 
 fn local_house(sim_runtime: &SimHost) -> Option<InternedId> {

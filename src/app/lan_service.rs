@@ -1824,7 +1824,11 @@ pub fn drain_match_requests(
                     );
                 }
             }
-            NetworkSendRequest::Chat { recipients, text } => {
+            NetworkSendRequest::Chat {
+                recipients,
+                text,
+                scope,
+            } => {
                 // BC6's chat writes [0x7EEF2C] (0x0046E126).
                 let color = if session.cooperative_round().is_some() {
                     crate::ui::wol_chat::PUBLIC_COLOR as i32
@@ -1839,12 +1843,13 @@ pub fn drain_match_requests(
                     )
                 };
                 let game_name = active_game_name(lan_service.as_deref(), session).unwrap_or_default();
-                if let Ok(message) = LanMessage::in_game_chat(
+                if let Ok(mut message) = LanMessage::in_game_chat(
                     &local_name_or(session, &fallback_local_name),
                     color as u32,
                     &game_name,
                     &text,
                 ) {
+                    message.tag_chat_scope(scope);
                     send_sources(
                         lan_service.as_deref_mut(),
                         live_network.as_deref_mut(),

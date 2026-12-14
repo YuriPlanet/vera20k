@@ -553,6 +553,7 @@ pub(crate) fn chat_receive_packet(
     name: &str,
     color: i32,
     text: &str,
+    scope: crate::net::lan_messages::ingame::ChatScope,
 ) {
     let units = {
         let mut ctx = match_state.message_ctx(
@@ -564,7 +565,7 @@ pub(crate) fn chat_receive_packet(
             shell_rules,
             settings,
         );
-        chat::receive_packet(&mut ctx, sounds, name, color, text)
+        chat::receive_packet(&mut ctx, sounds, name, color, text, scope)
     };
     crate::app::shell_wol::translation::received(
         frontend.wol.as_mut(),
@@ -2002,6 +2003,12 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         }
         return;
     }
+    if !state.platform.capture.map_picture()
+        && !state.platform.capture.running()
+        && handle_chat_box_pointer(state, button, pressed)
+    {
+        return;
+    }
     let handled_watcher_offer = pressed
         && !state.platform.capture.map_picture()
         && !state.platform.capture.running()
@@ -2205,6 +2212,12 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
 /// held minimap motion); the move is swallowed so it can't start a selection
 /// drag. Otherwise this updates the unit-selection drag rectangle.
 pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
+    if state.match_state.messages.chat_box().resizing() {
+        let x = state.match_state.input.cursor_x() as i32;
+        let y = state.match_state.input.cursor_y() as i32;
+        state.match_state.messages.chat_box_mut().drag_resize(x, y);
+        return;
+    }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -2698,6 +2711,79 @@ pub(crate) fn begin_replay_observer_view(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The experimental chat box's share of a mouse button: true when the box
+/// took it. Over the idle box only the input bar takes clicks; the rest of
+/// it lets them through to the battlefield.
+fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton, pressed: bool) -> bool {
+    if !state.match_state.messages.chat_box_on() {
+        return false;
+    }
+    let x = state.match_state.input.cursor_x() as i32;
+    let y = state.match_state.input.cursor_y() as i32;
+    if !pressed {
+        let chat_box = state.match_state.messages.chat_box_mut();
+        if chat_box.resizing() {
+            chat_box.end_resize();
+            return true;
+        }
+        // A release over the box ends nothing of the battlefield's, unless
+        // a drag that started there is under way.
+        return chat_box.hit(x, y).is_some()
+            && state.match_state.input.captured_cursor().is_none()
+            && !state.match_state.input.minimap_press_active();
+    }
+    let Some(hit) = state.match_state.messages.chat_box().hit(x, y) else {
+        return false;
+    };
+    if button != MouseButton::Left {
+        return true;
+    }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
+    );
+    let session_mode = state.match_state.session_mode();
+    let scroll_text = state
+        .frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let mut effects = ChatEffects::default();
+    {
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let parts = match_state.match_presentation.selection_parts_mut();
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            state.frontend.chrome.screen(),
+            scroll_text,
+            parts.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            parts.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        chat::box_pointer(
+            &mut ctx,
+            &match_state.session,
+            &state.strings,
+            hit,
+            x,
+            y,
+            &mut effects,
+        );
+    }
+    apply_chat_effects(state, effects);
+    true
+}
+
 fn handle_watcher_offer_pointer(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,

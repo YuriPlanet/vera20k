@@ -28,6 +28,18 @@ pub struct MessageEnv<'a> {
     pub now_ms: u64,
     pub lane: crate::app::presentation::sidebar_surface::MessageLaneView,
     pub detailed_eva_text: bool,
+    /// VERA's experimental chat box: None while it is off, else what the
+    /// top-left area keeps.
+    pub chat_box: Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft>,
+}
+
+/// The chat box setting as the message owners read it.
+pub fn chat_box_mode(
+    settings: &RetailOptionsProfile,
+) -> Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft> {
+    settings
+        .effective_chat_box()
+        .then(|| settings.chat_box_top_left())
 }
 
 impl<'a> MessageEnv<'a> {
@@ -60,6 +72,7 @@ impl<'a> MessageEnv<'a> {
                 scroll_text,
             ),
             detailed_eva_text: settings.detailed_eva_text(),
+            chat_box: chat_box_mode(settings),
         }
     }
 
@@ -85,6 +98,7 @@ impl<'a> MessageEnv<'a> {
     where
         'a: 'b,
     {
+        messages.chat_box_mode = self.chat_box;
         MessageCtx {
             messages,
             bit_font: self.bit_font,
@@ -125,6 +139,7 @@ impl<'a> MessageCtx<'a> {
         messages: &'a mut MatchMessagesState,
         settings: &RetailOptionsProfile,
     ) -> Self {
+        messages.chat_box_mode = chat_box_mode(settings);
         Self {
             messages,
             bit_font: &renderer.bit_font,
@@ -157,6 +172,9 @@ impl<'a> MessageCtx<'a> {
 pub struct MatchMessagesState {
     list: crate::ui::messages::MessageList,
     chat: crate::app::input::chat::ChatState,
+    /// VERA's experimental chat box, fed while the option is on.
+    chat_box: crate::ui::chat_box::ChatBox,
+    chat_box_mode: Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft>,
     #[cfg(target_os = "android")]
     chat_hint_due: Option<crate::util::time::Instant>,
     #[cfg(target_os = "android")]
@@ -171,6 +189,8 @@ impl Default for MatchMessagesState {
             // Read_Scenario's Init.
             list: crate::ui::messages::MessageList::scenario(),
             chat: Default::default(),
+            chat_box: Default::default(),
+            chat_box_mode: None,
             #[cfg(target_os = "android")]
             chat_hint_due: None,
             #[cfg(target_os = "android")]
@@ -207,6 +227,25 @@ impl MatchMessagesState {
 
     pub fn reset_chat(&mut self) {
         self.chat = Default::default();
+        self.chat_box = Default::default();
+    }
+
+    pub fn chat_box(&self) -> &crate::ui::chat_box::ChatBox {
+        &self.chat_box
+    }
+
+    pub fn chat_box_mut(&mut self) -> &mut crate::ui::chat_box::ChatBox {
+        &mut self.chat_box
+    }
+
+    /// None while the experimental chat box is off.
+    pub fn chat_box_mode(&self) -> Option<crate::ui::main_menu_dialogs::options::ChatBoxTopLeft> {
+        self.chat_box_mode
+    }
+
+    /// Whether the chat box is on: chat keys open it and it draws.
+    pub fn chat_box_on(&self) -> bool {
+        self.chat_box_mode.is_some()
     }
 
     pub(super) fn list_and_chat_mut(
@@ -1231,11 +1270,44 @@ pub fn post_chat_line(
     text: &str,
     rgb: [f32; 3],
 ) {
+    post_chat_line_kind(
+        ctx,
+        sounds,
+        name,
+        text,
+        rgb,
+        crate::ui::chat_box::ChatLineKind::Public,
+    );
+}
+
+/// VERA: a chat line whose kind the chat box sorts into its tabs. With the
+/// box on, the top-left area shows player chat only in its Classic setting.
+pub fn post_chat_line_kind(
+    ctx: &mut MessageCtx<'_>,
+    sounds: &mut UiSounds,
+    name: &str,
+    text: &str,
+    rgb: [f32; 3],
+    kind: crate::ui::chat_box::ChatLineKind,
+) {
     let Some(rules) = ctx.rules else {
         return;
     };
+    if let Some(mode) = ctx.messages.chat_box_mode {
+        ctx.messages.chat_box.push(crate::ui::chat_box::ChatLine {
+            kind,
+            sender: Some(name.to_string()),
+            text: text.to_string(),
+            rgb,
+            clock_min: local_clock_min(),
+        });
+        if mode != crate::ui::main_menu_dialogs::options::ChatBoxTopLeft::Classic {
+            sounds.push(UiSound::IncomingMessage);
+            return;
+        }
+    }
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
-    post_message_inner(
+    add_to_top_left(
         ctx.messages,
         ctx.bit_font,
         ctx.now_ms,
@@ -1636,6 +1708,38 @@ fn post_message_inner(
     sounds: &mut UiSounds,
     post: &crate::ui::messages::MessagePost<'_>,
 ) {
+    // VERA's chat box keeps every system message in its System tab; the
+    // top-left area keeps them unless its setting hides them.
+    if let Some(mode) = messages.chat_box_mode {
+        let text = csf
+            .map(|table| table.text(post.text))
+            .unwrap_or(std::borrow::Cow::Borrowed(post.text));
+        messages.chat_box.push(crate::ui::chat_box::ChatLine {
+            kind: crate::ui::chat_box::ChatLineKind::System,
+            sender: post.prefix.map(str::to_string),
+            text: text.into_owned(),
+            rgb: post.rgb,
+            clock_min: local_clock_min(),
+        });
+        if mode == crate::ui::main_menu_dialogs::options::ChatBoxTopLeft::Hidden {
+            if !post.silent {
+                sounds.push(UiSound::IncomingMessage);
+            }
+            return;
+        }
+    }
+    add_to_top_left(messages, bit_font, now_ms, lane, csf, sounds, post);
+}
+
+fn add_to_top_left(
+    messages: &mut MatchMessagesState,
+    bit_font: &crate::render::bit_font::BitFont,
+    now_ms: u64,
+    lane: crate::app::presentation::sidebar_surface::MessageLaneView,
+    csf: Option<&crate::assets::csf_file::CsfFile>,
+    sounds: &mut UiSounds,
+    post: &crate::ui::messages::MessagePost<'_>,
+) {
     messages.list.set_typing(lane.typing);
     messages.list.set_view(lane.x, lane.y, lane.width);
     let outcome = add_localized_message(
@@ -1648,6 +1752,16 @@ fn post_message_inner(
     if outcome.play_sound {
         sounds.push(UiSound::IncomingMessage);
     }
+}
+
+/// The player's local time of day in minutes after midnight, for the chat
+/// box's timestamps; midnight where the platform cannot say.
+pub fn local_clock_min() -> u16 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    crate::util::native_file_time::local_hour_minute(now)
+        .map_or(0, |(hour, minute)| u16::from(hour) * 60 + u16::from(minute))
 }
 
 /// TextLabel72A4A0 reads scheme+308's original HSV, unlike the unit

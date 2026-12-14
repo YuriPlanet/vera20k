@@ -875,7 +875,11 @@ fn send_chat(
         .copied()
         .filter(|index| *index != local)
         .collect();
-    session.request_chat(recipients, text);
+    session.request_chat(
+        recipients,
+        text,
+        crate::net::lan_messages::ingame::ChatScope::All,
+    );
 }
 
 fn append_line(
