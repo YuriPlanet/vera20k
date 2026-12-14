@@ -1264,11 +1264,6 @@ fn roster_random_marker(column: SetupColumn, choice: &SetupChoice) -> bool {
     }
 }
 
-/// The room's own texts for its widgets: the lists' faces, the page
-/// buttons' captions and the trackbars' values the room words itself, and
-/// its statics' words: the column labels, the roster's page line, its
-/// headers' captions and Joins, the team bar's captions, a cooperative
-/// map's description.
 /// VERA's Start button while the host's countdown runs: its face reads Abort,
 /// in place of the page's CSF caption. Out of a countdown the label is that
 /// caption's key, which the page's own caption words.
@@ -1281,6 +1276,11 @@ fn start_face(view: &SetupView, id: u16) -> Option<String> {
     (caption_key != Some(label.as_str())).then(|| label.clone())
 }
 
+/// The room's own texts for its widgets: the lists' faces, the page
+/// buttons' captions and the trackbars' values the room words itself, and
+/// its statics' words: the column labels, the roster's page line, its
+/// headers' captions and Joins, the team bar's captions, a cooperative
+/// map's description.
 fn widget_text(
     skirmish_shell_state: &SkirmishShellState,
     strings: &Strings,

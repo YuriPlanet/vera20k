@@ -206,6 +206,8 @@ pub(crate) fn apply_action(state: &mut AppState, mut action: SetupAction) {
     let mut counting_started = false;
     let mut too_few_armies = false;
     // The lobby refuses a match of fewer than two armies (humans and computers).
+    // A campaign room's map brings its own, so its host may start alone.
+    let campaign = state.match_state.session.campaign_room().is_some();
     let armies = state
         .match_state
         .session
@@ -232,7 +234,7 @@ pub(crate) fn apply_action(state: &mut AppState, mut action: SetupAction) {
             if !counting && in_progress {
                 return;
             }
-            if !counting && armies < 2 {
+            if !counting && !campaign && armies < 2 {
                 // Say so now, not after the countdown.
                 too_few_armies = true;
             } else {
