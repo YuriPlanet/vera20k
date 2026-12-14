@@ -83,6 +83,9 @@ pub enum WolSlide {
 pub struct WolEffects {
     pub sounds: UiSounds,
     pub in_match_rows: Vec<String>,
+    /// Pages received in a match, `(pager, text)`: VERA's chat box takes
+    /// them as PMs; without it each is a Grey row `(pager) text`.
+    pub in_match_pages: Vec<(String, String)>,
     pub in_match_connection_lost: bool,
     pub return_from_wol: bool,
     slide: Option<WolSlide>,
@@ -458,6 +461,12 @@ pub fn wide_pages(wol: Option<&WolVisit>) -> bool {
 }
 
 impl WolVisit {
+    /// In a match with a WOLAPI object: the service can page players
+    /// outside the match, as VERA's chat box does with its PMs.
+    pub fn pages_in_match(&self) -> bool {
+        self.api && self.in_game
+    }
+
     fn open(saved_shuffle: bool) -> Self {
         Self {
             saved_shuffle,

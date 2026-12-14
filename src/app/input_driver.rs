@@ -73,6 +73,9 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
         &mut state.audio.sfx_player,
         effects.sounds,
     );
+    for (to, text) in effects.pages {
+        crate::app::shell_wol::page::send_in_match_page(state.frontend.wol.as_mut(), &to, &text);
+    }
     if effects.cancel_skirmish_spawn {
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -2003,10 +2006,6 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         }
         return;
     }
-    if !pressed && button == MouseButton::Left && state.match_state.messages.chat_box().resizing() {
-        state.match_state.messages.chat_box_mut().end_resize();
-        return;
-    }
     let handled_watcher_offer = pressed
         && !state.platform.capture.map_picture()
         && !state.platform.capture.running()
@@ -2227,16 +2226,20 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
 /// held minimap motion); the move is swallowed so it can't start a selection
 /// drag. Otherwise this updates the unit-selection drag rectangle.
 pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
-    if state.match_state.messages.chat_box().resizing() {
-        // A release the box never saw (focus lost, a pause) ends the drag.
-        if !state.match_state.input.tactical_mouse().left_held() {
-            state.match_state.messages.chat_box_mut().end_resize();
-            return;
-        }
+    if state.match_state.messages.chat_box_on() {
+        // VERA's chat box opens while the game's cursor is over it.
         let x = state.match_state.input.cursor_x() as i32;
         let y = state.match_state.input.cursor_y() as i32;
-        state.match_state.messages.chat_box_mut().drag_resize(x, y);
-        return;
+        let now_ms = state
+            .match_state
+            .match_diagnostics
+            .presentation_now_ms(&state.diag, &state.match_state.sim_runtime);
+        let over = state.match_state.messages.chat_box().hit(x, y).is_some();
+        state
+            .match_state
+            .messages
+            .chat_box_mut()
+            .set_hovered(over, now_ms);
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
@@ -2785,8 +2788,6 @@ fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton) -> bool {
             &state.strings,
             session_mode,
             hit,
-            x,
-            y,
             &mut effects,
         );
     }

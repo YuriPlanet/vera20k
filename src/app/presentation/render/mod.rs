@@ -1339,7 +1339,17 @@ fn upload_to_gpu(
         .match_presentation
         .huds_mut()
         .take_message_hud();
-    // The experimental chat box sits at the battlefield's bottom left.
+    // The experimental chat box sits at the battlefield's bottom left. It
+    // takes typing in a network match, and online it pages anyone.
+    if state.match_state.messages.chat_box_on() {
+        let can_type = state.match_state.session_mode().is_network();
+        let online_pm = state.frontend.online_pages;
+        state
+            .match_state
+            .messages
+            .chat_box_mut()
+            .set_modes(can_type, online_pm);
+    }
     let chat_box_scene = state.match_state.messages.chat_box_on().then(|| {
         let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
             state.platform,

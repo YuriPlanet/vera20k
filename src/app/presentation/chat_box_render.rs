@@ -1,21 +1,25 @@
 //! The experimental in-match chat box (`[VERA] ChatBox=yes`), drawn into
 //! the message HUD at the battlefield's bottom-left corner
-//! (`Layer::Presentation`). The box's state and layout live in
+//! (`Layer::Presentation`), in the look of the browser build's match chat
+//! panel: closed, the recent lines with no backing over the Chat button and
+//! the prompt; open, framed tabs and a history on a dark backing; typing, a
+//! gold-bordered line. The box's state and layout live in
 //! [`crate::ui::chat_box`]; this file only paints them.
 
 use crate::app::presentation::text_hud::{TextHud, rgb};
 use crate::render::bit_font::BitFont;
 use crate::ui::chat_box::{
-    BoxRect, ChatBox, ChatBoxLayout, ChatDestination, ChatLine, ChatLineKind, ChatTab,
+    ALLIES_RGB, BACKING_RGB, BORDER_ALPHA, BoxRect, ChatBox, ChatBoxLayout, ChatBoxMetrics,
+    ChatDestination, ChatLine, ChatLineKind, ChatTab, GOLD_RGB, HISTORY_BACKING_ALPHA,
+    PROMPT_BORDER_ALPHA, TEXT_RGB, TIME_RGB, TYPING_BACKING_ALPHA, TYPING_BORDER_RGB, WHISPER_RGB,
 };
 
-/// The box's background, a dark red-brown like the game's own panels.
-const BACKGROUND: [f32; 3] = [20.0 / 255.0, 4.0 / 255.0, 4.0 / 255.0];
-const STAMP_RGB: [f32; 3] = [0.55, 0.55, 0.55];
-const HINT_RGB: [f32; 3] = [0.62, 0.62, 0.62];
+const WHITE: [f32; 3] = [1.0; 3];
+/// The unread dot's side, and the room the label leaves it.
+const DOT: i32 = 4;
+const DOT_ROOM: i32 = DOT + 3;
 
 const DEPTH_BACK: f32 = 0.000_24;
-const DEPTH_BAR: f32 = 0.000_235;
 const DEPTH_MARK: f32 = 0.000_23;
 const DEPTH_SHADOW: f32 = 0.000_221;
 const DEPTH_TEXT: f32 = 0.000_22;
@@ -34,6 +38,36 @@ struct Run {
     name: Option<String>,
 }
 
+fn tab_name(tab: ChatTab) -> String {
+    crate::i18n::tr(match tab {
+        ChatTab::All => "VERA:ChatTabAll",
+        ChatTab::Allied => "VERA:ChatTabAllied",
+        ChatTab::Pm => "VERA:ChatTabPm",
+        ChatTab::System => "VERA:ChatTabSystem",
+    })
+}
+
+fn button_name(chat_box: &ChatBox) -> String {
+    crate::i18n::tr(if chat_box.can_type() {
+        "VERA:ChatBoxChat"
+    } else {
+        "VERA:ChatBoxMessages"
+    })
+}
+
+/// The text sizes the box's layout takes from `font`.
+fn metrics(font: &BitFont, chat_box: &ChatBox) -> ChatBoxMetrics {
+    let width = |text: &str| font.text_width(text) as i32;
+    ChatBoxMetrics {
+        line_height: font.cell_height().ceil() as i32 + 2,
+        button_text: width(&button_name(chat_box)),
+        tab_text: ChatTab::ALL.map(|tab| {
+            let dot = if chat_box.unread(tab) > 0 { DOT_ROOM } else { 0 };
+            width(&tab_name(tab)) + dot
+        }),
+    }
+}
+
 /// Paints the box into `hud`, between its `begin` and `finish`.
 /// `typed` is the line being typed, with any IME composition after it.
 #[allow(clippy::too_many_arguments)]
@@ -46,26 +80,30 @@ pub(crate) fn draw_chat_box(
     camera: [f32; 2],
     hud: &mut TextHud,
 ) -> ChatBoxDrawn {
-    let line_height = font.cell_height().ceil() as i32 + 2;
-    let layout = chat_box.layout(tactical, line_height, now_ms);
-    let pen = Pen { font, camera };
+    let layout = chat_box.layout(tactical, metrics(font, chat_box), now_ms);
     let mut names = Vec::new();
+    if layout.alpha <= 0.0 {
+        return ChatBoxDrawn { layout, names };
+    }
+    let pen = Pen {
+        font,
+        camera,
+        alpha: layout.alpha,
+    };
+    let line_height = layout.line_height;
 
     if layout.full {
-        pen.fill(hud, layout.frame, BACKGROUND, 0.6, DEPTH_BACK);
         draw_tabs(&pen, chat_box, &layout, hud);
-    } else {
-        pen.fill(hud, layout.log, BACKGROUND, 0.3, DEPTH_BACK);
-        pen.fill(hud, layout.input, BACKGROUND, 0.6, DEPTH_BACK);
+        pen.panel(hud, layout.log, HISTORY_BACKING_ALPHA, WHITE, BORDER_ALPHA);
     }
-
-    let rows = log_rows(font, chat_box, &layout);
-    let mut y = layout.log.y + layout.log.h - 4 - line_height * rows.len() as i32;
+    let rows = log_rows(font, chat_box, &layout, now_ms);
+    let pad = if layout.full { 4 } else { 0 };
+    let mut y = layout.log.y + layout.log.h - pad - line_height * rows.len() as i32;
     for row in &rows {
         let mut x = layout.log.x + 4 + row.0;
         for run in &row.1 {
             let width = font.text_width(&run.text) as i32;
-            pen.text(hud, x, y, &run.text, run.rgb);
+            pen.text(hud, x, y + 1, &run.text, run.rgb);
             if let Some(name) = &run.name {
                 names.push((BoxRect::new(x, y, width, line_height), name.clone()));
             }
@@ -74,22 +112,27 @@ pub(crate) fn draw_chat_box(
         y += line_height;
     }
 
-    draw_input(&pen, chat_box, &layout, typed, hud);
+    draw_bottom_row(&pen, chat_box, &layout, typed, hud);
     ChatBoxDrawn { layout, names }
 }
 
 struct Pen<'a> {
     font: &'a BitFont,
     camera: [f32; 2],
+    /// The box's visibility, on every fill; text shows while above half.
+    alpha: f32,
 }
 
 impl Pen<'_> {
     fn fill(&self, hud: &mut TextHud, rect: BoxRect, color: [f32; 3], alpha: f32, depth: f32) {
+        if rect.w <= 0 || rect.h <= 0 {
+            return;
+        }
         let rgba = vera20k_gui::Rgba(
             (color[0] * 255.0).round() as u8,
             (color[1] * 255.0).round() as u8,
             (color[2] * 255.0).round() as u8,
-            (alpha.clamp(0.0, 1.0) * 255.0).round() as u8,
+            ((alpha * self.alpha).clamp(0.0, 1.0) * 255.0).round() as u8,
         );
         hud.fill_tinted(
             vera20k_gui::Rect::new(rect.x, rect.y, rect.w, rect.h),
@@ -104,9 +147,35 @@ impl Pen<'_> {
         );
     }
 
+    /// A one-pixel frame around `rect`.
+    fn border(&self, hud: &mut TextHud, rect: BoxRect, color: [f32; 3], alpha: f32) {
+        let BoxRect { x, y, w, h } = rect;
+        for edge in [
+            BoxRect::new(x, y, w, 1),
+            BoxRect::new(x, y + h - 1, w, 1),
+            BoxRect::new(x, y + 1, 1, h - 2),
+            BoxRect::new(x + w - 1, y + 1, 1, h - 2),
+        ] {
+            self.fill(hud, edge, color, alpha, DEPTH_MARK);
+        }
+    }
+
+    /// A dark backing with a frame.
+    fn panel(
+        &self,
+        hud: &mut TextHud,
+        rect: BoxRect,
+        backing: f32,
+        border: [f32; 3],
+        border_alpha: f32,
+    ) {
+        self.fill(hud, rect, BACKING_RGB, backing, DEPTH_BACK);
+        self.border(hud, rect, border, border_alpha);
+    }
+
     /// `text` with a one-pixel shadow, so it reads over any ground.
     fn text(&self, hud: &mut TextHud, x: i32, y: i32, text: &str, color: [f32; 3]) {
-        if text.is_empty() {
+        if text.is_empty() || self.alpha < 0.5 {
             return;
         }
         let width = self.font.text_width(text) as i32;
@@ -126,74 +195,67 @@ impl Pen<'_> {
             );
         }
     }
+
+    /// `text` centred in `rect`.
+    fn centred(&self, hud: &mut TextHud, rect: BoxRect, text: &str, color: [f32; 3]) -> i32 {
+        let width = self.font.text_width(text) as i32;
+        let x = rect.x + (rect.w - width) / 2;
+        self.text(hud, x, self.row_y(rect), text, color);
+        x + width
+    }
+
+    /// The text's top in a bar `rect`.
+    fn row_y(&self, rect: BoxRect) -> i32 {
+        rect.y + (rect.h - self.font.cell_height().ceil() as i32) / 2
+    }
 }
 
-fn tab_name(tab: ChatTab) -> String {
-    crate::i18n::tr(match tab {
-        ChatTab::All => "VERA:ChatTabAll",
-        ChatTab::Allied => "VERA:ChatTabAllied",
-        ChatTab::System => "VERA:ChatTabSystem",
-        ChatTab::Pm => "VERA:ChatTabPm",
-    })
-}
-
+/// The tabs, each its own framed box; the selected one in gold on a darker
+/// backing, one with unread lines with a gold dot after its name.
 fn draw_tabs(pen: &Pen<'_>, chat_box: &ChatBox, layout: &ChatBoxLayout, hud: &mut TextHud) {
     let Some(tabs) = layout.tabs else {
         return;
     };
-    let bar_y = tabs[0].y;
-    let bar = BoxRect::new(layout.frame.x, bar_y, layout.frame.w, tabs[0].h);
-    pen.fill(hud, bar, [0.0; 3], 0.35, DEPTH_BAR);
     for (tab, rect) in ChatTab::ALL.into_iter().zip(tabs) {
         let active = chat_box.tab() == tab;
-        if active {
-            pen.fill(hud, rect, BACKGROUND, 0.9, DEPTH_MARK);
-            let line = BoxRect::new(rect.x, rect.y + rect.h - 2, rect.w, 2);
-            pen.fill(hud, line, tab.accent(), 1.0, DEPTH_MARK);
-        }
-        let mut label = tab_name(tab);
-        let unread = chat_box.unread(tab);
-        if unread > 0 && !active {
-            label.push_str(&format!(" {}", unread.min(99)));
-        }
-        let color = if active || unread > 0 {
-            tab.accent()
-        } else {
-            HINT_RGB
-        };
-        let width = pen.font.text_width(&label) as i32;
-        let x = rect.x + ((rect.w - width) / 2).max(2);
-        pen.text(hud, x, rect.y + 3, &label, color);
-    }
-    if let Some(expand) = layout.expand {
-        let mark = if chat_box.tall() { "-" } else { "+" };
-        let width = pen.font.text_width(mark) as i32;
-        pen.text(
-            hud,
-            expand.x + (expand.w - width) / 2,
-            expand.y + 3,
-            mark,
-            HINT_RGB,
-        );
-    }
-    if let Some(grip) = layout.grip {
-        // Three steps of dots towards the top-right corner.
-        for step in 0..3 {
-            for dot in 0..=step {
-                let x = grip.x + grip.w - 4 - (step - dot) * 4;
-                let y = grip.y + 2 + dot * 4;
-                pen.fill(hud, BoxRect::new(x, y, 2, 2), HINT_RGB, 1.0, DEPTH_MARK);
-            }
+        let backing = if active { HISTORY_BACKING_ALPHA } else { 0.5 };
+        pen.panel(hud, rect, backing, WHITE, BORDER_ALPHA);
+        let unread = chat_box.unread(tab) > 0 && !active;
+        let label = tab_name(tab);
+        let width = pen.font.text_width(&label) as i32 + if unread { DOT_ROOM } else { 0 };
+        let x = rect.x + (rect.w - width) / 2;
+        let y = pen.row_y(rect);
+        pen.text(hud, x, y, &label, if active { GOLD_RGB } else { TEXT_RGB });
+        if unread {
+            let dot_x = x + pen.font.text_width(&label) as i32 + 2;
+            pen.fill(
+                hud,
+                BoxRect::new(dot_x, y, DOT, DOT),
+                GOLD_RGB,
+                1.0,
+                DEPTH_TEXT,
+            );
         }
     }
 }
 
-/// The log's rows, oldest first, each its indent and runs: the box's tab's
-/// newest lines, wrapped to the box's width, as many rows as the log holds.
-fn log_rows(font: &BitFont, chat_box: &ChatBox, layout: &ChatBoxLayout) -> Vec<(i32, Vec<Run>)> {
+/// The log's rows, oldest first, each its indent and runs: the open box's
+/// tab's newest lines, or the closed box's recent lines, wrapped to the
+/// box's width, as many rows as the log holds.
+fn log_rows(
+    font: &BitFont,
+    chat_box: &ChatBox,
+    layout: &ChatBoxLayout,
+    now_ms: u64,
+) -> Vec<(i32, Vec<Run>)> {
     let width = layout.log.w - 8;
+    let lines = if layout.full {
+        chat_box.lines(chat_box.tab(), layout.lines)
+    } else {
+        chat_box.recent_lines(now_ms, layout.lines)
+    };
     let mut rows: Vec<(i32, Vec<Run>)> = Vec::new();
-    for line in chat_box.lines(chat_box.tab(), layout.lines).iter().rev() {
+    for line in lines.iter().rev() {
         let mut wrapped = wrap_line(font, line, width);
         wrapped.extend(rows.drain(..));
         rows = wrapped;
@@ -206,47 +268,63 @@ fn log_rows(font: &BitFont, chat_box: &ChatBox, layout: &ChatBoxLayout) -> Vec<(
     rows
 }
 
+/// A line's lead runs and its text's colour: the grey time, then
+/// `[Allies] ` in green and the name in the player's colour; a whisper all
+/// violet with the name in brackets; a game line all gold with no name.
 fn line_runs(line: &ChatLine) -> (Vec<Run>, [f32; 3]) {
     let mut runs = vec![Run {
         text: format!("{} ", line.stamp()),
-        rgb: STAMP_RGB,
+        rgb: TIME_RGB,
         name: None,
     }];
+    let pm = |key: &str, name: &str| {
+        Run {
+            text: format!("{} ", crate::i18n::tr(key).replace("{name}", name)),
+            rgb: WHISPER_RGB,
+            name: Some(name.to_string()),
+        }
+    };
     let body = match &line.kind {
-        ChatLineKind::System => line.rgb,
-        kind => kind
-            .accent_tab()
-            .map_or(ChatTab::All.accent(), ChatTab::accent),
+        ChatLineKind::System => {
+            if let Some(name) = &line.sender {
+                runs.push(Run {
+                    text: format!("{name}: "),
+                    rgb: GOLD_RGB,
+                    name: None,
+                });
+            }
+            GOLD_RGB
+        }
+        ChatLineKind::PmFrom => {
+            runs.push(pm("VERA:ChatBoxTagPm", line.sender.as_deref().unwrap_or("")));
+            WHISPER_RGB
+        }
+        ChatLineKind::PmTo { to } => {
+            runs.push(pm("VERA:ChatBoxTagPmTo", to));
+            WHISPER_RGB
+        }
+        ChatLineKind::Public | ChatLineKind::Allied => {
+            if line.kind == ChatLineKind::Allied {
+                runs.push(Run {
+                    text: format!("{} ", crate::i18n::tr("VERA:ChatBoxTagAllied")),
+                    rgb: ALLIES_RGB,
+                    name: None,
+                });
+            }
+            if let Some(name) = &line.sender {
+                runs.push(Run {
+                    text: format!("{name}: "),
+                    rgb: line.rgb,
+                    name: Some(name.clone()),
+                });
+            }
+            TEXT_RGB
+        }
     };
-    let tag = match &line.kind {
-        ChatLineKind::Allied => Some(crate::i18n::tr("VERA:ChatBoxTagAllied")),
-        ChatLineKind::PmFrom => Some(crate::i18n::tr("VERA:ChatBoxTagPm")),
-        ChatLineKind::PmTo { .. } => Some(crate::i18n::tr("VERA:ChatBoxTagPmTo")),
-        _ => None,
-    };
-    if let Some(tag) = tag {
-        runs.push(Run {
-            text: format!("{tag} "),
-            rgb: body,
-            name: None,
-        });
-    }
-    let (shown, clicks) = match &line.kind {
-        ChatLineKind::PmTo { to } => (Some(to.clone()), Some(to.clone())),
-        ChatLineKind::System => (line.sender.clone(), None),
-        _ => (line.sender.clone(), line.sender.clone()),
-    };
-    if let Some(name) = shown {
-        runs.push(Run {
-            text: format!("{name}: "),
-            rgb: if clicks.is_some() { line.rgb } else { body },
-            name: clicks,
-        });
-    }
     (runs, body)
 }
 
-/// One log line as rows: the stamp, tag and name lead the first; the text
+/// One log line as rows: the time, tag and name lead the first; the text
 /// fills the rest and wraps under the name, a word at a time where it can.
 fn wrap_line(font: &BitFont, line: &ChatLine, width: i32) -> Vec<(i32, Vec<Run>)> {
     let (lead, body) = line_runs(line);
@@ -318,49 +396,72 @@ fn label_text(destination: &ChatDestination) -> String {
     }
 }
 
-fn draw_input(
+fn label_color(destination: &ChatDestination) -> [f32; 3] {
+    match destination {
+        ChatDestination::All | ChatDestination::Allied => ALLIES_RGB,
+        ChatDestination::Player(_) => WHISPER_RGB,
+        ChatDestination::NoPartner | ChatDestination::ReadOnly => TIME_RGB,
+    }
+}
+
+/// The bottom row, which never moves: the Chat button, and the prompt or,
+/// while typing, the gold-bordered input with its target.
+fn draw_bottom_row(
     pen: &Pen<'_>,
     chat_box: &ChatBox,
     layout: &ChatBoxLayout,
     typed: Option<(&str, Option<&str>)>,
     hud: &mut TextHud,
 ) {
+    let button_border = if chat_box.pinned() { GOLD_RGB } else { WHITE };
+    let button_alpha = if chat_box.pinned() { 0.6 } else { BORDER_ALPHA };
+    pen.panel(hud, layout.button, HISTORY_BACKING_ALPHA, button_border, button_alpha);
+    pen.centred(hud, layout.button, &button_name(chat_box), TEXT_RGB);
+
     let input = layout.input;
-    let top = BoxRect::new(input.x, input.y, input.w, 1);
-    pen.fill(hud, top, [0.4, 0.2, 0.2], 0.8, DEPTH_MARK);
-    let y = input.y + 3;
-    let x = input.x + 4;
+    let y = pen.row_y(input);
+    let x = input.x + 6;
     let Some((text, composition)) = typed.filter(|_| chat_box.focused()) else {
-        pen.text(hud, x, y, &crate::i18n::tr("VERA:ChatBoxHint"), HINT_RGB);
+        if !chat_box.can_type() {
+            pen.panel(hud, input, 0.35, WHITE, PROMPT_BORDER_ALPHA);
+            return;
+        }
+        pen.panel(hud, input, 0.5, WHITE, PROMPT_BORDER_ALPHA);
+        let destination = chat_box.label();
+        let label = label_text(&destination);
+        pen.text(hud, x, y, &label, label_color(&destination));
+        let after = x + pen.font.text_width(&label) as i32 + 6;
+        pen.text(hud, after, y, &crate::i18n::tr("VERA:ChatBoxHint"), TEXT_RGB);
         return;
     };
+    pen.panel(hud, input, TYPING_BACKING_ALPHA, TYPING_BORDER_RGB, 1.0);
     let destination = chat_box.label();
-    let color = match &destination {
-        ChatDestination::All => ChatTab::All.accent(),
-        ChatDestination::Allied => ChatTab::Allied.accent(),
-        ChatDestination::Player(_) => ChatTab::Pm.accent(),
-        ChatDestination::NoPartner | ChatDestination::ReadOnly => HINT_RGB,
-    };
     let label = label_text(&destination);
-    pen.text(hud, x, y, &label, color);
+    pen.text(hud, x, y, &label, label_color(&destination));
     if destination == ChatDestination::ReadOnly {
         return;
     }
     let mut x = x + pen.font.text_width(&label) as i32 + 6;
     // Show the end of a long line: the part nearest the cursor.
-    let room = input.x + input.w - 4 - x;
+    let room = input.x + input.w - 6 - x;
     let mut shown = text.to_string();
-    while pen.font.text_width(&shown) as i32 > room - 24 && !shown.is_empty() {
+    while pen.font.text_width(&shown) as i32 > room - 12 && !shown.is_empty() {
         shown.remove(0);
     }
-    pen.text(hud, x, y, &shown, [1.0; 3]);
+    pen.text(hud, x, y, &shown, TEXT_RGB);
     x += pen.font.text_width(&shown) as i32;
     if let Some(composition) = composition {
         let rgb = crate::app::types::COMPOSITION_RGB.map(|c| f32::from(c) / 255.0);
         pen.text(hud, x, y, composition, rgb);
         x += pen.font.text_width(composition) as i32;
     }
-    pen.text(hud, x, y, "_", [1.0; 3]);
+    pen.fill(
+        hud,
+        BoxRect::new(x + 1, y, 1, pen.font.cell_height().ceil() as i32),
+        TEXT_RGB,
+        1.0,
+        DEPTH_TEXT,
+    );
 }
 
 #[cfg(all(test, tests_app_presentation))]
@@ -372,10 +473,10 @@ mod tests {
         crate::render::bit_font::tests::make_test_font(&glyphs, 4)
     }
 
-    fn line(text: &str) -> ChatLine {
+    fn line(kind: ChatLineKind, sender: Option<&str>, text: &str) -> ChatLine {
         ChatLine {
-            kind: ChatLineKind::Public,
-            sender: Some("Ann".into()),
+            kind,
+            sender: sender.map(Into::into),
             text: text.into(),
             rgb: [1.0, 0.0, 0.0],
             clock_min: 9 * 60 + 5,
@@ -387,17 +488,42 @@ mod tests {
     }
 
     #[test]
-    fn a_line_starts_with_its_stamp_and_a_clickable_name() {
-        let rows = wrap_line(&font(), &line("hi"), 400);
+    fn a_line_starts_with_its_time_and_a_clickable_name_in_the_player_colour() {
+        let rows = wrap_line(&font(), &line(ChatLineKind::Public, Some("Ann"), "hi"), 400);
         assert_eq!(rows.len(), 1);
         assert_eq!(row_text(&rows[0]), "09:05 Ann: hi");
+        assert_eq!(rows[0].1[0].rgb, TIME_RGB);
         assert_eq!(rows[0].1[1].name.as_deref(), Some("Ann"));
+        assert_eq!(rows[0].1[1].rgb, [1.0, 0.0, 0.0]);
+        assert_eq!(rows[0].1[2].rgb, TEXT_RGB);
+    }
+
+    #[test]
+    fn allied_whisper_and_game_lines_take_their_marks() {
+        let font = font();
+        let allied = wrap_line(&font, &line(ChatLineKind::Allied, Some("Ann"), "go"), 400);
+        assert_eq!(allied[0].1[1].rgb, ALLIES_RGB);
+        assert!(row_text(&allied[0]).contains("Ann: go"));
+        let pm = wrap_line(&font, &line(ChatLineKind::PmFrom, Some("Bob"), "hey"), 400);
+        assert!(pm[0].1[1..].iter().all(|run| run.rgb == WHISPER_RGB));
+        assert_eq!(pm[0].1[1].name.as_deref(), Some("Bob"));
+        let system = wrap_line(&font, &line(ChatLineKind::System, None, "Bob left"), 400);
+        assert_eq!(row_text(&system[0]), "09:05 Bob left");
+        assert_eq!(system[0].1[1].rgb, GOLD_RGB);
     }
 
     #[test]
     fn a_long_line_wraps_under_the_name_by_words() {
         let font = font();
-        let rows = wrap_line(&font, &line("one two three four five six seven"), 120);
+        let rows = wrap_line(
+            &font,
+            &line(
+                ChatLineKind::Public,
+                Some("Ann"),
+                "one two three four five six seven",
+            ),
+            120,
+        );
         assert!(rows.len() > 1);
         let indent = font.text_width("09:05 ") as i32;
         for row in &rows[1..] {
@@ -409,10 +535,11 @@ mod tests {
     }
 
     #[test]
-    fn the_box_paints_only_its_tab_lines_and_keeps_names_for_clicks() {
+    fn the_open_box_paints_its_tab_lines_and_keeps_names_for_clicks() {
         let font = font();
         let mut chat_box = ChatBox::new();
-        chat_box.push(line("hello"));
+        chat_box.set_modes(true, false);
+        chat_box.push(line(ChatLineKind::Public, Some("Ann"), "hello"), 0);
         chat_box.open(None);
         let mut hud = TextHud::default();
         hud.begin();
@@ -436,5 +563,26 @@ mod tests {
                 .log
                 .contains(drawn.names[0].0.x, drawn.names[0].0.y)
         );
+    }
+
+    #[test]
+    fn the_idle_box_paints_nothing() {
+        let font = font();
+        let chat_box = ChatBox::new();
+        let mut hud = TextHud::default();
+        hud.begin();
+        let drawn = draw_chat_box(
+            &font,
+            &chat_box,
+            BoxRect::new(0, 0, 800, 600),
+            None,
+            0,
+            [0.0; 2],
+            &mut hud,
+        );
+        hud.finish(&font);
+        assert_eq!(drawn.layout.alpha, 0.0);
+        assert_eq!(hud.glyphs().count(), 0);
+        assert_eq!(hud.boxes().count(), 0);
     }
 }

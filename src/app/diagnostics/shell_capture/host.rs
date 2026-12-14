@@ -349,6 +349,7 @@ impl<'a> ShellFrontendView<'a> {
             scroll_text: self.multiplayer_shell_runtime.scroll_text(mode),
             replays_playing: self.replays.playing(),
             keyboard_dialog_open: self.main_menu.keyboard_dialog().is_some(),
+            online_pages: false,
         }
     }
 
@@ -455,6 +456,7 @@ impl ShellFrontendMut<'_> {
             scroll_text: self.multiplayer_shell_runtime.scroll_text(mode),
             replays_playing: self.replays.playing(),
             keyboard_dialog_open: self.main_menu.keyboard_dialog().is_some(),
+            online_pages: false,
         }
     }
 

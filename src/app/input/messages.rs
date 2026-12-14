@@ -1299,13 +1299,16 @@ pub fn post_chat_line_kind(
         return;
     };
     if let Some(mode) = ctx.messages.chat_box_mode {
-        ctx.messages.chat_box.push(crate::ui::chat_box::ChatLine {
-            kind,
-            sender: Some(name.to_string()),
-            text: text.to_string(),
-            rgb,
-            clock_min: local_clock_min(),
-        });
+        ctx.messages.chat_box.push(
+            crate::ui::chat_box::ChatLine {
+                kind,
+                sender: Some(name.to_string()),
+                text: text.to_string(),
+                rgb,
+                clock_min: local_clock_min(),
+            },
+            ctx.now_ms,
+        );
         if mode != crate::ui::main_menu_dialogs::options::ChatBoxTopLeft::Classic {
             sounds.push(UiSound::IncomingMessage);
             return;
@@ -1384,6 +1387,24 @@ pub fn post_observer_refusal(
 /// reply hint because that dialog is only available outside the match.
 pub fn post_wol_row(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
     post_grey_row(ctx, None, sounds, text, false);
+}
+
+/// A page received in a match (`0x007A92F9..0x007A93DC`): a Grey row
+/// `(pager) text`. VERA's chat box takes it as a PM instead, so it can be
+/// answered with `/r` or from the PM tab.
+pub fn post_wol_page(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, pager: &str, text: &str) {
+    if ctx.messages.chat_box_on() {
+        post_chat_line_kind(
+            ctx,
+            sounds,
+            pager,
+            text,
+            crate::ui::chat_box::ChatTab::Pm.accent(),
+            crate::ui::chat_box::ChatLineKind::PmFrom,
+        );
+        return;
+    }
+    post_wol_row(ctx, sounds, &format!("({pager}) {text}"));
 }
 
 /// The WOL NetStatus sink's lost connection in a match (`0x007AA7C0..`):
@@ -1719,13 +1740,16 @@ fn post_message_inner(
         let text = csf
             .map(|table| table.text(post.text))
             .unwrap_or(std::borrow::Cow::Borrowed(post.text));
-        messages.chat_box.push(crate::ui::chat_box::ChatLine {
-            kind: crate::ui::chat_box::ChatLineKind::System,
-            sender: post.prefix.map(str::to_string),
-            text: text.into_owned(),
-            rgb: post.rgb,
-            clock_min: local_clock_min(),
-        });
+        messages.chat_box.push(
+            crate::ui::chat_box::ChatLine {
+                kind: crate::ui::chat_box::ChatLineKind::System,
+                sender: post.prefix.map(str::to_string),
+                text: text.into_owned(),
+                rgb: post.rgb,
+                clock_min: local_clock_min(),
+            },
+            now_ms,
+        );
         if mode == crate::ui::main_menu_dialogs::options::ChatBoxTopLeft::Hidden {
             if !post.silent {
                 sounds.push(UiSound::IncomingMessage);

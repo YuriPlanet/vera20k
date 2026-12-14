@@ -62,6 +62,9 @@ pub struct ChatEffects {
     /// True when opening skirmish chat or pressing Esc with a skirmish spawn
     /// armed should cancel the armed spawn order.
     pub cancel_skirmish_spawn: bool,
+    /// VERA's chat box: PMs to players outside the match, `(name, text)`,
+    /// for the online service's page.
+    pub pages: Vec<(String, String)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1332,6 +1335,7 @@ pub fn open_box(
     let chat_box = ctx.messages.chat_box_mut();
     chat_box.open(tab);
     chat_box.set_players(box_player_names(session));
+    chat_box.set_own_name(&box_own_name(session));
     let font = ctx.bit_font;
     let (list, chat) = ctx.messages.list_and_chat_mut();
     if list.editing() {
@@ -1355,9 +1359,9 @@ pub fn open_box(
     true
 }
 
-/// A left click on the chat box (`hit`, at x, y): a tab shows it, the
-/// expand button makes the log taller, the grip starts a resize, the input
-/// bar or a name opens the input, a name with a PM to that player.
+/// A left click on the chat box (`hit`): a tab shows it, the Chat button
+/// pins the box open, the prompt or a name opens the input, a name with a
+/// PM to that player.
 #[allow(clippy::too_many_arguments)]
 pub fn box_pointer(
     ctx: &mut MessageCtx<'_>,
@@ -1365,30 +1369,31 @@ pub fn box_pointer(
     strings: &Strings,
     session_mode: SessionMode,
     hit: ChatBoxHit,
-    x: i32,
-    y: i32,
     effects: &mut ChatEffects,
 ) {
+    let now_ms = ctx.now_ms;
+    if hit == ChatBoxHit::Button {
+        ctx.messages.chat_box_mut().toggle_pinned(now_ms);
+        return;
+    }
     // Outside a network match the box only shows lines: nothing typed in
     // it could be sent.
     if !session_mode.is_network() {
         match hit {
-            ChatBoxHit::Expand => ctx.messages.chat_box_mut().toggle_tall(),
-            ChatBoxHit::Grip => ctx.messages.chat_box_mut().begin_resize(x, y),
             ChatBoxHit::Tab(tab) => ctx.messages.chat_box_mut().select_tab(tab),
-            ChatBoxHit::Input | ChatBoxHit::Name(_) | ChatBoxHit::Frame => {}
+            ChatBoxHit::Input => ctx.messages.chat_box_mut().toggle_pinned(now_ms),
+            ChatBoxHit::Button | ChatBoxHit::Name(_) | ChatBoxHit::Frame => {}
         }
         return;
     }
     match hit {
         ChatBoxHit::Tab(tab) => {
-            open_box(ctx, session, strings, Some(tab), effects);
+            if ctx.messages.chat_box().focused() {
+                open_box(ctx, session, strings, Some(tab), effects);
+            } else {
+                ctx.messages.chat_box_mut().select_tab(tab);
+            }
         }
-        ChatBoxHit::Expand => {
-            ctx.messages.chat_box_mut().toggle_tall();
-            open_box(ctx, session, strings, None, effects);
-        }
-        ChatBoxHit::Grip => ctx.messages.chat_box_mut().begin_resize(x, y),
         ChatBoxHit::Input => {
             open_box(ctx, session, strings, None, effects);
         }
@@ -1396,7 +1401,7 @@ pub fn box_pointer(
             ctx.messages.chat_box_mut().click_name(&name);
             open_box(ctx, session, strings, None, effects);
         }
-        ChatBoxHit::Frame => {}
+        ChatBoxHit::Button | ChatBoxHit::Frame => {}
     }
 }
 
@@ -1426,6 +1431,13 @@ fn box_players(session: &MatchSession) -> Vec<(usize, String)> {
         .collect()
 }
 
+/// The local player's name, which `/w` refuses.
+fn box_own_name(session: &MatchSession) -> String {
+    crate::app::match_runtime::network_match::local_source(session)
+        .map(|source| crate::app::match_runtime::network_match::participant_name(session, source))
+        .unwrap_or_default()
+}
+
 /// The names `/w` can take, for the label in front of the box's input.
 pub fn box_player_names(session: &MatchSession) -> Vec<String> {
     box_players(session)
@@ -1453,6 +1465,7 @@ fn box_input(
             let players = box_players(session);
             let names: Vec<&str> = players.iter().map(|(_, name)| name.as_str()).collect();
             let chat_box = ctx.messages.chat_box_mut();
+            chat_box.set_own_name(&box_own_name(session));
             // The edit ends a sent line with a space; a line that comes back
             // after an error must not gain one each time.
             chat_box.set_draft(text.trim_end());
@@ -1465,6 +1478,7 @@ fn box_input(
                         session_mode,
                         strings,
                         &mut effects.sounds,
+                        &mut effects.pages,
                         &players,
                         &line,
                     );
@@ -1499,6 +1513,7 @@ fn send_box(
     session_mode: SessionMode,
     strings: &Strings,
     sounds: &mut UiSounds,
+    pages: &mut Vec<(String, String)>,
     players: &[(usize, String)],
     line: &ChatSend,
 ) {
@@ -1527,22 +1542,25 @@ fn send_box(
             if !session_mode.is_network() {
                 return;
             }
-            // The native observer gate: a player who is out may not whisper
-            // to one who still plays.
-            if ctx
-                .sim_runtime
-                .runtime()
-                .is_some_and(|runtime| runtime.simulation.local_player_defeated())
-            {
-                crate::app::input::messages::post_observer_refusal(ctx, strings, sounds);
-                return;
-            }
             let recipients: Vec<usize> = players
                 .iter()
                 .filter(|(_, name)| name == to)
                 .map(|(source, _)| *source)
                 .collect();
+            // The native observer gate: a player who is out may not whisper
+            // to one who still plays. A page to someone outside the match
+            // is not chat in it.
+            if !recipients.is_empty()
+                && ctx
+                    .sim_runtime
+                    .runtime()
+                    .is_some_and(|runtime| runtime.simulation.local_player_defeated())
+            {
+                crate::app::input::messages::post_observer_refusal(ctx, strings, sounds);
+                return;
+            }
             // A private line goes to exactly one player: none means they
+            // are outside the match (online, the service pages them) or
             // left, two means the name does not say which.
             match recipients.as_slice() {
                 [_] => session.request_chat(
@@ -1550,6 +1568,9 @@ fn send_box(
                     line.text.clone(),
                     crate::net::lan_messages::ingame::ChatScope::Private,
                 ),
+                [] if ctx.messages.chat_box().online_pm() => {
+                    pages.push((to.clone(), line.text.clone()));
+                }
                 [] => {
                     box_error(ctx, &ChatBoxError::UnknownPlayer(to.clone()));
                     return;
@@ -1593,6 +1614,7 @@ fn box_error(ctx: &mut MessageCtx<'_>, error: &ChatBoxError) {
         ChatBoxError::UnknownPlayer(name) => {
             crate::i18n::tr("VERA:ChatBoxUnknownPlayer").replace("{name}", name)
         }
+        ChatBoxError::Yourself => crate::i18n::tr("VERA:ChatBoxYourself"),
         ChatBoxError::MissingPlayer => crate::i18n::tr("VERA:ChatBoxMissingPlayer"),
         ChatBoxError::NoReplyTarget => crate::i18n::tr("VERA:ChatBoxNoReply"),
         ChatBoxError::NoPmPartner => crate::i18n::tr("VERA:ChatBoxNoPmPartner"),
@@ -1605,15 +1627,17 @@ fn box_error(ctx: &mut MessageCtx<'_>, error: &ChatBoxError) {
 /// A line on the chat box's System tab.
 fn box_system_line(ctx: &mut MessageCtx<'_>, text: String) {
     let clock_min = crate::app::input::messages::local_clock_min();
-    ctx.messages
-        .chat_box_mut()
-        .push(crate::ui::chat_box::ChatLine {
+    let now_ms = ctx.now_ms;
+    ctx.messages.chat_box_mut().push(
+        crate::ui::chat_box::ChatLine {
             kind: ChatLineKind::System,
             sender: None,
             text,
             rgb: crate::ui::chat_box::ChatTab::System.accent(),
             clock_min,
-        });
+        },
+        now_ms,
+    );
 }
 
 fn local_house(sim_runtime: &SimHost) -> Option<InternedId> {

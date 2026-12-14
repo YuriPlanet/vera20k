@@ -1,12 +1,20 @@
-//! VERA's experimental in-match chat box: the tabbed box at the bottom left of
-//! the match screen that the Experimental option "New chat box" turns on.
+//! VERA's experimental in-match chat box: the chat panel at the bottom left
+//! of the match screen that the Experimental option "New chat box" turns on.
 //! gamemd has no such box; with the option off the native MessageList
-//! ([`crate::ui::messages`]) is the only chat.
+//! ([`crate::ui::messages`]) is the only chat. It follows the browser build's
+//! match chat panel (docs: chat box design handoff, 2026-12-14).
 //!
-//! This is the box's model: its lines, tabs, unread counts, per-player mute,
-//! the destination label and the `/w`, `/pm` and `/r` commands, and whether it
-//! shows in full or idle. Pure: the clock (`now_ms`) and the local time of
-//! day (`clock_min`) are injected, and drawing, keys and sending are the app's.
+//! This is the box's model: its lines, tabs, unread marks, per-player mute,
+//! the destination label, the `/w`, `/pm` and `/r` commands, and its states:
+//! - closed: the lines of the last [`CHAT_BOX_FADE_MS`] with no backing, over
+//!   the bottom row (the Chat button and the prompt);
+//! - open: hovered, pinned or typing; the tabs and the selected tab's history
+//!   on a dark backing;
+//! - idle: closed with no line on show for [`CHAT_BOX_IDLE_MS`]; nothing
+//!   drawn and nothing taken from the battlefield.
+//!
+//! Pure: the clock (`now_ms`) and the local time of day (`clock_min`) are
+//! injected, and drawing, keys and sending are the app's.
 //!
 //! ## Dependency rules
 //! - ui/ module: std only — no render/, assets/, audio/, net/.
@@ -15,16 +23,19 @@ use std::collections::{BTreeSet, VecDeque};
 
 /// How many lines the box keeps, over all tabs; the oldest drops first.
 pub const CHAT_BOX_SCROLLBACK: usize = 200;
-/// Lines the idle box shows, and the full box's log, at the normal height.
-pub const CHAT_BOX_IDLE_LINES: usize = 5;
-/// Lines the log shows once the expand button has made it taller.
-pub const CHAT_BOX_TALL_LINES: usize = 12;
-/// How long the full box stays after a send or a cancel before it goes idle.
-pub const CHAT_BOX_IDLE_DELAY_MS: u64 = 3_000;
-/// The box's size limits in pixels, and its starting size.
-pub const CHAT_BOX_MIN_SIZE: (i32, i32) = (260, 120);
-pub const CHAT_BOX_MAX_SIZE: (i32, i32) = (720, 520);
-pub const CHAT_BOX_DEFAULT_SIZE: (i32, i32) = (380, 170);
+/// How long a line shows in the closed box after it arrives.
+pub const CHAT_BOX_FADE_MS: u64 = 20_000;
+/// How long the closed box keeps its bottom row after its last line faded,
+/// or after it was last open, before it goes idle.
+pub const CHAT_BOX_IDLE_MS: u64 = 6_000;
+/// How long the box takes to appear or vanish.
+pub const CHAT_BOX_FADE_IN_MS: u64 = 400;
+/// The most lines the closed box shows.
+pub const CHAT_BOX_RECENT_LINES: usize = 5;
+/// The open box's history height, in lines, the same under every tab.
+pub const CHAT_BOX_HISTORY_LINES: usize = 8;
+/// The box's widest width in pixels.
+pub const CHAT_BOX_WIDTH: i32 = 480;
 
 /// A tab of the box, left to right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -34,21 +45,22 @@ pub enum ChatTab {
     All,
     /// Chat sent to the player's team.
     Allied,
+    /// The player's private messages, with players in the match and, online,
+    /// with anyone the service can page.
+    Pm,
     /// The read-only log of system and game messages.
     System,
-    /// The player's private messages with every player.
-    Pm,
 }
 
 impl ChatTab {
-    pub const ALL: [ChatTab; 4] = [ChatTab::All, ChatTab::Allied, ChatTab::System, ChatTab::Pm];
+    pub const ALL: [ChatTab; 4] = [ChatTab::All, ChatTab::Allied, ChatTab::Pm, ChatTab::System];
 
     pub fn index(self) -> usize {
         match self {
             ChatTab::All => 0,
             ChatTab::Allied => 1,
-            ChatTab::System => 2,
-            ChatTab::Pm => 3,
+            ChatTab::Pm => 2,
+            ChatTab::System => 3,
         }
     }
 
@@ -57,16 +69,53 @@ impl ChatTab {
         self != ChatTab::System
     }
 
-    /// The tab's accent colour, on its label and on its lines elsewhere.
+    /// The tab's accent colour, on its lines and its target label.
     pub fn accent(self) -> [f32; 3] {
         match self {
-            ChatTab::All => [0.92, 0.92, 0.92],
-            ChatTab::Allied => [0.45, 0.85, 0.45],
-            ChatTab::System => [0.95, 0.80, 0.35],
-            ChatTab::Pm => [0.85, 0.55, 0.95],
+            ChatTab::All => TEXT_RGB,
+            ChatTab::Allied => ALLIES_RGB,
+            ChatTab::Pm => WHISPER_RGB,
+            ChatTab::System => GOLD_RGB,
         }
     }
 }
+
+const fn hex(value: u32) -> [f32; 3] {
+    [
+        ((value >> 16) & 0xFF) as f32 / 255.0,
+        ((value >> 8) & 0xFF) as f32 / 255.0,
+        (value & 0xFF) as f32 / 255.0,
+    ]
+}
+
+/// The panel's colours (design handoff "Tokens in use").
+pub const TEXT_RGB: [f32; 3] = hex(0xF0F0F0);
+pub const TIME_RGB: [f32; 3] = hex(0xA8A8A8);
+/// System rows, the selected tab and the unread dot.
+pub const GOLD_RGB: [f32; 3] = hex(0xF2D34B);
+/// Allied lines and the target label.
+pub const ALLIES_RGB: [f32; 3] = hex(0x8FD18A);
+pub const WHISPER_RGB: [f32; 3] = hex(0xE59CFF);
+/// The typing field's border.
+pub const TYPING_BORDER_RGB: [f32; 3] = hex(0xC9A227);
+/// The backing of the open history and of the typing row.
+pub const BACKING_RGB: [f32; 3] = hex(0x0A0A0E);
+pub const HISTORY_BACKING_ALPHA: f32 = 0.72;
+pub const TYPING_BACKING_ALPHA: f32 = 0.85;
+pub const BORDER_ALPHA: f32 = 0.18;
+pub const PROMPT_BORDER_ALPHA: f32 = 0.12;
+/// Player colours by the game's colour index 0–7, lightened for the dark
+/// panel.
+pub const PLAYER_RGB: [[f32; 3]; 8] = [
+    hex(0xF4DC4C),
+    hex(0xFF5A50),
+    hex(0x6A9CFF),
+    hex(0x5FD35A),
+    hex(0xFFA64D),
+    hex(0x5ED6E0),
+    hex(0xB47CFF),
+    hex(0xFF8FD2),
+];
 
 /// What a line is, which decides the tabs it shows on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +170,7 @@ pub struct ChatLine {
 }
 
 impl ChatLine {
-    /// The dimmed timestamp in front of the line, `HH:MM`.
+    /// The grey timestamp in front of the line, `HH:MM`.
     pub fn stamp(&self) -> String {
         let min = self.clock_min % (24 * 60);
         format!("{:02}:{:02}", min / 60, min % 60)
@@ -145,8 +194,11 @@ pub enum ChatDestination {
 /// keeps the typed text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatBoxError {
-    /// `/w` or `/pm` named no player in the match.
+    /// `/w` or `/pm` named no player in the match, with no online service
+    /// to page them through.
     UnknownPlayer(String),
+    /// `/w` or `/pm` naming the local player.
+    Yourself,
     /// `/w` or `/pm` without a name.
     MissingPlayer,
     /// `/r` with no one to reply to.
@@ -179,7 +231,7 @@ fn command(draft: &str) -> Option<Command<'_>> {
         None => (rest, ""),
     };
     match word.to_ascii_lowercase().as_str() {
-        "w" | "pm" => Some(Command::Whisper(tail)),
+        "w" | "pm" | "page" => Some(Command::Whisper(tail)),
         "r" => Some(Command::Reply(tail)),
         _ => None,
     }
@@ -208,10 +260,21 @@ fn match_player<'a, 'p>(rest: &'a str, players: &[&'p str]) -> Option<(&'p str, 
     best
 }
 
-/// The box: its log, tabs and whether it shows in full.
+/// Online, a name that is no player in the match: the first word, which the
+/// service's page takes, and the text after it. Only once a space ends it.
+fn outside_player(rest: &str) -> Option<(&str, &str)> {
+    let rest = rest.trim_start();
+    let at = rest.find(' ')?;
+    let (name, tail) = rest.split_at(at);
+    (!name.is_empty()).then(|| (name, &tail[1..]))
+}
+
+/// The box: its log, tabs and states.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatBox {
     lines: VecDeque<ChatLine>,
+    /// When each line of `lines` arrived, on the box's clock.
+    arrived: VecDeque<u64>,
     tab: ChatTab,
     unread: [u32; 4],
     /// Muted player names, lower-case.
@@ -222,19 +285,25 @@ pub struct ChatBox {
     partner: Option<String>,
     /// The input has focus: typing goes to the box and game hotkeys pause.
     focused: bool,
-    /// After a send or cancel, the full box stays until this time.
-    full_until_ms: Option<u64>,
-    tall: bool,
-    size: (i32, i32),
+    /// The Chat button pinned the box open.
+    pinned: bool,
+    /// The game's cursor is over the shown box.
+    hovered: bool,
+    /// When the box last stopped being open.
+    closed_at_ms: Option<u64>,
     draft: String,
     /// Where the box was last drawn, for clicks.
     layout: Option<ChatBoxLayout>,
     /// The names drawn in the log, for a click on a name.
     names: Vec<(BoxRect, String)>,
-    /// A drag on the resize grip: where it started and the size then.
-    resize_from: Option<((i32, i32), (i32, i32))>,
     /// The other players' names, as `/w` takes them.
     players: Vec<String>,
+    /// The local player's own name, which `/w` refuses.
+    own_name: String,
+    /// A network match: the box takes typing (otherwise it only shows lines).
+    can_type: bool,
+    /// An online match with the service's pages: `/w` reaches anyone online.
+    online_pm: bool,
 }
 
 /// A rectangle in screen pixels.
@@ -256,39 +325,56 @@ impl BoxRect {
     }
 }
 
+/// The text sizes the layout needs from the font.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChatBoxMetrics {
+    pub line_height: i32,
+    /// The Chat (or Messages) button's label width.
+    pub button_text: i32,
+    /// Each tab's label width, unread dot included.
+    pub tab_text: [i32; 4],
+}
+
 /// Where the box's parts land on the screen this frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ChatBoxLayout {
+    /// Everything the box covers now.
     pub frame: BoxRect,
-    /// The full box's tab bar, its tabs left to right, its expand button and
-    /// its resize grip; None while idle.
+    /// The open box's tabs, left to right in [`ChatTab::ALL`] order.
     pub tabs: Option<[BoxRect; 4]>,
-    pub expand: Option<BoxRect>,
-    pub grip: Option<BoxRect>,
+    /// The lines: the open box's history panel, or the closed box's recent
+    /// lines (no backing).
     pub log: BoxRect,
+    /// The bottom row's Chat button and prompt (the input while typing).
+    pub button: BoxRect,
     pub input: BoxRect,
+    /// The box is open: hovered, pinned or typing.
     pub full: bool,
     pub line_height: i32,
     /// Lines the log shows.
     pub lines: usize,
+    /// How visible the box is, 0 (idle) to 1.
+    pub alpha: f32,
 }
 
 /// What a click on the box landed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatBoxHit {
     Tab(ChatTab),
-    Expand,
-    Grip,
+    /// The Chat button: pins the box open, or unpins it.
+    Button,
     Input,
     /// A player's name in the log.
     Name(String),
-    /// Elsewhere on the full box.
+    /// Elsewhere on the open box.
     Frame,
 }
 
 /// Space between the box and the battlefield's edges, and inside the box.
 const CHAT_BOX_MARGIN: i32 = 8;
 const CHAT_BOX_PAD: i32 = 4;
+/// Space between the button and the prompt, and between tabs.
+const CHAT_BOX_GAP: i32 = 4;
 
 impl Default for ChatBox {
     fn default() -> Self {
@@ -300,20 +386,23 @@ impl ChatBox {
     pub fn new() -> Self {
         Self {
             lines: VecDeque::new(),
+            arrived: VecDeque::new(),
             tab: ChatTab::All,
             unread: [0; 4],
             muted: BTreeSet::new(),
             reply_to: None,
             partner: None,
             focused: false,
-            full_until_ms: None,
-            tall: false,
-            size: CHAT_BOX_DEFAULT_SIZE,
+            pinned: false,
+            hovered: false,
+            closed_at_ms: None,
             draft: String::new(),
             layout: None,
             names: Vec::new(),
-            resize_from: None,
             players: Vec::new(),
+            own_name: String::new(),
+            can_type: false,
+            online_pm: false,
         }
     }
 
@@ -329,104 +418,142 @@ impl ChatBox {
         self.focused
     }
 
-    /// Whether the full box shows, with its tabs and a solid background;
-    /// otherwise it is idle: the last lines, the input bar and click-through.
-    pub fn full(&self, now_ms: u64) -> bool {
-        self.focused || self.full_until_ms.is_some_and(|until| now_ms < until)
+    pub fn pinned(&self) -> bool {
+        self.pinned
     }
 
-    pub fn tall(&self) -> bool {
-        self.tall
+    /// Whether the box is open (tabs and history): hovered, pinned or typing.
+    pub fn full(&self, _now_ms: u64) -> bool {
+        self.focused || self.pinned || self.hovered
     }
 
-    pub fn toggle_tall(&mut self) {
-        self.tall = !self.tall;
+    /// What the match lets the box do: type (a network match) and page
+    /// players outside the match (an online match).
+    pub fn set_modes(&mut self, can_type: bool, online_pm: bool) {
+        self.can_type = can_type;
+        self.online_pm = can_type && online_pm;
     }
 
-    pub fn size(&self) -> (i32, i32) {
-        self.size
+    pub fn can_type(&self) -> bool {
+        self.can_type
     }
 
-    /// The resize grip: the box keeps its bottom-left corner and takes the
-    /// new size within the limits.
-    pub fn resize(&mut self, width: i32, height: i32) {
-        self.size = (
-            width.clamp(CHAT_BOX_MIN_SIZE.0, CHAT_BOX_MAX_SIZE.0),
-            height.clamp(CHAT_BOX_MIN_SIZE.1, CHAT_BOX_MAX_SIZE.1),
-        );
+    pub fn online_pm(&self) -> bool {
+        self.online_pm
     }
 
-    /// How many lines the log shows now: five while idle; in full, as many
-    /// as the box's height holds, or more once expanded.
-    pub fn line_count(&self, now_ms: u64) -> usize {
-        self.lines_for(self.full(now_ms), 19)
+    /// The game's cursor moved: whether it is over the shown box.
+    pub fn set_hovered(&mut self, hovered: bool, now_ms: u64) {
+        let was = self.full(now_ms);
+        self.hovered = hovered;
+        self.note_close(was, now_ms);
     }
 
-    fn lines_for(&self, full: bool, line_height: i32) -> usize {
-        if !full {
-            return CHAT_BOX_IDLE_LINES;
+    /// The Chat button: pins the box open, or lets it close.
+    pub fn toggle_pinned(&mut self, now_ms: u64) {
+        let was = self.full(now_ms);
+        self.pinned = !self.pinned;
+        self.note_close(was, now_ms);
+    }
+
+    fn note_close(&mut self, was_open: bool, now_ms: u64) {
+        if was_open && !self.full(now_ms) {
+            self.closed_at_ms = Some(now_ms);
         }
-        let bars = 2 * (line_height + 6) + 2 * CHAT_BOX_PAD;
-        let fits = usize::try_from((self.size.1 - bars) / line_height.max(1)).unwrap_or(0);
-        let lines = fits.max(CHAT_BOX_IDLE_LINES);
-        if self.tall {
-            lines.max(CHAT_BOX_TALL_LINES)
+    }
+
+    /// When the closed box last had something to show: its newest line's
+    /// fade, or its last close.
+    fn shown_until(&self) -> Option<u64> {
+        let faded = self.arrived.back().map(|at| at + CHAT_BOX_FADE_MS);
+        faded.max(self.closed_at_ms)
+    }
+
+    /// How visible the box is at `now_ms`: 1 while open or with something
+    /// to show, fading to 0 once idle.
+    pub fn alpha(&self, now_ms: u64) -> f32 {
+        if self.full(now_ms) {
+            return 1.0;
+        }
+        let Some(until) = self.shown_until() else {
+            return 0.0;
+        };
+        let idle_at = until + CHAT_BOX_IDLE_MS;
+        if now_ms < idle_at {
+            return 1.0;
+        }
+        let gone = now_ms - idle_at;
+        if gone >= CHAT_BOX_FADE_IN_MS {
+            0.0
         } else {
-            lines
+            1.0 - gone as f32 / CHAT_BOX_FADE_IN_MS as f32
         }
     }
 
-    /// The box's place on the battlefield `tactical` (x, y, w, h): anchored
-    /// to its bottom-left corner, growing up and to the right, and never
-    /// past the battlefield's edges.
-    pub fn layout(&self, tactical: BoxRect, line_height: i32, now_ms: u64) -> ChatBoxLayout {
-        let line_height = line_height.max(1);
+    /// Whether the box is drawn and takes clicks.
+    pub fn visible(&self, now_ms: u64) -> bool {
+        self.alpha(now_ms) > 0.0
+    }
+
+    /// The box's place on the battlefield `tactical`: anchored to its
+    /// bottom-left corner, growing up, and never past its edges.
+    pub fn layout(&self, tactical: BoxRect, metrics: ChatBoxMetrics, now_ms: u64) -> ChatBoxLayout {
+        let line_height = metrics.line_height.max(1);
         let full = self.full(now_ms);
-        let bar = line_height + 6;
-        let width = self
-            .size
-            .0
+        let bar = line_height + 2 * CHAT_BOX_PAD;
+        let width = CHAT_BOX_WIDTH
             .min(tactical.w - 2 * CHAT_BOX_MARGIN)
             .max(bar * 6);
-        let room = tactical.h - 2 * CHAT_BOX_MARGIN;
-        let fixed = bar + 2 * CHAT_BOX_PAD + if full { bar } else { 0 };
-        let most = usize::try_from((room - fixed) / line_height)
-            .unwrap_or(0)
-            .max(1);
-        let lines = self.lines_for(full, line_height).min(most);
-        let log_height = i32::try_from(lines).unwrap_or(0) * line_height + 2 * CHAT_BOX_PAD;
-        let height = log_height + bar + if full { bar } else { 0 };
         let x = tactical.x + CHAT_BOX_MARGIN;
         let bottom = tactical.y + tactical.h - CHAT_BOX_MARGIN;
-        let top = bottom - height;
-        let frame = BoxRect::new(x, top, width, height);
-        let input = BoxRect::new(x, bottom - bar, width, bar);
-        let log = BoxRect::new(x, input.y - log_height, width, log_height);
-        let (tabs, expand, grip) = if full {
-            let grip = BoxRect::new(x + width - bar, top, bar, bar);
-            let expand = BoxRect::new(grip.x - bar, top, bar, bar);
-            let tab_w = (expand.x - x) / 4;
-            let tabs = [0, 1, 2, 3].map(|n| BoxRect::new(x + n * tab_w, top, tab_w, bar));
-            (Some(tabs), Some(expand), Some(grip))
+        let button_w = metrics.button_text + 4 * CHAT_BOX_PAD;
+        let button = BoxRect::new(x, bottom - bar, button_w, bar);
+        let input_x = button.x + button.w + CHAT_BOX_GAP;
+        let input = BoxRect::new(input_x, bottom - bar, x + width - input_x, bar);
+        let room = tactical.h - 2 * CHAT_BOX_MARGIN - bar - CHAT_BOX_GAP;
+        let lines = if full {
+            let most = usize::try_from((room - bar - 2 * CHAT_BOX_PAD) / line_height)
+                .unwrap_or(0)
+                .max(1);
+            CHAT_BOX_HISTORY_LINES.min(most)
         } else {
-            (None, None, None)
+            self.recent_lines(now_ms, CHAT_BOX_RECENT_LINES).len()
         };
+        let log_h = i32::try_from(lines).unwrap_or(0) * line_height
+            + if full { 2 * CHAT_BOX_PAD } else { 0 };
+        let log = BoxRect::new(x, button.y - CHAT_BOX_GAP - log_h, width, log_h);
+        let tabs = full.then(|| {
+            let y = log.y - bar;
+            let mut left = x;
+            metrics.tab_text.map(|text| {
+                let rect = BoxRect::new(left, y, text + 4 * CHAT_BOX_PAD, bar);
+                left += rect.w + 2;
+                rect
+            })
+        });
+        let top = tabs.map_or(log.y, |tabs| tabs[0].y);
+        let frame = BoxRect::new(x, top, width, bottom - top);
         ChatBoxLayout {
             frame,
             tabs,
-            expand,
-            grip,
             log,
+            button,
             input,
             full,
             line_height,
             lines,
+            alpha: self.alpha(now_ms),
         }
     }
 
     /// The other players in the match, for the input's label.
     pub fn set_players(&mut self, players: Vec<String>) {
         self.players = players;
+    }
+
+    /// The local player's own name: a PM to it is refused, not sent.
+    pub fn set_own_name(&mut self, name: &str) {
+        self.own_name = name.to_string();
     }
 
     /// Where the line being typed goes now.
@@ -445,24 +572,24 @@ impl ChatBox {
     pub fn clear_drawn(&mut self) {
         self.layout = None;
         self.names.clear();
-        self.resize_from = None;
     }
 
-    /// What a click at (x, y) lands on. The idle box takes clicks only on
-    /// its input bar; the rest passes through to the battlefield.
+    /// What a click at (x, y) lands on. The closed box takes clicks only on
+    /// its bottom row, the idle box none; the rest passes through to the
+    /// battlefield.
     pub fn hit(&self, x: i32, y: i32) -> Option<ChatBoxHit> {
         let layout = self.layout.as_ref()?;
+        if layout.alpha <= 0.0 {
+            return None;
+        }
+        if layout.button.contains(x, y) {
+            return Some(ChatBoxHit::Button);
+        }
         if layout.input.contains(x, y) {
             return Some(ChatBoxHit::Input);
         }
         if !layout.full || !layout.frame.contains(x, y) {
             return None;
-        }
-        if layout.grip.is_some_and(|grip| grip.contains(x, y)) {
-            return Some(ChatBoxHit::Grip);
-        }
-        if layout.expand.is_some_and(|expand| expand.contains(x, y)) {
-            return Some(ChatBoxHit::Expand);
         }
         if let Some(tabs) = layout.tabs
             && let Some(n) = tabs.iter().position(|tab| tab.contains(x, y))
@@ -473,26 +600,6 @@ impl ChatBox {
             return Some(ChatBoxHit::Name(name.clone()));
         }
         Some(ChatBoxHit::Frame)
-    }
-
-    /// A press on the resize grip at (x, y).
-    pub fn begin_resize(&mut self, x: i32, y: i32) {
-        self.resize_from = Some(((x, y), self.size));
-    }
-
-    pub fn resizing(&self) -> bool {
-        self.resize_from.is_some()
-    }
-
-    /// The grip dragged to (x, y): right widens, up heightens.
-    pub fn drag_resize(&mut self, x: i32, y: i32) {
-        if let Some(((x0, y0), (w, h))) = self.resize_from {
-            self.resize(w + (x - x0), h - (y - y0));
-        }
-    }
-
-    pub fn end_resize(&mut self) {
-        self.resize_from = None;
     }
 
     pub fn draft(&self) -> &str {
@@ -516,9 +623,10 @@ impl ChatBox {
         }
     }
 
-    /// Adds a line unless its sender is muted (system lines always show).
-    /// Tabs other than the one in view that show it count it as unread.
-    pub fn push(&mut self, line: ChatLine) -> bool {
+    /// Adds a line that arrived at `now_ms`, unless its sender is muted
+    /// (system lines always show). Tabs other than the one in view that show
+    /// it are marked unread.
+    pub fn push(&mut self, line: ChatLine, now_ms: u64) -> bool {
         if line.kind != ChatLineKind::System
             && line
                 .sender
@@ -540,8 +648,10 @@ impl ChatBox {
         }
         if self.lines.len() == CHAT_BOX_SCROLLBACK {
             self.lines.pop_front();
+            self.arrived.pop_front();
         }
         self.lines.push_back(line);
+        self.arrived.push_back(now_ms);
         true
     }
 
@@ -558,18 +668,33 @@ impl ChatBox {
         out
     }
 
-    /// Shows `tab` and clears its unread count.
+    /// The closed box's lines: up to `count` of any kind that arrived in the
+    /// last [`CHAT_BOX_FADE_MS`], oldest first.
+    pub fn recent_lines(&self, now_ms: u64, count: usize) -> Vec<&ChatLine> {
+        let mut out: Vec<&ChatLine> = self
+            .lines
+            .iter()
+            .zip(&self.arrived)
+            .rev()
+            .take_while(|(_, at)| now_ms < **at + CHAT_BOX_FADE_MS)
+            .map(|(line, _)| line)
+            .take(count)
+            .collect();
+        out.reverse();
+        out
+    }
+
+    /// Shows `tab` and clears its unread mark.
     pub fn select_tab(&mut self, tab: ChatTab) {
         self.tab = tab;
         self.unread[tab.index()] = 0;
     }
 
-    /// A chat key or a click on the input bar: the full box, focused, on
-    /// `tab`, or on the last tab used when None.
+    /// A chat key or a click on the prompt: the open box, typing, on `tab`,
+    /// or on the last tab used when None.
     pub fn open(&mut self, tab: Option<ChatTab>) {
         self.select_tab(tab.unwrap_or(self.tab));
         self.focused = true;
-        self.full_until_ms = None;
     }
 
     /// A click on a player's name: a PM to them, ready to type.
@@ -583,8 +708,7 @@ impl ChatBox {
         self.draft = format!("/w {name} ");
     }
 
-    /// Escape: the input loses focus and the draft goes; the full box stays
-    /// a moment, then goes idle.
+    /// Escape: the input loses focus and the draft goes.
     pub fn cancel(&mut self, now_ms: u64) {
         self.draft.clear();
         self.unfocus(now_ms);
@@ -599,8 +723,9 @@ impl ChatBox {
     }
 
     fn unfocus(&mut self, now_ms: u64) {
+        let was = self.full(now_ms);
         self.focused = false;
-        self.full_until_ms = Some(now_ms.saturating_add(CHAT_BOX_IDLE_DELAY_MS));
+        self.note_close(was, now_ms);
     }
 
     /// The label in front of the input for the current draft and tab, which
@@ -608,7 +733,15 @@ impl ChatBox {
     pub fn destination(&self, players: &[&str]) -> ChatDestination {
         match command(&self.draft) {
             Some(Command::Whisper(rest)) => {
+                if match_player(rest, &[self.own_name.as_str()]).is_some() {
+                    return self.tab_destination();
+                }
                 if let Some((name, _)) = match_player(rest, players) {
+                    return ChatDestination::Player(name.to_string());
+                }
+                if self.online_pm
+                    && let Some((name, _)) = outside_player(rest)
+                {
                     return ChatDestination::Player(name.to_string());
                 }
             }
@@ -619,11 +752,16 @@ impl ChatBox {
             }
             None => {}
         }
+        self.tab_destination()
+    }
+
+    /// Where the current tab sends plain text.
+    fn tab_destination(&self) -> ChatDestination {
         match self.tab {
             ChatTab::All => ChatDestination::All,
             ChatTab::Allied => ChatDestination::Allied,
             ChatTab::System => ChatDestination::ReadOnly,
-            ChatTab::Pm => match &self.partner {
+            ChatTab::Pm => match self.partner.as_ref().or(self.reply_to.as_ref()) {
                 Some(name) => ChatDestination::Player(name.clone()),
                 None => ChatDestination::NoPartner,
             },
@@ -649,7 +787,12 @@ impl ChatBox {
                 if rest.trim().is_empty() {
                     return Err(ChatBoxError::MissingPlayer);
                 }
-                let (name, text) = match_player(rest, players).ok_or_else(|| {
+                if match_player(rest, &[self.own_name.as_str()]).is_some() {
+                    return Err(ChatBoxError::Yourself);
+                }
+                let found = match_player(rest, players)
+                    .or_else(|| self.online_pm.then(|| outside_player(rest)).flatten());
+                let (name, text) = found.ok_or_else(|| {
                     let word = rest.split_whitespace().next().unwrap_or_default();
                     ChatBoxError::UnknownPlayer(word.to_string())
                 })?;
@@ -691,6 +834,22 @@ mod tests {
     }
 
     const PLAYERS: [&str; 3] = ["Bob", "Bobby Tables", "Ann"];
+    const METRICS: ChatBoxMetrics = ChatBoxMetrics {
+        line_height: 19,
+        button_text: 30,
+        tab_text: [20, 40, 20, 50],
+    };
+
+    #[test]
+    fn the_tabs_are_all_allies_pm_system() {
+        assert_eq!(
+            ChatTab::ALL,
+            [ChatTab::All, ChatTab::Allied, ChatTab::Pm, ChatTab::System]
+        );
+        for (n, tab) in ChatTab::ALL.into_iter().enumerate() {
+            assert_eq!(tab.index(), n);
+        }
+    }
 
     #[test]
     fn each_kind_shows_on_its_tabs() {
@@ -702,8 +861,7 @@ mod tests {
         assert!(!ChatLineKind::Public.shows_on(ChatTab::Allied));
         let system = ChatLineKind::System;
         assert!(system.shows_on(ChatTab::System));
-        assert!(ChatTab::ALL[..2].iter().all(|&tab| !system.shows_on(tab)));
-        assert!(!system.shows_on(ChatTab::Pm));
+        assert!(ChatTab::ALL[..3].iter().all(|&tab| !system.shows_on(tab)));
     }
 
     #[test]
@@ -716,16 +874,16 @@ mod tests {
     }
 
     #[test]
-    fn tabs_out_of_view_count_unread_until_opened() {
+    fn tabs_out_of_view_are_marked_unread_until_opened() {
         let mut chat = ChatBox::new();
-        chat.push(line(ChatLineKind::Allied, Some("Ann"), "go"));
-        chat.push(line(ChatLineKind::System, None, "Bob left"));
+        chat.push(line(ChatLineKind::Allied, Some("Ann"), "go"), 0);
+        chat.push(line(ChatLineKind::System, None, "Bob left"), 0);
         assert_eq!(chat.unread(ChatTab::All), 0);
         assert_eq!(chat.unread(ChatTab::Allied), 1);
         assert_eq!(chat.unread(ChatTab::System), 1);
         chat.select_tab(ChatTab::Allied);
         assert_eq!(chat.unread(ChatTab::Allied), 0);
-        chat.push(line(ChatLineKind::Public, Some("Bob"), "gg"));
+        chat.push(line(ChatLineKind::Public, Some("Bob"), "gg"), 0);
         assert_eq!(chat.unread(ChatTab::All), 1);
     }
 
@@ -733,19 +891,19 @@ mod tests {
     fn a_muted_player_is_hidden_but_system_lines_stay() {
         let mut chat = ChatBox::new();
         chat.set_muted("BOB", true);
-        assert!(!chat.push(line(ChatLineKind::Public, Some("Bob"), "spam")));
-        assert!(!chat.push(line(ChatLineKind::PmFrom, Some("bob"), "spam")));
-        assert!(chat.push(line(ChatLineKind::System, Some("Bob"), "Bob left")));
+        assert!(!chat.push(line(ChatLineKind::Public, Some("Bob"), "spam"), 0));
+        assert!(!chat.push(line(ChatLineKind::PmFrom, Some("bob"), "spam"), 0));
+        assert!(chat.push(line(ChatLineKind::System, Some("Bob"), "Bob left"), 0));
         assert!(chat.lines(ChatTab::All, 10).is_empty());
         chat.set_muted("Bob", false);
-        assert!(chat.push(line(ChatLineKind::Public, Some("Bob"), "sorry")));
+        assert!(chat.push(line(ChatLineKind::Public, Some("Bob"), "sorry"), 0));
     }
 
     #[test]
     fn lines_are_the_tabs_newest_oldest_first_and_scrollback_is_bounded() {
         let mut chat = ChatBox::new();
         for n in 0..CHAT_BOX_SCROLLBACK + 3 {
-            chat.push(line(ChatLineKind::Public, Some("Ann"), &n.to_string()));
+            chat.push(line(ChatLineKind::Public, Some("Ann"), &n.to_string()), 0);
         }
         let last: Vec<_> = chat
             .lines(ChatTab::All, 2)
@@ -758,6 +916,48 @@ mod tests {
             chat.lines(ChatTab::All, usize::MAX).len(),
             CHAT_BOX_SCROLLBACK
         );
+    }
+
+    #[test]
+    fn the_closed_box_shows_recent_lines_then_goes_idle() {
+        let mut chat = ChatBox::new();
+        assert!(!chat.visible(0));
+        chat.push(line(ChatLineKind::Public, Some("Ann"), "old"), 0);
+        chat.push(line(ChatLineKind::System, None, "Bob left"), 5_000);
+        assert_eq!(chat.recent_lines(10_000, 5).len(), 2);
+        let texts: Vec<_> = chat
+            .recent_lines(CHAT_BOX_FADE_MS + 1_000, 5)
+            .iter()
+            .map(|l| l.text.clone())
+            .collect();
+        assert_eq!(texts, ["Bob left"]);
+        let faded = 5_000 + CHAT_BOX_FADE_MS;
+        assert!(chat.recent_lines(faded, 5).is_empty());
+        assert_eq!(chat.alpha(faded + CHAT_BOX_IDLE_MS - 1), 1.0);
+        let half = chat.alpha(faded + CHAT_BOX_IDLE_MS + CHAT_BOX_FADE_IN_MS / 2);
+        assert!(half > 0.0 && half < 1.0);
+        assert!(!chat.visible(faded + CHAT_BOX_IDLE_MS + CHAT_BOX_FADE_IN_MS));
+    }
+
+    #[test]
+    fn hover_pin_and_typing_open_the_box_and_closing_restarts_the_idle_wait() {
+        let mut chat = ChatBox::new();
+        chat.set_hovered(true, 0);
+        assert!(chat.full(0) && chat.visible(0));
+        chat.set_hovered(false, 100);
+        assert!(!chat.full(100));
+        assert!(chat.visible(100 + CHAT_BOX_IDLE_MS - 1));
+        assert!(!chat.visible(100 + CHAT_BOX_IDLE_MS + CHAT_BOX_FADE_IN_MS));
+        chat.toggle_pinned(200);
+        assert!(chat.full(50_000));
+        chat.toggle_pinned(50_000);
+        assert!(!chat.full(50_000));
+        chat.open(Some(ChatTab::Allied));
+        assert!(chat.full(60_000) && chat.focused());
+        chat.cancel(60_000);
+        assert!(!chat.full(60_000) && chat.visible(60_000));
+        chat.open(None);
+        assert_eq!(chat.tab(), ChatTab::Allied);
     }
 
     #[test]
@@ -786,6 +986,38 @@ mod tests {
     }
 
     #[test]
+    fn online_a_pm_reaches_a_name_outside_the_match() {
+        let mut chat = ChatBox::new();
+        chat.set_draft("/w Zed hello");
+        assert_eq!(
+            chat.submit(&PLAYERS, 0),
+            Err(ChatBoxError::UnknownPlayer("Zed".into()))
+        );
+        chat.set_modes(true, true);
+        assert_eq!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Player("Zed".into())
+        );
+        chat.set_draft("/page Zed  hello there ");
+        assert_eq!(
+            chat.submit(&PLAYERS, 0).unwrap(),
+            ChatSend {
+                to: ChatDestination::Player("Zed".into()),
+                text: "hello there".into()
+            }
+        );
+        // A name in the match still wins over the first word.
+        chat.set_draft("/w Bobby Tables hi");
+        assert_eq!(
+            chat.submit(&PLAYERS, 0).unwrap().to,
+            ChatDestination::Player("Bobby Tables".into())
+        );
+        // Outside a network match nothing is paged.
+        chat.set_modes(false, true);
+        assert!(!chat.online_pm());
+    }
+
+    #[test]
     fn whisper_sends_privately_and_becomes_the_pm_partner() {
         let mut chat = ChatBox::new();
         chat.open(None);
@@ -808,6 +1040,29 @@ mod tests {
     }
 
     #[test]
+    fn a_received_pm_makes_the_pm_tab_reply_to_its_sender() {
+        let mut chat = ChatBox::new();
+        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "psst"), 0);
+        chat.select_tab(ChatTab::Pm);
+        assert_eq!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Player("Ann".into())
+        );
+    }
+
+    #[test]
+    fn a_pm_to_yourself_is_refused_even_online() {
+        let mut chat = ChatBox::new();
+        chat.set_modes(true, true);
+        chat.set_own_name("Ann");
+        chat.open(Some(ChatTab::All));
+        chat.set_draft("/w ann hi");
+        assert_eq!(chat.label(), ChatDestination::All);
+        assert_eq!(chat.submit(&["Bob"], 0), Err(ChatBoxError::Yourself));
+        assert_eq!(chat.draft(), "/w ann hi");
+    }
+
+    #[test]
     fn reply_goes_to_the_last_pm_sender() {
         let mut chat = ChatBox::new();
         chat.open(None);
@@ -815,7 +1070,7 @@ mod tests {
         assert_eq!(chat.submit(&PLAYERS, 0), Err(ChatBoxError::NoReplyTarget));
         assert_eq!(chat.draft(), "/r hi");
         assert!(chat.focused());
-        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "psst"));
+        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "psst"), 0);
         assert_eq!(
             chat.destination(&PLAYERS),
             ChatDestination::Player("Ann".into())
@@ -855,20 +1110,6 @@ mod tests {
     }
 
     #[test]
-    fn the_full_box_returns_to_idle_after_a_delay() {
-        let mut chat = ChatBox::new();
-        assert!(!chat.full(0));
-        chat.open(Some(ChatTab::Allied));
-        assert!(chat.full(0) && chat.focused());
-        chat.cancel(1_000);
-        assert!(!chat.focused());
-        assert!(chat.full(1_000 + CHAT_BOX_IDLE_DELAY_MS - 1));
-        assert!(!chat.full(1_000 + CHAT_BOX_IDLE_DELAY_MS));
-        chat.open(None);
-        assert_eq!(chat.tab(), ChatTab::Allied);
-    }
-
-    #[test]
     fn clicking_a_name_starts_a_pm_on_a_writable_tab() {
         let mut chat = ChatBox::new();
         chat.select_tab(ChatTab::System);
@@ -883,85 +1124,67 @@ mod tests {
     }
 
     #[test]
-    fn the_box_sits_bottom_left_and_only_its_input_bar_takes_clicks_when_idle() {
+    fn the_box_sits_bottom_left_and_only_its_bottom_row_takes_clicks_when_closed() {
         let mut chat = ChatBox::new();
         let field = BoxRect::new(0, 20, 800, 580);
-        let idle = chat.layout(field, 19, 0);
-        assert!(!idle.full && idle.tabs.is_none());
-        assert_eq!(idle.lines, CHAT_BOX_IDLE_LINES);
-        assert_eq!(idle.frame.x, 8);
-        assert_eq!(idle.frame.y + idle.frame.h, 20 + 580 - 8);
-        assert_eq!(idle.input.y + idle.input.h, idle.frame.y + idle.frame.h);
+        chat.push(line(ChatLineKind::Public, Some("Ann"), "hi"), 0);
+        let closed = chat.layout(field, METRICS, 0);
+        assert!(!closed.full && closed.tabs.is_none());
+        assert_eq!(closed.lines, 1);
+        assert_eq!(closed.frame.x, 8);
+        assert_eq!(closed.frame.w, CHAT_BOX_WIDTH);
+        assert_eq!(closed.button.y + closed.button.h, 20 + 580 - 8);
+        assert_eq!(closed.input.y, closed.button.y);
+        assert!(closed.input.x > closed.button.x + closed.button.w);
+        assert_eq!(closed.input.x + closed.input.w, 8 + CHAT_BOX_WIDTH);
         chat.set_drawn(
-            idle,
-            vec![(BoxRect::new(8, idle.log.y, 30, 19), "Ann".into())],
+            closed,
+            vec![(BoxRect::new(8, closed.log.y, 30, 19), "Ann".into())],
         );
-        assert_eq!(chat.hit(20, idle.input.y + 2), Some(ChatBoxHit::Input));
-        assert_eq!(chat.hit(20, idle.log.y + 2), None);
+        assert_eq!(
+            chat.hit(closed.button.x + 2, closed.button.y + 2),
+            Some(ChatBoxHit::Button)
+        );
+        assert_eq!(
+            chat.hit(closed.input.x + 2, closed.input.y + 2),
+            Some(ChatBoxHit::Input)
+        );
+        assert_eq!(chat.hit(20, closed.log.y + 2), None);
 
-        chat.open(None);
-        let full = chat.layout(field, 19, 0);
-        let tabs = full.tabs.unwrap();
-        assert_eq!(full.frame.y + full.frame.h, idle.frame.y + idle.frame.h);
-        assert!(full.frame.y < idle.frame.y);
+        chat.toggle_pinned(0);
+        let open = chat.layout(field, METRICS, 0);
+        let tabs = open.tabs.unwrap();
+        assert_eq!(open.lines, CHAT_BOX_HISTORY_LINES);
+        assert_eq!(open.frame.y, tabs[0].y);
+        assert_eq!(open.frame.y + open.frame.h, closed.frame.y + closed.frame.h);
+        assert!(tabs[1].x > tabs[0].x + tabs[0].w);
         chat.set_drawn(
-            full,
-            vec![(BoxRect::new(8, full.log.y, 30, 19), "Ann".into())],
+            open,
+            vec![(BoxRect::new(8, open.log.y, 30, 19), "Ann".into())],
         );
         assert_eq!(
-            chat.hit(tabs[1].x + 2, tabs[1].y + 2),
-            Some(ChatBoxHit::Tab(ChatTab::Allied))
+            chat.hit(tabs[2].x + 2, tabs[2].y + 2),
+            Some(ChatBoxHit::Tab(ChatTab::Pm))
         );
-        let expand = full.expand.unwrap();
         assert_eq!(
-            chat.hit(expand.x + 1, expand.y + 1),
-            Some(ChatBoxHit::Expand)
-        );
-        let grip = full.grip.unwrap();
-        assert_eq!(grip.x + grip.w, full.frame.x + full.frame.w);
-        assert_eq!(chat.hit(grip.x + 1, grip.y + 1), Some(ChatBoxHit::Grip));
-        assert_eq!(
-            chat.hit(10, full.log.y + 2),
+            chat.hit(10, open.log.y + 2),
             Some(ChatBoxHit::Name("Ann".into()))
         );
-        assert_eq!(chat.hit(300, full.log.y + 2), Some(ChatBoxHit::Frame));
+        assert_eq!(chat.hit(300, open.log.y + 2), Some(ChatBoxHit::Frame));
         assert_eq!(chat.hit(700, 100), None);
     }
 
     #[test]
-    fn the_grip_grows_the_box_up_and_right_and_it_stays_on_the_field() {
+    fn the_idle_box_takes_no_clicks_and_the_open_box_stays_on_a_small_field() {
         let mut chat = ChatBox::new();
-        chat.open(None);
-        let field = BoxRect::new(0, 0, 640, 400);
-        let before = chat.layout(field, 19, 0);
-        chat.begin_resize(100, 100);
-        chat.drag_resize(160, 0);
-        chat.end_resize();
-        assert!(!chat.resizing());
-        let after = chat.layout(field, 19, 0);
-        assert_eq!(after.frame.w, before.frame.w + 60);
-        assert!(after.lines > before.lines);
-        assert_eq!(
-            after.frame.y + after.frame.h,
-            before.frame.y + before.frame.h
-        );
-        chat.resize(10_000, 10_000);
-        let most = chat.layout(field, 19, 0);
-        assert!(most.frame.y >= 8 && most.frame.x + most.frame.w <= 640 - 8);
-    }
-
-    #[test]
-    fn expand_and_resize_stay_within_limits() {
-        let mut chat = ChatBox::new();
-        chat.resize(10, 10_000);
-        assert_eq!(chat.size(), (CHAT_BOX_MIN_SIZE.0, CHAT_BOX_MAX_SIZE.1));
-        chat.toggle_tall();
-        assert_eq!(chat.line_count(0), CHAT_BOX_IDLE_LINES);
-        chat.open(None);
-        assert!(chat.line_count(0) >= CHAT_BOX_TALL_LINES);
-        chat.resize(0, 0);
-        assert_eq!(chat.line_count(0), CHAT_BOX_TALL_LINES);
-        chat.toggle_tall();
-        assert_eq!(chat.line_count(0), CHAT_BOX_IDLE_LINES);
+        let field = BoxRect::new(0, 0, 300, 120);
+        let idle = chat.layout(field, METRICS, 0);
+        assert_eq!(idle.alpha, 0.0);
+        chat.set_drawn(idle, Vec::new());
+        assert_eq!(chat.hit(idle.input.x + 2, idle.input.y + 2), None);
+        chat.toggle_pinned(0);
+        let open = chat.layout(field, METRICS, 0);
+        assert!(open.frame.y >= 0 && open.frame.x + open.frame.w <= 300 - 8);
+        assert!(open.lines >= 1 && open.lines < CHAT_BOX_HISTORY_LINES);
     }
 }

@@ -90,6 +90,7 @@ pub fn presentation_frontend_view<'a>(
         scroll_text: multiplayer_shell_runtime.scroll_text(mode),
         replays_playing,
         keyboard_dialog_open: main_menu.keyboard_dialog().is_some(),
+        online_pages: false,
     }
 }
 

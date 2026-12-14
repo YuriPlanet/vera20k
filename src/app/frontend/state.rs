@@ -151,6 +151,10 @@ impl FrontendState {
             scroll_text: self.multiplayer_shell_runtime.scroll_text(mode),
             replays_playing: self.replays.playing(),
             keyboard_dialog_open: self.main_menu.keyboard_dialog().is_some(),
+            online_pages: self
+                .wol
+                .as_ref()
+                .is_some_and(crate::app::shell_wol::WolVisit::pages_in_match),
         }
     }
 

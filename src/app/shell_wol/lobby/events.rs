@@ -1128,8 +1128,9 @@ pub(in crate::app::shell_wol) fn page_received(
         color: wol_chat::PAGE_COLOR,
     };
     if in_game {
-        let row = String::from_utf16_lossy(&line.text);
-        effects.in_match_rows.push(row);
+        effects
+            .in_match_pages
+            .push((from.name.clone(), String::from_utf16_lossy(&text)));
     } else {
         super::page::append_page_line(owners.wol.as_mut(), rt.dialogs, rt.renderer, line.clone());
         // The walk down the stack stops at the first `0x53F`: the lobby's

@@ -38,6 +38,9 @@ pub struct PresentationFrontend<'a> {
     pub scroll_text: bool,
     pub replays_playing: bool,
     pub keyboard_dialog_open: bool,
+    /// An online match whose service pages players outside it (VERA's chat
+    /// box sends its PMs to them as pages).
+    pub online_pages: bool,
 }
 
 /// Plain scalar match flags projected from `Layer::Entry` (`MatchState` + `MatchMenusState`)
