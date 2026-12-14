@@ -2098,14 +2098,9 @@ pub(crate) fn greatest_threat(
         && ctx
             .standing
             .house
-            .filter(|_| !ctx.standing.human)
+            .filter(|_| !ctx.standing.human && !ctx.standing.bot_player_economy)
             .is_some_and(|house| {
-                let row = if ctx.standing.bot_player_economy {
-                    crate::sim::house_state::HouseDifficulty::Normal.table_index()
-                } else {
-                    house.difficulty().table_index()
-                };
-                ctx.rules.general.difficulty_rows[row].destroy_walls
+                ctx.rules.general.difficulty_rows[house.difficulty().table_index()].destroy_walls
             })
         && ctx.los.overlay_grid.zip(ctx.los.overlay_registry).is_some_and(
             |(grid, registry)| grid.has_any_wall(registry),
@@ -3073,15 +3068,14 @@ fn phobos_target_matches(
 ///
 /// [`can_fire_at_target`]: crate::sim::combat::can_fire_at_target
 fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i16)) -> i32 {
-    let Some(house) = ctx.standing.house.filter(|_| !ctx.standing.human) else {
+    let Some(house) = ctx
+        .standing
+        .house
+        .filter(|_| !ctx.standing.human && !ctx.standing.bot_player_economy)
+    else {
         return 0;
     };
-    let row = if ctx.standing.bot_player_economy {
-        crate::sim::house_state::HouseDifficulty::Normal.table_index()
-    } else {
-        house.difficulty().table_index()
-    };
-    if !ctx.rules.general.difficulty_rows[row].destroy_walls {
+    if !ctx.rules.general.difficulty_rows[house.difficulty().table_index()].destroy_walls {
         return 0;
     }
     let (Some(grid), Some(registry), Some(world), Some(terrain)) = (

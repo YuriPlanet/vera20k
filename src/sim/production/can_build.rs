@@ -69,6 +69,7 @@ pub enum CanBuild {
 /// when scenario rules or a Secret Lab unlock one for ordinary production.
 pub(super) fn brutal_vera_bans_civilian(
     houses: &Houses,
+    policy: crate::rules::rule_policy::RulePolicy,
     owner: InternedId,
     obj: &ObjectType,
 ) -> bool {
@@ -76,6 +77,7 @@ pub(super) fn brutal_vera_bans_civilian(
         && (obj.civilian || obj.techno_category == TechnoTypeCategory::Civilian)
         && houses.get(&owner).is_some_and(|house| {
             !house.is_human()
+                && !house.bot_uses_player_economy(policy)
                 && house.ai_profile() != crate::rules::vera_ai::AiProfile::Original
                 && house.difficulty() == HouseDifficulty::Hard
         })
@@ -136,7 +138,7 @@ pub fn can_build(
     skip_tech: bool,
     count_in_production: bool,
 ) -> CanBuild {
-    if brutal_vera_bans_civilian(houses, owner, obj) {
+    if brutal_vera_bans_civilian(houses, session.rule_policy(), owner, obj) {
         return CanBuild::No;
     }
     let trainer = debug_flags_for(session, debug_tools, houses, owner);

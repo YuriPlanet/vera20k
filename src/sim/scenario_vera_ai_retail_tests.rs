@@ -427,12 +427,13 @@ fn bot_seats_take_the_players_cash_refunds_harvest_and_combat_row() {
     }
 }
 
-/// A VERA AI difficulty bot seat gets 0 virtual purifiers (not Brutal VERA's 1)
-/// and the player's `[Normal]` combat/repair row, and bot seats of any
-/// difficulty share player capture-keep, disguise, Ares build-limit /
-/// `TechLevel=-1` and crate rules without regressing `sync_module_seats`.
+/// A VERA AI difficulty bot seat gets 0 virtual purifiers (not Brutal VERA's 1),
+/// the player's `[Normal]` combat/repair row, and no Brutal-VERA civilian ban;
+/// bot seats of any difficulty share player capture-keep, Ares `TechLevel=-1` /
+/// `AllowBypassBuildLimit`, and negative `BuildLimit=` checks without regressing
+/// `sync_module_seats`.
 #[test]
-fn bot_seats_share_player_capture_build_limit_crate_and_vera_seat_rules() {
+fn bot_seats_share_player_capture_build_limit_and_vera_seat_rules() {
     use crate::sim::ext_state::claims::{DomainClaims, sync_module_seats};
     use crate::sim::production::{CanBuild, buildable_by_player, can_build};
     use crate::sim::world::FrameEffects;
@@ -497,7 +498,8 @@ fn bot_seats_share_player_capture_build_limit_crate_and_vera_seat_rules() {
         house(&sim, "Human").repair_delay()
     );
 
-    // 2. sync_module_seats and mark_bot_seats steady state do not bump Houses::writes when unchanged.
+    // 2. sync_module_seats and mark_bot_seats steady state do not bump Houses::writes when unchanged,
+    // and clearing stale bot seats through sync_module_seats when claims are empty works.
     let empty_claims = DomainClaims::default();
     let mut empty_sim = launched_under(&vera_rules, &[seat(&vera_rules, "Human", true, false)], false);
     let writes_before = empty_sim.houses.writes();
@@ -509,6 +511,12 @@ fn bot_seats_share_player_capture_build_limit_crate_and_vera_seat_rules() {
     sim.houses.mark_bot_seats(std::iter::once(bot_index));
     assert_eq!(sim.houses.writes(), steady_writes);
     assert_eq!(sim.houses.bot_seats(), &[vera_bot_id]);
+    assert!(sync_module_seats(&mut sim.houses, &empty_claims).is_empty());
+    assert!(sim.houses.bot_seats().is_empty());
+    assert!(!house(&sim, "VeraBot").bot_seat());
+    sim.houses.mark_bot_seats(std::iter::once(bot_index));
+    assert_eq!(sim.houses.bot_seats(), &[vera_bot_id]);
+    assert!(house(&sim, "VeraBot").bot_seat());
 
     // 3. Normal & Hard bot seats keep Engineer-captured buildings instead of auto-selling.
     let mut capture_rules = RuleSet::from_ini(&IniFile::from_str(
@@ -625,6 +633,81 @@ fn bot_seats_share_player_capture_build_limit_crate_and_vera_seat_rules() {
             hidden,
         ));
     }
+
+    // 5. Non-Ares negative BuildLimit=-1 in buildable_by_player and no Brutal-VERA civilian ban on Vera bot seats.
+    let civ_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=BARR\n\
+         [BARR]\nStrength=500\nFactory=InfantryType\nOwner=Russians\nTechLevel=1\n\
+         [InfantryTypes]\n0=CIVB\n1=ONCE\n\
+         [CIVB]\nStrength=100\nCost=100\nOwner=Russians\nPrerequisite=BARR\nTechLevel=1\nCivilian=yes\n\
+         [ONCE]\nStrength=100\nCost=100\nOwner=Russians\nPrerequisite=BARR\nTechLevel=1\nBuildLimit=-1\n\
+         [Clear]\nBuildable=yes\n",
+    ))
+    .unwrap();
+    let mut vera_bot_slot = seat(&civ_rules, "VeraBot", false, false);
+    vera_bot_slot.bot_seat = true;
+    let vera_ai_slot = seat(&civ_rules, "VeraAi", false, false);
+    let mut civ_sim = launched_under(&civ_rules, &[vera_bot_slot, vera_ai_slot], false);
+    crate::sim::arena_fixture::flat_ground(&mut civ_sim, &civ_rules);
+    crate::sim::world::intern_rule_type_ids(&mut civ_sim.interner, &civ_rules);
+    civ_sim.resolve_type_handles(&civ_rules);
+    civ_sim.spawn_object("BARR", "VeraBot", 6, 8, 0, &civ_rules).unwrap();
+    civ_sim.spawn_object("BARR", "VeraAi", 16, 8, 0, &civ_rules).unwrap();
+    let civ_bot_id = civ_sim.interner.get("VeraBot").unwrap();
+    let civ_ai_id = civ_sim.interner.get("VeraAi").unwrap();
+    let civb = civ_rules.object("CIVB").unwrap();
+    let once = civ_rules.object("ONCE").unwrap();
+    assert!(buildable_by_player(
+        &civ_sim.substrate.entities,
+        &civ_sim.interner,
+        &civ_sim.type_tech_levels,
+        &civ_sim.production,
+        &civ_sim.session,
+        &civ_sim.debug_tools,
+        &civ_sim.houses,
+        &civ_sim.trigger_runtime,
+        &civ_sim.ext_modules,
+        &civ_rules,
+        civ_bot_id,
+        civb,
+    ), "VERA-seat bot must not hit Brutal VERA's civilian ban");
+    assert!(!buildable_by_player(
+        &civ_sim.substrate.entities,
+        &civ_sim.interner,
+        &civ_sim.type_tech_levels,
+        &civ_sim.production,
+        &civ_sim.session,
+        &civ_sim.debug_tools,
+        &civ_sim.houses,
+        &civ_sim.trigger_runtime,
+        &civ_sim.ext_modules,
+        &civ_rules,
+        civ_ai_id,
+        civb,
+    ));
+    let once_idx = civ_rules
+        .type_array_index(once.category, &once.id)
+        .unwrap();
+    civ_sim
+        .houses
+        .get_mut(&civ_bot_id)
+        .unwrap()
+        .set_produced_count_for_test(once.category, once_idx, 1);
+    assert!(!buildable_by_player(
+        &civ_sim.substrate.entities,
+        &civ_sim.interner,
+        &civ_sim.type_tech_levels,
+        &civ_sim.production,
+        &civ_sim.session,
+        &civ_sim.debug_tools,
+        &civ_sim.houses,
+        &civ_sim.trigger_runtime,
+        &civ_sim.ext_modules,
+        &civ_rules,
+        civ_bot_id,
+        once,
+    ), "non-Ares BuildLimit=-1 reflected in buildable_by_player for bot seats");
 }
 
 /// Bot seats' houses on an Ares map deposit into storage as a player's do,

@@ -887,7 +887,9 @@ each other while people watch.
   `AIVirtualPurifiers=` (`effective_purifier_count`), the `MultiplayerAICM=` grant
   (`apply_skirmish_ai_opening_credits`), the `CompEasyBonus=` step and the computer's
   difficulty row (`populate_launch_houses`, `play_player_difficulty_row`), the full sale
-  refund (`type_refund`), the Ares cash deposit and the trainer's computer-income percent.
+  refund (`type_refund`), the Ares cash deposit and the trainer's computer-income percent,
+  and aligns capture-keep, disguise detection, build limits, unit crates, Ares repair, and
+  `Prop::Money` (`available_money()` including stored ore) with player rules.
   Earlier saves and replays keep the flag off and the computer's economy; a match without
   bots plays and hashes as before, and a bot's house adds `house-bot-player-economy-v1`.
 - The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
