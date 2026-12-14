@@ -15,11 +15,21 @@ use crate::util::play_profiles::{
 /// Active view inside the Play Profiles page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlayProfilesMode {
-    /// Browse, activate, duplicate, rename, delete, import, and export profiles.
+    /// Browse, switch, share, import, rename, or delete profiles.
     #[default]
     List,
-    /// Searchable settings & Skirmish Game Options visibility checklist for one profile.
+    /// Customize Skirmish Game Options visibility or profile settings.
     Customize,
+}
+
+/// Active sub-view inside Customize mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CustomizeTab {
+    /// Simple 1-click Show / Hide checklist for Skirmish Game Options.
+    #[default]
+    SkirmishMenu,
+    /// Searchable 1-click On / Off / choice list for portable settings.
+    Settings,
 }
 
 /// Which shell screen Back returns to once Play Profiles closes.
@@ -71,6 +81,7 @@ pub struct PlayProfiles {
     open: bool,
     profiles: Vec<PlayProfile>,
     mode: PlayProfilesMode,
+    customize_tab: CustomizeTab,
     return_to: PlayProfilesReturn,
     editing: Option<PlayProfile>,
     category: CategoryFilter,
@@ -94,6 +105,7 @@ impl PlayProfiles {
     ) {
         self.open = true;
         self.mode = PlayProfilesMode::List;
+        self.customize_tab = CustomizeTab::SkirmishMenu;
         self.return_to = return_to;
         self.editing = None;
         self.category = CategoryFilter::All;
@@ -159,6 +171,7 @@ impl PlayProfiles {
         };
         self.editing = Some(profile);
         self.mode = PlayProfilesMode::Customize;
+        self.customize_tab = CustomizeTab::SkirmishMenu;
         self.category = CategoryFilter::All;
         self.search.clear();
         self.renaming_id = None;
@@ -177,6 +190,18 @@ impl PlayProfiles {
         edited_id
     }
 
+    pub fn customize_tab(&self) -> CustomizeTab {
+        self.customize_tab
+    }
+
+    pub fn set_customize_tab(&mut self, tab: CustomizeTab) {
+        if self.customize_tab != tab {
+            self.customize_tab = tab;
+            self.search.clear();
+            self.last_click_row = None;
+        }
+    }
+
     pub fn category(&self) -> CategoryFilter {
         self.category
     }
@@ -193,9 +218,11 @@ impl PlayProfiles {
         self.search = text;
     }
 
-    /// Whether the inline edit box above the list should be shown (Customize search or List rename).
+    /// Whether the inline edit box above the list should be shown (Settings search or List rename).
     pub fn shows_edit_box(&self) -> bool {
-        self.mode == PlayProfilesMode::Customize || self.renaming_id.is_some()
+        (self.mode == PlayProfilesMode::Customize
+            && self.customize_tab == CustomizeTab::Settings)
+            || self.renaming_id.is_some()
     }
 
     pub fn renaming_id(&self) -> Option<&str> {
@@ -253,12 +280,15 @@ impl PlayProfiles {
         double
     }
 
-    /// Return the filtered list of [`SettingSpec`] rows for Customize mode.
+    /// Return the filtered list of [`SettingSpec`] rows for the active Customize tab.
     pub fn filtered_specs(&self, label_of: impl Fn(&'static str) -> String) -> Vec<&'static SettingSpec> {
         let query = self.search.trim().to_ascii_lowercase();
         SETTING_SPECS
             .iter()
-            .filter(|spec| self.category.matches(spec.category))
+            .filter(|spec| match self.customize_tab {
+                CustomizeTab::SkirmishMenu => spec.skirmish_control.is_some(),
+                CustomizeTab::Settings => self.category.matches(spec.category),
+            })
             .filter(|spec| {
                 if query.is_empty() {
                     return true;
@@ -289,8 +319,15 @@ mod tests {
         assert_eq!(state.profiles().len(), 3);
         assert!(state.enter_customize(0));
         assert_eq!(state.mode(), PlayProfilesMode::Customize);
-        assert!(state.shows_edit_box());
+        assert_eq!(state.customize_tab(), CustomizeTab::SkirmishMenu);
+        assert!(!state.shows_edit_box());
 
+        let skirmish_menu = state.filtered_specs(|k| k.to_owned());
+        assert_eq!(skirmish_menu.len(), crate::util::play_profiles::SkirmishControlKey::ALL.len());
+        assert!(skirmish_menu.iter().all(|s| s.skirmish_control.is_some()));
+
+        state.set_customize_tab(CustomizeTab::Settings);
+        assert!(state.shows_edit_box());
         let all = state.filtered_specs(|k| k.to_owned());
         assert_eq!(all.len(), SETTING_SPECS.len());
 

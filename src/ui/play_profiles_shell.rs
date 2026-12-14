@@ -1,9 +1,8 @@
-//! VERA's Play Profiles family page (`0x7E04`), reached from Options → Profiles
-//! or Skirmish → Game Options → Profiles.
+//! VERA's Play Profiles family page (`0x7E04`), reached from Options → Profiles.
 //!
-//! Shares the family-page geometry of `ui::mods_shell` (list + detail box on
-//! the left, action column + Back on the right) and adds an inline search /
-//! rename input above the list for the Customize checklist and profile renaming.
+//! Shares the family-page geometry of `ui::mods_shell` (tall list + compact
+//! description card on the left, streamlined action column + Back on the right)
+//! and adds an inline search / rename input above the list when needed.
 
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellAlign};
@@ -14,39 +13,38 @@ use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 /// Unique non-retail dialog id for VERA's Play Profiles page.
 pub const DIALOG: DialogResourceId = DialogResourceId(0x7E04);
 
-/// Right-hand column button ids (labels adapt dynamically to List vs Customize mode).
+/// Right-hand column button ids (labels and visibility adapt to List vs Customize mode).
 pub const BTN_PRIMARY: u16 = 0x7E71;
 pub const BTN_CUSTOMIZE: u16 = 0x7E72;
-pub const BTN_DUPLICATE: u16 = 0x7E73;
-pub const BTN_RENAME: u16 = 0x7E74;
-pub const BTN_PASTE_CODE: u16 = 0x7E75;
-pub const BTN_COPY_CODE: u16 = 0x7E76;
-pub const BTN_OPEN_FOLDER: u16 = 0x7E77;
-pub const BTN_DELETE: u16 = 0x7E78;
+pub const BTN_SHARE: u16 = 0x7E73;
+pub const BTN_IMPORT: u16 = 0x7E74;
+pub const BTN_DELETE: u16 = 0x7E75;
+pub const BTN_RENAME: u16 = 0x7E76;
 pub const BACK: u16 = 0x7E79;
 
 /// Family list host id (outside the 16-bit button id range).
 pub const LIST_ID: i32 = 0x1_0002;
 
-/// Search / Rename input box above the list, shown in Customize or Rename mode.
+/// Search / Rename input box above the list, shown on Settings tab or Rename mode.
 pub const EDIT_ID: u16 = 0x7E7A;
 /// Caption above the list / edit box.
 pub const PROMPT_TEXT: u16 = 0x7E7B;
-/// Five lines in the detail box beneath the list.
-pub const DETAIL_TEXTS: [u16; 5] = [0x7E7C, 0x7E7D, 0x7E7E, 0x7E7F, 0x7E80];
+/// Three lines in the compact detail card beneath the list (title, description, status).
+pub const DETAIL_TEXTS: [u16; 3] = [0x7E7C, 0x7E7D, 0x7E7E];
 
 /// Horizontal inset for the search/rename edit text and hint.
 pub const EDIT_INSET_X: i32 = 6;
-/// Horizontal text inset inside list rows (shared by renderer and hit-testing).
+/// Horizontal text inset inside list rows.
 pub const ROW_TEXT_INSET: i32 = 4;
 
 /// Button caption and page heading keys.
 pub const TITLE_KEY: &str = "VERA:Profiles";
 pub const BUTTON_HELP_KEY: &str = "VERA:ProfilesHelp";
 pub const LIST_PROMPT_KEY: &str = "VERA:ProfilesPrompt";
-pub const CUSTOMIZE_PROMPT_KEY: &str = "VERA:ProfilesCustomizePrompt";
+pub const CUSTOMIZE_SKIRMISH_PROMPT_KEY: &str = "VERA:ProfilesCustomizeSkirmishPrompt";
+pub const CUSTOMIZE_SETTINGS_PROMPT_KEY: &str = "VERA:ProfilesCustomizeSettingsPrompt";
 
-/// Right-column stacked actions (matching `mods_shell`'s 8-slot rhythm) plus Back.
+/// Right-column stacked actions (up to 6 slots) plus Back.
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(BTN_PRIMARY, 122, "VERA:ProfileUse", "VERA:ProfileUseHelp"),
     MenuPageButtonSpec::new(
@@ -55,32 +53,10 @@ pub const ACTIONS: &[MenuPageButtonSpec] = &[
         "VERA:ProfileCustomize",
         "VERA:ProfileCustomizeHelp",
     ),
-    MenuPageButtonSpec::new(
-        BTN_DUPLICATE,
-        176,
-        "VERA:ProfileDuplicate",
-        "VERA:ProfileDuplicateHelp",
-    ),
-    MenuPageButtonSpec::new(BTN_RENAME, 203, "VERA:ProfileRename", "VERA:ProfileRenameHelp"),
-    MenuPageButtonSpec::new(
-        BTN_PASTE_CODE,
-        230,
-        "VERA:ProfilePasteCode",
-        "VERA:ProfilePasteCodeHelp",
-    ),
-    MenuPageButtonSpec::new(
-        BTN_COPY_CODE,
-        257,
-        "VERA:ProfileCopyCode",
-        "VERA:ProfileCopyCodeHelp",
-    ),
-    MenuPageButtonSpec::new(
-        BTN_OPEN_FOLDER,
-        284,
-        "VERA:ProfileOpenFolder",
-        "VERA:ProfileOpenFolderHelp",
-    ),
-    MenuPageButtonSpec::new(BTN_DELETE, 311, "VERA:ProfileDelete", "VERA:ProfileDeleteHelp"),
+    MenuPageButtonSpec::new(BTN_SHARE, 176, "VERA:ProfileShare", "VERA:ProfileShareHelp"),
+    MenuPageButtonSpec::new(BTN_IMPORT, 203, "VERA:ProfileImport", "VERA:ProfileImportHelp"),
+    MenuPageButtonSpec::new(BTN_DELETE, 230, "VERA:ProfileDelete", "VERA:ProfileDeleteHelp"),
+    MenuPageButtonSpec::new(BTN_RENAME, 257, "VERA:ProfileRename", "VERA:ProfileRenameHelp"),
 ];
 
 pub const PAGE: MenuPageSpec = MenuPageSpec {
@@ -112,16 +88,16 @@ pub fn nodes() -> NodeSpec {
 pub struct PlayProfilesLayout {
     pub page: MenuPageLayout,
     pub prompt: RectPx,
-    /// Inline search (Customize) or profile-name (Rename) edit bar above the list.
+    /// Inline search (Settings tab) or profile-name (Rename) edit bar above the list.
     pub edit: RectPx,
-    /// List area when the edit bar is hidden (List mode).
+    /// Tall list area when the edit bar is hidden (List mode & Skirmish Menu tab).
     pub list_full: RectPx,
-    /// List area shifted below the edit bar (Customize / Rename mode).
+    /// List area shifted below the edit bar (Settings tab & Rename mode).
     pub list_with_edit: RectPx,
-    /// Detail card below the list.
+    /// Compact detail card below the list.
     pub details: RectPx,
-    /// Five detail lines inside `details`.
-    pub lines: [RectPx; 5],
+    /// Three detail lines inside `details`: `[title, description (2 lines), status]`.
+    pub lines: [RectPx; 3],
 }
 
 const LINE: i32 = ROW_HEIGHT;
@@ -135,27 +111,31 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> PlayProfilesLayout {
     let height = page.lower_strip.y;
     let x = width / 10;
     let w = width - 2 * x;
-    let prompt = RectPx::new(x, (height / 12).max(32), w, LINE + 1);
+    let prompt = RectPx::new(x, (height / 15).max(28), w, LINE + 1);
     let edit = RectPx::new(x, prompt.y + 22, w, EDIT_H);
 
-    let full_rows = (height / 63).max(5);
-    let list_full = RectPx::new(x, prompt.y + 22, w, full_rows * ROW_HEIGHT + ROW_SLACK);
+    // Compact 3-line description card (title + 2-line description + status)
+    // so the list above stays tall enough to show all 16 Skirmish options at once.
+    let inset = 8;
+    let l0_h = LINE;
+    let l1_h = LINE * 2 + 2;
+    let l2_h = LINE;
+    let details_h = inset * 2 + l0_h + 2 + l1_h + 2 + l2_h;
+    let details_y = (height - 12 - details_h).max(edit.y + edit.h + EDIT_GAP + ROW_HEIGHT * 4 + 10);
+    let details = RectPx::new(x, details_y, w, (height - 12 - details_y).max(details_h));
+
+    let list_full_y = prompt.y + 22;
+    let list_full_h = (details.y - 10 - list_full_y).max(ROW_HEIGHT * 5 + ROW_SLACK);
+    let list_full = RectPx::new(x, list_full_y, w, list_full_h);
+
     let list_with_edit_y = edit.y + edit.h + EDIT_GAP;
-    let list_with_edit_h = (list_full.y + list_full.h - list_with_edit_y).max(ROW_HEIGHT * 4);
+    let list_with_edit_h = (details.y - 10 - list_with_edit_y).max(ROW_HEIGHT * 4 + ROW_SLACK);
     let list_with_edit = RectPx::new(x, list_with_edit_y, w, list_with_edit_h);
 
-    let details_y = list_full.y + list_full.h + 14;
-    let details = RectPx::new(x, details_y, w, (height - 16 - details_y).max(LINE * 5 + 16));
-    let inset = 8;
     let line_rect = |y: i32, h: i32| RectPx::new(x + inset, y, w - 2 * inset, h);
-    let l0 = line_rect(details.y + inset, LINE);
-    let l1 = line_rect(l0.y + LINE, LINE);
-    let l2 = line_rect(l1.y + LINE, LINE);
-    let rem_y = l2.y + LINE + 4;
-    let rem_h = (details.y + details.h - inset - rem_y).max(LINE * 2);
-    let l3_h = (rem_h - LINE - 2).max(LINE);
-    let l3 = line_rect(rem_y, l3_h);
-    let l4 = line_rect(l3.y + l3.h + 2, LINE);
+    let l0 = line_rect(details.y + inset, l0_h);
+    let l1 = line_rect(l0.y + l0.h + 2, l1_h);
+    let l2 = line_rect(l1.y + l1.h + 2, l2_h);
 
     PlayProfilesLayout {
         page,
@@ -164,7 +144,7 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> PlayProfilesLayout {
         list_full,
         list_with_edit,
         details,
-        lines: [l0, l1, l2, l3, l4],
+        lines: [l0, l1, l2],
     }
 }
 
@@ -195,32 +175,26 @@ impl PlayProfilesLayout {
 
     /// Control `id`'s rectangle for widget synchronization.
     ///
-    /// Returns `None` for the inline edit bar when hidden and for unused right-rail
-    /// slots in Customize mode so `page::sync_rects` keeps them invisible.
-    pub fn rect_of(&self, id: u16, show_edit: bool, customize: bool) -> Option<RectPx> {
+    /// Returns `None` for the inline edit bar when hidden and for any right-rail
+    /// button that is hidden in the active mode/selection so `page::sync_rects`
+    /// keeps them truly invisible.
+    pub fn rect_of(
+        &self,
+        id: u16,
+        show_edit: bool,
+        show_button: impl Fn(u16) -> bool,
+    ) -> Option<RectPx> {
         if let Some(index) = DETAIL_TEXTS.iter().position(|each| *each == id) {
             return Some(self.lines[index]);
-        }
-        if customize && matches!(id, BTN_COPY_CODE | BTN_OPEN_FOLDER | BTN_DELETE) {
-            return None;
         }
         match id {
             PROMPT_TEXT => Some(self.prompt),
             EDIT_ID => show_edit.then_some(self.edit),
-            _ => self.page.button_rect(id),
+            BACK => self.page.button_rect(BACK),
+            _ => show_button(id)
+                .then(|| self.page.button_rect(id))
+                .flatten(),
         }
-    }
-
-    /// Column geometry `(name_w, val_w, pin_w, pin_start_x)` for one Customize
-    /// list row, shared between rendering and click hit-testing so the
-    /// `[Skirmish]` badge hitbox always matches the painted column.
-    pub fn customize_columns(row: RectPx) -> (i32, i32, i32, i32) {
-        let text_w = (row.w - 2 * ROW_TEXT_INSET).max(0);
-        let name_w = (text_w * 56) / 100;
-        let val_w = (text_w * 24) / 100;
-        let pin_w = text_w - name_w - val_w;
-        let pin_start_x = row.x + ROW_TEXT_INSET + name_w + val_w;
-        (name_w, val_w, pin_w, pin_start_x)
     }
 }
 
@@ -239,7 +213,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layout_fits_all_controls_cleanly_at_base_and_fitted_window_sizes() {
+    fn layout_fits_all_controls_and_16_skirmish_rows_cleanly() {
         let layouts = [
             ((800, 600), compute_layout(800, 600)),
             (
@@ -273,12 +247,16 @@ mod tests {
             );
             assert!(layout.details.y + layout.details.h < bottom, "{w}x{h}");
             assert!(layout.page.button_rect(BTN_PRIMARY).is_some(), "{w}x{h}");
-            assert!(layout.page.button_rect(BTN_DELETE).is_some(), "{w}x{h}");
+            assert!(layout.page.button_rect(BTN_RENAME).is_some(), "{w}x{h}");
             assert!(layout.page.button_rect(BACK).is_some(), "{w}x{h}");
-            let del = layout.page.button_rect(BTN_DELETE).unwrap();
+            let last = layout.page.button_rect(BTN_RENAME).unwrap();
             let back = layout.page.button_rect(BACK).unwrap();
-            assert!(del.y + del.h <= back.y, "{w}x{h}");
+            assert!(last.y + last.h <= back.y, "{w}x{h}");
         }
+        // At base 800x600, all 16 Skirmish Game Options fit in list_full with zero scrolling.
+        let base = compute_layout(800, 600);
+        let visible_full_rows = (base.list_full.h - ROW_SLACK) / ROW_HEIGHT;
+        assert!(visible_full_rows >= 16, "got {visible_full_rows} rows");
     }
 
     #[test]
@@ -293,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_node_has_text_inset_and_customize_columns_fit_row_width() {
+    fn edit_node_has_text_inset_and_rect_of_hides_unused_buttons() {
         let tree = nodes();
         let edit = tree
             .children
@@ -311,19 +289,11 @@ mod tests {
                 .any(|(prop, value)| *prop == Prop::TextInset && *value == Value::Int(EDIT_INSET_X))
         );
 
-        let row = RectPx::new(64, 120, 400, 18);
-        let (name_w, val_w, pin_w, pin_start_x) = PlayProfilesLayout::customize_columns(row);
-        assert!(name_w > 0 && val_w > 0 && pin_w > 0);
-        assert_eq!(name_w + val_w + pin_w, row.w - 2 * ROW_TEXT_INSET);
-        assert_eq!(pin_start_x, row.x + ROW_TEXT_INSET + name_w + val_w);
-        assert!(pin_start_x < row.x + row.w);
-
         let layout = compute_layout(800, 600);
-        assert!(layout.rect_of(EDIT_ID, false, false).is_none());
-        assert!(layout.rect_of(EDIT_ID, true, true).is_some());
-        for hidden in [BTN_COPY_CODE, BTN_OPEN_FOLDER, BTN_DELETE] {
-            assert!(layout.rect_of(hidden, false, false).is_some());
-            assert!(layout.rect_of(hidden, true, true).is_none());
-        }
+        assert!(layout.rect_of(EDIT_ID, false, |_| true).is_none());
+        assert!(layout.rect_of(EDIT_ID, true, |_| true).is_some());
+        assert!(layout.rect_of(BACK, false, |_| false).is_some());
+        assert!(layout.rect_of(BTN_RENAME, false, |id| id == BTN_PRIMARY).is_none());
+        assert!(layout.rect_of(BTN_PRIMARY, false, |id| id == BTN_PRIMARY).is_some());
     }
 }

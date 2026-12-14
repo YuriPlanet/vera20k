@@ -1235,7 +1235,7 @@ impl PlayProfile {
         Self {
             id: DEFAULT_PROFILE_ID.to_owned(),
             name: String::from("Default"),
-            description: String::from("Standard VERA20k settings and menus."),
+            description: String::from("Standard VERA20k settings and Skirmish menu."),
             author: String::from("VERA20k"),
             built_in_preset: false,
             settings: BTreeMap::new(),
@@ -1270,7 +1270,7 @@ impl PlayProfile {
             id: CLASSIC_YR_PROFILE_ID.to_owned(),
             name: String::from("Classic YR"),
             description: String::from(
-                "Original Yuri's Revenge feel with retail pathfinding, Original AI, and minimal Skirmish options.",
+                "Original Yuri's Revenge rules and AI with a compact Skirmish menu.",
             ),
             author: String::from("VERA20k"),
             built_in_preset: true,
@@ -1306,7 +1306,7 @@ impl PlayProfile {
             id: SKIRMISH_SANDBOX_PROFILE_ID.to_owned(),
             name: String::from("Skirmish Sandbox"),
             description: String::from(
-                "Extra crates, stacked upgrades, terrain deformation, auto repair, and cheats pinned in Skirmish.",
+                "Extra crates, high limits, cheats, and all Skirmish options shown.",
             ),
             author: String::from("VERA20k"),
             built_in_preset: true,

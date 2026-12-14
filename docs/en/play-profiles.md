@@ -33,33 +33,26 @@ Three starter profiles are always available:
   terrain deformation, cheat codes, auto repair, building production queue, and all
   16 Skirmish Game Options controls pinned).
 
-Editing any read-only built-in profile — changing a setting, pinning or unpinning a
-control, or capturing a HUD layout in **Customize** — automatically clones it into a
-new writable copy so the built-in preset stays intact. (Built-in presets cannot be
-renamed directly; use **Duplicate** or **Customize** first.)
+Editing any read-only built-in profile in **Customize** automatically clones it into a
+new writable copy so the built-in preset stays intact. (Custom profiles can be renamed
+directly from the profile list.)
 
 ## Customizing settings and Skirmish visibility
 
-Choose **Customize** on any profile to open the searchable settings checklist:
+Choose **Customize** on any profile to open two simple, single-click views:
 
-- **Search and filter:** type in the search bar to filter by name or description, and
-  cycle **Category** between **All**, **Skirmish Rules**, **HUD & Widgets**,
-  **Visuals**, and **Controls**. Up/Down and Page Up/Down move through the list even
-  while typing; press **Tab** to switch focus between the search bar and the list.
-- **Edit values:** click **Toggle Value**, double-click a row, press **Enter** (any
-  time), or press **Space** (when the list has focus) to toggle a boolean or step
-  through an enum or numeric setting.
-- **Pin controls to Skirmish Game Options:** settings that have a Skirmish Game Options
-  control show a `[Skirmish]` badge. Click the badge or **Pin in Skirmish** to choose
-  whether that control appears in the Skirmish **Game Options** box. When more than 10
-  checkboxes are pinned, the popup paginates automatically with **Previous** and
-  **Next** controls.
-- **Capture or clear HUD layout:** click **Capture HUD** to embed your current player
-  `veraui.ini` inside the profile, or **Clear HUD** to remove it. Switching to a
-  profile with an embedded layout saves any existing player `veraui.ini` on the
-  outgoing writable profile and writes the new layout; switching from a profile with a
-  layout to one without one restores the mod or default layout (switching between two
-  profiles that carry no layout leaves your existing `veraui.ini` untouched).
+- **Skirmish Menu:** lists every Skirmish Game Options control on one screen with clear
+  **Shown** / **Hidden** labels. Hover any row to read its description, and single-click
+  any item (or press **Enter** / **Space**) to show or hide it in Skirmish **Game
+  Options**. When pinned controls span multiple pages (or include **Superweapon Limit**
+  with its dedicated final **Superweapons** page), Game Options paginates automatically
+  with **Previous** and **Next**.
+- **Settings:** lists portable gameplay, HUD, visual, and control settings. Type in the
+  search bar or click **Filter: All** to filter by group (**Skirmish**, **HUD**,
+  **Visuals**, **Controls**), hover any row to read its description, and single-click
+  any setting (or press **Enter** / **Space**) to toggle or step through its values.
+  Up/Down and Page Up/Down move through the list even while typing; press **Tab** to
+  switch focus between the search bar and the list.
 
 ## Portable vs. global settings
 
@@ -88,14 +81,16 @@ host-controlled rules.
 - **Active profile key:** `VERA.INI` stores `[VERA] ActiveProfile=` (default
   `default`).
 - **Storage folder:** custom profiles are stored as JSON files at
-  `<settings_dir>/PlayProfiles/<slug>.veraprofile.json`. On desktop platforms,
-  **Open Folder** opens this directory. (This folder is separate from `Profiles/`,
-  which VERA20k uses for portable `VERA.INI` install links.)
-- **Share codes (`VP1-…`):** click **Copy Code** to copy a compact `VP1-…` share code
+  `<settings_dir>/PlayProfiles/<slug>.veraprofile.json`. (This folder is separate from
+  `Profiles/`, which VERA20k uses for portable `VERA.INI` install links.)
+- **Sharing (`VP1-…`):** click **Share** to copy a compact `VP1-…` share code
   (deflate-compressed JSON with a 32-bit checksum encoded in URL-safe base64). Click
-  **Paste Code** (or press Ctrl+V / Cmd+V in the profile list) to import either a
-  `VP1-…` share code or raw `.veraprofile.json` text from the clipboard (desktop
-  builds).
+  **Import** (or press Ctrl+V / Cmd+V in the profile list) to import either a `VP1-…`
+  share code or raw `.veraprofile.json` text from the clipboard (desktop builds).
+- **Optional HUD layout:** profiles may include an optional embedded `veraui.ini`
+  layout (`"hud_layout"`). Switching to a profile with an embedded layout preserves any
+  existing player `veraui.ini` on the outgoing writable profile and applies the new
+  layout; switching to one without a layout restores the mod or default layout.
 - **Validation limits:** imported profiles accept up to 128 KiB of JSON, 64 KiB of
   embedded `veraui.ini`, and 16 KiB of share-code text. Unknown keys are ignored,
   numeric values are clamped to their valid ranges, and non-portable global keys are
