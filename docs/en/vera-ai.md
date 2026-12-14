@@ -323,7 +323,9 @@ fall between two of those think together on the next one.
   them, still land and unload, `FinishCrossings=`), sends its ships
   against what they can reach, strikes with
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
-  fire is weak, and sends Terror Drones after enemy vehicles and miners. It
+  fire is weak (VERA AI's anti-aircraft units step back from a slower flier
+  that bombs the ground, such as a Kirov, when it comes over them, and fire
+  on from their reach, `KiteAir=`), and sends Terror Drones after enemy vehicles and miners. It
   counts the defenses that stop when it breaks the power plants feeding
   them (`PowerTargets=`). A building its land army has twice failed to get
   at, such as a naval yard out in the water, is left to its fliers, ships

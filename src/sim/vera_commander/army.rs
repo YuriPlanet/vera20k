@@ -43,6 +43,7 @@ mod cooperation;
 mod formation;
 use formation::{choose_target, gather};
 pub(crate) mod expand;
+mod kite;
 mod home_guard;
 use home_guard::post_air_guard;
 pub(super) mod last_stand;
@@ -1666,6 +1667,9 @@ pub(crate) fn think(
         .retain(|id| memory.objects.contains_key(id));
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, state, orders, log);
+    }
+    if tuning.kite_air {
+        kite::kite_air(sim, view, profiles, state, orders, log);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).

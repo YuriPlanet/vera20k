@@ -214,6 +214,11 @@ pub struct BrainTuning {
     /// place. Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub finish_crossings: bool,
+    /// Its anti-aircraft units step back from a slower enemy flier that
+    /// bombs the ground and that they outrange when it comes over them, and
+    /// fire from their reach. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub kite_air: bool,
     /// Infantry boards its carriers that fire with it aboard (a Battle
     /// Fortress, an IFV) where that adds to the army's edge, and it builds
     /// and weighs those carriers with the infantry they would carry.
@@ -401,6 +406,7 @@ impl Default for BrainTuning {
             lab_frames: 9000,
             ferry_odds: true,
             finish_crossings: false,
+            kite_air: false,
             fill_carriers: true,
             air_drops: false,
             drop_lessons: true,
@@ -491,6 +497,7 @@ impl BrainTuning {
             lab_frames: int("LabFrames", default.lab_frames).max(0),
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
             finish_crossings: section.read_bool("FinishCrossings", default.finish_crossings),
+            kite_air: section.read_bool("KiteAir", default.kite_air),
             fill_carriers: section.read_bool("FillCarriers", default.fill_carriers),
             air_drops: section.read_bool("AirDrops", default.air_drops),
             drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
@@ -800,6 +807,16 @@ mod tests {
     /// Finishing the crossings under way is VERA AI's: the historical
     /// commanders keep their ferries as they were, so their replays and saves
     /// stay as they were.
+    /// Stepping back from slow fliers is VERA AI's: the historical
+    /// commanders keep their anti-aircraft as they were, so their replays
+    /// and saves stay as they were.
+    #[test]
+    fn kite_air_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().kite_air);
+        assert!(!VeraAiRules::built_in().brain_tuning().kite_air);
+        assert!(VeraAiRules::adaptive_settings(None).brain_tuning().kite_air);
+    }
+
     /// A turned-back scout's wait is VERA AI's: the historical commanders
     /// scout as they did, so their replays and saves stay as they were.
     #[test]
