@@ -785,14 +785,14 @@ fn mission_building_deploy_fire(
         .and_then(|entity| sim.object_type(entity.type_ref(), rules))
         .map(|object| (object.deploy_fire_weapon, object.deploy_fire_delay()))
     else {
-        force_building_guard(sim, id);
+        force_building_guard(&mut sim.substrate, &sim.session, id);
         return 1;
     };
     let Some((rx, ry)) = sim.substrate.entities.get(id).and_then(|entity| {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
         crate::sim::deploy::packed_map_cell(sim.map.resolved_terrain.as_ref(), x, y)
     }) else {
-        force_building_guard(sim, id);
+        force_building_guard(&mut sim.substrate, &sim.session, id);
         return 1;
     };
     let target = TargetKind::Cell(rx, ry);
@@ -837,7 +837,7 @@ fn mission_building_deploy_fire(
         true,
     );
     if code == FireError::Illegal {
-        force_building_guard(sim, id);
+        force_building_guard(&mut sim.substrate, &sim.session, id);
         return 1;
     }
     let fire_once = code == FireError::Ok
@@ -866,7 +866,7 @@ fn mission_building_deploy_fire(
         false
     };
     if fire_once && fired {
-        force_building_guard(sim, id);
+        force_building_guard(&mut sim.substrate, &sim.session, id);
         return 1;
     }
     // Phobos returns the delay to the caller, which schedules the next
@@ -878,11 +878,11 @@ fn mission_building_deploy_fire(
 
 /// `ForceMission(Mission::Guard)` for the ILLEGAL and FireOnce exits: unlike
 /// Queue it replaces the current mission without asking Ready_To_Commence.
-fn force_building_guard(sim: &mut Simulation, id: u64) {
-    let _ = sim.mission_assign_exact(
+fn force_building_guard(substrate: &mut ObjectSubstrate, session: &ScenarioSession, id: u64) {
+    let _ = substrate.mission_assign_exact(
         id,
         MissionId::from_known(MissionType::Guard),
-        sim.session.binary_frame(),
+        session.binary_frame(),
     );
 }
 
