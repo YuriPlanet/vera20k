@@ -291,6 +291,31 @@ fn phobos_building_colour_word_rebuilds_the_curtain_and_airstrike_parts() {
     );
 }
 
+/// Phobos `TechnoClass_InvulnerabilityIntensity_Adjust` (`0x70E475`): the
+/// extra tint is appended after the native clamp, scaled by 1000, and is
+/// absent when the runtime switch is off.
+#[test]
+fn phobos_curtain_extra_tint_adds_the_documented_thousand_scale() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AudioVisual]\nIronCurtain.ExtraTintIntensity=0.4\nForceShield.ExtraTintIntensity=-0.25\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        curtain_extra_tint(Some(&rules), Some(InvulnKind::IronCurtain)),
+        400
+    );
+    assert_eq!(
+        curtain_extra_tint(Some(&rules), Some(InvulnKind::ForceShield)),
+        -250
+    );
+    rules.set_phobos_for_test(false);
+    assert_eq!(
+        curtain_extra_tint(Some(&rules), Some(InvulnKind::IronCurtain)),
+        0,
+        "the key is inert without the runtime switch"
+    );
+}
+
 /// With `ColorAddUse8BitRGB=yes` Phobos runs `Drawing::RGB_To_Int`, so the
 /// `[ColorAdd]` channels are 0..=255 and the RGB565 shifts downscale them.
 #[test]

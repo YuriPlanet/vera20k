@@ -866,6 +866,75 @@ fn simulation_config_hash_covers_phobos_infantry_auto_deploy() {
     );
 }
 
+#[test]
+fn simulation_config_hash_covers_phobos_curtain_settings() {
+    let make = |combat: &str, audio: &str, infantry: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\n{combat}[AudioVisual]\n{audio}\
+             [InfantryTypes]\n0=GI\n[GI]\nStrength=100\n{infantry}"
+        )))
+        .unwrap()
+    };
+    let base = make("", "", "");
+    let mut effect = make("IronCurtain.EffectOnOrganics=ignore\n", "", "");
+    effect.source_ini_hash = base.source_ini_hash;
+    assert!(effect.phobos(), "the key turns Phobos on");
+    assert_eq!(
+        effect.invulnerability_globals.iron_curtain.effect_on_organics,
+        crate::rules::invulnerability_rules::IronCurtainEffect::Ignore,
+        "the global key is parsed"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        effect.simulation_config_hash(),
+        "an organic effect changes the simulation config"
+    );
+
+    let mut tint = make("", "IronCurtain.ExtraTintIntensity=0.4\n", "");
+    tint.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        tint.simulation_config_hash(),
+        "the extra tint changes the presentation config"
+    );
+
+    let mut carry = make("ForceShield.KeptOnDeploy=no\n", "", "");
+    carry.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        carry.simulation_config_hash(),
+        "the deploy carry global changes the conversion config"
+    );
+
+    let mut same = make(
+        "IronCurtain.EffectOnOrganics=ignore\n",
+        "",
+        "IronCurtain.Effect=ignore\n",
+    );
+    same.source_ini_hash = effect.source_ini_hash;
+    assert_eq!(
+        effect.simulation_config_hash(),
+        same.simulation_config_hash(),
+        "an explicit type value equal to the global is not a difference"
+    );
+
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=GI\n[GI]\nStrength=100\n",
+    ))
+    .unwrap();
+    let mut stock_changed = stock.clone();
+    stock_changed
+        .invulnerability_globals
+        .iron_curtain
+        .kept_on_deploy = false;
+    stock_changed.source_ini_hash = stock.source_ini_hash;
+    assert_eq!(
+        stock.simulation_config_hash(),
+        stock_changed.simulation_config_hash(),
+        "without Phobos the curtain settings are inert"
+    );
+}
+
 #[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_warhead_jumpjet_overrides() {

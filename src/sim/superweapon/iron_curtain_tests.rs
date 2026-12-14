@@ -606,7 +606,6 @@ fn curtained_infantry_die_and_announce_each_loss() {
 /// Phobos `IronCurtain.EffectOnOrganics`: the retail default kills an
 /// infantryman and an Organic Foot with the curtain's kill warhead;
 /// `invulnerable` curtains both; `ignore` leaves both untouched.
-#[cfg(feature = "phobos")]
 #[test]
 fn iron_curtain_effect_on_organics_selects_kill_invulnerable_or_ignore() {
     for (effect, behaviour) in [

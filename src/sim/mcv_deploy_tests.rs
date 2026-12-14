@@ -142,9 +142,7 @@ fn yards(sim: &Simulation) -> usize {
 
 /// Phobos `IronCurtain.KeptOnDeploy` / `ForceShield.KeptOnDeploy`: a
 /// converting MCV carries an active curtain when the type's key (else the
-/// `[CombatDamage]` global) allows it. Force Shield's global default is
-/// false and Iron Curtain's is true.
-#[cfg(feature = "phobos")]
+/// `[CombatDamage]` global) allows it. Both globals default to yes.
 #[test]
 fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
     use crate::sim::superweapon::invulnerability::{
@@ -159,11 +157,12 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
              [YARD]\nStrength=1000\nConstructionYard=yes\nDeployFacing=0\n\
              [Unload]\nRate=0.016\n[Clear]\nBuildable=yes\n{extra}"
         );
-        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str(&text),
             &IniFile::from_str("[YARD]\nFoundation=4x3\n"),
         )
         .unwrap();
+        rules.set_phobos_for_test(true);
         let mut sim = Simulation::new();
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         let id = sim
@@ -186,7 +185,13 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             "[CombatDamage]\nIronCurtain.KeptOnDeploy=no\n",
             true,
         ),
-        ("ForceShield", "", "", false),
+        ("ForceShield", "", "", true),
+        (
+            "ForceShield",
+            "",
+            "[CombatDamage]\nForceShield.KeptOnDeploy=no\n",
+            false,
+        ),
         ("ForceShield", "ForceShield.KeptOnDeploy=yes\n", "", true),
     ] {
         let (mut sim, rules, id) = fixture(vehicle_extra, combat_extra);

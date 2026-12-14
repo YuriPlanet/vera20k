@@ -958,18 +958,19 @@ fn curtain_extra_tint(
     rules: Option<&RuleSet>,
     kind: Option<crate::sim::superweapon::invulnerability::InvulnKind>,
 ) -> i32 {
-    #[cfg(feature = "phobos")]
     if let (Some(rules), Some(kind)) = (rules, kind) {
-        let globals = rules.invulnerability_globals();
-        let extra = match kind {
-            crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain => {
-                globals.iron_curtain_extra_tint
-            }
-            crate::sim::superweapon::invulnerability::InvulnKind::ForceShield => {
-                globals.force_shield_extra_tint
-            }
-        };
-        return (extra * 1000.0) as i32;
+        if rules.phobos() {
+            let globals = rules.invulnerability_globals();
+            let extra = match kind {
+                crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain => {
+                    globals.iron_curtain_extra_tint
+                }
+                crate::sim::superweapon::invulnerability::InvulnKind::ForceShield => {
+                    globals.force_shield_extra_tint
+                }
+            };
+            return (extra * 1000.0) as i32;
+        }
     }
     let _ = (rules, kind);
     0
