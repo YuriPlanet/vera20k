@@ -1597,6 +1597,8 @@ fn invalidate_local_acceptance(
     }
     let protocol = protocol.as_mut().expect("setup owns protocol");
     protocol.start_requested = false;
+    // VERA: a guest in another window is called again for these settings.
+    protocol.ready.rearm_accept_call();
     if ready {
         protocol.requests.push(NetworkSetupRequest::Ready(false));
     }
@@ -1806,7 +1808,8 @@ fn call_for_accept(
     session_mode: SessionMode,
 ) {
     let dialog = super::dialog(wol, shell_layout, session, session_mode);
-    if super::ready_policy::accept_awaited(wol, protocol, session, dialog) {
+    let window_active = platform.focus.window_active();
+    if super::ready_policy::accept_awaited(wol, protocol, session, dialog, window_active) {
         platform.request_attention(true);
     }
 }
