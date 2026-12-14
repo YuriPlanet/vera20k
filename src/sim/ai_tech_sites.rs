@@ -653,8 +653,10 @@ pub(crate) fn unplanned_wall(
 
 /// VERA improvement (`TechWalls=`): rings tech building `ty`, just placed at
 /// `site` by `owner`, with the side's wall (`[AI] ConcreteWalls=`): wall
-/// nodes at the end of its base plan for each cell round it that holds none
-/// yet. Only where every such cell takes a wall, the next ring holds no
+/// nodes right after its node `node` in the base plan (at the end without
+/// one), as the original's `AI_BuildWalls` puts them after the building it
+/// walls, for each cell round it that holds none yet ([`wall_ring`]). Only
+/// where every such cell takes a wall, the next ring holds no
 /// building (a way round), no construction yard, factory or refinery lies
 /// within `CORE_GAP` cells (their doors and docks), no wall of its own lies
 /// in line within the wall's fill reach (`GuardRange=`, which would join
@@ -666,6 +668,7 @@ pub(crate) fn plan_tech_walls(
     owner: InternedId,
     ty: &ObjectType,
     site: (i16, i16),
+    node: Option<usize>,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> usize {
     if !is_tech_building(ty)
@@ -673,12 +676,67 @@ pub(crate) fn plan_tech_walls(
     {
         return 0;
     }
-    let Some(house) = sim.houses.get(&owner) else {
+    let (wall, needed) = match wall_ring(sim, rules, owner, ty, site, registry) {
+        Ok(ring) => ring,
+        Err(reason) => {
+            log::debug!(
+                "{} leaves {} at ({}, {}) unwalled: {reason}",
+                sim.interner.resolve(owner),
+                ty.id,
+                site.0,
+                site.1
+            );
+            return 0;
+        }
+    };
+    let Some(house) = sim.houses.get_mut(&owner) else {
         return 0;
+    };
+    let plan = house.base_plan_mut();
+    let at = node.filter(|&index| index < plan.nodes().len());
+    for (i, &(x, y)) in needed.iter().enumerate() {
+        let wall_node = BasePlanNode {
+            type_or_control: wall,
+            packed_cell: pack_base_plan_cell(x, y),
+            filled: false,
+            retry_count: 0,
+        };
+        match at {
+            Some(index) => plan.insert_after(index + i, wall_node),
+            None => {
+                let end = plan.nodes().len();
+                plan.insert(end, wall_node);
+            }
+        }
+    }
+    log::info!(
+        "{} walls in {} at ({}, {}): {} walls",
+        sim.interner.resolve(owner),
+        ty.id,
+        site.0,
+        site.1,
+        needed.len()
+    );
+    needed.len()
+}
+
+/// The side's wall type of `owner` and the cells round tech building `ty`
+/// at `site` that take a wall of it ([`plan_tech_walls`]), or why none go
+/// up.
+fn wall_ring(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    site: (i16, i16),
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> Result<(i32, Vec<(i32, i32)>), &'static str> {
+    let Some(house) = sim.houses.get(&owner) else {
+        return Err("no house");
     };
     let wall = crate::sim::ai_base_building::wall_type(rules, house.side_index());
     let Some(wall_ty) = rules.building_type_at(wall) else {
-        return 0;
+        return Err("no wall for its side");
     };
     let registry = registry.unwrap_or(rules.overlay_registry());
     let Some(overlay) = wall_ty
@@ -686,7 +744,7 @@ pub(crate) fn plan_tech_walls(
         .as_deref()
         .and_then(|name| registry.id_for_name(name))
     else {
-        return 0;
+        return Err("no wall overlay");
     };
     let at = (i32::from(site.0), i32::from(site.1));
     let size = foundation_size(ty);
@@ -717,18 +775,18 @@ pub(crate) fn plan_tech_walls(
         .filter(|&(x, y)| !walled(x, y))
         .collect();
     if needed.is_empty() {
-        return 0;
+        return Err("walled in already");
     }
     let cost = wall_ty.cost.max(0).saturating_mul(needed.len() as i32);
     if house.economy().available_money() < cost.saturating_add(WALL_SPARE) {
-        return 0;
+        return Err("short of money");
     }
     // A way round the walls.
     if ring_cells(at, size, 2)
         .into_iter()
         .any(|(x, y)| building(x, y).is_some())
     {
-        return 0;
+        return Err("no way round");
     }
     // No construction yard, factory or refinery whose doors or docks the
     // walls would crowd.
@@ -743,7 +801,7 @@ pub(crate) fn plan_tech_walls(
                 })
         });
     if crowds {
-        return 0;
+        return Err("a factory or refinery door near");
     }
     let terrain = sim.map.resolved_terrain.as_ref();
     let takes_wall = |(x, y): (i32, i32)| {
@@ -773,7 +831,7 @@ pub(crate) fn plan_tech_walls(
         )
     };
     if !needed.iter().copied().all(takes_wall) {
-        return 0;
+        return Err("a cell takes no wall");
     }
     // A wall of its own in line within the fill reach would join the ring
     // to it across the base; so would a wall it plans.
@@ -810,33 +868,9 @@ pub(crate) fn plan_tech_walls(
             })
     });
     if joins {
-        return 0;
+        return Err("a wall in line would join it");
     }
-    let Some(house) = sim.houses.get_mut(&owner) else {
-        return 0;
-    };
-    let plan = house.base_plan_mut();
-    for &(x, y) in &needed {
-        let end = plan.nodes().len();
-        plan.insert(
-            end,
-            BasePlanNode {
-                type_or_control: wall,
-                packed_cell: pack_base_plan_cell(x, y),
-                filled: false,
-                retry_count: 0,
-            },
-        );
-    }
-    log::info!(
-        "{} walls in {} at ({}, {}): {} walls",
-        sim.interner.resolve(owner),
-        ty.id,
-        site.0,
-        site.1,
-        needed.len()
-    );
-    needed.len()
+    Ok((wall, needed))
 }
 
 #[cfg(all(test, tests_sim_a_b))]

@@ -192,6 +192,76 @@ fn vera_ai_puts_its_battle_lab_on_the_far_side_of_its_base_from_the_enemy() {
 }
 
 #[test]
+fn before_it_has_seen_an_enemy_base_the_start_places_it_has_not_seen_are_the_enemy() {
+    use crate::map::waypoints::Waypoint;
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    // Its own start at the base, the other one south of it.
+    sim.session
+        .install_waypoints(&std::collections::HashMap::from([
+            (
+                0,
+                Waypoint {
+                    index: 0,
+                    rx: 31,
+                    ry: 31,
+                },
+            ),
+            (
+                1,
+                Waypoint {
+                    index: 1,
+                    rx: 31,
+                    ry: 60,
+                },
+            ),
+        ]));
+    let scene = read_scene(&sim, &rules, owner, rules.object("LAB").unwrap()).unwrap();
+    assert_eq!(
+        scene.threats,
+        vec![(31, 60)],
+        "the other start place, not its own"
+    );
+    let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");
+    assert!(
+        at.1 + 1 < 31,
+        "the lab's middle row {} lies north of the base's",
+        at.1 + 1
+    );
+    // A start place it has seen empty is no threat.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    sim.session
+        .install_waypoints(&std::collections::HashMap::from([
+            (
+                0,
+                Waypoint {
+                    index: 0,
+                    rx: 31,
+                    ry: 31,
+                },
+            ),
+            (
+                1,
+                Waypoint {
+                    index: 1,
+                    rx: 31,
+                    ry: 60,
+                },
+            ),
+        ]));
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .memory
+        .seen_starts
+        .push((31, 60));
+    let scene = read_scene(&sim, &rules, owner, rules.object("LAB").unwrap()).unwrap();
+    assert!(scene.threats.is_empty());
+}
+
+#[test]
 fn vera_ai_keeps_its_battle_lab_out_of_reach_of_ships_from_the_water() {
     let rules = tech_rules();
     let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
@@ -242,6 +312,7 @@ fn other_houses_and_buildings_keep_the_bases_own_search() {
                 owner,
                 rules.object("LAB").unwrap(),
                 (at.0 as i16, at.1 as i16),
+                None,
                 Some(&wall_registry()),
             ),
             0,
@@ -284,7 +355,7 @@ fn vera_ai_walls_its_battle_lab_in_and_the_walls_go_where_it_planned_them() {
     assert_eq!(
         planned,
         ring.iter().copied().collect(),
-        "a wall node for each cell round the lab, at the end of the plan"
+        "a wall node for each cell round the lab"
     );
     let wall_overlay = registry.id_for_name("WALL").unwrap();
     let open = |sim: &Simulation| {
@@ -446,7 +517,15 @@ fn walls_need_a_way_round_and_must_not_join_another_wall() {
     sim.spawn_object("POWR", "Russians", 34, 40, 0, &rules)
         .unwrap();
     assert_eq!(
-        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), Some(&registry)),
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            lab,
+            (30, 40),
+            None,
+            Some(&registry)
+        ),
         0
     );
     // A wall node of its own in line, within the fill reach: it would join.
@@ -468,7 +547,33 @@ fn walls_need_a_way_round_and_must_not_join_another_wall() {
         );
     }
     assert_eq!(
-        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), Some(&registry)),
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            lab,
+            (30, 40),
+            None,
+            Some(&registry)
+        ),
+        0
+    );
+    // A war factory three cells off: the walls would crowd its door.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    sim.spawn_object("WEAP", "Russians", 35, 40, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            lab,
+            (30, 40),
+            None,
+            Some(&registry)
+        ),
         0
     );
     // Out of line, it walls the lab in.
@@ -476,9 +581,55 @@ fn walls_need_a_way_round_and_must_not_join_another_wall() {
     sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
         .unwrap();
     assert_eq!(
-        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), Some(&registry)),
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            lab,
+            (30, 40),
+            None,
+            Some(&registry)
+        ),
         16
     );
+    // With the lab's own node, the ring goes in right after it, ahead of
+    // what the plan wanted next.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    let node = |ty: &str| BasePlanNode {
+        type_or_control: rules.building_type_index(ty).unwrap(),
+        packed_cell: 0,
+        filled: false,
+        retry_count: 0,
+    };
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(vec![node("LAB"), node("POWR")]);
+    assert_eq!(
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            lab,
+            (30, 40),
+            Some(0),
+            Some(&registry)
+        ),
+        16
+    );
+    let types: Vec<i32> = sim.houses[&owner]
+        .base_plan()
+        .nodes()
+        .iter()
+        .map(|node| node.type_or_control)
+        .collect();
+    let mut want = vec![rules.building_type_index("LAB").unwrap()];
+    want.extend([wall; 16]);
+    want.push(rules.building_type_index("POWR").unwrap());
+    assert_eq!(types, want);
 }
 
 #[test]

@@ -1939,7 +1939,7 @@ pub(crate) fn exit_building(
             }
             carry_wall_tower_site(&mut sim.houses, rules, owner, ty, node, site);
             // VERA improvement (docs/en/vera-ai.md, `TechWalls=`).
-            crate::sim::ai_tech_sites::plan_tech_walls(sim, rules, owner, ty, site, registry);
+            crate::sim::ai_tech_sites::plan_tech_walls(sim, rules, owner, ty, site, node, registry);
             log::info!(
                 "{} placed {} at ({}, {})",
                 sim.interner.resolve(owner),
