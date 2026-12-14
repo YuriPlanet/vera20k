@@ -185,7 +185,21 @@ module (merge timers into one function).
   runs: `Guard` with a cell is the area-guard click, `Harvest` the harvest click,
   `Enter` the entry click's MEGAMISSION (Eaten at a Grinder), `SuspendProduction`
   SUSPEND for the type's production category, `TakeProduct` the mobile PLACE of the
-  factory kind (Infantry, Vehicle, Naval, Aircraft). A module order is its house's own
+  factory kind (Infantry, Vehicle, Naval, Aircraft). `PlanWaypoint`, `PlanConnect` and
+  `PlanCommit` (RFC 0.6.2) are the house's player's Planning Mode records, built in
+  `sim::world::planning::encode_house_planning_record` with the house's own command
+  source and run by the PlanMgr receiver: a waypoint is the MEGAMISSION of the command in
+  `value` with planning flag 1 and the target as NavComAux, one per unit; a connect is
+  the 0x2A click on a planned waypoint (a loop on the unit's own path), gated at
+  execution by 63AC70 and widened by 0x0063AD50 (`Simulation::house_connect_group`);
+  a commit the 0x2B of leaving Planning Mode. `order` also asks Planning Mode's press
+  checks over the house's listed units (no building, no Aircraft without
+  `ExtendedAircraftMissions`) and, for a waypoint, the homogeneous selection and the
+  planner's capacity. They answer `Unsupported` under custom control grants, for a
+  shared house with no source of its own, and from `client_send_order`. With modules
+  loaded, Execute_DoList also runs a computer house's plan dispatches (planning flag 2,
+  generated on every machine and never received; `DoListHost::admits_ineligible`),
+  which natively only player houses get. A module order is its house's own
   sender (`CommandSender::HouseOrder`): custom control grants do not refuse its
   house-wide commands, and its `QueueProduction` asks the prerequisites the house's
   player would be asked (`production::buildable_by_player`).
@@ -984,8 +998,13 @@ each other while people watch.
   control view); native AI gives missions without commands, so its units raise no
   `Commanded`; a rally point `CommandAllowed` narrowed still raises `Commanded` on
   every producer named; a player's SUSPEND, mobile PLACE and wall sale refusals carry
-  `id` -1; a MEGAMISSION record carrying NavComAux, Planning Mode records and Ares'
-  paid two-stage superweapon commands raise neither result event.
+  `id` -1; a MEGAMISSION record carrying NavComAux outside Planning Mode, a planned
+  path's own leg dispatches and node deletes, and Ares' paid two-stage superweapon
+  commands raise neither result event (each leg is still asked `CommandAllowed` as
+  its own command); a shared-path `PlanWaypoint` appends to every member on that
+  tail node when any member's append passes `CommandAllowed`; paths a module
+  planned stay with their units after the module stops, until a unit gets another
+  order.
 - INI: sounds take numbers only; the map `Wasm.Tags` warning is a match notice, not
   a lobby warning; one module per trigger's `Wasm:` actions.
 - 6i reads: `Engage` uses the target type's own armor (no `TargetArmor`), and a

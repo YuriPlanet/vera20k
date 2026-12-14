@@ -1607,8 +1607,13 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 25 | `Enter` | Object | — | Units |
 | 26 | `Harvest` | Cell | — | Harvester |
 | 27 | `TakeProduct` | — | Factory kind (index of `Factory.<Kind>`: 0 `Building` … 5 `Aircraft`) | None |
+| 28 | `PlanWaypoint` | What the command in `value` takes; `Guard` an object or cell | The waypoint's command: 0 `Move`, 1 `MoveToObject`, 3 `Attack`, 4 `AttackMove`, 5 `Guard`, 17 `CaptureBuilding`, 18 `PlantC4`, 21 `ForceAttackCell`, 25 `Enter` or 26 `Harvest` | Units |
+| 29 | `PlanConnect` | Cell or object of a waypoint the house planned | — | Units |
+| 30 | `PlanCommit` | — | — | None |
 
 `Scatter` moves units a short distance aside, as the scatter key does. `TogglePrimaryFactory` toggles a factory's primary flag, as clicking a factory that is not primary does. `Enter` boards a transport or enters a bunker, repair depot, refinery or Grinder, as clicking it does.
+
+`PlanWaypoint`, `PlanConnect` and `PlanCommit` are the player's Planning Mode, for `order` only ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). `PlanWaypoint` adds a waypoint to each unit's path, as a Planning Mode click with the command in `value` does: the unit carries out that command there, then goes on to the next waypoint. `PlanConnect` is a click on a planned waypoint: on the units' own path it closes a loop there, and a unit with no path joins that path from the waypoint on. `PlanCommit` leaves Planning Mode: the house's paths start.
 
 ## 9. Version 1 inventory
 
