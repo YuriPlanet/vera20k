@@ -279,6 +279,7 @@ impl Default for SkirmishShellState {
             game_options: None,
             statics: SkirmishStatics::default(),
             bots: BotChoices::default(),
+            profile_choices: Vec::new(),
         }
     }
 }

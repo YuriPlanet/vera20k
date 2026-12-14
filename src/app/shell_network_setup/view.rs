@@ -67,6 +67,7 @@ pub fn choice(
         SkirmishComboItem::TeamTool { tool, .. } => tool.code(),
         SkirmishComboItem::TeamHeading => -1,
         SkirmishComboItem::SeatAction { action, .. } => action.code(),
+        SkirmishComboItem::ProfileChoice(_) | SkirmishComboItem::CustomizeProfiles => -1,
     };
     SetupChoice {
         value,

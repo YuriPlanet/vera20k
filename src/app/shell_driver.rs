@@ -351,6 +351,7 @@ impl App {
         if state.frontend.chrome.shell_route() == ShellRoute::Skirmish {
             super::shell_main_menu::enter_native_skirmish_from_single_player(
                 &state.platform.window,
+                state.config.game_config(),
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -1906,6 +1907,7 @@ impl App {
             Action::None => {}
             Action::Skirmish => super::shell_main_menu::enter_native_skirmish_from_single_player(
                 &state.platform.window,
+                state.config.game_config(),
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -3327,6 +3329,38 @@ impl App {
                     &mut state.frontend.skirmish_shell_state,
                     &state.maps,
                     &mut state.settings,
+                );
+            }
+            SkirmishLeave::SwitchProfile(target_id) => {
+                super::shell_play_profiles::switch_profile_by_id_from_skirmish(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.shell_art,
+                    &mut state.shell_layout,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.match_presentation,
+                    &state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &mut state.process_assets,
+                    &mut state.settings,
+                    &target_id,
+                );
+            }
+            SkirmishLeave::OpenPlayProfiles => {
+                super::shell_play_profiles::open_play_profiles_page(
+                    state.config.game_config(),
+                    &state.renderer.gpu,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.skirmish_shell_state,
+                    &state.frontend.multiplayer_shell_runtime,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.settings,
+                    crate::app::play_profiles::PlayProfilesReturn::Skirmish,
                 );
             }
         }

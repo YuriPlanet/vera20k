@@ -21,7 +21,7 @@ use crate::app::frontend::skirmish_shell_render::gui_paint::{
 };
 use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::persistence::play_profiles::displayed_setting_value;
+use crate::app::persistence::play_profiles::{displayed_setting_value, localized_profile_name};
 use crate::app::play_profiles::{CustomizeTab, PlayProfiles, PlayProfilesMode};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
@@ -91,18 +91,6 @@ fn format_setting_value(spec: &SettingSpec, value: &SettingValue) -> (String, [f
             (text, color)
         }
         _ => (String::new(), SHELL_TEXT_RGB_ENABLED),
-    }
-}
-
-fn localized_profile_name(profile: &PlayProfile) -> String {
-    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        tr("VERA:ProfileNameDefault")
-    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        tr("VERA:ProfileNameClassicYr")
-    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        tr("VERA:ProfileNameSandbox")
-    } else {
-        profile.name.clone()
     }
 }
 

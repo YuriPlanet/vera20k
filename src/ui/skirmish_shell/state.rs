@@ -141,6 +141,16 @@ pub struct SkirmishShellState {
     statics: SkirmishStatics,
     /// VERA: the bot modules a computer row may pick.
     bots: BotChoices,
+    /// VERA: available Play Profiles shown in the Skirmish Profile switcher dropdown.
+    profile_choices: Vec<SkirmishProfileChoice>,
+}
+
+/// One Play Profile entry presented in the Skirmish setup Profile dropdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkirmishProfileChoice {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
 }
 
 impl SkirmishShellState {
@@ -444,6 +454,22 @@ impl SkirmishShellState {
         self.menu_pick.take()
     }
 
+    pub fn profile_choices(&self) -> &[SkirmishProfileChoice] {
+        &self.profile_choices
+    }
+
+    pub fn set_profile_choices(&mut self, choices: Vec<SkirmishProfileChoice>) {
+        self.profile_choices = choices;
+    }
+
+    pub fn active_profile_label(&self) -> Option<&str> {
+        self.profile_choices
+            .iter()
+            .find(|choice| choice.active)
+            .or_else(|| self.profile_choices.first())
+            .map(|choice| choice.label.as_str())
+    }
+
     pub fn validation_modal(&self) -> Option<&crate::ui::shell::modal::ShellBox> {
         self.validation_modal.as_ref()
     }
@@ -571,6 +597,8 @@ pub enum SkirmishComboId {
     TeamMenu,
     /// VERA's Bulk Seat Actions beside it.
     SeatMenu,
+    /// VERA's Play Profile quick switcher dropdown.
+    ProfileMenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -603,6 +631,10 @@ pub enum SkirmishComboItem {
         action: crate::ui::team_tools::SeatAction,
         enabled: bool,
     },
+    /// One Play Profile entry in the Skirmish Profile switcher (`index` into `profile_choices`).
+    ProfileChoice(usize),
+    /// Shortcut item at the end of the Skirmish Profile switcher to open Options → Profiles.
+    CustomizeProfiles,
 }
 
 impl SkirmishComboItem {

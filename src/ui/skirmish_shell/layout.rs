@@ -127,34 +127,56 @@ pub const TITLE_STATIC: u16 = 0x694;
 pub const GAME_TYPE_STATIC: u16 = 0x6EC;
 pub const MAP_LABEL_STATIC: u16 = 0x5A8;
 pub const HEADINGS: u16 = 0x7500;
-/// VERA's Quick Team Setup and Bulk Seat Actions lists under the options
-/// ([`place_menus`]); gamemd's `0x102` has neither.
+/// VERA's Quick Team Setup, Bulk Seat Actions, and Play Profile switcher lists
+/// under the options ([`place_menus`]); gamemd's `0x102` has none of these.
 pub const TEAM_MENU: u16 = 0x7105;
 pub const SEAT_MENU: u16 = 0x7106;
 /// VERA's Switch Layout, the tile under Setups, on the wide pages alone.
 pub const LAYOUT_SWITCH: u16 = 0x7107;
+/// VERA's Play Profile quick switcher under Quick Team Setup / Bulk Seat Actions.
+pub const PROFILE_MENU: u16 = 0x7108;
 /// The options under the player rows, which a longer list moves down: the
-/// option boxes, the sliders and the sliders' headings, and VERA's two lists.
-const OPTIONS: [u16; 13] = [
-    0x54E, 0x693, 0x696, 0x69A, 0x69D, 0x529, 0x511, 0x50C, 0x7505, 0x7506, 0x7507, TEAM_MENU,
+/// option boxes, the sliders and the sliders' headings, and VERA's menus.
+const OPTIONS: [u16; 14] = [
+    0x54E,
+    0x693,
+    0x696,
+    0x69A,
+    0x69D,
+    0x529,
+    0x511,
+    0x50C,
+    0x7505,
+    0x7506,
+    0x7507,
+    TEAM_MENU,
     SEAT_MENU,
+    PROFILE_MENU,
 ];
 
-/// VERA's two lists under the options: their top, in DLU, the options'
-/// next line past Build Off Ally (227 DLU), and each one's width in pixels,
-/// one the shell has face art for (`combo_face_207`).
+/// VERA's menus under the options: their top, in DLU, the options' next line
+/// past Build Off Ally (227 DLU), the second row's pitch in 800x600 pixels
+/// (keeps `PROFILE_MENU` clear of the status line even on 13-row maps), and
+/// each one's width in pixels, one the shell has face art for (`combo_face_207`).
 const MENU_TOP_DLU: i32 = 242;
+const PROFILE_MENU_DY: i32 = 28;
 const MENU_W: i32 = 207;
 
 /// Quick Team Setup and Bulk Seat Actions on the options' next line, one
 /// under each of their columns: Quick Team Setup under Short Game's, Bulk
-/// Seat Actions under Build Off Ally's.
+/// Seat Actions under Build Off Ally's, and the Play Profile switcher directly
+/// underneath Quick Team Setup.
 fn place_menus(statics: &mut crate::ui::shell::layout::RectTable) {
     let top = dlu_rect(0, MENU_TOP_DLU, 0, 0).y;
     for (menu, under) in [(TEAM_MENU, 0x54E), (SEAT_MENU, 0x69D)] {
         let x = statics.get(under).map_or(0, |rect| rect.x);
         statics.insert(menu, RectPx::new(x, top, MENU_W, COMBO_FACE_H));
     }
+    let profile_x = statics.get(0x54E).map_or(0, |rect| rect.x);
+    statics.insert(
+        PROFILE_MENU,
+        RectPx::new(profile_x, top + PROFILE_MENU_DY, MENU_W, COMBO_FACE_H),
+    );
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -687,7 +709,7 @@ const WIDE_PREVIEW_H: i32 = 273;
 /// two lists.
 const WIDE_BOX_PITCH: i32 = 28;
 const WIDE_SLIDERS_Y: i32 = 215;
-const WIDE_MENUS_Y: [i32; 2] = [312, 344];
+const WIDE_MENUS_Y: [i32; 3] = [312, 344, 376];
 
 /// VERA's wide `0x102` (`[VERA] WideMainMenu=`), eight rows at every map size
 /// ([`SkirmishShellState::shown_rows`](super::SkirmishShellState::shown_rows)):
@@ -730,7 +752,7 @@ pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<SkirmishShell
     for id in [0x529, 0x511, 0x50C, 0x7505, 0x7506, 0x7507] {
         place(id, &|rect| rect.translate(slide_x, slide_y));
     }
-    for (id, y) in [TEAM_MENU, SEAT_MENU].into_iter().zip(WIDE_MENUS_Y) {
+    for (id, y) in [TEAM_MENU, SEAT_MENU, PROFILE_MENU].into_iter().zip(WIDE_MENUS_Y) {
         place(id, &|rect| RectPx::new(options, y, rect.w, rect.h));
     }
 

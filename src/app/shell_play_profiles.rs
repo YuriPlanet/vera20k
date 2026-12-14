@@ -16,7 +16,9 @@ use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::play_profiles as persist;
-use crate::app::play_profiles::{CustomizeTab, PlayProfiles, PlayProfilesMode};
+use crate::app::play_profiles::{
+    CustomizeTab, PlayProfiles, PlayProfilesMode, PlayProfilesReturn,
+};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -37,22 +39,10 @@ use crate::ui::shell::in_game_options_state::OPTIONS_DETAIL_MAX;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 use crate::util::play_profiles::{
-    CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, MAX_NAME_CHARS, PlayProfile, ProfileError,
-    SKIRMISH_SANDBOX_PROFILE_ID, SettingSpec, cycle_setting_value, cycle_setting_value_backward,
-    is_reserved_id, sanitize_line, save_profile, unique_copy_name, unique_custom_id,
+    DEFAULT_PROFILE_ID, MAX_NAME_CHARS, PlayProfile, ProfileError, SettingSpec,
+    cycle_setting_value, cycle_setting_value_backward, is_reserved_id, sanitize_line, save_profile,
+    unique_copy_name, unique_custom_id,
 };
-
-fn localized_profile_name(profile: &PlayProfile) -> String {
-    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        tr("VERA:ProfileNameDefault")
-    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        tr("VERA:ProfileNameClassicYr")
-    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        tr("VERA:ProfileNameSandbox")
-    } else {
-        profile.name.clone()
-    }
-}
 
 /// Whether clipboard import/export is available on this target.
 const CLIPBOARD_SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
@@ -79,6 +69,14 @@ pub fn active_profile_id_in<'a>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayProfilesAction {
     BackToOptions,
+    BackToSkirmish,
+}
+
+fn back_action_for(play_profiles: &PlayProfiles) -> PlayProfilesAction {
+    match play_profiles.return_to() {
+        PlayProfilesReturn::Options => PlayProfilesAction::BackToOptions,
+        PlayProfilesReturn::Skirmish => PlayProfilesAction::BackToSkirmish,
+    }
 }
 
 fn settings_dir_of(game_config: Option<&GameConfig>) -> Option<&std::path::Path> {
@@ -98,18 +96,23 @@ pub fn open_play_profiles_page(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     settings: &RetailOptionsProfile,
+    return_to: PlayProfilesReturn,
 ) {
     super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
     // When entering from Options before Skirmish has been opened this session,
     // seed `skirmish_shell`'s session from the saved `[Last Setup]` / `[Skirmish]`
-    // snapshot so profile switches read real Skirmish rules.
-    if let Some(saved_session) = multiplayer_shell_runtime.effective_skirmish_session() {
+    // snapshot so profile switches read real Skirmish rules. When entering from
+    // Skirmish directly, keep the live Skirmish page state untouched.
+    if return_to == PlayProfilesReturn::Options
+        && let Some(saved_session) = multiplayer_shell_runtime.effective_skirmish_session()
+    {
         skirmish_shell.set_session(saved_session);
     }
     play_profiles.open(
         settings_dir_of(game_config),
         settings,
         skirmish_shell.session(),
+        return_to,
     );
     super::shell_movies_credits::show_shell_page(
         chrome,
@@ -139,14 +142,16 @@ pub fn close_play_profiles_page(
     chrome.set_shell_route(ShellRoute::MainMenu);
 }
 
-/// Complete a Back transition out of Play Profiles, returning to Launcher Options.
+/// Complete a Back transition out of Play Profiles, returning to Launcher Options or Skirmish.
 #[allow(clippy::too_many_arguments)]
 pub fn finish_play_profiles_action(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
+    skirmish_shell: &mut SkirmishShellState,
     play_profiles: &mut PlayProfiles,
     dialogs: &mut DialogController,
     process_assets: &ProcessAssets,
@@ -171,7 +176,91 @@ pub fn finish_play_profiles_action(
                 settings,
             );
         }
+        PlayProfilesAction::BackToSkirmish => {
+            persist::refresh_skirmish_profile_choices(
+                settings_dir_of(config.game_config()),
+                skirmish_shell,
+                settings,
+            );
+            chrome.set_shell_route(ShellRoute::Skirmish);
+            dialogs.reset_to(crate::ui::skirmish_shell::page::DIALOG);
+            skirmish_shell.statics_mut().reset();
+            chrome.set_first_paint_slide(None);
+            platform.window.request_redraw();
+        }
     }
+}
+
+/// Switch the active Play Profile live from the Skirmish setup Profile dropdown.
+#[allow(clippy::too_many_arguments)]
+pub fn switch_profile_by_id_from_skirmish(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    shell_art: &mut ShellArt,
+    shell_layout: &mut ShellLayout,
+    skirmish_shell: &mut SkirmishShellState,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    match_presentation: &mut MatchPresentationState,
+    play_profiles: &PlayProfiles,
+    dialogs: &mut DialogController,
+    process_assets: &mut ProcessAssets,
+    settings: &mut RetailOptionsProfile,
+    target_id: &str,
+) {
+    let settings_dir = settings_dir_of(config.game_config());
+    let profiles =
+        persist::list_profiles_with_live(settings_dir, settings, skirmish_shell.session());
+    let Some(target) = profiles
+        .into_iter()
+        .find(|p| p.id.eq_ignore_ascii_case(target_id))
+    else {
+        return;
+    };
+    let active_id = persist::resolved_active_profile_id(settings_dir, settings);
+    if target.id.eq_ignore_ascii_case(&active_id) {
+        return;
+    }
+    let mut session = *skirmish_shell.session();
+    let result = match settings_dir {
+        Some(dir) => persist::switch_active_profile(dir, &target, settings, &mut session),
+        None => {
+            persist::apply_portable_settings(&target, settings, &mut session);
+            settings.set_active_profile_id(&target.id);
+            Ok(())
+        }
+    };
+    match result {
+        Ok(()) => {
+            apply_live_side_effects(
+                platform,
+                renderer,
+                shell_art,
+                shell_layout,
+                skirmish_shell,
+                multiplayer_shell_runtime,
+                match_presentation,
+                play_profiles,
+                dialogs,
+                process_assets,
+                settings,
+                session,
+            );
+            persist::refresh_skirmish_profile_choices(settings_dir, skirmish_shell, settings);
+            let display_name = persist::localized_profile_name(&target);
+            let notice = tr_fill("VERA:ProfileNoticeActivated", &[("name", &display_name)]);
+            skirmish_shell
+                .statics_mut()
+                .hover(&notice, crate::util::time::Instant::now());
+        }
+        Err(error) => {
+            let notice = tr_fill("VERA:ProfileSaveFailed", &[("error", &error.to_string())]);
+            skirmish_shell
+                .statics_mut()
+                .hover(&notice, crate::util::time::Instant::now());
+        }
+    }
+    platform.window.request_redraw();
 }
 
 /// Refresh profile files from disk when the window regains focus in List mode.
@@ -654,7 +743,9 @@ fn apply_live_side_effects(
         process_assets,
         settings,
     );
-    let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+    if play_profiles.is_open() {
+        let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+    }
 }
 
 /// Handle a left-button pointer move/press/release on the Play Profiles page.
@@ -789,7 +880,9 @@ pub fn handle_play_profiles_mouse(
         {
             play_profiles.cancel_rename();
             blur_edit_box(dialogs);
-            let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+            if play_profiles.is_open() {
+        let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+    }
         }
         dispatch_button(
             platform,
@@ -838,7 +931,9 @@ pub fn handle_play_profiles_right_click(
     {
         return;
     }
-    let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+    if play_profiles.is_open() {
+        let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+    }
     let (cx, cy) = input.cursor_px();
     let Some((row, _)) = hit_list_row(dialogs, cx, cy) else {
         return;
@@ -902,7 +997,9 @@ pub fn handle_play_profiles_key(
             if play_profiles.renaming_id().is_some() {
                 play_profiles.cancel_rename();
                 blur_edit_box(dialogs);
-                let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+                if play_profiles.is_open() {
+        let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+    }
                 platform.window.request_redraw();
                 return None;
             }
@@ -944,7 +1041,7 @@ pub fn handle_play_profiles_key(
                 platform.window.request_redraw();
                 return None;
             }
-            return Some(PlayProfilesAction::BackToOptions);
+            return Some(back_action_for(play_profiles));
         }
         Some(KeyCode::Tab) if play_profiles.shows_edit_box() => {
             if edit_focused {
@@ -1219,7 +1316,9 @@ fn dispatch_button(
         if play_profiles.renaming_id().is_some() {
             play_profiles.cancel_rename();
             blur_edit_box(dialogs);
-            let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+            if play_profiles.is_open() {
+        let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
+    }
             return None;
         }
         if play_profiles.mode() == PlayProfilesMode::Customize {
@@ -1234,7 +1333,7 @@ fn dispatch_button(
             );
             return None;
         }
-        return Some(PlayProfilesAction::BackToOptions);
+        return Some(back_action_for(play_profiles));
     }
 
     match play_profiles.mode() {
@@ -1462,7 +1561,7 @@ fn activate_selected(
                 settings,
                 skirmish_shell.session(),
             );
-            let display_name = localized_profile_name(&target);
+            let display_name = persist::localized_profile_name(&target);
             play_profiles.set_status_notice(Some(tr_fill(
                 "VERA:ProfileNoticeActivated",
                 &[("name", &display_name)],

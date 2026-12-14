@@ -9,7 +9,7 @@
 use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Rgba, Value};
 
 use super::layout::{
-    RectPx, SEAT_MENU, SKIRMISH_LONG_ROW_COUNT, SKIRMISH_ROW_COUNT,
+    PROFILE_MENU, RectPx, SEAT_MENU, SKIRMISH_LONG_ROW_COUNT, SKIRMISH_ROW_COUNT,
     SkirmishCheckboxId, SkirmishShellLayout, SkirmishTrackbarId, TEAM_MENU, combo_face_rect,
 };
 use super::state::{
@@ -125,12 +125,13 @@ fn combo_id(state: &SkirmishShellState, kind: u16, slot: usize) -> Option<Skirmi
     })
 }
 
-/// VERA's Quick Team Setup and Bulk Seat Actions under the options, combos
-/// of their own ids ([`TEAM_MENU`], [`SEAT_MENU`]) whose lists act on the rows
-/// (`state::team_menus`).
-const MENUS: [(u16, SkirmishComboId); 2] = [
+/// VERA's Quick Team Setup, Bulk Seat Actions, and Play Profile switcher under
+/// the options, combos of their own ids ([`TEAM_MENU`], [`SEAT_MENU`],
+/// [`PROFILE_MENU`]).
+const MENUS: [(u16, SkirmishComboId); 3] = [
     (TEAM_MENU, SkirmishComboId::TeamMenu),
     (SEAT_MENU, SkirmishComboId::SeatMenu),
+    (PROFILE_MENU, SkirmishComboId::ProfileMenu),
 ];
 
 /// The width VERA's menus open at, in 800x600 pixels: room for Fill with
@@ -182,7 +183,7 @@ use super::layout::HEADINGS;
 pub struct SkirmishLabels {
     pub items: Vec<(SkirmishComboItem, String)>,
     pub random_country: String,
-    pub menus: [String; 2],
+    pub menus: [String; 3],
     pub checkboxes: [String; 5],
     pub buttons: [String; 6],
     pub headings: [String; 8],
@@ -415,13 +416,14 @@ pub fn sync_page(
     // line, above the face.
     for ((node, combo), caption) in MENUS.into_iter().zip(&labels.menus) {
         let items = combo_items(state, maps, combo);
+        let cap = combo_dropdown_max_visible_rows(combo);
         let face = combo_rect(layout, state, combo).map(|rect| combo_face_rect(rect, layout.scale));
         let popup = face.map(|face| {
             let mut popup = vera20k_gui::shell::combobox::ComboPopup::new(
                 face,
                 layout.scale,
                 items.len(),
-                0,
+                cap.max(0) as usize,
                 0,
             );
             popup.rect.w = layout
@@ -434,12 +436,22 @@ pub fn sync_page(
             }
             popup.rect
         });
+        let selected = if combo == SkirmishComboId::ProfileMenu {
+            state
+                .profile_choices()
+                .iter()
+                .position(|choice| choice.active)
+                .map_or(-1, |idx| idx as i32)
+        } else {
+            -1
+        };
         for (prop, value) in [
             (Prop::HitRect, Value::Rect(face.unwrap_or_default())),
             // Host-counted: the painter takes the rows from [`menu_rows`],
             // a greyed one in its own colour.
             (Prop::RowCount, Value::Int(items.len() as i32)),
-            (Prop::Selected, Value::Int(-1)),
+            (Prop::VisibleRows, Value::Int(cap)),
+            (Prop::Selected, Value::Int(selected)),
             (Prop::Text, Value::Text(caption.clone())),
             (Prop::Enabled, Value::Bool(combo_open(state, combo))),
             (Prop::PopupRect, Value::Rect(popup.unwrap_or_default())),
@@ -964,9 +976,33 @@ mod tests {
             );
             assert_eq!(is_start_or_team(id), start_or_team, "kind {kind} slot {slot}");
         }
-        for id in [TEAM_MENU, SEAT_MENU, PLAYER_NAME, ROW_NUMBER, OPPONENT_SCROLL] {
+        for id in [TEAM_MENU, SEAT_MENU, PROFILE_MENU, PLAYER_NAME, ROW_NUMBER, OPPONENT_SCROLL] {
             assert!(!is_start_or_team(i32::from(id)), "{id:#x}");
         }
+    }
+
+    #[test]
+    fn profile_menu_fits_without_overlapping_menus_or_status_bar() {
+        for rows in [8usize, 13usize] {
+            let layout = crate::ui::skirmish_shell::layout::compute_layout_for_rows(800, 600, rows);
+            let team = layout.statics.get(TEAM_MENU).unwrap();
+            let seat = layout.statics.get(SEAT_MENU).unwrap();
+            let profile = layout.statics.get(PROFILE_MENU).unwrap();
+            assert!(profile.y >= team.y + team.h, "rows={rows}");
+            assert!(profile.y >= seat.y + seat.h, "rows={rows}");
+            assert!(
+                profile.y + profile.h <= layout.status_help.y,
+                "rows={rows}: profile bottom {} exceeds status {}",
+                profile.y + profile.h,
+                layout.status_help.y
+            );
+        }
+        let wide = crate::ui::skirmish_shell::layout::compute_wide_layout(1920, 1080).unwrap();
+        let seat = wide.statics.get(SEAT_MENU).unwrap();
+        let profile = wide.statics.get(PROFILE_MENU).unwrap();
+        assert_eq!(profile.x, seat.x);
+        assert!(profile.y >= seat.y + seat.h);
+        assert!(profile.y + profile.h <= wide.status_help.y);
     }
 
     #[test]

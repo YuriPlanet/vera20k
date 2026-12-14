@@ -39,7 +39,8 @@ Launch
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】
     │   │   ├─ Quick Team Setup list: Team Starts, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams;
-    │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA)
+    │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA);
+    │   │   │     Profile list (`Profile: <active>`): quick-switch any [Play Profile](play-profiles.md) live or open **Customize Profiles…** (VERA)
     │   │   ├─ Map preview (click enlarges)
     │   │   ├─ Start Game / Back
     │   │   ├─ Game Options box (controls shown and paginated per the active [Play Profile](play-profiles.md)): Bases, Fog of War,

@@ -10,10 +10,14 @@ Play Profiles let you bundle your preferred Skirmish rules, per-superweapon limi
 HUD and widget toggles, visual and control preferences, and which controls appear in
 the Skirmish **Game Options** box into named presets you can switch between or share.
 
-## Opening Play Profiles
+## Opening and switching Play Profiles
 
-Open **Options → Profiles** on the main menu to switch, copy, customize, or share Play
-Profiles.
+- **Quick switch in Skirmish:** use the **Profile** dropdown right on the Skirmish
+  setup screen (`Profile: Default`) to switch profiles in two clicks, or pick
+  **Customize Profiles…** at the bottom of the dropdown to jump straight to the
+  Profiles screen (clicking **Back** returns to Skirmish).
+- **From Options:** open **Options → Profiles** on the main menu to switch, copy,
+  customize, or share Play Profiles.
 
 ## Built-in profiles
 

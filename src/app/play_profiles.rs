@@ -12,6 +12,14 @@ use crate::util::play_profiles::{
     PlayProfile, SETTING_SPECS, SettingCategory, SettingSpec,
 };
 
+/// Where closing the Play Profiles page returns the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayProfilesReturn {
+    #[default]
+    Options,
+    Skirmish,
+}
+
 /// Active view inside the Play Profiles page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlayProfilesMode {
@@ -71,6 +79,7 @@ impl CategoryFilter {
 #[derive(Default)]
 pub struct PlayProfiles {
     open: bool,
+    return_to: PlayProfilesReturn,
     profiles: Vec<PlayProfile>,
     mode: PlayProfilesMode,
     customize_tab: CustomizeTab,
@@ -97,8 +106,10 @@ impl PlayProfiles {
         settings_dir: Option<&Path>,
         options: &RetailOptionsProfile,
         skirmish: &SessionOptions,
+        return_to: PlayProfilesReturn,
     ) {
         self.open = true;
+        self.return_to = return_to;
         self.mode = PlayProfilesMode::List;
         self.customize_tab = CustomizeTab::SkirmishMenu;
         self.editing = None;
@@ -132,6 +143,10 @@ impl PlayProfiles {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    pub fn return_to(&self) -> PlayProfilesReturn {
+        self.return_to
     }
 
     pub fn mode(&self) -> PlayProfilesMode {
@@ -355,7 +370,7 @@ mod tests {
         let mut state = PlayProfiles::default();
         let options = RetailOptionsProfile::default();
         let skirmish = SessionOptions::default();
-        state.open(None, &options, &skirmish);
+        state.open(None, &options, &skirmish, PlayProfilesReturn::Options);
         assert!(state.is_open());
         assert_eq!(state.profiles().len(), 3);
         assert!(state.enter_customize(0, true));
@@ -403,7 +418,7 @@ mod tests {
         let mut state = PlayProfiles::default();
         let options = RetailOptionsProfile::default();
         let skirmish = SessionOptions::default();
-        state.open(None, &options, &skirmish);
+        state.open(None, &options, &skirmish, PlayProfilesReturn::Options);
         assert!(!state.begin_rename(0));
         assert!(!state.begin_rename(1));
         assert!(!state.begin_rename(2));

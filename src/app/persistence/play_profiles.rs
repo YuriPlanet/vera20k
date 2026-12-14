@@ -29,6 +29,7 @@ use crate::ui::main_menu_dialogs::options::{
     ColorVisionMode, HealthBarMode, LauncherCheckboxId as C, LeftSupportPowerLayout,
     LeftSupportPowerScale, SidebarColumns, SidebarSize,
 };
+use crate::ui::skirmish_shell::{SkirmishProfileChoice, SkirmishShellState};
 use crate::util::ini_writer::set_ini_values;
 use crate::util::play_profiles::{
     CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, PlayProfile, SETTING_SPECS,
@@ -91,6 +92,39 @@ pub fn resolved_active_profile_id(
     options: &RetailOptionsProfile,
 ) -> String {
     active_profile(settings_dir, options).id
+}
+
+/// Localized display name for a Play Profile (translating the three built-in
+/// entries while preserving custom user names as written).
+pub fn localized_profile_name(profile: &PlayProfile) -> String {
+    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        crate::i18n::tr("VERA:ProfileNameDefault")
+    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        crate::i18n::tr("VERA:ProfileNameClassicYr")
+    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        crate::i18n::tr("VERA:ProfileNameSandbox")
+    } else {
+        profile.name.clone()
+    }
+}
+
+/// Populate `skirmish_shell`'s quick Profile switcher dropdown from disk + active id.
+pub fn refresh_skirmish_profile_choices(
+    settings_dir: Option<&Path>,
+    skirmish_shell: &mut SkirmishShellState,
+    options: &RetailOptionsProfile,
+) {
+    let profiles = list_profiles_with_live(settings_dir, options, skirmish_shell.session());
+    let active_id = resolved_active_profile_id(settings_dir, options);
+    let choices = profiles
+        .iter()
+        .map(|profile| SkirmishProfileChoice {
+            id: profile.id.clone(),
+            label: localized_profile_name(profile),
+            active: profile.id.eq_ignore_ascii_case(&active_id),
+        })
+        .collect();
+    skirmish_shell.set_profile_choices(choices);
 }
 
 /// List all available profiles cleanly from disk (or built-ins if no settings dir).

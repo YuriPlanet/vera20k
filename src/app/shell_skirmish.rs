@@ -57,6 +57,10 @@ pub enum SkirmishLeave {
     ChooseMap,
     /// Immediately toggle the wide Skirmish preview layout.
     SwitchLayout,
+    /// Switch the active Play Profile live from the Skirmish Profile dropdown.
+    SwitchProfile(String),
+    /// Slide Skirmish out and open the Play Profiles page (returning to Skirmish on Back).
+    OpenPlayProfiles,
 }
 
 /// Ensure the Skirmish shell chrome texture atlas matches the active profile.
@@ -658,6 +662,11 @@ pub fn close_skirmish_game_options(
         log::warn!("Failed to persist Skirmish Game Options to VERA.INI: {error}");
     }
     if let Some(name) = forked_name {
+        crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+            config.game_config().map(|cfg| cfg.paths.settings_dir()),
+            skirmish_shell,
+            settings,
+        );
         let notice = crate::i18n::tr_fill("VERA:ProfileNoticeCloned", &[("name", &name)]);
         skirmish_shell.statics_mut().hover(&notice, Instant::now());
     } else {
@@ -1954,6 +1963,26 @@ pub fn skirmish_page_pointer(
         y,
     );
     sounds.extend(cues.into_iter().map(UiSound::from));
+    match skirmish_shell.menu_pick() {
+        Some(crate::ui::skirmish_shell::MenuPick::Profile(index)) => {
+            let _ = skirmish_shell.take_menu_pick();
+            platform.window.request_redraw();
+            if let Some(id) = skirmish_shell
+                .profile_choices()
+                .get(index)
+                .map(|choice| choice.id.clone())
+            {
+                return Some(SkirmishLeave::SwitchProfile(id));
+            }
+            return None;
+        }
+        Some(crate::ui::skirmish_shell::MenuPick::CustomizeProfiles) => {
+            let _ = skirmish_shell.take_menu_pick();
+            platform.window.request_redraw();
+            return Some(SkirmishLeave::OpenPlayProfiles);
+        }
+        _ => {}
+    }
     super::shell_skirmish_team_menus::run_skirmish_menu_pick(
         platform,
         config,

@@ -110,6 +110,8 @@ pub fn combo_item_label(
         SkirmishComboItem::SeatAction { action, .. } => {
             crate::ui::team_tools::seat_action_text(action)
         }
+        SkirmishComboItem::ProfileChoice(_) => String::new(),
+        SkirmishComboItem::CustomizeProfiles => tr("VERA:ProfileMenuCustomize"),
     }
 }
 
@@ -369,9 +371,13 @@ fn label_items(
     let teams = crate::ui::skirmish_shell::team_items(shell, maps);
     // VERA's Quick Team Setup and Bulk Seat Actions: their items as the
     // rows stand now, a greyed one with why.
-    let menus = [SkirmishComboId::TeamMenu, SkirmishComboId::SeatMenu]
-        .into_iter()
-        .flat_map(|menu| crate::ui::skirmish_shell::combo_items(shell, maps, menu));
+    let menus = [
+        SkirmishComboId::TeamMenu,
+        SkirmishComboId::SeatMenu,
+        SkirmishComboId::ProfileMenu,
+    ]
+    .into_iter()
+    .flat_map(|menu| crate::ui::skirmish_shell::combo_items(shell, maps, menu));
     ai.into_iter()
         .chain(shell.country_catalog().items().iter().copied())
         // VERA: the player's own list ends with Observer.
@@ -405,19 +411,34 @@ pub fn skirmish_labels(
         .map(|item| {
             let label = match item {
                 SkirmishComboItem::AiType(SkirmishAiRowType::Bot(n)) => bot_label(shell, n),
+                SkirmishComboItem::ProfileChoice(idx) => shell
+                    .profile_choices()
+                    .get(idx)
+                    .map(|choice| {
+                        if choice.active {
+                            format!("* {}", choice.label)
+                        } else {
+                            choice.label.clone()
+                        }
+                    })
+                    .unwrap_or_default(),
                 item => combo_item_label(rules, strings, item),
             };
             (item, label)
         })
         .collect();
+    let active_profile = shell
+        .active_profile_label()
+        .map(str::to_owned)
+        .unwrap_or_else(|| tr("VERA:ProfileNameDefault"));
     crate::ui::skirmish_shell::page::SkirmishLabels {
         items,
         random_country: strings.label("GUI:RandomEx", "Random"),
         menus: [
-            crate::ui::team_tools::TEAM_MENU_KEY,
-            crate::ui::team_tools::SEAT_MENU_KEY,
-        ]
-        .map(tr),
+            tr(crate::ui::team_tools::TEAM_MENU_KEY),
+            tr(crate::ui::team_tools::SEAT_MENU_KEY),
+            crate::i18n::tr_fill("VERA:ProfileMenuCaption", &[("name", &active_profile)]),
+        ],
         // VERA captions the map button "Choose Map", as its room does
         // (`SetupDialog::button_label`): retail's "Customize Battle" reads as
         // the settings Game Options keeps.

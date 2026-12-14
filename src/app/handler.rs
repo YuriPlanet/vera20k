@@ -531,10 +531,12 @@ impl App {
                 ) {
                     super::shell_play_profiles::finish_play_profiles_action(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.shell_art,
                         &mut state.frontend.chrome,
                         &mut state.frontend.main_menu,
+                        &mut state.frontend.skirmish_shell_state,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -1565,10 +1567,12 @@ impl App {
                 ) {
                     super::shell_play_profiles::finish_play_profiles_action(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.shell_art,
                         &mut state.frontend.chrome,
                         &mut state.frontend.main_menu,
+                        &mut state.frontend.skirmish_shell_state,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -1864,10 +1868,12 @@ impl App {
                 {
                     super::shell_play_profiles::finish_play_profiles_action(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.shell_art,
                         &mut state.frontend.chrome,
                         &mut state.frontend.main_menu,
+                        &mut state.frontend.skirmish_shell_state,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                         &state.process_assets,
