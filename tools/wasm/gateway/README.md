@@ -32,7 +32,7 @@ name moves, the address it left stays admitted for two hours, so a running match
 still reconnect there. A game path that names the hostname itself is refused.
 A browser bundle from before relay paths opens `/game/primary` and
 `/game/alternate` alone. To keep pages loaded before an upgrade playing, set
-`VERA_LEGACY_RELAY` to the one listed relay those bundles were served by; the
+`VERA_LEGACY_RELAY` to the one listed IPv4:port relay those bundles were served by; the
 gateway then forwards the bare paths there. Unset, they get 403. Remove it once
 no such page can still be open.
 `VERA_LOBBY_URL` defaults to `https://lobby.vera20k.org`. It must be an HTTPS
