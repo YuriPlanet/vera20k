@@ -5,8 +5,9 @@
 //! Registration appends to the search list and the first matching archive
 //! wins. Other known nested archives are catalogued for direct access and
 //! on-demand registration, but do not silently enter the global search path.
-//! The requested RA2 music extension additionally registers `theme.mix` behind
-//! `thememd.mix`; native YR otherwise selects only the latter when present.
+//! VERA's Mix Edition Playlists option additionally registers `theme.mix`
+//! behind `thememd.mix`; native YR otherwise selects only the latter when
+//! present.
 //! Audio selection and lifetime: [process audio owner](../../tools/audio_catalog_owner.md).
 
 use std::borrow::Cow;
@@ -1198,9 +1199,8 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         // VERA presentation extension: native YR mounts THEME.MIX only when
         // THEMEMD.MIX is absent. Keep the expansion THEME first, then make
         // original RA2 music available to the shared Theme catalog without
-        // displacing YR files.
-        // Preserve this user-requested parity exception during future parity
-        // work unless the user explicitly asks to change the music catalog.
+        // displacing YR files. Its songs play only with Mix Edition Playlists
+        // (`[VERA] MixEditionPlaylists=`, off by default).
         manager.mount_startup_archive("theme.mix", false, &mut policy)?;
         manager.mount_startup_movie_media(media_mode, archive_names, &mut policy)?;
 

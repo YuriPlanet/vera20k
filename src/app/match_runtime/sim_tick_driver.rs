@@ -854,11 +854,11 @@ pub(crate) fn pump_audio_service<R>(
     let paused = match_state.presentation_paused(frontend.chrome.screen());
     let assets =
         crate::app::loading::pump::audio_service_asset_manager(process_assets, loading_assets);
-    // VERA: Original YR Style leaves the appended RA2 songs out of the
-    // playlist; read each pass, so ticking the option takes effect at once.
+    // VERA: each edition plays only its own songs unless the player mixes
+    // the playlists; read each pass, so ticking the box takes effect at once.
     audio
         .theme
-        .set_edition_songs_only(settings.plays_yr_original_style());
+        .set_edition_songs_only(!settings.mixes_edition_playlists());
     let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
