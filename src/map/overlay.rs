@@ -96,8 +96,8 @@ impl OverlayIdentityPack {
         let cell = usize::from(ry) * stride + usize::from(rx);
         if self.wide {
             let offset = cell.checked_mul(2)?;
-            let word = self.bytes.get(offset..offset + 2)?;
-            Some(OverlayId::from_le_bytes([word[0], word[1]]))
+            let word: [u8; 2] = self.bytes.get(offset..offset + 2)?.try_into().ok()?;
+            Some(OverlayId::from_le_bytes(word))
         } else {
             self.bytes.get(cell).map(|&byte| OverlayId::from(byte))
         }
@@ -506,12 +506,18 @@ mod tests {
         // One 512x512 word plane: cell (3, 1) carries id 0x0123 and the
         // 0xFFFF sentinel leaves its neighbour empty.
         let side = 512usize;
-        let mut words = vec![0u8; side * side * 2];
-        for cell in 0..side * side {
-            words[cell * 2..cell * 2 + 2].copy_from_slice(&0xFFFFu16.to_le_bytes());
-        }
-        let cell = 1 * side + 3;
-        words[cell * 2..cell * 2 + 2].copy_from_slice(&0x0123u16.to_le_bytes());
+        let sentinel = 0xFFFFu16.to_le_bytes();
+        let mut words: Vec<u8> = sentinel
+            .iter()
+            .copied()
+            .cycle()
+            .take(side * side * 2)
+            .collect();
+        let cell = side + 3;
+        let word = words
+            .get_mut(cell * 2..cell * 2 + 2)
+            .expect("the plane holds every cell");
+        word.copy_from_slice(&0x0123u16.to_le_bytes());
         let packed = base64::base64_encode(&lcw::compress_chunks(&words, 8191));
         let data = base64::base64_encode(&lcw::compress_chunks(&vec![0u8; 4], 8191));
         let ini = IniFile::from_str(&format!(

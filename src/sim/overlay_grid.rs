@@ -10,7 +10,9 @@
 use crate::map::authored_overlay::{FinalizedOverlayCell, FinalizedOverlayPayload};
 use crate::map::overlay::{OverlayDataPack, OverlayEntry};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry, clears_tiberium_on_slope};
+use crate::rules::overlay_types::{
+    NO_OVERLAY_ID, OverlayId, OverlayTypeRegistry, clears_tiberium_on_slope,
+};
 use crate::sim::intern::InternedId;
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 use crate::util::direction::DIRECTION_DELTAS;
@@ -35,9 +37,14 @@ pub struct MapWallOwnerCandidate {
 }
 
 /// Per-cell mutable overlay state — mirrors CellClass +0x44 / +0x11E.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Default,
-)]
+///
+/// The save wire keeps an `Option<u8>` low byte in `overlay_id`'s place and
+/// stores the high byte in `overlay_id_high`, a field every writer before the
+/// 65535-overlay-id change lacked. A converted cell therefore gains one zero
+/// byte and keeps its id: the old byte could only hold 0..=254. `Serialize`
+/// and `Deserialize` are written by hand for that pair; the field here stays
+/// a `u16` id so every reader keeps using it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct OverlayCell {
     /// Overlay type index into OverlayTypeRegistry. None = no overlay.
     pub overlay_id: Option<OverlayId>,
@@ -65,6 +72,31 @@ pub struct OverlayCell {
 }
 
 impl OverlayCell {
+    /// The saved field names, in wire order. `overlay_id_high` sits directly
+    /// after the low byte so a conversion inserts it without moving the id.
+    const SAVED_FIELDS: &'static [&'static str] = &[
+        "overlay_id",
+        "overlay_id_high",
+        "overlay_data",
+        "wall_owner",
+        "rubble_building_type",
+    ];
+
+    /// The low and high bytes the wire stores for this cell's id.
+    fn saved_id_bytes(self) -> (Option<u8>, Option<u8>) {
+        match self.overlay_id {
+            Some(id) => (
+                Some(id.to_le_bytes()[0]),
+                if id > u16::from(u8::MAX) {
+                    Some(id.to_le_bytes()[1])
+                } else {
+                    None
+                },
+            ),
+            None => (None, None),
+        }
+    }
+
     /// This cell's state hash record. `rubble_building_type` has no
     /// simulation reader (see its note), so the hash leaves it out.
     #[inline]
@@ -88,6 +120,65 @@ impl OverlayCell {
             o2,
             o3,
         ]
+    }
+}
+
+impl serde::Serialize for OverlayCell {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        if self.overlay_id == Some(NO_OVERLAY_ID) {
+            return Err(serde::ser::Error::custom(
+                "overlay id 65535 is the no-overlay sentinel",
+            ));
+        }
+        let (low, high) = self.saved_id_bytes();
+        let mut cell = serializer.serialize_struct("OverlayCell", Self::SAVED_FIELDS.len())?;
+        cell.serialize_field(Self::SAVED_FIELDS[0], &low)?;
+        cell.serialize_field(Self::SAVED_FIELDS[1], &high)?;
+        cell.serialize_field(Self::SAVED_FIELDS[2], &self.overlay_data)?;
+        cell.serialize_field(Self::SAVED_FIELDS[3], &self.wall_owner)?;
+        cell.serialize_field(Self::SAVED_FIELDS[4], &self.rubble_building_type)?;
+        cell.end()
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OverlayCell {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Fields;
+
+        impl<'de> serde::de::Visitor<'de> for Fields {
+            type Value = OverlayCell;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an overlay cell")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let low: Option<u8> = seq.next_element()?.unwrap_or(None);
+                let high: Option<u8> = seq.next_element()?.unwrap_or(None);
+                let overlay_data: u8 = seq.next_element()?.unwrap_or(0);
+                let wall_owner: Option<InternedId> = seq.next_element()?.unwrap_or(None);
+                let rubble_building_type: Option<InternedId> = seq.next_element()?.unwrap_or(None);
+                let overlay_id = low.map(|low| u16::from(high.unwrap_or(0)) << 8 | u16::from(low));
+                if overlay_id == Some(NO_OVERLAY_ID) {
+                    return Err(serde::de::Error::custom(
+                        "overlay id 65535 is the no-overlay sentinel",
+                    ));
+                }
+                Ok(OverlayCell {
+                    overlay_id,
+                    overlay_data,
+                    wall_owner,
+                    rubble_building_type,
+                })
+            }
+        }
+
+        deserializer.deserialize_struct("OverlayCell", OverlayCell::SAVED_FIELDS, Fields)
     }
 }
 

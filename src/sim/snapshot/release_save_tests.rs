@@ -123,6 +123,7 @@ released_saves! {
     module_plan_orders: "module-plan-orders", 0xDFF4_DA15, Skirmish;
     phobos_terrain_objects: "phobos-terrain-objects", 0xA82C_EA1A, Skirmish;
     phobos_factory_restrictions: "phobos-factory-restrictions", 0x954F_3458, Skirmish;
+    wide_overlay_ids: "wide-overlay-ids", 0x8552_7908, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

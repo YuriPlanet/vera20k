@@ -12,7 +12,7 @@
 
 use crate::map::theater::TheaterData;
 use crate::rules::locomotor_type::SpeedType;
-use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
+use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::terrain_rules::TerrainRules;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -658,6 +658,7 @@ mod tests {
     use crate::map::rmg::phases::shore::{SubTile, TileBlock};
     use crate::map::theater::TheaterCliffRanges;
     use crate::rules::ini_parser::IniFile;
+    use crate::rules::overlay_types::OverlayId;
     use crate::rules::terrain_rules::LandType;
 
     struct OneByOne(TileBlock);
