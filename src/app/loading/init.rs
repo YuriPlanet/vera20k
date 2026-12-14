@@ -1689,7 +1689,7 @@ pub(crate) struct RandomMapProjection {
     pub(crate) header: (String, String, i32, u32, u32, u32, u32, u32, u32),
     cells: Vec<(u16, u16, i32, u8, u8)>,
     entities: Vec<RandomMapEntityProjection>,
-    overlays: Vec<(u16, u16, u8, u8, u8)>,
+    overlays: Vec<(u16, u16, crate::rules::overlay_types::OverlayId, u8, u8)>,
     smudges: Vec<(String, u16, u16)>,
     terrain_objects: Vec<(String, u16, u16)>,
     waypoints: Vec<(u32, u16, u16)>,
@@ -1706,10 +1706,10 @@ pub(crate) struct RandomMapStartupCrateProjection {
     pub(crate) wood_name: Option<String>,
     pub(crate) common_name: Option<String>,
     pub(crate) water_name: Option<String>,
-    pub(crate) wood_id: Option<u8>,
-    pub(crate) common_id: Option<u8>,
-    pub(crate) water_id: Option<u8>,
-    pub(crate) presented: Vec<(u16, u16, u8, u8)>,
+    pub(crate) wood_id: Option<crate::rules::overlay_types::OverlayId>,
+    pub(crate) common_id: Option<crate::rules::overlay_types::OverlayId>,
+    pub(crate) water_id: Option<crate::rules::overlay_types::OverlayId>,
+    pub(crate) presented: Vec<(u16, u16, crate::rules::overlay_types::OverlayId, u8)>,
     pub(crate) body_frame: u8,
 }
 
@@ -1718,7 +1718,7 @@ pub(crate) struct RandomMapStartupCrateProjection {
 type StartupCrateSlot = (
     usize,
     crate::sim::crates::CrateSlot,
-    Option<(u8, u8)>,
+    Option<(crate::rules::overlay_types::OverlayId, u8)>,
     Option<u8>,
 );
 

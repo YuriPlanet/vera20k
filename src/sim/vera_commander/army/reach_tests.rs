@@ -22,7 +22,7 @@ const WEST_CAP: u16 = 29;
 const EAST_CAP: u16 = 34;
 /// A collapsed cap of a low bridge whose overlay lies north to south: the
 /// bridge runs east to west.
-const CAP: u8 = 100;
+const CAP: crate::rules::overlay_types::OverlayId = 100;
 /// Repair huts beside the west and the east end.
 const WEST_HUT: (u16, u16) = (27, 18);
 const EAST_HUT: (u16, u16) = (36, 18);

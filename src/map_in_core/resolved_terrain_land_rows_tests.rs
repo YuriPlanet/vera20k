@@ -225,7 +225,7 @@ fn scenario_overlay_wall_flags_bind_with_the_grid() {
             false,
             0,
         );
-        for id in 0..=u8::MAX {
+        for id in 0u16..=u16::from(u8::MAX) {
             assert_eq!(
                 grid.overlay_passability(i32::from(id)),
                 registry.flags(id).map(|flags| OverlayPassability {

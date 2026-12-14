@@ -1031,7 +1031,7 @@ mod tests {
     }
 
     fn test_bridge_grid(
-        cells: &[((u16, u16), u8, u8)],
+        cells: &[((u16, u16), crate::rules::overlay_types::OverlayId, u8)],
     ) -> (ResolvedTerrainGrid, crate::sim::overlay_grid::OverlayGrid) {
         let width = cells.iter().map(|c| c.0.0).max().unwrap() + 1;
         let height = cells.iter().map(|c| c.0.1).max().unwrap() + 1;

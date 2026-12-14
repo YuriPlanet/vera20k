@@ -205,6 +205,7 @@ impl RulesPassProcessor {
                 .split(',')
                 .map(|slot| slot.trim_ascii().parse::<u16>())
                 .collect::<Result<Vec<_>, _>>()
+            && !walls.contains(&crate::rules::overlay_types::NO_OVERLAY_ID)
         {
             self.rules_building_types.overlay_walls = walls;
         }
