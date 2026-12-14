@@ -297,7 +297,8 @@ fall between two of those think together on the next one.
   ring holds no building, no construction yard, factory or refinery lies
   within three cells, no wall of its own lies in line close enough to join
   the ring, and it has the ring's cost and 2000 to spare; a wall that
-  finds its ring closed already is not put up elsewhere, and a building it
+  finds its ring closed already is not put up elsewhere, nor one that would
+  stand beside its construction yard, factory or refinery, and a building it
   sites itself later keeps a cell free of those walls. An engineer goes for a tech
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the

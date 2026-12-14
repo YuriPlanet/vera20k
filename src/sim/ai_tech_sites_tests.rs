@@ -715,6 +715,59 @@ fn a_tech_wall_at_the_door_of_a_factory_that_came_first_is_dropped() {
     );
 }
 
+/// The Russians' arena with the enemy in the east and water no ship of
+/// note sails everywhere west of the yard's east side but under the yard
+/// and the war factory: every site on the far side of the base from the
+/// enemy, more than 600 of the best ones, is refused.
+fn water_behind() -> (RuleSet, Simulation, InternedId) {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    for y in 0..64 {
+        for x in 0..33 {
+            if (26..=32).contains(&x) && (30..=32).contains(&y) {
+                continue;
+            }
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_mut()
+                .unwrap()
+                .cell_mut_for_test(x, y)
+                .unwrap();
+            cell.land_type = LandType::Water.as_index();
+            cell.base_land_type = LandType::Water.as_index();
+            cell.zone_type = crate::map::resolved_terrain::zone_class::WATER;
+            cell.ground_walk_blocked = true;
+            cell.base_ground_walk_blocked = true;
+        }
+    }
+    (rules, sim, owner)
+}
+
+#[test]
+fn vera_ai_sites_its_lab_past_the_refused_best_sites() {
+    let (rules, mut sim, _) = water_behind();
+    let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");
+    for (name, other) in [("yard", (30, 30)), ("war factory", (26, 30))] {
+        let gap = gap_between(at, (3, 3), &keep(other, (3, 3)));
+        assert!(
+            gap >= CORE_GAP,
+            "the lab {at:?} stands {gap} cells clear of the {name}"
+        );
+    }
+}
+
+#[test]
+fn tech_site_tries_every_site_in_reach_not_only_the_best_ones() {
+    let (rules, sim, owner) = water_behind();
+    let lab = rules.object("LAB").unwrap();
+    let scene = read_scene(&sim, &rules, owner, lab).unwrap();
+    assert!(scene.shore.is_none(), "no ship can come");
+    let site = tech_site(&sim, &rules, owner, lab).expect("the best open site, past the water");
+    assert!(site.0 >= 33, "{site:?} stands on land");
+}
+
 // ---------------------------------------------------------------- branches
 
 #[test]
