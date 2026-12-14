@@ -1559,6 +1559,15 @@ impl ObjectType {
                     .then(|| section.read_phobos_nullable_int_pair("BarracksExitCell", None))
                     .flatten()
             }),
+            // Phobos `BuildingTypeExt::BuildingRadioLink_SyncOwner`
+            // (`Body.cpp:730`), a `Nullable<bool>` from a building section.
+            phobos_building_radio_link_sync_owner: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section.read_phobos_nullable_bool("BuildingRadioLink.SyncOwner", None)
+                })
+            } else {
+                None
+            },
 
             // Cursor / interaction capability flags. An InfantryType's
             // Engineer, C4, Infiltrate and Agent start at the constructor's

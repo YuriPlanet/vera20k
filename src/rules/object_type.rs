@@ -2396,6 +2396,12 @@ pub struct ObjectType {
     /// selected dock, and Jumpjet State 1 (`0x54BC99`) treats the building as a
     /// factory even without the stock factory flags.
     pub phobos_barracks_exit_cell: Option<[i32; 2]>,
+    /// Phobos `BuildingTypeExt::BuildingRadioLink_SyncOwner=`
+    /// (`Ext/BuildingType/Body.cpp:730`): `Nullable<bool>`; `None` inherits
+    /// `[General] BuildingRadioLink.SyncOwner`. `false` makes the
+    /// `BuildingClass::SetOwiningHouse` hook (`0x4485DB`, skip `0x4486C8`)
+    /// leave a ROGER contact in place, then continue with the next contact.
+    pub phobos_building_radio_link_sync_owner: Option<bool>,
 
     // -- Cursor / interaction capability flags --
     // These drive which cursor is shown when hovering this unit/building.
