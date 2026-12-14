@@ -368,3 +368,143 @@ fn retail_builds_step_at_the_native_frames() {
         assert_eq!(step_frames, expected, "{unit}: the native step frames");
     }
 }
+
+/// The VERA anti-cheat check on a person's build order in a lockstep match
+/// (`Simulation::lockstep_produce_admitted`). `Russians` owns a Barracks at
+/// tech level 0, below `E1`'s `TechLevel=1`, and `Alliance` owns a
+/// Construction Yard but is not `GTUR`'s `RequiredHouses=Americans`, so
+/// neither sidebar offers that type. gamemd's receiver (FindFactory's
+/// CanBuild) asks no tech, country or prerequisite gate, so a modified client
+/// could still order it.
+fn gated_orders_world(
+    mode: crate::sim::scenario_session::ScenarioGameMode,
+) -> (Simulation, RuleSet) {
+    let (mut sim, rules) = scenario();
+    sim.session.set_game_mode(mode);
+    let russians = sim.interner.intern("Russians");
+    sim.houses
+        .register(HouseState::new(russians, 1, None, true, START_CREDITS, 0));
+    spawn_structure(&mut sim, &rules, 41, "Russians", "GACNST", 10, 30);
+    spawn_structure(&mut sim, &rules, 42, "Russians", "GAPILE", 12, 30);
+    (sim, rules)
+}
+
+fn produce_record(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: &str,
+    category: ProductionCategory,
+    type_name: &str,
+) -> Command {
+    let owner = sim.interner.get(owner).expect("owner interned");
+    let type_id = sim.interner.get(type_name).expect("type interned");
+    let record = sim
+        .encode_cameo_record(
+            owner,
+            crate::sim::command::ProductionEvent::Produce,
+            category.build_type(type_id),
+            rules,
+        )
+        .expect("produce record");
+    Command::SynchronizedRecord { record }
+}
+
+fn order(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: &str,
+    command: &Command,
+) -> Result<(), crate::sim::command::CommandRefusal> {
+    sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(None),
+        owner,
+        command,
+        rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+}
+
+/// The orders the sidebars refuse: (owner, category, type).
+const GATED: [(&str, ProductionCategory, &str); 2] = [
+    ("Russians", ProductionCategory::Infantry, "E1"),
+    ("Alliance", ProductionCategory::Building, "GTUR"),
+];
+
+#[test]
+fn lockstep_build_order_needs_the_players_own_tech() {
+    use crate::sim::command::CommandRefusal;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    for mode in [ScenarioGameMode::Lan, ScenarioGameMode::Wol] {
+        for (owner, category, type_name) in GATED {
+            let (mut sim, rules) = gated_orders_world(mode);
+            let type_id = sim.interner.get(type_name).unwrap();
+            // The order a modified client sends, in both encodings.
+            assert_eq!(
+                order(
+                    &mut sim,
+                    &rules,
+                    owner,
+                    &Command::QueueProduction { type_id }
+                ),
+                Err(CommandRefusal::Prerequisite),
+                "{owner} {type_name} {mode:?}"
+            );
+            let record = produce_record(&sim, &rules, owner, category, type_name);
+            assert_eq!(
+                order(&mut sim, &rules, owner, &record),
+                Err(CommandRefusal::Prerequisite),
+                "{owner} {type_name} {mode:?} record"
+            );
+        }
+        // Types the players' sidebars offer still build, in both encodings.
+        let (mut sim, rules) = gated_orders_world(mode);
+        let e1 = sim.interner.get("E1").unwrap();
+        assert_eq!(
+            order(
+                &mut sim,
+                &rules,
+                "Americans",
+                &Command::QueueProduction { type_id: e1 }
+            ),
+            Ok(())
+        );
+        let record = produce_record(&sim, &rules, "Alliance", ProductionCategory::Infantry, "E1");
+        assert_eq!(order(&mut sim, &rules, "Alliance", &record), Ok(()));
+        let record = produce_record(
+            &sim,
+            &rules,
+            "Americans",
+            ProductionCategory::Building,
+            "GTUR",
+        );
+        assert_eq!(order(&mut sim, &rules, "Americans", &record), Ok(()));
+    }
+}
+
+#[test]
+fn offline_build_order_keeps_the_stock_receiver() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    // Offline, where the trainer's Tech All lives, the receiver stays gamemd's.
+    for (owner, category, type_name) in GATED {
+        let (mut sim, rules) = gated_orders_world(ScenarioGameMode::Skirmish);
+        let type_id = sim.interner.get(type_name).unwrap();
+        assert_eq!(
+            order(
+                &mut sim,
+                &rules,
+                owner,
+                &Command::QueueProduction { type_id }
+            ),
+            Ok(()),
+            "{owner} {type_name}"
+        );
+        let (mut sim, rules) = gated_orders_world(ScenarioGameMode::Skirmish);
+        let record = produce_record(&sim, &rules, owner, category, type_name);
+        assert_eq!(
+            order(&mut sim, &rules, owner, &record),
+            Ok(()),
+            "{owner} {type_name} record"
+        );
+    }
+}

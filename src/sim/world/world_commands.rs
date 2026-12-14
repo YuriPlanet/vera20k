@@ -279,6 +279,95 @@ impl Simulation {
                 .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
     }
 
+    /// VERA anti-cheat: in a lockstep match, a person's production order must
+    /// name a type the ordered house's sidebar offers (`CanBuild(.., 0, 1)`,
+    /// `production_tech`'s cameo predicate). gamemd's receiver asks
+    /// FindFactory, whose CanBuild skips the tech, country and prerequisite
+    /// gates, so a modified client could build anything its factory side
+    /// admits while every peer stayed in sync. Every client asks the same
+    /// synchronized state (trainer flags are inert in lockstep), so a refusal
+    /// stays in sync. In a lockstep match every command-path order comes from
+    /// a person, for their own house or one a control grant lets them order
+    /// (`house_command_record`); computer houses build through their own AI.
+    /// Offline matches, where the trainer's Tech All lives, keep the stock
+    /// receiver.
+    ///
+    /// One difference an honest player can meet: an order sent just before
+    /// its prerequisite is lost is refused on arrival, where gamemd starts it
+    /// and Recalculate's ABANDON cancels and refunds it a few frames later.
+    fn lockstep_produce_admitted(
+        &self,
+        rules: &RuleSet,
+        owner: InternKey<'_>,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> bool {
+        !self.session.execution_topology().is_lockstep()
+            || self.interner.key_id(owner).is_none_or(|owner| {
+                production::can_build(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.production,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    &self.ext_modules,
+                    rules,
+                    owner,
+                    object,
+                    false,
+                    true,
+                ) != production::CanBuild::No
+            })
+    }
+
+    /// The refusal of a Produce order [`Self::lockstep_produce_admitted`]
+    /// refuses, with the facts HouseBegin emits ahead of its own refusals:
+    /// the local prediction gate clears (4FA41C) as when FindFactory refuses.
+    fn refuse_lockstep_produce(
+        &mut self,
+        owner: InternKey<'_>,
+        category: production::ProductionCategory,
+        naval: bool,
+    ) -> Result<(), CommandRefusal> {
+        if let Some(owner) = self.interner.key_id(owner)
+            && self.session.current_house() == Some(owner)
+        {
+            self.lifecycle_outputs.emit(
+                crate::sim::world::LifecycleOutput::ProductionBeginAttempted {
+                    owner,
+                    category,
+                    naval,
+                },
+            );
+        }
+        Err(CommandRefusal::Prerequisite)
+    }
+
+    /// [`production::buildable_by_player`] for `owner` in this world.
+    fn buildable_by_owner_player(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> bool {
+        production::buildable_by_player(
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.production,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            &self.trigger_runtime,
+            &self.ext_modules,
+            rules,
+            owner,
+            object,
+        )
+    }
+
     fn cameo_at_factory<'k>(
         &mut self,
         rules: &RuleSet,
@@ -289,8 +378,22 @@ impl Simulation {
         repeat: bool,
         effects: &mut FrameEffects<'_>,
     ) -> Result<(), CommandRefusal> {
+        let owner = owner.into();
         match event {
             ProductionEvent::Produce => {
+                if !self.lockstep_produce_admitted(rules, owner, object) {
+                    // queue_object_demand's own refusal: the attempt, then
+                    // the refusal sound unless a repeat top-up asked.
+                    if !repeat && let Some(owner) = self.interner.key_id(owner) {
+                        self.sound_events
+                            .emit(crate::sim::world::SimSoundEvent::ProductionRefused { owner });
+                    }
+                    return self.refuse_lockstep_produce(
+                        owner,
+                        production::category_for_object(object),
+                        object.naval,
+                    );
+                }
                 production::queue_object_demand(self, rules, owner, object, scope, repeat, effects)
             }
             ProductionEvent::Suspend => {
@@ -371,6 +474,16 @@ impl Simulation {
             }
             return match event.event {
                 ProductionEvent::Produce => {
+                    if let Some(object) = selection.object_type(rules)
+                        && let Some(category) = selection.category(rules)
+                        && !self.lockstep_produce_admitted(rules, owner.into(), object)
+                    {
+                        return self.refuse_lockstep_produce(
+                            owner.into(),
+                            category,
+                            selection.naval,
+                        );
+                    }
                     production::enqueue_selected(self, rules, owner, selection, effects, false)
                 }
                 ProductionEvent::Suspend => {
@@ -1430,22 +1543,21 @@ impl Simulation {
                 if house_order
                     && let Some(owner) = self.interner.key_id(command_owner)
                     && let Some(object) = self.interner.object_type(*type_id, rules)
-                    && !production::buildable_by_player(
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.type_tech_levels,
-                        &self.production,
-                        &self.session,
-                        &self.debug_tools,
-                        &self.houses,
-                        &self.trigger_runtime,
-                        &self.ext_modules,
-                        rules,
-                        owner,
-                        object,
-                    )
+                    && !self.buildable_by_owner_player(rules, owner, object)
                 {
                     return Err(CommandRefusal::Prerequisite);
+                }
+                // VERA anti-cheat: a person's order in a lockstep match names
+                // a type its sidebar offers (`lockstep_produce_admitted`).
+                if !house_order
+                    && let Some(object) = self.interner.object_type(*type_id, rules)
+                    && !self.lockstep_produce_admitted(rules, command_owner, object)
+                {
+                    return self.refuse_lockstep_produce(
+                        command_owner,
+                        production::category_for_object(object),
+                        object.naval,
+                    );
                 }
                 // VERA `PerFactoryQueues=yes`: the order waits for a factory
                 // in its scope (docs/en/multi-factory-production.md).
