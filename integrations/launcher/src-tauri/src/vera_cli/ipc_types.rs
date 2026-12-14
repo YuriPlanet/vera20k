@@ -13,8 +13,6 @@ pub struct BuildIdentity {
     #[serde(default)]
     pub npatch: bool,
     #[serde(default)]
-    pub verax: bool,
-    #[serde(default)]
     pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,

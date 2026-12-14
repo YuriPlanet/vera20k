@@ -937,6 +937,13 @@ impl RulesPassProcessor {
 
     fn process_techno_base(&mut self, family: RulesTypeFamily, index: usize, raw: &IniSection) {
         let ares_way = crate::rules::ares_switch::ares_way();
+        // Phobos `BuildingTypeExt::ExtData::LoadFromINIFile` reads
+        // `Grinding.Weapon=` through `Valueable<WeaponTypeClass*>`; its
+        // factory allocates the Weapon family even when no slot points at it.
+        if family == RulesTypeFamily::Building {
+            let _ =
+                self.resolve_scalar_from(raw, "Grinding.Weapon", RulesTypeFamily::Weapon, 0x100);
+        }
         if let Some(weapon) =
             self.resolve_scalar_from(raw, "DeathWeapon", RulesTypeFamily::Weapon, 0x80)
         {

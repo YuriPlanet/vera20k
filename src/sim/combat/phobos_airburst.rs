@@ -800,7 +800,7 @@ fn select_even_clusters(cells: &[ProjectileTarget], cluster_count: i32) -> Vec<P
 
 /// Phobos' copy of `Helpers::Alex::getCellSpreadItemsExt(..., includeInAir =
 /// true, ...)`, returning Technos in native UniqueID order.
-fn cell_spread_technos(
+pub(super) fn cell_spread_technos(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,

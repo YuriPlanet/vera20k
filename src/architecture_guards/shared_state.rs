@@ -170,7 +170,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/parallel.rs",
-        16,
+        17,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
     ("sim/pathfinding/lib.rs", 1, "re-exports `parallel` from vera20k-sim-base"),

@@ -808,6 +808,22 @@ pub struct ObjectType {
     /// (`BunkerDamageMultiplier=`); `None` inherits
     /// `[CombatDamage] BunkerDamageMultiplier=`.
     bunker_damage_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingOccupyROFMult`
+    /// (`OccupyROFMultiplier=`); `None` inherits
+    /// `[CombatDamage] OccupyROFMultiplier=`.
+    occupy_rof_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingBunkerROFMult`
+    /// (`BunkerROFMultMultiplier=`); `None` inherits
+    /// `[CombatDamage] BunkerROFMultiplier=`.
+    bunker_rof_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BunkerWallsUpSound`
+    /// (`BunkerWallsUpSound=`); `None` inherits
+    /// `[AudioVisual] BunkerWallsUpSound=`.
+    bunker_walls_up_sound: Option<Option<String>>,
+    /// Phobos `BuildingTypeExt::BunkerWallsDownSound`
+    /// (`BunkerWallsDownSound=`); `None` inherits
+    /// `[AudioVisual] BunkerWallsDownSound=`.
+    bunker_walls_down_sound: Option<Option<String>>,
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`
     /// (`OpenTopped.DamageMultiplier=` on the transport); `None` inherits
     /// `[CombatDamage] OpenToppedDamageMultiplier=`.
@@ -2577,6 +2593,11 @@ pub struct ObjectType {
     /// (`0x0071113A`).
     pub deploy_fire_weapon: i32,
 
+    /// Phobos `BuildingTypeExt::DeployFireDelay` (`DeployFireDelay=`): frames
+    /// between building deploy-fire attempts. `None` keeps the native
+    /// `RandomRanged(0, 2) + 14`; an explicit value replaces that draw.
+    deploy_fire_delay: Option<i32>,
+
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`: re-enables the undeployed
     /// `Approach_Target` arm at `0x00522434` for this type. Unset defers to
     /// `[General] InfantryAutoDeploy`.
@@ -2680,6 +2701,29 @@ pub struct ObjectType {
     /// gamemd 0x45E0D8 defaults false; 0x460968..0x460982 reads `Grinding=`.
     /// The Unit cell-entry receiver tests this separately from UnitAbsorb.
     pub grinding: bool,
+    /// Phobos `Grinding.AllowAllies=` (default false): an allied unit may
+    /// enter this grinder.
+    pub grinding_allow_allies: bool,
+    /// Phobos `Grinding.AllowOwner=` (default true): the building's own
+    /// units may enter this grinder.
+    pub grinding_allow_owner: bool,
+    /// Phobos `Grinding.AllowTypes=`: when non-empty, only these unit types
+    /// may enter. Names are matched case-insensitively against `ObjectType::id`.
+    pub grinding_allow_types: Vec<String>,
+    /// Phobos `Grinding.DisallowTypes=`: these unit types may not enter.
+    pub grinding_disallow_types: Vec<String>,
+    /// Phobos `Grinding.PlayDieSound=` (default true): play the victim's
+    /// `VoiceDie` and `DieSound` while it is ground.
+    pub grinding_play_die_sound: bool,
+    /// Phobos `Grinding.Sound=`: a custom sound at the victim's coordinates.
+    /// `None` keeps gamemd's `[AudioVisual] EnterGrinderSound=`.
+    pub grinding_sound: Option<String>,
+    /// Phobos `Grinding.Weapon=`: a weapon the building detonates on itself
+    /// after a grind, subject to its ROF and the accumulated credits.
+    pub grinding_weapon: Option<String>,
+    /// Phobos `Grinding.Weapon.RequiredCredits=` (default 0): refunded
+    /// credits that must accumulate before `Grinding.Weapon` fires.
+    pub grinding_weapon_required_credits: i32,
     /// BuildingType+16C1, ctor45E151=false; ReadBool460AD4..460AFD
     /// exact Hospital key. The treatment lifecycle is a separate mechanism.
     pub hospital: bool,
@@ -2688,6 +2732,13 @@ pub struct ObjectType {
     /// Parsed from `Bunkerable=` in rules.ini. UnitTypeClass entries default
     /// true; other object categories default false.
     pub bunkerable: bool,
+
+    /// Phobos `[VehicleType] BunkerableAnyway=`: skip the hardcoded turret,
+    /// weapon and non-Hover `SpeedType` admission checks for a Vehicle that
+    /// still has `Bunkerable=`. The type's `Locomotor=` must still be one of
+    /// Drive/Walk/Tunnel/Teleport/Jumpjet, and a parasitized unit is still
+    /// refused. Only Phobos reads this key.
+    pub bunkerable_anyway: bool,
 
     /// The native base weapon array (`TechnoTypeClass+0x898`, stride `0x1C`,
     /// `WEAPON_SLOT_COUNT` slots). Always that long; empty slots are `None`.
@@ -2937,6 +2988,10 @@ pub struct ObjectType {
     /// occupied bunkers differently, so this must be data-driven rather than a
     /// NATBNK string check.
     pub bunker: bool,
+    /// Phobos `[BuildingType] BunkerStateUpdateDelay=`: this bunker's Mission_Repair
+    /// visit interval while its install state is past Idle and before Bunkered.
+    /// `None` falls back to `[General] BunkerStateUpdateDelay`. Only Phobos reads it.
+    pub bunker_state_update_delay: Option<i32>,
     /// Whether this building reloads ammo for docked aircraft (UnitReload=yes in rules.ini).
     /// Used by Airfields (GAAIRC, NAAIRC).
     pub unit_reload: bool,
@@ -3064,6 +3119,10 @@ pub struct ObjectType {
     /// `Sight=` (`BuildingTypeExt::RevealToAll_Radius.Get(pType->Sight)`).
     /// Read through `phobos_read`, so the key itself selects Phobos.
     reveal_to_all_radius: Option<i32>,
+
+    /// Phobos `NoAlphaImageOnBuildup=` (`BuildingTypeExt`, nullable): override
+    /// the global `[AudioVisual]` answer for this building. `None` inherits it.
+    no_alpha_image_on_buildup: Option<bool>,
 
     // -- Naval flags --
     /// Building requires water placement (WaterBound=yes in INI).

@@ -331,6 +331,17 @@ struct ReceivedEntry {
 /// client shows Reconnecting (and Quit leaves without the stream).
 const STALL_MS: u32 = 5_000;
 
+/// The most of one interval between services that counts as listening for
+/// the relay: its status heartbeat. A relay that hears this game sends it a
+/// status at least every 250 ms, and pushes nothing to a reader it has not
+/// heard from for 1.5 s until it hears it again (relay README: an offline
+/// reader gets nothing and restarts from its watermark when it is heard
+/// again). A longer interval (a browser page or PC too busy to run a frame,
+/// its socket thread perhaps starved too) sent and read nothing, so it counts
+/// as one heartbeat: the relay is judged by the passes that could hear it,
+/// and a slow page still finds a silent relay, in more passes.
+const LISTEN_PASS_MS: u32 = 250;
+
 fn service_due(last: Option<u32>, now: u32, interval: i32) -> bool {
     last.is_none_or(|last| super::probe_due(last, now, interval))
 }
@@ -524,6 +535,9 @@ pub(super) struct SequencedSession {
     /// federated relays whose link failed.
     last_progress: Option<(u32, (u32, u64, u64))>,
     first_service: Option<u32>,
+    /// When `service` last ran. Silence counts only while this game listens
+    /// (`skip_unheard_gap`, `listened_until`).
+    last_service: Option<u32>,
     statuses: u64,
     unreadable: Option<Unreadable>,
     last_control: Option<u32>,
@@ -675,6 +689,7 @@ impl SequencedSession {
             last_response: None,
             last_progress: None,
             first_service: None,
+            last_service: None,
             statuses: 0,
             unreadable: None,
             last_control: None,
@@ -1029,6 +1044,7 @@ impl SequencedSession {
 
     pub(super) fn service(&mut self, transport: &mut LanUdpTransport, now: u32) {
         self.first_service.get_or_insert(now);
+        self.skip_unheard_gap(now);
         if self.restoring && service_due(self.last_restore_log, now, 5000) {
             self.last_restore_log = Some(now);
             log::info!(
@@ -1503,11 +1519,67 @@ impl SequencedSession {
         Ok(())
     }
 
+    /// Moves the silence and stall clocks past the part of an interval
+    /// between two services beyond `LISTEN_PASS_MS`. Nothing was sent or read
+    /// in it, so it says nothing about the relay: Reconnecting needs the
+    /// relay to stay silent while this game listens. A page that starved
+    /// itself for seconds is heard again by its next service and answered a
+    /// round trip later, after a new handshake when its route lapsed; it
+    /// must not judge the relay unreachable before that, and leave without
+    /// the EXIT a confirmed Abort queued (`exit_awaits_unreachable_relay`).
+    /// A watcher keeps the wall clock: the relay drops a watcher silent for
+    /// 30 s without telling it (relay README "Watchers"), so its own silence
+    /// counts against it (`WATCH_SILENCE_MS`), and it has no EXIT to lose.
+    fn skip_unheard_gap(&mut self, now: u32) {
+        if self.watch.is_some() {
+            return;
+        }
+        let Some(previous) = self.last_service else {
+            self.last_service = Some(now);
+            return;
+        };
+        // A clock read before the previous one (bucket rounding) is no gap,
+        // and the next one is measured from the later.
+        let gap = now.wrapping_sub(previous) as i32;
+        if gap <= 0 {
+            return;
+        }
+        self.last_service = Some(now);
+        if gap <= LISTEN_PASS_MS as i32 {
+            return;
+        }
+        let unheard = gap as u32 - LISTEN_PASS_MS;
+        // Each was read at or before the previous service, so none passes
+        // `now - LISTEN_PASS_MS`.
+        for at in [&mut self.last_response, &mut self.first_service]
+            .into_iter()
+            .flatten()
+        {
+            *at = at.wrapping_add(unheard);
+        }
+        if let Some((at, _)) = &mut self.last_progress {
+            *at = at.wrapping_add(unheard);
+        }
+    }
+
+    /// `now`, or the end of the last service's heartbeat when this game has
+    /// not serviced the session for longer: a frame busy since its last
+    /// service has not listened either (`skip_unheard_gap`).
+    fn listened_until(&self, now: u32) -> u32 {
+        match self.last_service {
+            Some(last) if now.wrapping_sub(last) as i32 > LISTEN_PASS_MS as i32 => {
+                last.wrapping_add(LISTEN_PASS_MS)
+            }
+            _ => now,
+        }
+    }
+
     pub(super) fn recovery_status(
         &self,
         now: u32,
         current_frame: u32,
     ) -> Option<super::NetworkRecoveryStatus> {
+        let now = self.listened_until(now);
         let last = self.last_response.or(self.first_service)?;
         if now.wrapping_sub(last) > 3_000 {
             return Some(super::NetworkRecoveryStatus::Reconnecting);
@@ -2638,6 +2710,88 @@ mod stall_tests {
         );
         session.pause.paused = true;
         assert_eq!(session.recovery_status(1_000 + STALL_MS + 1, 40), None);
+    }
+
+    /// A game that stopped servicing the session for 20 s (a starved browser
+    /// page) counts only the time it listened: back, it gives the relay a
+    /// round trip to hear it again, but a relay that stays silent while it
+    /// listens is Reconnecting once 3 s are heard, also by a page that runs a
+    /// pass only every 2.4 s.
+    #[test]
+    fn relay_silence_counts_only_while_the_game_listens() {
+        let reconnecting = Some(super::super::NetworkRecoveryStatus::Reconnecting);
+        let mut session = session_for(&[0, 1]);
+        session.started = true;
+        session.head_frame = 700;
+        session.last_response = Some(1_000);
+        session.last_progress = Some((1_000, (700, 90, 90)));
+        for now in (1_000..=1_496).step_by(16) {
+            session.skip_unheard_gap(now);
+        }
+        // A frame busy since then has listened for one heartbeat more.
+        assert_ne!(session.recovery_status(21_496, 100), reconnecting);
+        // Back 20 s on: 0.5 s heard before the gap and a heartbeat of it.
+        session.skip_unheard_gap(21_496);
+        assert_eq!(session.last_response, Some(20_750));
+        assert_eq!(session.last_progress.map(|(at, _)| at), Some(20_750));
+        let mut now = 21_496;
+        while now - 20_750 <= 3_000 {
+            assert_ne!(session.recovery_status(now, 100), reconnecting, "at {now}");
+            now += 16;
+            session.skip_unheard_gap(now);
+        }
+        assert_eq!(session.recovery_status(now, 100), reconnecting);
+
+        // Caught up to a stream that stood still across the gap: no stall
+        // until 5 s are heard. A clock read a bucket early changes nothing.
+        let mut session = session_for(&[0, 1]);
+        session.started = true;
+        session.head_frame = 100;
+        session.last_progress = Some((1_000, (100, 90, 90)));
+        session.skip_unheard_gap(1_000);
+        session.skip_unheard_gap(21_000);
+        session.last_response = Some(21_000);
+        session.skip_unheard_gap(20_992);
+        assert_eq!(session.last_service, Some(21_000));
+        assert_eq!(session.last_progress.map(|(at, _)| at), Some(20_750));
+        assert_eq!(session.recovery_status(21_000, 100), None);
+        let mut now = 21_000;
+        while now - 20_750 <= STALL_MS {
+            session.last_response = Some(now);
+            assert_eq!(session.recovery_status(now, 100), None, "at {now}");
+            now += 16;
+            session.skip_unheard_gap(now);
+        }
+        session.last_response = Some(now);
+        assert_eq!(session.recovery_status(now, 100), reconnecting);
+
+        // A pass every 2.4 s hears a heartbeat's worth each: 12 silent ones.
+        let mut session = session_for(&[0, 1]);
+        session.started = true;
+        session.head_frame = 700;
+        session.last_response = Some(1_000);
+        session.skip_unheard_gap(1_000);
+        let mut now = 1_000;
+        for pass in 1..=12 {
+            now += 2_400;
+            session.skip_unheard_gap(now);
+            assert_ne!(session.recovery_status(now, 100), reconnecting, "pass {pass}");
+        }
+        now += 2_400;
+        session.skip_unheard_gap(now);
+        assert_eq!(session.recovery_status(now, 100), reconnecting);
+
+        // A watcher's own silence counts: the relay has dropped it.
+        let mut session = session_for(&[0, 1]);
+        session.watch = Some(Watch {
+            delay_seconds: 120,
+            samples: VecDeque::new(),
+            departed: 0,
+        });
+        session.last_response = Some(1_000);
+        session.skip_unheard_gap(1_000);
+        session.skip_unheard_gap(21_000);
+        assert_eq!(session.last_response, Some(1_000));
     }
 
     fn paused_at_100() -> SequencedSession {

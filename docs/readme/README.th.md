@@ -92,7 +92,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # ก่อนรัน ให้แก้ไข VERA.INI และตั้งค่า GameDir เป็นโฟลเดอร์เกมของคุณ:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 ตอนนี้เกมน่าจะเปิดขึ้นมาแล้ว ขอให้สนุกกับการพัฒนาและทดสอบเกม!
@@ -201,7 +201,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [รุ่นทดลอง WebAssembly](../en/wasm.md): บิลด์สำหรับผู้เล่นคนเดียวแบบเลือกใช้ได้ ซึ่งทำงานในเบราว์เซอร์
 - [คู่มือการทำม็อด](../en/modding.md): สิ่งที่ม็อดทำได้และทำไม่ได้ และ VERA20K แตกต่างจากเกมต้นฉบับอย่างไร
 - [โปรไฟล์ INI](../en/ini-roots.md): การเลือกไฟล์กฎ ไฟล์ art และไฟล์ AI
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) และ [VeraX](../en/verax.md): การรองรับส่วนขยายและข้อจำกัด
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) และ [NPatch](../en/npatch.md): การรองรับส่วนขยายและข้อจำกัด
 - [ภาพรวมของเอนจิน](../en/index.md): โครงสร้างโค้ดและการทำงานร่วมกันของส่วนต่าง ๆ ในเอนจิน
 - [เครื่องมือสำหรับนักพัฒนา](../../tools/README.md): การบิลด์ การทดสอบ และการตรวจสอบทรัพยากรเกม
 - [การทดสอบแผนที่](../../tools/map_observation.md): ฉากทดสอบที่ใช้สคริปต์ ภาพหน้าจอ และการสังเกตการณ์แมตช์

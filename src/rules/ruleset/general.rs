@@ -813,6 +813,10 @@ pub struct GeneralRules {
     /// `[General] CloakingStages=` — native signed progress divisor. The
     /// constructor and stock rules both use 9.
     pub cloaking_stages: i32,
+    /// Phobos `[AudioVisual] NoAlphaImageOnBuildup=` (RulesExt, default false):
+    /// suppress the AlphaImage while a building plays its construction
+    /// animation. A BuildingType key can override this global.
+    pub no_alpha_image_on_buildup: bool,
     /// `[General] CloakDelay=` converted from minutes with native truncation
     /// toward zero (`ftol(minutes * 900)`). Stock `.02` becomes 18 frames.
     /// Rules66716C..667172 seeds0; ReadGeneral670AEB..670B0C retains it.
@@ -1957,6 +1961,12 @@ pub struct GeneralRules {
     /// `sim::production::repair_step_cost` still takes the hook's integer
     /// fallback, whose `RepairPercent=` multiply is binary64.
     pub fix_repair_step_cost: bool,
+    /// Phobos `[General] BunkerStateUpdateDelay` (`RulesExt`, default 15):
+    /// game frames between Mission_Repair visits while a tank bunker's install
+    /// state is past Idle and before Bunkered. A BuildingType's
+    /// `BunkerStateUpdateDelay=` overrides it. Read in every build; the tank
+    /// bunker path only uses it while Phobos plays.
+    pub bunker_state_update_delay: i32,
     /// Phobos `[General] ReadyToNextMission.MovingCheck` (`RulesExt`,
     /// default false): gamemd's `UnitClass::Is_Ready_To_Commence @
     /// 0x00744270` and `InfantryClass::Is_Ready_To_Commence @ 0x00521B60`
@@ -2591,6 +2601,7 @@ impl Default for GeneralRules {
             condition_yellow: 0.5,
             condition_red: 0.5,
             cloaking_stages: 9,
+            no_alpha_image_on_buildup: false,
             cloak_delay_frames: 0,
             cloak_sound: None,
             ares_decloak_sound: None,
@@ -2832,6 +2843,7 @@ impl Default for GeneralRules {
             repair_step: 5,
             repair_percent: 0.25,
             fix_repair_step_cost: false,
+            bunker_state_update_delay: 15,
             ready_to_next_mission_moving_check: false,
             prone_speed_crawls: 0.67,
             prone_speed_no_crawls: 1.5,
@@ -3939,6 +3951,9 @@ impl GeneralRules {
             condition_yellow: condition_yellow_native,
             condition_red: condition_red_native,
             cloaking_stages: general.read_int("CloakingStages", 9),
+            no_alpha_image_on_buildup: phobos_read(|| {
+                audio_visual.read_bool("NoAlphaImageOnBuildup", defaults.no_alpha_image_on_buildup)
+            }),
             cloak_delay_frames: (general.read_double("CloakDelay", 0.0) * 900.0)
                 .trunc()
                 .clamp(i32::MIN as f64, i32::MAX as f64) as i32,
@@ -4353,6 +4368,10 @@ impl GeneralRules {
             repair_percent: general.read_double("RepairPercent", defaults.repair_percent),
             fix_repair_step_cost: phobos_read(|| {
                 general.read_bool("FixRepairStepCost", defaults.fix_repair_step_cost)
+            }),
+            bunker_state_update_delay: phobos_read(|| {
+                general
+                    .read_phobos_int("BunkerStateUpdateDelay", defaults.bunker_state_update_delay)
             }),
             ready_to_next_mission_moving_check: phobos_read(|| {
                 general.read_bool(

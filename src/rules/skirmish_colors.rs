@@ -1,5 +1,4 @@
-//! Lobby player colours: YR's eight, VERA's extra colours, and Phobos
-//! `SkirmishUnlimitedColors`.
+//! Lobby player colours: YR's eight and VERA's extra colours.
 //!
 //! ## VERA's extra lobby colours
 //!
@@ -21,42 +20,6 @@
 //! YR's eight already shows. Rules whose `[Colors]` is too short for YR's
 //! eight get no built-in colour: an appended entry would land where the
 //! table points and repaint one of the eight.
-//!
-//! ## Phobos `SkirmishUnlimitedColors`
-//!
-//! Native identity: Phobos `Phobos.INI.cpp`, hook
-//! `InitRules_ThingsThatShouldntBeSerailized` (`0x0052D21F`, 6 bytes), reads
-//! `[General] SkirmishUnlimitedColors=` with `CCINIClass::ReadBool`, and while
-//! the value is set it writes seven bytes over the entry of `Game_GetLinkedColor`
-//! (`0x0069A310`):
-//!
-//! ```text
-//! mov eax, [esp+4]   ; the passed colour index
-//! shl eax, 1
-//! inc eax
-//! ```
-//!
-//! The source comment for that patch is "Disable Ares hook at this address so
-//! that our logic can run": Ares hooks the same seven bytes for its customisable
-//! dropdown colours, which is why Phobos lists the two as mutually exclusive.
-//!
-//! The patch has no return of its own, so execution continues into the native
-//! body at `0x0069A317`: its `jne` is always taken (`2 * index + 1` is odd, never
-//! zero), and the tail at `0x0069A328` still reads the SessionClass table for a
-//! value below 9 ([`crate::rules::color_scheme::linked_color_tail`]). From index
-//! 4 on, the runtime scheme index is `2 * index + 1`. gamemd builds two schemes
-//! per `[Colors]` entry and the odd half is the one a player colour selects
-//! ([`crate::rules::color_scheme::scheme_for_priority`]), so the entry is the
-//! index itself: a spawner that sends 6 gets the seventh `[Colors]` entry
-//! (`Orange` in stock rulesmd.ini). Indices 0..=3 read table entries 1, 3, 5 and
-//! 7 instead (schemes 11, 29, 25 and 15), so they resolve to entries 5, 14, 12
-//! and 7.
-//!
-//! Because the hook replaces the whole conversion, this mode also changes the
-//! non-spawner callers that pass a fixed priority (trigger message colours,
-//! production and rally tints): Phobos documents the feature as spawner-only
-//! and warns that the stock launcher's own priorities then draw other colours.
-//! The hook owns every index, so this mode lists no extra lobby colours.
 //!
 //! ## Dependency rules
 //! - Part of rules/ — depends on rules/color_scheme, rules/house_colors and
@@ -123,7 +86,6 @@ fn built_in_scheme(name: &str) -> Option<ColorSchemeEntry> {
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
 )]
 pub struct SkirmishColorMode {
-    unlimited: bool,
     /// The `[Colors]` entry of each extra lobby colour, in list order; only
     /// the first `extra_count` are set.
     #[serde(default)]
@@ -136,20 +98,9 @@ impl SkirmishColorMode {
     /// YR's eight-priority conversion (`PRIORITY_TO_SCHEME_INDEX`), with no
     /// extra lobby colours.
     pub const VANILLA: Self = Self {
-        unlimited: false,
         extra_entries: [0; MAX_EXTRA_COLORS],
         extra_count: 0,
     };
-
-    /// Phobos `SkirmishUnlimitedColors=true`.
-    pub const UNLIMITED: Self = Self {
-        unlimited: true,
-        ..Self::VANILLA
-    };
-
-    pub fn unlimited(self) -> bool {
-        self.unlimited
-    }
 
     /// A mode whose extra lobby colours are these `[Colors]` entries.
     #[cfg(any(test, feature = "test-support"))]
@@ -205,20 +156,14 @@ impl SkirmishColorMode {
             .unwrap_or(0)
     }
 
-    /// Native `Game_GetLinkedColor` (`0x0069A310`) as the active build leaves
-    /// it: the priority table, VERA's extra lobby colours, or Phobos'
-    /// `2 * index + 1` run through the native tail (see the module doc).
+    /// Native `Game_GetLinkedColor` (`0x0069A310`) extended with VERA's extra
+    /// lobby colours (see the module doc).
     ///
-    /// All return a scheme index, not an entry: callers divide by two
+    /// Returns a scheme index, not an entry: callers divide by two
     /// ([`Self::entry_for_priority`]). An extra colour answers the odd half of
-    /// its entry's pair, the half a player colour selects. A negative priority
-    /// is the lobby's random/observer marker; the patched function returns a
-    /// negative index for it, which addresses no `[Colors]` entry, so VERA
-    /// clamps it to the first entry.
+    /// its entry's pair, the half a player colour selects.
     pub fn scheme_index_for_priority(self, priority: i32) -> usize {
-        if self.unlimited {
-            crate::rules::color_scheme::linked_color_tail(priority.wrapping_mul(2).wrapping_add(1))
-        } else if let Some(entry) = self.extra_entry(priority) {
+        if let Some(entry) = self.extra_entry(priority) {
             entry * 2 + 1
         } else {
             crate::rules::color_scheme::scheme_index_for_priority(priority)
@@ -230,9 +175,7 @@ impl SkirmishColorMode {
     /// The vanilla answer stays owned by
     /// [`crate::rules::color_scheme::scheme_entry_for_priority`].
     pub fn entry_for_priority(self, priority: i32) -> usize {
-        if self.unlimited {
-            self.scheme_index_for_priority(priority) / 2
-        } else if let Some(entry) = self.extra_entry(priority) {
+        if let Some(entry) = self.extra_entry(priority) {
             entry
         } else {
             scheme_entry_for_priority(priority)
@@ -243,17 +186,6 @@ impl SkirmishColorMode {
     /// leaves out is appended to `schemes` from the built-in definitions, so
     /// every consumer of the scheme list sees it.
     pub fn from_ini(ini: &IniFile, schemes: &mut Vec<ColorSchemeEntry>) -> Self {
-        // Phobos reads the key with the native ReadBool semantics and its
-        // constructor default of false. Its hook owns every colour index.
-        #[cfg(feature = "phobos")]
-        {
-            if ini
-                .section_or_empty("General")
-                .read_bool("SkirmishUnlimitedColors", false)
-            {
-                return Self::UNLIMITED;
-            }
-        }
         let names = listed_names(ini)
             .or_else(|| listed_names(built_in()))
             .unwrap_or_default();
@@ -308,65 +240,6 @@ impl SkirmishColorMode {
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unlimited_mode_runs_the_native_tail_after_the_patch() {
-        // Vanilla keeps the SessionClass table: priority 6 is runtime scheme 17,
-        // whose doubled pair is [Colors] entry 8.
-        assert_eq!(SkirmishColorMode::VANILLA.scheme_index_for_priority(6), 17);
-        assert_eq!(SkirmishColorMode::VANILLA.entry_for_priority(6), 8);
-
-        // Oracle: Phobos' seven patch bytes written over gamemd's 0x69A310 and
-        // executed in Unicorn. 2 * index + 1 still reads the table below 9, so
-        // 0..=3 return schemes 11, 29, 25 and 15; from 4 on the index is the
-        // entry.
-        let mode = SkirmishColorMode::UNLIMITED;
-        for (index, scheme) in [
-            (0, 11),
-            (1, 29),
-            (2, 25),
-            (3, 15),
-            (4, 9),
-            (6, 13),
-            (11, 23),
-        ] {
-            assert_eq!(mode.scheme_index_for_priority(index), scheme, "{index}");
-            assert_eq!(mode.entry_for_priority(index), scheme / 2, "{index}");
-        }
-
-        // -2 is the lobby's random/observer marker, not an entry: the hook
-        // returns -3 there, which addresses no [Colors] entry.
-        assert_eq!(mode.entry_for_priority(-2), 0);
-    }
-
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn the_ini_key_defaults_off_and_needs_a_phobos_build() {
-        // Fifteen entries of the rules' own, as YR's eight priorities expect.
-        let read = |text: &str| {
-            let mut schemes: Vec<ColorSchemeEntry> = (0..15)
-                .map(|index| ColorSchemeEntry {
-                    name: format!("Stock{index}"),
-                    hsv: [index, 200, 200],
-                })
-                .collect();
-            SkirmishColorMode::from_ini(&IniFile::from_str(text), &mut schemes)
-        };
-
-        let default = read("[General]\n");
-        assert!(!default.unlimited());
-        assert_eq!(default.lobby_color_count(), 30);
-
-        // The hook owns every colour index, so the mode lists no extras.
-        assert_eq!(
-            read("[General]\nSkirmishUnlimitedColors=yes\n"),
-            SkirmishColorMode::UNLIMITED
-        );
-
-        // Native ReadBool takes the first character: 'o' is neither a true nor
-        // a false token, so `on`/`off` both retain the default.
-        assert!(!read("[General]\nSkirmishUnlimitedColors=off\n").unlimited());
-    }
 
     /// The retail `[Colors]` entries YR's eight priorities select.
     const RETAIL_EIGHT: [usize; 8] = [1, 5, 10, 14, 6, 12, 8, 7];

@@ -1914,3 +1914,69 @@ fn ares_palette_requests_use_retained_names_and_resolve_each_loaded_group() {
         );
     }
 }
+
+#[test]
+fn late_map_building_preserves_the_wall_and_crater() {
+    let mut stack = RulesLayerStack::new(IniFile::from_str(
+        "[OverlayTypes]\n0=DUAL\n[DUAL]\nRadarColor=100,0,0\nWall=yes\n\
+         [SmudgeTypes]\n0=SCAR\n[SCAR]\nWidth=3\nCrater=yes\n",
+    ));
+    stack.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str(
+            "[BuildingTypes]\n0=DUAL\n1=SCAR\n[DUAL]\nStrength=300\n[SCAR]\nStrength=150\n",
+        ),
+    );
+    let art = IniFile::from_str("[DUAL]\nDamageLevels=3\n");
+    let processed = stack.process_with_fixed_art(&art).unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert_eq!(rules.object("DUAL").unwrap().strength, 300);
+    let overlays = rules.overlay_registry();
+    let wall = overlays.flags_by_name("DUAL").unwrap();
+    let crater = rules.smudge_types.get(0).unwrap();
+    assert_eq!(wall.damage_levels, 3);
+    let mut terrain = crate::map::resolved_terrain::test_grid(
+        12,
+        12,
+        crate::map::resolved_terrain::test_loader_clear_cell,
+    );
+    terrain.set_overlay_types_for_test(overlays);
+    let mut grid = crate::sim::overlay_grid::OverlayGrid::new(12, 12);
+    grid.place_overlay(6, 6, overlays.id_for_name("DUAL").unwrap(), 0);
+    crate::sim::overlay_grid::damage_wall_overlay_with_terrain(
+        &mut grid,
+        overlays,
+        Some(&mut terrain),
+        6,
+        6,
+        300,
+        &mut crate::sim::rng::SimRng::new(740),
+    );
+    assert_eq!(grid.cell(6, 6).overlay_data, 16, "one level of wall damage");
+    assert_eq!(wall.y_draw_offset(), -12.0);
+    assert_eq!(crater.encoded_cell_offset(2), Some((2, 0)));
+    assert_eq!(wall.radar_color, Some([100, 0, 0]));
+    assert!(wall.wall);
+    assert_eq!(overlays.wall_mask()[0] & 1, 1);
+    assert_eq!(wall.strength, 300);
+    assert_eq!(crater.width, 3);
+    assert!(crater.crater);
+}
+
+#[test]
+#[ignore = "requires retail rules and art"]
+fn stock_walls_keep_their_building_and_overlay_values() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    for name in ["GAWALL", "NAWALL"] {
+        let building = rules.object(name).unwrap();
+        let overlay = rules.overlay_registry().flags_by_name(name).unwrap();
+        assert_eq!(building.strength, 300);
+        assert!(overlay.wall);
+        assert_eq!(overlay.strength, building.strength);
+    }
+    assert!(rules.smudge_types.find_by_name("CR1").is_some());
+    assert!(rules.country_multiplay_passive("Special"));
+    assert!(rules.warhead("Special").is_some());
+}

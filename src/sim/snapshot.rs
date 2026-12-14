@@ -789,8 +789,7 @@ impl GameSnapshot {
     /// Put the saved manager tables into the stores and rebuild every entity
     /// cache from them. Repeated calls are idempotent.
     fn install_manager_stores(&mut self) {
-        self.manager_stores.install(&mut self.sim);
-        ManagerStores::mirror_caches(&mut self.sim);
+        self.manager_stores.install_decoded(&mut self.sim);
     }
 
     /// Compatibility alias for existing unit fixtures that intentionally use
@@ -1019,10 +1018,6 @@ impl GameSnapshotHeader {
 mod tests;
 
 // These files were written by the stock desktop release configurations.
-#[cfg(all(
-    test,
-    tests_release_save_tests,
-    not(any(feature = "phobos", feature = "verax"))
-))]
+#[cfg(all(test, tests_release_save_tests, not(feature = "phobos")))]
 #[path = "snapshot/release_save_tests.rs"]
 mod release_save_tests;

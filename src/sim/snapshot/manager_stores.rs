@@ -108,6 +108,19 @@ impl ManagerStores {
         stores
     }
 
+    /// Normalize both halves of a loaded save before installing a copy.
+    /// Reference restoration can install the tables again. Keeping the
+    /// combined cargo here prevents it from losing the old infantry load.
+    /// Layout conversion uses the raw tables alongside the original entity
+    /// bytes and must leave both untouched until the converted save loads.
+    pub fn install_decoded(&mut self, sim: &mut Simulation) {
+        for (&id, miner) in &mut self.miners {
+            miner.adopt_storage(&mut sim.substrate.entities, id);
+        }
+        self.install(sim);
+        Self::mirror_caches(sim);
+    }
+
     /// Install the decoded tables, dropping records whose entity the world
     /// did not admit. Entity caches are mirrored later, once the rest of the
     /// restore has run.

@@ -99,7 +99,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Перед запуском отредактируй VERA.INI и укажи папку с игрой в GameDir:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 Теперь игра должна запуститься. Удачи в разработке и тестировании!
@@ -226,7 +226,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Предварительная версия на WebAssembly](../en/wasm.md): необязательная однопользовательская сборка, которая работает в браузере.
 - [Руководство по созданию модов](../en/modding.md): что моды могут и чего не могут и чем VERA20K отличается от оригинальной игры.
 - [Профили INI](../en/ini-roots.md): выбор файлов правил, графики и ИИ.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) и [VeraX](../en/verax.md): поддержка расширений и её ограничения.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) и [NPatch](../en/npatch.md): поддержка расширений и её ограничения.
 - [Обзор движка](../en/index.md): структура кода и то, как части движка работают вместе.
 - [Инструменты разработчика](../../tools/README.md): сборки, тесты и изучение игровых ресурсов.
 - [Тестирование карт](../../tools/map_observation.md): сценарии на скриптах, скриншоты и наблюдения за матчами.

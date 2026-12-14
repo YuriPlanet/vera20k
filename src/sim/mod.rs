@@ -25,6 +25,7 @@ pub(crate) mod abduction; // Ares Abductor= weapons (conductAbduction 10054A80)
 pub(crate) mod ai_base_building;
 pub(crate) mod ai_base_defense;
 pub(crate) mod ai_base_site;
+pub(crate) mod ai_ore_sites; // VERA AI RefineryAtOre= refinery sites
 pub mod ammo;
 pub mod anim_class;
 #[cfg(any(test, feature = "test-support"))]

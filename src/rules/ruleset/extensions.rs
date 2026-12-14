@@ -399,9 +399,6 @@ impl RuleSet {
 
     /// The player-colour conversion this rules load selects and the colours
     /// its lobby lists.
-    ///
-    /// A build without the `phobos` feature reads no
-    /// `[General] SkirmishUnlimitedColors=`, so callers need no `cfg`.
     pub fn skirmish_colors(&self) -> crate::rules::skirmish_colors::SkirmishColorMode {
         self.skirmish_color_mode
     }

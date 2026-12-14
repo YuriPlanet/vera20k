@@ -119,10 +119,66 @@ impl CommanderProfilesSlot {
     }
 }
 
+/// Whether `owner`'s VERA AI commander drops its paratroopers itself
+/// (`ParaDrops=`): the House AI then leaves them (`superweapon::ai_fire`).
+/// Not while a module holds the house's Forces or SuperWeapons.
+pub fn commander_drops_paradrops(
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    houses.get(&owner).is_some_and(|house| {
+        house.plays_commander()
+            && house
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.para_drops)
+    }) && !crate::sim::ext_modules::module_claims(
+        houses,
+        ext_modules,
+        owner,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
+    ) && !crate::sim::ext_modules::module_claims(
+        houses,
+        ext_modules,
+        owner,
+        vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS,
+    )
+}
+
+/// Whether the commander drops the superweapon `name` itself: a free
+/// paradrop launched at the cell it picks. A paid or draining one, or one
+/// Ares aims by its own AI targeting, stays the House AI's.
+pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
+    use crate::rules::superweapon_type::SuperWeaponKind;
+    let ext = rules.ares_form() || rules.phobos();
+    rules.super_weapon(name).is_some_and(|sw| {
+        matches!(
+            sw.kind,
+            SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop
+        ) && !sw.use_charge_drain
+            && !(ext && (sw.money_amount != 0 || rules.super_weapon_uses_ai_targeting(name)))
+    })
+}
+
 /// Whether `building` counts as a refinery in VERA AI rules.
 #[inline]
 pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {
     building.refinery || rules.build_refinery_types.contains(&building.id)
+}
+
+/// `house`'s fire in percent of a house whose `Firepower=` and `ROF=` are 1:
+/// its damage (`HouseClass+0x188`) over the delay between its shots
+/// (`+0x1A8`), as its difficulty and country set them. 100 for a value
+/// that cannot scale a shot.
+pub fn house_fire_percent(house: &crate::sim::house_state::HouseState) -> i64 {
+    let firepower = f64::from_bits(house.firepower_bias().bits());
+    let rof = f64::from_bits(house.rof_bias().bits());
+    if !(firepower.is_finite() && rof.is_finite() && rof > 0.0 && firepower >= 0.0) {
+        return 100;
+    }
+    ((100.0 * firepower / rof).round() as i64).clamp(1, 10_000)
 }
 
 /// A player-rules commander needs an online producer and permission to start
@@ -1093,6 +1149,25 @@ pub mod fixtures {
     /// Anchors the house's base plan at `cell`.
     pub fn anchor_base_plan(house: &mut HouseState, cell: (u16, u16)) {
         house.anchor_base_plan(cell);
+    }
+
+    /// How many of `owner`'s superweapons of type `sw` one House AI
+    /// superweapon pass (`AI_TryFireSW`) sends down its tail arm.
+    pub fn house_ai_tail_arms(
+        sim: &mut Simulation,
+        rules: &RuleSet,
+        owner: InternedId,
+        sw: InternedId,
+    ) -> usize {
+        use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent, try_fire};
+        AI_FIRE_LOG.set(Some(Vec::new()));
+        try_fire(sim, rules, owner, None, &mut Default::default());
+        AI_FIRE_LOG
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|event| matches!(event, AiFireEvent::TailArm(_, id) if *id == sw))
+            .count()
     }
 
     /// Settles whether the house is a passive multiplayer house.

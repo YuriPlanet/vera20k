@@ -54,6 +54,33 @@ impl crate::sim::world::Simulation {
     }
 }
 
+impl Miner {
+    /// A larger hold immediately admits old surplus, just as loading a save does.
+    pub(crate) fn adopt_storage(
+        &mut self,
+        entities: &mut crate::sim::entity_store::EntityStore,
+        id: u64,
+    ) {
+        let Some(entity) =
+            entities.get_mut_if(id, |entity| !entity.seldom.slave.cargo().is_empty())
+        else {
+            return;
+        };
+        let link = &mut entity.seldom.slave;
+        if self.cargo.is_empty() {
+            // A type gaining a miner keeps its whole load, even if its new
+            // capacity is smaller. This also covers a save with one load.
+            self.cargo = link.take_cargo();
+        } else {
+            // Old saves could contain a full reinforcement plus extra cuts.
+            // Combining those into an overfull load would never satisfy the
+            // exact return condition. Keep any excess for the next deposit.
+            let room = usize::from(self.capacity_bales()).saturating_sub(self.cargo.len());
+            link.move_bales_to(&mut self.cargo, room);
+        }
+    }
+}
+
 impl ObjectSubstrate {
     /// The harvester record for `id`.
     #[cfg(test)]
@@ -85,6 +112,16 @@ impl ObjectSubstrate {
         self.miners.replace_records(records);
     }
 
+    /// Take one load, including any surplus already mined in an old save.
+    pub(crate) fn take_storage_bales(&mut self, id: u64) -> Option<Vec<super::CargoBale>> {
+        let carried = self.entities.get_mut(id)?.seldom.slave.take_cargo();
+        let Some(mut load) = self.update_miner(id, |miner| std::mem::take(&mut miner.cargo)) else {
+            return Some(carried);
+        };
+        load.extend(carried);
+        Some(load)
+    }
+
     /// Install a record built during construction or restored from a snapshot.
     pub(crate) fn install_miner_record(&mut self, id: u64, miner: Miner) {
         if self.entities.get(id).is_none() {
@@ -101,7 +138,8 @@ impl ObjectSubstrate {
         let kind = miner_kind_for_object(object);
         if !self.miners.records.contains_key(&id) {
             let Some(kind) = kind else { return };
-            let miner = Miner::new(kind, &MinerConfig::default(), object.storage.max(0) as u16);
+            let mut miner = Miner::new(kind, &MinerConfig::default(), object.storage.max(0) as u16);
+            miner.adopt_storage(&mut self.entities, id);
             self.install_miner_record(id, miner);
             return;
         }
@@ -109,6 +147,7 @@ impl ObjectSubstrate {
             return;
         };
         miner.rebind_type(kind, object);
+        miner.adopt_storage(&mut self.entities, id);
         self.entities.wake(id);
     }
 

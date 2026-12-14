@@ -52,6 +52,7 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
+        rules.bind_grinding_type_lists();
         // A save from before this PR's master switches has an empty
         // `phobos_inputs` and no marker. It must keep the answer it was saved
         // with: its keys still decide, but the new `[General] Ares/Kratos/
@@ -1045,6 +1046,40 @@ impl RuleSet {
         }
     }
 
+    /// Resolve Phobos' grinder `ValueableVector<TechnoTypeClass*>` fields
+    /// after the complete type list exists. The native parser trims each
+    /// comma-separated token, skips blank/`none` and keeps only names `Find`
+    /// resolves; storing raw strings would turn a typo into an empty allow
+    /// list that rejects every victim.
+    fn bind_grinding_type_lists(&mut self) {
+        let known: Vec<(String, String)> = self
+            .object_list
+            .iter()
+            .map(|object| (object.id.to_ascii_uppercase(), object.id.clone()))
+            .collect();
+        let resolve = |names: &[String]| {
+            let mut resolved = Vec::with_capacity(names.len());
+            for name in names {
+                let name = crate::rules::ini_value::strtrim_ascii(name);
+                if name.is_empty() || crate::rules::ini_parser::is_native_none_type_name(name) {
+                    continue;
+                }
+                if let Some((_, stored)) =
+                    known.iter().find(|(id, _)| id.eq_ignore_ascii_case(name))
+                {
+                    resolved.push(stored.clone());
+                }
+            }
+            resolved
+        };
+        for object in &mut self.object_list {
+            if object.category == ObjectCategory::Building {
+                object.grinding_allow_types = resolve(&object.grinding_allow_types);
+                object.grinding_disallow_types = resolve(&object.grinding_disallow_types);
+            }
+        }
+    }
+
     /// Resolve type sound readers against the startup-selected
     /// SOUNDMD registry. The processed projection retains only passes where
     /// each type existed, including the native current-ID retention order.
@@ -1343,6 +1378,13 @@ impl RuleSet {
                 sounds.read_rules_sound_list(section, "VoiceFeedback")
             });
             if object.category == crate::rules::object_type::ObjectCategory::Building {
+                // Phobos `Grinding.Sound` is a ValueableIdx<VocClass>: bind it
+                // through the sound registry so an unknown name keeps the
+                // previous valid value. The native parser drops `Key=` with
+                // an empty value before rules see it, so blank cannot reset.
+                object.grinding_sound = section.and_then(|section| {
+                    sounds.read_rules_reference(section, "Grinding.Sound", None)
+                });
                 object.buildup_sound = section
                     .and_then(|section| sounds.read_rules_reference(section, "BuildupSound", None));
                 // BuildingType46088F/4608DD read WorkingSound (+0xE80) and
@@ -2300,7 +2342,9 @@ impl RuleSet {
             particle_system_types_by_name,
             voxel_anim_types,
             voxel_anim_types_by_name,
-            smudge_types: SmudgeTypeRegistry::from_rules_ini(ini),
+            smudge_types: SmudgeTypeRegistry::from_type_sections(
+                processed.smudge_type_read_sections(),
+            ),
             art_registry: crate::rules::art_data::ArtRegistry::empty(),
             anim_type_art_read_states: Vec::new(),
             anim_type_images: Vec::new(),

@@ -92,7 +92,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # 运行前，编辑 VERA.INI，将 GameDir 设为你的游戏文件夹：
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 现在游戏应该会启动。祝你开发和测试愉快！
@@ -205,7 +205,7 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 - [WebAssembly 预览版](../zh-CN/wasm.md)：在浏览器中运行的可选单人版本。
 - [模组制作指南](../en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
 - [INI 配置方案](../en/ini-roots.md)：选择规则、美术和 AI 文件。
-- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md)、[NPatch](../en/npatch.md) 和 [VeraX](../zh-CN/verax.md)：扩展的支持情况与限制。
+- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md) 和 [NPatch](../en/npatch.md)：扩展的支持情况与限制。
 - [引擎概览](../en/index.md)：代码结构以及引擎各部分如何协同工作。
 - [开发者工具](../../tools/README.md)：构建、测试和资源检查。
 - [地图测试](../../tools/map_observation.md)：脚本化场景、截图和对局观察。
