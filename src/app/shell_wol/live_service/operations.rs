@@ -1033,14 +1033,6 @@ impl LiveService {
         self.relay_lapses_at = None;
     }
 
-    /// Host command to kick (and optionally ban) a live spectator from `match_id`.
-    pub fn kick_watcher(&mut self, match_id: &str, name: &str, ban: bool) {
-        self.command(
-            "kick_watcher",
-            json!({ "match_id": match_id, "name": name, "ban": ban }),
-        );
-    }
-
     /// Send an open chat line while watching a live online match.
     pub fn send_watch_chat(&mut self, text: &str) -> bool {
         let Some(match_id) = self

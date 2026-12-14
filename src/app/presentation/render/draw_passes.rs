@@ -1595,20 +1595,6 @@ pub(super) fn dispatch_draw_passes<S>(
             Some(renderer.bit_font.atlas()),
             "left_sw_chrome_text",
         );
-        draw_pooled_ui_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            panel_solid,
-            "watcher_offer_fill",
-        );
-        draw_pooled_ui_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            Some(renderer.bit_font.atlas()),
-            "watcher_offer_text",
-        );
     }
     // VERA `PerFactoryQueues=yes`: the bottom production bar over the
     // command bar, in painter's order: fills, the plate's tab art, cameos,

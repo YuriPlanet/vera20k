@@ -796,7 +796,6 @@ pub struct SidebarPresentation {
     sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState,
     per_factory_bar: crate::app::presentation::per_factory_bar::PerFactoryBarState,
     left_sw_bar: crate::app::presentation::left_sw_bar::LeftSwBarState,
-    watcher_offer: crate::app::presentation::watcher_offer::WatcherOfferHud,
     touch_hud_rects: TouchHudRects,
 }
 
@@ -827,7 +826,6 @@ impl SidebarPresentation {
             },
             per_factory_bar: Default::default(),
             left_sw_bar: Default::default(),
-            watcher_offer: Default::default(),
             touch_hud_rects: Default::default(),
         }
     }
@@ -1040,18 +1038,6 @@ impl SidebarPresentation {
         &mut self,
     ) -> &mut crate::app::presentation::left_sw_bar::LeftSwBarState {
         &mut self.left_sw_bar
-    }
-
-    pub fn watcher_offer(
-        &self,
-    ) -> &crate::app::presentation::watcher_offer::WatcherOfferHud {
-        &self.watcher_offer
-    }
-
-    pub fn watcher_offer_mut(
-        &mut self,
-    ) -> &mut crate::app::presentation::watcher_offer::WatcherOfferHud {
-        &mut self.watcher_offer
     }
 
     pub(crate) fn left_sw_bar_and_labels_mut(

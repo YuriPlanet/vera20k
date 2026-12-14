@@ -165,7 +165,6 @@ pub(super) struct SidebarInstances {
     /// screen-fixed lanes (`presentation::per_factory_bar`).
     pub per_factory: crate::app::presentation::per_factory_bar::PerFactoryBarInstances,
     pub left_sw_bar: crate::app::presentation::left_sw_bar::LeftSwBarInstances,
-    pub watcher_offer: crate::app::presentation::watcher_offer::WatcherOfferInstances,
     pub minimap: Vec<SpriteInstance>,
     pub viewport_rect: Vec<SpriteInstance>,
     pub content_boundary: Vec<SpriteInstance>,
@@ -2473,34 +2472,6 @@ pub(super) fn build_sidebar_instances(
             },
         )
     };
-    let watcher_offer = {
-        let frame = crate::app::presentation::sidebar_surface::sidebar_frame(
-            platform,
-            settings,
-            renderer,
-            screen,
-            match_state.match_presentation.sidebar_layout_spec(),
-        );
-        let (tx, ty, tw, _th) = frame.tactical_rect();
-        crate::app::presentation::watcher_offer::build_instances(
-            match_state.match_presentation.sidebar_mut().watcher_offer_mut(),
-            crate::app::presentation::watcher_offer::WatcherOfferBuildParams {
-                active: !platform.capture.map_picture() && !platform.capture.running(),
-                viewport_w: renderer.render_width(screen) as f32,
-                viewport_h: renderer.render_height(screen) as f32,
-                sidebar_left_x: (tx + tw) as f32,
-                tactical_top_y: ty as f32,
-                ui_scale: frame.scale(),
-                now_ms: crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-                cursor: (match_state.input.cursor_x(), match_state.input.cursor_y()),
-                camera: [
-                    match_state.input.camera_x().round(),
-                    match_state.input.camera_y().round(),
-                ],
-                font: &renderer.bit_font,
-            },
-        )
-    };
     let smooth_chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
         match_state.as_view(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
@@ -2577,7 +2548,6 @@ pub(super) fn build_sidebar_instances(
         sw_sidebar_text: sw_sidebar.text,
         per_factory,
         left_sw_bar,
-        watcher_offer,
         minimap,
         viewport_rect,
         content_boundary,

@@ -1565,12 +1565,10 @@ fn upload_to_gpu(
     let no_left_sw_bar = crate::app::presentation::left_sw_bar::LeftSwBarInstances::default();
     let no_per_factory_bar =
         crate::app::presentation::per_factory_bar::PerFactoryBarInstances::default();
-    let no_watcher_offer =
-        crate::app::presentation::watcher_offer::WatcherOfferInstances::default();
-    let (left_sw_bar, per_factory_bar, watcher_offer) = if map_picture {
-        (&no_left_sw_bar, &no_per_factory_bar, &no_watcher_offer)
+    let (left_sw_bar, per_factory_bar) = if map_picture {
+        (&no_left_sw_bar, &no_per_factory_bar)
     } else {
-        (&sidebar.left_sw_bar, &sidebar.per_factory, &sidebar.watcher_offer)
+        (&sidebar.left_sw_bar, &sidebar.per_factory)
     };
     // The client modules' panels and the map's overlay (`ui.wasm`, map
     // `[VeraUI]`): laid out and painted at the frame's pixels, as the
@@ -1792,8 +1790,6 @@ fn upload_to_gpu(
     pool.upload_following("left_sw_text", &left_sw_bar.text, ui_camera);
     pool.upload_following("left_sw_badge_fill", &left_sw_bar.badge_fill, ui_camera);
     pool.upload_following("left_sw_badge_text", &left_sw_bar.badge_text, ui_camera);
-    pool.upload_following("watcher_offer_fill", &watcher_offer.fill, ui_camera);
-    pool.upload_following("watcher_offer_text", &watcher_offer.text, ui_camera);
     // Phobos SuperWeaponSidebar: screen-fixed, its positions carry the camera.
     // A whole-map picture carries no screen-anchored UI (`map_picture`).
     for (key, lane) in [

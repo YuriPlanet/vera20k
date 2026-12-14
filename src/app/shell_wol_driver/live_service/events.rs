@@ -137,13 +137,6 @@ pub(super) fn apply_event(
             if service.match_id() != Some(joined.match_id.as_str()) {
                 return Ok(());
             }
-            let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-            state
-                .match_state
-                .match_presentation
-                .sidebar_mut()
-                .watcher_offer_mut()
-                .on_watcher_joined(&joined.match_id, joined.name.clone(), now_ms);
             let text = crate::i18n::tr_fill("VERA:WatcherJoinedLine", &[("name", &joined.name)]);
             post_in_game_watcher_message(
                 &state.platform,
@@ -172,12 +165,6 @@ pub(super) fn apply_event(
             if service.match_id() != Some(left.match_id.as_str()) {
                 return Ok(());
             }
-            state
-                .match_state
-                .match_presentation
-                .sidebar_mut()
-                .watcher_offer_mut()
-                .on_watcher_left(&left.match_id, &left.name);
             if !left.kicked {
                 let text = crate::i18n::tr_fill("VERA:WatcherLeftLine", &[("name", &left.name)]);
                 post_in_game_watcher_message(
