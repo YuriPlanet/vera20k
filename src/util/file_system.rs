@@ -70,6 +70,22 @@ pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
+/// Flush a file's data to storage. Horizon's `libnx` `fsdev` has no working
+/// per-file `fsync` and returns `EIO`; durability on SD storage goes through
+/// `fsdevCommitDevice("sdmc")` instead.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(target_os = "horizon")]
+    {
+        let _ = file;
+        Ok(())
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        file.sync_all()
+    }
+}
+
 /// Writes `bytes` to a new hidden file in `dir`, syncs it, and hands its path
 /// to `publish` to move it into place. The staged file is removed when the
 /// write or `publish` fails, so no partial file is published or left behind.
@@ -97,7 +113,7 @@ pub fn write_staged<E: From<std::io::Error>>(
     };
     let result = (|| -> Result<(), E> {
         file.write_all(bytes)?;
-        file.sync_all()?;
+        sync_file(&file)?;
         drop(file);
         publish(&stage)
     })();

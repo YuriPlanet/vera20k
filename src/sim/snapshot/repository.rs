@@ -199,6 +199,11 @@ impl SaveRepository {
         if trimmed.is_empty() {
             return None;
         }
+        #[cfg(target_os = "horizon")]
+        {
+            Some(horizon_filename_part(trimmed))
+        }
+        #[cfg(not(target_os = "horizon"))]
         Some(
             trimmed
                 .chars()
@@ -240,6 +245,7 @@ impl SaveRepository {
         })?;
         let path = self.directory.join(file_name);
         file_system::write_new(&path, &self.stored(bytes)?).map_err(SaveWriteError::write_file)?;
+        commit_save_storage().map_err(SaveWriteError::write_file)?;
         Ok(path)
     }
 
@@ -328,7 +334,8 @@ impl SaveRepository {
             file_system::write_staged(directory, &stored, |stage| {
                 validate().and_then(|()| std::fs::rename(stage, path))
             })
-            .map_err(SaveWriteError::write_file)
+            .map_err(SaveWriteError::write_file)?;
+            commit_save_storage().map_err(SaveWriteError::write_file)
         }
     }
 
@@ -367,6 +374,7 @@ impl SaveRepository {
             self.replace_file(&path, bytes, |_| true)?;
         } else {
             self.create_new_file(&path, bytes)?;
+            commit_save_storage().map_err(SaveWriteError::write_file)?;
         }
         Ok(path)
     }
@@ -383,7 +391,8 @@ impl SaveRepository {
     }
 
     pub fn delete(&self, path: &Path) -> io::Result<()> {
-        file_system::remove_file(path)
+        file_system::remove_file(path)?;
+        commit_save_storage()
     }
 
     pub fn exists(&self, path: &Path) -> bool {
@@ -548,6 +557,7 @@ impl SaveRepository {
             destination.display(),
             backup.display(),
         );
+        commit_save_storage().map_err(SaveMigrationError::Write)?;
         Ok(destination)
     }
 
@@ -625,4 +635,51 @@ fn require_regular_slot(path: &Path) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Horizon's `sdmc:/` `fsdev` rejects non-ASCII and special characters during
+/// file creation with `ENOENT`. Keep the full UTF-8 description in the save
+/// header and restrict only the generated filename on disk.
+#[cfg(any(target_os = "horizon", test))]
+fn horizon_filename_part(trimmed: &str) -> String {
+    let ascii: String = trimmed
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+        .take(48)
+        .collect();
+    if ascii.is_empty() {
+        "slot".to_owned()
+    } else {
+        ascii
+    }
+}
+
+/// Flush SD-card metadata after a save write, overwrite, conversion, or delete
+/// on Horizon (`fsdevCommitDevice("sdmc")` in `vera20k-shell/switch/runtime.c`).
+#[cfg(target_os = "horizon")]
+fn commit_save_storage() -> io::Result<()> {
+    unsafe extern "C" {
+        fn platform_commit_sdmc() -> u32;
+    }
+    let result = unsafe { platform_commit_sdmc() };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "commit SD storage failed: {result:#010x}"
+        )))
+    }
+}
+
+#[cfg(not(target_os = "horizon"))]
+fn commit_save_storage() -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn horizon_filename_part_strips_non_ascii_and_falls_back_to_slot() {
+    assert_eq!(horizon_filename_part("盟军第一关"), "slot");
+    assert_eq!(horizon_filename_part("Mission_01-A!"), "Mission_01-A");
+    assert_eq!(horizon_filename_part("第1关_save"), "1_save");
 }

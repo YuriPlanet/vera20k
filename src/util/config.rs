@@ -240,9 +240,19 @@ pub fn default_settings_dir() -> Result<PathBuf> {
         .context("no Android data directory: android_main must call entry::adopt_android_data_dir")
 }
 
+#[cfg(target_os = "horizon")]
+pub fn default_settings_dir() -> Result<PathBuf> {
+    // Horizon has no HOME; the Switch shell sets platform_dir to the selected
+    // SD profile folder before the engine starts.
+    Ok(crate::util::platform_dir::get()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("sdmc:/switch/vera20k")))
+}
+
 #[cfg(not(any(
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
-    target_os = "android"
+    target_os = "android",
+    target_os = "horizon"
 )))]
 pub fn default_settings_dir() -> Result<PathBuf> {
     if cfg!(target_os = "windows") {
@@ -273,10 +283,22 @@ fn linux_data_home(xdg_data_home: Option<std::ffi::OsString>, home: &Path) -> Pa
         .unwrap_or_else(|| home.join(".local/share"))
 }
 
+/// Whether `path` names a place of its own rather than one under another.
+///
+/// Horizon spells the SD card's root `sdmc:/`, which `Path::is_absolute` does
+/// not recognise: it only knows a leading `/`. Keeping `sdmc:` rooted stops
+/// `join_folder` from doubling it into `sdmc:/switch/vera20k/sdmc:/game`.
+fn is_rooted(path: &Path) -> bool {
+    path.is_absolute()
+        || path
+            .to_str()
+            .is_some_and(|text| text.to_ascii_lowercase().starts_with("sdmc:"))
+}
+
 /// Join a rebased path even before a first-run profile directory exists.
 /// A parent component after a real symlink must retain its filesystem meaning.
 fn join_folder(base: &Path, path: &Path) -> PathBuf {
-    if path.is_absolute() {
+    if is_rooted(path) {
         return path.to_owned();
     }
     let mut result = base.to_owned();
@@ -392,6 +414,9 @@ impl GameConfig {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub fn load_with_game(game: Option<&Path>) -> Result<Self> {
         let working = std::env::current_dir()?;
+        #[cfg(target_os = "horizon")]
+        let exe = working.join("vera20k-client.nro");
+        #[cfg(not(target_os = "horizon"))]
         let exe = std::env::current_exe()?;
         // The launcher sets these only in the game child's environment.
         // Never patch the player's saved profile for one match.
@@ -435,7 +460,15 @@ impl GameConfig {
     pub fn path() -> Option<PathBuf> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         return Some(profile_path(&default_settings_dir().ok()?));
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(target_os = "horizon")]
+        {
+            let working = std::env::current_dir().ok()?;
+            return Self::path_for(&working, &working.join("vera20k-client.nro")).ok();
+        }
+        #[cfg(not(any(
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "horizon"
+        )))]
         Self::path_for(
             &std::env::current_dir().ok()?,
             &std::env::current_exe().ok()?,
@@ -464,7 +497,9 @@ impl GameConfig {
         let source = ProfileSource::locate(working, executable)?;
         #[cfg(target_os = "android")]
         let fallback = android_unconfigured_asset_root()?;
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_os = "horizon")]
+        let fallback = PathBuf::from("sdmc:/game");
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         let fallback = retail_asset_root_from_executable(executable)?;
         let mut config = Self::read_profile(
             &source.directory,
@@ -700,12 +735,12 @@ impl ProfileSource {
         if let Some(dir) = std::env::var_os("VERA20K_SETTINGS_DIR").filter(|p| !p.is_empty()) {
             return Self::discover(vec![working.join(dir)], default_settings_dir());
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         let beside = {
             let _ = executable;
             default_settings_dir()?
         };
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         let beside = retail_asset_root_from_executable(executable)?;
         let mut folders = vec![working.to_owned(), beside];
         folders.dedup();
@@ -728,7 +763,7 @@ impl ProfileSource {
             // an installation without an available platform data directory.
             if (directory.join("Cargo.toml").is_file()
                 || default.is_err()
-                || cfg!(target_os = "android"))
+                || cfg!(any(target_os = "android", target_os = "horizon")))
                 && (fs::exists(directory.join(legacy::ORIGINAL))
                     || fs::exists(directory.join(legacy::OLD_FILE)))
             {
@@ -1667,5 +1702,16 @@ mod tests {
         assert_eq!(cfg.ini.profile, IniProfile::Custom);
 
         println!("VERA20K_FORCE_RA2_CHILD=done");
+    }
+
+    #[test]
+    fn sdmc_paths_are_treated_as_rooted_when_joining() {
+        assert!(is_rooted(Path::new("sdmc:/game")));
+        assert!(is_rooted(Path::new("SDMC:/switch/vera20k")));
+        assert!(!is_rooted(Path::new("saves/slot.bin")));
+        assert_eq!(
+            join_folder(Path::new("sdmc:/switch/vera20k"), Path::new("sdmc:/game")),
+            Path::new("sdmc:/game")
+        );
     }
 }

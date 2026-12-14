@@ -110,7 +110,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
     file.write_all(bytes)?;
-    file.sync_all()?;
+    crate::util::file_system::sync_file(&file)?;
     drop(file);
     std::fs::rename(&temporary, path)
 }
