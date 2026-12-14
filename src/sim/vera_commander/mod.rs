@@ -990,10 +990,27 @@ fn think(
     } else {
         REFINERIES_MOST
     };
-    let refinery_target = if slave_miner_economy {
-        (REFINERIES_FIRST + frame / 5000).min(5)
-    } else {
-        (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries)
+    // `RefineriesPerField=`: one more refinery than it has while ore no
+    // refinery of it serves waits by a site it may build on, worked out at
+    // most once a think and only when its next building may be a refinery.
+    let per_field = !slave_miner_economy && tuning.refinery_at_ore && tuning.refineries_per_field;
+    let field_cell = std::cell::OnceCell::new();
+    let field_target =
+        || *field_cell.get_or_init(|| field_refinery_target(sim, rules, &view, refineries));
+    let refinery_target = || {
+        if slave_miner_economy {
+            (REFINERIES_FIRST + frame / 5000).min(5)
+        } else if per_field {
+            // One more refinery every `REFINERY_FRAMES` as before, and one
+            // more sooner for an ore field no refinery of it serves.
+            per_field_target(
+                refineries,
+                (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries),
+                field_target,
+            )
+        } else {
+            (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries)
+        }
     };
     let mobile_refinery_in_production = slave_miner_economy
         && sim
@@ -1090,7 +1107,7 @@ fn think(
             if tuning.smart_macro && factories.war_factories == 0 && !war_factory_in_production {
                 1
             } else {
-                refinery_target
+                refinery_target()
             };
         if refineries < target && !mobile_refinery_in_production {
             wanted_from(sim, rules, &view, &rules.build_refinery_types)
@@ -1128,11 +1145,22 @@ fn think(
     } else {
         REFINERIES_FIRST
     };
+    // `RefineriesPerField=`: the refinery for such a field goes ahead of the
+    // radar, battle lab and multipliers.
+    let field_first = || {
+        per_field
+            && refineries >= first_refineries
+            && !mobile_refinery_in_production
+            && field_target() > refineries
+    };
     // The building its MCV lacks comes after the first war factory and the
     // first refineries, ahead of tech.
     let wanted_before = state.wanted_building;
     state.wanted_building = first_war_factory().or_else(|| {
-        if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
+        if refineries >= first_refineries
+            && (tuning.smart_macro || money >= TECH_FIRST_CREDITS)
+            && !field_first()
+        {
             mcv_prerequisite.or_else(tech).or_else(refinery)
         } else {
             refinery().or(mcv_prerequisite).or_else(tech)
@@ -1353,6 +1381,11 @@ const FERRY_LOAD: i32 = 12;
 const REFINERIES_FIRST: u32 = 2;
 const REFINERY_FRAMES: u32 = 6000;
 const REFINERIES_MOST: u32 = 4;
+/// `RefineriesPerField=`: the ore no refinery of it serves that a site it
+/// may build on holds for one more refinery sooner than the schedule.
+const FIELD_MIN_VALUE: i64 = 4_000;
+/// `RefineriesPerField=`: the most refineries standing it builds more for.
+const FIELD_REFINERIES_MOST: u32 = 6;
 
 /// A base whose army reaches the enemy by land wants a radar and a battle
 /// lab while it has `LAB_CREDITS` to spare, and puts them ahead of its
@@ -1377,6 +1410,46 @@ fn wanted_from(
         sim.session().game_options().super_weapons,
     )?;
     production::buildable(sim, rules, view.owner, building).then_some(building.base_plan_type_index)
+}
+
+/// `RefineriesPerField=`: the refineries it wants, never fewer than the
+/// `schedule`; once it has them, the field's target, asked only then.
+fn per_field_target(refineries: u32, schedule: u32, field: impl FnOnce() -> u32) -> u32 {
+    if refineries < schedule {
+        schedule
+    } else {
+        field().max(schedule)
+    }
+}
+
+/// `RefineriesPerField=`: its first refineries, then one more than it has
+/// while a site it may build on holds `FIELD_MIN_VALUE` of ore no refinery
+/// of it serves, up to `FIELD_REFINERIES_MOST`.
+fn field_refinery_target(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    refineries: u32,
+) -> u32 {
+    if refineries < REFINERIES_FIRST {
+        return REFINERIES_FIRST;
+    }
+    if refineries >= FIELD_REFINERIES_MOST {
+        return refineries;
+    }
+    let Some(building) = wanted_from(sim, rules, view, &rules.build_refinery_types)
+        .and_then(|index| rules.building_type_at(index))
+    else {
+        return refineries;
+    };
+    let open = crate::sim::commander_bridge::refinery_field_open(
+        sim,
+        rules,
+        view.owner,
+        building,
+        FIELD_MIN_VALUE,
+    );
+    refineries + u32::from(open)
 }
 
 fn is_tactical_superweapon_building(

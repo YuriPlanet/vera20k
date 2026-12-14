@@ -279,7 +279,12 @@ fall between two of those think together on the next one.
   refinery of it already serves (ore within 6 cells of a refinery's middle);
   the ore's worth as it lies now and each ore mine or gem drill there counted
   as 2000. With no site worth 1500, the original search places it. Yuri's
-  slave miners deploy where they dig, as before. An engineer goes for a tech
+  slave miners deploy where they dig, as before. With `RefineriesPerField=yes`
+  as well (also on only in `vera_ai_adaptive.ini`), the commander still builds
+  one more refinery every 6000 frames past its first two (up to 4), and past
+  its first two, while such a site holds 4000 of ore that no refinery of it
+  serves, it builds one more ahead of its radar, battle lab and economy
+  multipliers, up to 6 standing. An engineer goes for a tech
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended

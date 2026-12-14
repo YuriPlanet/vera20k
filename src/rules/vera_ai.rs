@@ -280,6 +280,13 @@ pub struct BrainTuning {
     /// the retail rules). Off in the stable profile; on for the selectable
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub mcv_prerequisites: bool,
+    /// With `refinery_at_ore`: besides one more refinery each 6000 frames
+    /// (up to 4), past its first two the commander builds one more, ahead of
+    /// its radar, battle lab and multipliers, while a site it may build on
+    /// holds 4000 of ore that no refinery of it serves, up to 6 standing.
+    /// Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub refineries_per_field: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -374,6 +381,7 @@ impl Default for BrainTuning {
             expand_bases: true,
             refinery_at_ore: false,
             mcv_prerequisites: false,
+            refineries_per_field: false,
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
@@ -456,6 +464,8 @@ impl BrainTuning {
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
             mcv_prerequisites: section.read_bool("McvPrerequisites", default.mcv_prerequisites),
+            refineries_per_field: section
+                .read_bool("RefineriesPerField", default.refineries_per_field),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
@@ -856,6 +866,19 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .refinery_at_ore
+        );
+    }
+
+    /// A refinery per ore field is VERA AI's: the historical commanders keep
+    /// the refinery schedule, so their replays and saves stay as they were.
+    #[test]
+    fn refineries_per_field_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().refineries_per_field);
+        assert!(!VeraAiRules::built_in().brain_tuning().refineries_per_field);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .refineries_per_field
         );
     }
 
