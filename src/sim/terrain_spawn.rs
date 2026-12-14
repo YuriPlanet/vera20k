@@ -210,12 +210,91 @@ pub(crate) fn tick_terrain_object_ai(
     stable_id: u64,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
-) -> Result<(), RuntimeOverlayError> {
+) -> Result<bool, RuntimeOverlayError> {
     let live = rules.ares_form()
         && terrain_objects
             .objects()
             .get(&stable_id)
             .is_some_and(|terrain| terrain.is_live());
+    // Ares 3.0 `TerrainClass_Update_ForestFire` (1004F530, hook 0x71C7C2)
+    // runs before Phobos's `0x71C812` and stock's `0x71C84D`: a burning tree
+    // keeps lighting its neighbours on every Logic frame, collapse included.
+    if live {
+        ares_spread_forest_fire(
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
+            stable_id,
+            rules,
+        );
+    }
+    // Phobos `TerrainClass_AI_Crumbling` (0x71C812) replaces the animated
+    // branch entirely while IsCrumbling is set. Stage advances on native
+    // Start_To_Crumble's two-frame timer; the collapse ends at `Frames / 2`.
+    if terrain_objects
+        .objects()
+        .get(&stable_id)
+        .is_some_and(|terrain| terrain.is_crumbling())
+    {
+        let Some(type_ref) = terrain_objects
+            .objects()
+            .get(&stable_id)
+            .map(TerrainObjectState::type_ref)
+        else {
+            return Ok(false);
+        };
+        let now = session.binary_frame() as i32;
+        let advanced = terrain_objects.tick_crumbling(stable_id, now);
+        if !advanced {
+            return Ok(false);
+        }
+        let Some(ty) = rules.terrain_object_type_case_insensitive(interner.resolve(type_ref))
+        else {
+            return Ok(true);
+        };
+        let frames = i32::from(
+            rules
+                .terrain_spawner_frame_count(interner.resolve(type_ref))
+                .unwrap_or(0),
+        );
+        if frames <= 0 {
+            return Ok(true);
+        }
+        let damaged = i32::from(rules.phobos() && ty.has_damaged_frames());
+        let anim_length = ty
+            .animation_length()
+            .unwrap_or(frames / (2 * (damaged + 1)));
+        let value = terrain_objects
+            .objects()
+            .get(&stable_id)
+            .and_then(TerrainObjectState::crumbling_frame)
+            .unwrap_or(0);
+        let current_stage = if ty.is_animated {
+            value.wrapping_add(anim_length.wrapping_mul(damaged + 1))
+        } else {
+            value.wrapping_add(damaged)
+        };
+        // Phobos compares equality with `Frames / 2`; a stage that already
+        // passed it (explicit AnimationLength) must still finish rather than
+        // strand a zero-health object in Logic forever.
+        return Ok(current_stage.wrapping_add(1) >= frames / 2);
+    }
     tick_terrain_animation(
         playfield_bounds,
         playfield_size_height,
@@ -243,36 +322,7 @@ pub(crate) fn tick_terrain_object_ai(
         rules,
         overlay_registry,
     )?;
-    // Ares 3.0 TerrainClass_Update_ForestFire (1004F530, hook 0x71C7C2)
-    // follows the IsAnimated draw. VERA runs it after the whole stage step:
-    // the order differs only for an animated flammable non-spawner tree
-    // whose stage reaches its midpoint the same frame (none in retail).
-    if live {
-        ares_spread_forest_fire(
-            object_placement_scope_depth,
-            &mut *substrate,
-            &mut *interner,
-            &mut *terrain_objects,
-            ore_growth_config,
-            &mut *ore_growth_state,
-            session,
-            &mut *rng,
-            &mut *native_unique_ids_slot,
-            &mut *lifecycle_test_events,
-            &mut *sounds,
-            &mut *projectiles,
-            &mut *waves,
-            &mut map.resolved_terrain,
-            &map.shared_cell_dummy,
-            &mut map.overlay_grid,
-            &mut map.smudge_grid,
-            &mut *dirty_cells,
-            &mut *alpha_shapes,
-            stable_id,
-            rules,
-        );
-    }
-    Ok(())
+    Ok(false)
 }
 
 /// TerrainClass::AI71C730's IsAnimated draw, stage step and ore emission.
@@ -328,6 +378,10 @@ fn tick_terrain_animation(
         || terrain_objects.spawning_cells().contains(&cell),
         |ty| ty.spawns_tiberium,
     );
+    // Phobos `AnimationLength` and the damaged-frame quarter are per type and
+    // seeded into the retained animation state by
+    // [`seed_terrain_spawner_animation`]; the per-game switch picks the stock
+    // `Frames / 2` reset or the Phobos cycle.
     let fired = {
         let Some((spawner, _, _)) = terrain_objects.animation_with_indexes_mut(stable_id) else {
             return Ok(());
@@ -630,6 +684,14 @@ pub fn construct_terrain_objects_with_rules(
     sim.terrain_objects.configure_cell_grid(cell_grid);
     sim.terrain_objects.clear();
 
+    let (rules_phobos, tibtree_passable, terrain_passable) = {
+        let rules = rules.rules();
+        (
+            rules.phobos(),
+            rules.general.tibtree_is_passable,
+            rules.general.terrain_is_passable,
+        )
+    };
     let mut constructed = 0usize;
     for obj in terrain_objects {
         let Some((t, constructor)) = rules.find_or_allocate(&obj.name)? else {
@@ -659,6 +721,13 @@ pub fn construct_terrain_objects_with_rules(
             sim.map.resolved_terrain.as_ref(),
         )
         .with_native_unique_id(native_unique_id);
+        // Phobos `TerrainClass_SetOccupyBit_PassableTerrain` (0x71C110)
+        // skips the whole occupy-bit body, so neither the raw plane nor the
+        // projected cell value receives the type's terrain bits.
+        let mut terrain_state = terrain_state;
+        if rules_phobos && t.is_passable(tibtree_passable, terrain_passable) {
+            terrain_state.set_passable();
+        }
         // Query only a reached PlaceDown: the zero sentinel skips Unlimbo
         // entirely, even when its retained type has an unsupported list.
         let cells = if terrain_state.is_live() {
@@ -862,6 +931,39 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn phobos_resets_animated_non_spawner_at_animation_length_without_spreading() {
+        let mut interner = StringInterner::default();
+        let mut animation = TerrainAnimationState::new(
+            interner.intern("TREE01"),
+            NativeF32Bits::POSITIVE_ZERO,
+            2,
+            4,
+            100,
+        );
+        animation.current_frame = 1;
+        animation.rate = 2;
+        animation.timer.start(100, 2);
+        let mut rng = SimRng::new(42);
+        assert!(!animation.tick(102, true, false, true, &mut rng));
+        assert_eq!(animation.current_frame, 0);
+        assert_eq!(animation.rate, 0);
+
+        let mut stock = TerrainAnimationState::new(
+            interner.intern("TREE01"),
+            NativeF32Bits::POSITIVE_ZERO,
+            2,
+            4,
+            100,
+        );
+        stock.current_frame = 1;
+        stock.rate = 2;
+        stock.timer.start(100, 2);
+        assert!(!stock.tick(102, true, false, false, &mut rng));
+        assert_eq!(stock.current_frame, 2);
+        assert_eq!(stock.rate, 2);
     }
 
     #[test]

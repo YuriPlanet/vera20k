@@ -144,8 +144,10 @@ pub(crate) fn terrain_catch_fire(
 /// `TerrainClass::Finish_Fire_Death @ 0x0071C6B0`, the tree's vt+0x17C
 /// that SetOwnerObject (`0x00424BB0`) calls when its last fire anim
 /// leaves: IsOnFire clears. Its tail (`0x0071C6CD..0x0071C72B`) starts the
-/// crumble of a tree left at zero Health, which VERA never holds: a
-/// lethal hit UnInits the tree in the same Take_Damage call.
+/// crumble of a tree left at zero Health; Phobos hook `0x71C6EE` also starts
+/// one for a `HasCrumblingFrames` type that is not already crumbling. VERA
+/// only starts a collapse from the lethal hit, so a burning tree that
+/// survives its fire is left standing here (documented residual).
 pub(crate) fn terrain_finish_fire_death(terrain_objects: &mut TerrainObjectStore, terrain_id: u64) {
     if terrain_objects
         .get(terrain_id)

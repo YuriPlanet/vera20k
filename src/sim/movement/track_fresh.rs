@@ -2203,6 +2203,13 @@ pub fn find_blocking_object(
         .cell_index()
         .get(&cell)
         .copied()
+        .filter(|id| {
+            // Phobos `UnitClass_CanEnterCell_PassableTerrain` (0x73FB71)
+            // skips the terrain checks for an `IsPassable` object.
+            terrain_objects
+                .get(*id)
+                .is_none_or(|terrain| !terrain.is_passable())
+        })
         .map(BlockingObject::Terrain)
 }
 

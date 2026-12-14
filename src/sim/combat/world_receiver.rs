@@ -115,6 +115,7 @@ use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::gated::WarheadAnimRuntime;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::lifecycle::logic_objects::begin_terrain_crumbling;
 use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
@@ -1194,6 +1195,31 @@ pub(crate) fn commit_terrain(
                 .map(|terrain| terrain.cell())
         {
             world.ares_cell_chain_react(terrain_cell, rules, overlay_registry, run.effects());
+        }
+    }
+
+    // Phobos `TerrainClass_TakeDamage_NowDead_Add` (0x71BB2C): with
+    // `IsCrumbling` and `HasCrumblingFrames`, the object stays represented,
+    // joins Logic and plays its collapse instead of the ordinary UnInit tail.
+    if lethal.crumbles {
+        // A failed admission (an object already disappearing, or a full Logic
+        // slot) must not strand the zero-health receiver in its cell. Fall back
+        // to the stock finalizer when the collapse cannot be represented.
+        if begin_terrain_crumbling(
+            &world.session,
+            &world.interner,
+            &mut world.terrain_objects,
+            &mut world.substrate,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            world.map.smudge_grid.as_ref(),
+            &mut world.sound_events,
+            rules,
+            lethal.stable_id,
+        ) {
+            run.finalizing_terrain.remove(&lethal.stable_id);
+            return (effects, caller_damage.read(&world.voxel_type_damage, rules));
         }
     }
 
