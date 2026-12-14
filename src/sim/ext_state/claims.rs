@@ -283,6 +283,14 @@ impl DomainClaims {
             .map(|(&index, _)| index as usize)
     }
 
+    /// The houses bots play, by array index, ascending.
+    fn bot_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.houses
+            .iter()
+            .filter(|(_, claim)| claim.bot_seat != 0)
+            .map(|(&index, _)| index as usize)
+    }
+
     /// Whether a bot plays house `index`.
     pub fn is_bot_house(&self, index: usize) -> bool {
         u32::try_from(index)
@@ -537,11 +545,15 @@ pub fn seat_bot_houses(
 }
 
 /// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
-/// in registration order. Every claim writer calls it, and so does a load
-/// (`restore_ext_modules`), so the seats always follow the saved claims; a
-/// release keeps every seat ([`SEAT_SIGHT`]). Returns the houses that became
-/// seats.
+/// in registration order, and which houses bots play
+/// ([`Houses::mark_bot_seats`]). Every claim writer calls it, and so does a
+/// load (`restore_ext_modules`), so the seats always follow the saved claims;
+/// a release keeps every seat ([`SEAT_SIGHT`]). Returns the houses that
+/// became seats.
 pub fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<InternedId> {
+    // The bot seats' houses play the player's economy (RFC 0001 6j); a
+    // load has only the claims to say which they are.
+    houses.mark_bot_seats(claims.bot_indices());
     if claims.is_empty() && houses.module_seats().is_empty() {
         return Vec::new();
     }

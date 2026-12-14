@@ -254,6 +254,31 @@ impl Houses {
         added
     }
 
+    /// The Houses at registration indices `indices` are bot seats' (RFC 0001
+    /// 6j, [`HouseState::bot_seat`]) and no other is. A House whose answer
+    /// stays is not written.
+    pub fn mark_bot_seats(&mut self, indices: impl IntoIterator<Item = usize>) {
+        let seats: Vec<InternedId> = indices
+            .into_iter()
+            .filter_map(|index| self.order.get(index).copied())
+            .collect();
+        let changed: Vec<InternedId> = self
+            .states
+            .iter()
+            .filter(|(name, house)| house.bot_seat() != seats.contains(name))
+            .map(|(&name, _)| name)
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        self.note_write();
+        for name in changed {
+            if let Some(house) = self.states.get_mut(&name) {
+                house.set_bot_seat(seats.contains(&name));
+            }
+        }
+    }
+
     /// The native House id: the House's index in registration order.
     pub fn index_of(&self, name: InternedId) -> Option<usize> {
         self.order.iter().position(|&registered| registered == name)

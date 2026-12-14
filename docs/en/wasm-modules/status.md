@@ -865,6 +865,15 @@ each other while people watch.
   `production::abandon_uncommanded_house_queues`): the VERA AI commander delivers only
   what it ordered (`PendingObject::commander_order`) and would wait behind them. Its stop
   reason and its shown log lines name its file and seat.
+- A bot's house plays by the player's economy (RFC 0.5.4, `RulePolicy::
+  bot_seat_player_economy`): `HouseState::bot_seat`, derived from the claims
+  (`Houses::mark_bot_seats` in `sync_module_seats`, so a load re-derives it), turns off
+  `AIVirtualPurifiers=` (`effective_purifier_count`), the `MultiplayerAICM=` grant
+  (`apply_skirmish_ai_opening_credits`), the `CompEasyBonus=` step and the computer's
+  difficulty row (`populate_launch_houses`, `play_player_difficulty_row`), the full sale
+  refund (`type_refund`), the Ares cash deposit and the trainer's computer-income percent.
+  Earlier saves and replays keep the flag off and the computer's economy; a match without
+  bots plays and hashes as before, and a bot's house adds `house-bot-player-economy-v1`.
 - The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
   module bytes, not saved); a match without bots hashes as before. Saves carry
   `SavedSlot::name` and the claims (layout `0xDFF2CD6E`, migrations and the frozen
@@ -877,7 +886,9 @@ each other while people watch.
   Skirmish's computer rows list `BotChoices`; `vera20k-play --bot`; `tools/spawn` `BOTS=`.
 - Tests: `ext_modules_bot_tests.rs` (two bots seated on the retail Battle, refusals,
   save/load, a trapped bot; the native AI taking over stopped bots on Normal, Brutal and
-  VERA AI seats), `house_bots_seat_a_bot_with_its_digest`
+  VERA AI seats; the player's economy on Normal and Brutal bot seats beside native
+  computers, after a load and for an earlier launch), `bot_seats_take_the_players_*` and
+  `bot_seats_keep_the_players_*` (`scenario_vera_ai_retail_tests.rs`), `house_bots_seat_a_bot_with_its_digest`
   (`cncnet_spawn_tests.rs`), the probe key list. Docs: RFC 6j, the
   [bot tutorial](bot-tutorial.md), the SDK references' Bots sections, `spawn.md`.
 

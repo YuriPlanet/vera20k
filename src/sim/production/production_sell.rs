@@ -124,7 +124,8 @@ mod unit_sale_tests;
 /// A sale credits it with `full` clear (`TechnoClass vt+0x2BC` =
 /// `0x0070ADA0`, `0x0044A215`); a refinery's unplaceable free unit with `full`
 /// set (`0x00446E82`, `0x00446ED0`). `factors` are the House's
-/// ([`Simulation::house_cost_factors`]).
+/// ([`Simulation::house_cost_factors`]). A bot seat's house (RFC 0001 6j)
+/// takes the human arm.
 pub(crate) fn type_refund(
     rules: &RuleSet,
     object: &crate::rules::object_type::ObjectType,
@@ -158,7 +159,7 @@ pub(crate) fn type_refund(
         X87::mul(X87::load_i32(rules.type_cost(object)), X87::load_f32(m2)),
         X87::load_f32(m1),
     ));
-    if house.uses_player_rules(policy) {
+    if house.uses_player_rules(policy) || house.bot_uses_player_economy(policy) {
         X87::ftol_i32_low_masked(X87::mul(X87::load_i32(value), X87::load_f32(pct)))
     } else {
         value

@@ -656,6 +656,13 @@ pub struct HouseState {
     /// so it changes nothing, in every game a player starts.
     #[serde(default)]
     bench_handicap: BenchHandicap,
+    /// VERA: a launch's bot seat (RFC 0001 6j) plays this house. Derived
+    /// from the module claims, which own it (`HouseClaim::bot_seat`): the
+    /// launch sets it from the seat, and every claim sync, a load's
+    /// included, rewrites it ([`crate::sim::houses::Houses::mark_bot_seats`]).
+    /// Not saved.
+    #[serde(skip)]
+    bot_seat: bool,
     /// Original House scalar difficulty fields. All seven biases begin at1.0
     /// and both delays at0.0; the shared SetDifficulty owner replaces them.
     #[serde(default)]
@@ -1792,6 +1799,34 @@ impl HouseState {
 
     pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
         policy.vera_commander_player_rules() && self.plays_commander()
+    }
+
+    /// Whether a launch's bot seat (RFC 0001 6j) plays this house, also
+    /// once its bot has stopped.
+    pub fn bot_seat(&self) -> bool {
+        self.bot_seat
+    }
+
+    pub(crate) fn set_bot_seat(&mut self, bot_seat: bool) {
+        self.bot_seat = bot_seat;
+    }
+
+    /// A bot seat's house plays the player's economy (RFC 0001 6j): no
+    /// `AIVirtualPurifiers=`, `RefundPercent=` on sales, no
+    /// `MultiplayerAICM=` opening grant, no `CompEasyBonus=` step and the
+    /// player's `[Normal]` combat row. A bot helps its house only through
+    /// its own calls (`AddMoney`, `InstantProduction`,
+    /// `IgnorePrerequisites`). Its selected difficulty still indexes the AI
+    /// tables native AI reads in any domain the bot leaves to it. Older
+    /// saves and recorded launches keep the computer's economy.
+    pub(crate) fn bot_uses_player_economy(&self, policy: RulePolicy) -> bool {
+        policy.bot_seat_player_economy() && self.bot_seat && !self.is_human
+    }
+
+    /// A computer house on the player's economy: Brutal VERA on player
+    /// rules, or a bot seat's house.
+    pub(crate) fn computer_uses_player_economy(&self, policy: RulePolicy) -> bool {
+        self.commander_uses_player_rules(policy) || self.bot_uses_player_economy(policy)
     }
 
     /// Eligibility, prices and unit rules shared by a player and Brutal VERA.
@@ -3110,6 +3145,22 @@ impl HouseState {
         self.set_difficulty(difficulty, general, country, policy, array_index, frame);
     }
 
+    /// The row a human plays (`ScenarioClass::Create_Houses` passes every
+    /// human with difficulty 1, `0x00688132`): the seven multipliers and both
+    /// delays of `[Normal]`. The difficulty enum, and the AI tables and team
+    /// timer it indexes, stay as selected.
+    pub(crate) fn play_player_difficulty_row(
+        &mut self,
+        general: &crate::rules::ruleset::GeneralRules,
+        country: crate::rules::ruleset::CountryDifficultyBiases,
+        policy: RulePolicy,
+    ) {
+        let row = general.difficulty_rows[HouseDifficulty::Normal.table_index()];
+        self.set_difficulty_multipliers(HouseDifficulty::Normal, general, country, policy);
+        self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(row.repair_delay.to_bits());
+        self.difficulty_biases.build_delay = NativeF64Bits::from_bits(row.build_delay.to_bits());
+    }
+
     /// The seven gameplay multipliers. AI decision timers use the selected
     /// opponent difficulty independently of the row its units play with.
     pub(crate) fn set_difficulty_multipliers(
@@ -3489,6 +3540,7 @@ impl HouseState {
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             vera_commander: Default::default(),
             bench_handicap: BenchHandicap::default(),
+            bot_seat: false,
             multiplay_passive: false,
             retired_controller: Default::default(),
             retired_policy: Default::default(),
